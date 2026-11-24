@@ -186,6 +186,7 @@ export const installComputerUse = Effect.fn("desktop.ipc.installComputerUse")(fu
   if ((yield* DesktopEnvironment.DesktopEnvironment).platform !== "darwin") return;
   const ipc = yield* DesktopIpc.DesktopIpc;
   const permissions = yield* MacPermissions.MacPermissions;
+  const clock = yield* Clock.Clock;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   // A locked Mac, or a focused password field, is the owner's (1715).
   const consoleGuard = makeConsoleGuard();
@@ -201,11 +202,18 @@ export const installComputerUse = Effect.fn("desktop.ipc.installComputerUse")(fu
       ]);
       return screenLocked === undefined ? result : { ...result, screenLocked };
     }
-    return runComputerUseAction(action, showHelper, async () => {
-      const postWaitRefusal = await consoleGuard.check(action);
-      if (postWaitRefusal !== null) throw new Error(postWaitRefusal);
-      noteAgentInput(action.kind, await runPromise(Clock.currentTimeMillis));
-    });
+    // Exclude refused requests. Cover samples during an action and just after a long drag.
+    let started = false;
+    try {
+      return await runComputerUseAction(action, showHelper, async () => {
+        const postWaitRefusal = await consoleGuard.check(action);
+        if (postWaitRefusal !== null) throw new Error(postWaitRefusal);
+        started = true;
+        noteAgentInput(action.kind, clock.currentTimeMillisUnsafe());
+      });
+    } finally {
+      if (started) noteAgentInput(action.kind, clock.currentTimeMillisUnsafe());
+    }
   };
   // The drag-to-allow helper sits next to System Settings while the action waits.
   const showHelper = (permission: MacPermission) =>
