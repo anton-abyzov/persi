@@ -16,6 +16,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
+import { noteAgentInput } from "../../computerUse/agentInputClock.ts";
 import {
   currentPermissions,
   requestPermission,
@@ -203,6 +204,7 @@ export const installComputerUse = Effect.fn("desktop.ipc.installComputerUse")(fu
     return runComputerUseAction(action, showHelper, async () => {
       const postWaitRefusal = await consoleGuard.check(action);
       if (postWaitRefusal !== null) throw new Error(postWaitRefusal);
+      noteAgentInput(action.kind, await runPromise(Clock.currentTimeMillis));
     });
   };
   // The drag-to-allow helper sits next to System Settings while the action waits.
