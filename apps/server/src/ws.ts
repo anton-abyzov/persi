@@ -171,6 +171,7 @@ import * as ComposerDrafts from "./composerDrafts/ComposerDrafts.ts";
 import * as StatusMonitor from "./statusPage/StatusMonitor.ts";
 import * as VoiceSpeech from "./voice/VoiceSpeech.ts";
 import * as ModGitSummary from "./mods/ModGitSummary.ts";
+import * as ProjectInstructionFileRpc from "./project/ProjectInstructionFileRpc.ts";
 import { readSharedSpecweaveProgress } from "./mods/SpecweaveProgress.ts";
 import * as TelegramChannel from "./channels/TelegramChannel.ts";
 import * as GoogleAccountService from "./integrations/google/GoogleAccountService.ts";
@@ -4276,6 +4277,7 @@ const inferredWebSocketLayer = Layer.unwrap(
     const browserExtension = yield* BrowserExtension.BrowserExtension;
     const designLayers = yield* ProjectWorkspaceRpc.DesignWsHandlers;
     const skillsActionsHandlers = yield* ProjectSkillsActionsRpc.makeSkillsActionsRpcHandlers;
+    const instructionFileHandlers = yield* ProjectInstructionFileRpc.makeRpcHandlers;
     const answerProvenanceOf = yield* CardAnswerIntake.makeAnswerProvenanceResolver;
     // The real device list, in context here as for card answers: voice-only calls check it (1690).
     const deviceTrust = yield* ConnectDeviceTrust.ConnectDeviceTrust;
@@ -4370,6 +4372,7 @@ const inferredWebSocketLayer = Layer.unwrap(
                   UsageResetLedger.layerRpcHandlers,
                   ResetAnnouncementMonitor.layerRpcHandlers,
                   skillsActionsHandlers,
+                  instructionFileHandlers,
                 ),
               ),
               Layer.merge(

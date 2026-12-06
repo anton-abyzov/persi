@@ -132,6 +132,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Reading a folder's repositories and a copy's notes before linking.
   [WS_METHODS.projectsFingerprint]: AuthFilesystemReadScope,
   [WS_METHODS.projectsBoardMove]: AuthFilesystemWriteScope,
+  // The repository instruction file: a save writes it, a draft reads the folder and runs a model.
+  [WS_METHODS.projectsInstructionFileSave]: AuthFilesystemWriteScope,
+  [WS_METHODS.projectsInstructionFileDraft]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectLinkPreview]: AuthOrchestrationReadScope,
   // Linking rewrites who coordinates a project, like a handoff.
   [WS_METHODS.projectLinkPrepare]: AuthSettingsWriteScope,
@@ -563,6 +566,9 @@ export function clientRpcRequiredScopes(
   // Knowledge describes the project and quotes its Library files.
   if (method === WS_METHODS.projectsKnowledgeRead || method === WS_METHODS.projectsKnowledgeSearch)
     return [AuthOrchestrationReadScope, AuthFilesystemReadScope];
+  // A draft quotes the folder's files and spends the project's model.
+  if (method === WS_METHODS.projectsInstructionFileDraft)
+    return [AuthOrchestrationOperateScope, AuthFilesystemReadScope];
   // A subscription, so not in the unary map.
   if (method === WS_METHODS.designWatch) return [AuthFilesystemReadScope];
   // Also a subscription. Anything but an explicit "view" is held to the edit scopes.

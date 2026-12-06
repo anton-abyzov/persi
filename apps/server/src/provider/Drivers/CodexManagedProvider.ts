@@ -11,7 +11,10 @@ import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import { ChildProcessSpawner } from "effect/process";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
-import type { PromptSuggestionGenerationInput } from "../../textGeneration/TextGeneration.ts";
+import type {
+  InstructionRulesGenerationInput,
+  PromptSuggestionGenerationInput,
+} from "../../textGeneration/TextGeneration.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
@@ -282,6 +285,12 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       : {
           generatePromptSuggestion: (value: PromptSuggestionGenerationInput) =>
             protect("generatePromptSuggestion", nativeGeneration.generatePromptSuggestion!(value)),
+        }),
+    ...(nativeGeneration.generateInstructionRules === undefined
+      ? {}
+      : {
+          generateInstructionRules: (value: InstructionRulesGenerationInput) =>
+            protect("generateInstructionRules", nativeGeneration.generateInstructionRules!(value)),
         }),
   };
   return {
