@@ -1331,8 +1331,8 @@ const ComposerFooterModeControls = memo(function ComposerFooterModeControls(prop
   onRuntimeModeChange: (mode: RuntimeMode) => void;
   /** Present while Full access is recommended: the chip is highlighted and the callout shows. */
   accessRecommendation?: Pick<ComposerAccessRecommendation, "accept" | "decline"> | null;
-  /** Computer use and Chrome readiness on the thread's machine, beside the access mode. */
-  toolReadiness?: ReactNode;
+  /** The thread's machine, for computer use and Chrome readiness beside the access mode. */
+  environmentId: EnvironmentId;
 }) {
   const tx = useTx();
   const size = props.size ?? "sm";
@@ -1460,7 +1460,14 @@ const ComposerFooterModeControls = memo(function ComposerFooterModeControls(prop
         runtimeModeControl
       )}
 
-      {props.toolReadiness}
+      <ComposerToolReadiness
+        environmentId={props.environmentId}
+        runtimeMode={props.runtimeMode}
+        planMode={props.interactionMode === "plan"}
+        size={size}
+        hidden={props.hidden}
+        popupProps={composerFloatingLayerProps}
+      />
 
       {interactionModeToggle}
     </>
@@ -5929,13 +5936,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onToggleInteractionMode={toggleInteractionMode}
           onRuntimeModeChange={handleRuntimeModeChange}
           accessRecommendation={accessRecommendation}
-          toolReadiness={
-            <ComposerToolReadiness
-              environmentId={environmentId}
-              runtimeMode={compatibleRuntimeMode}
-              size={composerControlsCollapsed ? "xs" : "sm"}
-            />
-          }
+          environmentId={environmentId}
         />
       ),
     },

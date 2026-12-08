@@ -20,6 +20,7 @@ const READY: ToolReadinessInput = {
   online: true,
   os: "darwin",
   runtimeMode: "full-access",
+  planMode: false,
   owner: true,
   computer: {
     enabled: true,
@@ -38,6 +39,7 @@ const unpaired = { kind: "not-set-up", profiles: [] } as const;
 const STATES: Record<string, ToolReadinessInput> = {
   ready: READY,
   "ready-supervised": { ...READY, runtimeMode: "approval-required" },
+  "full-access-plan": { ...READY, planMode: true },
   windows: { ...READY, os: "win32", chrome: unpaired },
   "computer-off": computer({ enabled: false }),
   "missing-permissions": {
@@ -64,7 +66,7 @@ function Fixture() {
         <span className="text-sm text-muted-foreground">Full access</span>
         <ToolReadinessControl
           readiness={toolReadiness(input)}
-          machine="Studio Mac"
+          machine="Office Mac"
           environmentId={EnvironmentId.make("fixture")}
           open={open}
           onOpenChange={setOpen}

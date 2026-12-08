@@ -11,6 +11,7 @@ const READY: ToolReadinessInput = {
   online: true,
   os: "darwin",
   runtimeMode: "full-access",
+  planMode: false,
   owner: true,
   computer: {
     enabled: true,
@@ -32,16 +33,22 @@ describe("toolReadiness", () => {
   it("reports both tools ready on a supported, paired Mac with Full access", () => {
     const readiness = toolReadiness(READY);
     expect(readiness.level).toBe("ready");
-    expect(readiness.modeNote).toContain("without asking per app");
-    expect(readiness.modeNote).toContain("Payments, public posts, deletions and sign-in fields");
+    expect(readiness.modeNote).toContain("ordinary apps on {machine} without an app card");
+    expect(readiness.modeNote).toContain("Keychain Access, Passwords and sign-in prompts");
     expect(item(READY, "chrome").summary).toContain("Chrome (Work)");
     expect(item(READY, "computer-use").panes).toEqual([]);
   });
 
   it("says agents ask per app in the other modes", () => {
     const input = { ...READY, runtimeMode: "approval-required" as const };
-    expect(toolReadiness(input).modeNote).toContain("Agents ask before each app");
-    expect(item(input, "computer-use").summary).toContain("after you approve each app");
+    expect(toolReadiness(input).modeNote).toContain("Each app asks on a card");
+    expect(item(input, "computer-use").summary).toContain("once you allow each app on a card");
+  });
+
+  it("says Full access does not skip app cards in Plan mode", () => {
+    const input = { ...READY, planMode: true };
+    expect(toolReadiness(input).modeNote).toContain("only in Build mode");
+    expect(item(input, "computer-use").summary).toContain("once you allow each app");
   });
 
   it("marks computer use unavailable on Windows and Linux with the platform reason", () => {
@@ -133,6 +140,10 @@ describe("toolReadiness", () => {
       item({ ...READY, chrome: { kind, profiles: [] } }, "chrome").level;
     expect(of("not-answering")).toBe("restricted");
     expect(of("approval")).toBe("restricted");
+    // A pending peer request does not stop a connected profile.
+    const asked = item({ ...READY, chrome: { kind: "approval", profiles: ["Work"] } }, "chrome");
+    expect(asked.level).toBe("ready");
+    expect(asked.summary).toContain("Chrome (Work)");
     expect(of("chrome-missing")).toBe("unavailable");
     expect(of("team-rules")).toBe("unavailable");
     expect(of("not-allowed")).toBe("unknown");

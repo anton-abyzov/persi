@@ -1,12 +1,13 @@
 import {
   AuthAccessWriteScope,
   AuthFilesystemReadScope,
-  AuthTerminalOperateScope,
   type ComputerUsePermissions,
   type EnvironmentId,
   type RuntimeMode,
 } from "@specweave-studio/contracts";
 import { useEffect, useState } from "react";
+
+import { BROWSER_EXTENSION_POLL_MS } from "../settings/BrowserExtensionSetup";
 
 import { chromeRowState } from "../../onboarding/chromeRowState.logic";
 import { useEnvironment } from "../../state/environments";
@@ -20,6 +21,7 @@ import {
 } from "../computerUse/ComputerUsePermissions";
 import type { ComposerControlSize } from "./ComposerControl";
 import { ToolReadinessControl } from "./ToolReadinessView";
+import { useComposerMenuState } from "./useComposerMenuState";
 import { toolReadiness, type ToolReadinessInput } from "./toolReadiness.logic";
 
 const NO_PROFILES: readonly string[] = [];
@@ -59,6 +61,7 @@ function useLocalPermissions(local: boolean, open: boolean): ComputerUsePermissi
 function useToolReadinessInput(
   environmentId: EnvironmentId,
   runtimeMode: RuntimeMode,
+  planMode: boolean,
   open: boolean,
 ): ToolReadinessInput {
   const environment = useEnvironment(environmentId);
@@ -66,7 +69,6 @@ function useToolReadinessInput(
   const config = environment?.serverConfig;
   const owner = useEnvironmentScope(environmentId, AuthAccessWriteScope);
   const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
-  const canPair = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const local = useComputerUsePermissionsAreLocal(environmentId);
   const permissions = useLocalPermissions(local, open);
   const chromeLocked = teamRulesToolLock(config?.teamRules, "chrome") !== null;
@@ -75,11 +77,20 @@ function useToolReadinessInput(
   const query = useEnvironmentQuery(
     reading ? projectWorkspace.browserExtensionStatus({ environmentId, input: {} }) : null,
   );
+  // Read again on open and every 3 s while open, so pairing shows up there.
+  const refresh = query.refresh;
+  useEffect(() => {
+    if (!open || !reading) return;
+    refresh();
+    const timer = window.setInterval(refresh, BROWSER_EXTENSION_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [open, reading, refresh]);
   const status = query.data ?? null;
   const chrome = chromeRowState({
     online,
     teamRulesLocked: chromeLocked,
-    allowed: canRead && canPair,
+    // Reading the status is enough to know whether a profile is connected.
+    allowed: canRead,
     status,
     codeHandedOut: false,
   });
@@ -87,6 +98,7 @@ function useToolReadinessInput(
     online,
     os: config?.environment.platform.os,
     runtimeMode,
+    planMode,
     owner,
     computer: {
       enabled: config?.settings.enableAgentComputerAccess,
@@ -105,14 +117,21 @@ function useToolReadinessInput(
 export function ComposerToolReadiness({
   environmentId,
   runtimeMode,
+  planMode,
   size,
+  hidden = false,
+  popupProps,
 }: {
   readonly environmentId: EnvironmentId;
   readonly runtimeMode: RuntimeMode;
+  readonly planMode: boolean;
   readonly size?: ComposerControlSize | undefined;
+  /** The composer hid this block; the popover closes with it. */
+  readonly hidden?: boolean | undefined;
+  readonly popupProps?: Record<string, unknown>;
 }) {
-  const [open, setOpen] = useState(false);
-  const input = useToolReadinessInput(environmentId, runtimeMode, open);
+  const [open, setOpen] = useComposerMenuState(hidden);
+  const input = useToolReadinessInput(environmentId, runtimeMode, planMode, open);
   const machine = useEnvironment(environmentId)?.label ?? "this machine";
   return (
     <ToolReadinessControl
@@ -122,6 +141,7 @@ export function ComposerToolReadiness({
       size={size}
       open={open}
       onOpenChange={setOpen}
+      {...(popupProps ? { popupProps } : {})}
     />
   );
 }

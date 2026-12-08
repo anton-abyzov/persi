@@ -17,11 +17,12 @@ vi.mock("@tanstack/react-router", () => ({
   ),
 }));
 
-const environmentId = EnvironmentId.make("m5");
+const environmentId = EnvironmentId.make("fixture-machine");
 const BASE: ToolReadinessInput = {
   online: true,
   os: "darwin",
   runtimeMode: "full-access",
+  planMode: false,
   owner: true,
   computer: {
     enabled: true,
@@ -39,7 +40,7 @@ async function render(input: ToolReadinessInput) {
     renderer = create(
       <ToolReadinessPanel
         readiness={toolReadiness(input)}
-        machine="M5"
+        machine="Office Mac"
         environmentId={environmentId}
       />,
     );
@@ -57,7 +58,7 @@ it("opens the missing pane on this Mac and links Chrome pairing for that machine
   const renderer = await render(BASE);
   const text = JSON.stringify(renderer.toJSON());
   expect(text).toContain("SpecWithCode needs Screen Recording on ");
-  expect(text).toContain("M5");
+  expect(text).toContain("Office Mac");
   const button = renderer.root.findByProps({ "data-system-settings-pane": "screen-recording" });
   expect(button.type).toBe("button");
   await act(() => button.props.onClick());

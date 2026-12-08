@@ -27,6 +27,8 @@ export interface ToolReadinessInput {
   /** The execution machine's server OS (`darwin`, `win32`, `linux`); undefined until known. */
   readonly os: string | undefined;
   readonly runtimeMode: RuntimeMode;
+  /** Plan mode: Full access covers apps only in the Default (Build) interaction mode. */
+  readonly planMode: boolean;
   /** The viewer may change that machine's access (owner). Only owners get pane steps. */
   readonly owner: boolean;
   readonly computer: {
@@ -172,15 +174,15 @@ function computerItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadi
     ...base,
     level: "ready",
     summary: fullAccess
-      ? "Agents can see and control apps on {machine} without an app card."
-      : "Agents can see and control apps on {machine} after you approve each app.",
+      ? "Agents can see and control ordinary apps on {machine} without an app card."
+      : "Agents can see and control apps on {machine} once you allow each app on a card.",
   };
 }
 
 export const CHROME_PAIRING_STEPS =
   "On {machine}: add SpecWithCode Browser to the Chrome profile agents should use, copy the pairing code from Settings > Chrome and paste it into the extension's popup.";
 
-function chromeItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadinessItem {
+function chromeItem(input: ToolReadinessInput): ToolReadinessItem {
   const base = { tool: "chrome" as const, panes: [], settings: null, detail: null };
   switch (input.chrome.kind) {
     case "offline":
@@ -207,6 +209,8 @@ function chromeItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadine
         detail: "Install Chrome on {machine}, then pair a profile.",
       };
     case "approval":
+      // A pending request from another machine does not stop a connected profile.
+      if (input.chrome.profiles.length > 0) return chromePaired(input);
       return {
         ...base,
         level: "restricted",
@@ -231,17 +235,20 @@ function chromeItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadine
         detail: CHROME_PAIRING_STEPS,
         settings: "chrome",
       };
-    case "paired": {
-      const names = input.chrome.profiles.join(", ");
-      return {
-        ...base,
-        level: "ready",
-        summary: fullAccess
-          ? `Agents use Chrome (${names}) on {machine} without an app card.`
-          : `Agents use Chrome (${names}) on {machine} after you approve it.`,
-      };
-    }
+    case "paired":
+      return chromePaired(input);
   }
+}
+
+function chromePaired(input: ToolReadinessInput): ToolReadinessItem {
+  return {
+    tool: "chrome",
+    level: "ready",
+    summary: `Agents use Chrome (${input.chrome.profiles.join(", ")}) on {machine}.`,
+    detail: null,
+    panes: [],
+    settings: null,
+  };
 }
 
 const SEVERITY: Record<ToolReadinessLevel, number> = {
@@ -252,8 +259,10 @@ const SEVERITY: Record<ToolReadinessLevel, number> = {
 };
 
 export function toolReadiness(input: ToolReadinessInput): ToolReadiness {
-  const fullAccess = input.runtimeMode === "full-access";
-  const items = [computerItem(input, fullAccess), chromeItem(input, fullAccess)];
+  // T-01's gate: Full access stands in for the app card only in the Default
+  // interaction mode, and never for credential apps or sign-in prompts.
+  const fullAccess = input.runtimeMode === "full-access" && !input.planMode;
+  const items = [computerItem(input, fullAccess), chromeItem(input)];
   // The chip shows the state that needs attention: a fixable restriction first.
   const level = items.reduce<ToolReadinessLevel>(
     (worst, item) => (SEVERITY[item.level] > SEVERITY[worst] ? item.level : worst),
@@ -262,8 +271,10 @@ export function toolReadiness(input: ToolReadinessInput): ToolReadiness {
   return {
     level,
     modeNote: fullAccess
-      ? "Full access: agents use ready tools on {machine} without asking per app. Payments, public posts, deletions and sign-in fields still need you."
-      : "Agents ask before each app or Chrome action on {machine}.",
+      ? "Full access: agents use ordinary apps on {machine} without an app card. Keychain Access, Passwords and sign-in prompts still need you, and so do payments, public posts and deletions."
+      : input.runtimeMode === "full-access"
+        ? "Full access skips app cards only in Build mode. In Plan mode, each app asks on a card before agents use it on {machine}."
+        : "Each app asks on a card before agents use it on {machine}. Full access skips that card for ordinary apps.",
     items,
   };
 }

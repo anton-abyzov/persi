@@ -38,12 +38,23 @@ const browser = await chromium.launch({
 // What each state must show: the chip level, each row's level, the pane
 // controls (button = opens here, text = names the machine) and the Chrome link.
 const EXPECT = {
-  ready: { chip: "ready", computer: "ready", chrome: "ready", text: "without an app card" },
+  ready: {
+    chip: "ready",
+    computer: "ready",
+    chrome: "ready",
+    text: "ordinary apps on Office Mac without an app card",
+  },
   "ready-supervised": {
     chip: "ready",
     computer: "ready",
     chrome: "ready",
-    text: "Agents ask before each app",
+    text: "Each app asks on a card",
+  },
+  "full-access-plan": {
+    chip: "ready",
+    computer: "ready",
+    chrome: "ready",
+    text: "Full access skips app cards only in Build mode",
   },
   windows: {
     chip: "restricted",
@@ -71,7 +82,7 @@ const EXPECT = {
     computer: "unknown",
     chrome: "ready",
     plain: ["screen-recording", "accessibility"],
-    text: "On Studio Mac: System Settings > Privacy & Security > Accessibility",
+    text: "On Office Mac: System Settings > Privacy & Security > Accessibility",
   },
   "not-owner": {
     chip: "restricted",
@@ -85,7 +96,7 @@ const EXPECT = {
     computer: "ready",
     chrome: "restricted",
     pair: true,
-    text: "paired on Studio Mac but not connected",
+    text: "paired on Office Mac but not connected",
   },
   "chrome-missing": {
     chip: "unavailable",

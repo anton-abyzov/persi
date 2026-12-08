@@ -163,6 +163,7 @@ export function ToolReadinessControl({
   size = "sm",
   open,
   onOpenChange,
+  popupProps,
 }: {
   readonly readiness: ToolReadiness;
   readonly machine: string;
@@ -170,6 +171,8 @@ export function ToolReadinessControl({
   readonly size?: ComposerControlSize | undefined;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  /** The composer's floating-layer props, so focus returns to the composer. */
+  readonly popupProps?: Record<string, unknown>;
 }) {
   const tx = useTx();
   const label = `${tx("Computer use and Chrome")}: ${tx(LEVEL_LABEL[readiness.level])}`;
@@ -194,7 +197,7 @@ export function ToolReadinessControl({
           />
         ) : null}
       </PopoverTrigger>
-      <PopoverPopup side="top" aria-label={tx("Computer use and Chrome")}>
+      <PopoverPopup side="top" aria-label={tx("Computer use and Chrome")} {...popupProps}>
         <ToolReadinessPanel readiness={readiness} machine={machine} environmentId={environmentId} />
       </PopoverPopup>
     </Popover>
