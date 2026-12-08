@@ -21,6 +21,7 @@ import {
   resetPermission,
   runComputerUseAction,
 } from "../../computerUse/MacComputerUse.ts";
+import { makeConsoleGuard } from "../../computerUse/consoleGuard.ts";
 import type { MacPermission } from "../../permissions/MacPermission.ts";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
 import {
@@ -174,6 +175,14 @@ export const installComputerUse = Effect.fn("desktop.ipc.installComputerUse")(fu
   const ipc = yield* DesktopIpc.DesktopIpc;
   const permissions = yield* MacPermissions.MacPermissions;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  // A locked Mac, or a focused password field, is the owner's (1715).
+  const consoleGuard = makeConsoleGuard();
+  yield* Effect.addFinalizer(() => Effect.sync(consoleGuard.dispose));
+  const guarded = async (action: ComputerUseAction) => {
+    const refusal = await consoleGuard.check(action);
+    if (refusal !== null) throw new Error(refusal);
+    return runComputerUseAction(action, showHelper);
+  };
   // The drag-to-allow helper sits next to System Settings while the action waits.
   const showHelper = (permission: MacPermission) =>
     void runPromise(
@@ -198,7 +207,7 @@ export const installComputerUse = Effect.fn("desktop.ipc.installComputerUse")(fu
                 ? Promise.reject(new Error(SCREEN_SHARE_CONTROLLED_REFUSAL))
                 : screenViewing.active()
                   ? Promise.reject(new Error(SCREEN_SHARE_VIEWING_REFUSAL))
-                  : runComputerUseAction(action, showHelper),
+                  : guarded(action),
           catch: (error) =>
             new ComputerUseRunFailed({
               reason: error instanceof Error ? error.message : String(error),

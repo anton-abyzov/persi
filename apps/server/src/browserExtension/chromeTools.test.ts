@@ -18,6 +18,9 @@ import {
   appendChunkScript,
   clearUploadScript,
   describeTargetScript,
+  locateScript,
+  SECRET_FIELD_REFUSAL,
+  SECRET_FOCUS_SCRIPT,
   setFilesScript,
 } from "./pageScripts.ts";
 import { connectFake, setup } from "./fakeChrome.testkit.ts";
@@ -378,6 +381,46 @@ describe("ChromeTools", () => {
     fake.target = null;
     await tools.click("t1", { ref: "e1" });
     expect(mouse()).toBe(9);
+  });
+
+  it("never types or presses characters into a password or sign-in code field (1715)", async () => {
+    const { extension, token } = setup();
+    const fake = connectFake(extension, token);
+    const tools = new ChromeTools(extension.hub);
+    await tools.open("t1", { url: "https://example.com" });
+    const inserted = () => fake.calls.some((c) => c.params[1] === "Input.insertText");
+    const keyEvents = () =>
+      fake.calls.filter((c) => c.params[1] === "Input.dispatchKeyEvent").length;
+
+    fake.secretTarget = true;
+    await expect(tools.type("t1", { ref: "e1", text: "hunter2" })).rejects.toMatchObject({
+      code: "invalid_request",
+      message: SECRET_FIELD_REFUSAL,
+    });
+    expect(inserted()).toBe(false);
+
+    fake.secretFocus = true;
+    await expect(tools.press("t1", { key: "x" })).rejects.toMatchObject({
+      message: SECRET_FIELD_REFUSAL,
+    });
+    expect(keyEvents()).toBe(0);
+    // Enter submits what the owner typed, and Tab moves on: both still work.
+    await tools.press("t1", { key: "Enter" });
+    await tools.press("t1", { key: "Tab" });
+    expect(keyEvents()).toBe(4);
+
+    fake.secretTarget = false;
+    fake.secretFocus = false;
+    await tools.type("t1", { ref: "e1", text: "milk" });
+    expect(inserted()).toBe(true);
+  });
+
+  it("marks password inputs and sign-in autocomplete fields as secret in the page script", () => {
+    const script = locateScript({ ref: "e1" }, { focus: true, refuseSecret: true });
+    expect(script).toContain("type === 'password'");
+    expect(script).toContain("current-password|new-password|one-time-code");
+    expect(locateScript({ ref: "e1" }, { focus: true })).toContain("false && (function (el)");
+    expect(SECRET_FOCUS_SCRIPT).toContain("document.activeElement");
   });
 
   it("opens, reads, clicks, types, screenshots and closes in one profile", async () => {

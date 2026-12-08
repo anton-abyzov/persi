@@ -69,6 +69,31 @@ export function snapshotScript(maxTextChars: number): string {
 })()`;
 }
 
+/**
+ * Whether an element is a sign-in secret field: a password input, or one a
+ * site marks for a password or one-time code. Only the owner types there
+ * (1715), through chrome_sign_in_needed. Takes the element as `el`.
+ */
+const IS_SECRET_FIELD = `(function (el) {
+  if (!el || !el.tagName) return false;
+  const type = el.tagName === 'INPUT' ? String(el.type || '').toLowerCase() : '';
+  const ac = String((el.getAttribute && el.getAttribute('autocomplete')) || '').toLowerCase();
+  return type === 'password' || /(^|\\s)(current-password|new-password|one-time-code)(\\s|$)/.test(ac);
+})`;
+
+export const SECRET_FOCUS_MARK = "swc-secret-focus";
+
+/** Whether the focused element is a sign-in secret field, for keys pressed into it. */
+export const SECRET_FOCUS_SCRIPT = `(() => {
+  /* ${SECRET_FOCUS_MARK} */
+  let el = document.activeElement;
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  return ${IS_SECRET_FIELD}(el);
+})()`;
+
+export const SECRET_FIELD_REFUSAL =
+  "This is a password or sign-in code field. Only the owner types there: call chrome_sign_in_needed so they sign in themselves, and never type, press or paste a password or code.";
+
 export interface ElementTarget {
   readonly ref?: string | undefined;
   readonly selector?: string | undefined;
@@ -81,7 +106,7 @@ export interface ElementTarget {
  */
 export function locateScript(
   target: ElementTarget,
-  options: { focus?: boolean; clear?: boolean } = {},
+  options: { focus?: boolean; clear?: boolean; refuseSecret?: boolean } = {},
 ): string {
   return `(() => {
   const ref = ${JSON.stringify(target.ref ?? null)};
@@ -94,6 +119,7 @@ export function locateScript(
     return { found: false, error: String(error && error.message || error) };
   }
   if (!el) return { found: false };
+  if (${JSON.stringify(options.refuseSecret === true)} && ${IS_SECRET_FIELD}(el)) return { found: true, secret: true };
   el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   const rect = el.getBoundingClientRect();
   if (${JSON.stringify(options.focus === true)}) {

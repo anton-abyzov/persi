@@ -24,6 +24,10 @@ export interface FakeChrome {
   readonly before: Map<string, (tab: FakeTab | undefined) => void>;
   /** What the element a click targets reads as; null is an element the guard ignores. */
   target: { label: string; context: string; url: string } | null;
+  /** Whether the element typed into is a password or sign-in code field (1715). */
+  secretTarget: boolean;
+  /** Whether the focused element is such a field, for pressed keys. */
+  secretFocus: boolean;
 }
 
 export interface FakeTab {
@@ -61,6 +65,8 @@ export function connectFake(
     tabs,
     before,
     target: null,
+    secretTarget: false,
+    secretFocus: false,
   };
   const reply = (id: number, body: { result?: unknown; error?: string }) =>
     queueMicrotask(() => session.receive(JSON.stringify({ id, ...body })));
@@ -133,6 +139,16 @@ export function connectFake(
               });
             if (expression.includes("swc-describe-target"))
               return reply(message.id, { result: { result: { value: fake.target } } });
+            if (expression.includes("swc-secret-focus"))
+              return reply(message.id, { result: { result: { value: fake.secretFocus } } });
+            if (
+              fake.secretTarget &&
+              expression.includes("scrollIntoView") &&
+              expression.includes("true && (function (el)")
+            )
+              return reply(message.id, {
+                result: { result: { value: { found: true, secret: true } } },
+              });
             if (expression.includes("scrollIntoView"))
               return reply(message.id, {
                 result: { result: { value: { found: true, x: 10, y: 20, width: 5, height: 5 } } },
