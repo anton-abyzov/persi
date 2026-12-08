@@ -20,6 +20,11 @@ const stubs = new Set(
     "components/chat/composerEventScope",
   ].map((path) => NodePath.resolve(appSource, path)),
 );
+const READINESS_IMPORTERS = [
+  "/components/chat/ToolReadinessView.tsx",
+  "/components/chat/ComposerToolReadiness.tsx",
+  "/components/chat/CompactComposerControlsMenu.tsx",
+];
 export default defineConfig({
   root: fixture,
   plugins: [
@@ -36,6 +41,9 @@ export default defineConfig({
           : source.startsWith(".")
             ? NodePath.resolve(NodePath.dirname(importer), source)
             : source;
+        // Stand in only for the readiness files' own imports, so the rest of
+        // the app (the menu's toasts, for one) keeps its real modules.
+        if (!READINESS_IMPORTERS.some((name) => importer.endsWith(name))) return;
         if (stubs.has(target.replace(/\.(tsx?|jsx?)$/, ""))) return mocks;
       },
     },
