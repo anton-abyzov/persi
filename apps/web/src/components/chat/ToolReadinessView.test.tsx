@@ -3,7 +3,7 @@ import { create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@specweave-studio/contracts";
 
-import { ToolReadinessPanel } from "./ComposerToolReadiness";
+import { ToolReadinessPanel } from "./ToolReadinessView";
 import { toolReadiness, type ToolReadinessInput } from "./toolReadiness.logic";
 
 const openSystemSettings = vi.fn(async () => undefined);

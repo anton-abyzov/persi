@@ -1,0 +1,137 @@
+// Headless check of the composer's computer use and Chrome readiness popover in
+// each state, light and dark, at 1280 and 390 px. Run after building:
+//   node node_modules/vite-plus/bin/vp build --config apps/web/tests/tool-readiness/vite.config.ts
+//   node apps/web/tests/tool-readiness/verify.mjs /absolute/owned/report-dir
+import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
+import * as NodeModule from "node:module";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+process.env.PWDEBUG = "0";
+const { chromium } = process.env.STUDIO_PLAYWRIGHT_MODULE
+  ? await import(NodeURL.pathToFileURL(process.env.STUDIO_PLAYWRIGHT_MODULE).href)
+  : NodeModule.createRequire(NodePath.resolve("apps/server/package.json"))("playwright-core");
+const site = NodePath.resolve(
+  process.env.TOOL_READINESS_SITE ?? ".artifacts/tool-readiness/site",
+);
+const output = NodePath.resolve(process.argv[2] ?? ".artifacts/tool-readiness/evidence");
+await NodeFSP.mkdir(output, { recursive: true });
+const MIME = { ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
+const server = NodeHttp.createServer(async (req, res) => {
+  try {
+    const pathname = new URL(req.url, "http://localhost").pathname;
+    const file = NodePath.resolve(site, `.${pathname === "/" ? "/index.html" : pathname}`);
+    if (!file.startsWith(site + NodePath.sep)) return void res.writeHead(403).end();
+    res
+      .writeHead(200, { "Content-Type": MIME[NodePath.extname(file)] ?? "text/html" })
+      .end(await NodeFSP.readFile(file));
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const executablePath = process.env.STUDIO_TEST_CHROMIUM ?? process.env.STUDIO_CHROME;
+const browser = await chromium.launch({
+  headless: true,
+  ...(executablePath ? { executablePath } : {}),
+});
+
+// What each state must show: the chip level, each row's level, the pane
+// controls (button = opens here, text = names the machine) and the Chrome link.
+const EXPECT = {
+  ready: { chip: "ready", computer: "ready", chrome: "ready", text: "without an app card" },
+  "ready-supervised": { chip: "ready", computer: "ready", chrome: "ready", text: "Agents ask before each app" },
+  windows: { chip: "restricted", computer: "unavailable", chrome: "restricted", text: "macOS only", pair: true },
+  "computer-off": { chip: "restricted", computer: "restricted", chrome: "ready", text: "Agent computer access is off" },
+  "missing-permissions": {
+    chip: "restricted",
+    computer: "restricted",
+    chrome: "restricted",
+    buttons: ["screen-recording", "accessibility"],
+    pair: true,
+    text: "Screen Recording and Accessibility on",
+  },
+  "remote-mac": {
+    chip: "unknown",
+    computer: "unknown",
+    chrome: "ready",
+    plain: ["screen-recording", "accessibility"],
+    text: "On Studio Mac: System Settings > Privacy & Security > Accessibility",
+  },
+  "not-owner": { chip: "restricted", computer: "restricted", chrome: "ready", text: "Only the owner of" },
+  locked: { chip: "restricted", computer: "restricted", chrome: "ready", text: "is locked" },
+  "chrome-not-connected": { chip: "restricted", computer: "ready", chrome: "restricted", pair: true, text: "paired on Studio Mac but not connected" },
+  "chrome-missing": { chip: "unavailable", computer: "ready", chrome: "unavailable", text: "Google Chrome is not installed" },
+  offline: { chip: "unknown", computer: "unknown", chrome: "unknown", text: "offline" },
+};
+
+const problems = [];
+const report = [];
+for (const [state, want] of Object.entries(EXPECT)) {
+  for (const theme of ["light", "dark"]) {
+    for (const width of [1280, 390]) {
+      const where = `${state} ${theme} ${width}`;
+      const page = await browser.newPage({ viewport: { width, height: 900 } });
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.goto(`${origin}/?state=${state}&theme=${theme}`);
+      await page.waitForSelector("[data-testid=tool-readiness-panel]");
+      const facts = await page.evaluate(() => {
+        const root = document.documentElement;
+        const panel = document.querySelector("[data-testid=tool-readiness-panel]");
+        const box = panel.getBoundingClientRect();
+        const row = (tool) => document.querySelector(`[data-tool-readiness=${tool}]`);
+        return {
+          chip: document.querySelector("[data-testid=tool-readiness-chip]")?.dataset.level,
+          computer: row("computer-use")?.dataset.level,
+          chrome: row("chrome")?.dataset.level,
+          text: panel.textContent,
+          buttons: [...panel.querySelectorAll("button[data-system-settings-pane]")].map(
+            (node) => node.dataset.systemSettingsPane,
+          ),
+          plain: [...panel.querySelectorAll("[data-system-settings-unavailable]")].map(
+            (node) => node.dataset.systemSettingsPane,
+          ),
+          pair: [...panel.querySelectorAll("a")].some((a) =>
+            a.getAttribute("href").startsWith("/settings/chrome?machine=fixture"),
+          ),
+          sideways: root.scrollWidth > root.clientWidth,
+          inside: box.left >= 0 && box.right <= root.clientWidth + 0.5,
+        };
+      });
+      const fail = (what) => problems.push(`${where}: ${what}`);
+      for (const key of ["chip", "computer", "chrome"])
+        if (facts[key] !== want[key]) fail(`${key} is ${facts[key]}, want ${want[key]}`);
+      if (!facts.text.includes(want.text)) fail(`missing text "${want.text}"`);
+      if (JSON.stringify(facts.buttons) !== JSON.stringify(want.buttons ?? []))
+        fail(`pane buttons ${JSON.stringify(facts.buttons)}`);
+      if (JSON.stringify(facts.plain) !== JSON.stringify(want.plain ?? []))
+        fail(`pane text ${JSON.stringify(facts.plain)}`);
+      if (facts.pair !== (want.pair ?? false)) fail(`Chrome pairing link ${facts.pair}`);
+      if (facts.sideways) fail("sideways scroll");
+      if (!facts.inside) fail("popover off the side");
+      if (errors.length > 0) fail(`page errors: ${errors.join("; ")}`);
+      if (want.buttons && theme === "light" && width === 1280) {
+        await page.click("button[data-system-settings-pane=screen-recording]");
+        const calls = await page.evaluate(() => window.fixtureCalls);
+        if (JSON.stringify(calls) !== JSON.stringify([["openSystemSettings", "screen-recording"]]))
+          fail(`pane click recorded ${JSON.stringify(calls)}`);
+      }
+      const shot = NodePath.join(output, `${state}-${theme}-${width}.png`);
+      await page.screenshot({ path: shot });
+      report.push({ state, theme, width, ...facts, text: undefined, shot });
+      await page.close();
+    }
+  }
+}
+await browser.close();
+server.close();
+await NodeFSP.writeFile(
+  NodePath.join(output, "report.json"),
+  JSON.stringify({ problems, report }, null, 2),
+);
+console.log(`${report.length} views, ${problems.length} problems; evidence in ${output}`);
+for (const problem of problems) console.log(`  ${problem}`);
+process.exit(problems.length === 0 ? 0 : 1);
