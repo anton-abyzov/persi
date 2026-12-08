@@ -1014,9 +1014,9 @@ it.effect("leaves the lock screen and password prompts to the owner, in every mo
           expect(text(result)).toContain(AccessGate.OWNER_SIGN_IN_REFUSAL);
         }
         expect(asked).toHaveLength(0);
-        expect(
-          actions.some((action) => ["type", "key", "click"].includes(action.kind)),
-        ).toBe(false);
+        expect(actions.some((action) => ["type", "key", "click"].includes(action.kind))).toBe(
+          false,
+        );
         // Looking is still fine: the agent can see the Mac is locked.
         expect((yield* call("computer_screenshot", {})).isError).toBe(false);
       }).pipe(Effect.scoped, Effect.provide(layer));
@@ -1024,19 +1024,22 @@ it.effect("leaves the lock screen and password prompts to the owner, in every mo
   });
 });
 
-it.effect("keeps the card in Full access for a name the desktop app resolves to a password app", () => {
-  const { layer, call, asked } = harness({
-    allowed: [],
-    answer: "denied",
-    modes: { runtimeMode: "full-access" },
-    appInfoName: (name) => (name === "com.apple.keychainaccess" ? "Keychain Access" : name),
-  });
-  return Effect.gen(function* () {
-    const result = yield* call("computer_open", { application: "com.apple.keychainaccess" });
-    expect(result.isError).toBe(true);
-    expect(asked.map((card) => card.accessTitle)).toEqual(["Use Keychain Access"]);
-  }).pipe(Effect.scoped, Effect.provide(layer));
-});
+it.effect(
+  "keeps the card in Full access for a name the desktop app resolves to a password app",
+  () => {
+    const { layer, call, asked } = harness({
+      allowed: [],
+      answer: "denied",
+      modes: { runtimeMode: "full-access" },
+      appInfoName: (name) => (name === "com.apple.keychainaccess" ? "Keychain Access" : name),
+    });
+    return Effect.gen(function* () {
+      const result = yield* call("computer_open", { application: "com.apple.keychainaccess" });
+      expect(result.isError).toBe(true);
+      expect(asked.map((card) => card.accessTitle)).toEqual(["Use Keychain Access"]);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);
 
 it.effect("refuses Full access input named at an app while the lock screen is in front", () => {
   const { layer, call, actions, asked } = harness({

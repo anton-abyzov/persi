@@ -36,12 +36,21 @@ describe("consoleRefusal", () => {
   const locked = { locked: true, secureInputPid: undefined } as const;
 
   it("refuses screenshots and every input on a locked Mac, named app or not", () => {
-    for (const kind of ["screenshot", "click", "move", "drag", "scroll", "type", "key", "open"] as const) {
+    for (const kind of [
+      "screenshot",
+      "click",
+      "move",
+      "drag",
+      "scroll",
+      "type",
+      "key",
+      "open",
+    ] as const) {
       expect(consoleRefusal(kind, locked, "unlocked")).toBe(COMPUTER_USE_LOCKED_REFUSAL);
       // A lock event counts even when the registry could not be read.
-      expect(
-        consoleRefusal(kind, { locked: undefined, secureInputPid: undefined }, "locked"),
-      ).toBe(COMPUTER_USE_LOCKED_REFUSAL);
+      expect(consoleRefusal(kind, { locked: undefined, secureInputPid: undefined }, "locked")).toBe(
+        COMPUTER_USE_LOCKED_REFUSAL,
+      );
     }
     // Reading app names and status changes nothing on screen.
     for (const kind of ["status", "appInfo", "appAt"] as const)
@@ -62,7 +71,9 @@ describe("consoleRefusal", () => {
   it("lets everything run on an unlocked Mac, and on a probe that could not tell", () => {
     for (const kind of ["screenshot", "click", "type", "key"] as const) {
       expect(consoleRefusal(kind, open, "unlocked")).toBeNull();
-      expect(consoleRefusal(kind, { locked: undefined, secureInputPid: undefined }, "unknown")).toBeNull();
+      expect(
+        consoleRefusal(kind, { locked: undefined, secureInputPid: undefined }, "unknown"),
+      ).toBeNull();
     }
   });
 });

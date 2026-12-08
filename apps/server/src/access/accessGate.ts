@@ -68,7 +68,8 @@ const OWNER_SIGN_IN_APPS: ReadonlySet<string> = new Set(
 const plainAppKey = (name: string) => appGrantKey(name.trim().replace(/\.app$/i, ""));
 
 /** Whether an app is a macOS sign-in or password prompt only the owner types into. */
-export const isOwnerSignInApp = (name: string): boolean => OWNER_SIGN_IN_APPS.has(plainAppKey(name));
+export const isOwnerSignInApp = (name: string): boolean =>
+  OWNER_SIGN_IN_APPS.has(plainAppKey(name));
 
 export const OWNER_SIGN_IN_REFUSAL =
   "This is a macOS sign-in or password prompt (or the Mac is locked). Only the owner types there: ask them to unlock or answer it on that Mac, then take a new screenshot.";
