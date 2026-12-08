@@ -7,6 +7,7 @@ import {
   isComputerUseSupportedHostPlatform,
 } from "@specweave-studio/contracts";
 import { teamRulesToolRefusal } from "@specweave-studio/shared/teamRules";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import { currentTeamRules } from "../teamRules/TeamRules.ts";
@@ -52,25 +53,24 @@ export const makeComputerUseReadiness = (
 ) =>
   Effect.gen(function* () {
     const platform = computerUseHostPlatformFor(options.nodePlatform);
-    const now = () => new Date().toISOString();
+    const stamp = (fields: Omit<ComputerUseReadiness, "platform" | "checkedAt">) =>
+      Effect.map(DateTime.now, (now): ComputerUseReadiness => ({
+        ...fields,
+        platform,
+        checkedAt: DateTime.formatIso(now),
+      }));
     let last: Pick<ComputerUseReadiness, "permissions" | "locked" | "screenSaver"> = {};
     const probe = broker.invoke({ kind: "status" }).pipe(
+      Effect.map((result) => {
+        last = { permissions: result.permissions, ...lockFacts(result) };
+        return { state: "ready" as const, ...last };
+      }),
       Effect.timeoutOrElse({
         duration: options.timeoutMs ?? READINESS_PROBE_TIMEOUT_MS,
-        orElse: () =>
-          Effect.succeed({
-            state: "busy",
-            platform,
-            ...last,
-            checkedAt: now(),
-          } satisfies ComputerUseReadiness),
+        orElse: () => Effect.sync(() => ({ state: "busy" as const, ...last })),
       }),
-      Effect.map((result): ComputerUseReadiness => {
-        if ("state" in result) return result;
-        last = { permissions: result.permissions, ...lockFacts(result) };
-        return { state: "ready", platform, ...last, checkedAt: now() };
-      }),
-      Effect.catch(() => Effect.succeed({ state: "error", platform, checkedAt: now() } as const)),
+      Effect.catch(() => Effect.succeed({ state: "error" as const })),
+      Effect.flatMap(stamp),
     );
     const shared = yield* Effect.cachedWithTTL(
       probe,
@@ -78,11 +78,10 @@ export const makeComputerUseReadiness = (
     );
     return Effect.gen(function* () {
       const refused = teamRulesToolRefusal(yield* currentTeamRules, "computerUse");
-      if (refused !== null) return { state: "team-rules", platform, checkedAt: now() } as const;
+      if (refused !== null) return yield* stamp({ state: "team-rules" });
       if (!isComputerUseSupportedHostPlatform(platform))
-        return { state: "unsupported", platform, checkedAt: now() } as const;
-      if (!(yield* broker.hasHost))
-        return { state: "no-host", platform, checkedAt: now() } as const;
+        return yield* stamp({ state: "unsupported" });
+      if (!(yield* broker.hasHost)) return yield* stamp({ state: "no-host" });
       return yield* shared;
     });
   });
