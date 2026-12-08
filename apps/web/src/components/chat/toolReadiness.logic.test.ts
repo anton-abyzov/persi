@@ -60,15 +60,13 @@ describe("toolReadiness", () => {
   });
 
   it("names team rules and the off switch", () => {
-    expect(item(withComputer({ teamRulesLocked: true }), "computer-use").level).toBe(
-      "unavailable",
-    );
+    expect(item(withComputer({ teamRulesLocked: true }), "computer-use").level).toBe("unavailable");
     const off = item(withComputer({ enabled: false }), "computer-use");
     expect(off.level).toBe("restricted");
     expect(off.settings).toBe("computer-access");
-    expect(item({ ...withComputer({ enabled: false }), owner: false }, "computer-use").settings).toBe(
-      null,
-    );
+    expect(
+      item({ ...withComputer({ enabled: false }), owner: false }, "computer-use").settings,
+    ).toBe(null);
   });
 
   it("links the owner to each missing macOS pane on this Mac", () => {

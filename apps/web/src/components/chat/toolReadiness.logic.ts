@@ -92,17 +92,29 @@ export const NOT_OWNER_PANE_NOTE =
 function computerItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadinessItem {
   const base = { tool: "computer-use" as const, panes: [], settings: null, detail: null };
   if (!input.online) {
-    return { ...base, level: "unknown", summary: "{machine} is offline, so its status is unknown." };
+    return {
+      ...base,
+      level: "unknown",
+      summary: "{machine} is offline, so its status is unknown.",
+    };
   }
   if (input.os === undefined) {
     return { ...base, level: "unknown", summary: "Checking {machine}." };
   }
   const platform = computerUseHostPlatformFor(input.os);
   if (!isComputerUseSupportedHostPlatform(platform)) {
-    return { ...base, level: "unavailable", summary: computerUseUnsupportedPlatformReason(platform) };
+    return {
+      ...base,
+      level: "unavailable",
+      summary: computerUseUnsupportedPlatformReason(platform),
+    };
   }
   if (input.computer.teamRulesLocked) {
-    return { ...base, level: "unavailable", summary: "Team rules turn computer use off on {machine}." };
+    return {
+      ...base,
+      level: "unavailable",
+      summary: "Team rules turn computer use off on {machine}.",
+    };
   }
   if (input.computer.enabled === undefined) {
     return { ...base, level: "unknown", summary: "Checking {machine}." };
@@ -172,7 +184,11 @@ function chromeItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadine
   const base = { tool: "chrome" as const, panes: [], settings: null, detail: null };
   switch (input.chrome.kind) {
     case "offline":
-      return { ...base, level: "unknown", summary: "{machine} is offline, so Chrome's status is unknown." };
+      return {
+        ...base,
+        level: "unknown",
+        summary: "{machine} is offline, so Chrome's status is unknown.",
+      };
     case "loading":
       return { ...base, level: "unknown", summary: "Checking Chrome on {machine}." };
     case "not-allowed":

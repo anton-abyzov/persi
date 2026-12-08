@@ -178,14 +178,19 @@ function ReadinessRow({
         <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
           {tx(TOOL_NAME[item.tool])}
           <span
-            className={cn("rounded-full px-1.5 py-px text-2xs/4 font-medium", LEVEL_CLASS[item.level])}
+            className={cn(
+              "rounded-full px-1.5 py-px text-2xs/4 font-medium",
+              LEVEL_CLASS[item.level],
+            )}
           >
             {tx(LEVEL_LABEL[item.level])}
           </span>
         </p>
         <p className="text-xs text-muted-foreground">{renderRich(tx(item.summary), { machine })}</p>
         {item.detail ? (
-          <p className="text-xs text-muted-foreground">{renderRich(tx(item.detail), { machine })}</p>
+          <p className="text-xs text-muted-foreground">
+            {renderRich(tx(item.detail), { machine })}
+          </p>
         ) : null}
         {item.panes.length > 0 ? (
           <div className="flex flex-col items-start gap-0.5">
