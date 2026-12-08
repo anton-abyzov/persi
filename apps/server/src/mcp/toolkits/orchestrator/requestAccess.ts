@@ -162,7 +162,12 @@ export const requestAccess = (
       ...(result.status === "allowed" && result.scope !== undefined ? { scope: result.scope } : {}),
       allowed: result.status === "allowed" ? labels : [],
       ...(result.status === "allowed" && !result.asked
-        ? { note: "Everything you asked for was already allowed." }
+        ? {
+            note:
+              result.byFullAccess === true
+                ? "Allowed by this thread's Full access, with no card. Nothing was saved: if the thread leaves Full access, the user is asked again."
+                : "Everything you asked for was already allowed.",
+          }
         : {}),
     } satisfies OrchestratorMcpRequestAccessResult;
   });

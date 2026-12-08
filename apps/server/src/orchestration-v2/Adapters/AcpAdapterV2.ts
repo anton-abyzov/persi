@@ -788,9 +788,19 @@ interface AcpMcpContext {
   readonly authorization?: string;
 }
 
-function acpMcpContext(threadId: ThreadId | null, self: SelfInvocation): AcpMcpContext {
+/**
+ * The thread's studio-code attachment for this adapter's own provider
+ * instance (1715): after a provider switch, a lingering runtime of the old
+ * instance never picks up the new instance's credential, as Claude already
+ * reads it.
+ */
+function acpMcpContext(
+  threadId: ThreadId | null,
+  self: SelfInvocation,
+  providerInstanceId: ProviderInstanceId,
+): AcpMcpContext {
   if (threadId === null) return { servers: [], acpServers: [], httpServers: [] };
-  const session = McpProviderSession.readMcpProviderSession(threadId);
+  const session = McpProviderSession.readMcpProviderSession(threadId, providerInstanceId);
   if (session === undefined) {
     return { servers: [], acpServers: [], httpServers: [] };
   }
@@ -865,8 +875,9 @@ function acpTerminalEnvironment(
   self: SelfInvocation,
   flavor: Pick<AcpAdapterV2Flavor, "driver" | "specweaveTool">,
   manualWorktreesBlocked: boolean | string | undefined,
+  providerInstanceId: ProviderInstanceId,
 ): NodeJS.ProcessEnv | undefined {
-  const processEnvironment = acpMcpContext(threadId, self).processEnvironment;
+  const processEnvironment = acpMcpContext(threadId, self, providerInstanceId).processEnvironment;
   const agentEnvironment = acpAgentEnvironment(threadId, flavor, manualWorktreesBlocked);
   return processEnvironment === undefined && agentEnvironment === undefined
     ? undefined
@@ -876,12 +887,17 @@ function acpTerminalEnvironment(
 function acpMcpServers(
   threadId: ThreadId | null,
   self: SelfInvocation,
+  providerInstanceId: ProviderInstanceId,
 ): ReadonlyArray<EffectAcpSchema.McpServer> {
-  return acpMcpContext(threadId, self).servers;
+  return acpMcpContext(threadId, self, providerInstanceId).servers;
 }
 
-function acpMcpActivation(threadId: ThreadId | null, self: SelfInvocation) {
-  const context = acpMcpContext(threadId, self);
+function acpMcpActivation(
+  threadId: ThreadId | null,
+  self: SelfInvocation,
+  providerInstanceId: ProviderInstanceId,
+) {
+  const context = acpMcpContext(threadId, self, providerInstanceId);
   return {
     mcpServers: context.servers,
     acpMcpServers: context.acpServers,
@@ -1905,6 +1921,7 @@ export function makeAcpAdapterV2(
             self,
             flavor,
             input.runtimePolicy.manualWorktreesBlocked,
+            options.instanceId,
           ),
           claimUnknownSession: input.initialNativeThreadId === undefined,
           sessionId: input.initialNativeThreadId ?? null,
@@ -1919,6 +1936,7 @@ export function makeAcpAdapterV2(
               self,
               flavor,
               input.runtimePolicy.manualWorktreesBlocked,
+              options.instanceId,
             ),
             claimUnknownSession: false,
             sessionId: sessionId ?? null,
@@ -1931,6 +1949,7 @@ export function makeAcpAdapterV2(
               self,
               flavor,
               input.runtimePolicy.manualWorktreesBlocked,
+              options.instanceId,
             ),
             claimUnknownSession: true,
             sessionId: null,
@@ -1945,6 +1964,7 @@ export function makeAcpAdapterV2(
             self,
             flavor,
             input.runtimePolicy.manualWorktreesBlocked,
+            options.instanceId,
           );
           pendingTerminalEnvironment = null;
           if (environment === undefined) {
@@ -2512,7 +2532,7 @@ export function makeAcpAdapterV2(
           onTermination: AcpAdapterV2RuntimeInput["onTermination"] = () =>
             handleRuntimeTerminationAtGeneration(runtimeGeneration),
         ): AcpAdapterV2RuntimeInput => {
-          const mcpContext = acpMcpContext(threadId, self);
+          const mcpContext = acpMcpContext(threadId, self, options.instanceId);
           const agentEnvironment = acpAgentEnvironment(
             threadId,
             flavor,
@@ -6646,14 +6666,11 @@ export function makeAcpAdapterV2(
           threadId: ThreadId | null,
           scope: Scope.Scope,
         ) {
-          const mcpContext = acpMcpContext(threadId, self);
+          const mcpContext = acpMcpContext(threadId, self, options.instanceId);
           if (mcpContext.endpoint === undefined || mcpContext.authorization === undefined) {
             return undefined;
           }
-          const providerInstanceId =
-            threadId === null
-              ? undefined
-              : McpProviderSession.readMcpProviderSession(threadId)?.providerInstanceId;
+          const providerInstanceId = threadId === null ? undefined : options.instanceId;
           const mcpBridge = yield* makeAcpMcpOverAcpBridge({
             endpoint: mcpContext.endpoint,
             authorization: mcpContext.authorization,
@@ -6973,7 +6990,7 @@ export function makeAcpAdapterV2(
               detail: `ACP session ${sessionId} was retired: its restored history is invalid for the model`,
             });
           }
-          const activationOptions = acpMcpActivation(threadId, self);
+          const activationOptions = acpMcpActivation(threadId, self, options.instanceId);
           prepareTerminalEnvironment(threadId, sessionId);
           const activated = canLoadSession
             ? yield* runtime.loadSession(sessionId, activationOptions)
@@ -7396,7 +7413,7 @@ export function makeAcpAdapterV2(
           const prompt: Array<EffectAcpSchema.ContentBlock> = [];
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
-            hasStudioMcp: acpMcpServers(turnInput.threadId, self).length > 0,
+            hasStudioMcp: acpMcpServers(turnInput.threadId, self, options.instanceId).length > 0,
             isCoordinator: turnInput.runtimePolicy.isCoordinator,
           } satisfies StudioAcpInstructionState;
           const previousInstructionState = (yield* Ref.get(promptInstructionStates)).get(sessionId);
@@ -8653,7 +8670,7 @@ export function makeAcpAdapterV2(
                     prepareTerminalEnvironment(snapshotInput.providerThread.appThreadId, sessionId);
                     const activated = yield* runtime.loadSession(
                       sessionId,
-                      acpMcpActivation(snapshotInput.providerThread.appThreadId, self),
+                      acpMcpActivation(snapshotInput.providerThread.appThreadId, self, options.instanceId),
                     );
                     rememberTerminalEnvironment(
                       activated.sessionId,
@@ -8816,7 +8833,7 @@ export function makeAcpAdapterV2(
                   prepareTerminalEnvironment(forkInput.targetThreadId);
                   const forked = yield* runtime.forkSession(
                     sourceSessionId,
-                    acpMcpActivation(forkInput.targetThreadId, self),
+                    acpMcpActivation(forkInput.targetThreadId, self, options.instanceId),
                   );
                   rememberTerminalEnvironment(forked.sessionId, forkInput.targetThreadId);
                   yield* Ref.set(activeSessionId, forked.sessionId);

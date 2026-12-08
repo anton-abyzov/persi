@@ -18,6 +18,8 @@ import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { AccessRequestCardInput } from "../mcp/OrchestratorMcpService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as AccessGate from "./accessGate.ts";
 import * as AccessRequests from "./AccessRequests.ts";
 
@@ -72,9 +74,22 @@ describe("ensureAccess", () => {
       readonly status: "allowed" | "denied";
       readonly scope?: "thread" | "machine";
     };
+    /** The calling thread's record; without one there is no thread service, as before 1715. */
+    readonly shell?: Parameters<typeof liveThreadShell>[1] | "unreadable";
   }) => {
     const asked: Array<AccessRequestCardInput> = [];
+    const shell = input.shell;
+    const threads =
+      shell === undefined
+        ? Layer.empty
+        : Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) =>
+              shell === "unreadable"
+                ? Effect.fail(new Error("unreadable") as never)
+                : Effect.succeed(liveThreadShell(id, shell)),
+          });
     const layer = Layer.mergeAll(
+      threads,
       Layer.mock(AccessRequests.AccessRequests)({
         isAllowed: (_threadId, key) => Effect.succeed(input.allowed.includes(key)),
       }),
@@ -124,6 +139,55 @@ describe("ensureAccess", () => {
       assert.equal(asked[0]!.accessTitle, "Use Finder and control iPhone");
       assert.equal(asked[0]!.reason, "To check the shopping list.");
       assert.equal(asked[0]!.timeoutMs, 5_000);
+    }),
+  );
+
+  it.effect("lets Full access allow ordinary apps without a card, and saves nothing", () =>
+    Effect.gen(function* () {
+      const { result, asked } = yield* run({
+        allowed: [],
+        subjects: [app("Notes"), app("Finder")],
+        shell: { runtimeMode: "full-access" },
+      });
+      assert.deepEqual(result, { status: "allowed", asked: false, byFullAccess: true });
+      assert.equal(asked.length, 0);
+    }),
+  );
+
+  it.effect("still asks Full access for devices and password apps, in one card", () =>
+    Effect.gen(function* () {
+      const { result, asked } = yield* run({
+        allowed: [],
+        subjects: [app("Notes"), device("iPhone"), app("Keychain Access")],
+        shell: { runtimeMode: "full-access" },
+        answer: { status: "allowed", scope: "thread" },
+      });
+      assert.deepEqual(result, {
+        status: "allowed",
+        asked: true,
+        scope: "thread",
+        byFullAccess: true,
+      });
+      assert.deepEqual(
+        asked[0]!.subjects.map((subject) => subject.key),
+        [device("iPhone").key, app("Keychain Access").key],
+      );
+    }),
+  );
+
+  it.effect("asks every other mode, Plan, a thread between turns and an unreadable thread", () =>
+    Effect.gen(function* () {
+      for (const shell of [
+        { runtimeMode: "approval-required" as const },
+        { runtimeMode: "auto-accept-edits" as const },
+        { runtimeMode: "auto" as const },
+        { runtimeMode: "full-access" as const, interactionMode: "plan" as const },
+        { runtimeMode: "full-access" as const, activeRunId: null },
+        "unreadable" as const,
+      ]) {
+        const { asked } = yield* run({ allowed: [], subjects: [app("Notes")], shell });
+        assert.equal(asked.length, 1, JSON.stringify(shell));
+      }
     }),
   );
 

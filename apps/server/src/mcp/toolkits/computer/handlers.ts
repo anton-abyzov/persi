@@ -240,13 +240,29 @@ const requireAppAccess = (
     ) {
       return yield* new ComputerUseToolError({ reason: AccessGate.SELF_CONTROL_REFUSAL });
     }
+    // The lock screen and password prompts are the owner's to type into (1715).
+    if ((input || action.kind === "open") && names.some(AccessGate.isOwnerSignInApp)) {
+      return yield* new ComputerUseToolError({ reason: AccessGate.OWNER_SIGN_IN_REFUSAL });
+    }
     // Bringing SpecWithCode forward changes nothing in it; input there is refused above.
     if (action.kind === "open" && names.every(AccessGate.isSpecWithCodeApp)) return names;
     const access = yield* AccessRequests.AccessRequests;
-    const isAllowed = (name: string) =>
+    const grantedTo = (name: string) =>
       access.isAllowed(
         threadId as Parameters<typeof access.isAllowed>[0],
         AccessGate.appGrantKey(name),
+      );
+    // Full access stands in for the Allow on ordinary apps, read per call and never saved.
+    let fullAccess: boolean | undefined;
+    const coveredByFullAccess = (name: string) =>
+      Effect.gen(function* () {
+        if (!AccessGate.fullAccessCoversAppName(name)) return false;
+        fullAccess ??= yield* AccessGate.callerInFullAccess(scope);
+        return fullAccess;
+      });
+    const isAllowed = (name: string) =>
+      grantedTo(name).pipe(
+        Effect.flatMap((granted) => (granted ? Effect.succeed(true) : coveredByFullAccess(name))),
       );
     // Already allowed by name: no lookup and no card.
     const missing: Array<string> = [];
@@ -283,6 +299,9 @@ const requireAppAccess = (
     const grantedKeys = new Set(subjects.map((subject) => subject.key));
     const now = yield* targetApps(action, broker, threadId);
     for (const name of now) {
+      if (AccessGate.isOwnerSignInApp(name)) {
+        return yield* new ComputerUseToolError({ reason: AccessGate.OWNER_SIGN_IN_REFUSAL });
+      }
       if (AccessGate.isSpecWithCodeApp(name)) {
         return yield* new ComputerUseToolError({
           reason: `The app in front changed while the user was answering: SpecWithCode is there now. ${AccessGate.SELF_CONTROL_REFUSAL} Bring ${labels} forward with computer_open, then try again.`,

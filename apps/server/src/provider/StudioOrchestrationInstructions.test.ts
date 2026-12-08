@@ -152,12 +152,17 @@ describe("SpecWithCode orchestration provider instructions", () => {
     assert.include(needs, "an Xcode build will fail there");
   });
 
-  it("asks for app and device access before computer or device use", () => {
-    assert.include(
-      STUDIO_CODE_ORCHESTRATION_INSTRUCTIONS,
-      "call `request_access` with the apps and devices",
-    );
-    assert.include(STUDIO_CODE_ORCHESTRATION_INSTRUCTIONS, "Deny means stop asking this turn");
+  it("lets Full access cover ordinary apps and keeps the other asks and confirmations", () => {
+    for (const phrase of [
+      "The server decides access on each call",
+      "in a thread on Full access, ordinary apps run without a card",
+      "always for password apps, simulators and `permission`",
+      "call `request_access` with a one-sentence reason first",
+      "Deny means stop asking this turn",
+      "Never type into the lock screen or a password prompt",
+      "confirm with the user before payments, public posts, sending messages or deletions in every mode",
+    ])
+      assert.include(STUDIO_CODE_ORCHESTRATION_INSTRUCTIONS, phrase);
   });
 
   it("asks for an increment on launches in a SpecWeave project and a link to its spec", () => {

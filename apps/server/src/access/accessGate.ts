@@ -11,11 +11,13 @@ import {
 } from "@specweave-studio/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import * as ComputerUseBroker from "../computerUse/ComputerUseBroker.ts";
 import { thisMachineLabel } from "../environment/thisMachineLabel.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as AccessRequests from "./AccessRequests.ts";
 
 export const APP_ACCESS_DETAIL = "See and control its windows";
@@ -51,6 +53,74 @@ export function isSpecWithCodeApp(name: string): boolean {
 
 /** The grant key an app name maps to, before any lookup. */
 export const appGrantKey = (name: string) => accessGrantKey("app", name);
+
+/**
+ * macOS sign-in and password prompts: the lock screen, the screen saver over
+ * it, administrator prompts and Touch ID sheets. The owner types into these
+ * (1715): agents never click, type or press keys in them, whatever the
+ * thread's mode or grants, so a locked Mac blocks control.
+ */
+const OWNER_SIGN_IN_APPS: ReadonlySet<string> = new Set(
+  ["loginwindow", "ScreenSaverEngine", "SecurityAgent", "coreautha", "coreauthd"].map(appGrantKey),
+);
+
+/** Whether an app is a macOS sign-in or password prompt only the owner types into. */
+export const isOwnerSignInApp = (name: string): boolean =>
+  OWNER_SIGN_IN_APPS.has(appGrantKey(name.trim().replace(/\.app$/i, "")));
+
+export const OWNER_SIGN_IN_REFUSAL =
+  "This is a macOS sign-in or password prompt (or the Mac is locked). Only the owner types there: ask them to unlock or answer it on that Mac, then take a new screenshot.";
+
+/**
+ * Apps whose use hands over saved passwords. Full access does not cover them:
+ * the thread still asks on a card (1715 AC-02).
+ */
+const CREDENTIAL_APPS: ReadonlySet<string> = new Set(
+  ["Keychain Access", "Passwords"].map(appGrantKey),
+);
+
+/**
+ * Whether the calling thread's Full access stands in for the person's Allow
+ * on this subject: ordinary apps, which are always on this machine (the
+ * desktop this server drives; `hostLabel` only names it). Devices, permissions
+ * (Full Disk Access) and credential apps keep their card.
+ */
+export const fullAccessCovers = (subject: AccessRequestSubject): boolean =>
+  subject.kind === "app" &&
+  !CREDENTIAL_APPS.has(subject.key) &&
+  !CREDENTIAL_APPS.has(appGrantKey(subject.label)) &&
+  !OWNER_SIGN_IN_APPS.has(subject.key);
+
+/** The same, for an app named before its lookup. */
+export const fullAccessCoversAppName = (name: string): boolean =>
+  !CREDENTIAL_APPS.has(appGrantKey(name)) && !isOwnerSignInApp(name);
+
+/**
+ * Whether the calling thread is in Full access right now, read from its own
+ * record for each call and never from the credential or tool arguments
+ * (1715): Full access with the Default interaction mode, a turn running, and
+ * the calling provider still the one that runs it. A thread lowered since its
+ * last call is asked again; anything that cannot be read counts as not.
+ */
+export const callerInFullAccess = (scope: {
+  readonly thread: { readonly threadId: string; readonly providerInstanceId: string };
+}) =>
+  Effect.gen(function* () {
+    const threads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
+    if (Option.isNone(threads)) return false;
+    const shell = yield* threads.value
+      .getThreadShell(scope.thread.threadId as Parameters<typeof threads.value.getThreadShell>[0])
+      .pipe(Effect.orElseSucceed(() => null));
+    return (
+      shell !== null &&
+      shell.deletedAt === null &&
+      shell.archivedAt === null &&
+      shell.runtimeMode === "full-access" &&
+      shell.interactionMode === "default" &&
+      shell.activeRunId !== null &&
+      shell.providerInstanceId === scope.thread.providerInstanceId
+    );
+  });
 
 const APP_SUBJECT_TTL_MS = 10 * 60 * 1000;
 const APP_SUBJECT_CACHE_MAX = 100;
@@ -140,12 +210,20 @@ export function accessTitle(subjects: ReadonlyArray<AccessRequestSubject>): stri
 }
 
 export type AccessGateResult =
-  | { readonly status: "allowed"; readonly asked: boolean; readonly scope?: "thread" | "machine" }
+  | {
+      readonly status: "allowed";
+      readonly asked: boolean;
+      readonly scope?: "thread" | "machine";
+      /** Some subjects were allowed by the thread's Full access, not a card; nothing was saved. */
+      readonly byFullAccess?: true;
+    }
   | { readonly status: "denied" | "cancelled" | "timed_out"; readonly asked: true };
 
 /**
  * Asks the user for the subjects this thread may not use yet, in one card.
- * Nothing to ask means allowed without a card.
+ * Nothing to ask means allowed without a card. A thread in Full access is not
+ * asked for ordinary apps on this machine (`fullAccessCovers`); that allow is
+ * never saved as a grant, so it ends when the thread leaves Full access.
  */
 export const ensureAccess = (input: {
   readonly scope: McpInvocationScope & { readonly thread: { readonly threadId: string } };
@@ -163,6 +241,14 @@ export const ensureAccess = (input: {
       if (!(yield* access.isAllowed(threadId, subject.key))) missing.push(subject);
     }
     if (missing.length === 0) return { status: "allowed", asked: false } as AccessGateResult;
+    let byFullAccess = false;
+    if (missing.some(fullAccessCovers) && (yield* callerInFullAccess(input.scope))) {
+      const before = missing.length;
+      missing.splice(0, missing.length, ...missing.filter((subject) => !fullAccessCovers(subject)));
+      byFullAccess = missing.length < before;
+    }
+    if (missing.length === 0)
+      return { status: "allowed", asked: false, byFullAccess: true } as AccessGateResult;
     const service = yield* OrchestratorMcpService.OrchestratorMcpService;
     const result = yield* service.requestAccess(input.scope, {
       accessTitle: accessTitle(missing),
@@ -176,6 +262,7 @@ export const ensureAccess = (input: {
           status: "allowed",
           asked: true,
           ...(result.scope === undefined ? {} : { scope: result.scope }),
+          ...(byFullAccess ? { byFullAccess: true } : {}),
         } as AccessGateResult)
       : ({ status: result.status, asked: true } as AccessGateResult);
   });
