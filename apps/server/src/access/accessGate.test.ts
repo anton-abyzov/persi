@@ -175,6 +175,20 @@ describe("ensureAccess", () => {
     }),
   );
 
+  it.effect("does not cover SpecWithCode, sign-in prompts or credential apps named with .app", () =>
+    Effect.gen(function* () {
+      const { asked } = yield* run({
+        allowed: [],
+        subjects: [app("SpecWithCode"), app("loginwindow"), app("Passwords.app")],
+        shell: { runtimeMode: "full-access" },
+      });
+      assert.deepEqual(
+        asked[0]!.subjects.map((subject) => subject.label),
+        ["SpecWithCode", "loginwindow", "Passwords.app"],
+      );
+    }),
+  );
+
   it.effect("asks every other mode, Plan, a thread between turns and an unreadable thread", () =>
     Effect.gen(function* () {
       for (const shell of [

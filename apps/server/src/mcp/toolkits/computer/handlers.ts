@@ -253,20 +253,36 @@ const requireAppAccess = (
         AccessGate.appGrantKey(name),
       );
     // Full access stands in for the Allow on ordinary apps, read per call and never saved.
+    // The agent's name is looked up first, so an alias of a refused app is not covered.
     let fullAccess: boolean | undefined;
+    let usedFullAccess = false;
     const coveredByFullAccess = (name: string) =>
       Effect.gen(function* () {
         if (!AccessGate.fullAccessCoversAppName(name)) return false;
         fullAccess ??= yield* AccessGate.callerInFullAccess(scope);
-        return fullAccess;
+        if (!fullAccess) return false;
+        const covered = AccessGate.fullAccessCovers(yield* AccessGate.appSubject(name));
+        if (covered) usedFullAccess = true;
+        return covered;
       });
     const isAllowed = (name: string) =>
       grantedTo(name).pipe(
         Effect.flatMap((granted) => (granted ? Effect.succeed(true) : coveredByFullAccess(name))),
       );
-    // Already allowed by name: no lookup and no card.
     const missing: Array<string> = [];
     for (const name of names) if (!(yield* isAllowed(name))) missing.push(name);
+    // With no card shown, input named at an app (or a captured window) still
+    // never runs while a sign-in prompt or the lock screen is in front.
+    if (input && usedFullAccess) {
+      const status = yield* broker.invoke({ kind: "status" }, { threadId });
+      if (
+        status.frontmostApplication !== undefined &&
+        AccessGate.isOwnerSignInApp(status.frontmostApplication)
+      ) {
+        return yield* new ComputerUseToolError({ reason: AccessGate.OWNER_SIGN_IN_REFUSAL });
+      }
+    }
+    // Already allowed by name: no lookup and no card.
     if (missing.length === 0) return names;
 
     const subjects: Array<AccessRequestSubject> = [];

@@ -82,6 +82,8 @@ const harness = (input: {
    * are the ones a supervised thread sees.
    */
   readonly modes?: { runtimeMode: RuntimeMode; interactionMode?: "default" | "plan" };
+  /** The name the desktop app reports for an app the agent named; the same name by default. */
+  readonly appInfoName?: (name: string) => string;
 }) => {
   const modes = input.modes ?? { runtimeMode: "auto" as RuntimeMode };
   AccessGate.clearAppSubjectCache();
@@ -120,7 +122,12 @@ const harness = (input: {
                 : { backgroundFieldSelected: input.backgroundFieldSelected }),
             };
             if (action.kind === "appInfo") {
-              return Effect.succeed({ ...front, application: { name: action.application } });
+              return Effect.succeed({
+                ...front,
+                application: {
+                  name: (input.appInfoName ?? ((name) => name))(action.application),
+                },
+              });
             }
             if (action.kind === "appAt") {
               return Effect.gen(function* () {
@@ -896,8 +903,15 @@ it.effect("works in an ordinary app without a card when the thread is in Full ac
     const opened = yield* call("computer_open", { application: "Calendar" });
     expect(opened.isError).toBe(false);
     expect(asked).toHaveLength(0);
-    // No card means no lookup for one either.
-    expect(actions.map((action) => action.kind)).toEqual(["status", "type", "open"]);
+    // The named app is looked up, and input checks what is in front once more.
+    expect(actions.map((action) => action.kind)).toEqual([
+      "status",
+      "appInfo",
+      "status",
+      "type",
+      "appInfo",
+      "open",
+    ]);
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
@@ -935,20 +949,26 @@ it.effect("keeps the card for Full access in Plan mode and for the other runtime
   });
 });
 
-it.effect("keeps the card for password apps in Full access", () => {
+it.effect("keeps the card for System Settings and password apps in Full access", () => {
   const { layer, call, asked } = harness({
     allowed: [],
     answer: "denied",
     modes: { runtimeMode: "full-access" },
   });
   return Effect.gen(function* () {
-    for (const application of ["Keychain Access", "Passwords"]) {
+    for (const application of ["Keychain Access", "Passwords", "Keychain Access.app"]) {
       const result = yield* call("computer_open", { application });
       expect(result.isError).toBe(true);
     }
+    const settings = yield* call("computer_open", {
+      url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+    });
+    expect(settings.isError).toBe(true);
     expect(asked.map((card) => card.accessTitle)).toEqual([
       "Use Keychain Access",
       "Use Passwords",
+      "Use Keychain Access.app",
+      "Use System Settings",
     ]);
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
@@ -1002,4 +1022,34 @@ it.effect("leaves the lock screen and password prompts to the owner, in every mo
       }).pipe(Effect.scoped, Effect.provide(layer));
     }
   });
+});
+
+it.effect("keeps the card in Full access for a name the desktop app resolves to a password app", () => {
+  const { layer, call, asked } = harness({
+    allowed: [],
+    answer: "denied",
+    modes: { runtimeMode: "full-access" },
+    appInfoName: (name) => (name === "com.apple.keychainaccess" ? "Keychain Access" : name),
+  });
+  return Effect.gen(function* () {
+    const result = yield* call("computer_open", { application: "com.apple.keychainaccess" });
+    expect(result.isError).toBe(true);
+    expect(asked.map((card) => card.accessTitle)).toEqual(["Use Keychain Access"]);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("refuses Full access input named at an app while the lock screen is in front", () => {
+  const { layer, call, actions, asked } = harness({
+    allowed: [],
+    answer: "allowed",
+    frontmost: ["loginwindow"],
+    modes: { runtimeMode: "full-access" },
+  });
+  return Effect.gen(function* () {
+    const result = yield* call("computer_type", { text: "hunter2", application: "Notes" });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain(AccessGate.OWNER_SIGN_IN_REFUSAL);
+    expect(asked).toHaveLength(0);
+    expect(actions.some((action) => action.kind === "type")).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(layer));
 });

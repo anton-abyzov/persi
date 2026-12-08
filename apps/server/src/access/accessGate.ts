@@ -64,19 +64,23 @@ const OWNER_SIGN_IN_APPS: ReadonlySet<string> = new Set(
   ["loginwindow", "ScreenSaverEngine", "SecurityAgent", "coreautha", "coreauthd"].map(appGrantKey),
 );
 
+/** The grant key of an app name as an agent may write it, with or without ".app". */
+const plainAppKey = (name: string) => appGrantKey(name.trim().replace(/\.app$/i, ""));
+
 /** Whether an app is a macOS sign-in or password prompt only the owner types into. */
-export const isOwnerSignInApp = (name: string): boolean =>
-  OWNER_SIGN_IN_APPS.has(appGrantKey(name.trim().replace(/\.app$/i, "")));
+export const isOwnerSignInApp = (name: string): boolean => OWNER_SIGN_IN_APPS.has(plainAppKey(name));
 
 export const OWNER_SIGN_IN_REFUSAL =
   "This is a macOS sign-in or password prompt (or the Mac is locked). Only the owner types there: ask them to unlock or answer it on that Mac, then take a new screenshot.";
 
 /**
- * Apps whose use hands over saved passwords. Full access does not cover them:
- * the thread still asks on a card (1715 AC-02).
+ * Apps Full access does not cover, so the thread still asks on a card (1715
+ * AC-02): saved passwords, and System Settings, whose Privacy & Security
+ * panes (Full Disk Access, Screen Recording, Accessibility) stay the owner's.
+ * The card's Allow can last for the machine.
  */
 const CREDENTIAL_APPS: ReadonlySet<string> = new Set(
-  ["Keychain Access", "Passwords"].map(appGrantKey),
+  ["Keychain Access", "Passwords", "System Settings", "System Preferences"].map(appGrantKey),
 );
 
 /**
@@ -88,12 +92,17 @@ const CREDENTIAL_APPS: ReadonlySet<string> = new Set(
 export const fullAccessCovers = (subject: AccessRequestSubject): boolean =>
   subject.kind === "app" &&
   !CREDENTIAL_APPS.has(subject.key) &&
-  !CREDENTIAL_APPS.has(appGrantKey(subject.label)) &&
-  !OWNER_SIGN_IN_APPS.has(subject.key);
+  !CREDENTIAL_APPS.has(plainAppKey(subject.label)) &&
+  !OWNER_SIGN_IN_APPS.has(subject.key) &&
+  !isOwnerSignInApp(subject.label) &&
+  !isSpecWithCodeApp(subject.label);
 
-/** The same, for an app named before its lookup. */
+/**
+ * The same, for an app named before its lookup. The caller checks the looked-up
+ * subject too: an agent's name may be an alias of an app this refuses.
+ */
 export const fullAccessCoversAppName = (name: string): boolean =>
-  !CREDENTIAL_APPS.has(appGrantKey(name)) && !isOwnerSignInApp(name);
+  !CREDENTIAL_APPS.has(plainAppKey(name)) && !isOwnerSignInApp(name) && !isSpecWithCodeApp(name);
 
 /**
  * Whether the calling thread is in Full access right now, read from its own

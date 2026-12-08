@@ -155,7 +155,7 @@ describe("SpecWithCode orchestration provider instructions", () => {
   it("lets Full access cover ordinary apps and keeps the other asks", () => {
     for (const phrase of [
       "Full access runs ordinary apps without a card",
-      "for password apps, simulators or `permission`",
+      "for System Settings, password apps, simulators or `permission`",
       "call `request_access` with a one-sentence reason first",
       "Deny means stop asking this turn",
     ])

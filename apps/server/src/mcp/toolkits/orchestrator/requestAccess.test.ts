@@ -22,6 +22,8 @@ import {
   requestAccess,
   requestFullDiskAccess,
 } from "./requestAccess.ts";
+import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 
 const device = (overrides: Partial<DeviceSummary>): DeviceSummary =>
   ({
@@ -168,6 +170,24 @@ describe("requestAccess", () => {
         status: "allowed",
         allowed: ["Notes"],
         note: "Everything you asked for was already allowed.",
+      });
+      assert.equal(asked.length, 0);
+    }),
+  );
+
+  it.effect("allows ordinary apps for a thread in Full access without a card", () =>
+    Effect.gen(function* () {
+      const asked: Array<AccessRequestCardInput> = [];
+      const fullAccessThread = Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: (id) => Effect.succeed(liveThreadShell(id, { runtimeMode: "full-access" })),
+      });
+      const apps = yield* requestAccess(scope, { reason: "To read a note.", apps: ["Notes"] }).pipe(
+        Effect.provide(Layer.merge(layer([], asked), fullAccessThread)),
+      );
+      assert.deepEqual(apps, {
+        status: "allowed",
+        allowed: ["Notes"],
+        note: "Allowed by this thread's Full access, with no card. Nothing was saved: if the thread leaves Full access, the user is asked again.",
       });
       assert.equal(asked.length, 0);
     }),

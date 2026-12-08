@@ -961,6 +961,78 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
+  it.effect("attaches its own instance's credential when another provider was prepared last", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const path = yield* Path.Path;
+      const selfInvocation = yield* resolveSelfInvocation().pipe(
+        Effect.provideService(HostProcessIsExecutable, true),
+      );
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      const instanceId = ProviderInstanceId.make("acp-test-own-instance-credential");
+      const threadId = ThreadId.make("thread-acp-own-instance-credential");
+      const session = (providerInstanceId: ProviderInstanceId, token: string) => ({
+        environmentId: EnvironmentId.make("environment-acp-own-instance-credential"),
+        threadId,
+        providerSessionId: `mcp-session-${providerInstanceId}`,
+        providerInstanceId,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: `Bearer ${token}`,
+        browserToolsAvailable: false,
+      });
+      McpProviderSession.setMcpProviderSession(session(instanceId, "own-token"));
+      // Prepared last: a lookup without an instance would hand this ACP agent the other one.
+      McpProviderSession.setMcpProviderSession(
+        session(ProviderInstanceId.make("codex"), "codex-token"),
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => McpProviderSession.clearMcpProviderSession(threadId)),
+      );
+      let runtimeInput: AcpAdapterV2RuntimeInput | undefined;
+      const makeRuntime = makeMockRuntime({ childProcessSpawner, mockAgentPath });
+      const adapter = makeAcpAdapterV2({
+        crypto: yield* Crypto.Crypto,
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: (input) =>
+            Effect.sync(() => {
+              runtimeInput = input;
+            }).pipe(Effect.andThen(makeRuntime(input))),
+        },
+        fileSystem: yield* FileSystem.FileSystem,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* ServerConfig.ServerConfig,
+        selfInvocation,
+      });
+      yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-own-instance-credential"),
+        modelSelection: { instanceId, model: "default" },
+        runtimePolicy: ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        }),
+      });
+      const mcpServer = runtimeInput?.mcpServers[0];
+      if (mcpServer === undefined || !("env" in mcpServer)) {
+        return yield* Effect.die("ACP runtime must receive the studio-code stdio MCP server");
+      }
+      assert.deepInclude(mcpServer.env, {
+        name: "STUDIO_ACP_MCP_AUTHORIZATION",
+        value: "Bearer own-token",
+      });
+      assert.equal(
+        runtimeInput?.processEnvironment?.STUDIO_ACP_MCP_AUTHORIZATION,
+        "Bearer own-token",
+      );
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   it.live("refreshes ACP prompt instructions when the interaction mode changes", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
