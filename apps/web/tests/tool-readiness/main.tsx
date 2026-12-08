@@ -5,6 +5,7 @@
 import { EnvironmentId } from "@specweave-studio/contracts";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { CompactComposerControlsMenu } from "../../src/components/chat/CompactComposerControlsMenu";
 import { ToolReadinessControl } from "../../src/components/chat/ToolReadinessView";
 import {
   toolReadiness,
@@ -114,4 +115,28 @@ function Fixture() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<Fixture />);
+/**
+ * The overflow menu as the composer shows it when the access block no longer
+ * fits: the real menu and readiness hook over the stand-in machines in mocks.
+ */
+function Overflow() {
+  return (
+    <div className="flex min-h-screen items-end p-4 pt-96">
+      <div className="flex items-center gap-1 rounded-lg border border-border px-2 py-1">
+        <CompactComposerControlsMenu
+          interactionMode="default"
+          runtimeMode="full-access"
+          runtimeModeOptions={[{ mode: "full-access", label: "Full access" }]}
+          showInteractionModeToggle={false}
+          onToggleInteractionMode={() => {}}
+          onRuntimeModeChange={() => {}}
+          toolReadinessEnvironmentId={EnvironmentId.make("exec")}
+        />
+      </div>
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  params.get("view") === "overflow" ? <Overflow /> : <Fixture />,
+);

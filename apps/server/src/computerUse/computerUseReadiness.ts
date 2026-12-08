@@ -69,7 +69,7 @@ export const makeComputerUseReadiness = (
         duration: options.timeoutMs ?? READINESS_PROBE_TIMEOUT_MS,
         orElse: () => Effect.sync(() => ({ state: "busy" as const, ...last })),
       }),
-      Effect.catch(() => Effect.succeed({ state: "error" as const })),
+      Effect.orElseSucceed(() => ({ state: "error" as const })),
       Effect.flatMap(stamp),
     );
     const shared = yield* Effect.cachedWithTTL(

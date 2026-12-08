@@ -6,8 +6,20 @@ import * as NodeURL from "node:url";
 const fixture = NodeURL.fileURLToPath(new URL(".", import.meta.url));
 const appSource = NodePath.resolve(fixture, "../../src");
 const mocks = NodePath.resolve(fixture, "mocks.tsx");
-// The router and the desktop shell read these stand-ins.
-const stubs = new Set([NodePath.resolve(appSource, "localApi")]);
+// The router, the desktop shell and the overflow view's live readers read these stand-ins.
+const stubs = new Set(
+  [
+    "localApi",
+    "state/environments",
+    "state/query",
+    "state/session",
+    "studio/projectWorkspace",
+    "teamRules/teamRulesView",
+    "components/settings/BrowserExtensionSetup",
+    "components/computerUse/ComputerUsePermissions",
+    "components/chat/composerEventScope",
+  ].map((path) => NodePath.resolve(appSource, path)),
+);
 export default defineConfig({
   root: fixture,
   plugins: [

@@ -203,6 +203,59 @@ for (const [state, want] of Object.entries(EXPECT)) {
     }
   }
 }
+// The overflow menu: closed it reads nothing; open it shows the same readiness,
+// read from the execution machine and the machine lending its Chrome.
+for (const theme of ["light", "dark"]) {
+  for (const width of [1280, 390]) {
+    const where = `overflow ${theme} ${width}`;
+    const fail = (what) => problems.push(`${where}: ${what}`);
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(`${origin}/?view=overflow&theme=${theme}`);
+    const trigger = page.getByRole("button", { name: "More composer controls" });
+    await trigger.waitFor();
+    if ((await page.evaluate(() => window.fixtureCalls.length)) !== 0)
+      fail("read machine status while the menu was closed");
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    const section = page.locator("[data-testid=tool-readiness-menu-section]");
+    await section.waitFor();
+    const facts = await page.evaluate(() => {
+      const root = document.documentElement;
+      const node = document.querySelector("[data-testid=tool-readiness-menu-section]");
+      const box = node.getBoundingClientRect();
+      const row = (tool) => node.querySelector(`[data-tool-readiness=${tool}]`);
+      return {
+        text: node.textContent,
+        computer: row("computer-use")?.dataset.level,
+        chrome: row("chrome")?.dataset.level,
+        reads: window.fixtureCalls.map((call) => call[1]),
+        inside: box.left >= 0 && box.right <= root.clientWidth + 0.5 && box.top >= 0,
+      };
+    });
+    if (facts.computer !== "restricted") fail(`computer is ${facts.computer}`);
+    if (facts.chrome !== "unknown") fail(`chrome is ${facts.chrome}`);
+    for (const text of [
+      "SpecWithCode needs Accessibility on Office Mac",
+      "On Office Mac: System Settings > Privacy & Security > Accessibility",
+      "Chrome on Desk Mac (Work) has allowed Office Mac",
+    ])
+      if (!facts.text.includes(text)) fail(`missing "${text}"`);
+    for (const key of [
+      "exec:computerUseReadiness",
+      "exec:browserExtensionStatus",
+      "desk:browserExtensionStatus",
+    ])
+      if (!facts.reads.includes(key)) fail(`did not read ${key}`);
+    if (!facts.inside) fail("menu section off screen");
+    if (errors.length > 0) fail(`page errors: ${errors.join("; ")}`);
+    const shot = NodePath.join(output, `overflow-${theme}-${width}.png`);
+    await page.screenshot({ path: shot });
+    report.push({ state: "overflow", theme, width, ...facts, text: undefined, shot });
+    await page.close();
+  }
+}
 await browser.close();
 server.close();
 await NodeFSP.writeFile(
