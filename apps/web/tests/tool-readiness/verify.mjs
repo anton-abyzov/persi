@@ -221,6 +221,19 @@ for (const theme of ["light", "dark"]) {
     await page.keyboard.press("Enter");
     const section = page.locator("[data-testid=tool-readiness-menu-section]");
     await section.waitFor();
+    // Let the menu's open transition finish, then require it still open and opaque.
+    await page.waitForTimeout(500);
+    const shown = await page.evaluate(() => {
+      const node = document.querySelector("[data-testid=tool-readiness-menu-section]");
+      if (!node) return "gone";
+      for (let el = node; el; el = el.parentElement) {
+        const style = getComputedStyle(el);
+        if (Number(style.opacity) < 0.99) return `opacity ${style.opacity}`;
+        if (style.visibility === "hidden" || style.display === "none") return "hidden";
+      }
+      return "shown";
+    });
+    if (shown !== "shown") fail(`menu section is ${shown} after opening`);
     const facts = await page.evaluate(() => {
       const root = document.documentElement;
       const node = document.querySelector("[data-testid=tool-readiness-menu-section]");
