@@ -36,6 +36,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.browserBridgeTest]: AuthTerminalOperateScope,
   [WS_METHODS.browserBridgeReconnect]: AuthTerminalOperateScope,
   [WS_METHODS.browserExtensionStatus]: AuthFilesystemReadScope,
+  // Read-only: computer use readiness without a screenshot or prompt (1715).
+  [WS_METHODS.computerUseReadiness]: AuthFilesystemReadScope,
   // The pairing code lets a Chrome profile answer agents on this machine.
   [WS_METHODS.browserExtensionPairing]: AuthTerminalOperateScope,
   [WS_METHODS.browserExtensionTest]: AuthTerminalOperateScope,

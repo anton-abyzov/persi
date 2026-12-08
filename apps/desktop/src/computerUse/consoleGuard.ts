@@ -6,6 +6,7 @@
  *
  * @module consoleGuard
  */
+// @effect-diagnostics nodeBuiltinImport:off -- the probes run macOS tools as child processes of the app.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 

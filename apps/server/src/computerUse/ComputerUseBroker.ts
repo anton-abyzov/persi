@@ -23,6 +23,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { RpcInstrumentation } from "../observability/RpcInstrumentation.ts";
+import { makeComputerUseReadiness } from "./computerUseReadiness.ts";
 
 /**
  * Routes agents' `computer_*` actions to the desktop app on this machine.
@@ -204,9 +205,11 @@ export const layer = Layer.effect(ComputerUseBroker, make);
 export const layerRpcHandlers = WsComputerUseRpcGroup.middleware(RpcInstrumentation).toLayer(
   Effect.gen(function* () {
     const broker = yield* ComputerUseBroker;
+    const readiness = yield* makeComputerUseReadiness(broker, { nodePlatform: process.platform });
     return {
       [WS_METHODS.computerUseHost]: (input) => broker.host(input),
       [WS_METHODS.computerUseRespond]: (input) => broker.respond(input).pipe(Effect.as({})),
+      [WS_METHODS.computerUseReadiness]: () => readiness,
     };
   }),
 );
