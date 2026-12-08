@@ -16,7 +16,9 @@ export default defineConfig({
       enforce: "pre",
       resolveId(source, importer) {
         if (!importer || importer === mocks) return;
-        if (source === "@tanstack/react-router") return mocks;
+        // Only the readiness view links; the rest of the app keeps the real router.
+        if (source === "@tanstack/react-router" && importer.endsWith("ToolReadinessView.tsx"))
+          return mocks;
         const target = source.startsWith("~/")
           ? NodePath.resolve(appSource, source.slice(2))
           : source.startsWith(".")

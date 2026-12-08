@@ -23,9 +23,8 @@ const server = NodeHttp.createServer(async (req, res) => {
     const pathname = new URL(req.url, "http://localhost").pathname;
     const file = NodePath.resolve(site, `.${pathname === "/" ? "/index.html" : pathname}`);
     if (!file.startsWith(site + NodePath.sep)) return void res.writeHead(403).end();
-    res
-      .writeHead(200, { "Content-Type": MIME[NodePath.extname(file)] ?? "text/html" })
-      .end(await NodeFSP.readFile(file));
+    const body = await NodeFSP.readFile(file);
+    res.writeHead(200, { "Content-Type": MIME[NodePath.extname(file)] ?? "text/html" }).end(body);
   } catch {
     res.writeHead(404).end();
   }
