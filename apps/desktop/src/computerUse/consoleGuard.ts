@@ -14,7 +14,12 @@ import type { ComputerUseAction } from "@specweave-studio/contracts";
 import * as Electron from "electron";
 
 import { makeLockWatch } from "../screenShare/screenCapture.logic.ts";
-import { type ConsoleState, consoleRefusal, parseConsoleState } from "./consoleGuard.logic.ts";
+import {
+  type ConsoleState,
+  consoleLocked,
+  consoleRefusal,
+  parseConsoleState,
+} from "./consoleGuard.logic.ts";
 
 const PROBE_TIMEOUT_MS = 2_000;
 
@@ -58,6 +63,9 @@ export const makeConsoleGuard = () => {
         state.secureInputPid === undefined ? undefined : await processName(state.secureInputPid);
       return consoleRefusal(action.kind, state, lock.state(), app);
     },
+    /** Whether the Mac is locked now, for the read-only readiness status. */
+    locked: async (): Promise<boolean | undefined> =>
+      consoleLocked(await readConsoleState(), lock.state()),
     dispose: () => {
       Electron.powerMonitor.removeListener("lock-screen", lock.onLock);
       Electron.powerMonitor.removeListener("unlock-screen", lock.onUnlock);

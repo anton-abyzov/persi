@@ -25,6 +25,7 @@ const READY: ToolReadinessInput = {
   computer: {
     enabled: true,
     teamRulesLocked: false,
+    server: null,
     permissions: { screenRecording: true, accessibility: true },
     local: true,
   },
@@ -46,12 +47,49 @@ const STATES: Record<string, ToolReadinessInput> = {
     ...computer({ permissions: { screenRecording: false, accessibility: false } }),
     chrome: unpaired,
   },
-  "remote-mac": computer({ local: false, permissions: null }),
+  "remote-mac": computer({
+    local: false,
+    permissions: null,
+    server: {
+      state: "ready",
+      platform: "macos",
+      permissions: { screenRecording: false, accessibility: false },
+      checkedAt: "2026-12-08T00:00:00.000Z",
+    },
+  }),
+  "no-desktop-app": computer({
+    local: false,
+    permissions: null,
+    server: { state: "no-host", platform: "macos", checkedAt: "2026-12-08T00:00:00.000Z" },
+  }),
+  "chrome-via-peer": {
+    ...READY,
+    chrome: {
+      kind: "not-set-up",
+      profiles: [],
+      peers: [{ machine: "Desk Mac", state: "allowed", profiles: ["Work"] }],
+    },
+  },
+  "chrome-peer-waiting": {
+    ...READY,
+    chrome: {
+      kind: "not-set-up",
+      profiles: [],
+      peers: [{ machine: "Desk Mac", state: "pending", profiles: [] }],
+    },
+  },
   "not-owner": {
     ...computer({ permissions: { screenRecording: false, accessibility: true } }),
     owner: false,
   },
-  locked: computer({ screenLocked: true }),
+  locked: computer({
+    server: {
+      state: "ready",
+      platform: "macos",
+      locked: true,
+      checkedAt: "2026-12-08T00:00:00.000Z",
+    },
+  }),
   "chrome-not-connected": { ...READY, chrome: { kind: "not-answering", profiles: [] } },
   "chrome-missing": { ...READY, chrome: { kind: "chrome-missing", profiles: [] } },
   offline: { ...READY, online: false, chrome: { kind: "offline", profiles: [] } },

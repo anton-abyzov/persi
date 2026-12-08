@@ -68,6 +68,13 @@ export const secureInputRefusal = (app: string | undefined) =>
  * registry or the lock event watch says so; nothing is refused on an answer
  * neither could give, so a failed probe does not stop computer use.
  */
+/** Locked when either source says so; unknown only when neither can tell (1715 readiness). */
+export function consoleLocked(state: ConsoleState, watched: LockState): boolean | undefined {
+  if (state.locked === true || watched === "locked") return true;
+  if (state.locked === false || watched === "unlocked") return false;
+  return undefined;
+}
+
 export function consoleRefusal(
   kind: ComputerUseAction["kind"],
   state: ConsoleState,

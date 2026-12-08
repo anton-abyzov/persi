@@ -19,13 +19,18 @@ export const READINESS_CACHE_MS = 3_000;
 
 /** Lock and screen saver from the frontmost app; the name itself is not returned. */
 export function lockFacts(
-  result: Pick<ComputerUseActionResult, "frontmostApplication">,
+  result: Pick<ComputerUseActionResult, "frontmostApplication" | "screenLocked">,
 ): Pick<ComputerUseReadiness, "locked" | "screenSaver"> {
   const front = result.frontmostApplication?.trim();
-  if (front === undefined || front === "") return {};
-  const screenSaver = COMPUTER_USE_SCREEN_SAVER_APPS.includes(front);
+  const screenSaver =
+    front !== undefined && COMPUTER_USE_SCREEN_SAVER_APPS.includes(front) ? true : undefined;
+  // Desktop builds with the console guard read the lock from macOS itself;
+  // older ones only name the frontmost app, where the login window means locked.
+  const locked =
+    result.screenLocked ??
+    (front === undefined || front === "" ? undefined : COMPUTER_USE_LOCK_APPS.includes(front));
   return {
-    locked: COMPUTER_USE_LOCK_APPS.includes(front),
+    ...(locked === undefined ? {} : { locked }),
     ...(screenSaver ? { screenSaver } : {}),
   };
 }
@@ -67,13 +72,17 @@ export const makeComputerUseReadiness = (
       }),
       Effect.catch(() => Effect.succeed({ state: "error", platform, checkedAt: now() } as const)),
     );
-    const shared = yield* Effect.cachedWithTTL(probe, `${options.cacheMs ?? READINESS_CACHE_MS} millis`);
+    const shared = yield* Effect.cachedWithTTL(
+      probe,
+      `${options.cacheMs ?? READINESS_CACHE_MS} millis`,
+    );
     return Effect.gen(function* () {
       const refused = teamRulesToolRefusal(yield* currentTeamRules, "computerUse");
       if (refused !== null) return { state: "team-rules", platform, checkedAt: now() } as const;
       if (!isComputerUseSupportedHostPlatform(platform))
         return { state: "unsupported", platform, checkedAt: now() } as const;
-      if (!(yield* broker.hasHost)) return { state: "no-host", platform, checkedAt: now() } as const;
+      if (!(yield* broker.hasHost))
+        return { state: "no-host", platform, checkedAt: now() } as const;
       return yield* shared;
     });
   });

@@ -12,6 +12,7 @@ import {
   computerUseUnsupportedPlatformReason,
   isComputerUseSupportedHostPlatform,
   type ComputerUsePermissions,
+  type ComputerUseReadiness,
   type RuntimeMode,
   type SystemSettingsPane,
 } from "@specweave-studio/contracts";
@@ -36,21 +37,36 @@ export interface ToolReadinessInput {
     readonly enabled: boolean | undefined;
     readonly teamRulesLocked: boolean;
     /**
-     * The macOS permissions of SpecWithCode on that machine, readable only when
-     * this window is the desktop app on that same Mac. Null when not readable
-     * from here or not read yet.
+     * That machine's own `computerUse.readiness` answer: host, permissions and
+     * lock state. Null until it answers; "failed" when it could not be read,
+     * for example from a server that predates the method.
+     */
+    readonly server: ComputerUseReadiness | null | "failed";
+    /**
+     * The permissions this window's desktop app reads on its own Mac: a
+     * fallback when the server cannot say. Null when not local or not read.
      */
     readonly permissions: ComputerUsePermissions | null;
     /** This window is the desktop app on the execution machine. */
     readonly local: boolean;
-    /** The Mac's screen is locked. Undefined when no source reports it. */
-    readonly screenLocked?: boolean | undefined;
   };
   readonly chrome: {
     readonly kind: ChromeRowStateKind;
     /** Connected SpecWithCode Browser profiles on that machine. */
     readonly profiles: readonly string[];
+    /**
+     * Other machines this window reads whose Chrome has answered a request
+     * from the execution machine: the owner's answer there and its connected
+     * profiles. Only machines this window is connected to are listed.
+     */
+    readonly peers?: readonly ToolReadinessChromePeer[];
   };
+}
+
+export interface ToolReadinessChromePeer {
+  readonly machine: string;
+  readonly state: "allowed" | "pending" | "declined";
+  readonly profiles: readonly string[];
 }
 
 export interface ToolReadinessPaneStep {
@@ -130,7 +146,34 @@ function computerItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadi
       settings: input.owner ? "computer-access" : null,
     };
   }
-  if (input.computer.screenLocked === true) {
+  const server = input.computer.server;
+  if (server !== null && server !== "failed") {
+    if (server.state === "team-rules") {
+      return {
+        ...base,
+        level: "unavailable",
+        summary: "Team rules turn computer use off on {machine}.",
+      };
+    }
+    if (server.state === "unsupported") {
+      return {
+        ...base,
+        level: "unavailable",
+        summary: computerUseUnsupportedPlatformReason(server.platform),
+      };
+    }
+    if (server.state === "no-host") {
+      return {
+        ...base,
+        level: "restricted",
+        summary:
+          "The SpecWithCode app is not open on {machine}, so there is no desktop to control.",
+        detail: "On {machine}: open the SpecWithCode app.",
+      };
+    }
+  }
+  const reading = server !== null && server !== "failed" ? server : null;
+  if (reading?.locked === true) {
     return {
       ...base,
       level: "restricted",
@@ -138,35 +181,57 @@ function computerItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadi
       detail: "Unlock it on {machine}. Agents never type the password.",
     };
   }
-  const ownerPanes = (panes: readonly SystemSettingsPane[], opensHere: boolean) =>
-    input.owner ? panes.map((pane) => ({ pane, opensHere })) : [];
-  if (!input.computer.local) {
+  if (reading?.screenSaver === true) {
     return {
       ...base,
-      level: "unknown",
-      summary: "Screen Recording and Accessibility can be read only on {machine} itself.",
-      detail: input.owner
-        ? "On {machine}: open the SpecWithCode app and check both are allowed in System Settings > Privacy & Security."
-        : NOT_OWNER_PANE_NOTE,
-      panes: ownerPanes(["screen-recording", "accessibility"], false),
+      level: "restricted",
+      summary: "The screen saver is on at {machine}.",
+      detail: "Wake {machine}. If it asks for the password, the owner types it there.",
     };
   }
-  if (input.computer.permissions === null) {
+  const ownerPanes = (panes: readonly SystemSettingsPane[], opensHere: boolean) =>
+    input.owner ? panes.map((pane) => ({ pane, opensHere })) : [];
+  const permissions =
+    reading?.permissions ?? (input.computer.local ? input.computer.permissions : null);
+  if (permissions === null || permissions === undefined) {
+    if (server === "failed") {
+      return {
+        ...base,
+        level: "unknown",
+        summary: "{machine} did not report its computer use status.",
+        detail: "If SpecWithCode on {machine} is older than this window, update it there.",
+      };
+    }
+    if (reading?.state === "busy") {
+      return {
+        ...base,
+        level: "unknown",
+        summary: "An agent is using the desktop on {machine}. Checking again shortly.",
+      };
+    }
+    if (reading?.state === "error") {
+      return {
+        ...base,
+        level: "unknown",
+        summary: "The SpecWithCode app on {machine} did not answer the status check.",
+      };
+    }
     return { ...base, level: "unknown", summary: "Checking macOS permissions on {machine}." };
   }
-  const permissions = input.computer.permissions;
   const missing = PANES_FOR_MISSING.filter((entry) => !permissions[entry.key]);
   if (missing.length > 0) {
     return {
       ...base,
       level: "restricted",
       summary: `SpecWithCode needs ${missing.map((entry) => entry.title).join(" and ")} on {machine}.`,
-      detail: input.owner
-        ? "Turn SpecWithCode on in the list System Settings opens."
-        : NOT_OWNER_PANE_NOTE,
+      detail: !input.owner
+        ? NOT_OWNER_PANE_NOTE
+        : input.computer.local
+          ? "Turn SpecWithCode on in the list System Settings opens."
+          : "On {machine}: turn SpecWithCode on in System Settings > Privacy & Security.",
       panes: ownerPanes(
         missing.map((entry) => entry.pane),
-        true,
+        input.computer.local,
       ),
     };
   }
@@ -183,6 +248,49 @@ export const CHROME_PAIRING_STEPS =
   "On {machine}: add SpecWithCode Browser to the Chrome profile agents should use, copy the pairing code from Settings > Chrome and paste it into the extension's popup.";
 
 function chromeItem(input: ToolReadinessInput): ToolReadinessItem {
+  const local = chromeLocalItem(input);
+  if (local.level !== "restricted" || input.chrome.kind === "approval") return local;
+  return chromeThroughPeer(local, input.chrome.peers ?? []);
+}
+
+/**
+ * No profile here, but another machine's Chrome has answered this one. Its
+ * owner's Allow is proven; whether this machine reaches it now is not, so a
+ * peer never makes the row Ready.
+ */
+function chromeThroughPeer(
+  local: ToolReadinessItem,
+  peers: readonly ToolReadinessChromePeer[],
+): ToolReadinessItem {
+  const allowed = peers.filter((peer) => peer.state === "allowed" && peer.profiles.length > 0);
+  if (allowed.length > 0) {
+    const where = allowed.map((peer) => `${peer.machine} (${peer.profiles.join(", ")})`).join(", ");
+    return {
+      ...local,
+      level: "unknown",
+      summary: `No Chrome profile is paired on {machine}. Chrome on ${where} has allowed {machine}, so agents use it there while that machine is reachable.`,
+    };
+  }
+  const pending = peers.find((peer) => peer.state === "pending");
+  if (pending) {
+    return {
+      ...local,
+      detail:
+        `Chrome on ${pending.machine} is waiting for its owner to allow {machine}: choose Allow in Settings > Chrome on ${pending.machine}. Or pair a profile here. ${local.detail ?? ""}`.trim(),
+    };
+  }
+  const declined = peers.find((peer) => peer.state === "declined");
+  if (declined) {
+    return {
+      ...local,
+      detail:
+        `The owner declined Chrome on ${declined.machine} for {machine}. ${local.detail ?? ""}`.trim(),
+    };
+  }
+  return local;
+}
+
+function chromeLocalItem(input: ToolReadinessInput): ToolReadinessItem {
   const base = { tool: "chrome" as const, panes: [], settings: null, detail: null };
   switch (input.chrome.kind) {
     case "offline":
@@ -271,10 +379,34 @@ export function toolReadiness(input: ToolReadinessInput): ToolReadiness {
   return {
     level,
     modeNote: fullAccess
-      ? "Full access: agents use ordinary apps on {machine} without an app card. Keychain Access, Passwords and sign-in prompts still need you, and so do payments, public posts and deletions."
+      ? "Full access: agents use ordinary apps on {machine} without an app card. System Settings, Keychain Access, Passwords and sign-in prompts still ask, and so do payments, public posts and deletions."
       : input.runtimeMode === "full-access"
         ? "Full access skips app cards only in Build mode. In Plan mode, each app asks on a card before agents use it on {machine}."
         : "Each app asks on a card before agents use it on {machine}. Full access skips that card for ordinary apps.",
     items,
   };
+}
+
+/**
+ * What one other machine's `browserExtension.status` says about the execution
+ * machine: the owner's newest answer to it and the profiles connected there.
+ * Rows without an environment id (older servers) are not matched; null when
+ * that machine never heard from the execution machine.
+ */
+export function chromePeerFor(
+  status: {
+    readonly profiles: readonly { readonly label: string }[];
+    readonly peers?: readonly {
+      readonly environmentId?: string;
+      readonly state: ToolReadinessChromePeer["state"];
+      readonly requestedAt: string;
+    }[];
+  },
+  executionEnvironmentId: string,
+  machine: string,
+): ToolReadinessChromePeer | null {
+  const rows = (status.peers ?? []).filter((peer) => peer.environmentId === executionEnvironmentId);
+  if (rows.length === 0) return null;
+  const newest = rows.reduce((a, b) => (b.requestedAt > a.requestedAt ? b : a));
+  return { machine, state: newest.state, profiles: status.profiles.map((p) => p.label) };
 }

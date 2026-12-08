@@ -78,11 +78,31 @@ const EXPECT = {
     text: "Screen Recording and Accessibility on",
   },
   "remote-mac": {
-    chip: "unknown",
-    computer: "unknown",
+    chip: "restricted",
+    computer: "restricted",
     chrome: "ready",
     plain: ["screen-recording", "accessibility"],
     text: "On Office Mac: System Settings > Privacy & Security > Accessibility",
+  },
+  "no-desktop-app": {
+    chip: "restricted",
+    computer: "restricted",
+    chrome: "ready",
+    text: "The SpecWithCode app is not open on Office Mac",
+  },
+  "chrome-via-peer": {
+    chip: "unknown",
+    computer: "ready",
+    chrome: "unknown",
+    pair: true,
+    text: "Chrome on Desk Mac (Work) has allowed Office Mac",
+  },
+  "chrome-peer-waiting": {
+    chip: "restricted",
+    computer: "ready",
+    chrome: "restricted",
+    pair: true,
+    text: "Chrome on Desk Mac is waiting for its owner to allow Office Mac",
   },
   "not-owner": {
     chip: "restricted",

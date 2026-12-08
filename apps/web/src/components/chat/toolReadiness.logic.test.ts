@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   CHROME_PAIRING_STEPS,
+  chromePeerFor,
   NOT_OWNER_PANE_NOTE,
   toolReadiness,
   type ToolReadinessInput,
@@ -16,6 +17,7 @@ const READY: ToolReadinessInput = {
   computer: {
     enabled: true,
     teamRulesLocked: false,
+    server: null,
     permissions: { screenRecording: true, accessibility: true },
     local: true,
   },
@@ -104,24 +106,180 @@ describe("toolReadiness", () => {
     expect(entry.detail).toBe(NOT_OWNER_PANE_NOTE);
   });
 
-  it("does not read another machine's permissions from this window", () => {
-    const entry = item(withComputer({ local: false, permissions: null }), "computer-use");
-    expect(entry.level).toBe("unknown");
+  it("reads another machine's permissions from its server and names that machine", () => {
+    const remote = withComputer({
+      local: false,
+      permissions: null,
+      server: {
+        state: "ready",
+        platform: "macos",
+        permissions: { screenRecording: true, accessibility: false },
+        locked: false,
+        checkedAt: "2026-12-08T00:00:00.000Z",
+      },
+    });
+    const entry = item(remote, "computer-use");
+    expect(entry.level).toBe("restricted");
+    expect(entry.summary).toContain("Accessibility");
     expect(entry.detail).toContain("On {machine}:");
-    expect(entry.panes).toEqual([
-      { pane: "screen-recording", opensHere: false },
-      { pane: "accessibility", opensHere: false },
-    ]);
+    expect(entry.panes).toEqual([{ pane: "accessibility", opensHere: false }]);
+    const ready = item(
+      withComputer({
+        local: false,
+        permissions: null,
+        server: {
+          state: "ready",
+          platform: "macos",
+          permissions: { screenRecording: true, accessibility: true },
+          checkedAt: "x",
+        },
+      }),
+      "computer-use",
+    );
+    expect(ready.level).toBe("ready");
   });
 
-  it("waits for the first local permission read", () => {
+  it("prefers the server's reading over this window's own", () => {
+    const entry = item(
+      withComputer({
+        server: {
+          state: "ready",
+          platform: "macos",
+          permissions: { screenRecording: false, accessibility: true },
+          checkedAt: "x",
+        },
+      }),
+      "computer-use",
+    );
+    expect(entry.panes).toEqual([{ pane: "screen-recording", opensHere: true }]);
+  });
+
+  it("falls back to this Mac's reading when an older server cannot answer", () => {
+    expect(item(withComputer({ server: "failed" }), "computer-use").level).toBe("ready");
+    const remote = item(
+      withComputer({ server: "failed", local: false, permissions: null }),
+      "computer-use",
+    );
+    expect(remote.level).toBe("unknown");
+    expect(remote.detail).toContain("update it there");
+  });
+
+  it("says when the desktop app is not open, busy or not answering", () => {
+    const of = (state: "no-host" | "busy" | "error") =>
+      item(
+        withComputer({
+          local: false,
+          permissions: null,
+          server: { state, platform: "macos", checkedAt: "x" },
+        }),
+        "computer-use",
+      );
+    expect(of("no-host")).toMatchObject({ level: "restricted" });
+    expect(of("no-host").summary).toContain("not open on {machine}");
+    expect(of("busy").summary).toContain("An agent is using the desktop");
+    expect(of("error").level).toBe("unknown");
+  });
+
+  it("reports the server's team rules and unsupported OS", () => {
+    const teamRules = item(
+      withComputer({ server: { state: "team-rules", platform: "macos", checkedAt: "x" } }),
+      "computer-use",
+    );
+    expect(teamRules.level).toBe("unavailable");
+    const linux = item(
+      withComputer({ server: { state: "unsupported", platform: "linux", checkedAt: "x" } }),
+      "computer-use",
+    );
+    expect(linux.summary).toContain("Linux");
+  });
+
+  it("waits for the first permission read", () => {
     expect(item(withComputer({ permissions: null }), "computer-use").level).toBe("unknown");
   });
 
-  it("blocks control on a locked Mac", () => {
-    const entry = item(withComputer({ screenLocked: true }), "computer-use");
-    expect(entry.level).toBe("restricted");
-    expect(entry.detail).toContain("never type the password");
+  it("blocks control on a locked Mac and names the screen saver separately", () => {
+    const locked = item(
+      withComputer({ server: { state: "ready", platform: "macos", locked: true, checkedAt: "x" } }),
+      "computer-use",
+    );
+    expect(locked.level).toBe("restricted");
+    expect(locked.detail).toContain("never type the password");
+    const saver = item(
+      withComputer({
+        server: {
+          state: "ready",
+          platform: "macos",
+          locked: false,
+          screenSaver: true,
+          checkedAt: "x",
+        },
+      }),
+      "computer-use",
+    );
+    expect(saver.summary).toContain("screen saver");
+  });
+
+  it("distinguishes Chrome another machine allowed, waits on, or declined", () => {
+    const none = { kind: "not-set-up" as const, profiles: [] };
+    const allowed = item(
+      {
+        ...READY,
+        chrome: { ...none, peers: [{ machine: "Desk", state: "allowed", profiles: ["Work"] }] },
+      },
+      "chrome",
+    );
+    // The peer's Allow is proven, reaching it now is not: never Ready.
+    expect(allowed.level).toBe("unknown");
+    expect(allowed.summary).toContain("Chrome on Desk (Work) has allowed {machine}");
+    const pending = item(
+      {
+        ...READY,
+        chrome: { ...none, peers: [{ machine: "Desk", state: "pending", profiles: [] }] },
+      },
+      "chrome",
+    );
+    expect(pending.level).toBe("restricted");
+    expect(pending.detail).toContain("waiting for its owner to allow {machine}");
+    const declined = item(
+      {
+        ...READY,
+        chrome: { ...none, peers: [{ machine: "Desk", state: "declined", profiles: [] }] },
+      },
+      "chrome",
+    );
+    expect(declined.detail).toContain("declined Chrome on Desk");
+    // A paired profile here wins over any peer.
+    expect(
+      item(
+        {
+          ...READY,
+          chrome: {
+            ...READY.chrome,
+            peers: [{ machine: "Desk", state: "allowed", profiles: ["Work"] }],
+          },
+        },
+        "chrome",
+      ).level,
+    ).toBe("ready");
+  });
+
+  it("matches a peer row by the execution machine's id and takes the newest", () => {
+    const status = {
+      profiles: [{ label: "Work" }],
+      peers: [
+        { environmentId: "exec", state: "declined" as const, requestedAt: "2026-12-01T00:00:00Z" },
+        { environmentId: "exec", state: "allowed" as const, requestedAt: "2026-12-08T00:00:00Z" },
+        { environmentId: "other", state: "pending" as const, requestedAt: "2026-12-09T00:00:00Z" },
+        { state: "pending" as const, requestedAt: "2026-12-10T00:00:00Z" },
+      ],
+    };
+    expect(chromePeerFor(status, "exec", "Desk")).toEqual({
+      machine: "Desk",
+      state: "allowed",
+      profiles: ["Work"],
+    });
+    expect(chromePeerFor(status, "unknown", "Desk")).toBeNull();
+    expect(chromePeerFor({ profiles: [] }, "exec", "Desk")).toBeNull();
   });
 
   it("shows pairing guidance when no Chrome profile is paired", () => {

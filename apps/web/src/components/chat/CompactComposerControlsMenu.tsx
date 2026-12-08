@@ -1,5 +1,9 @@
 import { useTx } from "../../i18n";
-import { ProviderInteractionMode, RuntimeMode } from "@specweave-studio/contracts";
+import {
+  type EnvironmentId,
+  ProviderInteractionMode,
+  RuntimeMode,
+} from "@specweave-studio/contracts";
 import { memo, type ReactNode } from "react";
 import { EllipsisIcon } from "lucide-react";
 import {
@@ -13,6 +17,7 @@ import {
 import { cn } from "~/lib/utils";
 import { TEAM_RULES_ABOVE_LIMIT } from "~/teamRules/teamRulesView";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
+import { ComposerToolReadinessSection } from "./ComposerToolReadiness";
 import { useComposerMenuProps } from "./composerEventScope";
 import { useComposerMenuState } from "./useComposerMenuState";
 
@@ -35,6 +40,11 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
   hidden?: boolean;
   onToggleInteractionMode: () => void;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
+  /**
+   * The thread's machine while the access block is in this menu: computer use
+   * and Chrome readiness shows here instead of beside it.
+   */
+  toolReadinessEnvironmentId?: EnvironmentId | undefined;
 }) {
   const tx = useTx();
   const composerFloatingLayerProps = useComposerMenuProps();
@@ -104,6 +114,16 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
+        {props.toolReadinessEnvironmentId !== undefined && open ? (
+          <>
+            <MenuDivider />
+            <ComposerToolReadinessSection
+              environmentId={props.toolReadinessEnvironmentId}
+              runtimeMode={props.runtimeMode}
+              planMode={props.interactionMode === "plan"}
+            />
+          </>
+        ) : null}
       </MenuPopup>
     </Menu>
   );

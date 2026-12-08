@@ -155,6 +155,19 @@ export function ToolReadinessPanel({
   );
 }
 
+/** The chip's size and look while its block is hidden; inert. */
+export function ToolReadinessPlaceholder({
+  size = "sm",
+}: {
+  readonly size?: ComposerControlSize | undefined;
+}) {
+  return (
+    <ComposerControl size={size} aria-hidden="true" tabIndex={-1} className="shrink-0">
+      <ComposerControlIcon icon={MonitorIcon} size={size} />
+    </ComposerControl>
+  );
+}
+
 /** The chip and popover, over a given readiness. Fixtures render this directly. */
 export function ToolReadinessControl({
   readiness,

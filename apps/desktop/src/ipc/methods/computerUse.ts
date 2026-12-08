@@ -181,6 +181,14 @@ export const installComputerUse = Effect.fn("desktop.ipc.installComputerUse")(fu
   const guarded = async (action: ComputerUseAction) => {
     const refusal = await consoleGuard.check(action);
     if (refusal !== null) throw new Error(refusal);
+    if (action.kind === "status") {
+      // The readiness check reports the real lock state (1715 AC-03).
+      const [result, screenLocked] = await Promise.all([
+        runComputerUseAction(action, showHelper),
+        consoleGuard.locked(),
+      ]);
+      return screenLocked === undefined ? result : { ...result, screenLocked };
+    }
     return runComputerUseAction(action, showHelper);
   };
   // The drag-to-allow helper sits next to System Settings while the action waits.

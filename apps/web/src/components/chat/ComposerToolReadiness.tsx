@@ -5,12 +5,11 @@ import {
   type EnvironmentId,
   type RuntimeMode,
 } from "@specweave-studio/contracts";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { BROWSER_EXTENSION_POLL_MS } from "../settings/BrowserExtensionSetup";
-
 import { chromeRowState } from "../../onboarding/chromeRowState.logic";
-import { useEnvironment } from "../../state/environments";
+import { useConnectedEnvironmentIds, useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
 import { projectWorkspace } from "../../studio/projectWorkspace";
@@ -20,17 +19,38 @@ import {
   useComputerUsePermissionsAreLocal,
 } from "../computerUse/ComputerUsePermissions";
 import type { ComposerControlSize } from "./ComposerControl";
-import { ToolReadinessControl } from "./ToolReadinessView";
+import {
+  ToolReadinessControl,
+  ToolReadinessPanel,
+  ToolReadinessPlaceholder,
+} from "./ToolReadinessView";
 import { useComposerMenuState } from "./useComposerMenuState";
-import { toolReadiness, type ToolReadinessInput } from "./toolReadiness.logic";
+import {
+  chromePeerFor,
+  toolReadiness,
+  type ToolReadiness,
+  type ToolReadinessChromePeer,
+  type ToolReadinessInput,
+} from "./toolReadiness.logic";
 
 const NO_PROFILES: readonly string[] = [];
 const PERMISSIONS_POLL_MS = 1_500;
+/** The server shares one desktop probe for 3 s; reading every 5 s keeps it cheap. */
+const SERVER_POLL_MS = 5_000;
+
+/** Re-reads a query when the popover opens and on an interval while it stays open. */
+function useRefreshWhileOpen(refresh: () => void, open: boolean, enabled: boolean, ms: number) {
+  useEffect(() => {
+    if (!open || !enabled) return;
+    refresh();
+    const timer = window.setInterval(refresh, ms);
+    return () => window.clearInterval(timer);
+  }, [open, enabled, refresh, ms]);
+}
 
 /**
- * SpecWithCode's macOS permissions, read only when this window is the desktop
- * app on the thread's machine: once on mount and focus, and every 1.5 s while
- * the popover is open. Null until the first read answers.
+ * SpecWithCode's macOS permissions read by this desktop app on its own Mac:
+ * the fallback when the execution machine's server cannot report them.
  */
 function useLocalPermissions(local: boolean, open: boolean): ComputerUsePermissions | null {
   const [permissions, setPermissions] = useState<ComputerUsePermissions | null>(null);
@@ -57,12 +77,49 @@ function useLocalPermissions(local: boolean, open: boolean): ComputerUsePermissi
   return local ? permissions : null;
 }
 
+/**
+ * One other connected machine's Chrome, as it answers the execution machine.
+ * Reads that machine's own status (no request is recorded there) and reports
+ * the result up; renders nothing.
+ */
+function ChromePeerProbe({
+  peerEnvironmentId,
+  executionEnvironmentId,
+  open,
+  onFact,
+}: {
+  readonly peerEnvironmentId: EnvironmentId;
+  readonly executionEnvironmentId: EnvironmentId;
+  readonly open: boolean;
+  readonly onFact: (id: EnvironmentId, fact: ToolReadinessChromePeer | null) => void;
+}) {
+  const environment = useEnvironment(peerEnvironmentId);
+  const connected = environment?.connection.phase === "connected";
+  const canRead = useEnvironmentScope(peerEnvironmentId, AuthFilesystemReadScope);
+  const reading = connected && canRead;
+  const query = useEnvironmentQuery(
+    reading
+      ? projectWorkspace.browserExtensionStatus({ environmentId: peerEnvironmentId, input: {} })
+      : null,
+  );
+  useRefreshWhileOpen(query.refresh, open, reading, BROWSER_EXTENSION_POLL_MS);
+  const label = environment?.label ?? "another machine";
+  const fact = query.data ? chromePeerFor(query.data, executionEnvironmentId, label) : null;
+  const key = fact === null ? "" : JSON.stringify(fact);
+  useEffect(() => {
+    onFact(peerEnvironmentId, key === "" ? null : (JSON.parse(key) as ToolReadinessChromePeer));
+  }, [key, onFact, peerEnvironmentId]);
+  useEffect(() => () => onFact(peerEnvironmentId, null), [onFact, peerEnvironmentId]);
+  return null;
+}
+
 /** What the thread's execution machine reports, as the pure function's input. */
 function useToolReadinessInput(
   environmentId: EnvironmentId,
   runtimeMode: RuntimeMode,
   planMode: boolean,
   open: boolean,
+  peers: readonly ToolReadinessChromePeer[],
 ): ToolReadinessInput {
   const environment = useEnvironment(environmentId);
   const online = environment?.connection.phase === "connected";
@@ -77,14 +134,12 @@ function useToolReadinessInput(
   const query = useEnvironmentQuery(
     reading ? projectWorkspace.browserExtensionStatus({ environmentId, input: {} }) : null,
   );
-  // Read again on open and every 3 s while open, so pairing shows up there.
-  const refresh = query.refresh;
-  useEffect(() => {
-    if (!open || !reading) return;
-    refresh();
-    const timer = window.setInterval(refresh, BROWSER_EXTENSION_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [open, reading, refresh]);
+  useRefreshWhileOpen(query.refresh, open, reading, BROWSER_EXTENSION_POLL_MS);
+  const readingComputer = online && canRead && !computerLocked;
+  const computer = useEnvironmentQuery(
+    readingComputer ? projectWorkspace.computerUseReadiness({ environmentId, input: {} }) : null,
+  );
+  useRefreshWhileOpen(computer.refresh, open, readingComputer, SERVER_POLL_MS);
   const status = query.data ?? null;
   const chrome = chromeRowState({
     online,
@@ -103,11 +158,59 @@ function useToolReadinessInput(
     computer: {
       enabled: config?.settings.enableAgentComputerAccess,
       teamRulesLocked: computerLocked,
+      server: computer.data ?? (computer.error ? "failed" : null),
       permissions,
       local,
     },
-    chrome: { kind: chrome.kind, profiles: status?.profiles.map((p) => p.label) ?? NO_PROFILES },
+    chrome: {
+      kind: chrome.kind,
+      profiles: status?.profiles.map((p) => p.label) ?? NO_PROFILES,
+      peers,
+    },
   };
+}
+
+/**
+ * The readiness of computer use and the signed-in Chrome on the thread's
+ * execution machine, with the peer probes it needs. Shared by the composer
+ * chip and the overflow menu entry; only one instance mounts at a time.
+ */
+export function useComposerToolReadiness(
+  environmentId: EnvironmentId,
+  runtimeMode: RuntimeMode,
+  planMode: boolean,
+  open: boolean,
+): {
+  readonly readiness: ToolReadiness;
+  readonly machine: string;
+  readonly probes: ReactNode;
+} {
+  const [peerFacts, setPeerFacts] = useState<ReadonlyMap<EnvironmentId, ToolReadinessChromePeer>>(
+    () => new Map(),
+  );
+  const onFact = useCallback((id: EnvironmentId, fact: ToolReadinessChromePeer | null) => {
+    setPeerFacts((current) => {
+      if (fact === null ? !current.has(id) : current.get(id) === fact) return current;
+      const next = new Map(current);
+      if (fact === null) next.delete(id);
+      else next.set(id, fact);
+      return next;
+    });
+  }, []);
+  const peers = useMemo(() => [...peerFacts.values()], [peerFacts]);
+  const input = useToolReadinessInput(environmentId, runtimeMode, planMode, open, peers);
+  const machine = useEnvironment(environmentId)?.label ?? "this machine";
+  const others = useConnectedEnvironmentIds().filter((id) => id !== environmentId);
+  const probes = others.map((id) => (
+    <ChromePeerProbe
+      key={id}
+      peerEnvironmentId={id}
+      executionEnvironmentId={environmentId}
+      open={open}
+      onFact={onFact}
+    />
+  ));
+  return { readiness: toolReadiness(input), machine, probes };
 }
 
 /**
@@ -126,22 +229,81 @@ export function ComposerToolReadiness({
   readonly runtimeMode: RuntimeMode;
   readonly planMode: boolean;
   readonly size?: ComposerControlSize | undefined;
-  /** The composer hid this block; the popover closes with it. */
+  /** The composer hid this block; the popover closes with it and stops reading. */
   readonly hidden?: boolean | undefined;
   readonly popupProps?: Record<string, unknown>;
 }) {
   const [open, setOpen] = useComposerMenuState(hidden);
-  const input = useToolReadinessInput(environmentId, runtimeMode, planMode, open);
-  const machine = useEnvironment(environmentId)?.label ?? "this machine";
+  // A hidden block keeps its width for the resting strip's measurement, but
+  // reads nothing: the overflow menu's section reads instead.
+  if (hidden) return <ToolReadinessPlaceholder size={size} />;
   return (
-    <ToolReadinessControl
-      readiness={toolReadiness(input)}
-      machine={machine}
+    <ComposerToolReadinessVisible
       environmentId={environmentId}
+      runtimeMode={runtimeMode}
+      planMode={planMode}
       size={size}
       open={open}
       onOpenChange={setOpen}
-      {...(popupProps ? { popupProps } : {})}
+      popupProps={popupProps}
     />
+  );
+}
+
+function ComposerToolReadinessVisible(props: {
+  readonly environmentId: EnvironmentId;
+  readonly runtimeMode: RuntimeMode;
+  readonly planMode: boolean;
+  readonly size?: ComposerControlSize | undefined;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly popupProps?: Record<string, unknown> | undefined;
+}) {
+  const { readiness, machine, probes } = useComposerToolReadiness(
+    props.environmentId,
+    props.runtimeMode,
+    props.planMode,
+    props.open,
+  );
+  return (
+    <>
+      {probes}
+      <ToolReadinessControl
+        readiness={readiness}
+        machine={machine}
+        environmentId={props.environmentId}
+        size={props.size}
+        open={props.open}
+        onOpenChange={props.onOpenChange}
+        {...(props.popupProps ? { popupProps: props.popupProps } : {})}
+      />
+    </>
+  );
+}
+
+/**
+ * The same readiness inside the overflow menu, when the access block no
+ * longer fits inline. It mounts only while the menu is open.
+ */
+export function ComposerToolReadinessSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly runtimeMode: RuntimeMode;
+  readonly planMode: boolean;
+}) {
+  const { readiness, machine, probes } = useComposerToolReadiness(
+    props.environmentId,
+    props.runtimeMode,
+    props.planMode,
+    true,
+  );
+  return (
+    <div className="px-2 py-1.5" data-testid="tool-readiness-menu-section">
+      {probes}
+      <ToolReadinessPanel
+        readiness={readiness}
+        machine={machine}
+        environmentId={props.environmentId}
+      />
+    </div>
   );
 }

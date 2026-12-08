@@ -27,6 +27,7 @@ const BASE: ToolReadinessInput = {
   computer: {
     enabled: true,
     teamRulesLocked: false,
+    server: null,
     permissions: { screenRecording: false, accessibility: true },
     local: true,
   },
@@ -72,7 +73,17 @@ it("opens the missing pane on this Mac and links Chrome pairing for that machine
 it("names the machine and macOS path instead of a link for another Mac", async () => {
   const renderer = await render({
     ...BASE,
-    computer: { ...BASE.computer, local: false, permissions: null },
+    computer: {
+      ...BASE.computer,
+      local: false,
+      permissions: null,
+      server: {
+        state: "ready",
+        platform: "macos",
+        permissions: { screenRecording: false, accessibility: false },
+        checkedAt: "2026-12-08T00:00:00.000Z",
+      },
+    },
   });
   const panes = renderer.root.findAll(
     (node) => node.props["data-system-settings-unavailable"] === "true",

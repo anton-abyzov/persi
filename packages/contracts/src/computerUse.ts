@@ -244,6 +244,8 @@ export const ComputerUseActionResult = Schema.Struct({
   cursor: Schema.optional(Schema.Struct({ x: Schema.Int, y: Schema.Int })),
   frontmostApplication: Schema.optional(Schema.String),
   screenshot: Schema.optional(ComputerUseScreenshot),
+  /** For status: the console lock from macOS (ioreg and lock events); absent when unknown. */
+  screenLocked: Schema.optional(Schema.Boolean),
   /** Whether the action ran in the background via Accessibility or fell back to foreground HID. */
   delivery: Schema.optional(ComputerUseDelivery),
   /** True when a background AX click selected an editable text field; false/absent otherwise. */

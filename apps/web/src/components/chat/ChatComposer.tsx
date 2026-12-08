@@ -6155,6 +6155,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             }
             onToggleInteractionMode={toggleInteractionMode}
             onRuntimeModeChange={handleRuntimeModeChange}
+            toolReadinessEnvironmentId={
+              hiddenRestingBlockIds.includes("mode") ? environmentId : undefined
+            }
           />
         </div>
       </>
