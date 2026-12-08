@@ -98,6 +98,16 @@ for (const [state, want] of Object.entries(EXPECT)) {
           ),
           sideways: root.scrollWidth > root.clientWidth,
           inside: box.left >= 0 && box.right <= root.clientWidth + 0.5,
+          // Nothing cut off inside the popover: every box ends inside the popup.
+          clipped: (() => {
+            let popup = panel.parentElement;
+            while (popup && getComputedStyle(popup).overflow === "visible" && popup !== document.body)
+              popup = popup.parentElement;
+            const edge = (popup ?? panel).getBoundingClientRect().right;
+            return [...panel.querySelectorAll("*")].some(
+              (node) => node.getBoundingClientRect().right > edge + 0.5,
+            ) || box.right > edge + 0.5;
+          })(),
         };
       });
       const fail = (what) => problems.push(`${where}: ${what}`);
@@ -111,6 +121,7 @@ for (const [state, want] of Object.entries(EXPECT)) {
       if (facts.pair !== (want.pair ?? false)) fail(`Chrome pairing link ${facts.pair}`);
       if (facts.sideways) fail("sideways scroll");
       if (!facts.inside) fail("popover off the side");
+      if (facts.clipped) fail("text cut off inside the popover");
       if (errors.length > 0) fail(`page errors: ${errors.join("; ")}`);
       if (want.buttons && theme === "light" && width === 1280) {
         await page.click("button[data-system-settings-pane=screen-recording]");

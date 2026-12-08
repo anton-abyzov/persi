@@ -134,7 +134,7 @@ export function ToolReadinessPanel({
 }): ReactNode {
   const tx = useTx();
   return (
-    <div className="w-[min(22rem,calc(100vw-2rem))] space-y-1" data-testid="tool-readiness-panel">
+    <div className="w-[min(22rem,calc(100vw-5rem))] space-y-1" data-testid="tool-readiness-panel">
       <p className="text-sm font-semibold">
         {renderRich(tx("Computer use and Chrome on {machine}"), { machine })}
       </p>
