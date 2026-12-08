@@ -312,6 +312,7 @@ import {
 } from "./ComposerCommandMenu";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
+import { ComposerToolReadiness } from "./ComposerToolReadiness";
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { foldedMachineSend } from "./machineSendLabel";
@@ -1330,6 +1331,8 @@ const ComposerFooterModeControls = memo(function ComposerFooterModeControls(prop
   onRuntimeModeChange: (mode: RuntimeMode) => void;
   /** Present while Full access is recommended: the chip is highlighted and the callout shows. */
   accessRecommendation?: Pick<ComposerAccessRecommendation, "accept" | "decline"> | null;
+  /** Computer use and Chrome readiness on the thread's machine, beside the access mode. */
+  toolReadiness?: ReactNode;
 }) {
   const tx = useTx();
   const size = props.size ?? "sm";
@@ -1456,6 +1459,8 @@ const ComposerFooterModeControls = memo(function ComposerFooterModeControls(prop
       ) : (
         runtimeModeControl
       )}
+
+      {props.toolReadiness}
 
       {interactionModeToggle}
     </>
@@ -5924,6 +5929,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onToggleInteractionMode={toggleInteractionMode}
           onRuntimeModeChange={handleRuntimeModeChange}
           accessRecommendation={accessRecommendation}
+          toolReadiness={
+            <ComposerToolReadiness
+              environmentId={environmentId}
+              runtimeMode={compatibleRuntimeMode}
+              size={composerControlsCollapsed ? "xs" : "sm"}
+            />
+          }
         />
       ),
     },
