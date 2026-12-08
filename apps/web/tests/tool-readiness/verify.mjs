@@ -276,6 +276,13 @@ for (const theme of ["light", "dark"]) {
     if (errors.length > 0) fail(`page errors: ${errors.join("; ")}`);
     const shot = NodePath.join(output, `overflow-${theme}-${width}.png`);
     await page.screenshot({ path: shot });
+    // The menu's own action reaches the pairing page for the thread's machine.
+    await section.getByRole("link", { name: "Pair Chrome on Office Mac" }).click();
+    const followed = await page.evaluate(() =>
+      window.fixtureCalls.filter((call) => call[0] === "link").map((call) => call[1]),
+    );
+    if (!followed.includes("/settings/chrome?machine=exec"))
+      fail(`pairing link not followed (${JSON.stringify(followed)})`);
     report.push({ state: "overflow", theme, width, ...facts, text: undefined, shot });
     await page.close();
   }

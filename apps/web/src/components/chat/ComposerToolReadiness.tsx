@@ -5,7 +5,7 @@ import {
   type EnvironmentId,
   type RuntimeMode,
 } from "@specweave-studio/contracts";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { BROWSER_EXTENSION_POLL_MS } from "../settings/BrowserExtensionSetup";
 import { chromeRowState } from "../../onboarding/chromeRowState.logic";
@@ -19,6 +19,9 @@ import {
   useComputerUsePermissionsAreLocal,
 } from "../computerUse/ComputerUsePermissions";
 import type { ComposerControlSize } from "./ComposerControl";
+import type { useComposerMenuProps } from "./composerEventScope";
+
+type ComposerMenuProps = ReturnType<typeof useComposerMenuProps>;
 import {
   ToolReadinessControl,
   ToolReadinessPanel,
@@ -40,12 +43,15 @@ const SERVER_POLL_MS = 5_000;
 
 /** Re-reads a query when the popover opens and on an interval while it stays open. */
 function useRefreshWhileOpen(refresh: () => void, open: boolean, enabled: boolean, ms: number) {
+  // Held in a ref: a new refresh function must not restart the timer or read again.
+  const latest = useRef(refresh);
+  latest.current = refresh;
   useEffect(() => {
     if (!open || !enabled) return;
-    refresh();
-    const timer = window.setInterval(refresh, ms);
+    latest.current();
+    const timer = window.setInterval(() => latest.current(), ms);
     return () => window.clearInterval(timer);
-  }, [open, enabled, refresh, ms]);
+  }, [open, enabled, ms]);
 }
 
 /**
@@ -135,7 +141,13 @@ function useToolReadinessInput(
     reading ? projectWorkspace.browserExtensionStatus({ environmentId, input: {} }) : null,
   );
   useRefreshWhileOpen(query.refresh, open, reading, BROWSER_EXTENSION_POLL_MS);
-  const readingComputer = online && canRead && !computerLocked;
+  // Only a Mac with agent computer access on has a desktop worth probing.
+  const readingComputer =
+    online &&
+    canRead &&
+    !computerLocked &&
+    config?.environment.platform.os === "darwin" &&
+    config.settings.enableAgentComputerAccess === true;
   const computer = useEnvironmentQuery(
     readingComputer ? projectWorkspace.computerUseReadiness({ environmentId, input: {} }) : null,
   );
@@ -231,7 +243,7 @@ export function ComposerToolReadiness({
   readonly size?: ComposerControlSize | undefined;
   /** The composer hid this block; the popover closes with it and stops reading. */
   readonly hidden?: boolean | undefined;
-  readonly popupProps?: Record<string, unknown>;
+  readonly popupProps?: ComposerMenuProps;
 }) {
   const [open, setOpen] = useComposerMenuState(hidden);
   // A hidden block keeps its width for the resting strip's measurement, but
@@ -257,7 +269,7 @@ function ComposerToolReadinessVisible(props: {
   readonly size?: ComposerControlSize | undefined;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  readonly popupProps?: Record<string, unknown> | undefined;
+  readonly popupProps?: ComposerMenuProps | undefined;
 }) {
   const { readiness, machine, probes } = useComposerToolReadiness(
     props.environmentId,

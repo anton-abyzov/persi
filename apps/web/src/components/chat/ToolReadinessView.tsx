@@ -10,6 +10,7 @@ import { readLocalApi } from "../../localApi";
 import { cn } from "~/lib/utils";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ComposerControl, ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
+import type { useComposerMenuProps } from "./composerEventScope";
 import type { ToolReadiness, ToolReadinessItem, ToolReadinessLevel } from "./toolReadiness.logic";
 
 const LEVEL_LABEL: Record<ToolReadinessLevel, string> = {
@@ -194,7 +195,7 @@ export function ToolReadinessControl({
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   /** The composer's floating-layer props, so focus returns to the composer. */
-  readonly popupProps?: Record<string, unknown>;
+  readonly popupProps?: ReturnType<typeof useComposerMenuProps>;
 }) {
   const tx = useTx();
   const label = `${tx("Computer use and Chrome")}: ${tx(LEVEL_LABEL[readiness.level])}`;

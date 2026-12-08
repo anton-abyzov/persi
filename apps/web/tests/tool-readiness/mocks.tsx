@@ -30,7 +30,10 @@ export function Link(props: {
     <a
       href={`${props.to}${query}${props.hash ? `#${props.hash}` : ""}`}
       className={props.className}
-      onClick={(event) => event.preventDefault()}
+      onClick={(event) => {
+        event.preventDefault();
+        window.fixtureCalls.push(["link", event.currentTarget.getAttribute("href")]);
+      }}
     >
       {props.children}
     </a>
