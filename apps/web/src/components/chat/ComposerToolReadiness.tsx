@@ -303,6 +303,7 @@ export function ComposerToolReadinessSection(props: {
         readiness={readiness}
         machine={machine}
         environmentId={props.environmentId}
+        inMenu
       />
     </div>
   );

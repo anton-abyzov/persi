@@ -127,14 +127,23 @@ export function ToolReadinessPanel({
   readiness,
   machine,
   environmentId,
+  inMenu = false,
 }: {
   readonly readiness: ToolReadiness;
   readonly machine: string;
   readonly environmentId: EnvironmentId;
+  /** Inside the overflow menu, whose own padding leaves less room. */
+  readonly inMenu?: boolean;
 }): ReactNode {
   const tx = useTx();
   return (
-    <div className="w-[min(22rem,calc(100vw-5rem))] space-y-1" data-testid="tool-readiness-panel">
+    <div
+      className={cn(
+        "space-y-1",
+        inMenu ? "w-[min(22rem,calc(100vw-7rem))]" : "w-[min(22rem,calc(100vw-5rem))]",
+      )}
+      data-testid="tool-readiness-panel"
+    >
       <p className="text-sm font-semibold">
         {renderRich(tx("Computer use and Chrome on {machine}"), { machine })}
       </p>

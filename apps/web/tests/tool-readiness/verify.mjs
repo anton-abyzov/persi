@@ -245,6 +245,16 @@ for (const theme of ["light", "dark"]) {
         chrome: row("chrome")?.dataset.level,
         reads: window.fixtureCalls.map((call) => call[1]),
         inside: box.left >= 0 && box.right <= root.clientWidth + 0.5 && box.top >= 0,
+        // Nothing cut off: every box inside the section ends inside the menu popup.
+        clipped: (() => {
+          let popup = node.parentElement;
+          while (popup && getComputedStyle(popup).overflow === "visible" && popup !== document.body)
+            popup = popup.parentElement;
+          const edge = (popup ?? node).getBoundingClientRect().right;
+          return [...node.querySelectorAll("*")].some(
+            (child) => child.getBoundingClientRect().right > edge + 0.5,
+          );
+        })(),
       };
     });
     if (facts.computer !== "restricted") fail(`computer is ${facts.computer}`);
@@ -262,6 +272,7 @@ for (const theme of ["light", "dark"]) {
     ])
       if (!facts.reads.includes(key)) fail(`did not read ${key}`);
     if (!facts.inside) fail("menu section off screen");
+    if (facts.clipped) fail("text cut off inside the menu");
     if (errors.length > 0) fail(`page errors: ${errors.join("; ")}`);
     const shot = NodePath.join(output, `overflow-${theme}-${width}.png`);
     await page.screenshot({ path: shot });
