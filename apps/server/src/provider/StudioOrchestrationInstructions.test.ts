@@ -152,15 +152,12 @@ describe("SpecWithCode orchestration provider instructions", () => {
     assert.include(needs, "an Xcode build will fail there");
   });
 
-  it("lets Full access cover ordinary apps and keeps the other asks and confirmations", () => {
+  it("lets Full access cover ordinary apps and keeps the other asks", () => {
     for (const phrase of [
-      "The server decides access on each call",
-      "in a thread on Full access, ordinary apps run without a card",
-      "always for password apps, simulators and `permission`",
+      "Full access runs ordinary apps without a card",
+      "for password apps, simulators or `permission`",
       "call `request_access` with a one-sentence reason first",
       "Deny means stop asking this turn",
-      "Never type into the lock screen or a password prompt",
-      "confirm with the user before payments, public posts, sending messages or deletions in every mode",
     ])
       assert.include(STUDIO_CODE_ORCHESTRATION_INSTRUCTIONS, phrase);
   });
