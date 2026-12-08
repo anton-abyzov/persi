@@ -12,9 +12,7 @@ process.env.PWDEBUG = "0";
 const { chromium } = process.env.STUDIO_PLAYWRIGHT_MODULE
   ? await import(NodeURL.pathToFileURL(process.env.STUDIO_PLAYWRIGHT_MODULE).href)
   : NodeModule.createRequire(NodePath.resolve("apps/server/package.json"))("playwright-core");
-const site = NodePath.resolve(
-  process.env.TOOL_READINESS_SITE ?? ".artifacts/tool-readiness/site",
-);
+const site = NodePath.resolve(process.env.TOOL_READINESS_SITE ?? ".artifacts/tool-readiness/site");
 const output = NodePath.resolve(process.argv[2] ?? ".artifacts/tool-readiness/evidence");
 await NodeFSP.mkdir(output, { recursive: true });
 const MIME = { ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
@@ -41,9 +39,25 @@ const browser = await chromium.launch({
 // controls (button = opens here, text = names the machine) and the Chrome link.
 const EXPECT = {
   ready: { chip: "ready", computer: "ready", chrome: "ready", text: "without an app card" },
-  "ready-supervised": { chip: "ready", computer: "ready", chrome: "ready", text: "Agents ask before each app" },
-  windows: { chip: "restricted", computer: "unavailable", chrome: "restricted", text: "macOS only", pair: true },
-  "computer-off": { chip: "restricted", computer: "restricted", chrome: "ready", text: "Agent computer access is off" },
+  "ready-supervised": {
+    chip: "ready",
+    computer: "ready",
+    chrome: "ready",
+    text: "Agents ask before each app",
+  },
+  windows: {
+    chip: "restricted",
+    computer: "unavailable",
+    chrome: "restricted",
+    text: "macOS only",
+    pair: true,
+  },
+  "computer-off": {
+    chip: "restricted",
+    computer: "restricted",
+    chrome: "ready",
+    text: "Agent computer access is off",
+  },
   "missing-permissions": {
     chip: "restricted",
     computer: "restricted",
@@ -59,10 +73,26 @@ const EXPECT = {
     plain: ["screen-recording", "accessibility"],
     text: "On Studio Mac: System Settings > Privacy & Security > Accessibility",
   },
-  "not-owner": { chip: "restricted", computer: "restricted", chrome: "ready", text: "Only the owner of" },
+  "not-owner": {
+    chip: "restricted",
+    computer: "restricted",
+    chrome: "ready",
+    text: "Only the owner of",
+  },
   locked: { chip: "restricted", computer: "restricted", chrome: "ready", text: "is locked" },
-  "chrome-not-connected": { chip: "restricted", computer: "ready", chrome: "restricted", pair: true, text: "paired on Studio Mac but not connected" },
-  "chrome-missing": { chip: "unavailable", computer: "ready", chrome: "unavailable", text: "Google Chrome is not installed" },
+  "chrome-not-connected": {
+    chip: "restricted",
+    computer: "ready",
+    chrome: "restricted",
+    pair: true,
+    text: "paired on Studio Mac but not connected",
+  },
+  "chrome-missing": {
+    chip: "unavailable",
+    computer: "ready",
+    chrome: "unavailable",
+    text: "Google Chrome is not installed",
+  },
   offline: { chip: "unknown", computer: "unknown", chrome: "unknown", text: "offline" },
 };
 
@@ -101,12 +131,18 @@ for (const [state, want] of Object.entries(EXPECT)) {
           // Nothing cut off inside the popover: every box ends inside the popup.
           clipped: (() => {
             let popup = panel.parentElement;
-            while (popup && getComputedStyle(popup).overflow === "visible" && popup !== document.body)
+            while (
+              popup &&
+              getComputedStyle(popup).overflow === "visible" &&
+              popup !== document.body
+            )
               popup = popup.parentElement;
             const edge = (popup ?? panel).getBoundingClientRect().right;
-            return [...panel.querySelectorAll("*")].some(
-              (node) => node.getBoundingClientRect().right > edge + 0.5,
-            ) || box.right > edge + 0.5;
+            return (
+              [...panel.querySelectorAll("*")].some(
+                (node) => node.getBoundingClientRect().right > edge + 0.5,
+              ) || box.right > edge + 0.5
+            );
           })(),
         };
       });
