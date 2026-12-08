@@ -769,6 +769,37 @@ describe("CodexAdapterV2 process spawning", () => {
     }
   });
 
+  it("attaches its own instance's credential after the thread switched to another provider", () => {
+    const threadId = ThreadId.make("thread-codex-mcp-switch");
+    const session = (instance: string, token: string) => ({
+      environmentId: EnvironmentId.make("environment-codex-mcp"),
+      threadId,
+      providerSessionId: `mcp-session-${instance}`,
+      providerInstanceId: ProviderInstanceId.make(instance),
+      endpoint: "http://127.0.0.1:43123/mcp",
+      authorizationHeader: `Bearer ${token}`,
+      browserToolsAvailable: true,
+    });
+    McpProviderSession.setMcpProviderSession(session("codex", "codex-token"));
+    // Prepared last: a lookup without an instance would now hand Codex this one.
+    McpProviderSession.setMcpProviderSession(session("claudeAgent", "claude-token"));
+    try {
+      const authorization = (providerInstanceId?: ProviderInstanceId) =>
+        (
+          CodexAdapterV2.codexThreadRuntimeParams({
+            threadId,
+            ...(providerInstanceId === undefined ? {} : { providerInstanceId }),
+          }).config.mcp_servers as
+            | { readonly "studio-code": { readonly http_headers: { Authorization: string } } }
+            | undefined
+        )?.["studio-code"].http_headers.Authorization;
+      assert.equal(authorization(ProviderInstanceId.make("codex")), "Bearer codex-token");
+      assert.equal(authorization(ProviderInstanceId.make("codex-work")), undefined);
+    } finally {
+      McpProviderSession.clearMcpProviderSession(threadId);
+    }
+  });
+
   it.effect("resolves Windows command shims through the shared spawn policy", () =>
     Effect.gen(function* () {
       const command = yield* CodexAdapterV2.makeCodexAppServerSpawnCommand({
