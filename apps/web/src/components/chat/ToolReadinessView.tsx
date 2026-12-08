@@ -140,7 +140,7 @@ export function ToolReadinessPanel({
     <div
       className={cn(
         "space-y-1",
-        inMenu ? "w-[min(22rem,calc(100vw-7rem))]" : "w-[min(22rem,calc(100vw-5rem))]",
+        inMenu ? "w-[min(17rem,calc(100vw-7rem))]" : "w-[min(22rem,calc(100vw-5rem))]",
       )}
       data-testid="tool-readiness-panel"
     >
