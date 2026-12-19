@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Avoid adding the same MCP server twice.** Select **Check connectors** to see which servers Claude Code already has through claude.ai. The server list and add review flag matches on that machine. Open **Sign in once** on a web server’s row to copy each tool’s command.
+
 - **One review shows once.** A feature reviewed once now lists one review on its Board card and in the First feature guide. Before, the saved copy of a review and the reviewer's own report each showed as another review, so one review could show as three. Two review rounds still show as two.
 
 - **Allow free models on Complex.** Free models such as GPT-6 Luna can now be added to the Complex track, picked for complex work, and used in Daily’s configured order when Complex falls back to Daily. Sources billed per use and open-model routes are still skipped automatically, and Review still rejects free models.
