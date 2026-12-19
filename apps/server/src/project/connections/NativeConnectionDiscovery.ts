@@ -26,6 +26,7 @@ import * as Option from "effect/Option";
 import { parse } from "smol-toml";
 import { endpointMatch } from "./McpEndpoint.ts";
 import { ServerConfig } from "../../config.ts";
+import { parseJson, stringifyJson } from "../../json.ts";
 import {
   codexPluginName,
   codexPluginProvides,
@@ -294,7 +295,7 @@ const make = Effect.gen(function* () {
         let data: unknown;
         try {
           const text = Buffer.concat(chunks).toString("utf8");
-          data = toml ? parse(text) : JSON.parse(text);
+          data = toml ? parse(text) : parseJson(text);
         } catch {
           return none("invalid");
         }
@@ -1033,12 +1034,12 @@ const make = Effect.gen(function* () {
         return yield* failure("changed");
       if (name !== safeName(name) || !/^[a-zA-Z][a-zA-Z0-9_. -]*$/.test(name))
         return yield* failure("unsupported");
-      const review = digest(JSON.stringify([name, config.data, settings.data]));
+      const review = digest(stringifyJson([name, config.data, settings.data]));
       const files = [
         {
           tool: "Copilot CLI",
           path: display(copilotSettings),
-          lines: ["copilot mcp enable " + JSON.stringify(name)],
+          lines: ["copilot mcp enable " + stringifyJson(name)],
         },
       ];
       if (input.preview) return { ...(yield* read()), change: { preview: true, files, review } };

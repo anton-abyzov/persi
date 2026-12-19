@@ -2,6 +2,7 @@ import type { McpServer } from "@specweave-studio/effect-acp/compat";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
+import { parseJson } from "../../json.ts";
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -55,7 +56,7 @@ export const readAntigravityMcpServers = Effect.fnUntraced(function* (
   for (const folder of ["config", "antigravity"]) {
     const file = path.join(home, ".gemini", folder, "mcp_config.json");
     const config: unknown = yield* fs.readFileString(file).pipe(
-      Effect.flatMap((text) => Effect.try(() => JSON.parse(text) as unknown)),
+      Effect.flatMap((text) => Effect.try(() => parseJson(text))),
       Effect.orElseSucceed(() => undefined),
     );
     if (!record(config) || !record(config.mcpServers)) continue;
