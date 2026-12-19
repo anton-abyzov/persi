@@ -1343,14 +1343,20 @@ describe("inviting this machine over HTTP", () => {
       });
       expect(Duration.toDays(issuedSessions[0]!.ttl!)).toBe(30);
 
-      // Again: the mapping already fronts this server, so it is reused as it is,
-      // and the name defaults to this machine's own.
+      // Again: the name defaults to this machine's own. On Linux a mapping is
+      // reused as it is only when Serve's routes and the port's owner confirm
+      // it reaches this server; this fixture can confirm neither, so the
+      // mapping is pointed at this server's own port again (1736 AC-13).
       const again = (await (await owner.invite({})).json()) as Record<string, string>;
       expect(decodeFleetJoinCode(again.code!)).toMatchObject({
         environmentId: "env-m4",
         label: "Fixture Mac",
       });
-      expect(serveCalls()).toHaveLength(1);
+      expect(serveCalls()).toEqual([
+        ["serve", "--bg", "--https=443", "http://127.0.0.1:8319"],
+        ["serve", "status", "--json"],
+        ["serve", "--bg", "--https=443", "http://127.0.0.1:8319"],
+      ]);
       expect(Duration.toDays(issuedSessions[1]!.ttl!)).toBe(365);
     } finally {
       await owner.dispose();
