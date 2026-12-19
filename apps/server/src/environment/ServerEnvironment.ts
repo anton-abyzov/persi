@@ -32,7 +32,7 @@ import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
-import { INSTANCE_SETTINGS_FILE, readInstanceSettingsFile } from "../serverRuntimeState.ts";
+import { INSTANCE_SETTINGS_FILE, readInstanceSettingsFile } from "../instanceSettings.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";

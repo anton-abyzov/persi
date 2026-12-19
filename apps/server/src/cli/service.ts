@@ -22,11 +22,10 @@ import {
   INSTANCE_SETTINGS_FILE,
   InstanceName,
   type InstanceSettings,
-  isProcessAlive,
   readInstanceSettingsFile,
-  readPersistedServerRuntimeState,
   writeInstanceSettingsFile,
-} from "../serverRuntimeState.ts";
+} from "../instanceSettings.ts";
+import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import {
   type EnvironmentProbeResult,
   formatPortOwnershipLines,

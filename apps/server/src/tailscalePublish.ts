@@ -27,11 +27,8 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import type { ChildProcessSpawner } from "effect/process";
 
 import { writeFileStringAtomically } from "./atomicWrite.ts";
-import {
-  INSTANCE_SETTINGS_FILE,
-  type PersistedServerRuntimeState,
-  readInstanceSettingsFile,
-} from "./serverRuntimeState.ts";
+import { INSTANCE_SETTINGS_FILE, readInstanceSettingsFile } from "./instanceSettings.ts";
+import type { PersistedServerRuntimeState } from "./serverRuntimeState.ts";
 import { formatHostForUrl, isLoopbackHost, isWildcardHost } from "./startupAccess.ts";
 import { otherListenerUids, portHeldOnlyByUid } from "./studio/switchListenerOwner.ts";
 

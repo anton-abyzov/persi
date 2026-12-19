@@ -12,7 +12,7 @@ import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
-import { INSTANCE_SETTINGS_FILE } from "../serverRuntimeState.ts";
+import { INSTANCE_SETTINGS_FILE } from "../instanceSettings.ts";
 import {
   formatInstanceStatus,
   formatServiceStatus,

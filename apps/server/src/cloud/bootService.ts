@@ -29,7 +29,7 @@ import {
   replaceLogIfOpenToOthers,
   replaceWithPrivateCopy,
 } from "../config.ts";
-import { INSTANCE_SETTINGS_FILE, readInstanceSettingsFile } from "../serverRuntimeState.ts";
+import { INSTANCE_SETTINGS_FILE, readInstanceSettingsFile } from "../instanceSettings.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { windowsPowerShellPath, windowsSystem32Path } from "../process/windowsSystemTools.ts";
 import { userBusCandidates, userBusEnv } from "../systemdUserBus.ts";
