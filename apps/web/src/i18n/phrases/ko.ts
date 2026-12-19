@@ -5738,6 +5738,8 @@ export const ko: PhraseCatalog = {
   "Add one": "추가하기",
   "+{n} more": "+{n}개 더",
   "Ready once an agent is signed in.": "에이전트가 로그인하면 준비됩니다.",
+  "A thread on Daily stays on Daily when its model runs out.":
+    "‘일상’ 트랙의 스레드는 모델이 한도에 도달해도 ‘일상’에 머뭅니다.",
   // 1398: the first feature guide and its offer.
   "Your first feature": "첫 기능",
   "Turn SpecWeave on": "SpecWeave 켜기",

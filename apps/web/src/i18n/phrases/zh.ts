@@ -5567,6 +5567,8 @@ export const zh: PhraseCatalog = {
   "Add one": "添加一个",
   "+{n} more": "另外 {n} 个",
   "Ready once an agent is signed in.": "智能体登录后即可使用。",
+  "A thread on Daily stays on Daily when its model runs out.":
+    "“日常”轨道中的会话在模型用完额度后，仍留在“日常”轨道。",
   // 1398: the first feature guide and its offer.
   "Your first feature": "你的第一个功能",
   "Turn SpecWeave on": "开启 SpecWeave",

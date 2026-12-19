@@ -5806,6 +5806,8 @@ export const ja: PhraseCatalog = {
   "Add one": "追加する",
   "+{n} more": "ほか {n} 件",
   "Ready once an agent is signed in.": "エージェントがサインインすると使えます。",
+  "A thread on Daily stays on Daily when its model runs out.":
+    "「日常」トラックのスレッドは、モデルが上限に達しても「日常」にとどまります。",
   // 1398: the first feature guide and its offer.
   "Your first feature": "最初の機能",
   "Turn SpecWeave on": "SpecWeave をオンにする",
