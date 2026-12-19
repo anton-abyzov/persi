@@ -482,6 +482,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
               example: { serverUrl: "https://example.org/mcp", headers: { Test: "one" } },
               off: { disabled: true },
               broken: { command: "broken", args: [1] },
+              stream: { type: "sse", url: "https://example.org/events" },
             },
           }),
         );

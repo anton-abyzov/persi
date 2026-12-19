@@ -293,6 +293,41 @@ describe("managing declarations across tools", () => {
         expect((yield* readJson(legacy)).mcpServers.remote.command).toBe("old");
       }),
   );
+  it.effect("refuses to re-disable or distribute a disabled Antigravity declaration", () =>
+    Effect.gen(function* () {
+      yield* write("cursor/mcp.json", { mcpServers: {} });
+      yield* write(".gemini/config/mcp_config.json", {
+        mcpServers: { off: { command: "never-run", disabled: true } },
+      });
+      const inventory = yield* managed((d) => d.read());
+      const connectionId = inventory.moreTools![0]!.connections[0]!.id;
+      for (const action of ["disable", "copyAll"] as const) {
+        expect(
+          (yield* Effect.flip(managed((d) => d.apply({ action, connectionId, preview: true }))))
+            .code,
+        ).toBe("unsupported");
+      }
+      expect((yield* readJson("cursor/mcp.json")).mcpServers).toEqual({});
+    }),
+  );
+  it.effect("reports an invalid legacy config separately from a name collision", () =>
+    Effect.gen(function* () {
+      yield* write(".gemini/config/mcp_config.json", { mcpServers: {} });
+      yield* write(".gemini/antigravity/mcp_config.json", "{");
+      const result = yield* Effect.flip(
+        managed((d) =>
+          d.apply({
+            action: "add",
+            name: "unique",
+            tools: ["antigravity"],
+            server: { url: "https://example.org/mcp" },
+            preview: true,
+          }),
+        ),
+      );
+      expect(result.code).toBe("write_failed");
+    }),
+  );
   it.effect(
     "reports Copilot opt-outs before add and binds Enable to the reviewed declaration",
     () =>

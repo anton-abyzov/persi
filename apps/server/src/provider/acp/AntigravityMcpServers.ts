@@ -18,7 +18,7 @@ function pairs(value: unknown = {}) {
 }
 
 function declaration(name: string, entry: unknown): McpServer | undefined {
-  if (!name.trim() || !record(entry) || entry.disabled === true) return;
+  if (!name.trim() || !record(entry) || entry.disabled === true || entry.type === "sse") return;
   const url = entry.serverUrl ?? entry.url ?? entry.httpUrl;
   if (url !== undefined) {
     const headers = pairs(entry.headers);
@@ -55,6 +55,9 @@ export const readAntigravityMcpServers = Effect.fnUntraced(function* (
   const servers: McpServer[] = [];
   for (const folder of ["config", "antigravity"]) {
     const file = path.join(home, ".gemini", folder, "mcp_config.json");
+    // Match the server library's 2 MiB file limit and skip special files.
+    const info = yield* fs.stat(file).pipe(Effect.orElseSucceed(() => undefined));
+    if (info?.type !== "File" || Number(info.size) > 2 * 1024 * 1024) continue;
     const config: unknown = yield* fs.readFileString(file).pipe(
       Effect.flatMap((text) => Effect.try(() => parseJson(text))),
       Effect.orElseSucceed(() => undefined),

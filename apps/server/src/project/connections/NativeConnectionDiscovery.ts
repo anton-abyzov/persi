@@ -411,7 +411,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const env: Readonly<NodeJS.ProcessEnv> = paths.environment ?? { HOME: paths.home };
       if (env.GEMINI_RESTRICTED_MODE === "true" || env.GEMINI_CLI_TRUST_WORKSPACE === "false")
-        return "untrusted" as const;
+        return root ? ("untrusted" as const) : ("conditional" as const);
       if (
         env.GEMINI_CLI_TRUST_WORKSPACE === "true" ||
         object(object(settings.security).folderTrust).enabled === false

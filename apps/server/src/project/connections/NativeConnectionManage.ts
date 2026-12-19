@@ -214,9 +214,9 @@ export function plan(input: NativeConnectionApplyInput, context: ManageContext):
   const parked = raw.filter(isParked);
   const legacy = context.legacyAntigravity;
   const legacyServers = toolServers("antigravity", legacy?.text ?? null);
+  const invalidLegacy = legacy?.unreadable || !legacyServers;
   const taken = (tool: EditableTool, name: string) =>
-    (tool === "antigravity" &&
-      (legacy?.unreadable || !legacyServers || Object.hasOwn(legacyServers, name))) ||
+    (tool === "antigravity" && legacyServers !== null && Object.hasOwn(legacyServers, name)) ||
     Object.hasOwn(toolServers(tool, context.tools[tool]?.text ?? null) ?? {}, name) ||
     parked.some((e) => e.tool === tool && e.name === name);
   const file = (
@@ -247,6 +247,7 @@ export function plan(input: NativeConnectionApplyInput, context: ManageContext):
       return { error: "invalid_input" };
     const files: PlannedFile[] = [];
     for (const tool of tools) {
+      if (tool === "antigravity" && invalidLegacy) return { error: "write_failed" };
       const state = context.tools[tool];
       if (!state || (state.text === null && !state.creatable && !state.unreadable))
         return { error: "unsupported" };
@@ -344,6 +345,7 @@ export function plan(input: NativeConnectionApplyInput, context: ManageContext):
   const found = resolve(input.connectionId, context, parked);
   if (found === null) return { error: "not_found" };
   const { tool, name, value } = found;
+  const disabled = found.parked || value.enabled === false || value.disabled === true;
   const text = context.tools[tool]?.text ?? null;
   const without = (entries: ReadonlyArray<unknown>) =>
     entries.filter((e) => !(isParked(e) && e.tool === tool && e.name === name));
@@ -379,7 +381,7 @@ export function plan(input: NativeConnectionApplyInput, context: ManageContext):
       return { error: "unsupported" };
     }
     case "disable": {
-      if (found.parked || value.enabled === false) return { error: "unsupported" };
+      if (disabled) return { error: "unsupported" };
       if (NATIVE_SWITCH.has(tool)) {
         const next =
           tool === "codex"
@@ -434,7 +436,7 @@ export function plan(input: NativeConnectionApplyInput, context: ManageContext):
       const declaration = toolDeclaration(tool, value);
       if (declaration === null) return { error: "not_portable" };
       // Copy what runs today; a turned-off entry is turned on first, where it is declared.
-      if (found.parked || value.enabled === false) return { error: "unsupported" };
+      if (disabled) return { error: "unsupported" };
       const targets =
         input.action === "copy"
           ? tool === "codex"
@@ -446,7 +448,7 @@ export function plan(input: NativeConnectionApplyInput, context: ManageContext):
       const files: PlannedFile[] = [];
       for (const target of targets) {
         const state = context.tools[target];
-        if (state?.unreadable) {
+        if (state?.unreadable || (target === "antigravity" && invalidLegacy)) {
           if (input.action === "copy") return { error: "write_failed" };
           continue;
         }
