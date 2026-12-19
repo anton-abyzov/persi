@@ -16,6 +16,7 @@ import * as LogLevel from "effect/LogLevel";
 import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import { sweepStalePendingAttachments } from "./attachmentStore.ts";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
@@ -221,10 +222,107 @@ export const markWorktreesRootUnindexed = Effect.fn("markWorktreesRootUnindexed"
     .pipe(Effect.ignore);
 });
 
+/**
+ * The instance's own folders, private to its OS user (1736 AC-04): created at
+ * mode 700 and then chmodded, because creating a folder that exists does not
+ * tighten it. The umask stays as it is, so files agents and builds create in
+ * projects keep their usual modes. Windows has no POSIX modes. A folder this
+ * user may not chmod (another owner, or a vfat or NTFS mount) is logged and
+ * left as it is, so the start does not fail on it.
+ */
+export const makePrivateDirectories = (
+  fs: FileSystem.FileSystem,
+  platform: NodeJS.Platform,
+  directories: ReadonlyArray<string>,
+) =>
+  Effect.forEach(
+    directories,
+    (directory) =>
+      fs.makeDirectory(directory, { recursive: true, mode: 0o700 }).pipe(
+        Effect.andThen(
+          platform === "win32"
+            ? Effect.void
+            : fs.chmod(directory, 0o700).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Could not make a folder private to this user", {
+                    directory,
+                    reason: cause.message,
+                  }),
+                ),
+              ),
+        ),
+      ),
+    { discard: true },
+  );
+
+/** A file of the instance's own, such as the service log: created if missing, mode 600. */
+export const makePrivateFile = (
+  fs: FileSystem.FileSystem,
+  platform: NodeJS.Platform,
+  filePath: string,
+) =>
+  fs
+    .writeFileString(filePath, "", { flag: "a", mode: 0o600 })
+    .pipe(Effect.andThen(platform === "win32" ? Effect.void : fs.chmod(filePath, 0o600)));
+
+/** Whether a file of the instance's own is readable or writable by others (not 600 or tighter). */
+export const fileOpenToOthers = (
+  fs: FileSystem.FileSystem,
+  platform: NodeJS.Platform,
+  filePath: string,
+) =>
+  platform === "win32"
+    ? Effect.succeed(false)
+    : fs.stat(filePath).pipe(
+        Effect.map((info) => (info.mode & 0o077) !== 0),
+        Effect.orElseSucceed(() => false),
+      );
+
+/**
+ * A new mode 600 file beside the old one, holding its contents, renamed over
+ * it (1736 AC-11). Unlike a chmod, a descriptor another user opened before
+ * keeps the old inode and sees nothing written to the path from now on. The
+ * contents are streamed, so a large service log is never held in memory.
+ */
+export const replaceWithPrivateCopy = (
+  fs: FileSystem.FileSystem,
+  filePath: string,
+  directory: string,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const tempPath = yield* fs.makeTempFileScoped({ directory, prefix: ".private-copy-" });
+      yield* fs.chmod(tempPath, 0o600);
+      yield* Stream.run(fs.stream(filePath), fs.sink(tempPath, { mode: 0o600 }));
+      yield* fs.rename(tempPath, filePath);
+    }),
+  );
+
+/**
+ * Replaces the service log with a private copy when others may read it, and
+ * says whether it did. Only while the service is stopped: a running one holds
+ * the old inode open (1736 AC-11).
+ */
+export const replaceLogIfOpenToOthers = (
+  fs: FileSystem.FileSystem,
+  platform: NodeJS.Platform,
+  logPath: string,
+  directory: string,
+) =>
+  fileOpenToOthers(fs, platform, logPath).pipe(
+    Effect.tap((open) => (open ? replaceWithPrivateCopy(fs, logPath, directory) : Effect.void)),
+  );
+
 export const ensureServerDirectories = Effect.fn(function* (derivedPaths: ServerDerivedPaths) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
+  // The base folder holds the worktrees folder (deriveServerPaths).
+  yield* makePrivateDirectories(fs, yield* HostProcessPlatform, [
+    path.dirname(derivedPaths.worktreesDir),
+    derivedPaths.stateDir,
+    derivedPaths.logsDir,
+  ]);
   yield* Effect.all(
     [
       fs.makeDirectory(derivedPaths.stateDir, { recursive: true, mode: 0o700 }),

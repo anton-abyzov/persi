@@ -8,18 +8,29 @@
  * Any other responder keeps its mapping.
  */
 import { ExecutionEnvironmentDescriptor } from "@specweave-studio/contracts";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import {
   buildTailscaleHttpsBaseUrl,
+  disableTailscaleServe,
   ensureTailscaleServe,
+  readTailscaleServeRoutes,
   readTailscaleStatus,
+  type TailscaleServeRoute,
 } from "@specweave-studio/tailscale";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import type { ChildProcessSpawner } from "effect/process";
 
+import { writeFileStringAtomically } from "./atomicWrite.ts";
+import { INSTANCE_SETTINGS_FILE, readInstanceSettingsFile } from "./instanceSettings.ts";
 import type { PersistedServerRuntimeState } from "./serverRuntimeState.ts";
 import { formatHostForUrl, isLoopbackHost, isWildcardHost } from "./startupAccess.ts";
+import { otherListenerUids, portHeldOnlyByUid } from "./studio/switchListenerOwner.ts";
 
 const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/studio/environment";
 const PROBE_TIMEOUT = Duration.millis(2_500);
@@ -181,6 +192,11 @@ export const publishOnTailscale = Effect.fn("tailscale.publishOnTailscale")(func
   readonly environmentId: string;
   readonly state: Pick<PersistedServerRuntimeState, "devUrl" | "host" | "port">;
   readonly servePort: number;
+  /**
+   * Runs once a mapping is configured here, so the served instance records it
+   * for its start-time audit (1736 AC-13); see `recordOwnServeMappingWith`.
+   */
+  readonly onConfigured?: ((mapping: OwnServeMapping) => Effect.Effect<void>) | undefined;
 }) {
   const notes: Array<string> = [];
   const status = yield* readTailscaleStatus.pipe(
@@ -198,16 +214,22 @@ export const publishOnTailscale = Effect.fn("tailscale.publishOnTailscale")(func
   // environment, is safe to (re)configure. Any other responder — Persi
   // or not — must not have its mapping silently replaced.
   const existing = yield* probeEnvironmentDescriptor(baseUrl);
+  const localTarget = resolveTailscaleLocalTarget(input.state);
   if (existing._tag === "descriptor") {
     if (existing.descriptor.environmentId !== input.environmentId) {
       return yield* new ServesOtherEnvironmentError({ servePort: input.servePort });
     }
-    // Matching environment id proves the mapping reaches this server, but
-    // not through which port: for a dev server it may front the backend
-    // (whose /.well-known also answers) while /pair only renders through
-    // the web origin. Reuse as-is for regular servers; fall through and
-    // repoint our own mapping at the web port for dev servers.
-    if (input.state.devUrl === undefined) {
+    // Matching environment id does not prove the mapping reaches this server:
+    // the descriptor is unauthenticated, so another user's process on the
+    // mapped port can repeat it (1736 AC-13). For a dev server it may also
+    // front the backend while /pair only renders through the web origin.
+    // Reuse as-is only a regular server's mapping that serveMappingIsOwn
+    // confirms; otherwise repoint it at this server's own port.
+    if (
+      input.state.devUrl === undefined &&
+      !isDevServerNotProxiableError(localTarget) &&
+      (yield* serveMappingIsOwn({ servePort: input.servePort, localPort: localTarget.localPort }))
+    ) {
       return { baseUrl, notes, configured: false };
     }
   }
@@ -215,7 +237,6 @@ export const publishOnTailscale = Effect.fn("tailscale.publishOnTailscale")(func
     return yield* new ServePortOccupiedError({ servePort: input.servePort });
   }
 
-  const localTarget = resolveTailscaleLocalTarget(input.state);
   if (isDevServerNotProxiableError(localTarget)) {
     return yield* localTarget;
   }
@@ -228,6 +249,9 @@ export const publishOnTailscale = Effect.fn("tailscale.publishOnTailscale")(func
       (cause) => new TailscaleServeFailedError({ servePort: input.servePort, cause }),
     ),
   );
+  if (input.onConfigured !== undefined) {
+    yield* input.onConfigured({ servePort: input.servePort, targetPort: localTarget.localPort });
+  }
   notes.push(
     `Tailscale Serve now maps ${baseUrl} to this server and persists across restarts. Remove it with \`tailscale serve --https=${String(input.servePort)} off\`.`,
   );
@@ -244,3 +268,408 @@ export const publishOnTailscale = Effect.fn("tailscale.publishOnTailscale")(func
   }
   return { baseUrl, notes, configured: true };
 });
+
+// ---------------------------------------------------------------------------
+// Port ownership on a computer shared by several OS users (1736 AC-13).
+//
+// Any local user may bind a free port. A Tailscale Serve mapping, or the
+// Connect tunnel, forwards to a port number, so whoever holds that port gets
+// the traffic. A matching environment id proves nothing, because the
+// unauthenticated descriptor gives it out. These checks read the kernel's
+// socket tables instead: every listener on the port must be this user's.
+// ---------------------------------------------------------------------------
+
+/** Written in the base folder at each start, read by `service status`. */
+export const PORT_OWNERSHIP_FILE = "port-ownership.json";
+
+const ForeignServeMapping = Schema.Struct({
+  servePort: Schema.Number,
+  targetPort: Schema.Number,
+  /** Other uids listening on the target port; empty when the tables could not be read. */
+  heldBy: Schema.Array(Schema.Number),
+  turnedOff: Schema.Boolean,
+});
+export type ForeignServeMapping = typeof ForeignServeMapping.Type;
+
+const OwnServeMapping = Schema.Struct({
+  servePort: Schema.Number,
+  targetPort: Schema.Number,
+});
+export type OwnServeMapping = typeof OwnServeMapping.Type;
+
+export const PortOwnershipReport = Schema.Struct({
+  /** The stored port another uid held at start, and the temporary port used instead. */
+  storedPortTaken: Schema.optional(
+    Schema.Struct({
+      port: Schema.Number,
+      heldBy: Schema.Array(Schema.Number),
+      temporaryPort: Schema.Number,
+    }),
+  ),
+  serveMappings: Schema.optional(Schema.Array(ForeignServeMapping)),
+  /**
+   * Serve mappings this instance configured itself. A later start on another
+   * port still audits them, so a squatter on the old port loses their traffic,
+   * while a mapping another user configured to that port is left alone.
+   */
+  ownServeMappings: Schema.optional(Schema.Array(OwnServeMapping)),
+});
+export type PortOwnershipReport = typeof PortOwnershipReport.Type;
+
+const decodePortOwnershipReport = Schema.decodeUnknownOption(
+  Schema.fromJsonString(PortOwnershipReport),
+);
+
+/** The last report, or an empty one when there is none; never fails. */
+export const readPortOwnershipReport = (baseDir: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const raw = yield* fs
+      .readFileString(path.join(baseDir, PORT_OWNERSHIP_FILE))
+      .pipe(Effect.orElseSucceed(() => ""));
+    return Option.getOrElse(decodePortOwnershipReport(raw.trim()), (): PortOwnershipReport => ({}));
+  });
+
+/**
+ * Replace the given parts of the report. A part set to undefined is cleared,
+ * so a start that finds nothing wrong removes an earlier warning.
+ */
+export const updatePortOwnershipReport = (baseDir: string, update: Partial<PortOwnershipReport>) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const merged: Record<string, unknown> = { ...(yield* readPortOwnershipReport(baseDir)) };
+    for (const [key, value] of Object.entries(update)) {
+      if (value === undefined) delete merged[key];
+      else merged[key] = value;
+    }
+    yield* writeFileStringAtomically({
+      filePath: path.join(baseDir, PORT_OWNERSHIP_FILE),
+      // @effect-diagnostics-next-line preferSchemaOverJson:off - validated, flat report document.
+      contents: `${JSON.stringify(merged, null, 2)}\n`,
+    });
+  });
+
+/**
+ * Remembers a Serve mapping this instance configured, replacing any earlier
+ * one on the same HTTPS port. Never fails: a lost record only narrows the audit.
+ */
+export const recordOwnServeMapping = (baseDir: string, mapping: OwnServeMapping) =>
+  Effect.gen(function* () {
+    const earlier = (yield* readPortOwnershipReport(baseDir)).ownServeMappings ?? [];
+    yield* updatePortOwnershipReport(baseDir, {
+      ownServeMappings: [
+        ...earlier.filter((entry) => entry.servePort !== mapping.servePort),
+        { servePort: mapping.servePort, targetPort: mapping.targetPort },
+      ],
+    });
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not record a Tailscale Serve mapping", { cause }),
+    ),
+  );
+
+/**
+ * A `publishOnTailscale` `onConfigured` callback that records the mapping in
+ * `baseDir` with the caller's file system.
+ */
+export const recordOwnServeMappingWith = (baseDir: string) =>
+  Effect.gen(function* () {
+    const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+    return (mapping: OwnServeMapping): Effect.Effect<void> =>
+      recordOwnServeMapping(baseDir, mapping).pipe(Effect.provideContext(services));
+  });
+
+/** Forgets the mapping on `servePort` once this instance turned it off. Never fails. */
+export const forgetOwnServeMapping = (baseDir: string, servePort: number) =>
+  Effect.gen(function* () {
+    const kept = ((yield* readPortOwnershipReport(baseDir)).ownServeMappings ?? []).filter(
+      (entry) => entry.servePort !== servePort,
+    );
+    yield* updatePortOwnershipReport(baseDir, {
+      ownServeMappings: kept.length > 0 ? kept : undefined,
+    });
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not update the recorded Tailscale Serve mappings", { cause }),
+    ),
+  );
+
+const uidList = (uids: ReadonlyArray<number>) =>
+  uids.length === 0 ? "another user" : `uid ${uids.join(", uid ")}`;
+
+/** The command an administrator runs to remove a Serve mapping. */
+export const serveOffCommand = (servePort: number) =>
+  `sudo tailscale serve --https=${String(servePort)} off`;
+
+/** Lines `service status` prints for the report; empty when all is well. */
+export function formatPortOwnershipLines(report: PortOwnershipReport): string[] {
+  const lines: string[] = [];
+  const taken = report.storedPortTaken;
+  if (taken !== undefined) {
+    lines.push(
+      `  Warning: the stored port ${String(taken.port)} is held by ${uidList(taken.heldBy)}, so this instance runs on the temporary port ${String(taken.temporaryPort)} and stays reachable through Connect. Stop that process or pick another port with \`specweave-studio service install --port\`.`,
+    );
+  }
+  for (const mapping of report.serveMappings ?? []) {
+    lines.push(
+      mapping.turnedOff
+        ? `  Tailscale Serve on HTTPS port ${String(mapping.servePort)} pointed at port ${String(mapping.targetPort)}, held by ${uidList(mapping.heldBy)}, and was turned off.`
+        : `  Warning: Tailscale Serve on HTTPS port ${String(mapping.servePort)} forwards to port ${String(mapping.targetPort)}, held by ${uidList(mapping.heldBy)}. Its tailnet traffic reaches that user's process. An administrator removes it with \`${serveOffCommand(mapping.servePort)}\`.`,
+    );
+  }
+  return lines;
+}
+
+/** Other uids on a port, or null when the tables cannot be read. */
+export type OtherPortHolders = (port: number) => Promise<ReadonlyArray<number> | null>;
+
+const defaultOtherPortHolders =
+  (uid: number): OtherPortHolders =>
+  (port) =>
+    otherListenerUids(port, uid);
+
+/** The local port a Serve route forwards to, when it forwards to this machine. */
+export function serveRouteLocalPort(route: TailscaleServeRoute): number | null {
+  let target: URL;
+  try {
+    target = new URL(
+      /^[a-z][a-z0-9+.-]*:\/\//iu.test(route.proxy) ? route.proxy : `http://${route.proxy}`,
+    );
+  } catch {
+    return null;
+  }
+  if (target.protocol !== "http:" && target.protocol !== "https:") return null;
+  const host = target.hostname.replace(/^\[|\]$/gu, "").toLowerCase();
+  if (!isLoopbackHost(host) && !isWildcardHost(host)) return null;
+  const port = Number(target.port || (target.protocol === "https:" ? "443" : "80"));
+  return Number.isInteger(port) ? port : null;
+}
+
+/**
+ * At each start on Linux: every Serve mapping that forwards to one of this
+ * instance's ports (the stored one, the configured one, the one it listens on)
+ * must reach only this uid's listeners. A mapping that reaches another uid is
+ * turned off, which Tailscale allows root and its operator; for anyone else
+ * the attempt fails and the mapping is reported loudly instead. A computer
+ * without the `tailscale` command, or with Tailscale stopped, has nothing to
+ * check.
+ */
+export const auditTailscaleServeOwnership = Effect.fn("tailscale.auditServeOwnership")(
+  function* (input: {
+    readonly ownPorts: ReadonlyArray<number>;
+    /** Mappings this instance configured, audited whatever port they target. */
+    readonly ownMappings?: ReadonlyArray<OwnServeMapping>;
+    readonly uid: number;
+    readonly otherHolders?: OtherPortHolders;
+  }) {
+    const routes = yield* readTailscaleServeRoutes.pipe(
+      Effect.map((value): ReadonlyArray<TailscaleServeRoute> | null => value),
+      Effect.catch((error) =>
+        (error._tag === "TailscaleCommandSpawnError"
+          ? Effect.void
+          : Effect.logInfo("Could not list Tailscale Serve mappings", { reason: error._tag })
+        ).pipe(Effect.as(null)),
+      ),
+    );
+    if (routes === null) return [] as ReadonlyArray<ForeignServeMapping>;
+    const otherHolders = input.otherHolders ?? defaultOtherPortHolders(input.uid);
+    const own = new Set(input.ownPorts);
+    const foreign: ForeignServeMapping[] = [];
+    for (const route of routes) {
+      const targetPort = serveRouteLocalPort(route);
+      if (targetPort === null) continue;
+      const configuredHere = (input.ownMappings ?? []).some(
+        (mapping) => mapping.servePort === route.servePort && mapping.targetPort === targetPort,
+      );
+      if (!own.has(targetPort) && !configuredHere) continue;
+      const holders = yield* Effect.promise(() => otherHolders(targetPort).catch(() => null));
+      if (holders === null) {
+        // Unknown is not proof of another user: never turn off a mapping on it.
+        yield* Effect.logWarning(
+          "Could not read the socket tables to check a Tailscale Serve mapping",
+          { servePort: route.servePort, targetPort },
+        );
+        continue;
+      }
+      if (holders.length === 0) continue;
+      const turnedOff = yield* disableTailscaleServe({ servePort: route.servePort }).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false),
+      );
+      const mapping: ForeignServeMapping = {
+        servePort: route.servePort,
+        targetPort,
+        heldBy: holders,
+        turnedOff,
+      };
+      foreign.push(mapping);
+      yield* turnedOff
+        ? Effect.logWarning("Turned off a Tailscale Serve mapping that reached another user", {
+            servePort: route.servePort,
+            targetPort,
+            heldBy: mapping.heldBy,
+          })
+        : Effect.logError(
+            `Tailscale Serve on HTTPS port ${String(route.servePort)} forwards to port ${String(targetPort)}, which ${uidList(mapping.heldBy)} holds. An administrator removes it with \`${serveOffCommand(route.servePort)}\`.`,
+          );
+    }
+    return foreign as ReadonlyArray<ForeignServeMapping>;
+  },
+) satisfies (input: {
+  readonly ownPorts: ReadonlyArray<number>;
+  readonly ownMappings?: ReadonlyArray<OwnServeMapping>;
+  readonly uid: number;
+  readonly otherHolders?: OtherPortHolders;
+}) => Effect.Effect<
+  ReadonlyArray<ForeignServeMapping>,
+  never,
+  ChildProcessSpawner.ChildProcessSpawner
+>;
+
+/**
+ * Whether the Connect tunnel may point at `port`: on Linux, only when every
+ * listener there is this uid's. Other platforms expose no per-socket owner
+ * cheaply, so there it stays as before.
+ */
+export const tunnelPortIsOwn = (input: {
+  readonly port: number;
+  readonly platform: NodeJS.Platform;
+  readonly uid: number | undefined;
+  readonly heldOnlyBy?: (port: number, uid: number) => Promise<boolean>;
+}): Effect.Effect<boolean> => {
+  if (input.platform !== "linux") return Effect.succeed(true);
+  const uid = input.uid;
+  if (uid === undefined) return Effect.succeed(false);
+  const heldOnlyBy = input.heldOnlyBy ?? ((port, owner) => portHeldOnlyByUid(port, owner));
+  return Effect.promise(() => heldOnlyBy(input.port, uid).catch(() => false));
+};
+
+/**
+ * Whether the Serve mapping on `servePort` reaches this server: on Linux,
+ * every route on that HTTPS port forwards to `localPort` and every listener
+ * there is this uid's. Unreadable routes or tables count as not own. Other
+ * platforms pass, as tunnelPortIsOwn does.
+ */
+export const serveMappingIsOwn = Effect.fn("tailscale.serveMappingIsOwn")(function* (input: {
+  readonly servePort: number;
+  readonly localPort: number;
+  readonly uid?: number | undefined;
+  readonly heldOnlyBy?: (port: number, uid: number) => Promise<boolean>;
+}) {
+  const platform = yield* HostProcessPlatform;
+  if (platform !== "linux") return true;
+  const routes = yield* readTailscaleServeRoutes.pipe(
+    Effect.map((value): ReadonlyArray<TailscaleServeRoute> | null => value),
+    Effect.orElseSucceed(() => null),
+  );
+  if (routes === null) return false;
+  const targets = routes
+    .filter((route) => route.servePort === input.servePort)
+    .map(serveRouteLocalPort);
+  if (targets.length === 0 || targets.some((port) => port !== input.localPort)) return false;
+  return yield* tunnelPortIsOwn({
+    port: input.localPort,
+    platform,
+    uid: "uid" in input ? input.uid : process.getuid?.(),
+    ...(input.heldOnlyBy === undefined ? {} : { heldOnlyBy: input.heldOnlyBy }),
+  });
+});
+
+/**
+ * Starts the stored Connect tunnel without relay confirmation only when
+ * `tunnelPortIsOwn` says the port is this uid's alone; otherwise logs why it
+ * held back and reports false without calling `start` (1736 AC-13).
+ */
+export const startStoredTunnelIfPortIsOwn = <E, R>(input: {
+  readonly port: number;
+  readonly platform: NodeJS.Platform;
+  readonly uid: number | undefined;
+  readonly heldOnlyBy?: (port: number, uid: number) => Promise<boolean>;
+  readonly start: Effect.Effect<boolean, E, R>;
+}): Effect.Effect<boolean, E, R> =>
+  tunnelPortIsOwn(input).pipe(
+    Effect.flatMap((owned) =>
+      owned
+        ? input.start
+        : Effect.logError(
+            `Studio Connect did not start the stored tunnel: another user also listens on port ${String(input.port)}`,
+          ).pipe(Effect.as(false)),
+    ),
+  );
+
+/**
+ * Options for the stored tunnel's start after the relay stayed unreachable.
+ * Its ingress at Cloudflare points at the port the relay last confirmed, not
+ * at the port this start listens on, so checking this start's own port proves
+ * nothing about where the traffic goes. On Linux the tunnel therefore starts
+ * only with the confirmed-origin marker for this very port (1736 AC-13).
+ */
+export const unconfirmedTunnelStartOptions = (platform: NodeJS.Platform) => ({
+  requireConfirmedOrigin: platform === "linux",
+});
+
+/**
+ * This instance's ports for the Serve audit: the listening and configured
+ * ones and the stored one. Without a stored port the default port is not
+ * among them: a second instance without one also defaults to it, and must not
+ * turn off the first one's mapping. A mapping this instance configured to the
+ * default port is audited through `ownServeMappings` instead.
+ */
+export function instanceOwnPorts(input: {
+  readonly listeningPort: number;
+  readonly configuredPort: number;
+  readonly storedPort: number | undefined;
+}): number[] {
+  const ports = [input.listeningPort, input.configuredPort];
+  if (input.storedPort !== undefined) ports.push(input.storedPort);
+  return [...new Set(ports)];
+}
+
+/**
+ * The start-time check on Linux: audits Serve mappings to this instance's
+ * stored, configured and listening ports and those it configured itself, and
+ * records what it found for `service status`. Never fails the start.
+ */
+export const checkPortOwnershipAtStart = (input: {
+  readonly baseDir: string;
+  readonly listeningPort: number;
+  readonly configuredPort: number;
+  readonly otherHolders?: OtherPortHolders;
+}) =>
+  Effect.gen(function* () {
+    const platform = yield* HostProcessPlatform;
+    const uid = process.getuid?.();
+    if (platform !== "linux" || uid === undefined) return;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const stored = yield* readInstanceSettingsFile(
+      fs,
+      path.join(input.baseDir, INSTANCE_SETTINGS_FILE),
+    );
+    const ownMappings = (yield* readPortOwnershipReport(input.baseDir)).ownServeMappings ?? [];
+    const ownPorts = instanceOwnPorts({
+      listeningPort: input.listeningPort,
+      configuredPort: input.configuredPort,
+      storedPort: stored.port,
+    });
+    const foreign = yield* auditTailscaleServeOwnership({
+      ownPorts,
+      ownMappings,
+      uid,
+      ...(input.otherHolders === undefined ? {} : { otherHolders: input.otherHolders }),
+    });
+    // A recorded mapping that was turned off is no longer this instance's.
+    const kept = ownMappings.filter(
+      (mapping) =>
+        !foreign.some((found) => found.turnedOff && found.servePort === mapping.servePort),
+    );
+    yield* updatePortOwnershipReport(input.baseDir, {
+      serveMappings: foreign.length > 0 ? foreign : undefined,
+      ownServeMappings: kept.length > 0 ? kept : undefined,
+    });
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not check who holds this instance's ports", { cause }),
+    ),
+  );

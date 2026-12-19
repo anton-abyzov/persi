@@ -22,9 +22,18 @@ import {
   findNpmPackageRuntime,
   type NpmPackageRuntime,
 } from "../environment/ServerReleaseManifest.ts";
+import {
+  fileOpenToOthers,
+  makePrivateDirectories,
+  makePrivateFile,
+  replaceLogIfOpenToOthers,
+  replaceWithPrivateCopy,
+} from "../config.ts";
+import { INSTANCE_SETTINGS_FILE, readInstanceSettingsFile } from "../instanceSettings.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { windowsPowerShellPath, windowsSystem32Path } from "../process/windowsSystemTools.ts";
 import { userBusCandidates, userBusEnv } from "../systemdUserBus.ts";
+import { powerShellStep, quotePowerShell } from "./bootServicePowerShell.ts";
 import {
   ensurePinnedRuntimeInstalled,
   pinnedRuntimeCommand,
@@ -119,6 +128,8 @@ export interface BootServicePlan {
   readonly baseDir: string;
   readonly logPath: string;
   readonly unitPath: string;
+  /** The stored port (1736 AC-05), given to the server as STUDIO_PORT; unset keeps the default. */
+  readonly port?: number;
 }
 
 /** A 28 GB machine's largest measured checks together (9.4 + 4.8 + 3.1 GB) plus agents still fit. */
@@ -154,6 +165,7 @@ export function renderBootServiceUnit(plan: BootServicePlan): string {
     "WorkingDirectory=%h",
     `Environment=STUDIO_HOME=${quoteSystemdValue(plan.baseDir)}`,
     `Environment=${BOOT_SERVICE_UNIT_ENV}=${BOOT_SERVICE_UNIT_FILE}`,
+    ...(plan.port === undefined ? [] : [`Environment=STUDIO_PORT=${plan.port}`]),
     `ExecStart=${plan.program.map(quoteSystemdValue).join(" ")}`,
     // Let the launcher mark an explicit stop before it signals the server.
     // systemd still SIGKILLs the whole cgroup if graceful shutdown times out.
@@ -225,6 +237,9 @@ export function renderBootServicePlist(
     `    <string>${escapeXmlText(plan.baseDir)}</string>`,
     `    <key>${BOOT_SERVICE_UNIT_ENV}</key>`,
     `    <string>${BOOT_SERVICE_PLIST_FILE}</string>`,
+    ...(plan.port === undefined
+      ? []
+      : [`    <key>STUDIO_PORT</key>`, `    <string>${plan.port}</string>`]),
     `  </dict>`,
     `  <key>WorkingDirectory</key>`,
     `  <string>${escapeXmlText(options.homeDir)}</string>`,
@@ -267,6 +282,7 @@ export function renderBootServiceTaskScript(plan: BootServicePlan): string {
     "chcp 65001 >nul",
     `set "STUDIO_HOME=${escapeBatchValue(plan.baseDir)}"`,
     `set "${BOOT_SERVICE_UNIT_ENV}=${BOOT_SERVICE_TASK_FILE}"`,
+    ...(plan.port === undefined ? [] : [`set "STUDIO_PORT=${plan.port}"`]),
     `${plan.program.map(quote).join(" ")} >>${quote(plan.logPath)} 2>&1`,
     "",
   ].join("\r\n");
@@ -574,40 +590,6 @@ function launchdManager(input: {
       },
     ],
     finalize: [],
-  };
-}
-
-/** PowerShell reads `-EncodedCommand` as base64 UTF-16LE, which sidesteps command-line quoting. */
-function encodePowerShell(script: string): string {
-  let binary = "";
-  for (let index = 0; index < script.length; index += 1) {
-    const code = script.charCodeAt(index);
-    binary += String.fromCharCode(code & 0xff, code >> 8);
-  }
-  return btoa(binary);
-}
-
-function quotePowerShell(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
-}
-
-function powerShellStep(
-  step: string,
-  script: string,
-  options?: Pick<BootServiceStep, "optional" | "timeout">,
-): BootServiceStep {
-  return {
-    step,
-    command: windowsPowerShellPath(),
-    args: [
-      "-NoProfile",
-      "-NonInteractive",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-EncodedCommand",
-      encodePowerShell(script),
-    ],
-    ...options,
   };
 }
 
@@ -1078,12 +1060,22 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     ).pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
   // The executable hosts the launcher as a hidden subcommand of itself, so
   // the unit runs the pinned runtime directly.
-  const plan: BootServicePlan = {
+  const basePlan: BootServicePlan = {
     program: [runtimePaths.entryPath, "__service-launcher"],
     baseDir: input.baseDir,
     logPath,
     unitPath,
   };
+  // Read at each install and status, so `service install --port` and a later
+  // `specweave-studio update` (which passes no flags) write the same unit.
+  const readPlan = readInstanceSettingsFile(
+    fs,
+    path.join(input.baseDir, INSTANCE_SETTINGS_FILE),
+  ).pipe(
+    Effect.map(({ port }): BootServicePlan =>
+      port === undefined ? basePlan : { ...basePlan, port },
+    ),
+  );
 
   const requireManager = Effect.suspend(() =>
     detectedManager === undefined
@@ -1094,7 +1086,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const logFailure = (error: { readonly message: string }) =>
     DateTime.now.pipe(
       Effect.flatMap((now) =>
-        fs.writeFileString(logPath, `${DateTime.formatIso(now)} ${error.message}\n`, { flag: "a" }),
+        fs.writeFileString(logPath, `${DateTime.formatIso(now)} ${error.message}\n`, {
+          flag: "a",
+          mode: 0o600,
+        }),
       ),
       Effect.ignore,
     );
@@ -1226,9 +1221,19 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     readonly beforeStop?: Effect.Effect<void, BootServiceError>;
   }) {
     const manager = yield* requireManager;
-    yield* fs
-      .makeDirectory(input.logsDir, { recursive: true })
-      .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
+    const plan = yield* readPlan;
+    // A log another user could read is replaced, not chmodded: a chmod leaves open what
+    // they already opened (1736 AC-11). Read before the folders below change.
+    const replaceLog = yield* fileOpenToOthers(fs, platform, logPath);
+    // Base, state and log folders 700 and the log 600 (1736 AC-04), also when they already exist.
+    yield* makePrivateDirectories(fs, platform, [
+      input.baseDir,
+      path.dirname(input.logsDir),
+      input.logsDir,
+    ]).pipe(
+      Effect.andThen(replaceLog ? Effect.void : makePrivateFile(fs, platform, logPath)),
+      Effect.mapError((cause) => new BootServiceInstallError({ cause })),
+    );
 
     // A permissions failure must not leave a partial install or stop a working server.
     if (manager.kind === "systemd") {
@@ -1303,6 +1308,12 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     // Handed off, the service keeps running while its files change, exactly as
     // with start=false, and systemd restarts it once this process has returned.
     const handedOff = start && installed && handOffRestart !== undefined;
+    // The service holds its log open from its start, so the log is swapped only with a
+    // restart. A declined restart never becomes one: the log stays as it is, still
+    // detected, until an install that restarts. Handed off, the swap lands just before
+    // systemd's restart reopens the log; lines written in between reach the old inode
+    // (accepted in 1736 AC-11).
+    const swapLog = replaceLog && (!installed || start);
     const writesWhileRunning = installed && (!start || handedOff);
     if (start && options?.beforeStop !== undefined) {
       // The CLI checked an installed service before staging. If its unit vanished,
@@ -1378,6 +1389,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }
       yield* writeDurably(unitPath, manager.render(plan));
 
+      if (swapLog) yield* replaceWithPrivateCopy(fs, logPath, input.logsDir);
       if (start) {
         yield* runSteps(activateSteps(manager));
         // The started launcher removes the marker itself after a hand-off.
@@ -1409,14 +1421,18 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     ) {
       return false;
     }
+    // A log others may read is replaced while the service is down (1736 AC-11).
+    const swapLog = replaceLogIfOpenToOthers(fs, platform, logPath, input.logsDir);
     if (handOffRestart !== undefined) {
+      yield* swapLog;
       yield* runSteps(activateSteps(manager));
       return true;
     }
     yield* runSteps(manager.stop);
-    yield* runSteps(manager.activate).pipe(
+    yield* swapLog.pipe(
+      Effect.andThen(runSteps(manager.activate)),
       // Same recovery as a failed repair: a service that was running should
-      // not be left stopped because daemon-reload or enable failed.
+      // not be left stopped because the log swap, daemon-reload or enable failed.
       Effect.tapError(() => runSteps(manager.restart).pipe(Effect.ignore)),
     );
     yield* fs.remove(restartPendingPath, { force: true });
@@ -1457,6 +1473,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       return { supported: true, installed: false, current: false, unitPath, logPath };
     }
     const companion = detectedManager.companion;
+    const plan = yield* readPlan;
     const [unit, companionText, runtimeEntryExists, runtimeSentinel, stateText] = yield* Effect.all(
       [
         fs.readFileString(unitPath),
@@ -1492,6 +1509,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           ? [...(yield* readTaskSchedulerProblems())]
           : [];
     if (yield* fs.exists(restartPendingPath)) problems.push("restart-pending");
+    // A log others may read makes the service out of date, so install replaces it.
+    const logOpen = yield* fileOpenToOthers(fs, platform, logPath);
     return {
       supported: true,
       installed: true,
@@ -1500,6 +1519,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       problems,
       current:
         problems.length === 0 &&
+        !logOpen &&
         normalizeUnit(unit) === normalizeUnit(detectedManager.render(plan)) &&
         companionCurrent &&
         runtimeEntryExists &&
