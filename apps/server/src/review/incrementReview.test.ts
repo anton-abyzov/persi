@@ -270,7 +270,11 @@ describe("readIncrementReviews", () => {
       },
     ]);
     const review = await readIncrementReview({ incrementPath: folder, spec: SPEC, ledger: LEDGER });
-    expect(review?.latest).toMatchObject({ model: "claude-opus-5-5", head: FIRST });
+    expect(review?.latest).toMatchObject({
+      model: "claude-opus-5-5",
+      head: FIRST,
+      reportPath: NodePath.join(folder, "reports", "reviews", "review-claude-opus-5-5-1.md"),
+    });
     expect((await readIncrementReviewRounds(NodePath.join(folder, "spec.md"))).rounds).toBe(1);
   });
 

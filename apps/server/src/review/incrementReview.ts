@@ -35,8 +35,8 @@ const REPORT_BYTES = 524_288;
 const MAX_REPORTS = 200;
 const REVIEW_FILE = /^review(-[A-Za-z0-9._-]+)?\.md$/u;
 const RUN_FILE = /^review-[A-Za-z0-9._-]+\.md$/u;
-/** A report's leading record line (`<!-- specweave review: ... -->`) or other comment. */
-const STAMP_LINE = /^<!--[^\n]*-->\s*\n/u;
+/** The record line `specweave review --record` writes above the reviewer's report. */
+const STAMP_LINE = /^<!--\s*specweave review:[^\n]*-->[ \t]*\r?\n?/mu;
 const VERDICT = /^[\s>*_#-]*verdict[*_]*\s*:[*_\s]*(ship|fix[ -]first)\b/imu;
 /**
  * A finding marked critical or high, at the start of its line: `## [high]
@@ -187,10 +187,9 @@ async function readReviewRecords(
     const text = await readSmall(file.path, REPORT_BYTES);
     if (text === null) continue;
     const header = parseReviewRecordHeader(text);
-    const body = text.replace(STAMP_LINE, "");
-    bodies.set(file.path, body.trim());
+    bodies.set(file.path, text.replace(STAMP_LINE, "").trim());
     if (header?.at) stamped.add(file.path);
-    const verdictMatch = VERDICT.exec(body);
+    const verdictMatch = VERDICT.exec(text.replace(/^<!--[^\n]*-->\s*\n/u, ""));
     const verdict =
       verdictMatch === null
         ? null
