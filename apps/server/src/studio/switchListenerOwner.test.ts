@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   connectionOwnerUid,
+  otherListenerUids,
   parseProcNetListeners,
   procNetIPv4,
   platformPortOwnerCheck,
@@ -76,6 +77,21 @@ describe("listener owner from the Linux socket tables", () => {
     expect(await portHeldOnlyByUid(8318, OWN, failing("ENOENT"))).toBe(true);
     expect(await readPortListeners(8318, failing("EACCES"))).toBeNull();
     expect(await portHeldOnlyByUid(8318, OWN, failing("EACCES"))).toBe(false);
+  });
+
+  it("reads a missing /proc/net/tcp as unknown, not as a free port", async () => {
+    const noProc: ProcNetRead = async (path) => {
+      throw Object.assign(new Error(`synthetic ENOENT ${path}`), { code: "ENOENT" });
+    };
+    expect(await readPortListeners(8318, noProc)).toBeNull();
+    expect(await otherListenerUids(8318, OWN, noProc)).toBeNull();
+    expect(
+      await connectionOwnerUid(
+        { address: "127.0.0.1", port: 50000 },
+        { address: "127.0.0.1", port: 8318 },
+        noProc,
+      ),
+    ).toBeNull();
   });
 
   it("names a connection's owner by the whole four-tuple, never by ports alone", async () => {

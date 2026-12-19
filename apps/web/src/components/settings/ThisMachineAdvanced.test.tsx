@@ -24,7 +24,7 @@ vi.mock("~/cloud/useCloudLinkController", () => ({
   useCloudLinkController: () => runtime.controller,
 }));
 vi.mock("~/cloud/useRememberConnectChoice", () => ({ useRememberConnectChoice: () => vi.fn() }));
-vi.mock("~/state/environments", () => ({ usePrimaryEnvironmentId: () => "env-m5" }));
+vi.mock("~/state/environments", () => ({ usePrimaryEnvironmentId: () => "env-1" }));
 vi.mock("~/state/session", () => ({ readEnvironmentScope: () => true }));
 vi.mock("../../teamRules/useTeamRules", () => ({ useTeamRules: () => ({ summary: undefined }) }));
 vi.mock("../../teamRules/teamRulesView", () => ({ teamRulesReachLock: () => null }));

@@ -26,17 +26,24 @@ export type ProcNetRead = (path: string) => Promise<string>;
 
 const defaultRead: ProcNetRead = (path) => readFile(path, "utf8");
 
+/** The table a kernel booted with `ipv6.disable=1` does not have. */
+export const PROC_NET_TCP6_FILE = "/proc/net/tcp6";
+
 /**
- * Both tables' text, or null when one cannot be read. A table that does not
- * exist (`/proc/net/tcp6` on a kernel booted with `ipv6.disable=1`) holds no
- * sockets, so it reads as empty rather than unknown.
+ * Both tables' text, or null when one cannot be read. A missing
+ * `/proc/net/tcp6` (IPv6 disabled) holds no sockets, so it reads as empty. A
+ * missing `/proc/net/tcp` means no `/proc` at all, which is unknown.
  */
 async function readTables(read: ProcNetRead): Promise<string[] | null> {
   const results = await Promise.allSettled(PROC_NET_TCP_FILES.map((path) => read(path)));
   const tables: string[] = [];
-  for (const result of results) {
+  for (const [index, result] of results.entries()) {
     if (result.status === "fulfilled") tables.push(result.value);
-    else if ((result.reason as { code?: unknown } | null)?.code === "ENOENT") tables.push("");
+    else if (
+      PROC_NET_TCP_FILES[index] === PROC_NET_TCP6_FILE &&
+      (result.reason as { code?: unknown } | null)?.code === "ENOENT"
+    )
+      tables.push("");
     else return null;
   }
   return tables;

@@ -9,6 +9,7 @@
  */
 import { ExecutionEnvironmentDescriptor } from "@specweave-studio/contracts";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
+import { STUDIO_DEFAULT_PORT } from "@specweave-studio/shared/studioIdentity";
 import {
   buildTailscaleHttpsBaseUrl,
   disableTailscaleServe,
@@ -212,16 +213,22 @@ export const publishOnTailscale = Effect.fn("tailscale.publishOnTailscale")(func
   // environment, is safe to (re)configure. Any other responder — Persi
   // or not — must not have its mapping silently replaced.
   const existing = yield* probeEnvironmentDescriptor(baseUrl);
+  const localTarget = resolveTailscaleLocalTarget(input.state);
   if (existing._tag === "descriptor") {
     if (existing.descriptor.environmentId !== input.environmentId) {
       return yield* new ServesOtherEnvironmentError({ servePort: input.servePort });
     }
-    // Matching environment id proves the mapping reaches this server, but
-    // not through which port: for a dev server it may front the backend
-    // (whose /.well-known also answers) while /pair only renders through
-    // the web origin. Reuse as-is for regular servers; fall through and
-    // repoint our own mapping at the web port for dev servers.
-    if (input.state.devUrl === undefined) {
+    // Matching environment id does not prove the mapping reaches this server:
+    // the descriptor is unauthenticated, so another user's process on the
+    // mapped port can repeat it (1736 AC-13). For a dev server it may also
+    // front the backend while /pair only renders through the web origin.
+    // Reuse as-is only a regular server's mapping that serveMappingIsOwn
+    // confirms; otherwise repoint it at this server's own port.
+    if (
+      input.state.devUrl === undefined &&
+      !isDevServerNotProxiableError(localTarget) &&
+      (yield* serveMappingIsOwn({ servePort: input.servePort, localPort: localTarget.localPort }))
+    ) {
       return { baseUrl, notes, configured: false };
     }
   }
@@ -229,7 +236,6 @@ export const publishOnTailscale = Effect.fn("tailscale.publishOnTailscale")(func
     return yield* new ServePortOccupiedError({ servePort: input.servePort });
   }
 
-  const localTarget = resolveTailscaleLocalTarget(input.state);
   if (isDevServerNotProxiableError(localTarget)) {
     return yield* localTarget;
   }
@@ -291,6 +297,12 @@ export const PortOwnershipReport = Schema.Struct({
     }),
   ),
   serveMappings: Schema.optional(Schema.Array(ForeignServeMapping)),
+  /**
+   * Set once this instance, with no stored port, has listened on the default
+   * port; cleared when a port is stored. Two instances without a stored port
+   * both default to it, so only the one that held it audits Serve mappings to it.
+   */
+  heldDefaultPort: Schema.optional(Schema.Boolean),
 });
 export type PortOwnershipReport = typeof PortOwnershipReport.Type;
 
@@ -472,6 +484,37 @@ export const tunnelPortIsOwn = (input: {
 };
 
 /**
+ * Whether the Serve mapping on `servePort` reaches this server: on Linux,
+ * every route on that HTTPS port forwards to `localPort` and every listener
+ * there is this uid's. Unreadable routes or tables count as not own. Other
+ * platforms pass, as tunnelPortIsOwn does.
+ */
+export const serveMappingIsOwn = Effect.fn("tailscale.serveMappingIsOwn")(function* (input: {
+  readonly servePort: number;
+  readonly localPort: number;
+  readonly uid?: number | undefined;
+  readonly heldOnlyBy?: (port: number, uid: number) => Promise<boolean>;
+}) {
+  const platform = yield* HostProcessPlatform;
+  if (platform !== "linux") return true;
+  const routes = yield* readTailscaleServeRoutes.pipe(
+    Effect.map((value): ReadonlyArray<TailscaleServeRoute> | null => value),
+    Effect.orElseSucceed(() => null),
+  );
+  if (routes === null) return false;
+  const targets = routes
+    .filter((route) => route.servePort === input.servePort)
+    .map(serveRouteLocalPort);
+  if (targets.length === 0 || targets.some((port) => port !== input.localPort)) return false;
+  return yield* tunnelPortIsOwn({
+    port: input.localPort,
+    platform,
+    uid: "uid" in input ? input.uid : process.getuid?.(),
+    ...(input.heldOnlyBy === undefined ? {} : { heldOnlyBy: input.heldOnlyBy }),
+  });
+});
+
+/**
  * Starts the stored Connect tunnel without relay confirmation only when
  * `tunnelPortIsOwn` says the port is this uid's alone; otherwise logs why it
  * held back and reports false without calling `start` (1736 AC-13).
@@ -494,14 +537,46 @@ export const startStoredTunnelIfPortIsOwn = <E, R>(input: {
   );
 
 /**
+ * Options for the stored tunnel's start after the relay stayed unreachable.
+ * Its ingress at Cloudflare points at the port the relay last confirmed, not
+ * at the port this start listens on, so checking this start's own port proves
+ * nothing about where the traffic goes. On Linux the tunnel therefore starts
+ * only with the confirmed-origin marker for this very port (1736 AC-13).
+ */
+export const unconfirmedTunnelStartOptions = (platform: NodeJS.Platform) => ({
+  requireConfirmedOrigin: platform === "linux",
+});
+
+/**
  * The start-time check on Linux: audits Serve mappings to this instance's
  * stored, configured and listening ports, and records what it found for
  * `service status`. Never fails the start.
  */
+/**
+ * This instance's ports for the Serve audit: the listening and configured
+ * ones, the stored one, and with no stored port the default port once this
+ * instance has held it. Without that, a squatter on the default port during a
+ * restart would keep the Serve traffic of an instance moved to a temporary
+ * port, while a second instance that never held it must not turn off the
+ * first one's mapping.
+ */
+export function instanceOwnPorts(input: {
+  readonly listeningPort: number;
+  readonly configuredPort: number;
+  readonly storedPort: number | undefined;
+  readonly heldDefaultPort: boolean;
+}): number[] {
+  const ports = [input.listeningPort, input.configuredPort];
+  if (input.storedPort !== undefined) ports.push(input.storedPort);
+  else if (input.heldDefaultPort) ports.push(STUDIO_DEFAULT_PORT);
+  return [...new Set(ports)];
+}
+
 export const checkPortOwnershipAtStart = (input: {
   readonly baseDir: string;
   readonly listeningPort: number;
   readonly configuredPort: number;
+  readonly otherHolders?: OtherPortHolders;
 }) =>
   Effect.gen(function* () {
     const platform = yield* HostProcessPlatform;
@@ -513,11 +588,24 @@ export const checkPortOwnershipAtStart = (input: {
       fs,
       path.join(input.baseDir, INSTANCE_SETTINGS_FILE),
     );
-    const ownPorts = [input.listeningPort, input.configuredPort];
-    if (stored.port !== undefined) ownPorts.push(stored.port);
-    const foreign = yield* auditTailscaleServeOwnership({ ownPorts, uid });
+    const heldDefaultPort =
+      stored.port === undefined &&
+      (input.listeningPort === STUDIO_DEFAULT_PORT ||
+        (yield* readPortOwnershipReport(input.baseDir)).heldDefaultPort === true);
+    const ownPorts = instanceOwnPorts({
+      listeningPort: input.listeningPort,
+      configuredPort: input.configuredPort,
+      storedPort: stored.port,
+      heldDefaultPort,
+    });
+    const foreign = yield* auditTailscaleServeOwnership({
+      ownPorts,
+      uid,
+      ...(input.otherHolders === undefined ? {} : { otherHolders: input.otherHolders }),
+    });
     yield* updatePortOwnershipReport(input.baseDir, {
       serveMappings: foreign.length > 0 ? foreign : undefined,
+      heldDefaultPort: heldDefaultPort ? true : undefined,
     });
   }).pipe(
     Effect.catchCause((cause) =>

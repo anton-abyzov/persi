@@ -276,8 +276,8 @@ export const readSharedComputerCheck = Effect.fn("cli.service.read_shared_comput
       path.join(config.baseDir, INSTANCE_SETTINGS_FILE),
     );
     const runtime = yield* readPersistedServerRuntimeState(config.serverRuntimeStatePath);
-    const ownPorts = [ServerConfig.DEFAULT_PORT, config.port];
-    if (settings.port !== undefined) ownPorts.push(settings.port);
+    // A stored port replaces the default one, which may then be another user's.
+    const ownPorts = [config.port, settings.port ?? ServerConfig.DEFAULT_PORT];
     if (Option.isSome(runtime)) ownPorts.push(runtime.value.port);
     const [projectRoots, serve] = yield* Effect.all([
       listOwnProjectRoots(config),

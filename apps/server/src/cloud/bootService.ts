@@ -26,12 +26,14 @@ import {
   fileOpenToOthers,
   makePrivateDirectories,
   makePrivateFile,
+  replaceLogIfOpenToOthers,
   replaceWithPrivateCopy,
 } from "../config.ts";
 import { INSTANCE_SETTINGS_FILE, readInstanceSettingsFile } from "../serverRuntimeState.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { windowsPowerShellPath, windowsSystem32Path } from "../process/windowsSystemTools.ts";
 import { userBusCandidates, userBusEnv } from "../systemdUserBus.ts";
+import { powerShellStep, quotePowerShell } from "./bootServicePowerShell.ts";
 import {
   ensurePinnedRuntimeInstalled,
   pinnedRuntimeCommand,
@@ -588,40 +590,6 @@ function launchdManager(input: {
       },
     ],
     finalize: [],
-  };
-}
-
-/** PowerShell reads `-EncodedCommand` as base64 UTF-16LE, which sidesteps command-line quoting. */
-function encodePowerShell(script: string): string {
-  let binary = "";
-  for (let index = 0; index < script.length; index += 1) {
-    const code = script.charCodeAt(index);
-    binary += String.fromCharCode(code & 0xff, code >> 8);
-  }
-  return btoa(binary);
-}
-
-function quotePowerShell(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
-}
-
-function powerShellStep(
-  step: string,
-  script: string,
-  options?: Pick<BootServiceStep, "optional" | "timeout">,
-): BootServiceStep {
-  return {
-    step,
-    command: windowsPowerShellPath(),
-    args: [
-      "-NoProfile",
-      "-NonInteractive",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-EncodedCommand",
-      encodePowerShell(script),
-    ],
-    ...options,
   };
 }
 
@@ -1453,11 +1421,15 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     ) {
       return false;
     }
+    // A log others may read is replaced while the service is down (1736 AC-11).
+    const swapLog = replaceLogIfOpenToOthers(fs, platform, logPath, input.logsDir);
     if (handOffRestart !== undefined) {
+      yield* swapLog;
       yield* runSteps(activateSteps(manager));
       return true;
     }
     yield* runSteps(manager.stop);
+    yield* swapLog;
     yield* runSteps(manager.activate).pipe(
       // Same recovery as a failed repair: a service that was running should
       // not be left stopped because daemon-reload or enable failed.
@@ -1537,6 +1509,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           ? [...(yield* readTaskSchedulerProblems())]
           : [];
     if (yield* fs.exists(restartPendingPath)) problems.push("restart-pending");
+    // A log others may read makes the service out of date, so install replaces it.
+    const logOpen = yield* fileOpenToOthers(fs, platform, logPath);
     return {
       supported: true,
       installed: true,
@@ -1545,6 +1519,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       problems,
       current:
         problems.length === 0 &&
+        !logOpen &&
         normalizeUnit(unit) === normalizeUnit(detectedManager.render(plan)) &&
         companionCurrent &&
         runtimeEntryExists &&

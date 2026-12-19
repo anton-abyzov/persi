@@ -3,7 +3,11 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { parseProcNetListeners, PROC_NET_TCP_FILES } from "../studio/switchListenerOwner.ts";
+import {
+  parseProcNetListeners,
+  PROC_NET_TCP_FILES,
+  PROC_NET_TCP6_FILE,
+} from "../studio/switchListenerOwner.ts";
 
 /**
  * `service status --shared` (1736 AC-16): a read-only check of this OS user's
@@ -381,7 +385,15 @@ export async function runSharedComputerCheck(input: SharedCheckInput): Promise<S
   }
 
   // 7. Switch on its loopback port.
-  const tables = await Promise.all(PROC_NET_TCP_FILES.map((path) => host.readText(path)));
+  // A missing /proc/net/tcp6 (a kernel booted with ipv6.disable=1) holds no
+  // sockets; one that exists but cannot be read stays unknown.
+  const tables = await Promise.all(
+    PROC_NET_TCP_FILES.map(async (path) => {
+      const text = await host.readText(path);
+      if (text !== null || path !== PROC_NET_TCP6_FILE) return text;
+      return (await host.stat(path)) === null ? "" : null;
+    }),
+  );
   if (tables.some((table) => table === null)) {
     lines.push({
       ok: false,

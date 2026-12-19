@@ -16,6 +16,7 @@ import * as LogLevel from "effect/LogLevel";
 import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import { sweepStalePendingAttachments } from "./attachmentStore.ts";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
@@ -280,7 +281,8 @@ export const fileOpenToOthers = (
 /**
  * A new mode 600 file beside the old one, holding its contents, renamed over
  * it (1736 AC-11). Unlike a chmod, a descriptor another user opened before
- * keeps the old inode and sees nothing written to the path from now on.
+ * keeps the old inode and sees nothing written to the path from now on. The
+ * contents are streamed, so a large service log is never held in memory.
  */
 export const replaceWithPrivateCopy = (
   fs: FileSystem.FileSystem,
@@ -289,12 +291,26 @@ export const replaceWithPrivateCopy = (
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const previous = yield* fs.readFile(filePath);
       const tempPath = yield* fs.makeTempFileScoped({ directory, prefix: ".private-copy-" });
-      yield* fs.writeFile(tempPath, previous, { mode: 0o600 });
       yield* fs.chmod(tempPath, 0o600);
+      yield* Stream.run(fs.stream(filePath), fs.sink(tempPath, { mode: 0o600 }));
       yield* fs.rename(tempPath, filePath);
     }),
+  );
+
+/**
+ * Replaces the service log with a private copy when others may read it, and
+ * says whether it did. Only while the service is stopped: a running one holds
+ * the old inode open (1736 AC-11).
+ */
+export const replaceLogIfOpenToOthers = (
+  fs: FileSystem.FileSystem,
+  platform: NodeJS.Platform,
+  logPath: string,
+  directory: string,
+) =>
+  fileOpenToOthers(fs, platform, logPath).pipe(
+    Effect.tap((open) => (open ? replaceWithPrivateCopy(fs, logPath, directory) : Effect.void)),
   );
 
 export const ensureServerDirectories = Effect.fn(function* (derivedPaths: ServerDerivedPaths) {

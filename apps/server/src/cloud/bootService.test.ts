@@ -527,6 +527,39 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }),
   );
 
+  it.effect("calls a service with a log others can read out of date, so install swaps it", () =>
+    Effect.gen(function* () {
+      const { service, fs } = yield* makeHarness();
+      yield* service.install();
+      const { logPath } = yield* service.status;
+      expect((yield* service.status).current).toBe(true);
+      // An in-app update leaves the old 644 log; `service install` must not be a no-op.
+      yield* fs.chmod(logPath, 0o644);
+      expect((yield* service.status).current).toBe(false);
+      yield* service.install();
+      expect(((yield* fs.stat(logPath)).mode & 0o777).toString(8)).toBe("600");
+      expect((yield* service.status).current).toBe(true);
+    }),
+  );
+
+  it.effect("swaps a log others can read when restart follows a declined restart (AC-11)", () =>
+    Effect.gen(function* () {
+      const { service, fs, makeService } = yield* makeHarness();
+      yield* service.install();
+      const { logPath } = yield* service.status;
+      yield* fs.writeFileString(logPath, "earlier\n");
+      yield* fs.chmod(logPath, 0o644);
+      const before = (yield* fs.stat(logPath)).ino;
+      const newer = yield* makeService(undefined, "1.2.4");
+      yield* newer.install({ start: false });
+      expect(((yield* fs.stat(logPath)).mode & 0o777).toString(8)).toBe("644");
+      expect(yield* newer.restart).toBe(true);
+      expect((yield* fs.stat(logPath)).ino).not.toEqual(before);
+      expect(((yield* fs.stat(logPath)).mode & 0o777).toString(8)).toBe("600");
+      expect(yield* fs.readFileString(logPath)).toBe("earlier\n");
+    }),
+  );
+
   it.effect("gives systemctl and loginctl the user bus an `env -i` launcher dropped", () =>
     Effect.gen(function* () {
       const { makeService, fs, envs } = yield* makeHarness();

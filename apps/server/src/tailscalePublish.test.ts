@@ -8,19 +8,27 @@ import { describe, expect, it } from "@effect/vitest";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import { afterEach } from "vite-plus/test";
 
+import { STUDIO_DEFAULT_PORT } from "@specweave-studio/shared/studioIdentity";
+
 import {
   auditTailscaleServeOwnership,
+  checkPortOwnershipAtStart,
   formatPortOwnershipLines,
+  instanceOwnPorts,
+  publishOnTailscale,
   readPortOwnershipReport,
   serveOffCommand,
+  serveMappingIsOwn,
   serveRouteLocalPort,
   startStoredTunnelIfPortIsOwn,
   tunnelPortIsOwn,
+  unconfirmedTunnelStartOptions,
   updatePortOwnershipReport,
 } from "./tailscalePublish.ts";
 import { storedPortTakenAtStart } from "./cli/config.ts";
@@ -199,6 +207,14 @@ describe("the Connect tunnel's port", () => {
     }),
   );
 
+  it("needs the relay's confirmation of this port before the fallback start on Linux", () => {
+    // The stored ingress points at the port the relay last confirmed; a check
+    // of this start's own temporary port says nothing about it.
+    expect(unconfirmedTunnelStartOptions("linux")).toEqual({ requireConfirmedOrigin: true });
+    expect(unconfirmedTunnelStartOptions("darwin")).toEqual({ requireConfirmedOrigin: false });
+    expect(unconfirmedTunnelStartOptions("win32")).toEqual({ requireConfirmedOrigin: false });
+  });
+
   it.effect("points only at a port this uid alone holds, on Linux", () =>
     Effect.gen(function* () {
       const check = (owned: boolean, platform: NodeJS.Platform = "linux") =>
@@ -212,6 +228,88 @@ describe("the Connect tunnel's port", () => {
       expect(yield* check(false)).toBe(false);
       expect(yield* check(false, "darwin")).toBe(true);
       expect(yield* tunnelPortIsOwn({ port: 3773, platform: "linux", uid: undefined })).toBe(false);
+    }),
+  );
+});
+
+describe("reusing an existing Serve mapping", () => {
+  it.effect("needs the mapping to forward to this server's port, held by this uid alone", () =>
+    Effect.gen(function* () {
+      const check = (
+        mappings: Record<string, string>,
+        owned = true,
+        platform: NodeJS.Platform = "linux",
+      ) =>
+        serveMappingIsOwn({
+          servePort: 443,
+          localPort: 49123,
+          uid: 1000,
+          heldOnlyBy: () => Promise.resolve(owned),
+        }).pipe(
+          Effect.provideService(HostProcessPlatform, platform),
+          Effect.provide(fakeTailscale({ mappings }).layer),
+        );
+      // Serve still forwards to the old port another user now holds and answers on.
+      expect(yield* check({ [`${HOST}:443`]: "http://127.0.0.1:3773" })).toBe(false);
+      expect(yield* check({})).toBe(false);
+      expect(yield* check({ [`${HOST}:443`]: "http://127.0.0.1:49123" }, false)).toBe(false);
+      expect(yield* check({ [`${HOST}:443`]: "http://127.0.0.1:49123" })).toBe(true);
+      // Another HTTPS port's mapping is not this one.
+      expect(
+        yield* check({
+          [`${HOST}:443`]: "http://127.0.0.1:49123",
+          [`${HOST}:8443`]: "http://127.0.0.1:3773",
+        }),
+      ).toBe(true);
+      expect(yield* check({ [`${HOST}:443`]: "http://127.0.0.1:3773" }, false, "darwin")).toBe(
+        true,
+      );
+    }),
+  );
+});
+
+describe("publishing on Tailscale", () => {
+  it.effect("repoints a mapping whose old port answers with this environment id", () =>
+    Effect.gen(function* () {
+      // Serve still forwards to this instance's old port, where another
+      // user's process repeats the unauthenticated environment id.
+      let target = "http://127.0.0.1:3773";
+      const calls: Array<ReadonlyArray<string>> = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        const args = (command as unknown as { readonly args: ReadonlyArray<string> }).args;
+        calls.push(args);
+        if (args[0] === "status") {
+          return Effect.succeed(
+            handle({ stdout: JSON.stringify({ Self: { DNSName: `${HOST}.`, TailscaleIPs: [] } }) }),
+          );
+        }
+        if (args.includes("status")) {
+          return Effect.succeed(handle({ stdout: serveStatus({ [`${HOST}:443`]: target }) }));
+        }
+        if (args.includes("--bg")) target = args.at(-1) ?? target;
+        return Effect.succeed(handle({}));
+      });
+      const fetcher = (async () =>
+        Response.json({
+          environmentId: "env-1",
+          label: "Box",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.1.0-test",
+          capabilities: { repositoryIdentity: true },
+        })) as unknown as typeof fetch;
+      const published = yield* publishOnTailscale({
+        environmentId: "env-1",
+        state: { host: "127.0.0.1", port: 49123 },
+        servePort: 443,
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(HostProcessPlatform, "linux"),
+        Effect.provide(
+          FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetcher))),
+        ),
+      );
+      expect(published.configured).toBe(true);
+      expect(calls).toContainEqual(["serve", "--bg", "--https=443", "http://127.0.0.1:49123"]);
     }),
   );
 });
@@ -298,4 +396,51 @@ describe("the port ownership report", () => {
       expect(left.serveMappings).toHaveLength(1);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("audits the default port after a restart moved an instance that held it", () =>
+    Effect.gen(function* () {
+      const uid = process.getuid?.();
+      if (uid === undefined) return;
+      const other = uid + 1;
+      const mappings = { [`${HOST}:443`]: `http://127.0.0.1:${STUDIO_DEFAULT_PORT}` };
+      const start = (baseDir: string, listeningPort: number, holders: ReadonlyArray<number>) => {
+        const tailscale = fakeTailscale({ mappings });
+        return checkPortOwnershipAtStart({
+          baseDir,
+          listeningPort,
+          configuredPort: listeningPort,
+          otherHolders: () => Promise.resolve(holders),
+        }).pipe(Effect.provide(tailscale.layer), Effect.as(tailscale.calls));
+      };
+      const turnedOff = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
+        calls.some((args) => args.includes("off"));
+
+      // First start on the default port, with no stored port: it is this instance's.
+      const first = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "port-ownership-"));
+      scratch.push(first);
+      expect(turnedOff(yield* start(first, STUDIO_DEFAULT_PORT, []))).toBe(false);
+      expect((yield* readPortOwnershipReport(first)).heldDefaultPort).toBe(true);
+      // Another user took it during a restart; this instance now runs on a temporary port.
+      expect(turnedOff(yield* start(first, 41234, [other]))).toBe(true);
+
+      // A second instance that never held the default port leaves the mapping alone.
+      const second = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "port-ownership-"));
+      scratch.push(second);
+      expect(turnedOff(yield* start(second, 41235, [other]))).toBe(false);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it("adds the default port only without a stored port, once this instance held it", () => {
+    const base = { listeningPort: 41234, configuredPort: 41234 };
+    expect(instanceOwnPorts({ ...base, storedPort: undefined, heldDefaultPort: true })).toEqual([
+      41234,
+      STUDIO_DEFAULT_PORT,
+    ]);
+    expect(instanceOwnPorts({ ...base, storedPort: undefined, heldDefaultPort: false })).toEqual([
+      41234,
+    ]);
+    expect(instanceOwnPorts({ ...base, storedPort: 4100, heldDefaultPort: true })).toEqual([
+      41234, 4100,
+    ]);
+  });
 });

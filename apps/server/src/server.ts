@@ -366,7 +366,12 @@ import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@specweave-studio/shared/Net";
 import * as RelayClient from "@specweave-studio/shared/relayClient";
 import { disableTailscaleServe, ensureTailscaleServe } from "@specweave-studio/tailscale";
-import { checkPortOwnershipAtStart, startStoredTunnelIfPortIsOwn } from "./tailscalePublish.ts";
+import {
+  checkPortOwnershipAtStart,
+  startStoredTunnelIfPortIsOwn,
+  tunnelPortIsOwn,
+  unconfirmedTunnelStartOptions,
+} from "./tailscalePublish.ts";
 import * as ServerActivation from "./serverActivation.ts";
 
 // MCP handoff thread IDs include escaped provenance and can exceed find-my-way's
@@ -1578,6 +1583,20 @@ const layerMakeServer = Layer.unwrap(
                   }
 
                   const localPort = address.port;
+                  // Serve must not point at a port another user also listens on (1736 AC-13).
+                  if (
+                    !(yield* tunnelPortIsOwn({
+                      port: localPort,
+                      platform: hostPlatform,
+                      uid: process.getuid?.(),
+                    }))
+                  ) {
+                    yield* Effect.logError(
+                      "Tailscale Serve was not configured: another user also listens on this port",
+                      { localPort, servePort: config.tailscaleServePort },
+                    );
+                    return null;
+                  }
                   return yield* ensureTailscaleServe({
                     localPort,
                     servePort: config.tailscaleServePort,
@@ -1773,30 +1792,39 @@ const layerMakeServer = Layer.unwrap(
                   ),
                 )
               : null;
+            // The kernel must say this port is only this user's before the
+            // tunnel points at it, confirmed or not (1736 AC-13).
+            const startIfPortIsOwn = <E, R>(start: Effect.Effect<boolean, E, R>) =>
+              startStoredTunnelIfPortIsOwn({
+                port: address.port,
+                platform: hostPlatform,
+                uid: process.getuid?.(),
+                start,
+              });
             // A publish-only link must not expose the host, even if a managed
             // config from an earlier link is still stored.
             const startedConfirmed =
               desiredCliLinkMode === "publish_only"
                 ? false
-                : yield* cloudLink.startManagedTunnelIfOriginConfirmed(localOrigin).pipe(
+                : yield* startIfPortIsOwn(
+                    cloudLink.startManagedTunnelIfOriginConfirmed(localOrigin),
+                  ).pipe(
                     Effect.catch((cause) =>
                       Effect.logWarning("Failed to start the confirmed Studio Connect tunnel", {
                         cause,
                       }).pipe(Effect.as(false)),
                     ),
                   );
-            // Without relay confirmation, the kernel must say this port is
-            // only this user's before the tunnel points at it (1736 AC-13).
-            const startStoredManagedTunnel = startStoredTunnelIfPortIsOwn({
-              port: address.port,
-              platform: hostPlatform,
-              uid: process.getuid?.(),
-              start: cloudLink.startManagedTunnelIfOriginConfirmed(localOrigin, {
-                requireConfirmedOrigin: false,
-              }),
-            }).pipe(
+            // On Linux the fallback still needs the marker for this port: the
+            // stored ingress may point at an old port another user now holds.
+            const startStoredManagedTunnel = startIfPortIsOwn(
+              cloudLink.startManagedTunnelIfOriginConfirmed(
+                localOrigin,
+                unconfirmedTunnelStartOptions(hostPlatform),
+              ),
+            ).pipe(
               Effect.tap((started) =>
-                started
+                started && hostPlatform !== "linux"
                   ? Effect.logWarning(
                       "Studio Connect started the stored tunnel without relay confirmation",
                     )

@@ -178,7 +178,7 @@ describe("shared computer check", () => {
   it("does not pass what it could not read", async () => {
     const lines = await byLabel(
       makeInput(
-        { files: { "/proc/net/tcp6": null, "/etc/passwd": null, "/proc/mounts": null } },
+        { files: { "/proc/net/tcp": null, "/etc/passwd": null, "/proc/mounts": null } },
         { projectRoots: null, serve: { _tag: "unreadable" } },
       ),
     );
@@ -187,6 +187,18 @@ describe("shared computer check", () => {
     expect(lines.Switch!.ok).toBe(false);
     expect(lines["Other users"]!.ok).toBe(false);
     expect(lines["Process list"]!.ok).toBe(false);
+  });
+
+  it("reads a missing /proc/net/tcp6 as no IPv6 sockets, and an unreadable one as unknown", async () => {
+    const ipv6Disabled = await byLabel(makeInput({ files: { "/proc/net/tcp6": null } }));
+    expect(ipv6Disabled.Switch!.ok).toBe(true);
+    const unreadable = await byLabel(
+      makeInput({
+        files: { "/proc/net/tcp6": null },
+        stats: { "/proc/net/tcp6": file(0o444, 0, 0) },
+      }),
+    );
+    expect(unreadable.Switch!.ok).toBe(false);
   });
 
   it("passes when only another user's Switch listens, which this instance never calls", async () => {
