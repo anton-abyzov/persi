@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- **A failed SpecWeave review moves to another model family.** Persi now installs SpecWeave 3.2.11, whose review step retries with another model family instead of falling back silently. If no eligible reviewer is left, it stops and says why.
+- **A failed SpecWeave review moves to another model family.** Persi now installs SpecWeave 3.2.11, whose review step retries with another eligible model family when a reviewer fails or times out, instead of stopping at the first failure. If no eligible reviewer is left, it stops and says why.
+
+- **Avoid adding the same MCP server twice.** Select **Check connectors** to see which servers Claude Code already has through claude.ai. The server list and add review flag matches on that machine. Open **Sign in once** on a web server’s row to copy each tool’s command.
 
 - **Allow free models on Complex.** Free models such as GPT-6 Luna can now be added to the Complex track, picked for complex work, and used in Daily’s configured order when Complex falls back to Daily. Sources billed per use and open-model routes are still skipped automatically, and Review still rejects free models.
 
