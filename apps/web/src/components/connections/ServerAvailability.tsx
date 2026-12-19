@@ -117,14 +117,21 @@ function EnableCopilot({
         <span role="alert">{tx("Could not enable this server in Copilot CLI.")}</span>
       ) : null}
       {preview ? <code className="break-all">{preview.files[0]?.lines[0]}</code> : null}
-      <Button size="xs" variant="outline" disabled={busy || pending} onClick={() => void enable()}>
-        {preview ? tx("Save") : tx("Enable")}
-      </Button>
-      {preview ? (
-        <Button size="xs" variant="ghost" disabled={pending} onClick={() => setPreview(null)}>
-          {tx("Cancel")}
+      <span className="inline-flex items-center gap-2">
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={busy || pending}
+          onClick={() => void enable()}
+        >
+          {preview ? tx("Save") : tx("Enable")}
         </Button>
-      ) : null}
+        {preview ? (
+          <Button size="xs" variant="outline" disabled={pending} onClick={() => setPreview(null)}>
+            {tx("Cancel")}
+          </Button>
+        ) : null}
+      </span>
     </>
   );
 }
