@@ -1,3 +1,4 @@
+import { STUDIO_DEFAULT_PORT } from "@specweave-studio/shared/studioIdentity";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -173,6 +174,22 @@ describe("shared computer check", () => {
     expect(lines["Project folders"]!.ok).toBe(false);
     expect(lines["Project folders"]!.detail).toContain("/srv/shared (777, writable)");
     expect(lines["Project folders"]!.detail).not.toContain("/home/me/Projects/app");
+  });
+
+  it("counts a default-port mapping as its own only when this instance configured it", async () => {
+    const serve = {
+      _tag: "routes",
+      routes: [{ servePort: 443, targetPort: STUDIO_DEFAULT_PORT }],
+    } as const;
+    const anotherUsers = await byLabel(makeInput({}, { serve }));
+    expect(anotherUsers["Tailscale Serve"]!.ok).toBe(true);
+    const configuredHere = await byLabel(
+      makeInput(
+        {},
+        { serve, ownServeMappings: [{ servePort: 443, targetPort: STUDIO_DEFAULT_PORT }] },
+      ),
+    );
+    expect(configuredHere["Tailscale Serve"]!.ok).toBe(false);
   });
 
   it("does not pass what it could not read", async () => {

@@ -922,7 +922,10 @@ const make = Effect.gen(function* () {
         // With the marker required, only a config the relay already confirmed on
         // this port may start. Without it, startup is falling back after the
         // relay stayed unreachable: an unconfirmed origin may send traffic to a
-        // stale port, but that beats no remote access at all.
+        // stale port, but on a single-user computer that beats no remote access
+        // at all. Linux never takes this path (unconfirmedTunnelStartOptions):
+        // the stale port may be another OS user's, so a stored tunnel without a
+        // marker for this port waits for the relay (1736 AC-13).
         if (requireConfirmedOrigin) {
           if (Option.isNone(markerBytes)) return false;
           const marker = Option.getOrNull(decodeConfirmedOrigin(bytesToString(markerBytes.value)));

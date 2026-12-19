@@ -1429,10 +1429,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       return true;
     }
     yield* runSteps(manager.stop);
-    yield* swapLog;
-    yield* runSteps(manager.activate).pipe(
+    yield* swapLog.pipe(
+      Effect.andThen(runSteps(manager.activate)),
       // Same recovery as a failed repair: a service that was running should
-      // not be left stopped because daemon-reload or enable failed.
+      // not be left stopped because the log swap, daemon-reload or enable failed.
       Effect.tapError(() => runSteps(manager.restart).pipe(Effect.ignore)),
     );
     yield* fs.remove(restartPendingPath, { force: true });

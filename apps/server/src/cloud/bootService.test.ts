@@ -993,6 +993,30 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect("restart brings the service back when the log swap fails (AC-11)", () =>
+    Effect.gen(function* () {
+      const { service, commands, fs } = yield* makeHarness();
+      yield* service.install();
+      const { logPath } = yield* service.status;
+      // A log path that is open to others but cannot be copied makes the swap fail.
+      yield* fs.remove(logPath, { force: true });
+      yield* fs.makeDirectory(logPath);
+      yield* fs.chmod(logPath, 0o755);
+      commands.length = 0;
+
+      const error = yield* service.restart.pipe(Effect.flip);
+      expect(error._tag).toBe("BootServiceInstallError");
+      expect(
+        commands.filter(
+          (command) => command.startsWith("systemctl ") && !command.includes("show-environment"),
+        ),
+      ).toEqual([
+        "systemctl --user stop studio.service",
+        "systemctl --user restart studio.service",
+      ]);
+    }),
+  );
+
   it.effect("restarts an installed service when repair fails", () =>
     Effect.gen(function* () {
       const { service, commands, control } = yield* makeHarness();

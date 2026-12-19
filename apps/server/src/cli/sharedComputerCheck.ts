@@ -71,8 +71,13 @@ export interface SharedCheckInput {
   /** This instance's project folders, or null when the running server could not list them. */
   readonly projectRoots: ReadonlyArray<string> | null;
   readonly serve: ServeRoutesResult;
-  /** Ports this instance uses: stored, default, running. */
+  /** Ports this instance uses: configured, stored, running. */
   readonly ownPorts: ReadonlyArray<number>;
+  /** Serve mappings this instance configured, whatever port they target. */
+  readonly ownServeMappings?: ReadonlyArray<{
+    readonly servePort: number;
+    readonly targetPort: number;
+  }>;
 }
 
 export interface SharedCheckLine {
@@ -371,7 +376,14 @@ export async function runSharedComputerCheck(input: SharedCheckInput): Promise<S
       fix: "Run `tailscale serve status` and turn off any mapping to this instance's port.",
     });
   } else {
-    const mine = input.serve.routes.filter((route) => own.has(route.targetPort));
+    const mine = input.serve.routes.filter(
+      (route) =>
+        own.has(route.targetPort) ||
+        (input.ownServeMappings ?? []).some(
+          (mapping) =>
+            mapping.servePort === route.servePort && mapping.targetPort === route.targetPort,
+        ),
+    );
     lines.push(
       mine.length === 0
         ? { ok: true, label: "Tailscale Serve", detail: "No mapping forwards to this instance." }

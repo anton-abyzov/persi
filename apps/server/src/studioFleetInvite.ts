@@ -34,7 +34,11 @@ import { checkIdentity, type FleetFetch } from "./studioFleet.ts";
 import { currentTeamRules } from "./teamRules/TeamRules.ts";
 import { encodeFleetJoinCode } from "./studioFleetJoin.ts";
 import type { PersistedServerRuntimeState } from "./serverRuntimeState.ts";
-import { publishOnTailscale, type TailscalePublishError } from "./tailscalePublish.ts";
+import {
+  publishOnTailscale,
+  type OwnServeMapping,
+  type TailscalePublishError,
+} from "./tailscalePublish.ts";
 
 /** The label the owner sees in this machine's client list for the line's credential. */
 export const FLEET_INVITE_SESSION_LABEL = "Fleet management (fleet invite)";
@@ -123,6 +127,8 @@ export const issueFleetInvitation = Effect.fnUntraced(function* (input: {
   readonly ownLabel: string;
   readonly state: Pick<PersistedServerRuntimeState, "devUrl" | "host" | "port">;
   readonly servePort: number;
+  /** Records a Serve mapping configured here for the start-time audit (1736 AC-13). */
+  readonly onServeConfigured?: ((mapping: OwnServeMapping) => Effect.Effect<void>) | undefined;
   readonly label?: string | undefined;
   readonly ttl?: Duration.Duration | undefined;
   readonly via?: FleetInviteVia | undefined;
@@ -141,6 +147,7 @@ export const issueFleetInvitation = Effect.fnUntraced(function* (input: {
       environmentId: input.environmentId,
       state: input.state,
       servePort: input.servePort,
+      onConfigured: input.onServeConfigured,
     });
     return yield* legacyInvitation(input, label, new URL(served.baseUrl).origin, served.notes);
   }
@@ -153,6 +160,7 @@ export const issueFleetInvitation = Effect.fnUntraced(function* (input: {
         environmentId: input.environmentId,
         state: input.state,
         servePort: input.servePort,
+        onConfigured: input.onServeConfigured,
       }),
     );
     if (published._tag === "Success")

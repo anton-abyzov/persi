@@ -19,10 +19,13 @@ import { STUDIO_DEFAULT_PORT } from "@specweave-studio/shared/studioIdentity";
 import {
   auditTailscaleServeOwnership,
   checkPortOwnershipAtStart,
+  forgetOwnServeMapping,
   formatPortOwnershipLines,
   instanceOwnPorts,
   publishOnTailscale,
   readPortOwnershipReport,
+  recordOwnServeMapping,
+  recordOwnServeMappingWith,
   serveOffCommand,
   serveMappingIsOwn,
   serveRouteLocalPort,
@@ -91,6 +94,11 @@ function fakeTailscale(input: {
 }
 
 const HOST = "box.tail0000.ts.net";
+
+const scratch: string[] = [];
+afterEach(() => {
+  for (const folder of scratch.splice(0)) NodeFS.rmSync(folder, { recursive: true, force: true });
+});
 
 describe("Tailscale Serve ownership at start", () => {
   it.effect("turns off a mapping to this instance's port that another uid holds", () =>
@@ -297,10 +305,13 @@ describe("publishing on Tailscale", () => {
           serverVersion: "0.1.0-test",
           capabilities: { repositoryIdentity: true },
         })) as unknown as typeof fetch;
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "port-ownership-"));
+      scratch.push(baseDir);
       const published = yield* publishOnTailscale({
         environmentId: "env-1",
         state: { host: "127.0.0.1", port: 49123 },
         servePort: 443,
+        onConfigured: yield* recordOwnServeMappingWith(baseDir),
       }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(HostProcessPlatform, "linux"),
@@ -310,7 +321,11 @@ describe("publishing on Tailscale", () => {
       );
       expect(published.configured).toBe(true);
       expect(calls).toContainEqual(["serve", "--bg", "--https=443", "http://127.0.0.1:49123"]);
-    }),
+      // The mapping it configured is recorded for later audits (AC-13).
+      expect((yield* readPortOwnershipReport(baseDir)).ownServeMappings).toEqual([
+        { servePort: 443, targetPort: 49123 },
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
 
@@ -370,11 +385,6 @@ describe("the stored port at start", () => {
 });
 
 describe("the port ownership report", () => {
-  const scratch: string[] = [];
-  afterEach(() => {
-    for (const folder of scratch.splice(0)) NodeFS.rmSync(folder, { recursive: true, force: true });
-  });
-
   it.effect("keeps each part until a later start clears it", () =>
     Effect.gen(function* () {
       const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "port-ownership-"));
@@ -397,7 +407,7 @@ describe("the port ownership report", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("audits the default port after a restart moved an instance that held it", () =>
+  it.effect("audits a default-port mapping only when this instance configured it", () =>
     Effect.gen(function* () {
       const uid = process.getuid?.();
       if (uid === undefined) return;
@@ -415,32 +425,44 @@ describe("the port ownership report", () => {
       const turnedOff = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
         calls.some((args) => args.includes("off"));
 
-      // First start on the default port, with no stored port: it is this instance's.
+      // This instance configured Serve to the default port, then a restart
+      // moved it to a temporary port while another user took the default one.
       const first = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "port-ownership-"));
       scratch.push(first);
-      expect(turnedOff(yield* start(first, STUDIO_DEFAULT_PORT, []))).toBe(false);
-      expect((yield* readPortOwnershipReport(first)).heldDefaultPort).toBe(true);
-      // Another user took it during a restart; this instance now runs on a temporary port.
+      yield* recordOwnServeMapping(first, { servePort: 443, targetPort: STUDIO_DEFAULT_PORT });
       expect(turnedOff(yield* start(first, 41234, [other]))).toBe(true);
+      // The record goes with the mapping it turned off.
+      expect((yield* readPortOwnershipReport(first)).ownServeMappings).toBeUndefined();
 
-      // A second instance that never held the default port leaves the mapping alone.
+      // A second instance that once listened on the default port, but did not
+      // configure this mapping, leaves the other user's mapping alone.
       const second = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "port-ownership-"));
       scratch.push(second);
+      expect(turnedOff(yield* start(second, STUDIO_DEFAULT_PORT, []))).toBe(false);
       expect(turnedOff(yield* start(second, 41235, [other]))).toBe(false);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it("adds the default port only without a stored port, once this instance held it", () => {
+  it.effect("keeps one recorded mapping per HTTPS port and forgets it on demand", () =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "port-ownership-"));
+      scratch.push(baseDir);
+      yield* recordOwnServeMapping(baseDir, { servePort: 443, targetPort: STUDIO_DEFAULT_PORT });
+      yield* recordOwnServeMapping(baseDir, { servePort: 443, targetPort: 41234 });
+      yield* recordOwnServeMapping(baseDir, { servePort: 8443, targetPort: 41234 });
+      expect((yield* readPortOwnershipReport(baseDir)).ownServeMappings).toEqual([
+        { servePort: 443, targetPort: 41234 },
+        { servePort: 8443, targetPort: 41234 },
+      ]);
+      yield* forgetOwnServeMapping(baseDir, 443);
+      yield* forgetOwnServeMapping(baseDir, 8443);
+      expect((yield* readPortOwnershipReport(baseDir)).ownServeMappings).toBeUndefined();
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it("adds the stored port, never the default one on its own", () => {
     const base = { listeningPort: 41234, configuredPort: 41234 };
-    expect(instanceOwnPorts({ ...base, storedPort: undefined, heldDefaultPort: true })).toEqual([
-      41234,
-      STUDIO_DEFAULT_PORT,
-    ]);
-    expect(instanceOwnPorts({ ...base, storedPort: undefined, heldDefaultPort: false })).toEqual([
-      41234,
-    ]);
-    expect(instanceOwnPorts({ ...base, storedPort: 4100, heldDefaultPort: true })).toEqual([
-      41234, 4100,
-    ]);
+    expect(instanceOwnPorts({ ...base, storedPort: undefined })).toEqual([41234]);
+    expect(instanceOwnPorts({ ...base, storedPort: 4100 })).toEqual([41234, 4100]);
   });
 });

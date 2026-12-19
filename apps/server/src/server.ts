@@ -368,6 +368,8 @@ import * as RelayClient from "@specweave-studio/shared/relayClient";
 import { disableTailscaleServe, ensureTailscaleServe } from "@specweave-studio/tailscale";
 import {
   checkPortOwnershipAtStart,
+  forgetOwnServeMapping,
+  recordOwnServeMapping,
   startStoredTunnelIfPortIsOwn,
   tunnelPortIsOwn,
   unconfirmedTunnelStartOptions,
@@ -1604,6 +1606,12 @@ const layerMakeServer = Layer.unwrap(
                   }).pipe(
                     Effect.as({ localPort, servePort: config.tailscaleServePort }),
                     Effect.tap(() =>
+                      recordOwnServeMapping(config.baseDir, {
+                        servePort: config.tailscaleServePort,
+                        targetPort: localPort,
+                      }),
+                    ),
+                    Effect.tap(() =>
                       Effect.logInfo("Tailscale Serve configured", {
                         localPort,
                         servePort: config.tailscaleServePort,
@@ -1621,6 +1629,9 @@ const layerMakeServer = Layer.unwrap(
                 (configured) =>
                   configured
                     ? disableTailscaleServe({ servePort: configured.servePort }).pipe(
+                        Effect.tap(() =>
+                          forgetOwnServeMapping(config.baseDir, configured.servePort),
+                        ),
                         Effect.tap(() =>
                           Effect.logInfo("Tailscale Serve disabled", {
                             servePort: configured.servePort,
@@ -1754,7 +1765,13 @@ const layerMakeServer = Layer.unwrap(
                 }
                 const mode = yield* CloudCliState.readCliDesiredLinkMode;
                 if (mode !== "publish_only") {
-                  yield* cloudLink.startManagedTunnelIfOriginConfirmed(localOrigin);
+                  // The same kernel ownership check as the start below (1736 AC-13).
+                  yield* startStoredTunnelIfPortIsOwn({
+                    port: address.port,
+                    platform: hostPlatform,
+                    uid: process.getuid?.(),
+                    start: cloudLink.startManagedTunnelIfOriginConfirmed(localOrigin),
+                  });
                 }
               }).pipe(
                 Effect.catchCause((cause) =>
@@ -1816,7 +1833,10 @@ const layerMakeServer = Layer.unwrap(
                     ),
                   );
             // On Linux the fallback still needs the marker for this port: the
-            // stored ingress may point at an old port another user now holds.
+            // stored ingress may point at an old port another user now holds,
+            // and the stored config does not say which port that is. So on
+            // Linux it adds nothing to the confirmed start above, and a stored
+            // tunnel without a marker waits for the relay (1736 D-14).
             const startStoredManagedTunnel = startIfPortIsOwn(
               cloudLink.startManagedTunnelIfOriginConfirmed(
                 localOrigin,

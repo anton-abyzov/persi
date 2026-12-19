@@ -46,6 +46,7 @@ import {
 import {
   probeEnvironmentDescriptor,
   publishOnTailscale,
+  recordOwnServeMappingWith,
   resolveTailscaleLocalTarget,
 } from "../tailscalePublish.ts";
 import { platformPortOwnerCheck } from "../studio/switchListenerOwner.ts";
@@ -256,6 +257,7 @@ export const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairi
       environmentId: input.target.descriptor.environmentId,
       state: input.target.state,
       servePort: input.servePort,
+      onConfigured: yield* recordOwnServeMappingWith(input.target.baseDir),
     });
     return { baseUrl: published.baseUrl, notes: published.notes };
   },

@@ -276,9 +276,14 @@ export const readSharedComputerCheck = Effect.fn("cli.service.read_shared_comput
       path.join(config.baseDir, INSTANCE_SETTINGS_FILE),
     );
     const runtime = yield* readPersistedServerRuntimeState(config.serverRuntimeStatePath);
-    // A stored port replaces the default one, which may then be another user's.
-    const ownPorts = [config.port, settings.port ?? ServerConfig.DEFAULT_PORT];
+    // Matches the server's own audit (checkPortOwnershipAtStart): the default
+    // port counts only through a mapping this instance configured, because a
+    // second user without a stored port also defaults to it.
+    const ownPorts = [config.port];
+    if (settings.port !== undefined) ownPorts.push(settings.port);
     if (Option.isSome(runtime)) ownPorts.push(runtime.value.port);
+    const ownServeMappings =
+      (yield* readPortOwnershipReport(config.baseDir)).ownServeMappings ?? [];
     const [projectRoots, serve] = yield* Effect.all([
       listOwnProjectRoots(config),
       readLocalServeRoutes,
@@ -295,6 +300,7 @@ export const readSharedComputerCheck = Effect.fn("cli.service.read_shared_comput
         projectRoots,
         serve,
         ownPorts,
+        ownServeMappings,
       }),
     );
     return formatSharedComputerCheck(lines);
