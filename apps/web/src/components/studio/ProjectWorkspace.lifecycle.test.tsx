@@ -509,6 +509,35 @@ describe("starter tasks in a project with no threads", () => {
     expect(container.querySelector(".sws-group-bar")).not.toBeNull();
   });
 
+  it("uses the visible coordinator’s detail override before the workspace read resolves", async () => {
+    state.projectReadPending = true;
+    Object.assign(state.project, { workspaceSettings: { coordinatorThreadId: "coord" } });
+    state.timelineDetail = "concise";
+    state.threadTimelineDetail = { "host:coord": "normal" };
+    state.messages = Array.from({ length: 8 }, (_, i) => ({
+      id: `reply-${i}`,
+      runId: `run-${i}`,
+      role: "assistant",
+      createdBy: "agent",
+      text: "",
+      streaming: false,
+      attachments: [],
+    }));
+    const detail = () =>
+      container.querySelector("[data-timeline-detail]")?.getAttribute("data-timeline-detail");
+    try {
+      await render();
+      expect(detail()).toBe("normal");
+      expect(container.querySelectorAll("[data-metadata-only-activity]")).toHaveLength(8);
+      state.threadTimelineDetail = { "host:coord": "concise" };
+      await render();
+      expect(detail()).toBe("concise");
+      expect(container.querySelector("[data-metadata-only-activity]")).toBeNull();
+    } finally {
+      delete (state.project as { workspaceSettings?: unknown }).workspaceSettings;
+    }
+  });
+
   it("greets nobody while the workspace read is pending, so a conversation is never covered", async () => {
     // The project shell already names a coordinator; its history arrives with the read.
     state.projectReadPending = true;
