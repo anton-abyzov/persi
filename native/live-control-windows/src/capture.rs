@@ -170,12 +170,28 @@ impl Frame {
     }
 }
 
+/// Maximum DWM presentation lead ahead of `FrameArrived` on the QPC clock (50 ms in 100 ns units).
+#[cfg_attr(not(windows), allow(dead_code))]
+const MAX_PRESENTATION_LEAD_100NS: i64 = 500_000;
+
+/// DWM's `SystemRelativeTime` is a QPC presentation timestamp that can lead `FrameArrived` by up
+/// to a display refresh interval. Clamp small future leads back to arrival so `mask::covering`
+/// keeps its full lookback window without hiding a genuine clock-epoch mismatch.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn clamp_composed(raw: i64, arrival: i64) -> i64 {
+    if raw > arrival && raw.saturating_sub(arrival) <= MAX_PRESENTATION_LEAD_100NS {
+        arrival
+    } else {
+        raw
+    }
+}
+
 #[cfg(windows)]
 pub use self::win::*;
 
 #[cfg(windows)]
 mod win {
-    use super::{CaptureError, Frame};
+    use super::{CaptureError, Frame, clamp_composed};
     use crate::displays::{Display, Rect};
     use crate::mask::{self, Policy};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -206,7 +222,7 @@ mod win {
     };
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoIncrementMTAUsage,
-        CoInitializeEx, STREAM_SEEK_CUR, STREAM_SEEK_SET,
+        CoInitializeEx, STREAM_SEEK_END, STREAM_SEEK_SET,
     };
     use windows::Win32::System::WinRT::Direct3D11::{
         CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
@@ -468,10 +484,11 @@ mod win {
                                 return Ok(());
                             };
                             let at = Instant::now();
+                            let arrival = now_100ns();
                             let composed = frame
                                 .SystemRelativeTime()
-                                .map(|t| t.duration)
-                                .unwrap_or_else(|_| now_100ns());
+                                .map(|t| clamp_composed(t.duration, arrival))
+                                .unwrap_or(arrival);
                             let found = mask::protected_windows(&handler_policy);
                             let read = now_100ns();
                             let (lock, ready) = &*shared;
@@ -620,7 +637,7 @@ mod win {
                             .lock()
                             .map_err(|_| CaptureError::Api("poisoned".into()))?;
                         let history: Vec<(i64, Vec<Rect>)> = l.history.iter().cloned().collect();
-                        mask::covering(&history, composed)
+                        mask::covering(&history, composed.min(now_100ns()))
                     };
                     out.masked_pixels = mask::apply(
                         &mut out.bgra,
@@ -883,7 +900,7 @@ mod win {
             drop(encoder);
             let mut len = 0u64;
             stream
-                .Seek(0, STREAM_SEEK_CUR, Some(&mut len))
+                .Seek(0, STREAM_SEEK_END, Some(&mut len))
                 .map_err(api)?;
             stream.Seek(0, STREAM_SEEK_SET, None).map_err(api)?;
             let total = usize::try_from(len)
@@ -966,5 +983,21 @@ mod tests {
         assert_eq!(v["width"], 2);
         assert_eq!(v["height"], 1);
         assert_eq!(v.as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn clamp_composed_caps_presentation_lead_only() {
+        let arrival = 10_000_000;
+        // Normal composition in the past stays untouched.
+        assert_eq!(clamp_composed(arrival - 45_000, arrival), arrival - 45_000);
+        // DWM presentation timestamp slightly ahead of FrameArrived clamps to arrival.
+        assert_eq!(clamp_composed(arrival + 31_155, arrival), arrival);
+        assert_eq!(
+            clamp_composed(arrival + MAX_PRESENTATION_LEAD_100NS, arrival),
+            arrival
+        );
+        // A large future offset is left unclamped so clock-epoch mismatches still surface.
+        let bad = arrival + MAX_PRESENTATION_LEAD_100NS + 1;
+        assert_eq!(clamp_composed(bad, arrival), bad);
     }
 }
