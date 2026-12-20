@@ -15,6 +15,7 @@
  * text field on screen.
  */
 import {
+  type DisplayPoint,
   type InputStep,
   IPHONE_MIRRORING_BUNDLE_ID,
   mirroringBubbleWindows,
@@ -37,7 +38,11 @@ export const MIRRORING_ESCAPE_DELIVERY: MirroringEscapeDelivery = "process";
 export const MIRRORING_CORRECTION_ATTEMPTS = 2;
 /** How long the bubble gets to close after an Escape before the windows are read again. */
 export const MIRRORING_CORRECTION_SETTLE_MS = 400;
-/** Once closing a bubble has taken this long, no further Escape is posted. */
+/**
+ * Once a bubble has been up this long since a read made here first showed it,
+ * no further Escape is posted. The first Escape never waits on it: a busy Mac
+ * can take longer than this to read the windows once.
+ */
 export const MIRRORING_CORRECTION_BUDGET_MS = 1_500;
 /**
  * How long after typing the windows are watched for a bubble. It was seen 325
@@ -55,6 +60,16 @@ export const MIRRORING_CORRECTION_POLL_MS = 100;
  */
 export const MIRRORING_TARGET_LOST =
   "The app in front changed, or iPhone Mirroring's window moved, while a spelling suggestion over it was being closed, so the action was not sent and nothing reached another app. Take a screenshot, bring iPhone Mirroring to the front with computer_open and try again.";
+
+/**
+ * The refusals for a click, scroll or drag aimed at the bubble itself. Once the
+ * bubble closed, the same point would be a tap on whatever the phone shows
+ * under it, which nobody aimed at.
+ */
+export const MIRRORING_SUGGESTION_CLOSED =
+  "The Mac's spelling suggestion was over iPhone Mirroring at that point. It has been closed and the action was not sent, so nothing on the phone under it was touched. Take a screenshot and look again before acting there.";
+export const MIRRORING_SUGGESTION_IN_THE_WAY =
+  "The Mac's spelling suggestion is over iPhone Mirroring at that point and is still showing, so the action was not sent and nothing on the phone was touched. Bring iPhone Mirroring to the front with computer_open, take a screenshot and look again.";
 
 const ESCAPE_KEY = 53;
 
@@ -118,16 +133,16 @@ export interface MirroringCorrectionDeps {
  * Closes the correction bubble `scene` shows and gives the windows as last
  * read. The caller's read only starts the checks: every Escape follows a read
  * made here that shows the bubble with iPhone Mirroring frontmost. How long
- * that read took does not matter, because the replay checks the bubble again
- * in the process that posts. A read that fails or shows no bubble ends it,
- * and a refused Escape is the last. Never throws.
+ * the first such read took does not matter, because the replay checks the
+ * bubble again in the process that posts; the time allowed for a second
+ * Escape runs from when that read came back. A read that fails or shows no
+ * bubble ends it, and a refused Escape is the last. Never throws.
  */
 export async function dismissMirroringCorrection(
   scene: MirroringScene,
   deps: MirroringCorrectionDeps,
 ): Promise<MirroringScene> {
-  const started = deps.now();
-  const spent = () => deps.now() - started >= MIRRORING_CORRECTION_BUDGET_MS;
+  let sighted: number | undefined;
   let current = scene;
   let escapes = 0;
   // Each pass reads the windows, so it ends: every pass but the last posts an Escape.
@@ -136,7 +151,9 @@ export async function dismissMirroringCorrection(
     if (next === undefined) break;
     current = next;
     const bubble = pendingCorrection(current);
-    if (bubble === undefined || escapes === MIRRORING_CORRECTION_ATTEMPTS || spent()) break;
+    if (bubble === undefined || escapes === MIRRORING_CORRECTION_ATTEMPTS) break;
+    sighted ??= deps.now();
+    if (deps.now() - sighted >= MIRRORING_CORRECTION_BUDGET_MS) break;
     const posted = await deps.postEscape(bubble).then(
       () => true,
       () => false,
@@ -147,6 +164,18 @@ export async function dismissMirroringCorrection(
   return current;
 }
 
+/** Where a planned action acts on screen: a click's or scroll's point, a drag's two ends. */
+export interface MirroringAim {
+  readonly point?: DisplayPoint | undefined;
+  readonly dropPoint?: DisplayPoint | undefined;
+}
+
+const holds = (area: ScreenArea, point: DisplayPoint) =>
+  point.x >= area.x &&
+  point.x < area.x + area.width &&
+  point.y >= area.y &&
+  point.y < area.y + area.height;
+
 /**
  * Runs an action on iPhone Mirroring around the correction bubble. A pending
  * bubble is closed before any of the action's own events, and the plan is
@@ -154,10 +183,13 @@ export async function dismissMirroringCorrection(
  * that does not land there (`planFrom` gives undefined, and so does this) or
  * that `planFrom` refuses. One that landed there and no longer does once the
  * windows were read again is refused with `lost`: it was on its way to the
- * phone and must not take another app's steps. After typing, a bubble that
- * shows is closed before the result is given.
+ * phone and must not take another app's steps. One aimed at the bubble itself
+ * (its point, or a drag's drop point, inside a bubble window of the scene it
+ * started from) is refused with `covered` once the bubble was asked to close,
+ * and nothing of it is posted. After typing, a bubble that shows is closed
+ * before the result is given.
  */
-export async function runPastMirroringCorrection<Plan, Result>(
+export async function runPastMirroringCorrection<Plan extends MirroringAim, Result>(
   action: {
     readonly scene: MirroringScene;
     /** Whether the action types text into the phone. */
@@ -166,12 +198,19 @@ export async function runPastMirroringCorrection<Plan, Result>(
     readonly run: (plan: Plan) => Promise<Result>;
     /** The refusal for an action that stopped landing on iPhone Mirroring meanwhile. */
     readonly lost: () => Error;
+    /** The refusal for an action aimed at the bubble; `closed` when no bubble shows any more. */
+    readonly covered: (closed: boolean) => Error;
   },
   deps: MirroringCorrectionDeps,
 ): Promise<Result | undefined> {
   const first = action.planFrom(action.scene);
   if (first === undefined) return undefined;
+  const bubbles = mirroringCorrectionBubbles(action.scene);
+  const aimedAtBubble = [first.point, first.dropPoint].some(
+    (point) => point !== undefined && bubbles.some((bubble) => holds(bubble, point)),
+  );
   const windows = await dismissMirroringCorrection(action.scene, deps);
+  if (aimedAtBubble) throw action.covered(mirroringCorrectionBubbles(windows).length === 0);
   const plan = windows === action.scene ? first : action.planFrom(windows);
   if (plan === undefined) throw action.lost();
   const result = await action.run(plan);

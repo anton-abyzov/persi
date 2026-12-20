@@ -18,8 +18,11 @@ import {
 } from "./computerUseSteps.ts";
 import {
   dismissMirroringCorrection,
+  MIRRORING_CORRECTION_BUDGET_MS,
   MIRRORING_CORRECTION_SETTLE_MS,
   MIRRORING_CORRECTION_TYPE_WAIT_MS,
+  MIRRORING_SUGGESTION_CLOSED,
+  MIRRORING_SUGGESTION_IN_THE_WAY,
   MIRRORING_TARGET_LOST,
   type MirroringCorrectionDeps,
   mirroringCorrectionBubbles,
@@ -107,7 +110,7 @@ describe("the phone's view under a correction bubble", () => {
     }
   });
 
-  it("still takes a click under the bubble as a click on iPhone Mirroring", () => {
+  it("plans a click on the bubble as one on iPhone Mirroring, so it is refused there", () => {
     expect(mirroringWindowAt(bubbled, chipCentre)).toEqual(chip);
     const click = { kind: "click", x: chipCentre.x, y: chipCentre.y } as const;
     expect(mirroringActionSteps(click, display, { scene: bubbled })?.point).toEqual(chipCentre);
@@ -289,7 +292,8 @@ const escapes = (log: ReadonlyArray<string>) => log.filter((entry) => entry.star
 
 describe("closing a pending correction bubble", () => {
   it("posts one Escape after a read that shows it, slow or not, and reads again", async () => {
-    for (const readMs of [75, 600]) {
+    // A busy Mac takes longer to read the windows once than a second Escape is allowed in all.
+    for (const readMs of [75, 600, MIRRORING_CORRECTION_BUDGET_MS + 100]) {
       const mac = fakeMac({ shows: [bubbled, clear], readMs });
       expect(await dismissMirroringCorrection(bubbled, mac.deps)).toBe(clear);
       expect(mac.log).toEqual(["read", "escape 65x22", "read"]);
@@ -332,6 +336,14 @@ describe("closing a pending correction bubble", () => {
     const slow = fakeMac({ shows: [bubbled], escapeMs: 1_600 });
     await dismissMirroringCorrection(bubbled, slow.deps);
     expect(slow.log).toEqual(["read", "escape 65x22", "read"]);
+
+    // The time for a second Escape runs from the first read that showed the bubble.
+    const slowReads = fakeMac({ shows: [bubbled], readMs: 1_600 });
+    await dismissMirroringCorrection(bubbled, slowReads.deps);
+    expect(slowReads.log).toEqual(["read", "escape 65x22", "read"]);
+    const steady = fakeMac({ shows: [bubbled], readMs: 900 });
+    await dismissMirroringCorrection(bubbled, steady.deps);
+    expect(steady.log).toEqual(["read", "escape 65x22", "read", "escape 65x22", "read"]);
   });
 });
 
@@ -350,6 +362,10 @@ describe("an action on the phone around the bubble", () => {
           return sent[0];
         },
         lost: () => new ComputerUseInputError("left the front"),
+        covered: (closed) =>
+          new ComputerUseInputError(
+            closed ? MIRRORING_SUGGESTION_CLOSED : MIRRORING_SUGGESTION_IN_THE_WAY,
+          ),
       },
       mac.deps,
     );
@@ -415,6 +431,44 @@ describe("an action on the phone around the bubble", () => {
     expect(mac.log).toEqual(["read"]);
     // The check script repeats a step refused with these words: nothing of it was sent.
     expect(MIRRORING_TARGET_LOST).toContain("app in front changed");
+  });
+
+  it("closes the bubble and refuses a click, scroll or drag aimed at it, with no tap", async () => {
+    // Once the bubble closed, the same point is the phone under it: a button nobody aimed at.
+    const inHalo = { x: halo.x + 2, y: halo.y + 2 };
+    const aimed: ReadonlyArray<ComputerUseAction> = [
+      { kind: "click", x: chipCentre.x, y: chipCentre.y },
+      { kind: "click", ...inHalo },
+      { kind: "scroll", x: chipCentre.x, y: chipCentre.y, direction: "down" },
+      { kind: "drag", fromX: onPhone.x, fromY: onPhone.y, toX: chipCentre.x, toY: chipCentre.y },
+      { kind: "drag", fromX: chipCentre.x, fromY: chipCentre.y, toX: onPhone.x, toY: onPhone.y },
+    ];
+    for (const action of aimed) {
+      const mac = fakeMac({ shows: [bubbled, clear] });
+      await expect(act(action, bubbled, mac)).rejects.toThrow(MIRRORING_SUGGESTION_CLOSED);
+      expect(mac.log).toEqual(["read", "escape 65x22", "read"]);
+    }
+    const click = aimed[0]!;
+    // It will not close, or the windows cannot be read again: still no tap, and it is not called closed.
+    const stays = fakeMac({ shows: [bubbled] });
+    await expect(act(click, bubbled, stays)).rejects.toThrow(MIRRORING_SUGGESTION_IN_THE_WAY);
+    expect(stays.log).toEqual(["read", "escape 65x22", "read", "escape 65x22", "read"]);
+    const unread = fakeMac({ shows: [undefined] });
+    await expect(act(click, bubbled, unread)).rejects.toThrow(MIRRORING_SUGGESTION_IN_THE_WAY);
+    expect(unread.log).toEqual(["read"]);
+    // Another app is in front: no Escape can be posted, and the click is not sent either.
+    const behind = fakeMac({ shows: [clear] });
+    const notFront = sceneOf(bubbled.windows, OTHER_BUNDLE);
+    await expect(act(click, notFront, behind)).rejects.toThrow(MIRRORING_SUGGESTION_IN_THE_WAY);
+    expect(behind.log).toEqual([]);
+    // A point on the phone beside the bubble is tapped once the bubble closed.
+    const beside = fakeMac({ shows: [bubbled, clear] });
+    const tap = { kind: "click", x: halo.x + halo.width + 1, y: chipCentre.y } as const;
+    expect(await act(tap, bubbled, beside)).toBeDefined();
+    expect(beside.log.slice(0, 4)).toEqual(["read", "escape 65x22", "read", "click mouse"]);
+    for (const text of [MIRRORING_SUGGESTION_CLOSED, MIRRORING_SUGGESTION_IN_THE_WAY]) {
+      expect(text).toContain("was not sent");
+    }
   });
 
   it("posts nothing for an action that does not land on the phone or that is refused", async () => {

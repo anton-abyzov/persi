@@ -53,6 +53,8 @@ import {
   toWindowDisplayPoint,
 } from "./computerUseSteps.ts";
 import {
+  MIRRORING_SUGGESTION_CLOSED,
+  MIRRORING_SUGGESTION_IN_THE_WAY,
   MIRRORING_TARGET_LOST,
   type MirroringCorrectionDeps,
   mirroringEscapeReplay,
@@ -510,7 +512,8 @@ const mirroringCorrection: MirroringCorrectionDeps = {
  * refused, because pasted text and unguarded keys go wrong on the phone.
  * The app comes forward through Launch Services, as `computer_open` does.
  * A pending spelling correction bubble is closed before the action, and one
- * that shows after typing is closed before the result is reported.
+ * that shows after typing is closed before the result is reported. A click,
+ * scroll or drag aimed at the bubble itself is refused once it closed.
  */
 async function runOnMirroring(
   action: ComputerUseAction,
@@ -561,6 +564,10 @@ async function runOnMirroring(
         }
       },
       lost: () => new ComputerUseInputError(MIRRORING_TARGET_LOST),
+      covered: (closed) =>
+        new ComputerUseInputError(
+          closed ? MIRRORING_SUGGESTION_CLOSED : MIRRORING_SUGGESTION_IN_THE_WAY,
+        ),
     },
     mirroringCorrection,
   );
