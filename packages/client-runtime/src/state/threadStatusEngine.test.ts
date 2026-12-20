@@ -124,9 +124,9 @@ describe("threadStatusEngine", () => {
   it("exposes all 9 canonical groups and maps every CanonicalThreadState via canonicalStateToGroup", () => {
     expect(CANONICAL_THREAD_GROUPS).toEqual([
       "Needs you",
+      "Failed",
       "Working",
       "Waiting",
-      "Failed",
       "Stopped",
       "Planned",
       "Unknown",

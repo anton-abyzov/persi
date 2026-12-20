@@ -574,9 +574,9 @@ export function buildThreadPaneGroups(
         : compareChats(sortBy);
   const rows: Record<ProjectThreadGroup, EnvironmentThreadShell[]> = {
     "Needs you": [],
+    Failed: [],
     Working: [],
     Waiting: [],
-    Failed: [],
     Stopped: [],
     Planned: [],
     Unknown: [],

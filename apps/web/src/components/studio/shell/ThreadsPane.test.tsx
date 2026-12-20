@@ -107,6 +107,7 @@ const render = (
       | "canUnpinThread"
       | "onOpen"
       | "allShells"
+      | "query"
     >
   > = {},
 ) =>
@@ -125,7 +126,7 @@ const render = (
         {...access}
         findOpen
         onFindOpenChange={vi.fn()}
-        query=""
+        query={access.query ?? ""}
         onQueryChange={vi.fn()}
         starters={starters ? <p>First ideas</p> : undefined}
         bar={{
@@ -857,6 +858,7 @@ describe("a row's own menu and pin", () => {
         activeRunId: null,
         lastError: "FATAL ERROR: JavaScript heap out of memory (exit code 137)",
       },
+      latestRun: { status: "failed", completedAt: new Date().toISOString() },
     } as unknown as EnvironmentThreadShell;
     const merged = {
       ...thread("merged", "Ship fix"),
@@ -1222,5 +1224,101 @@ describe("a row's own menu and pin", () => {
     expect(directChip).not.toBeNull();
     expect(directChip?.textContent).toContain("Paused Direct Subagent");
     expect(directChip?.textContent).toContain("Thread goal is paused until resumed.");
+  });
+
+  describe("failures older than 7 days", () => {
+    const DAY = 86_400_000;
+    const failedAgo = (id: string, title: string, days: number) =>
+      ({
+        ...thread(id, title),
+        runtime: { status: "failed", activeRunId: null, lastError: "boom" },
+        latestRun: {
+          status: "failed",
+          completedAt: new Date(Date.now() - days * DAY).toISOString(),
+        },
+      }) as unknown as EnvironmentThreadShell;
+    const sections = () => [...container.querySelectorAll<HTMLElement>(".sws-thread-group")];
+    const older = () => container.querySelector<HTMLElement>("[data-older-failures]");
+    const olderBar = () => older()!.querySelector<HTMLButtonElement>(".sws-group-bar")!;
+    const rowTitles = (section: Element | null) =>
+      [...(section?.querySelectorAll(".sws-thread-row") ?? [])].map(
+        (item) => (item as HTMLElement).dataset.threadId,
+      );
+    const mixed = [
+      { ...thread("ask", "Ask"), hasPendingUserInput: true } as EnvironmentThreadShell,
+      { ...thread("busy", "Busy"), runtime: { status: "running" } } as EnvironmentThreadShell,
+      failedAgo("new", "New failure", 1),
+      failedAgo("old-a", "Old failure A", 9),
+      failedAgo("old-b", "Old failure B", 30),
+    ];
+
+    it("puts Failed under Needs you and folds the old ones behind one line", () => {
+      render(false, mixed);
+      expect(sections().map((section) => section.dataset.group)).toEqual([
+        "Needs you",
+        "Failed",
+        "Failed",
+        "Working",
+      ]);
+      const failedSection = container.querySelector('[data-group="Failed"]')!;
+      expect(failedSection.querySelector(".sws-group-count")?.textContent).toContain("3");
+      expect(rowTitles(failedSection)).toEqual(["new"]);
+      expect(olderBar().textContent).toContain("2 older");
+      expect(olderBar().getAttribute("aria-expanded")).toBe("false");
+      expect(rowTitles(older())).toEqual([]);
+
+      act(() => olderBar().click());
+      expect(olderBar().getAttribute("aria-expanded")).toBe("true");
+      expect(rowTitles(older())).toEqual(["old-a", "old-b"]);
+      act(() => olderBar().click());
+      expect(rowTitles(older())).toEqual([]);
+    });
+
+    it("keeps the heading and the line when every failure is old", () => {
+      render(false, [
+        failedAgo("old-a", "Old failure A", 9),
+        failedAgo("old-b", "Old failure B", 30),
+      ]);
+      const failedSection = container.querySelector('[data-group="Failed"]')!;
+      expect(failedSection.querySelector(".sws-group-count")?.textContent).toContain("2");
+      expect(rowTitles(failedSection)).toEqual([]);
+      expect(olderBar().textContent).toContain("2 older");
+    });
+
+    it("pages the older failures like any group", () => {
+      render(
+        false,
+        Array.from({ length: 7 }, (_, index) =>
+          failedAgo(`old-${index}`, `Old ${index}`, 10 + index),
+        ),
+      );
+      act(() => olderBar().click());
+      expect(rowTitles(older())).toHaveLength(5);
+      act(() => older()!.querySelector<HTMLButtonElement>("[data-thread-group-pager]")!.click());
+      expect(rowTitles(older())).toHaveLength(7);
+    });
+
+    it("shows every failure as a row while searching", () => {
+      render(false, mixed, false, { query: "failure" });
+      expect(older()).toBeNull();
+      expect(rowTitles(container.querySelector('[data-group="Failed"]'))).toEqual([
+        "new",
+        "old-a",
+        "old-b",
+      ]);
+    });
+
+    it("hides the line when the Failed group is folded", () => {
+      render(false, mixed);
+      act(() =>
+        container.querySelector<HTMLButtonElement>('[data-group="Failed"] .sws-group-bar')!.click(),
+      );
+      expect(older()).toBeNull();
+      expect(sections().map((section) => section.dataset.group)).toEqual([
+        "Needs you",
+        "Failed",
+        "Working",
+      ]);
+    });
   });
 });

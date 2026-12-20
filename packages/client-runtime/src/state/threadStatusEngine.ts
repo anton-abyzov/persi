@@ -65,9 +65,9 @@ export type CanonicalThreadState = (typeof CANONICAL_THREAD_STATES)[number];
 
 export const CANONICAL_THREAD_GROUPS = [
   "Needs you",
+  "Failed",
   "Working",
   "Waiting",
-  "Failed",
   "Stopped",
   "Planned",
   "Unknown",

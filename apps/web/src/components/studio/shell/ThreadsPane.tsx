@@ -80,7 +80,6 @@ import {
   compactAge,
   modelLabel,
   THREAD_GROUP_PAGE,
-  THREAD_GROUP_PAGE_STEP,
   type ThreadPaneGroup,
   THREAD_GROUPS_FOLDED_BY_DEFAULT,
   THREAD_SORT_LABELS,
@@ -108,7 +107,6 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../../ui/menu";
-import { Button } from "../../ui/button";
 import { toastManager } from "../../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { ModelBadgeMark, ThreadModelBadge, useProviderEntriesByEnvironment } from "./ModelBadge";
@@ -121,6 +119,8 @@ import { Tip } from "./Tip";
 import type { ResolveNotice } from "../../../studio/projectThreadResolution";
 import { ThreadRowRequests } from "./ThreadRowRequests";
 import { ThreadUnpinButton, threadRowMenuHandlers } from "./threadRowMenu";
+import { ThreadGroupPager } from "./ThreadGroupPager";
+import { failureTimeResolver, foldOlderFailures } from "../../../studio/failedThreadFold";
 import { UnplannedThreadChip, UnplannedThreadsFilter } from "./UnplannedThreads";
 import { useUnplannedNotice } from "../../../studio/unplannedNotice";
 import { HandoffRowAction, HandoffRowBadge } from "../../handoff/HandoffBadge";
@@ -367,7 +367,13 @@ export function ThreadsPane({
   });
   const findKeys = useFinderThreadKeys(allThreads, query);
   const findButtonRef = useRef<HTMLButtonElement>(null);
-  const [limits, setLimits] = useState<Partial<Record<ThreadPaneGroup["group"], number>>>({});
+  const [limits, setLimits] = useState<Readonly<Record<string, number>>>({});
+  // Failures older than 7 days wait behind one line; it starts folded in every window.
+  const [olderFailedOpen, setOlderFailedOpen] = useState(false);
+  const failedAt = useMemo(
+    () => failureTimeResolver(props.allShells ?? allThreads, delegation),
+    [props.allShells, allThreads, delegation],
+  );
   // With the project on one machine the composer already names it, so rows stay quiet.
   // Once it lives on several, every row names its own, so rows compare at a glance.
   const multiMachine =
@@ -828,6 +834,8 @@ export function ThreadsPane({
   // A filter is a lasting focus, so Resolved stays folded and paging stays on. A search or
   // the unplanned list looks inside everything, because a hidden match would read as none.
   const openEverything = searching || showUnplannedOnly;
+  const foldOptions = { nowMs: now, showAll: openEverything, timeOf: failedAt };
+  const sections = foldOlderFailures(shownGroups, foldOptions);
   const offerStarters =
     allThreads.length === 0 &&
     props.starters != null &&
@@ -1341,9 +1349,11 @@ export function ThreadsPane({
             say={say}
           />
         ) : null}
-        {(offerStarters || viewMode === "timeline" ? [] : shownGroups).map(({ group, threads }) => {
+        {(offerStarters || viewMode === "timeline" ? [] : sections).map((section) => {
+          const { group, threads, key, total, older } = section;
           // A group with nothing in it takes no room; the summary line says what is quiet.
-          if (threads.length === 0) return null;
+          // The older failures fold away with their group.
+          if (total === 0 || (older && folded.includes(group))) return null;
           const finishedMeta =
             group === "Finished"
               ? threads.map((thread) => ({
@@ -1381,40 +1391,42 @@ export function ThreadsPane({
                   )
                   .map(({ thread }) => thread)
               : threads;
-          const limit = openEverything
-            ? visibleThreads.length
-            : (limits[group] ?? THREAD_GROUP_PAGE);
+          const limit = openEverything ? visibleThreads.length : (limits[key] ?? THREAD_GROUP_PAGE);
           const rows = visibleThreads.slice(0, limit);
           const hidden = visibleThreads.length - rows.length;
-          const slug = group.replace(/\s+/g, "-").toLowerCase();
+          const slug = key.replace(/\s+/g, "-").toLowerCase();
           const headingId = `sws-threads-${slug}`;
           const listId = `sws-threads-${slug}-list`;
           // A search looks inside folded groups too; hiding a match would read as "not found".
-          const isFolded = !openEverything && folded.includes(group);
+          const isFolded = older ? !olderFailedOpen : !openEverything && folded.includes(group);
+          const toggle = older
+            ? () => setOlderFailedOpen(isFolded)
+            : () => setGroupFolded(group, !isFolded);
           return (
             <section
               className="sws-thread-group"
-              key={group}
+              key={key}
               aria-labelledby={headingId}
               data-group={group}
+              data-older-failures={older || undefined}
             >
               <h3 id={headingId}>
                 <button
                   type="button"
-                  className="sws-group-bar"
+                  className={older ? "sws-group-bar sws-group-bar-older" : "sws-group-bar"}
                   aria-expanded={!isFolded}
                   aria-controls={isFolded ? undefined : listId}
                   // A search opens every group on purpose; folding one then would change
                   // nothing on screen and still be remembered.
                   aria-disabled={openEverything || undefined}
-                  onClick={openEverything ? undefined : () => setGroupFolded(group, !isFolded)}
+                  onClick={openEverything ? undefined : toggle}
                 >
                   {isFolded ? <ChevronRightIcon aria-hidden /> : <ChevronDownIcon aria-hidden />}
-                  {threadGroupHeading(group)}
+                  {older ? null : threadGroupHeading(group)}
                   <span className="sws-group-count">
-                    {threads.length}
-                    {openEverything ? " shown" : ""}
-                    <span className="sr-only">{say(" threads")}</span>
+                    {total}
+                    {older ? " older" : openEverything ? " shown" : ""}
+                    <span className="sr-only">{say(older ? " failed threads" : " threads")}</span>
                   </span>
                 </button>
               </h3>
@@ -1920,38 +1932,16 @@ export function ThreadsPane({
                   </div>
                 </>
               )}
-              {isFolded ? null : hidden > 0 ? (
-                <Button
-                  variant="outline"
-                  size="xs"
-                  className="mx-auto mt-0.5 mb-1 flex w-fit"
-                  data-thread-group-pager
-                  onClick={() =>
-                    setLimits((previous) => ({
-                      ...previous,
-                      [group]: limit + THREAD_GROUP_PAGE_STEP,
-                    }))
-                  }
-                >
-                  Show more
-                  <span className="sr-only">
-                    , {Math.min(hidden, THREAD_GROUP_PAGE_STEP)} of {hidden} hidden{" "}
-                    {threadGroupHeading(group)} threads
-                  </span>
-                </Button>
-              ) : !openEverything && visibleThreads.length > THREAD_GROUP_PAGE ? (
-                <Button
-                  variant="outline"
-                  size="xs"
-                  className="mx-auto mt-0.5 mb-1 flex w-fit"
-                  data-thread-group-pager
-                  onClick={() =>
-                    setLimits((previous) => ({ ...previous, [group]: THREAD_GROUP_PAGE }))
-                  }
-                >
-                  Show fewer
-                </Button>
-              ) : null}
+              {isFolded ? null : (
+                <ThreadGroupPager
+                  available={visibleThreads.length}
+                  limit={limit}
+                  hidden={hidden}
+                  label={older ? `older ${threadGroupHeading(group)}` : threadGroupHeading(group)}
+                  canShowFewer={!openEverything}
+                  onLimit={(next) => setLimits((previous) => ({ ...previous, [key]: next }))}
+                />
+              )}
             </section>
           );
         })}
