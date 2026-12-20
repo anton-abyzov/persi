@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   canStartOnFreshBranch,
   missingWorktreeBranchMessage,
+  unreachableOwnerMessage,
 } from "./missingWorktreeFreshStart.ts";
 
 const started = DateTime.makeUnsafe("2026-12-20T10:00:00Z");
@@ -84,6 +85,13 @@ describe("canStartOnFreshBranch", () => {
       false,
     ],
     ["an execution record cleared to null", withThread({ execution: null }), true],
+    [
+      "a thread handed off here whose execution record was not written",
+      withThread({ movedFrom: { kind: "handoff" } as never }),
+      false,
+    ],
+    ["a thread moved from another project", withThread({ movedFrom: {} as never }), false],
+    ["a move link cleared to null", withThread({ movedFrom: null }), true],
     ["a context handoff", { ...base, contextHandoffs: [{ status: "ready" }] as never }, false],
     ["a context transfer", { ...base, contextTransfers: [{ type: "fork" }] as never }, false],
   ];
@@ -126,5 +134,22 @@ describe("missingWorktreeBranchMessage", () => {
     });
     expect(message).toContain("in /p/x.");
     expect(message).toContain("git -C /p/x branch");
+  });
+});
+
+describe("unreachableOwnerMessage", () => {
+  it("names the repository it could not reach and says sending again retries", () => {
+    const message = unreachableOwnerMessage({
+      worktreePath: "/w/repo/fix-auth",
+      branch: "fix/auth",
+      repository: "/Volumes/WorkDrive/repo",
+    });
+    expect(message).toContain("/w/repo/fix-auth");
+    expect(message).toContain("/Volumes/WorkDrive/repo");
+    expect(message).toContain("could not be reached");
+    expect(message).toContain("fix/auth");
+    expect(message).toContain("send again");
+    expect(message).not.toMatch(/outside Persi|no longer exists|deleted/u);
+    expect(message).not.toContain("\u2014");
   });
 });

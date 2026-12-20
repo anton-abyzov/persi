@@ -880,6 +880,17 @@ it.effect("launch writes the owner record", () =>
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
     );
+    // A record left by an earlier thread at the same path, from another clone.
+    NodeFS.mkdirSync(NodePath.join(root, "worktrees", "repo"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(root, "worktrees", "repo", ".feature.worktree-origin.json"),
+      JSON.stringify({
+        version: 1,
+        repository: NodePath.join(root, "old", "repo"),
+        branch: "feature/origin",
+        createdAt: "2026-11-01T00:00:00.000Z",
+      }),
+    );
     const harness = makeHarness({
       withFileSystem: true,
       project: { ...project, workspaceRoot: repository } as never,
@@ -914,6 +925,51 @@ it.effect("launch writes the owner record", () =>
         branch: "feature/origin",
         baseRef: "main",
       });
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a cancelled launch removes the owner record with the worktree", () =>
+  Effect.gen(function* () {
+    const root = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "launch-origin-cancel-")),
+    );
+    const repository = NodePath.join(root, "repo");
+    const worktree = NodePath.join(root, "worktrees", "repo", "feature");
+    const record = NodePath.join(root, "worktrees", "repo", ".feature.worktree-origin.json");
+    NodeFS.mkdirSync(NodePath.join(repository, ".git"), { recursive: true });
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
+    );
+    const entered = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      withFileSystem: true,
+      project: { ...project, workspaceRoot: repository } as never,
+      createWorktree: (input) =>
+        Effect.sync(() => {
+          NodeFS.mkdirSync(worktree, { recursive: true });
+          return {
+            worktree: { path: worktree, refName: input.newRefName, headSha: "abc" },
+          } as never;
+        }),
+      runSetup: () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "command:launch:origin-cancel",
+          thread: "thread:launch:origin-cancel",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main", branch: "feature/origin" },
+        }),
+      );
+      yield* Deferred.await(entered);
+      assert.isTrue(NodeFS.existsSync(record));
+      assert.isTrue(yield* tracker.cancel(launched.threadId));
+      assert.equal(harness.removeWorktree.mock.calls[0]?.[0].path, worktree);
+      assert.isFalse(NodeFS.existsSync(record));
     }).pipe(Effect.provide(harness.layer));
   }).pipe(Effect.scoped),
 );

@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 
 const WorktreeOrigin = Schema.Struct({
@@ -24,6 +25,8 @@ const WorktreeOrigin = Schema.Struct({
   createdAt: Schema.String,
 });
 export type WorktreeOrigin = typeof WorktreeOrigin.Type;
+/** Numbers this process's temporary files; the pid tells processes apart. */
+let temporarySequence = 0;
 const decodeOrigin = Schema.decodeUnknownEffect(Schema.fromJsonString(WorktreeOrigin));
 const encodeOrigin = Schema.encodeEffect(Schema.fromJsonString(WorktreeOrigin));
 
@@ -82,9 +85,15 @@ export const writeWorktreeOrigin = Effect.fn("worktreeOrigin.write")(function* (
     ...(origin.baseRef ? { baseRef: origin.baseRef } : {}),
     createdAt: existing?.createdAt ?? DateTime.formatIso(yield* DateTime.now),
   });
-  const temporary = `${file}.tmp`;
-  yield* fs.writeFileString(temporary, `${text}\n`);
-  yield* fs.rename(temporary, file);
+  // Each writer its own temporary file: a cleanup, a restore and a folder
+  // change can write the same record at once.
+  temporarySequence += 1;
+  const nonce = (yield* Random.nextInt).toString(36);
+  const temporary = `${file}.${process.pid}.${temporarySequence}.${nonce}.tmp`;
+  yield* fs.writeFileString(temporary, `${text}\n`).pipe(
+    Effect.andThen(fs.rename(temporary, file)),
+    Effect.tapError(() => fs.remove(temporary, { force: true }).pipe(Effect.ignore)),
+  );
   return other ? ("replaced" as const) : ("written" as const);
 });
 
@@ -96,13 +105,22 @@ export const removeWorktreeOrigin = Effect.fn("worktreeOrigin.remove")(function*
   yield* fs.remove(worktreeOriginPath(threadFolder, path), { force: true });
 });
 
+/** A folder spelled for comparison: Windows paths ignore case, others keep it. */
+export function comparableFolder(
+  folder: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  return platform === "win32" ? folder.toLowerCase() : folder;
+}
+
 /** Two spellings of one folder: equal once resolved, or once symlinks are followed. */
-const sameFolder = (left: string, right: string) =>
+export const sameFolder = (left: string, right: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    if (path.resolve(left) === path.resolve(right)) return true;
+    const key = (folder: string) => comparableFolder(path.resolve(folder));
+    if (key(left) === key(right)) return true;
     const real = (folder: string) =>
       fs.realPath(folder).pipe(Effect.orElseSucceed(() => path.resolve(folder)));
-    return (yield* real(left)) === (yield* real(right));
+    return key(yield* real(left)) === key(yield* real(right));
   });

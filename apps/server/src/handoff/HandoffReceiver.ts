@@ -1008,12 +1008,14 @@ export const make = Effect.gen(function* () {
               commit: checkpoint.commit,
               requiredFiles: checkpoint.requiredSecretPaths ?? [],
             }).pipe(
-              // Which repository the folder came from, for restore after it is gone.
+              // Which repository the folder came from, for restore after it is
+              // gone. Git just added it there, so that replaces an older record.
               Effect.tap((made) =>
-                recordWorktreeOrigin(made.worktreePath, {
-                  repository: root,
-                  branch: made.branch,
-                }).pipe(Effect.provide([NodeFileSystem.layer, NodePathLayer.layer])),
+                recordWorktreeOrigin(
+                  made.worktreePath,
+                  { repository: root, branch: made.branch },
+                  { replace: true },
+                ).pipe(Effect.provide([NodeFileSystem.layer, NodePathLayer.layer])),
               ),
             );
       const workspaceNotice =

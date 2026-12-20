@@ -14,7 +14,35 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { owningRepository } from "../orchestration-v2/ThreadWorkspaceRestore.ts";
+import { comparableFolder } from "../worktreeOrigin.ts";
 import { recordWorktreeOrigin } from "../worktreeOriginRecord.ts";
+
+/** `folder` is under `root`, `root` itself included. */
+const inside = (
+  path: Pick<Path.Path, "relative" | "sep" | "isAbsolute">,
+  root: string,
+  folder: string,
+) => {
+  const relative = path.relative(root, folder);
+  return !(relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative));
+};
+
+/**
+ * `folder` is strictly below one of Persi's worktrees directories: never a
+ * directory itself, in whatever case Windows spells it.
+ */
+export function insideManagedRoot(
+  path: Pick<Path.Path, "relative" | "sep" | "isAbsolute" | "resolve">,
+  roots: ReadonlyArray<string>,
+  folder: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const resolved = comparableFolder(path.resolve(folder), platform);
+  return roots.some((root) => {
+    const key = comparableFolder(path.resolve(root), platform);
+    return key !== resolved && path.relative(key, resolved) !== "" && inside(path, key, resolved);
+  });
+}
 
 export const recordStayingWorktreeOrigins = Effect.fn("ProjectFolderService.recordOwners")(
   function* (input: {
@@ -29,14 +57,6 @@ export const recordStayingWorktreeOrigins = Effect.fn("ProjectFolderService.reco
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const inside = (root: string, folder: string) => {
-      const relative = path.relative(root, folder);
-      return !(
-        relative === ".." ||
-        relative.startsWith(`..${path.sep}`) ||
-        path.isAbsolute(relative)
-      );
-    };
     // Each spelling of a root, so a link to the worktrees directory still counts.
     const managedRoots: Array<string> = [];
     for (const root of input.managedRoots) {
@@ -49,15 +69,17 @@ export const recordStayingWorktreeOrigins = Effect.fn("ProjectFolderService.reco
       const branch = thread.branch;
       if (folder === null || branch === null) continue;
       // A folder inside the old root is the project's checkout, not a thread's own.
-      if (inside(input.previousRoot, folder)) continue;
-      const resolved = path.resolve(folder);
-      if (!managedRoots.some((root) => root !== resolved && inside(root, resolved))) continue;
+      if (inside(path, input.previousRoot, folder)) continue;
+      if (!insideManagedRoot(path, managedRoots, folder)) continue;
       yield* Effect.gen(function* () {
         let repository: string | undefined;
         if (yield* fs.exists(folder)) {
           // Only a linked worktree: a clone of its own is its own repository.
           const owner = yield* owningRepository(folder);
-          if (owner !== undefined && path.resolve(owner) !== path.resolve(folder))
+          if (
+            owner !== undefined &&
+            comparableFolder(path.resolve(owner)) !== comparableFolder(path.resolve(folder))
+          )
             repository = owner;
         } else if (
           input.hasBranch !== null &&

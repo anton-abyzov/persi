@@ -20,8 +20,7 @@ import * as Random from "effect/Random";
 import type * as GitManager from "./git/GitManager.ts";
 import { checkWorktreeRegistration } from "./git/worktreeRegistration.ts";
 import { dependencyInstallPaths } from "./orphanWorktrees.ts";
-import { readWorktreeOrigin } from "./worktreeOrigin.ts";
-import { recordWorktreeOrigin } from "./worktreeOriginRecord.ts";
+import { keepWorktreeOwnerRecord } from "./worktreeOriginRecord.ts";
 import type * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import {
   entriesOutsideMembers,
@@ -832,10 +831,10 @@ export function makeRemoval(deps: {
    * written from the repository its registration names (checked against the
    * assessment's just before), or one already there. A record naming another
    * repository is replaced: git's registration is where the branch lives, and
-   * a stale record would send the next restore to the wrong clone. False only
-   * when there is no record and none could be written; the worktree then
-   * stays. A set keeps its manifest, and a folder with no branch has nothing
-   * a record would bring back.
+   * a stale record would send the next restore to the wrong clone. False
+   * when no record naming that repository is there afterwards; the worktree
+   * then stays. A set keeps its manifest, and a folder with no branch has
+   * nothing a record would bring back.
    */
   const keepOwnerRecord = Effect.fn("WorktreeCleanupSweep.keepOwnerRecord")(
     function* (assessment: Assessment, state: MemberState) {
@@ -847,13 +846,7 @@ export function makeRemoval(deps: {
         return true;
       const branch = state.git?.branch ?? assessment.chatBranch;
       if (branch === null) return true;
-      const outcome = yield* recordWorktreeOrigin(
-        state.path,
-        { repository: state.repository, branch },
-        { replace: true },
-      );
-      if (outcome !== "failed" && outcome !== "refused") return true;
-      return (yield* readWorktreeOrigin(state.path)) !== null;
+      return yield* keepWorktreeOwnerRecord(state.path, { repository: state.repository, branch });
     },
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),

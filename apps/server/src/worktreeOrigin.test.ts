@@ -1,15 +1,18 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import {
+  comparableFolder,
   readWorktreeOrigin,
   removeWorktreeOrigin,
   worktreeOriginPath,
   writeWorktreeOrigin,
 } from "./worktreeOrigin.ts";
+import { keepWorktreeOwnerRecord } from "./worktreeOriginRecord.ts";
 
 const scratch = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -19,6 +22,18 @@ const scratch = Effect.gen(function* () {
   );
   return { fs, path, root };
 });
+
+/** The real file system, except that no file can be renamed into place. */
+const withoutRename = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    return yield* effect.pipe(
+      Effect.provideService(FileSystem.FileSystem, {
+        ...fs,
+        rename: () => Effect.fail(new Error("EACCES: permission denied") as never),
+      }),
+    );
+  });
 
 describe("worktreeOrigin", () => {
   it.layer(NodeServices.layer)((it) => {
@@ -118,6 +133,69 @@ describe("worktreeOrigin", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("concurrent writers each use their own temporary file", () =>
+      Effect.gen(function* () {
+        const { fs, path, root } = yield* scratch;
+        const folder = path.join(root, "feature-c");
+        const outcomes = yield* Effect.all(
+          Array.from({ length: 8 }, (_, index) =>
+            writeWorktreeOrigin(folder, { repository: "/repos/c", branch: `b${index}` }),
+          ),
+          { concurrency: "unbounded" },
+        );
+        expect(outcomes.every((outcome) => outcome === "written")).toBe(true);
+        expect((yield* readWorktreeOrigin(folder))?.repository).toBe("/repos/c");
+        expect(yield* fs.readDirectory(root)).toEqual([".feature-c.worktree-origin.json"]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("a write that can't be renamed into place leaves no temporary file", () =>
+      Effect.gen(function* () {
+        const { fs, path, root } = yield* scratch;
+        const folder = path.join(root, "feature-t");
+        const exit = yield* withoutRename(
+          writeWorktreeOrigin(folder, { repository: "/repos/t", branch: "t" }),
+        ).pipe(Effect.exit);
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(yield* fs.readDirectory(root)).toEqual([]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("keeps a folder only when a record names the repository Git registered", () =>
+      Effect.gen(function* () {
+        const { path, root } = yield* scratch;
+        const stale = path.join(root, "stale");
+        yield* writeWorktreeOrigin(stale, { repository: "/repos/old", branch: "s" });
+        // The stale record can be read but not replaced: removing would trust it.
+        expect(
+          yield* withoutRename(
+            keepWorktreeOwnerRecord(stale, { repository: "/repos/new", branch: "s" }),
+          ),
+        ).toBe(false);
+        expect((yield* readWorktreeOrigin(stale))?.repository).toBe("/repos/old");
+        const same = path.join(root, "same");
+        yield* writeWorktreeOrigin(same, { repository: "/repos/new", branch: "s" });
+        expect(
+          yield* withoutRename(
+            keepWorktreeOwnerRecord(same, { repository: "/repos/new/", branch: "s" }),
+          ),
+        ).toBe(true);
+        expect(
+          yield* withoutRename(
+            keepWorktreeOwnerRecord(path.join(root, "none"), {
+              repository: "/repos/new",
+              branch: "s",
+            }),
+          ),
+        ).toBe(false);
+        // Writable: the stale record is replaced by Git's answer.
+        expect(
+          yield* keepWorktreeOwnerRecord(stale, { repository: "/repos/new", branch: "s" }),
+        ).toBe(true);
+        expect((yield* readWorktreeOrigin(stale))?.repository).toBe("/repos/new");
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("replaces a broken record, and removes the record", () =>
       Effect.gen(function* () {
         const { fs, path, root } = yield* scratch;
@@ -132,6 +210,18 @@ describe("worktreeOrigin", () => {
         // Removing what is not there is fine.
         yield* removeWorktreeOrigin(folder);
       }).pipe(Effect.scoped),
+    );
+  });
+});
+
+describe("comparableFolder", () => {
+  it("folds case on Windows only", () => {
+    expect(comparableFolder("C:\\Users\\a\\Repo", "win32")).toBe(
+      comparableFolder("c:\\users\\A\\repo", "win32"),
+    );
+    expect(comparableFolder("/Users/a/Repo", "darwin")).toBe("/Users/a/Repo");
+    expect(comparableFolder("/home/a/Repo", "linux")).not.toBe(
+      comparableFolder("/home/a/repo", "linux"),
     );
   });
 });

@@ -698,6 +698,71 @@ it("keeps the retries when only a folder named like the parent lacks the branch"
   expect(open).not.toHaveBeenCalled();
 });
 
+/** A folder's owner record naming `repository`, and which other paths exist. */
+const ownerRecordFileSystem = (
+  worktreePath: string,
+  repository: string,
+  present: ReadonlyArray<string>,
+) => {
+  const record = `${worktreePath.slice(0, worktreePath.lastIndexOf("/"))}/.${worktreePath.slice(worktreePath.lastIndexOf("/") + 1)}.worktree-origin.json`;
+  return {
+    exists: (target: string) => Effect.succeed(target === record || present.includes(target)),
+    readFileString: (target: string) =>
+      target === record
+        ? Effect.succeed(
+            JSON.stringify({
+              version: 1,
+              repository,
+              branch: freshBranch,
+              createdAt: "2026-12-01T00:00:00.000Z",
+            }),
+          )
+        : Effect.fail(notFound("readFileString", target)),
+  };
+};
+
+it("starts fresh in the recorded repository, not the project, for a thread that never ran", async () => {
+  const worktreePath = "/tmp/worktrees/studio/specweave-studio-0a1b2c3d";
+  const { start, createWorktree, writeIfRunCurrent, recoveryRead } = deletedBranchHarness(
+    worktreePath,
+    {
+      branch: freshBranch,
+      fileSystem: ownerRecordFileSystem(worktreePath, "/tmp/repos/studio", ["/tmp/repos/studio"]),
+    },
+  );
+  const error = await Effect.runPromise(Effect.flip(start));
+
+  expect(error._tag).toBe("ProviderTurnStartError");
+  expect(createWorktree.mock.calls.map(([input]) => input.cwd)).toEqual([
+    "/tmp/repos/studio",
+    "/tmp/repos/studio",
+  ]);
+  expect(createWorktree).toHaveBeenLastCalledWith(
+    expect.objectContaining({ newRefName: freshBranch, path: worktreePath }),
+  );
+  expect(writeIfRunCurrent).not.toHaveBeenCalled();
+  expect(recoveryRead).toHaveBeenCalled();
+});
+
+it("keeps the retries and tries no other clone when the recorded repository is unreachable", async () => {
+  const { start, createWorktree, pruneWorktrees, writeIfRunCurrent, open } = deletedBranchHarness(
+    freshWorktreePath,
+    {
+      branch: freshBranch,
+      // The project has the branch, but the folder was made from a repository on another drive.
+      branchIn: ["/tmp/provider-turn-start-project"],
+      fileSystem: ownerRecordFileSystem(freshWorktreePath, "/Volumes/WorkDrive/studio", []),
+    },
+  );
+  const error = await Effect.runPromise(Effect.flip(start));
+
+  expect(error._tag).toBe("ProviderTurnStartError");
+  expect(pruneWorktrees).not.toHaveBeenCalled();
+  expect(createWorktree).not.toHaveBeenCalled();
+  expect(writeIfRunCurrent).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+});
+
 it("names every repository it checked and blames no one when it refuses", async () => {
   const worktreePath = "/tmp/worktrees/studio/ops-nr-repair-20261019";
   const { start, writeIfRunCurrent } = deletedBranchHarness(worktreePath, {

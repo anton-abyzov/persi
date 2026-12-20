@@ -130,6 +130,7 @@ import * as ThreadWorkspaceRestore from "./ThreadWorkspaceRestore.ts";
 import {
   canStartOnFreshBranch,
   missingWorktreeBranchMessage,
+  unreachableOwnerMessage,
 } from "./missingWorktreeFreshStart.ts";
 import { readWorktreeSet } from "../worktreeSet.ts";
 import { withWorktreeFolderLease } from "../git/worktreeOwnership.ts";
@@ -699,6 +700,8 @@ export const layer: Layer.Layer<
       // A failed recreate may be transient (a git lock, a concurrent
       // worktree add), so a folder still missing after one keeps its retries.
       let recreateAttempted = false;
+      // The folder's recorded repository was not there: said when the start settles.
+      let unreachableOwner = null as string | null;
       if (worktreePath !== null && branch !== null) {
         const checkAndRestore = Effect.gen(function* () {
           const exists = yield* fileSystem
@@ -728,12 +731,14 @@ export const layer: Layer.Layer<
               currentRoot: workspaceRoot,
             }),
           }).pipe(Effect.provide(worktreeRestoreContext));
+          if (outcome._tag === "OwnerUnreachable") unreachableOwner = outcome.repository;
           // A thread that never ran has nothing on its branch to lose, so it
-          // starts in a new folder at the same path instead of being refused.
-          // Never for a worktree set, which restores each member itself.
+          // starts in a new folder at the same path, in the repository that
+          // owns it, instead of being refused. Never for a worktree set,
+          // which restores each member itself.
           if (
             outcome._tag !== "BranchMissing" ||
-            !outcome.ownedFolder ||
+            outcome.ownerRepository === null ||
             !canStartOnFreshBranch({ ...projection, currentRunId: run.id }) ||
             (yield* readWorktreeSet(worktreePath).pipe(Effect.provide(worktreeRestoreContext))) !==
               null
@@ -743,7 +748,7 @@ export const layer: Layer.Layer<
             threadId: projection.thread.id,
             worktreePath,
             branch,
-            workspaceRoot,
+            repository: outcome.ownerRepository,
           }).pipe(Effect.provide(worktreeRestoreContext));
           if (fresh._tag === "Failed") {
             yield* Effect.logWarning("could not start a fresh folder", {
@@ -1010,7 +1015,10 @@ export const layer: Layer.Layer<
               class: "validation_error",
               code: ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE,
               retryable: false,
-              message: workspaceMissing.message,
+              message:
+                unreachableOwner !== null && worktreePath !== null && branch !== null
+                  ? unreachableOwnerMessage({ worktreePath, branch, repository: unreachableOwner })
+                  : workspaceMissing.message,
             }),
           },
           providerThreadUpdate: {

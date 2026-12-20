@@ -8,7 +8,7 @@
  */
 import * as Effect from "effect/Effect";
 
-import { writeWorktreeOrigin } from "./worktreeOrigin.ts";
+import { readWorktreeOrigin, sameFolder, writeWorktreeOrigin } from "./worktreeOrigin.ts";
 import { readWorktreeSet } from "./worktreeSet.ts";
 
 export type WorktreeOriginRecordOutcome = "written" | "replaced" | "refused" | "set" | "failed";
@@ -43,4 +43,21 @@ export const recordWorktreeOrigin = Effect.fn("worktreeOrigin.record")(function*
       repository: origin.repository,
     });
   return outcome;
+});
+
+/**
+ * Makes sure the folder's owner record names `origin.repository`, the one
+ * git registered the worktree with, before the folder is removed. True when
+ * the record names it (written now, or already there when a write fails);
+ * false otherwise, so the caller keeps the folder: a stale record naming
+ * another clone would send the next restore there.
+ */
+export const keepWorktreeOwnerRecord = Effect.fn("worktreeOrigin.keep")(function* (
+  threadFolder: string,
+  origin: { readonly repository: string; readonly branch: string },
+) {
+  const outcome = yield* recordWorktreeOrigin(threadFolder, origin, { replace: true });
+  if (outcome !== "failed" && outcome !== "refused") return true;
+  const existing = yield* readWorktreeOrigin(threadFolder);
+  return existing !== null && (yield* sameFolder(existing.repository, origin.repository));
 });

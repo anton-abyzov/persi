@@ -798,12 +798,13 @@ const make = Effect.gen(function* () {
         branch = worktree.worktree.refName;
         createdWorktreePath = worktreePath;
         // Which repository the folder came from, for restore after it is gone.
+        // Git just added it there, so that answer replaces an older record.
         if (Option.isSome(setFileSystem) && Option.isSome(setPath))
-          yield* recordWorktreeOrigin(worktreePath, {
-            repository: gitRoot.cwd,
-            branch,
-            baseRef: baseRefName,
-          }).pipe(
+          yield* recordWorktreeOrigin(
+            worktreePath,
+            { repository: gitRoot.cwd, branch, baseRef: baseRefName },
+            { replace: true },
+          ).pipe(
             Effect.provideService(FileSystem.FileSystem, setFileSystem.value),
             Effect.provideService(Path.Path, setPath.value),
           );

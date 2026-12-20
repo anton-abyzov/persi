@@ -18,13 +18,13 @@ The folder was removed outside the app. Typical causes are a manual `rm -rf` or 
 
 Before every turn, when the thread has a folder path and a branch and the folder is missing, the app recreates it from the thread's own branch at the exact recorded path. It never recreates the folder from another branch. [The owner record, and how a removed folder comes back](./worktree-cleanup.md#the-owner-record-and-how-a-removed-folder-comes-back) has the full rules. In short:
 
-1. It reads the folder's owner record (`.<folder>.worktree-origin.json` beside it) and tries that repository first. When that repository answers that the branch is not there, no other repository is tried.
+1. It reads the folder's owner record (`.<folder>.worktree-origin.json` beside it) and tries that repository first. When that repository answers that the branch is not there, no other repository is tried. When it can't be reached (an unmounted drive, a moved clone), nothing else is tried and nothing is made: the turn keeps its retries, then settles as `workspace_missing` naming that repository. Reconnect it and send again.
 2. With no record, it tries the repository of the other checkouts beside the folder, the project's main folder, the project's former folders named like the folder's parent, then the other repositories beside it and a folder next to the project named like the parent. A repository that was moved or deleted since, or a folder that holds no repository, is skipped.
 3. In each repository it runs `git worktree prune`, then `git worktree add <path> <branch>`, and moves on only when that one does not have the branch.
 
 When no repository has the branch:
 
-- If the record's repository, the project folder, a matching former project folder or the single repository of the checkouts beside it answered, and the thread never ran, the app makes the folder again on a new branch with the same name from the project's default branch, and the turn starts.
+- If the record's repository, the project folder, a matching former project folder or the single repository of the checkouts beside it answered, and the thread never ran, the app makes the folder again in that repository, on a new branch with the same name from the ref the record names (or that repository's default branch), and the turn starts.
 - If one of those answered and the thread has any history, the run settles as `workspace_branch_missing` and is not retried. The message names the repositories it checked and gives `git -C <repository> branch <branch> <commit>` to bring the branch back.
 - If only a guess answered (a same-named folder next to the project, or one of several repositories sharing the parent folder), it settles as `workspace_missing`, which a later turn tries again.
 
@@ -40,7 +40,7 @@ The banner and the failed timeline row offer these instead of Continue and Switc
 | **Use the project folder**              | Points the thread at the project's main folder (its name is in the button's tooltip) and releases the held queue. The branch setting stays as it was.    | The branch is gone, or you want to continue in the main checkout. The thread then edits the main folder, so check which branch it has checked out. |
 | **Resolve thread**                      | Resolves the thread, as Resolve does elsewhere.                                                                                                          | The work is finished or no longer needed.                                                                                                          |
 
-If a file sits at the folder's path, **Recreate folder** says so instead: move the file, then try again. For a coordinator thread, releasing the queue keeps queued requests on their own model, as **Resume** does.
+If a file sits at the folder's path, **Recreate folder** says so instead: move the file, then try again. If the owner record's repository can't be reached, it says so and recreates nothing. For a coordinator thread, releasing the queue keeps queued requests on their own model, as **Resume** does.
 
 The failed message never reached a model. After a repair, send it again.
 

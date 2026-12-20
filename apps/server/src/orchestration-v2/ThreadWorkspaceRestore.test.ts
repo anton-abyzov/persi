@@ -357,6 +357,7 @@ describe("restoreMissingWorktree", () => {
           _tag: "BranchMissing",
           checkedRepositories: [studio, specweave],
           ownedFolder: true,
+          ownerRepository: studio,
           ownerRecord: null,
           formerRoots: [],
         });
@@ -425,6 +426,7 @@ describe("restoreMissingWorktree", () => {
             _tag: "BranchMissing",
             checkedRepositories: [current, decoy],
             ownedFolder: false,
+            ownerRepository: null,
             ownerRecord: null,
             formerRoots: [],
           });
@@ -454,9 +456,10 @@ describe("restoreMissingWorktree", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("rewrites an owner record that names a folder holding no repository", () =>
+    it.effect("stops at an owner record that names a folder holding no repository", () =>
       Effect.gen(function* () {
         const { fs, run, root, studio, worktrees, path } = yield* fixture;
+        // An empty mount point looks like this while its drive is away.
         const plain = path.join(root, "plain");
         yield* fs.makeDirectory(plain, { recursive: true });
         const worktreePath = path.join(worktrees, "fix-design");
@@ -468,12 +471,11 @@ describe("restoreMissingWorktree", () => {
           workspaceRoot: studio,
           formerRoots: [],
         });
-        expect(restored).toEqual({ _tag: "Restored", repository: studio });
-        expect((yield* run(studio, ["worktree", "list", "--porcelain"])).stdout).toContain(
+        expect(restored).toEqual({ _tag: "OwnerUnreachable", repository: plain });
+        expect((yield* run(studio, ["worktree", "list", "--porcelain"])).stdout).not.toContain(
           worktreePath,
         );
-        // Git registered it with studio, so the record follows.
-        expect(yield* readWorktreeOrigin(worktreePath)).toMatchObject({ repository: studio });
+        expect(yield* readWorktreeOrigin(worktreePath)).toMatchObject({ repository: plain });
       }).pipe(Effect.scoped),
     );
 
@@ -496,6 +498,7 @@ describe("restoreMissingWorktree", () => {
             _tag: "BranchMissing",
             checkedRepositories: [specweave],
             ownedFolder: true,
+            ownerRepository: specweave,
             ownerRecord: specweave,
             formerRoots: [],
           });
@@ -503,6 +506,78 @@ describe("restoreMissingWorktree", () => {
           const inStudio = yield* run(studio, ["worktree", "list", "--porcelain"]);
           expect(inStudio.stdout).not.toContain(worktreePath);
         }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "an owner record whose repository can't be reached stops without trying other clones",
+      () =>
+        Effect.gen(function* () {
+          const { fs, run, root, studio, worktrees, path } = yield* fixture;
+          // studio has fix/design, owns the checkouts next to it and is the project.
+          const unmounted = path.join(root, "volumes", "drive", "studio");
+          const worktreePath = path.join(worktrees, "fix-design");
+          yield* writeWorktreeOrigin(worktreePath, { repository: unmounted, branch: "fix/design" });
+          const restored = yield* ThreadWorkspaceRestore.restoreMissingWorktree({
+            threadId,
+            worktreePath,
+            branch: "fix/design",
+            workspaceRoot: studio,
+            formerRoots: [],
+          });
+          expect(restored).toEqual({ _tag: "OwnerUnreachable", repository: unmounted });
+          expect(yield* fs.exists(worktreePath)).toBe(false);
+          expect((yield* run(studio, ["worktree", "list", "--porcelain"])).stdout).not.toContain(
+            worktreePath,
+          );
+          // The record still names the repository the folder came from.
+          expect(yield* readWorktreeOrigin(worktreePath)).toMatchObject({ repository: unmounted });
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect("a folder several repositories share is never owned by their answer", () =>
+      Effect.gen(function* () {
+        const { run, root, specweave, studio, path } = yield* fixture;
+        // <wt>/studio holds checkouts of both repositories; one is named like it.
+        const shared = path.join(root, "wt", "studio");
+        yield* run(studio, ["branch", "second"]);
+        yield* run(studio, ["worktree", "add", path.join(shared, "second"), "second"]);
+        yield* run(specweave, ["branch", "third"]);
+        yield* run(specweave, ["worktree", "add", path.join(shared, "third"), "third"]);
+        const restored = yield* ThreadWorkspaceRestore.restoreMissingWorktree({
+          threadId,
+          worktreePath: path.join(shared, "gone-branch"),
+          branch: "gone/branch",
+          workspaceRoot: specweave,
+          formerRoots: [],
+        });
+        expect(restored).toMatchObject({
+          _tag: "BranchMissing",
+          ownedFolder: false,
+          ownerRepository: null,
+        });
+        expect(restored._tag === "BranchMissing" ? restored.checkedRepositories : []).toContain(
+          studio,
+        );
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("a matching former project folder that lacks the branch owns the folder", () =>
+      Effect.gen(function* () {
+        const { former, current, worktreePath } = yield* movedProject;
+        const restored = yield* ThreadWorkspaceRestore.restoreMissingWorktree({
+          threadId,
+          worktreePath: worktreePath.replace("acc47006", "0ff1ce00"),
+          branch: "specweave-studio/0ff1ce00",
+          workspaceRoot: current,
+          formerRoots: [former],
+        });
+        expect(restored).toMatchObject({
+          _tag: "BranchMissing",
+          ownedFolder: true,
+          ownerRepository: former,
+          formerRoots: [former],
+        });
+      }).pipe(Effect.scoped),
     );
   });
 });
@@ -519,7 +594,7 @@ describe("recreateOnFreshBranch", () => {
           threadId,
           worktreePath: plain,
           branch: "specweave-studio/aaa",
-          workspaceRoot: specweave,
+          repository: specweave,
         });
         expect(fromMain).toEqual({ _tag: "Restored", repository: specweave, baseRef: "main" });
         expect((yield* run(plain, ["symbolic-ref", "--short", "HEAD"])).stdout.trim()).toBe(
@@ -548,7 +623,7 @@ describe("recreateOnFreshBranch", () => {
           threadId,
           worktreePath: defaultFolder,
           branch: "specweave-studio/bbb",
-          workspaceRoot: specweave,
+          repository: specweave,
         });
         expect(fromDefault).toEqual({
           _tag: "Restored",
@@ -560,14 +635,18 @@ describe("recreateOnFreshBranch", () => {
     );
 
     it.effect(
-      "points a record naming another repository at the project, so the next restore finds the branch",
+      "starts fresh in the recorded repository, from its recorded base, so the next restore finds the branch",
       () =>
         Effect.gen(function* () {
           const { path, run, root, specweave, studio } = yield* fixture;
           const worktreePath = path.join(root, "wt", "studio", "specweave-studio-ddd");
           const branch = "specweave-studio/ddd";
-          // The launch recorded studio; studio lacks the branch.
-          yield* writeWorktreeOrigin(worktreePath, { repository: studio, branch });
+          // The launch recorded studio and its base; studio lacks the branch.
+          yield* writeWorktreeOrigin(worktreePath, {
+            repository: studio,
+            branch,
+            baseRef: "other",
+          });
           const missing = yield* ThreadWorkspaceRestore.restoreMissingWorktree({
             threadId,
             worktreePath,
@@ -575,21 +654,27 @@ describe("recreateOnFreshBranch", () => {
             workspaceRoot: specweave,
             formerRoots: [],
           });
-          expect(missing).toMatchObject({ _tag: "BranchMissing", ownedFolder: true });
+          expect(missing).toMatchObject({
+            _tag: "BranchMissing",
+            ownedFolder: true,
+            ownerRepository: studio,
+          });
           const fresh = yield* ThreadWorkspaceRestore.recreateOnFreshBranch({
             threadId,
             worktreePath,
             branch,
-            workspaceRoot: specweave,
+            repository: studio,
           });
-          expect(fresh).toMatchObject({ _tag: "Restored", repository: specweave });
+          // Not the project: the folder sits in studio's worktrees folder.
+          expect(fresh).toEqual({ _tag: "Restored", repository: studio, baseRef: "other" });
           expect(yield* readWorktreeOrigin(worktreePath)).toMatchObject({
-            repository: specweave,
+            repository: studio,
             branch,
-            baseRef: "main",
+            baseRef: "other",
           });
+          expect((yield* run(specweave, ["branch", "--list", branch])).stdout.trim()).toBe("");
           // The thread works, then its folder goes again: restore finds the branch.
-          yield* run(specweave, ["worktree", "remove", worktreePath]);
+          yield* run(studio, ["worktree", "remove", worktreePath]);
           const again = yield* ThreadWorkspaceRestore.restoreMissingWorktree({
             threadId,
             worktreePath,
@@ -597,8 +682,28 @@ describe("recreateOnFreshBranch", () => {
             workspaceRoot: specweave,
             formerRoots: [],
           });
-          expect(again).toEqual({ _tag: "Restored", repository: specweave });
+          expect(again).toEqual({ _tag: "Restored", repository: studio });
         }).pipe(Effect.scoped),
+    );
+
+    it.effect("falls back to the default branch when the recorded base is gone", () =>
+      Effect.gen(function* () {
+        const { path, root, studio } = yield* fixture;
+        const worktreePath = path.join(root, "wt", "studio", "specweave-studio-eee");
+        const branch = "specweave-studio/eee";
+        yield* writeWorktreeOrigin(worktreePath, {
+          repository: studio,
+          branch,
+          baseRef: "deleted/base",
+        });
+        const fresh = yield* ThreadWorkspaceRestore.recreateOnFreshBranch({
+          threadId,
+          worktreePath,
+          branch,
+          repository: studio,
+        });
+        expect(fresh).toEqual({ _tag: "Restored", repository: studio, baseRef: "main" });
+      }).pipe(Effect.scoped),
     );
 
     it.effect("refuses a branch name the project already has, and leaves that branch alone", () =>
@@ -611,7 +716,7 @@ describe("recreateOnFreshBranch", () => {
           threadId,
           worktreePath,
           branch: "specweave-studio/ccc",
-          workspaceRoot: specweave,
+          repository: specweave,
         });
         expect(outcome._tag).toBe("Failed");
         expect(yield* fs.exists(worktreePath)).toBe(false);
@@ -761,6 +866,24 @@ describe("ThreadWorkspaceRestore.restore", () => {
           worktreePath,
           message: "Folder restored from fix/moved.",
         });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("says the recorded repository could not be reached, and tries no other", () =>
+      Effect.gen(function* () {
+        const { path, root, studio, worktrees } = yield* fixture;
+        const unmounted = path.join(root, "volumes", "drive", "studio");
+        const worktreePath = path.join(worktrees, "fix-design");
+        yield* writeWorktreeOrigin(worktreePath, { repository: unmounted, branch: "fix/design" });
+        const result = yield* ThreadWorkspaceRestore.ThreadWorkspaceRestore.pipe(
+          Effect.flatMap((service) => service.restore({ threadId })),
+          Effect.provide(
+            serviceLayer({ worktreePath, branch: "fix/design", workspaceRoot: studio }),
+          ),
+        );
+        expect(result).toMatchObject({ status: "failed", repository: unmounted, worktreePath });
+        expect(result.message).toContain(unmounted);
+        expect(result.message).toContain("could not be reached");
       }).pipe(Effect.scoped),
     );
 

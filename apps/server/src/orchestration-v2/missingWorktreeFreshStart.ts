@@ -28,6 +28,7 @@ export function canStartOnFreshBranch(input: {
     readonly continuationOrigin?: OrchestrationV2AppThread["continuationOrigin"];
     readonly origin?: { readonly kind: string } | undefined;
     readonly execution?: OrchestrationV2AppThread["execution"];
+    readonly movedFrom?: OrchestrationV2AppThread["movedFrom"];
   };
   readonly currentRunId: string;
   readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "startedAt"> & { readonly id: string }>;
@@ -50,6 +51,9 @@ export function canStartOnFreshBranch(input: {
     // thread gets an execution record.
     thread.origin?.kind !== "fleet_machine" &&
     (thread.execution === undefined || thread.execution === null) &&
+    // A move or a handoff here carries work even when its execution record
+    // was not written.
+    (thread.movedFrom === undefined || thread.movedFrom === null) &&
     input.contextHandoffs.length === 0 &&
     input.contextTransfers.length === 0
   );
@@ -84,5 +88,22 @@ export function missingWorktreeBranchMessage(input: {
     `and Persi could not find its branch ${input.branch} in ${places}. ` +
     `To continue here, run ${command} with the commit it was on, then send again. ` +
     "Otherwise use the project folder, resolve the thread, or continue in a new thread."
+  );
+}
+
+/**
+ * Says the folder's recorded repository could not be reached, so Persi did
+ * not recreate the folder from another clone; sending again retries.
+ */
+export function unreachableOwnerMessage(input: {
+  readonly worktreePath: string;
+  readonly branch: string;
+  readonly repository: string;
+}): string {
+  return (
+    `This thread's folder ${input.worktreePath} is not there, and the repository it was made from, ` +
+    `${input.repository}, could not be reached, so Persi did not recreate it on ${input.branch} ` +
+    "from another clone. Reconnect that repository (for example, mount its drive) and send again. " +
+    "Otherwise use the project folder or resolve the thread."
   );
 }
