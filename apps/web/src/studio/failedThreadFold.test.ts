@@ -194,6 +194,24 @@ describe("failureTimeMs", () => {
     expect(failureTimeResolver([parent, quietChild, grandchild], delegation)(parent)).toBe(
       NOW - DAY,
     );
+    // A fork of the child, or a grandchild already put away, dates nothing.
+    const lineage = (relationshipToParent: string) => ({
+      parentThreadId: "child",
+      relationshipToParent,
+      rootThreadId: "parent",
+    });
+    const fork = thread("fork", {
+      lineage: lineage("fork"),
+      activeRunActivityAt: ago(DAY),
+    } as unknown as Partial<EnvironmentThreadShell>);
+    const archived = thread("archived", {
+      lineage: lineage("subagent"),
+      archivedAt: ago(DAY),
+      activeRunActivityAt: ago(DAY),
+    } as unknown as Partial<EnvironmentThreadShell>);
+    expect(failureTimeResolver([parent, quietChild, fork, archived], delegation)(parent)).toBe(
+      NOW - 10 * DAY,
+    );
     // A failed run is dated by itself, whatever a child did since.
     const failedParent = failed("parent", 10 * DAY);
     expect(failureTimeResolver([failedParent, child], delegation)(failedParent)).toBe(

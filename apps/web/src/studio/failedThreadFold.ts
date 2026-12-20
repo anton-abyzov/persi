@@ -59,6 +59,9 @@ export function failureTimeMs(
   ]);
 }
 
+const putAway = (shell: EnvironmentThreadShell) =>
+  shell.archivedAt != null || shell.deletedAt != null || shell.settledOverride === "settled";
+
 /** Subagents rarely nest deeply; the cap only stops a malformed cycle. */
 const MAX_DEPTH = 16;
 
@@ -81,7 +84,9 @@ export function failureTimeResolver(
     for (const shell of shells) {
       byKey.set(`${shell.environmentId}:${shell.id}`, shell);
       const parentId = shell.lineage?.parentThreadId;
-      if (!parentId) continue;
+      // Only live subagents carry a stall: a fork, or a thread put away, dates nothing.
+      if (!parentId || shell.lineage.relationshipToParent !== "subagent" || putAway(shell))
+        continue;
       const parentKey = `${shell.environmentId}:${parentId}`;
       const siblings = childrenOf.get(parentKey);
       if (siblings) siblings.push(shell);
