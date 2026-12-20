@@ -19,12 +19,15 @@ struct NotificationReconcile: Equatable {
       return machine.status.isOnline && !machine.isStale && !machine.isSettling && !machine.isDisconnected && !unloaded.contains(machine.id)
     }.map(\.id))
     var seen = Set<ThreadRef>()
-    let known = threads.filter { thread in
-      trusted.contains(thread.ref.environmentId) && !thread.isUnknown && seen.insert(thread.ref).inserted
+    let listed = threads.filter { thread in
+      trusted.contains(thread.ref.environmentId) && seen.insert(thread.ref).inserted
     }
-    // Exactly the desktop's Needs you: a failed run or a held queue alone is not.
-    let waiting = Set(known.filter(\.needsAttention).map(\.ref))
-    let notWaiting = Set(known.map(\.ref)).subtracting(waiting)
+    // Exactly the rows the Needs you group shows: a failed run or a held
+    // queue alone is not one, and a thread whose run sits on an unreachable
+    // machine still counts while its host says it needs you.
+    let waiting = Set(listed.filter(\.needsAttention).map(\.ref))
+    // A notification is cleared only for a thread whose state is known.
+    let notWaiting = Set(listed.filter { !$0.isUnknown }.map(\.ref)).subtracting(waiting)
     // A machine paused on this phone may still have requests waiting, so its
     // share is unknown and the badge is left to the relay.
     let everyMachineLoaded = !isLoading && machines.allSatisfy { trusted.contains($0.id) }

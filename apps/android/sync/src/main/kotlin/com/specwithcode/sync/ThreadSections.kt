@@ -60,3 +60,68 @@ object FailedFold {
         return Split(recent, older)
     }
 }
+
+/**
+ * What a project's thread list draws, line by line, as the desktop's Threads pane draws
+ * `foldOlderFailures` (apps/web/src/components/studio/shell/ThreadsPane.tsx). The screen only
+ * renders these lines, so the fold rules are tested here without a device.
+ *
+ * - Every group's heading counts all its threads, also the ones a fold hides.
+ * - Any group can be folded from its heading; [ThreadStatusGroups.foldedByDefault] start folded.
+ * - Under Failed, the recent failures are rows and one "N older" line follows them, folded by
+ *   default; it opens and closes in place. When every failure is older, the heading still shows
+ *   with the total, then the line.
+ * - Folding the Failed group hides the line too.
+ * - A search (a non-empty query) opens every group and shows every failure as a row, no line.
+ */
+object ThreadListLayout {
+    sealed interface Line {
+        /** A group's heading. [total] counts every thread in it; [folded] hides its rows. */
+        data class Heading(val group: CanonicalGroup, val heading: String, val total: Int, val folded: Boolean) : Line
+
+        /** A thread. [older] marks a failure shown because the "N older" line is open. */
+        data class Row(val group: CanonicalGroup, val thread: ThreadSummary, val older: Boolean = false) : Line
+
+        /** The Failed group's "N older" line; [open] shows the older failures under it. */
+        data class OlderFailures(val count: Int, val open: Boolean) : Line {
+            val label: String get() = "$count older"
+        }
+    }
+
+    /** A search looks inside everything only once something is typed; an open, empty field is not a search. */
+    fun isSearching(query: String): Boolean = query.isNotBlank()
+
+    /** Folded unless searching: a default-folded group the person did not open, or another group the person closed. */
+    fun isFolded(section: ThreadSection, toggled: Set<CanonicalGroup>, searching: Boolean): Boolean =
+        !searching && (section.foldedByDefault != (section.group in toggled))
+
+    /**
+     * The lines for [sections] (already narrowed by the query). [toggled] are groups whose fold the
+     * person flipped from its default; [olderOpen] is the "N older" line's state.
+     */
+    fun lines(
+        sections: List<ThreadSection>,
+        now: Instant,
+        query: String,
+        toggled: Set<CanonicalGroup> = emptySet(),
+        olderOpen: Boolean = false,
+    ): List<Line> {
+        val searching = isSearching(query)
+        val lines = mutableListOf<Line>()
+        for (section in sections) {
+            val folded = isFolded(section, toggled, searching)
+            lines += Line.Heading(section.group, section.heading, section.threads.size, folded)
+            if (folded) continue
+            if (section.group != CanonicalGroup.Failed) {
+                section.threads.mapTo(lines) { Line.Row(section.group, it) }
+                continue
+            }
+            val split = FailedFold.split(section.threads, now, searching)
+            split.recent.mapTo(lines) { Line.Row(section.group, it) }
+            if (split.older.isEmpty()) continue
+            lines += Line.OlderFailures(split.older.size, olderOpen)
+            if (olderOpen) split.older.mapTo(lines) { Line.Row(section.group, it, older = true) }
+        }
+        return lines
+    }
+}

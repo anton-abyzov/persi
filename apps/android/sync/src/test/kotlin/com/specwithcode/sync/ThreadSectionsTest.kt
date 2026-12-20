@@ -84,10 +84,89 @@ class ThreadSectionsTest {
             status = com.specwithcode.wire.ThreadStatus.Failed,
             latestRunId = "run-1",
             sentLatestRunCompletedAt = com.specwithcode.wire.Sent(Instant.parse(ended)),
+            createdAt = Instant.parse("2026-11-01T00:00:00Z"),
         )
-        assertEquals(Instant.parse(ended), ShellSummaries.failureTime(shell, Instant.parse("2026-11-01T00:00:00Z")))
+        assertEquals(Instant.parse(ended), FailureTime.failureTime(StatusShell(shell, "env-a")))
         // A message after the failure moves the time forward, so a thread just touched is not folded.
         val later = Instant.parse("2026-11-29T00:00:00Z")
-        assertEquals(later, ShellSummaries.failureTime(shell, later))
+        assertEquals(later, FailureTime.failureTime(StatusShell(shell.copy(latestUserMessageAt = later), "env-a")))
+        // With no run end the activity time still dates it, as on the desktop.
+        val noEnd = shell.copy(sentLatestRunCompletedAt = com.specwithcode.wire.Sent(null))
+        assertEquals(Instant.parse("2026-11-01T00:00:00Z"), FailureTime.failureTime(StatusShell(noEnd, "env-a")))
+    }
+
+    @Test fun aStalledChildThatIsNotLoadedLeavesTheLeadUndated() {
+        val lead = StatusShell(TestData.thread(id = "thr_lead"), "env-a")
+        assertNull(FailureTime(listOf(lead)).of(lead, listOf("sub_missing")))
+    }
+
+    // The thread list's lines, as the desktop's pane draws foldOlderFailures.
+
+    private val days = ThreadStatusGroups.FAILED_FOLD_AFTER_DAYS
+    private fun failed(id: String, daysAgo: Long) = thread(id, CanonicalState.Failed, minutesAgo = daysAgo * 1440, failedAt = now.minus(Duration.ofDays(daysAgo)))
+    private fun lineNames(lines: List<ThreadListLayout.Line>) = lines.map {
+        when (it) {
+            is ThreadListLayout.Line.Heading -> "${it.heading} ${it.total}${if (it.folded) " folded" else ""}"
+            is ThreadListLayout.Line.Row -> it.thread.ref.threadId + if (it.older) " (older)" else ""
+            is ThreadListLayout.Line.OlderFailures -> it.label + if (it.open) " open" else ""
+        }
+    }
+
+    /** Expected lines per group, joined in the shared group order, so no test here encodes where a group sits. */
+    private fun inOrder(vararg chunks: Pair<CanonicalGroup, List<String>>): List<String> {
+        val byGroup = chunks.toMap()
+        return ThreadStatusGroups.ordered.flatMap { byGroup[it.group].orEmpty() }
+    }
+
+    @Test fun olderFailuresWaitBehindOneLineUnderTheRecentRows() {
+        val sections = ProjectThreadSections.of(listOf(failed("recent", 2), failed("old", days + 5), thread("work", CanonicalState.Working)))
+        val working = CanonicalGroup.Working to listOf("Working 1", "work")
+        assertEquals(
+            inOrder(CanonicalGroup.Failed to listOf("Failed 2", "recent", "1 older"), working),
+            lineNames(ThreadListLayout.lines(sections, now, query = "")),
+        )
+        // Tapping the line opens it in place, right under the recent rows.
+        assertEquals(
+            inOrder(CanonicalGroup.Failed to listOf("Failed 2", "recent", "1 older open", "old (older)"), working),
+            lineNames(ThreadListLayout.lines(sections, now, query = "", olderOpen = true)),
+        )
+    }
+
+    @Test fun everyFailureOlderStillShowsTheHeadingWithTheTotal() {
+        val sections = ProjectThreadSections.of(listOf(failed("a", days + 1), failed("b", days + 9)))
+        assertEquals(listOf("Failed 2", "2 older"), lineNames(ThreadListLayout.lines(sections, now, query = "")))
+    }
+
+    @Test fun foldingTheFailedGroupHidesTheOlderLine() {
+        val sections = ProjectThreadSections.of(listOf(failed("recent", 1), failed("old", days + 1)))
+        val lines = ThreadListLayout.lines(sections, now, query = "", toggled = setOf(CanonicalGroup.Failed), olderOpen = true)
+        assertEquals(listOf("Failed 2 folded"), lineNames(lines))
+    }
+
+    @Test fun aSearchShowsEveryFailureAsARowAndOpensEveryGroup() {
+        val sections = ProjectThreadSections.of(listOf(failed("recent", 1), failed("old", days + 1), thread("done", CanonicalState.Resolved)))
+        assertEquals(
+            inOrder(CanonicalGroup.Failed to listOf("Failed 2", "recent", "old"), CanonicalGroup.Resolved to listOf("Resolved 1", "done")),
+            lineNames(ThreadListLayout.lines(sections, now, query = "o", toggled = setOf(CanonicalGroup.Failed))),
+        )
+    }
+
+    @Test fun anOpenSearchFieldWithNothingTypedIsNotASearch() {
+        val sections = ProjectThreadSections.of(listOf(failed("old", days + 1), thread("done", CanonicalState.Resolved)))
+        for (query in listOf("", "   ")) {
+            assertFalse(ThreadListLayout.isSearching(query))
+            assertEquals(
+                inOrder(CanonicalGroup.Failed to listOf("Failed 1", "1 older"), CanonicalGroup.Resolved to listOf("Resolved 1 folded")),
+                lineNames(ThreadListLayout.lines(sections, now, query)),
+            )
+        }
+    }
+
+    @Test fun anyGroupFoldsFromItsHeadingAndResolvedOpensFromIts() {
+        val sections = ProjectThreadSections.of(listOf(thread("work", CanonicalState.Working), thread("done", CanonicalState.Resolved)))
+        assertEquals(
+            inOrder(CanonicalGroup.Working to listOf("Working 1 folded"), CanonicalGroup.Resolved to listOf("Resolved 1", "done")),
+            lineNames(ThreadListLayout.lines(sections, now, query = "", toggled = setOf(CanonicalGroup.Working, CanonicalGroup.Resolved))),
+        )
     }
 }

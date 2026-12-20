@@ -537,7 +537,7 @@ final class AppRouter {
     return threads
       // Resolved by the desktop's rule: a settled time without an explicit
       // Resolve is Finished, and is listed as it is in the project list.
-      .filter { $0.state != .resolved && (machine == nil || $0.ref.environmentId == machine) }
+      .filter { !$0.isResolved && (machine == nil || $0.ref.environmentId == machine) }
       .sorted {
         if $0.isPinned != $1.isPinned { return $0.isPinned }
         if $0.activityAt != $1.activityAt { return $0.activityAt > $1.activityAt }

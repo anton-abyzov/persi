@@ -29,7 +29,10 @@ enum class CanonicalState(val raw: String, val label: String) {
     }
 }
 
-/** A section of a project's thread list. [raw] is the desktop's group name. */
+/**
+ * A section of a project's thread list. [raw] is the desktop's group name. The declaration order
+ * means nothing: lists follow [ThreadStatusGroups.ordered].
+ */
 enum class CanonicalGroup(val raw: String) {
     NeedsYou("Needs you"),
     Working("Working"),
@@ -59,9 +62,9 @@ object ThreadStatusGroups {
 
     val ordered: List<Spec> = listOf(
         Spec(CanonicalGroup.NeedsYou, "Needs you", listOf(CanonicalState.NeedsYou)),
+        Spec(CanonicalGroup.Failed, "Failed", listOf(CanonicalState.Failed)),
         Spec(CanonicalGroup.Working, "Working", listOf(CanonicalState.Working)),
         Spec(CanonicalGroup.Waiting, "Waiting", listOf(CanonicalState.Waiting)),
-        Spec(CanonicalGroup.Failed, "Failed", listOf(CanonicalState.Failed)),
         Spec(CanonicalGroup.Stopped, "Stopped", listOf(CanonicalState.Stopped)),
         Spec(CanonicalGroup.Planned, "Planned & paused", listOf(CanonicalState.Planned, CanonicalState.Paused)),
         Spec(CanonicalGroup.Unknown, "Unknown & offline", listOf(CanonicalState.Unknown)),

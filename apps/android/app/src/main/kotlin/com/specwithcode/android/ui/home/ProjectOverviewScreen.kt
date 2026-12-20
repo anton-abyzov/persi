@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -51,27 +49,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.ImeAction
 import com.specwithcode.android.ui.components.Banner
 import com.specwithcode.android.ui.components.EmptyState
-import com.specwithcode.android.ui.components.SectionLabel
 import com.specwithcode.android.ui.components.Tone
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
 import com.specwithcode.sync.AppState
 import com.specwithcode.sync.CanonicalGroup
-import com.specwithcode.sync.FailedFold
 import com.specwithcode.sync.ProjectKind
 import com.specwithcode.sync.ProjectRef
+import com.specwithcode.sync.ThreadListLayout
 import com.specwithcode.sync.ThreadRef
-import com.specwithcode.sync.ThreadSection
 import com.specwithcode.sync.ThreadStatusGroups
 import com.specwithcode.sync.ThreadSummary
 import java.time.Instant
 
 /**
  * A project's threads grouped by status in the shared group order (see [ThreadStatusGroups]).
- * Empty groups are hidden, a group the shared file folds (Resolved) starts closed, and failures
- * older than the fold age wait behind one "N older" line. Search narrows them; a project on
- * several machines can be narrowed to one. Port of the iPhone's `ProjectOverviewView`.
+ * Empty groups are hidden, any group folds from its heading, a group the shared file folds
+ * (Resolved) starts closed, and failures older than the fold age wait behind one "N older" line.
+ * The lines come from [ThreadListLayout], where the fold rules are tested. Typing a search
+ * narrows the list and opens everything; a project on several machines can be narrowed to one.
+ * Port of the iPhone's `ProjectOverviewView`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,16 +84,19 @@ fun ProjectOverviewScreen(
     val isAssistant = summary?.kind == ProjectKind.Personal
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    // Folded groups the person opened, by group name, so a reordered group file needs no change here.
-    var opened by rememberSaveable { mutableStateOf(listOf<String>()) }
+    // Groups whose fold the person flipped from its default, by group name, so a reordered group file needs no change here.
+    var toggled by rememberSaveable { mutableStateOf(listOf<String>()) }
+    // The Failed group's "N older" line starts folded.
     var showOlderFailures by rememberSaveable { mutableStateOf(false) }
     var machine by rememberSaveable { mutableStateOf<String?>(null) }
     val all = state.threads(project)
     val machines = remember(state, summary, all) { summary?.let { state.threadMachines(it, all) } ?: emptyList() }
     val picked = machine?.takeIf { name -> machines.any { it.id == name } }
+    // An open search field with nothing typed is not a search: only a typed query narrows and opens.
     val groups = remember(all, picked, query, searching) {
         ThreadGroups.of(picked?.let { name -> all.filter { it.runsOn(name) } } ?: all, if (searching) query else "")
     }
+    val typed = if (searching) query else ""
     val showsMachine = machines.size > 1
     val noun = if (isAssistant) "Topics" else "Threads"
     Scaffold(
@@ -164,7 +165,7 @@ fun ProjectOverviewScreen(
             }
             if (groups.isEmpty) {
                 item("empty") {
-                    if (searching && query.isNotBlank()) {
+                    if (ThreadListLayout.isSearching(typed)) {
                         EmptyState("No matches", "No ${if (isAssistant) "topic" else "thread"} matches “$query”.")
                     } else {
                         EmptyState(
@@ -174,20 +175,41 @@ fun ProjectOverviewScreen(
                     }
                 }
             } else {
-                val now = Instant.now()
-                for (entry in groups.sections) {
-                    val name = entry.group.raw
-                    if (entry.foldedByDefault) {
-                        val open = searching || name in opened
-                        foldedSection(entry, open, onToggle = { opened = if (name in opened) opened - name else opened + name }, host, showsMachine, onOpenThread)
-                    } else if (entry.group == CanonicalGroup.Failed) {
-                        val split = FailedFold.split(entry.threads, now, searching)
-                        section(entry, split.recent, host, showsMachine, onOpenThread)
-                        split.olderLabel?.let { label ->
-                            olderFailures(label, split.older, showOlderFailures, { showOlderFailures = !showOlderFailures }, host, showsMachine, onOpenThread)
+                val folds = toggled.mapNotNull { CanonicalGroup.fromRaw(it) }.toSet()
+                val searchingNow = ThreadListLayout.isSearching(typed)
+                for (line in ThreadListLayout.lines(groups.sections, Instant.now(), typed, folds, showOlderFailures)) {
+                    when (line) {
+                        is ThreadListLayout.Line.Heading -> {
+                            val name = line.group.raw
+                            item("section/$name") {
+                                // The heading counts every thread of the group, also the ones a fold hides.
+                                FoldLine(
+                                    "${line.heading} · ${line.total}",
+                                    "${line.heading}, ${line.total}",
+                                    open = !line.folded,
+                                    onToggle = { toggled = if (name in toggled) toggled - name else toggled + name },
+                                    tag = "overview.section.$name",
+                                    isHeading = true,
+                                    // A search opens every group on purpose; folding one then would change nothing.
+                                    enabled = !searchingNow,
+                                )
+                            }
                         }
-                    } else {
-                        section(entry, entry.threads, host, showsMachine, onOpenThread)
+                        is ThreadListLayout.Line.Row -> {
+                            val thread = line.thread
+                            val key = "${if (line.older) "failed.older" else line.group.raw}/${thread.ref.environmentId}/${thread.ref.threadId}"
+                            item(key) { OverviewRow(thread, host, showsMachine) { onOpenThread(thread.ref) } }
+                        }
+                        is ThreadListLayout.Line.OlderFailures -> item("failed.older") {
+                            FoldLine(
+                                line.label,
+                                "${line.label} failed threads",
+                                open = line.open,
+                                onToggle = { showOlderFailures = !showOlderFailures },
+                                tag = "overview.failed.older",
+                                isHeading = false,
+                            )
+                        }
                     }
                 }
             }
@@ -195,76 +217,22 @@ fun ProjectOverviewScreen(
     }
 }
 
-/** A group's heading counts every thread in it, also the ones a fold hides. */
-private fun LazyListScope.section(
-    group: ThreadSection,
-    rows: List<ThreadSummary>,
-    host: RowActionHost?,
-    showsMachine: Boolean,
-    onOpenThread: (ThreadRef) -> Unit,
-) {
-    val key = group.group.raw
-    val count = group.threads.size
-    item("section/$key") {
-        SectionLabel(
-            "${group.heading} · $count",
-            Modifier.padding(top = WeaveSpacing.s4, bottom = WeaveSpacing.s1).testTag("overview.section.$key")
-                .semantics { heading(); contentDescription = "${group.heading}, $count" },
-        )
-    }
-    items(rows, key = { "$key/${it.ref.environmentId}/${it.ref.threadId}" }) { thread ->
-        OverviewRow(thread, host, showsMachine) { onOpenThread(thread.ref) }
-    }
-}
-
-private fun LazyListScope.foldedSection(
-    group: ThreadSection,
-    open: Boolean,
-    onToggle: () -> Unit,
-    host: RowActionHost?,
-    showsMachine: Boolean,
-    onOpenThread: (ThreadRef) -> Unit,
-) {
-    val key = group.group.raw
-    item("section/$key") {
-        FoldLine(
-            "${group.heading} (${group.threads.size})",
-            "${group.heading}, ${group.threads.size}",
-            open, onToggle, "overview.section.$key", isHeading = true,
-        )
-    }
-    if (open) {
-        items(group.threads, key = { "$key/${it.ref.environmentId}/${it.ref.threadId}" }) { thread ->
-            OverviewRow(thread, host, showsMachine) { onOpenThread(thread.ref) }
-        }
-    }
-}
-
-private fun LazyListScope.olderFailures(
-    label: String,
-    older: List<ThreadSummary>,
-    open: Boolean,
-    onToggle: () -> Unit,
-    host: RowActionHost?,
-    showsMachine: Boolean,
-    onOpenThread: (ThreadRef) -> Unit,
-) {
-    item("failed.older") { FoldLine(label, "$label failures", open, onToggle, "overview.failed.older", isHeading = false) }
-    if (open) {
-        items(older, key = { "failed.older/${it.ref.environmentId}/${it.ref.threadId}" }) { thread ->
-            OverviewRow(thread, host, showsMachine) { onOpenThread(thread.ref) }
-        }
-    }
-}
-
 /** A tappable line that opens or closes the rows under it. */
 @Composable
-private fun FoldLine(text: String, description: String, open: Boolean, onToggle: () -> Unit, tag: String, isHeading: Boolean) {
+private fun FoldLine(
+    text: String,
+    description: String,
+    open: Boolean,
+    onToggle: () -> Unit,
+    tag: String,
+    isHeading: Boolean,
+    enabled: Boolean = true,
+) {
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = WeaveSize.minTap)
-            .clickable(role = Role.Button, onClick = onToggle)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onToggle)
             .padding(top = if (isHeading) WeaveSpacing.s3 else 0.dp)
             .semantics(mergeDescendants = true) {
                 if (isHeading) heading()

@@ -11,7 +11,13 @@ import SWCSync
 /// come out listed, grouped and stated exactly as on the desktop. Android runs
 /// the same file in apps/android/sync/src/test/kotlin/com/specwithcode/sync/ThreadStatusCasesTest.kt.
 @Suite("Thread status, shared cases") struct ThreadStatusCasesTests {
-  struct Expectation: Decodable, Equatable { let state: String; let group: String }
+  struct Expectation: Equatable, Sendable {
+    let state: String
+    let group: String
+    /// The key is there for a thread under Failed only. `.some(nil)`: the
+    /// desktop gives it no date, so it is never folded.
+    let failedAt: Date??
+  }
 
   struct Scenario: Sendable, CustomTestStringConvertible {
     let name: String
@@ -49,7 +55,14 @@ import SWCSync
         name: raw["name"] as! String,
         offline: raw["offline"] as? Bool ?? false,
         shells: (raw["shells"] as! [Any]).map { try! JSONSerialization.data(withJSONObject: $0) },
-        expect: try! JSONDecoder().decode([String: Expectation].self, from: JSONSerialization.data(withJSONObject: raw["expect"]!))
+        expect: (raw["expect"] as! [String: [String: Any]]).mapValues { entry in
+          Expectation(
+            state: entry["state"] as! String,
+            group: entry["group"] as! String,
+            // An absent key and a null one mean different things here.
+            failedAt: entry.keys.contains("failedAt") ? .some((entry["failedAt"] as? String).map { WireCoding.parseDate($0)! }) : .none
+          )
+        }
       )
     }
     return File(
@@ -96,7 +109,32 @@ import SWCSync
       #expect(row.group.rawValue == expected.group, "\(scenario.name): \(row.ref.threadId) is in \(row.group.rawValue), desktop says \(expected.group)")
       // Exactly the threads the desktop says need you count as needing you.
       #expect(row.needsAttention == (expected.state == "needs_you"), "\(scenario.name): \(row.ref.threadId) needs-you count")
+      // Resolved exactly when the desktop says so.
+      #expect(row.isResolved == (expected.state == "resolved"), "\(scenario.name): \(row.ref.threadId) resolved flag")
+      // Every Failed row carries the time the fold dates it by, to the
+      // millisecond; no other row is asked for one.
+      if expected.group == "Failed" {
+        let desktop = try #require(expected.failedAt, "\(scenario.name): \(row.ref.threadId) is Failed but the shared file gives no failedAt")
+        #expect(Self.millis(row.failedAt) == Self.millis(desktop), "\(scenario.name): \(row.ref.threadId) failed at \(String(describing: row.failedAt)), desktop says \(String(describing: desktop))")
+      } else {
+        #expect(expected.failedAt == nil, "\(scenario.name): \(row.ref.threadId) is not Failed but the shared file dates it")
+        #expect(row.failedAt == nil, "\(scenario.name): \(row.ref.threadId) is not Failed but has a failure time")
+      }
     }
+  }
+
+  static func millis(_ date: Date?) -> Int64? {
+    date.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) }
+  }
+
+  @Test func everyFailedExpectationCarriesAFailureTime() {
+    let failed = Self.file.scenarios.flatMap { $0.expect.values.filter { $0.group == "Failed" } }
+    #expect(!failed.isEmpty)
+    #expect(failed.allSatisfy { $0.failedAt != nil })
+    // One case sits past the 7-day fold, so the fold is exercised by desktop data.
+    let now = Self.file.now
+    #expect(failed.contains { FailedFold.isOlder($0.failedAt ?? nil, now: now) })
+    #expect(failed.contains { !FailedFold.isOlder($0.failedAt ?? nil, now: now) })
   }
 
   @Test func reachesEveryState() {

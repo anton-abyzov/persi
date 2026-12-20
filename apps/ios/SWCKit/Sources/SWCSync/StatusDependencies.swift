@@ -41,6 +41,9 @@ struct StatusDependencies {
     var working = 0
     var stalled = 0
     var unread = 0
+    /// The stalled direct children, by id, in shell order; the fold of old
+    /// failures dates a lead by them.
+    var stalledIds: [String] = []
   }
 
   private enum OwnWork { case working, stalled, person, unknown, idle }
@@ -88,7 +91,10 @@ struct StatusDependencies {
       let deeper = below(child, depth: 1)
       if own == .working || deeper.working { state.working += 1 }
       else if putAway(child) || own == .unknown { continue }
-      else if own == .stalled || deeper.stalled { state.stalled += 1 }
+      else if own == .stalled || deeper.stalled {
+        state.stalled += 1
+        state.stalledIds.append(child.id)
+      }
       else if own == .idle, !parentActive, let parentEnded {
         // A cancelled or stopped run left no result to read.
         if let run = child.latestRun, run.status == .completed || run.status == .failed, let ended = run.completedAt, ended > parentEnded {

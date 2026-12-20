@@ -22,7 +22,7 @@ struct ThreadRowActions: ViewModifier {
         .tint(Color.weave.iris)
       }
       .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-        Button { perform(thread.isResolved ? .unresolve : .resolve) } label: {
+        Button { perform(thread.resolveAction) } label: {
           Label(thread.isResolved ? "Reopen" : "Resolve", systemImage: thread.isResolved ? "arrow.uturn.backward.circle.fill" : "checkmark.circle.fill")
             .labelStyle(.iconOnly)
         }
@@ -40,7 +40,7 @@ struct ThreadRowActions: ViewModifier {
         }
         Button("Mark unread", systemImage: "envelope.badge") { perform(.markUnread) }
         Button(thread.isResolved ? "Reopen" : "Resolve", systemImage: thread.isResolved ? "arrow.uturn.backward.circle" : "checkmark.circle") {
-          perform(thread.isResolved ? .unresolve : .resolve)
+          perform(thread.resolveAction)
         }
         Divider()
         Button("Copy ID", systemImage: "doc.on.doc") {

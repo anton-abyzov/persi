@@ -23,8 +23,22 @@ import com.specwithcode.sync.ProjectSummary
 import com.specwithcode.sync.ThreadPlacement
 import com.specwithcode.sync.ThreadRef
 import com.specwithcode.sync.ThreadStatusGroups
+import com.specwithcode.sync.ShellSummaries
+import com.specwithcode.sync.ThreadAction
 import com.specwithcode.sync.ThreadSummary
 import com.specwithcode.sync.sharedProjectBadge
+import com.specwithcode.wire.ProjectShell
+import com.specwithcode.wire.ProjectWorkspaceSettings
+import com.specwithcode.wire.ShellSnapshot
+import com.specwithcode.wire.ThreadShell
+import com.specwithcode.wire.WireJson
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -36,7 +50,7 @@ import java.time.Instant
 
 class HomeParityTest {
     private val now: Instant = Instant.parse("2026-11-30T12:00:00Z")
-    private val app = ProjectRef("m4", "app")
+    private val app = ProjectRef("office", "app")
 
     private fun sampleState(): AppState = AppModel(FixtureEngine(scope = CoroutineScope(Dispatchers.Unconfined))).value
 
@@ -51,9 +65,9 @@ class HomeParityTest {
         title: String = "Thread $id",
         preview: String? = null,
     ) = ThreadSummary(
-        ref = ThreadRef("m4", id), projectRef = app, projectTitle = "App", title = title, state = state, preview = preview,
-        updatedAt = now.minusSeconds(minutesAgo * 60), isPinned = pinned, isResolved = state == CanonicalState.Resolved,
-        machineLabel = "M4", machineOnline = online, placement = ThreadPlacement("M4", runsOn), waitReason = waitReason,
+        ref = ThreadRef("office", id), projectRef = app, projectTitle = "App", title = title, state = state, preview = preview,
+        updatedAt = now.minusSeconds(minutesAgo * 60), isPinned = pinned,
+        machineLabel = "Office Mac", machineOnline = online, placement = ThreadPlacement("Office Mac", runsOn), waitReason = waitReason,
     )
 
     @Test
@@ -114,11 +128,86 @@ class HomeParityTest {
             thread("waiting", CanonicalState.Waiting, waitReason = "CI"),
             thread("unknown", CanonicalState.Unknown),
         )
-        val project = ProjectSummary(app, "App", machineLabel = "M4", machineOnline = true)
+        val project = ProjectSummary(app, "App", machineLabel = "Office Mac", machineOnline = true)
         val overview = OverviewUi.from(AppState(projects = listOf(project), threadsByProject = linkedMapOf(app to threads)))
         assertEquals(1, overview.totalPending)
         assertEquals(listOf("ask"), overview.needsYou.map { it.ref.threadId })
         assertEquals(1, overview.others.single().pendingCount)
+    }
+
+    // The drawer built from the desktop's own cases (packages/shared/src/threadStatus.cases.json),
+    // so hiding, counting and Resolve or Reopen read the canonical state, not a separate flag.
+
+    private val cases: JsonObject by lazy {
+        Json.parseToJsonElement(File("../../../packages/shared/src/threadStatus.cases.json").readText()).jsonObject
+    }
+
+    private fun scenarioShells(vararg names: String): List<ThreadShell> = names.flatMap { name ->
+        val scenario = cases.getValue("scenarios").jsonArray.map { it.jsonObject }.first { it.getValue("name").jsonPrimitive.content == name }
+        WireJson.decodeFromJsonElement(ListSerializer(ThreadShell.serializer()), scenario.getValue("shells"))
+    }
+
+    /** The overview a phone shows for one machine holding [shells], with the desktop's clock. */
+    private fun overviewOf(shells: List<ThreadShell>): OverviewUi {
+        val environmentId = cases.getValue("environmentId").jsonPrimitive.content
+        val projectId = cases.getValue("projectId").jsonPrimitive.content
+        val coordinator = cases.getValue("coordinatorThreadId").jsonPrimitive.content
+        val project = ProjectShell(
+            id = projectId,
+            title = "App",
+            workspaceRoot = "/work/app",
+            workspaceSettings = ProjectWorkspaceSettings(coordinatorThreadId = coordinator),
+        )
+        val machine = ShellSummaries.Machine(environmentId, "Office Mac", online = true, snapshot = ShellSnapshot(snapshotSequence = 0, threads = shells, projects = listOf(project)))
+        val output = ShellSummaries.build(listOf(machine), now = Instant.parse(cases.getValue("now").jsonPrimitive.content))
+        return OverviewUi.from(AppState(projects = output.projects, threadsByProject = LinkedHashMap(output.threadsByProject)))
+    }
+
+    @Test
+    fun needsYouBadgeEqualsTheNeedsYouGroupFromShells() {
+        val steps = listOf(
+            listOf("failed") to 0,
+            listOf("failed", "held queue after a completed run", "held queue after a failure") to 0,
+            listOf("failed", "held queue after a completed run", "held queue after a failure", "approval requested") to 1,
+        )
+        for ((names, expected) in steps) {
+            val overview = overviewOf(scenarioShells(*names.toTypedArray()))
+            val section = overview.others.single()
+            val groupRows = ThreadGroups.of(section.threads)[CanonicalGroup.NeedsYou].size
+            assertEquals("badge for $names", expected, section.pendingCount)
+            assertEquals("Needs you rows for $names", expected, groupRows)
+            assertEquals("total for $names", expected, overview.totalPending)
+        }
+    }
+
+    @Test
+    fun resolvedFollowsTheCanonicalState() {
+        val overview = overviewOf(scenarioShells("settled time without the override", "approval asked after Resolve", "subagent asks after its lead was resolved"))
+        val section = overview.others.single()
+        val shown = section.threads.associateBy { it.ref.threadId }
+        // "Finished, not resolved" is shown and offers Resolve, not Reopen.
+        assertEquals(CanonicalGroup.Finished, shown.getValue("thr_settled_at_only").group)
+        assertEquals(ThreadAction.Resolve, shown.getValue("thr_settled_at_only").resolveAction)
+        // Asking after Resolve: counted, so shown, and offered Resolve.
+        for (id in listOf("thr_ask_after_settle", "thr_lead_resolved_ask")) {
+            assertEquals(id, CanonicalGroup.NeedsYou, shown.getValue(id).group)
+            assertEquals(id, ThreadAction.Resolve, shown.getValue(id).resolveAction)
+        }
+        assertEquals(2, section.pendingCount)
+        assertEquals(section.pendingCount, ThreadGroups.of(section.threads)[CanonicalGroup.NeedsYou].size)
+    }
+
+    @Test
+    fun drawerCountsWorkingAndWaitingApart() {
+        val threads = listOf(
+            thread("w", CanonicalState.Working),
+            thread("ci", CanonicalState.Waiting, waitReason = "CI"),
+            thread("done", CanonicalState.Finished),
+        )
+        val project = ProjectSummary(app, "App", machineLabel = "Office Mac", machineOnline = true)
+        val section = OverviewUi.from(AppState(projects = listOf(project), threadsByProject = linkedMapOf(app to threads))).others.single()
+        assertEquals(1, section.workingCount)
+        assertEquals(1, section.waitingCount)
     }
 
     @Test
@@ -137,18 +226,18 @@ class HomeParityTest {
     @Test
     fun searchPutsPercyAndPinsFirstThenRecentActivity() {
         fun project(id: String, pinned: Boolean = false, kind: ProjectKind = ProjectKind.Code) =
-            ProjectSummary(ProjectRef("m4", id), id, kind = kind, machineLabel = "M4", machineOnline = true, isPinned = pinned)
+            ProjectSummary(ProjectRef("office", id), id, kind = kind, machineLabel = "Office Mac", machineOnline = true, isPinned = pinned)
         val projects = listOf(project("old"), project("new"), project("pin", pinned = true), project("percy", kind = ProjectKind.Personal))
         val threads = listOf(
-            thread("x", minutesAgo = 500).copy(projectRef = ProjectRef("m4", "old")),
-            thread("y", minutesAgo = 1).copy(projectRef = ProjectRef("m4", "new")),
+            thread("x", minutesAgo = 500).copy(projectRef = ProjectRef("office", "old")),
+            thread("y", minutesAgo = 1).copy(projectRef = ProjectRef("office", "new")),
         )
         assertEquals(listOf("percy", "pin", "new", "old"), SearchResults.of("", projects, threads).projects.map { it.ref.projectId })
     }
 
     @Test
     fun searchCapsThreadsAfterSortingAcrossProjects() {
-        val other = ProjectRef("m4", "other")
+        val other = ProjectRef("office", "other")
         // Thirty old matches in the first project must not hide a newer one in the next.
         val old = (1..30).map { thread("old$it", minutesAgo = 600L + it, title = "Fix $it") }
         val newer = thread("new", minutesAgo = 1, title = "Fix now").copy(projectRef = other)
@@ -161,12 +250,12 @@ class HomeParityTest {
     @Test
     fun machineFilterListsCopiesThenMachinesThreadsRunOn() {
         val project = ProjectSummary(
-            app, "App", machineLabel = "M4", machineOnline = true,
-            members = listOf(ProjectMember(app, "M4", true), ProjectMember(ProjectRef("mini", "app"), "Mini", false)),
+            app, "App", machineLabel = "Office Mac", machineOnline = true,
+            members = listOf(ProjectMember(app, "Office Mac", true), ProjectMember(ProjectRef("travel", "app"), "Travel laptop", false)),
         )
-        val state = AppState(machines = listOf(MachineSummary("m4", "M4", MachineStatus.Connected), MachineSummary("mini", "Mini", MachineStatus.Offline)))
+        val state = AppState(machines = listOf(MachineSummary("office", "Office Mac", MachineStatus.Connected), MachineSummary("travel", "Travel laptop", MachineStatus.Offline)))
         val machines = state.threadMachines(project, listOf(thread("a", runsOn = "Build box"), thread("b")))
-        assertEquals(listOf("M4", "Mini", "Build box"), machines.map { it.name })
+        assertEquals(listOf("Office Mac", "Travel laptop", "Build box"), machines.map { it.name })
         assertEquals(listOf(true, false, false), machines.map { it.online })
     }
 
@@ -174,9 +263,9 @@ class HomeParityTest {
     fun overviewNoteAndAge() {
         val working = thread("w", CanonicalState.Working, minutesAgo = 28).copy(planProgress = PlanProgress(3, 5))
         assertEquals("3/5 tasks", working.overviewNote(showsMachine = false))
-        assertEquals("M4 · 3/5 tasks", working.overviewNote(showsMachine = true))
+        assertEquals("Office Mac · 3/5 tasks", working.overviewNote(showsMachine = true))
         assertEquals("Failed · exit 1", thread("f", CanonicalState.Failed, preview = "exit 1").overviewNote(false))
-        assertEquals("M4 → Build box", thread("r", runsOn = "Build box").overviewNote(false))
+        assertEquals("Office Mac → Build box", thread("r", runsOn = "Build box").overviewNote(false))
         assertNull(thread("q").overviewNote(false))
         assertEquals("28m", working.age(now))
         assertEquals("3h", thread("h", minutesAgo = 200).age(now))

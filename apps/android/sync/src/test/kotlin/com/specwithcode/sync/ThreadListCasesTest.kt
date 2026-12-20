@@ -1,8 +1,10 @@
 package com.specwithcode.sync
 
+import com.specwithcode.wire.ServerProviderSummary
 import com.specwithcode.wire.ShellSnapshot
 import com.specwithcode.wire.ThreadShell
 import com.specwithcode.wire.WireJson
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -35,6 +37,11 @@ class ThreadListCasesTest {
     private val environmentId get() = file.getValue("environmentId").jsonPrimitive.content
     private val projectId get() = file.getValue("projectId").jsonPrimitive.content
     private val threads get() = file.getValue("threads").jsonArray.map { it.jsonObject }
+
+    /** The machine's provider catalog the cases name rows against. */
+    private val providers: List<ServerProviderSummary> by lazy {
+        WireJson.decodeFromJsonElement(ListSerializer(ServerProviderSummary.serializer()), file.getValue("providers"))
+    }
 
     private fun JsonObject.text(key: String) = this[key]?.jsonPrimitive?.contentOrNull
     private fun JsonObject.flag(key: String) = this[key]?.jsonPrimitive?.booleanOrNull == true
@@ -80,6 +87,7 @@ class ThreadListCasesTest {
             label = "MacBook Air",
             online = true,
             snapshot = ShellSnapshot(snapshotSequence = 0, threads = shells, projects = listOf(TestData.project(id = projectId))),
+            providers = providers,
         )
         // A fixed clock: states read snoozes, receipts and quiet runs against it.
         return ShellSummaries.build(listOf(machine), now = java.time.Instant.parse("2026-11-10T15:00:00Z"))
@@ -96,6 +104,9 @@ class ThreadListCasesTest {
         for (case in threads.filter { it.flag("listed") }) {
             val id = case.text("id")!!
             assertEquals(case.text("group"), groupOf(id, rows), case.text("name"))
+            // Who runs it, in the desktop's words: the driver names the harness, the model drops its maker.
+            val row = rows.first { it.ref.threadId == id }
+            assertEquals(case.text("label"), row.identity.label, case.text("name"))
         }
     }
 

@@ -155,7 +155,8 @@ public struct ProjectSummary: Identifiable, Hashable, Sendable {
   public var archived: Bool
   /// Made by a check or agent for itself; listed under "Automated", apart from the person's projects.
   public var isAutomated: Bool
-  /// Threads of this project that are working right now.
+  /// Threads of this project the desktop calls working or waiting: the
+  /// row's spinner and "N working" only tell working from not working.
   public var workingCount: Int
   public var hasUnread: Bool
   /// Each machine's copy of a project linked across machines, coordinator
@@ -272,7 +273,10 @@ public struct ThreadSummary: Identifiable, Hashable, Sendable {
   /// When the current run started, for "2m" style elapsed labels.
   public var workStartedAt: Date?
   public var isPinned: Bool
-  public var isResolved: Bool
+  /// The person's own Resolve, for a row built without the engine (samples,
+  /// tests). Nothing reads it but `state`: whether a row is resolved is
+  /// `isResolved`, which follows the canonical state.
+  public var settled: Bool
   public var isUnread: Bool
   /// A coordinator started it: its project lists it, the recents leave it
   /// out, as the desktop's chats do.
@@ -302,8 +306,9 @@ public struct ThreadSummary: Identifiable, Hashable, Sendable {
   /// built by hand (samples, tests) leave it nil and read `state` from the
   /// older fields instead.
   public var canonicalState: CanonicalThreadState?
-  /// When its run failed: the latest run's end, never earlier than
-  /// `activityAt`; nil when the run's end is unknown.
+  /// Only for a failed thread: when it failed, as the desktop's fold of old
+  /// failures dates it (`FailureTime`). Nil when nothing dates it, and it is
+  /// then never folded.
   public var failedAt: Date?
 
   public init(ref: ThreadRef, projectRef: ProjectRef? = nil, projectTitle: String? = nil, title: String, activity: ThreadActivity, preview: String? = nil, updatedAt: Date, workStartedAt: Date? = nil, isPinned: Bool = false, isResolved: Bool = false, isUnread: Bool = false, machineLabel: String, machineOnline: Bool, planProgress: PlanProgress? = nil, placement: ThreadPlacement? = nil, activityAt: Date? = nil, identity: ThreadIdentity = .unknown, waitsOnUser: Bool = false) {
@@ -319,7 +324,7 @@ public struct ThreadSummary: Identifiable, Hashable, Sendable {
     self.waitsOnUser = waitsOnUser
     self.workStartedAt = workStartedAt
     self.isPinned = isPinned
-    self.isResolved = isResolved
+    settled = isResolved
     self.isUnread = isUnread
     self.machineLabel = machineLabel
     self.machineOnline = machineOnline
@@ -339,13 +344,21 @@ public struct ThreadSummary: Identifiable, Hashable, Sendable {
   /// The group a project's thread list shows it under.
   public var group: CanonicalThreadGroup { state.group }
 
+  /// Resolved exactly when the desktop says so: a settled time alone is
+  /// finished, and a request made after Resolve needs you. Every list that
+  /// hides resolved rows, and every Resolve or Reopen action, reads this.
+  public var isResolved: Bool { state == .resolved }
+
+  /// The row action for it: Reopen a resolved thread, otherwise Resolve.
+  public var resolveAction: ThreadAction { isResolved ? .unresolve : .resolve }
+
   /// A row built without the engine, read from the older fields in the
   /// engine's order: an unreachable machine, settlement, the person, then
   /// the run. A resolved thread reopens only for a request made after it was
   /// resolved, which these fields cannot tell, so resolved wins.
   private var legacyState: CanonicalThreadState {
-    if showsMachineOffline || isUnknown { return isResolved ? .resolved : .unknown }
-    if isResolved { return .resolved }
+    if showsMachineOffline || isUnknown { return settled ? .resolved : .unknown }
+    if settled { return .resolved }
     if activity == .needsYou || (activity != .working && waitsOnUser) { return .needsYou }
     if activity == .failed { return .failed }
     if activity == .working { return .working }

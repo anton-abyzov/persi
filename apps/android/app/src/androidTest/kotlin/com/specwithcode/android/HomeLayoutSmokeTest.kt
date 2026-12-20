@@ -109,7 +109,7 @@ class HomeLayoutSmokeTest {
             compose.onNodeWithTag("projectAction.threads").performClick()
             compose.waitUntilExactlyOneExists(hasTestTag("overview.list"), timeoutMillis = 5_000)
             compose.onNodeWithTag("overview.section.Needs you").assertIsDisplayed()
-            // The sample's 10-day-old failure waits behind the "1 older" line until it is tapped.
+            // The sample's 12-day-old failure waits behind the "1 older" line until it is tapped; the 2-day-old one is a row.
             compose.onNodeWithTag("overview.list").performScrollToNode(hasTestTag("overview.failed.older"))
             compose.onNodeWithTag("overview.failed.older").performClick()
             compose.onNodeWithTag("overview.list").performScrollToNode(hasTestTag("overview.thread.t-old-migration"))

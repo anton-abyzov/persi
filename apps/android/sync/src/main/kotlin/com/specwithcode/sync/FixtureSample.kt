@@ -77,7 +77,6 @@ internal object FixtureSample {
                 updatedAt = ago(updated),
                 workStartedAt = started?.let(::ago),
                 isPinned = pinned,
-                isResolved = state == CanonicalState.Resolved,
                 isUnread = unread,
                 machineLabel = machine,
                 machineOnline = project.environmentId != TRAVEL,
@@ -100,9 +99,10 @@ internal object FixtureSample {
             thread("t-handoff", specweave, sw, "Office Mac", "Write handoff docs for cross-tool pickup", CanonicalState.Working, "Editing docs/handoff.md", 0.5, 2.0, plan = 2 to 5),
             thread("t-ledger", specweave, sw, "Office Mac", "Fix ledger merge conflicts", CanonicalState.Working, "Running the ledger tests", 3.0, 14.0, plan = 3 to 4),
             thread("t-verify-gate", specweave, sw, "Office Mac", "Add verify gate to CI", CanonicalState.Waiting, "Waiting for PR #42 checks", 120.0, pinned = true),
-            thread("t-flaky", specweave, sw, "Office Mac", "Investigate flaky end-to-end run", CanonicalState.Failed, "npm test exited with code 1 in 3 files", 40.0),
-            // Older than the fold age, so it sits behind the "1 older" line under Failed.
-            thread("t-old-migration", specweave, sw, "Office Mac", "Migrate the spec index", CanonicalState.Failed, "Migration stopped at step 4 of 7", 14_400.0),
+            // About 2 days old, inside the fold age, so it is a row under Failed.
+            thread("t-flaky", specweave, sw, "Office Mac", "Investigate flaky end-to-end run", CanonicalState.Failed, "npm test exited with code 1 in 3 files", 2_880.0),
+            // About 12 days old, past the fold age, so it sits behind the "1 older" line under Failed.
+            thread("t-old-migration", specweave, sw, "Office Mac", "Migrate the spec index", CanonicalState.Failed, "Migration stopped at step 4 of 7", 17_280.0),
             thread("t-benchmarks", specweave, sw, "Office Mac", "Benchmark the spec parser", CanonicalState.Finished, "Benchmarks posted; ready for review", 200.0),
             thread("t-changelog", specweave, sw, "Office Mac", "Draft changelog for 3.0.24", CanonicalState.Resolved, "Changelog merged in #39", 1440.0),
             thread("t-ranking", verified, vs, "Office Mac", "Improve skill search ranking", CanonicalState.Working, "Comparing ranking results", 2.0, 6.0, plan = 1 to 3),

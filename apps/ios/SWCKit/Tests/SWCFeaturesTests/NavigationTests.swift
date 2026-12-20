@@ -126,7 +126,8 @@ struct LogicTests {
     #expect(groups.threads(in: .planned).map(\.ref.threadId) == ["idle-pinned", "idle-new", "idle-old"])
     #expect(groups.threads(in: .resolved).map(\.ref.threadId) == ["done"])
     // The shared order, empty groups left out.
-    #expect(groups.groups.map(\.group) == [.needsYou, .working, .failed, .planned, .resolved])
+    let present: Set<CanonicalThreadGroup> = [.needsYou, .working, .failed, .planned, .resolved]
+    #expect(groups.groups.map(\.group) == CanonicalThreadGroup.ordered.map(\.group).filter(present.contains))
     #expect(!groups.isEmpty)
     #expect(ThreadGroups([]).isEmpty)
   }

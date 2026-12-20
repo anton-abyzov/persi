@@ -15,6 +15,9 @@ object ThreadStatusEngine {
     /** A project on the machine and the coordinator its settings name, if any. */
     data class Project(val id: String, val coordinatorThreadId: String?)
 
+    /** A listed thread's canonical state and, under Failed, when it failed (null when nothing dates it). */
+    data class Classified(val state: CanonicalState, val failedAt: Instant?)
+
     /**
      * The canonical state of each of [listed] (thread ids), read from every shell [shells] holds
      * for the machine [environmentId]. [online] false means the machine does not answer: its
@@ -28,7 +31,17 @@ object ThreadStatusEngine {
         projects: List<Project>,
         listed: Collection<String>,
         now: Instant,
-    ): Map<String, CanonicalState> {
+    ): Map<String, CanonicalState> = classifyRows(shells, environmentId, online, projects, listed, now).mapValues { it.value.state }
+
+    /** [classify], with the failure time the Failed group's age fold reads ([FailureTime]). */
+    fun classifyRows(
+        shells: List<ThreadShell>,
+        environmentId: String,
+        online: Boolean,
+        projects: List<Project>,
+        listed: Collection<String>,
+        now: Instant,
+    ): Map<String, Classified> {
         val nowMs = now.toEpochMilli()
         val all = shells.map { StatusShell(it, environmentId) }
         val coordinatorIds = projects.mapNotNull { it.coordinatorThreadId }.toSet()
@@ -36,18 +49,22 @@ object ThreadStatusEngine {
         val index = StatusIndex(all, coordinatorIds, unreachable)
         val roots = attentionRoots(all, projects, coordinatorIds)
         StatusAttention.aggregate(all, roots, live = online)
+        val failureTime = FailureTime(all)
         val wanted = listed.toSet()
-        val result = LinkedHashMap<String, CanonicalState>()
+        val result = LinkedHashMap<String, Classified>()
         for (thread in all) {
             if (thread.id !in wanted || result.containsKey(thread.id)) continue
-            result[thread.id] = state(
+            val delegation = StatusDelegation.of(thread, index, nowMs)
+            val state = state(
                 thread = thread,
                 hostOffline = !online,
                 root = roots[thread.id],
-                delegation = StatusDelegation.of(thread, index, nowMs),
+                delegation = delegation,
                 hasActiveDependencies = StatusDependencyGraph.hasActive(thread, index, nowMs),
                 nowMs = nowMs,
             )
+            val failedAt = if (state.group == CanonicalGroup.Failed) failureTime.of(thread, delegation.stalledIds) else null
+            result[thread.id] = Classified(state, failedAt)
         }
         return result
     }

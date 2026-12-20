@@ -35,8 +35,9 @@ class FixtureEngineTest {
         assertEquals(listOf("SpecWeave", "Verified Skill", "Docs site", "Recipe app"), model.projects.map { it.title })
         assertEquals(2, model.pinnedProjects.size)
         val specweave = model.projects.first()
-        // Working counts threads that are Working or Waiting, as the desktop's project counts.
-        assertEquals(3, specweave.workingCount)
+        // Working and Waiting are counted apart: a waiting thread is neither working nor idle.
+        assertEquals(2, specweave.workingCount)
+        assertEquals(1, specweave.waitingCount)
         assertTrue(specweave.hasUnread)
         assertEquals(false, model.projects.firstOrNull { it.title == "Docs site" }?.machineOnline)
         assertEquals(16, model.threadsByProject.values.sumOf { it.size })
@@ -48,10 +49,18 @@ class FixtureEngineTest {
             states.containsAll(setOf(CanonicalState.NeedsYou, CanonicalState.Working, CanonicalState.Waiting, CanonicalState.Failed, CanonicalState.Finished, CanonicalState.Resolved)),
             "sample states: $states",
         )
-        val failed = model.threadsByProject.values.flatten().filter { it.state == CanonicalState.Failed }
-        val fold = FailedFold.split(failed, java.time.Instant.now(), searching = false)
-        assertEquals(1, fold.recent.size)
-        assertEquals(1, fold.older.size)
+        // SpecWeave's list in the shared order: a failure about 2 days old is a row, one about
+        // 12 days old waits behind "1 older".
+        val lines = ThreadListLayout.lines(ProjectThreadSections.of(model.threads(FixtureSample.specweave)), java.time.Instant.now(), query = "")
+        val sampleGroups = setOf(CanonicalGroup.NeedsYou, CanonicalGroup.Failed, CanonicalGroup.Working, CanonicalGroup.Waiting, CanonicalGroup.Finished, CanonicalGroup.Resolved)
+        assertEquals(
+            ThreadStatusGroups.ordered.map { it.group }.filter { it in sampleGroups },
+            lines.filterIsInstance<ThreadListLayout.Line.Heading>().map { it.group },
+        )
+        val failedRows = lines.filterIsInstance<ThreadListLayout.Line.Row>().filter { it.group == CanonicalGroup.Failed }.map { it.thread.ref.threadId }
+        assertEquals(listOf("t-flaky"), failedRows)
+        assertEquals("1 older", lines.filterIsInstance<ThreadListLayout.Line.OlderFailures>().single().label)
+        assertEquals(2, lines.filterIsInstance<ThreadListLayout.Line.Heading>().first { it.group == CanonicalGroup.Failed }.total)
         // Threads on the offline laptop show an unknown state, not idle.
         assertTrue(model.threads(FixtureSample.docs).all { it.isUnknown })
     }
@@ -225,8 +234,10 @@ class FixtureEngineTest {
         assertEquals("Deduplicate imports", model.thread(thread)?.title)
         engine.perform(ThreadAction.Resolve, thread)
         assertEquals(true, model.thread(thread)?.isResolved)
+        assertEquals(CanonicalState.Resolved, model.thread(thread)?.state)
         engine.perform(ThreadAction.Unresolve, thread)
         assertEquals(false, model.thread(thread)?.isResolved)
+        assertEquals(CanonicalState.Finished, model.thread(thread)?.state)
         engine.perform(ThreadAction.MarkUnread, thread)
         assertEquals(true, model.thread(thread)?.isUnread)
         engine.perform(ThreadAction.Delete, thread)

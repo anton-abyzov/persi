@@ -249,9 +249,9 @@ object ShellSummaries {
             val next = thread.movedTo
             !(next != null && next.isHandoff && "${next.environmentId ?: machine.environmentId}/${next.threadId}" in listed)
         }
-        // A state reads the machine's other threads too (subagents, peers, the coordinator), so
-        // every shell goes in, not only the listed ones.
-        val states = ThreadStatusEngine.classify(
+        // A state and a failure time read the machine's other threads too (subagents, peers, the
+        // coordinator), so every shell goes in, not only the listed ones.
+        val states = ThreadStatusEngine.classifyRows(
             shells = snapshot.threads,
             environmentId = machine.environmentId,
             online = machine.online,
@@ -445,6 +445,7 @@ object ShellSummaries {
             archived = live.isEmpty(),
             isAutomated = copies.all { it.summary.isAutomated },
             workingCount = copies.sumOf { it.summary.workingCount },
+            waitingCount = copies.sumOf { it.summary.waitingCount },
             hasUnread = copies.any { it.summary.hasUnread },
         )
         return summary to sortThreads(copies.flatMap { it.threads })
@@ -534,9 +535,9 @@ object ShellSummaries {
     }
 
     /**
-     * One thread's row. [state] is its canonical state from [ThreadStatusEngine] over the whole
-     * machine; without it the thread is classified from its own shell alone, so a subagent's
-     * ask or a child's work under it is not seen.
+     * One thread's row. [classified] is its canonical state and failure time from
+     * [ThreadStatusEngine] over the whole machine; without it the thread is classified from its
+     * own shell alone, so a subagent's ask or a child's work under it is not seen.
      */
     fun threadSummary(
         thread: ThreadShell,
@@ -545,12 +546,13 @@ object ShellSummaries {
         machineLabel: String,
         machineOnline: Boolean,
         providers: List<ServerProviderSummary> = emptyList(),
-        state: CanonicalState? = null,
+        classified: ThreadStatusEngine.Classified? = null,
         now: Instant = Instant.now(),
     ): ThreadSummary {
-        val canonical = state ?: ThreadStatusEngine.classify(
+        val row = classified ?: ThreadStatusEngine.classifyRows(
             listOf(thread), environmentId, machineOnline, listOf(ThreadStatusEngine.Project(thread.projectId, null)), listOf(thread.id), now,
         ).getValue(thread.id)
+        val canonical = row.state
         val working = canonical == CanonicalState.Working || canonical == CanonicalState.NeedsYou
         val title = thread.title.trim()
         val activityAt = listOfNotNull(thread.createdAt, thread.latestRunRequestedAt, thread.latestUserMessageAt).max()
@@ -564,7 +566,6 @@ object ShellSummaries {
             updatedAt = thread.updatedAt,
             workStartedAt = if (working) thread.activityRunStartedAt ?: thread.latestRunStartedAt else null,
             isPinned = thread.isPinned,
-            isResolved = thread.isSettled,
             isUnread = thread.isUnread,
             machineLabel = machineLabel,
             machineOnline = machineOnline,
@@ -576,14 +577,8 @@ object ShellSummaries {
             modelSelection = thread.modelSelection,
             runtimeMode = RuntimeModeChoice.fromRaw(thread.runtimeMode.rawValue),
             latestRunStartedAt = thread.latestRunStartedAt,
-            failedAt = if (canonical == CanonicalState.Failed) failureTime(thread, activityAt) else null,
+            failedAt = if (canonical.group == CanonicalGroup.Failed) row.failedAt else null,
         )
-    }
-
-    /** The latest run's end, as the desktop presents it (the last update when an older server omits it), never before [activityAt]. */
-    internal fun failureTime(thread: ThreadShell, activityAt: Instant): Instant? {
-        val ended = StatusShell(thread, "").latestRun?.completedAt ?: return null
-        return maxOf(ended, activityAt)
     }
 
     // Projects
@@ -601,7 +596,8 @@ object ShellSummaries {
             paused = project.isPaused,
             archived = project.isArchived,
             isAutomated = project.isAutomated,
-            workingCount = threads.count { it.state == CanonicalState.Working || it.state == CanonicalState.Waiting },
+            workingCount = ThreadActivityCounts.of(threads).working,
+            waitingCount = ThreadActivityCounts.of(threads).waiting,
             hasUnread = threads.any { it.isUnread },
         )
     }

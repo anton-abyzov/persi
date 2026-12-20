@@ -8,16 +8,10 @@ extension ThreadSummary {
   /// run or a held queue alone is not one.
   public var needsAttention: Bool { state == .needsYou }
 
-  /// The older four-way activity a row's icon and timer read, from `state`:
-  /// an actionable decision takes precedence over an underlying error.
-  public var displayActivity: ThreadActivity {
-    switch state {
-    case .needsYou: .needsYou
-    case .working: .working
-    case .failed: .failed
-    default: .idle
-    }
-  }
+  /// For a surface that only tells working from not working (a project
+  /// row's spinner and "N working", the Watch's working flag): the desktop's
+  /// working or waiting. Surfaces that can say more read `state`.
+  public var countsAsWorking: Bool { state == .working || state == .waiting }
 }
 
 /// "1 needs you", "2 need you": the one way a count of attention is said.

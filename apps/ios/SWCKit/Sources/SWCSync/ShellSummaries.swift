@@ -358,7 +358,13 @@ public enum ShellSummaries {
       // A handed-off copy is listed through its continuation when that is known.
       if let next = thread.movedTo, next.isHandoff, listed.contains("\(next.environmentId ?? machine.environmentId)/\(next.threadId)") { continue }
       var summary = threadSummary(thread, environmentId: machine.environmentId, projectTitle: titles[thread.projectId], machineLabel: machine.displayName, machineOnline: machine.online, machineSettling: machine.settling, providers: machine.providers, coordinatorIds: coordinatorIds)
-      summary.canonicalState = states[thread.id]
+      summary.canonicalState = states[thread.id]?.state
+      summary.failedAt = states[thread.id]?.failedAt
+      // A request the desktop does not count (its machine is offline, say)
+      // is not announced as one.
+      if summary.activity == .needsYou, let state = summary.canonicalState, state != .needsYou {
+        summary.preview = messagePreview(thread)
+      }
       summary.placement = placement(thread, on: machine, directory: directory)
       summary.isCoordinatorWorker = isCoordinatorWorker(thread, coordinatorIds: coordinatorIds)
       byProject[thread.projectId, default: []].append(summary)
@@ -698,6 +704,11 @@ public enum ShellSummaries {
       if (thread.heldQueuedCount ?? 0) > 0 { return "Queue held" }
       if let wait = attention.dependencyWait { return wait }
     }
+    return messagePreview(thread)
+  }
+
+  /// The latest visible message, else a reported blocker: a preview that says nothing about status.
+  static func messagePreview(_ thread: ThreadShell) -> String? {
     if let text = thread.latestVisibleMessage?.text, !text.isEmpty { return oneLine(text) }
     if let blocker = thread.reportedBlocker, !blocker.isEmpty, !ThreadAttention.isNoBlockerText(blocker) { return oneLine(blocker) }
     return nil
@@ -718,7 +729,8 @@ public enum ShellSummaries {
       updatedAt: thread.updatedAt,
       workStartedAt: working ? (thread.activityRunStartedAt ?? thread.latestRunStartedAt) : nil,
       isPinned: thread.isPinned,
-      isResolved: thread.isSettled && activity != .needsYou && !limitStop,
+      // Only a row the engine did not classify reads this; a settled time alone is not a Resolve.
+      isResolved: thread.settledOverride == .settled && activity != .needsYou && !limitStop,
       isUnread: thread.isUnread,
       machineLabel: machineLabel,
       machineOnline: machineOnline,
@@ -738,8 +750,6 @@ public enum ShellSummaries {
     summary.modelSelectionIdentity = ThreadIdentity(selection: thread.modelSelection, providers: providers)
     summary.latestRunStartedAt = thread.latestRunStartedAt
     summary.runtimeMode = RuntimeModeChoice(rawValue: thread.runtimeMode.rawValue)
-    // A failure folds by when its run ended, never before the row's own activity.
-    summary.failedAt = StatusShell.latestRun(of: thread)?.completedAt.map { max($0, summary.activityAt) }
     return summary
   }
 
@@ -768,7 +778,7 @@ public enum ShellSummaries {
       paused: project.isPaused,
       archived: project.isArchived,
       isAutomated: project.isAutomated,
-      workingCount: threads.filter { !$0.isUnknown && ($0.activity == .working || $0.activity == .needsYou || $0.waitReason != nil) }.count,
+      workingCount: threads.count(where: \.countsAsWorking),
       hasUnread: threads.contains { $0.isUnread }
     )
     summary.repositoryPlaces[summary.ref] = repositoryPlace(project)

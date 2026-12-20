@@ -91,7 +91,8 @@ fun ThreadRowActions(
     var menu by remember { mutableStateOf(false) }
     val appContext = context.applicationContext
     val pin = if (thread.isPinned) ThreadAction.Unpin else ThreadAction.Pin
-    val resolve = if (thread.isResolved) ThreadAction.Unresolve else ThreadAction.Resolve
+    // Reopen only for a thread whose canonical state is Resolved; one that asks after Resolve offers Resolve.
+    val resolve = thread.resolveAction
     fun act(action: ThreadAction) = host.scope.performThreadAction(appContext, host.engine, thread, action)
     fun copyId() {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

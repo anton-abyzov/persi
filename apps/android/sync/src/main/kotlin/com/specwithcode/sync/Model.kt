@@ -119,8 +119,10 @@ data class ProjectSummary(
     val archived: Boolean = false,
     /** Made by a check or agent for itself; listed under "Automated". */
     val isAutomated: Boolean = false,
-    /** Threads of this project that are working right now. */
+    /** Threads of this project whose canonical state is Working ([ThreadActivityCounts]). */
     val workingCount: Int = 0,
+    /** Threads of this project whose canonical state is Waiting: not idle and not working. */
+    val waitingCount: Int = 0,
     val hasUnread: Boolean = false,
     /** Each machine's copy of a project linked across machines, coordinator first. Empty for one machine. */
     val members: List<ProjectMember> = emptyList(),
@@ -164,7 +166,6 @@ data class ThreadSummary(
     /** When the current run started, for "2m" style elapsed labels. */
     val workStartedAt: Instant? = null,
     val isPinned: Boolean = false,
-    val isResolved: Boolean = false,
     val isUnread: Boolean = false,
     val machineLabel: String,
     val machineOnline: Boolean,
@@ -197,11 +198,43 @@ data class ThreadSummary(
     /** Waiting on the person. Counts, badges and Home's Needs you list read only this. */
     val needsAttention: Boolean get() = state == CanonicalState.NeedsYou
 
+    /**
+     * Resolved exactly when the canonical state is. A settled time alone is "Finished, not
+     * resolved", and a thread that asks after Resolve is Needs you, so neither is hidden, nor
+     * offered Reopen. Hiding, grouping, counting and Resolve or Reopen all read only this.
+     */
+    val isResolved: Boolean get() = state == CanonicalState.Resolved
+
+    /** The drawer leaves it out of its project's rows: resolved by its canonical state and not pinned. */
+    val hiddenInDrawer: Boolean get() = isResolved && !isPinned
+
+    /** What the row's Resolve or Reopen action does: Reopen only for a resolved thread. */
+    val resolveAction: ThreadAction get() = if (isResolved) ThreadAction.Unresolve else ThreadAction.Resolve
+
     /** Its machine is unreachable, so its activity is the last known one. */
     val isUnknown: Boolean get() = placement.unknown != null
 }
 
 data class PlanProgress(val completed: Int, val total: Int)
+
+/**
+ * How many threads work and how many wait, by canonical state: the one count every project row
+ * and the drawer read. A waiting thread counts as waiting, never as working or idle.
+ */
+data class ThreadActivityCounts(val working: Int, val waiting: Int) {
+    companion object {
+        fun of(threads: List<ThreadSummary>): ThreadActivityCounts = ThreadActivityCounts(
+            working = threads.count { it.state == CanonicalState.Working },
+            waiting = threads.count { it.state == CanonicalState.Waiting },
+        )
+    }
+}
+
+/**
+ * How many of [threads] need the person: exactly the rows a project's Needs you group shows for
+ * the same threads. A failed run or a held queue adds nothing; a question or approval adds one.
+ */
+fun needsYouCount(threads: List<ThreadSummary>): Int = threads.count { it.group == CanonicalGroup.NeedsYou }
 
 sealed interface ThreadAction {
     data object Pin : ThreadAction

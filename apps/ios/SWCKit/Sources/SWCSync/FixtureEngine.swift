@@ -606,8 +606,8 @@ public final class FixtureEngine: AppEngine {
     switch action {
     case .pin: updateThread(thread) { $0.isPinned = true }
     case .unpin: updateThread(thread) { $0.isPinned = false }
-    case .resolve: updateThread(thread) { $0.isResolved = true }
-    case .unresolve: updateThread(thread) { $0.isResolved = false }
+    case .resolve: updateThread(thread) { $0.settled = true; if $0.canonicalState != nil { $0.canonicalState = .resolved } }
+    case .unresolve: updateThread(thread) { $0.settled = false; if $0.canonicalState == .resolved { $0.canonicalState = nil } }
     case .markUnread: updateThread(thread) { $0.isUnread = true }
     case let .setRuntimeMode(mode):
       threadModes[thread] = mode
@@ -755,7 +755,7 @@ public final class FixtureEngine: AppEngine {
     func refreshed(_ project: ProjectSummary) -> ProjectSummary {
       var p = project
       let threads = model.threadsByProject[p.ref] ?? []
-      p.workingCount = threads.filter { $0.activity == .working && !$0.isResolved }.count
+      p.workingCount = threads.count(where: \.countsAsWorking)
       p.hasUnread = threads.contains { $0.isUnread }
       p.machineOnline = online[p.ref.environmentId] ?? false
       p.machineLabel = model.machine(p.ref.environmentId)?.label ?? p.machineLabel

@@ -28,8 +28,16 @@ public enum ThreadStatusEngine {
     }
   }
 
-  /// The state of each thread in `listed`, by thread id.
-  public static func classify(_ machine: Machine, listed: Set<String>, now: Date) -> [String: CanonicalThreadState] {
+  /// A listed thread's state, and for a failure, when it failed.
+  public struct Verdict: Sendable, Hashable {
+    public var state: CanonicalThreadState
+    /// Only for a failed thread: the time the fold of old failures dates it
+    /// by. Nil when nothing dates it, and it is then never folded.
+    public var failedAt: Date?
+  }
+
+  /// The verdict on each thread in `listed`, by thread id.
+  public static func classify(_ machine: Machine, listed: Set<String>, now: Date) -> [String: Verdict] {
     let order = machine.shells.map { StatusShell($0, environmentId: machine.environmentId) }
     var shells: [String: StatusShell] = [:]
     for shell in order where shells[shell.id] == nil { shells[shell.id] = shell }
@@ -41,17 +49,20 @@ public enum ThreadStatusEngine {
     for id in listed { roots[id] = shells[id].flatMap { machine.coordinators[$0.shell.projectId] } }
     for (_, coordinator) in machine.coordinators where shells[coordinator] != nil { roots[coordinator] = coordinator }
     let attention = machine.offline ? [:] : StatusAttention.aggregate(shells: shells, order: order, roots: roots)
-    var result: [String: CanonicalThreadState] = [:]
+    let failure = FailureTime(shells: shells, order: order)
+    var result: [String: Verdict] = [:]
     for id in listed {
       guard let thread = shells[id] else { continue }
-      result[id] = classify(Input(
+      let delegation = dependencies.delegation(of: thread)
+      let state = classify(Input(
         thread: thread,
         hostOffline: machine.offline,
         attention: attention[id],
-        delegation: dependencies.delegation(of: thread),
+        delegation: delegation,
         hasActiveDependencies: dependencies.hasActiveDependency(thread),
         now: now
       ))
+      result[id] = Verdict(state: state, failedAt: state == .failed ? failure.time(of: thread, stalled: delegation.stalledIds) : nil)
     }
     return result
   }

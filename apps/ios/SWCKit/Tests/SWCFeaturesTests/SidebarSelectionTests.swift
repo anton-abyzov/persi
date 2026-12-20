@@ -225,11 +225,11 @@ struct SidebarSelectionTests {
     let source = try #require(model.recentThreads.first)
     var finished = source
     finished.projectRef = aide.ref
-    finished.isResolved = true
+    finished.settled = true
     finished.canonicalState = .finished
     var resolved = try #require(model.recentThreads.dropFirst().first)
     resolved.projectRef = aide.ref
-    resolved.isResolved = false
+    resolved.settled = false
     resolved.canonicalState = .resolved
     model.threadsByProject = [aide.ref: [finished, resolved]]
     model.recentThreads = [finished, resolved]
@@ -344,7 +344,7 @@ struct SidebarSelectionTests {
     // A hand-built row: the mark reads its older fields in the engine's order.
     thread.canonicalState = nil
     thread.machineOnline = true
-    thread.isResolved = false
+    thread.settled = false
     thread.waitsOnUser = false
     thread.isDone = false
     thread.activity = .needsYou
@@ -384,7 +384,7 @@ struct SidebarSelectionTests {
     #expect(ThreadStatusMark.state(of: thread) == .offline)
     #expect(ThreadStatusMark.state(of: thread).label == "Unknown")
     #expect(ThreadGroups([thread]).threads(in: .unknown).count == 1)
-    thread.isResolved = true
+    thread.settled = true
     #expect(ThreadGroups([thread]).threads(in: .resolved).count == 1)
   }
 

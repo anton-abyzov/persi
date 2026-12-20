@@ -315,8 +315,9 @@ class FixtureEngine(
         when (action) {
             ThreadAction.Pin -> updateThread(thread) { it.copy(isPinned = true) }
             ThreadAction.Unpin -> updateThread(thread) { it.copy(isPinned = false) }
-            ThreadAction.Resolve -> updateThread(thread) { it.copy(isResolved = true) }
-            ThreadAction.Unresolve -> updateThread(thread) { it.copy(isResolved = false) }
+            // Resolved is a canonical state; Reopen leaves the thread Finished, not resolved.
+            ThreadAction.Resolve -> updateThread(thread) { it.copy(state = CanonicalState.Resolved, failedAt = null) }
+            ThreadAction.Unresolve -> updateThread(thread) { if (it.isResolved) it.copy(state = CanonicalState.Finished) else it }
             ThreadAction.MarkUnread -> updateThread(thread) { it.copy(isUnread = true) }
             is ThreadAction.SetRuntimeMode -> {
                 threadModes[thread] = action.mode
@@ -609,7 +610,8 @@ class FixtureEngine(
             fun refreshed(project: ProjectSummary): ProjectSummary {
                 val threads = threadsByProject[project.ref] ?: emptyList()
                 return project.copy(
-                    workingCount = threads.count { it.state == CanonicalState.Working || it.state == CanonicalState.Waiting },
+                    workingCount = ThreadActivityCounts.of(threads).working,
+                    waitingCount = ThreadActivityCounts.of(threads).waiting,
                     hasUnread = threads.any { it.isUnread },
                     machineOnline = online[project.ref.environmentId] ?: false,
                     machineLabel = state.machine(project.ref.environmentId)?.label ?: project.machineLabel,
@@ -694,7 +696,7 @@ class FixtureEngine(
         val line = preview.lineSequence().firstOrNull() ?: preview
         val now = clock()
         updateThread(target.thread) {
-            var next = it.copy(preview = line.replace("*", "").replace("`", ""), updatedAt = now, state = state, failedAt = null)
+            var next = it.copy(preview = line.replace("*", "").replace("`", ""), updatedAt = now, state = state, failedAt = if (state.group == CanonicalGroup.Failed) now else null)
             if (state == CanonicalState.Working && it.state != CanonicalState.Working) next = next.copy(workStartedAt = now)
             if (state != CanonicalState.Working) next = next.copy(workStartedAt = null)
             next

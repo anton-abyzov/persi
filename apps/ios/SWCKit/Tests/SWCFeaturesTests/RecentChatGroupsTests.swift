@@ -32,7 +32,7 @@ import SWCSync
     row.activity = .idle
     row.waitsOnUser = true
     #expect(ThreadGroups([row]).threads(in: .resolved).count == 1)
-    row.isResolved = false
+    row.settled = false
     #expect(ThreadGroups([row]).needsYou.count == 1)
     row.machineOnline = false
     #expect(ThreadGroups([row]).threads(in: .unknown).count == 1)

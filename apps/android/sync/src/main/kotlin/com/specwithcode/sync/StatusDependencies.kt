@@ -32,10 +32,15 @@ internal class StatusIndex(shells: List<StatusShell>, val coordinatorIds: Set<St
     }
 }
 
-/** How many of a thread's direct children work, and how many stalled (`ThreadDelegationState`, without names or unread results). */
-internal data class Delegation(val working: Int, val stalled: Int) {
+/**
+ * How many of a thread's direct children work, and which stalled (`ThreadDelegationState`, without
+ * names or unread results). The stalled ids date a lead listed under Failed for them ([FailureTime]).
+ */
+internal data class Delegation(val working: Int, val stalledIds: List<String>) {
+    val stalled: Int get() = stalledIds.size
+
     companion object {
-        val NONE = Delegation(0, 0)
+        val NONE = Delegation(0, emptyList())
     }
 }
 
@@ -78,7 +83,7 @@ internal object StatusDelegation {
             return working to stalled
         }
         var working = 0
-        var stalled = 0
+        val stalled = mutableListOf<String>()
         for (child in index.childrenOf(parent.id)) {
             if (!seen.add(child.id)) continue
             val own = own(child, parent, index, nowMs)
@@ -86,7 +91,7 @@ internal object StatusDelegation {
             when {
                 own == Own.Working || deeperWorking -> working += 1
                 putAway(child) || own == Own.Unknown -> Unit
-                own == Own.Stalled || deeperStalled -> stalled += 1
+                own == Own.Stalled || deeperStalled -> stalled += child.id
                 // A child that finished unread leaves the parent Finished either way, so it is not counted.
                 else -> Unit
             }

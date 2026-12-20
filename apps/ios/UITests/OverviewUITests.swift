@@ -10,9 +10,15 @@ final class OverviewUITests: SWCUITestCase {
     tap(hittableButton("Threads"))
     waitFor(text(startingWith: "Threads"), "The overview header is missing")
     XCTAssertTrue(text(startingWith: "Threads").label.contains("SpecWeave"))
-    waitFor(text(startingWith: "Needs you"))
-    waitFor(text(startingWith: "Working"))
-    waitFor(text(startingWith: "Failed"))
+    // The shared order: Needs you, Failed, Working, ..., Finished.
+    let needsYou = text(startingWith: "Needs you")
+    let failed = text(startingWith: "Failed")
+    let working = text(startingWith: "Working")
+    waitFor(needsYou)
+    waitFor(failed)
+    waitFor(working)
+    XCTAssertLessThan(needsYou.frame.minY, failed.frame.minY, "Failed sits right below Needs you")
+    XCTAssertLessThan(failed.frame.minY, working.frame.minY, "Working comes after Failed")
     waitFor(text(startingWith: "Finished"))
     attachScreenshot("Overview")
 

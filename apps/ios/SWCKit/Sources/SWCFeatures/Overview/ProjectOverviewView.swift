@@ -135,9 +135,14 @@ struct ProjectOverviewView: View {
       .padding(.vertical, WeaveSpacing.s2)
   }
 
+  /// A search looks inside everything: an open field with nothing typed does not.
+  private var showsAll: Bool {
+    searching && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
   /// A group kept behind its toggle until opened (Resolved); a search opens it.
   @ViewBuilder private func foldedSection(_ group: ThreadGroups.Group, showsMachine: Bool) -> some View {
-    let open = openGroups.contains(group.group) || searching
+    let open = openGroups.contains(group.group) || showsAll
     foldToggle("\(group.heading) (\(group.threads.count))", spoken: "\(group.heading), \(group.threads.count)", open: open, header: true) {
       if openGroups.contains(group.group) { openGroups.remove(group.group) } else { openGroups.insert(group.group) }
     }
@@ -148,20 +153,19 @@ struct ProjectOverviewView: View {
     }
   }
 
-  /// Failed: recent failures as rows, older ones behind one "N older" line
-  /// right under them. The heading counts them all; a search shows every one.
+  /// Failed, drawn from `FailedFold.section`: recent failures as rows, older
+  /// ones behind one "N older" line right under them. The heading counts them
+  /// all, also when every one is older; a search shows every one as a row.
   @ViewBuilder private func failedSection(_ group: ThreadGroups.Group, showsMachine: Bool) -> some View {
-    let split = FailedFold.split(group.threads, failedAt: \.failedAt, now: .now, searching: searching)
-    section(group.heading, split.recent, count: group.threads.count, showsMachine: showsMachine)
-    if !split.older.isEmpty {
-      foldToggle("\(split.older.count) older", spoken: "\(split.older.count) older failed \(split.older.count == 1 ? "thread" : "threads")", open: showOlderFailures, header: false) {
+    let fold = FailedFold.section(group.threads, failedAt: \.failedAt, now: .now, showAll: showsAll, olderOpen: showOlderFailures)
+    section(group.heading, fold.rows, count: fold.total, showsMachine: showsMachine)
+    if fold.showsOlderLine {
+      foldToggle("\(fold.older.count) older", spoken: "\(fold.older.count) older failed \(fold.older.count == 1 ? "thread" : "threads")", open: showOlderFailures, header: false) {
         showOlderFailures.toggle()
       }
       .accessibilityIdentifier("overview.failed-older")
       .plainListRow()
-      if showOlderFailures {
-        ForEach(split.older) { row($0, showsMachine: showsMachine) }
-      }
+      ForEach(fold.olderRows) { row($0, showsMachine: showsMachine) }
     }
   }
 
@@ -239,7 +243,7 @@ struct ProjectOverviewView: View {
     }
     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
       Button {
-        perform(thread.isResolved ? .unresolve : .resolve, on: thread.ref)
+        perform(thread.resolveAction, on: thread.ref)
       } label: {
         Label(thread.isResolved ? "Reopen" : "Resolve", systemImage: thread.isResolved ? "arrow.uturn.backward.circle.fill" : "checkmark.circle.fill")
           .labelStyle(.iconOnly)
