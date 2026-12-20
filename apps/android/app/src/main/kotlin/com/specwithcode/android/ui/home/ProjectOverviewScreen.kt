@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -97,6 +98,9 @@ fun ProjectOverviewScreen(
         ThreadGroups.of(picked?.let { name -> all.filter { it.runsOn(name) } } ?: all, if (searching) query else "")
     }
     val typed = if (searching) query else ""
+    // The search field is the list's first row: bring it into view when search opens from further down.
+    val listState = rememberLazyListState()
+    LaunchedEffect(searching) { if (searching) listState.scrollToItem(0) }
     val showsMachine = machines.size > 1
     val noun = if (isAssistant) "Topics" else "Threads"
     Scaffold(
@@ -134,6 +138,7 @@ fun ProjectOverviewScreen(
     ) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding).testTag("overview.list"),
+            state = listState,
             contentPadding = PaddingValues(start = WeaveSpacing.gutter, end = WeaveSpacing.gutter, bottom = WeaveSpacing.s8),
         ) {
             if (searching) {

@@ -117,6 +117,7 @@ class HomeLayoutSmokeTest {
             compose.onNodeWithTag("overview.section.Resolved").performClick()
             compose.onNodeWithTag("overview.list").performScrollToNode(hasTestTag("overview.thread.t-changelog"))
             compose.onNodeWithTag("overview.search").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("overview.searchField"), timeoutMillis = 5_000)
             compose.onNodeWithTag("overview.searchField").performTextInput("ledger")
             compose.waitUntilExactlyOneExists(hasTestTag("overview.thread.t-ledger"), timeoutMillis = 5_000)
             compose.waitUntilDoesNotExist(hasTestTag("overview.thread.t-release"), timeoutMillis = 5_000)
