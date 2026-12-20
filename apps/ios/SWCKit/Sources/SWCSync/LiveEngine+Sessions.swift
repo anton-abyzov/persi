@@ -28,6 +28,8 @@ final class SessionController {
   var threadId: String?
   let sync: ThreadSync
   var projection: ThreadProjection?
+  var history = HistoryPosition()
+  var revision = 0
   var isSynchronized = false
   var task: Task<Void, Never>?
   /// The socket the current or last subscription used.
@@ -112,6 +114,30 @@ extension LiveEngine {
     refreshMeta(controller)
     pump(controller)
     visitIfUnread(controller)
+  }
+
+  public func loadEarlier(_ session: ChatSession) async {
+    guard let controller = controllers[session.id], controller.session === session, !session.loadingEarlier,
+          let thread = controller.threadId, let entry = machines[controller.environmentId],
+          session.history == controller.history, let cursor = session.historyCursor else { return }
+    let requested = session.history
+    session.loadingEarlier = true
+    session.earlierError = nil
+    defer { if session.historyGeneration == requested.generation { session.loadingEarlier = false } }
+    do {
+      let page = try await entry.connection.threadHistory(threadId: thread, cursor: cursor)
+      guard !Task.isCancelled, controllers[session.id] === controller, controller.threadId == thread else { return }
+      guard !page.hasMoreHistory || (page.nextCursor?.isEmpty == false && page.nextCursor != cursor) else {
+        if session.history == requested { session.earlierError = "Earlier messages did not advance." }
+        return
+      }
+      guard let update = await controller.sync.prepend(page, for: requested, threadId: thread),
+            controllers[session.id] === controller, controller.threadId == thread else { return }
+      threadUpdated(controller, update)
+      renderRows(controller)
+    } catch {
+      if !Task.isCancelled, session.history == requested { session.earlierError = "Earlier messages did not load." }
+    }
   }
 
   public func reload(_ session: ChatSession) {
@@ -213,6 +239,10 @@ extension LiveEngine {
     if controller.threadId != threadId {
       controller.task?.cancel()
       controller.task = nil
+      controller.history = HistoryPosition()
+      controller.session.history = controller.history
+      controller.session.earlierError = nil
+      controller.session.loadingEarlier = false
       controller.threadId = threadId
       controller.projection = nil
       controller.isSynchronized = false
@@ -374,6 +404,9 @@ extension LiveEngine {
   }
 
   func threadUpdated(_ controller: SessionController, _ update: ThreadSync.Update) {
+    guard update.revision > controller.revision else { return }
+    controller.revision = update.revision
+    controller.history = update.history
     controller.projection = update.projection
     controller.isSynchronized = update.isSynchronized
     if let projection = update.projection { reconcilePending(controller, projection) }
@@ -431,13 +464,22 @@ extension LiveEngine {
       rows = TranscriptMapper.rows(for: projection, environmentId: controller.environmentId, machineLabel: machineLabelResolver())
       assign(session, \.isRunning, TranscriptMapper.isRunning(projection))
       assign(session, \.queuedCount, TranscriptMapper.queuedCount(projection))
-      assign(session, \.promptSuggestion, TranscriptMapper.promptSuggestion(projection, mode: machines[controller.environmentId]?.settings?.promptSuggestions ?? "all"))
+      let latest = projection.latestRun
+      let mode = machines[controller.environmentId]?.settings?.promptSuggestions ?? "all"
+      var suggestion = session.suggestion
+      suggestion.update(runId: latest?.id, text: TranscriptMapper.promptSuggestion(for: latest, mode: mode))
+      assign(session, \.suggestion, suggestion)
       assign(session, \.plan, TranscriptMapper.planProgress(projection))
       assign(session, \.isLoaded, true)
       assign(session, \.loadError, nil)
     }
     rows += controller.pending.map { TranscriptRow(id: $0.rowId, kind: .user(text: $0.text, state: .sending, attachments: $0.attachments)) }
     if !rows.isEmpty { assign(session, \.isLoaded, true) }
+    if session.historyGeneration != controller.history.generation {
+      session.earlierError = nil
+      session.loadingEarlier = false
+    }
+    assign(session, \.history, controller.history)
     assign(session, \.rows, rows)
     refreshMeta(controller)
   }
@@ -581,6 +623,9 @@ extension LiveEngine {
     var origin: SpokenOrigin?
     if case .thread = target {} else if SpokenSend.understood(by: entry.config?.environment.capabilities) { origin = spoken?.origin }
     let text = origin == nil ? (spoken?.written(words) ?? words) : words
+    let sendId = UUID()
+    let sendingSession = controller?.session ?? model?.cachedSession(for: target)
+    sendingSession?.suggestion.begin(sendId)
 
     do {
       switch target {
@@ -629,7 +674,9 @@ extension LiveEngine {
         }
         if let controller = controllers[target] { bind(controller, to: result.threadId) }
       }
+      sendingSession?.suggestion.finish(sendId, accepted: true)
     } catch {
+      sendingSession?.suggestion.finish(sendId, accepted: false)
       let error = SyncError.wrap(error)
       controllers[target]?.session.lastError = error.localizedDescription
       throw error

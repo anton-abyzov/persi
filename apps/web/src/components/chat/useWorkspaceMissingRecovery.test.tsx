@@ -85,14 +85,13 @@ it("keeps the queue held and says why when its model check refuses", async () =>
   expect(outcome).toEqual({ ok: false, message: "Queued requests use a different model." });
 });
 
-it("shows the server's reason and keeps the queue held when the branch is gone", async () => {
-  commands.restore.mockResolvedValue(
-    AsyncResult.success({ status: "branch-missing", message: "Branch x no longer exists." }),
-  );
+it("shows the server's reason and keeps the queue held when the branch is not found", async () => {
+  const message = "Branch x was not found in /repos/x, so the folder can't be recreated.";
+  commands.restore.mockResolvedValue(AsyncResult.success({ status: "branch-missing", message }));
   const outcome = await renderRecovery()!.onRecreate!();
 
   expect(commands.resume).not.toHaveBeenCalled();
-  expect(outcome).toEqual({ ok: false, message: "Branch x no longer exists." });
+  expect(outcome).toEqual({ ok: false, message });
 });
 
 it("moves the thread to the project folder only if its folder is unchanged", async () => {

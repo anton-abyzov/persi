@@ -2949,6 +2949,18 @@ html.dark[data-theme-id]:not([data-theme-id=""])
   height: 14px;
   color: var(--muted-foreground);
 }
+/* The older failures under Failed: one quiet line, not a second heading. */
+.sws-group-bar-older {
+  min-height: 28px;
+  background: none;
+  font-weight: 400;
+}
+.sws-thread-group[data-older-failures] {
+  margin-top: 0;
+}
+.sws-group-bar-older .sws-group-count {
+  margin-left: 0;
+}
 .sws-group-count {
   margin-left: -3px;
   font-weight: 400;

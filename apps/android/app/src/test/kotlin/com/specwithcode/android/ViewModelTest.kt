@@ -20,6 +20,7 @@ import com.specwithcode.android.ui.pairing.PairingViewModel
 import com.specwithcode.sync.AppModel
 import com.specwithcode.sync.AppearancePreference
 import com.specwithcode.sync.ApprovalDecision
+import com.specwithcode.sync.CanonicalState
 import com.specwithcode.sync.ChatTarget
 import com.specwithcode.sync.FixtureEngine
 import com.specwithcode.sync.FixtureScenario
@@ -27,7 +28,6 @@ import com.specwithcode.sync.MachineStatus
 import com.specwithcode.sync.MachineSummary
 import com.specwithcode.sync.ProjectRef
 import com.specwithcode.sync.RuntimeModeChoice
-import com.specwithcode.sync.ThreadActivity
 import com.specwithcode.sync.ThreadRef
 import com.specwithcode.sync.TranscriptRow.Kind
 import com.specwithcode.sync.UserMessageState
@@ -320,13 +320,16 @@ class ViewModelTest {
         assertNotNull(overview.aide)
         assertEquals(listOf("SpecWeave", "Verified Skill"), overview.pinned.map { it.project.title })
         val needs = model.threadsByProject.values.flatten().distinctBy { it.ref }
-            .count { it.activity == ThreadActivity.NeedsYou && !it.isResolved && !it.isUnknown }
+            .count { it.state == CanonicalState.NeedsYou }
         assertTrue(needs > 0)
         assertEquals(needs, overview.totalPending)
         assertEquals(overview.totalPending, overview.needsYou.size)
         assertTrue(overview.recent.none { it in overview.needsYou })
         val specweave = overview.pinned.first()
-        assertEquals(model.threads(specweave.project.ref).count { it.activity == ThreadActivity.NeedsYou && !it.isResolved }, specweave.pendingCount)
+        assertEquals(model.threads(specweave.project.ref).count { it.state == CanonicalState.NeedsYou }, specweave.pendingCount)
+        // The sample's failed threads are not counted: a failure alone is not Needs you.
+        assertTrue(model.threads(specweave.project.ref).any { it.state == CanonicalState.Failed })
+        assertTrue(overview.needsYou.none { it.state == CanonicalState.Failed })
         assertTrue(OverviewUi.from(fixtureModel(FixtureScenario.Empty).value).isEmpty)
     }
 

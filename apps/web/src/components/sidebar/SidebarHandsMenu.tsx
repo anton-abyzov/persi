@@ -112,8 +112,14 @@ export function SidebarHandsMenu({
     });
   };
   return (
-    <Menu open={open} onOpenChange={(next) => onOpenChange(next)}>
-      <MenuPopup anchor={anchor} side="top" align="end" width="lg" finalFocus={anchor}>
+    <Menu modal={false} open={open} onOpenChange={(next) => onOpenChange(next)}>
+      <MenuPopup
+        anchor={anchor}
+        side="top"
+        align="end"
+        width="lg"
+        finalFocus={(interaction) => (interaction === "keyboard" ? anchor.current : false)}
+      >
         <MenuGroup>
           <MenuGroupLabel>{LIVE_AGENT_NAME}</MenuGroupLabel>
           <MenuItem data-hands-menu="model" onClick={() => go("model")}>
@@ -126,7 +132,7 @@ export function SidebarHandsMenu({
           </MenuItem>
           <MenuItem data-hands-menu="check" onClick={() => go("check")}>
             <span className="grid min-w-0 gap-0.5">
-              <span>{tx("Change safety check…")}</span>
+              <span>{tx("Change action risk check…")}</span>
               <span className="text-xs text-muted-foreground">
                 {now(check, tx(SAFETY_CHECK_ROLE_SHORT))}
               </span>

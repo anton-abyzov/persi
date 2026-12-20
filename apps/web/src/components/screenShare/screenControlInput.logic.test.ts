@@ -11,6 +11,7 @@ import {
   holdsPress,
   isControlKey,
   pinchScale,
+  pictureRect,
   pointerButton,
   pointerFraction,
   wheelKind,
@@ -24,6 +25,15 @@ describe("control input on the viewer (1519)", () => {
     expect(pointerFraction(500, 300, rect)).toEqual({ x: 0.5, y: 0.5 });
     expect(pointerFraction(0, 9_000, rect)).toEqual({ x: -0.05, y: 1.05 });
     expect(pointerFraction(1, 1, { left: 0, top: 0, width: 0, height: 10 })).toBeNull();
+  });
+
+  it("maps the painted frame independently of backing scale and the letterbox axis", () => {
+    const box = { left: 10.5, top: 15.25, width: 800, height: 600 };
+    const wide = pictureRect(box, 3200, 1800);
+    expect(wide).toEqual({ ...box, top: 90.25, height: 450 });
+    expect(pointerFraction(410.5, 540.25, wide)).toEqual({ x: 0.5, y: 1 });
+    expect(pictureRect(box, 900, 1200)).toEqual({ ...box, left: 185.5, width: 450 });
+    expect(pointerFraction(1, 1, pictureRect(box, 0, 0))).toBeNull();
   });
 
   it("names buttons and turns wheel lines and pages into pixels", () => {
@@ -526,6 +536,48 @@ describe("control input on the viewer (1519)", () => {
       "AltLeft",
       "MetaLeft",
       "Tab",
+    ]);
+  });
+
+  it("sends Command+` and Command+Shift+` as typed while keys come from the capture (1975)", () => {
+    const codes = (input: ControlInput) =>
+      input.take().map((event) => event.t === "key" && [event.code, event.down]);
+    for (const grave of ["Backquote", "IntlBackslash"]) {
+      const input = new ControlInput({ keys2: true, heldKeys: true });
+      input.setCaptured(true, true);
+      input.key({ code: "MetaLeft", down: true });
+      input.key({ code: grave, down: true });
+      input.key({ code: grave, down: false });
+      // A second press under the same Command moves on to the next window.
+      input.key({ code: grave, down: true });
+      input.key({ code: grave, down: false });
+      input.key({ code: "ShiftLeft", down: true });
+      input.key({ code: grave, down: true });
+      input.key({ code: grave, down: false });
+      input.key({ code: "ShiftLeft", down: false });
+      input.key({ code: "MetaLeft", down: false });
+      expect(codes(input)).toEqual([
+        ["MetaLeft", true],
+        [grave, true],
+        [grave, false],
+        [grave, true],
+        [grave, false],
+        ["ShiftLeft", true],
+        [grave, true],
+        [grave, false],
+        ["ShiftLeft", false],
+        ["MetaLeft", false],
+      ]);
+    }
+  });
+
+  it("keeps Option+` as typed without the capture: it is a dead key there, never a chord (1975)", () => {
+    const input = new ControlInput({ keys2: true });
+    input.key({ code: "AltLeft", down: true });
+    input.key({ code: "Backquote", down: true });
+    expect(input.take().map((event) => event.t === "key" && event.code)).toEqual([
+      "AltLeft",
+      "Backquote",
     ]);
   });
 

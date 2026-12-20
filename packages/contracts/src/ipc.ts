@@ -1275,7 +1275,22 @@ export interface DesktopLiveAgentBridge {
   readonly shareableApps?: () => Promise<DesktopLiveAgentResult>;
   /** Redirect this Mac's talk shortcut to setup for the lifetime of the subscription. */
   readonly testShortcut?: (listener: (shortcut: string, taken: boolean) => void) => () => void;
-  readonly onNotice?: (listener: (error: string) => void) => () => void;
+  /** Final desktop request. The listener returns a cancellation callback for Stop. */
+  readonly onProjectRequest?: (
+    listener: (
+      text: string,
+      authorize: (project: string) => Promise<boolean>,
+      finish: (answer: string) => Promise<boolean>,
+    ) => () => void,
+  ) => () => void;
+  /**
+   * `listener` gets an error code. `note` gets a session's own words, already written out; the
+   * page keeps warnings until dismissed. A confirmed preference change expires on its own.
+   */
+  readonly onNotice?: (
+    listener: (error: string) => void,
+    note?: (message: string, confirmation?: boolean) => void,
+  ) => () => void;
   readonly visionModels?: (version: number) => Promise<DesktopLiveAgentResult>;
   /** A connection or picture check on the draft. The key is write-only. */
   readonly routeCheck?: (request: {
@@ -1296,6 +1311,15 @@ export interface DesktopLiveAgentBridge {
     readonly tier?: "standard" | "faster" | "ultrafast";
     readonly model?: string;
   }) => Promise<DesktopLiveAgentResult>;
+  /**
+   * The ChatGPT voice check. `run: false` reads the last result for this Mac; `run: true` runs a
+   * new one (only from its button: it uses plan voice allowance), naming each step to `onStep`.
+   * Absent on desktop builds before it.
+   */
+  readonly planVoiceCheck?: (
+    run: boolean,
+    onStep?: (step: string) => void,
+  ) => Promise<DesktopLiveAgentResult>;
   readonly permissions: () => Promise<DesktopLiveAgentResult>;
   /** A permission button or the explicit local voice check. No grants are automatic. */
   readonly permissionAction: (

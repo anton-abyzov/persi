@@ -1,6 +1,26 @@
 # Connections library
 
-Open **Settings → Integrations → MCP servers** and pick the machine at the top of the page. The tab opens on a plain list, one row per server with the tools that have it; **Turn off**, **Turn on** and **Remove** there reach every tool that has the server, with one review and an Undo per tool. Above the list, **Built into Persi** names the tools that are part of the app (Chrome, computer use, the in-app browser, simulators) and are never added as servers. **Compare by AI tool** opens the matrix. Each AI tool keeps its own MCP list, so the matrix compares one row per server across Codex, Claude Code and every other tool whose configuration exists on the machine. **Refresh configurations** reads the selected machine again.
+In Settings, search for **MCP connections** and select the machine at the top of the page. Under **Your servers**, each row names the tools that have that server. **Refresh configurations** reads their files again. **Built into Persi** lists tools that come with the app.
+
+## Check sign-in
+
+For a server with a web address, select **Check sign-in** on its row. If you're in **Popular servers**, choose **Manage** to find that row. Each supported tool starts at **Not checked**. Adding a server saves its configuration. Each tool signs in separately.
+
+Persi asks Claude Code and Codex about that server only. Choose **Sign in** beside the tool that needs it. Persi brings its sign-in card into view. When **Approval link ready** appears, check the highlighted address and choose **Open link** to approve access in your browser. If you scroll away, **Show link** beside the tool takes you back to the same card. Follow the card’s instructions if the browser cannot return to the machine.
+
+Open **Sign in once** on a web server’s row to see the same steps as after a guided add. Use **Copy** for the command with the name you gave the server. Run it on the machine named in the step.
+
+| Tool        | How to sign in                                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Claude Code | Run `claude mcp login <name> --no-browser` in a terminal.                                                                                        |
+| Codex       | Run `codex mcp login <name>` in a terminal.                                                                                                      |
+| Gemini CLI  | Type `/mcp auth <name>` in Gemini CLI.                                                                                                           |
+| Copilot CLI | Follow the prompt the first time a thread uses the server. If an earlier attempt failed, see the reason beside Copilot and select **Try again**. |
+| OpenCode    | Run `opencode mcp auth <name>` in a terminal.                                                                                                    |
+
+Turn on a disabled entry before checking it. Programs that run on the machine have no web sign-in step.
+
+**Turn off**, **Turn on** and **Remove** in the list apply to all eligible tools with one review and an Undo per tool. To manage one tool, open **Compare by AI tool** and select its status. You can also check sign-in across servers there. **Back to server list** keeps your search and filters.
 
 ## Finding a server
 
@@ -36,7 +56,7 @@ The library edits user files only, on the selected machine; plugin bundles, proj
 - **Add a server**, under the list, is the guided add. Paste what the server's setup page gives you (a web address, a command such as `npx …`, a `claude mcp add …` or `codex mcp add …` line, or a JSON or TOML settings block) or pick one under **Popular servers**. The catalog ships with the app and uses no network; each entry records the vendor page it was checked against and the date in `apps/web/src/components/connections/serverCatalog.ts`. The summary shows the name, the kind (**Web address** or **Program on this machine**) and any secret value as a masked field. SSE servers, options and keys that only one tool understands, shell features and blocks with several servers are refused with the reason, naming the option or key. A server that duplicates a built-in tool shows **This overlaps with something built in** first, with **Add anyway**.
 - **Which AI tools get it** lists the tools on that machine with every tool that can take that kind of server ticked: Codex, Claude Code, Gemini CLI, Copilot CLI, Cursor, OpenCode, Windsurf and Antigravity (`~/.gemini/antigravity/mcp_config.json`) for web addresses, and Claude Desktop too for programs. A thread sees the server when the tool it runs on is ticked; Grok threads read Claude Code's list.
 - **Also add on** lists your other machines, all unticked for every new add. A machine that is offline, runs a version that cannot preview, or is closed to this sign-in is listed with its reason and is never sent a preview or a write. **Review** shows each ticked machine's own files, or why that machine cannot take the server (for example a taken name); **Save** writes machine by machine, and each machine then has its own result and its own **Undo**. Nothing is queued for a machine that was offline.
-- After a web-address server is saved the row reads **Added**. Persi cannot see whether a tool is signed in, so the last step shows the command per tool and machine with **Copy** (`claude mcp login <name>`, `codex mcp login <name>`), to run in a terminal on that machine.
+- **Added** confirms that the configuration was saved. Use **Check sign-in** on the server row, or copy the command in the setup instructions to use that tool’s terminal login.
 - A machine on a version without previews gets no add box: the tab says **Update Persi on <machine> to add servers from here.**
 - **Enter details by hand** writes a command or URL server to each ticked tool in that tool's format (Codex TOML, `mcpServers`, OpenCode `mcp`, Gemini `httpUrl`, Windsurf and Antigravity `serverUrl`, Copilot `tools: ["*"]`). A taken name is refused. Claude Desktop takes command servers only.
 - **Turn off / Turn on**: Codex gets `enabled = false` and OpenCode `enabled: false`. Tools without an off switch have the entry moved to Persi's state folder (`<state>/connections/parked.json`, owner-only) and listed as Disabled; Turn on writes it back unchanged.
@@ -55,9 +75,10 @@ Persi grants control Persi-managed calls only. This release does not import nati
 
 Claude Code also gets MCP servers from the claude.ai account it is signed in to. They are in no settings file, so the list above cannot show them. The group **From your claude.ai account (<machine>)** under the list asks Claude Code on the machine being set up (`claude mcp list`, run outside any project, 30 second limit) and shows what it reports. It asks only when you press **Check connectors**, never when the page opens or the machine changes, because the read makes Claude Code contact each of its servers:
 
-- Each connector has its name, the scheme and host of its address (a path, query or credentials can carry a key and are dropped), and **Connected**, **Needs sign-in**, **Not responding** or **Not checked**. Only the name, that address and the state leave the machine; the tool's output is never shown or logged.
+- Each connector has its name, the scheme and host of its address (a path, query or credentials can carry a key and are dropped), and **Connected**, **Needs sign-in**, **Not responding** or **Not checked**. The machine also returns a temporary identifier for comparing endpoints. It uses the scheme, host, port and path, ignoring a trailing slash. Two paths on the same host stay distinct. The app never displays or logs raw tool output.
 - The rows are folded under a count line ("Connectors: 4. Need sign-in: 1."). The source line says which machine reported it and when. An answer under a minute old is reused; **Check again** always reads again.
 - A connector that needs sign-in shows **Sign in once** with `claude mcp login "claude.ai <name>" --no-browser` and **Copy**. Run it in a terminal on that machine. A name that cannot be quoted safely gets the instruction to run `/mcp` in Claude Code there instead.
+- After a check, the server list flags a matching address even if the names differ. When adding a web server, you can also select **Check connectors** for each machine during **Review**. If Claude Code already has that server, go **Back** to change the selection or choose **Add anyway** to save the reviewed files. Older versions without endpoint matching show no warning.
 - The group is read-only. Add or remove a connector in Settings > Connectors on claude.ai.
 - The read makes Claude Code contact every server it has on that machine, so the `mcpSignIn.accountConnectors` RPC needs the same settings permission as the sign-in check, not a read permission. A sign-in without it sees "Your sign-in cannot read the tools on <machine>." and nothing is run.
 - Only Claude Code threads on that machine use these connectors. Another machine can be signed in to another account and has its own group. A machine whose app is too old says so; one where Claude Code is missing or does not answer says "did not answer"; one not signed in to claude.ai says so.

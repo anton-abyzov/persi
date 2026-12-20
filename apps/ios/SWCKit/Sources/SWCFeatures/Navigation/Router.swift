@@ -535,6 +535,8 @@ final class AppRouter {
     let threads = scope.map { model.threads(in: $0) } ?? model.recentThreads
     let machine = scope == nil ? activeSidebarMachine(in: model) : nil
     return threads
+      // Resolved by the desktop's rule: a settled time without an explicit
+      // Resolve is Finished, and is listed as it is in the project list.
       .filter { !$0.isResolved && (machine == nil || $0.ref.environmentId == machine) }
       .sorted {
         if $0.isPinned != $1.isPinned { return $0.isPinned }
@@ -756,7 +758,7 @@ final class AppRouter {
         if let first { open(.project(first.members.first { !$0.isCoordinator }?.ref ?? first.ref)) }
       default:
         let threads = model.recentThreads
-        if let thread = threads.first(where: { $0.activity == .needsYou }) ?? threads.first {
+        if let thread = threads.first(where: \.needsAttention) ?? threads.first {
           openLink(to: thread.ref)
         }
       }

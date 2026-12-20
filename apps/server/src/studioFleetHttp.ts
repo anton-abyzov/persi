@@ -95,6 +95,7 @@ import {
   readFleetTailscaleStatus,
   startFleetTailscaleSignIn,
 } from "./studioFleetInvite.ts";
+import { recordOwnServeMappingWith } from "./tailscalePublish.ts";
 import {
   addFleetMachine,
   decodeFleetJoinCode,
@@ -437,6 +438,7 @@ export const layer = HttpApiBuilder.group(
           servePort: config.tailscaleServeEnabled
             ? config.tailscaleServePort
             : DEFAULT_TAILSCALE_SERVE_PORT,
+          onServeConfigured: yield* recordOwnServeMappingWith(config.baseDir),
           label: input.label,
           ...(input.days !== undefined ? { ttl: Duration.days(input.days) } : {}),
           via: input.via,

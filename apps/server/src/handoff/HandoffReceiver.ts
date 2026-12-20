@@ -23,6 +23,9 @@ import { FLEET_ORIGIN_APP_LABEL } from "../mcp/threadOrigin.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePathLayer from "@effect/platform-node/NodePath";
+import { recordWorktreeOrigin } from "../worktreeOriginRecord.ts";
 
 import {
   appendThreadExecutionHistory,
@@ -1004,7 +1007,17 @@ export const make = Effect.gen(function* () {
               baseCommit: checkpoint.baseCommit,
               commit: checkpoint.commit,
               requiredFiles: checkpoint.requiredSecretPaths ?? [],
-            });
+            }).pipe(
+              // Which repository the folder came from, for restore after it is
+              // gone. Git just added it there, so that replaces an older record.
+              Effect.tap((made) =>
+                recordWorktreeOrigin(
+                  made.worktreePath,
+                  { repository: root, branch: made.branch },
+                  { replace: true },
+                ).pipe(Effect.provide([NodeFileSystem.layer, NodePathLayer.layer])),
+              ),
+            );
       const workspaceNotice =
         inPlace === null
           ? null

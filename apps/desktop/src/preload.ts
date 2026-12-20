@@ -227,6 +227,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_SET_ENABLED_CHANNEL, enabled),
     removeGrant: (thumbprint) =>
       ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_REMOVE_GRANT_CHANNEL, thumbprint),
+    setUnlock: (thumbprint, on) =>
+      ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_SET_UNLOCK_CHANNEL, { thumbprint, on }),
     beginView: (input) => ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_BEGIN_VIEW_CHANNEL, input),
     endView: (token, receipt) =>
       ipcRenderer.invoke(
@@ -236,7 +238,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     noteView: (token, receipt) =>
       ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_NOTE_VIEW_CHANNEL, { token, receipt }),
     openViewer: (input) => ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_OPEN_VIEWER_CHANNEL, input),
-    ...(process.platform === "darwin"
+    ...(clientPlatform === "darwin"
       ? {
           captureKeys: (lease) =>
             ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_CAPTURE_CHANNEL, lease),
@@ -275,14 +277,59 @@ contextBridge.exposeInMainWorld("desktopBridge", {
               if (--shortcutTests === 0) setShortcutTest(false);
             };
           },
-          onNotice: (listener) => {
+          onProjectRequest: (listener) => {
+            const channel = IpcChannels.LIVE_AGENT_PROJECT_CHANNEL;
+            const active = new Map<string, () => void>();
+            const receive = (_event: Electron.IpcRendererEvent, id: string, text?: string) => {
+              if (typeof id !== "string") return;
+              if (typeof text !== "string") {
+                active.get(id)?.();
+                active.delete(id);
+                return;
+              }
+              if (active.has(id)) return;
+              const cancel = listener(
+                text,
+                async (project) =>
+                  (await ipcRenderer.invoke(channel, { id, project }).catch(() => false)) === true,
+                async (answer) => {
+                  if (!active.delete(id)) return false;
+                  return (
+                    (await ipcRenderer.invoke(channel, { id, answer }).catch(() => false)) === true
+                  );
+                },
+              );
+              active.set(id, cancel);
+            };
+            ipcRenderer.on(channel, receive);
+            return () => {
+              ipcRenderer.removeListener(channel, receive);
+              for (const cancel of active.values()) cancel();
+              active.clear();
+            };
+          },
+          onNotice: (listener, note) => {
             const channel = IpcChannels.LIVE_AGENT_NOTICE_CHANNEL;
             const notice = (_event: Electron.IpcRendererEvent, error: unknown) => {
               if (typeof error === "string") listener(error);
+              else if (typeof note === "function") {
+                // A session's own words, as `{ note }`. A page from before them passes no `note`.
+                const text = (error as { note?: unknown } | null)?.note;
+                if (typeof text === "string") {
+                  if ((error as { confirmation?: unknown }).confirmation === true) note(text, true);
+                  else note(text);
+                }
+              }
             };
             ipcRenderer.on(channel, notice);
+            // Only a page that shows notes is sent them. An app from before notes has no handler.
+            const shows = (listening: boolean) =>
+              typeof note === "function" &&
+              void ipcRenderer.invoke(channel, listening).catch(() => undefined);
+            shows(true);
             return () => {
               ipcRenderer.removeListener(channel, notice);
+              shows(false);
             };
           },
           getConfig: async () => {
@@ -303,6 +350,21 @@ contextBridge.exposeInMainWorld("desktopBridge", {
           planStatus: (recheck) =>
             liveAgentCall(IpcChannels.LIVE_AGENT_PLAN_STATUS_CHANNEL, recheck === true),
           planChoose: (choice) => liveAgentCall(IpcChannels.LIVE_AGENT_PLAN_CHOICE_CHANNEL, choice),
+          planVoiceCheck: async (run, onStep) => {
+            const channel = IpcChannels.LIVE_AGENT_PLAN_VOICE_CHECK_STEP_CHANNEL;
+            const step = (_event: unknown, value: unknown) => {
+              if (typeof value === "string" && value.length <= 32) onStep?.(value);
+            };
+            if (run && onStep) ipcRenderer.on(channel, step);
+            try {
+              return await liveAgentCall(
+                IpcChannels.LIVE_AGENT_PLAN_VOICE_CHECK_CHANNEL,
+                run === true,
+              );
+            } finally {
+              ipcRenderer.removeListener(channel, step);
+            }
+          },
           permissions: () => liveAgentCall(IpcChannels.LIVE_AGENT_PERMISSIONS_CHANNEL),
           permissionAction: async (name, action, practice) => {
             const channel = IpcChannels.LIVE_AGENT_PERMISSION_ACTION_CHANNEL;

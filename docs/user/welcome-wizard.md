@@ -80,6 +80,39 @@ terminal metadata while the terminal process can use them.
 reads **Continue without an agent**: setup goes on, and you can add an agent
 later in Settings > Providers.
 
+### Models
+
+Under each computer's agents, a **Models** block lists the three tracks that
+computer will use, each in order: **Daily** for everyday work, **Complex** for
+hard tasks and **Review** for the model that checks finished work. The lists
+are fitted to the agents that are ready, so they change as you sign in. Each
+line names its first three models, marks the first one **first** and counts the
+rest, as in **+1 more**. A model carries its maker's mark when Persi knows the
+maker.
+
+- With no agent ready, the block reads **Ready once an agent is signed in.**
+- A list that none of the ready agents can run reads **None of the ready
+  agents runs a model on this list.**
+- A review needs a model from a second family. With one family ready, the
+  Review line reads **No reviewer yet** and names two agents that would add
+  one. **Add one** moves to the first agent that is not ready.
+- A Complex track you emptied reads **No models.** and says where hard work
+  goes.
+
+Under a Daily line that names models, one sentence says what happens at a
+limit: **A thread on Daily stays on Daily when its model runs out.** In a
+project on Tracks, a Daily thread that reaches a limit waits when the limit
+resets soon. Otherwise Persi looks for the same model on another signed-in
+agent, then for another Daily model with room, and the thread waits when none
+has room. A Daily thread never moves to a model that is only on Complex or
+Review. A list entry stands for every release of its model: when an agent
+offers a newer release, the thread runs on that one, and **Settings > Models >
+Tracks** shows it as **Follows newest**.
+
+**Change** opens the **Settings > Models > Tracks** editor for that computer.
+Nothing is saved unless you change a list there, and the block adds no step:
+**Continue** works the same with or without it.
+
 ## Access
 
 The Access stage, titled **What agents can use**, is a list. Each row says

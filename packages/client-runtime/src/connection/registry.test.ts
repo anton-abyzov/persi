@@ -398,6 +398,7 @@ describe("EnvironmentRegistry", () => {
             RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.of({
               state: discoveryState,
               refresh: Effect.void,
+              refreshDue: Effect.void,
             }),
           ),
           Effect.forkScoped,
@@ -531,6 +532,7 @@ describe("EnvironmentRegistry", () => {
                   },
                 ),
               refresh: Effect.void,
+              refreshDue: Effect.void,
             }),
           ),
           Effect.forkScoped,

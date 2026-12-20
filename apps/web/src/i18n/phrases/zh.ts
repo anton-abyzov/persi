@@ -28,6 +28,7 @@ import { allowedDevicesZh } from "./allowedDevices/zh";
 import { phoneInstallsZh } from "./phoneInstalls/zh";
 import { featureLoadZh } from "./featureLoad/zh";
 import { connectAdminFiltersZh } from "./connectAdminFilters/zh";
+import { anotherAccountZh } from "./anotherAccount/zh";
 import { serverListZh } from "./serverList/zh";
 import { storageReclaimZh } from "./storageReclaim/zh";
 
@@ -51,6 +52,7 @@ export const zh: PhraseCatalog = {
   ...phoneInstallsZh,
   ...featureLoadZh,
   ...connectAdminFiltersZh,
+  ...anotherAccountZh,
   ...serverListZh,
   ...storageReclaimZh,
   ...handoffZh,
@@ -1599,8 +1601,21 @@ export const zh: PhraseCatalog = {
     "所选登录已不再有效，因此使用当前的 gh 登录。",
   "Use active login": "使用当前登录",
   "can't be used: {value}": "无法使用：{value}",
-  "{environmentVariable} is set on the server, so it overrides the account chosen here until it is unset.":
-    "服务器上设置了 {environmentVariable}，因此在取消设置之前，它会覆盖这里选择的账户。",
+  "{environmentVariable} is set on the server, so it overrides the host default. Repository rules still apply.":
+    "服务器上设置了 {environmentVariable}，它会覆盖主机的默认账户。仓库规则仍然生效。",
+  "Repository accounts": "仓库账户",
+  "Use owner/repo for one repository or owner/* for all its repositories. A repository rule takes priority across all worktrees.":
+    "使用 owner/repo 指定单个仓库，或使用 owner/* 指定该所有者的所有仓库。单个仓库的规则在所有工作树中优先。",
+  "Login unavailable": "账户不可用",
+  "Remove rule for {target}": "移除 {target} 的规则",
+  "Repository or owner": "仓库或所有者",
+  "Repository account": "仓库账户",
+  "Choose login": "选择账户",
+  "Account {number}": "账户 {number}",
+  "Update rule": "更新规则",
+  "Add rule": "添加规则",
+  "Enter owner/repo or owner/* without a URL.": "请输入 owner/repo 或 owner/*，不要包含网址。",
+  "Could not save this rule. Try again.": "无法保存此规则。请重试。",
   "When adding a machine, copy this machine's GitHub sign-in":
     "添加电脑时，复制这台电脑的 GitHub 登录",
   "The token goes to that machine's secret store over the tailnet and is used by Persi only. Off: a one-time code is offered first.":
@@ -3194,6 +3209,8 @@ export const zh: PhraseCatalog = {
   "Loading earlier steps…": "正在加载更早的步骤…",
   "Collapse · {label}": "折叠 · {label}",
   "Partial output retained": "已保留部分输出",
+  "Fork from the latest response": "从最新回复分叉",
+  "Forking is unavailable in this thread right now.": "此对话暂时无法分叉。",
   "Fork from this response": "从此回复分叉",
   Inherited: "继承",
   Synthetic: "合成",
@@ -3782,8 +3799,8 @@ export const zh: PhraseCatalog = {
     "只要有任何订阅的客户端保持连接，就允许有限的后台探测。",
   "Also pauses background probes when the host or client is on battery.":
     "当主机或客户端使用电池时也暂停后台探测。",
-  "Hide thinking, tool runs and in-between messages; one line per turn, opened on click":
-    "隐藏思考、工具运行和中间消息；每个轮次一行，点击展开",
+  "Show conversation and decisions. Choose Everything for activity.":
+    "显示对话和决策。选择“Everything”可查看活动记录。",
   "Fold finished turns and tool groups": "折叠已完成的轮次和工具组",
   "Open every turn, tool call and thought": "展开每个轮次、工具调用和思考",
   "In each project, matches recent change descriptions and change request titles.":
@@ -5550,6 +5567,8 @@ export const zh: PhraseCatalog = {
   "Add one": "添加一个",
   "+{n} more": "另外 {n} 个",
   "Ready once an agent is signed in.": "智能体登录后即可使用。",
+  "A thread on Daily stays on Daily when its model runs out.":
+    "“日常”轨道中的会话在模型用完额度后，仍留在“日常”轨道。",
   // 1398: the first feature guide and its offer.
   "Your first feature": "你的第一个功能",
   "Turn SpecWeave on": "开启 SpecWeave",
@@ -5823,8 +5842,8 @@ export const zh: PhraseCatalog = {
   Removed: "已移除",
   "Some configuration files could not be read, so this list may be incomplete. “Compare by AI tool” shows which.":
     "部分配置文件无法读取，因此列表可能不完整。“按 AI 工具比较”会显示是哪些。",
-  "Persi reads each tool's own configuration files on {machine}. It cannot tell whether a server is signed in or running.":
-    "Persi 会读取 {machine} 上各工具自己的配置文件。它无法判断服务器是否已登录或正在运行。",
+  "Persi reads each tool's configuration files on {machine}. These files show which servers are added. Checking sign-in is a separate step.":
+    "Persi 会读取 {machine} 上各工具的配置文件。这些文件会列出已添加的服务器。登录状态需要单独检查。",
   "Scanned {when}.": "扫描时间：{when}。",
   "No MCP servers yet.": "还没有 MCP 服务器。",
   "Where is the code?": "代码在哪里？",

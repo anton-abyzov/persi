@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   autoConnect: true,
   snapshot: null as unknown,
   register: vi.fn(),
+  refreshDue: vi.fn(),
   refresh: vi.fn(),
   skipped: [] as string[],
   declined: [] as string[],
@@ -41,10 +42,17 @@ vi.mock("../hooks/useSettings", () => ({
   useClientSettings: (select: (settings: { autoConnectPrivateMachines: boolean }) => boolean) =>
     select({ autoConnectPrivateMachines: state.autoConnect }),
 }));
-vi.mock("../state/relay", () => ({ relayEnvironmentDiscovery: { refresh: "refresh" } }));
+vi.mock("../state/relay", () => ({
+  relayEnvironmentDiscovery: { refresh: "refresh", refreshDue: "refreshDue" },
+}));
 vi.mock("../connection/catalog", () => ({ environmentCatalog: { register: "register" } }));
 vi.mock("../state/use-atom-command", () => ({
-  useAtomCommand: (command: string) => (command === "register" ? state.register : state.refresh),
+  useAtomCommand: (command: string) =>
+    command === "register"
+      ? state.register
+      : command === "refreshDue"
+        ? state.refreshDue
+        : state.refresh,
 }));
 vi.mock("../studio/fleetAutoConnect", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../studio/fleetAutoConnect")>()),
@@ -126,6 +134,7 @@ beforeEach(() => {
       ];
       return { _tag: "Success" };
     });
+  state.refreshDue.mockReset().mockResolvedValue({ _tag: "Success" });
   state.refresh.mockReset().mockResolvedValue({ _tag: "Success" });
 });
 
@@ -155,6 +164,7 @@ describe("GrantedAccountMachines", () => {
     await act(async () => requestAccountMachineConnect(["m5"]));
     expect(state.register).toHaveBeenCalledTimes(1);
     // A press reads no list again: other machine lists stay put.
+    expect(state.refreshDue).not.toHaveBeenCalled();
     expect(state.refresh).not.toHaveBeenCalled();
     await act(async () => renderer.unmount());
   });
@@ -287,7 +297,9 @@ describe("GrantedAccountMachines", () => {
     });
     await act(async () => renderer!.update(<Subject />));
     // The read ends without this component seeing it run: it still counts.
-    expect(state.refresh).toHaveBeenCalledTimes(1);
+    expect(state.refreshDue).toHaveBeenCalledTimes(1);
+    // A background lookup probes only machines that are due.
+    expect(state.refresh).not.toHaveBeenCalled();
     expect(state.register).toHaveBeenCalledTimes(1);
     await act(async () => renderer!.unmount());
   });
@@ -314,7 +326,8 @@ describe("GrantedAccountMachines", () => {
     await act(async () => {
       renderer = create(<Subject />);
     });
-    expect(state.refresh).toHaveBeenCalledTimes(1);
+    expect(state.refreshDue).toHaveBeenCalledTimes(1);
+    expect(state.refresh).not.toHaveBeenCalled();
     await act(async () => renderer!.unmount());
   });
 
@@ -325,6 +338,7 @@ describe("GrantedAccountMachines", () => {
     await act(async () => {
       renderer = create(<Subject />);
     });
+    expect(state.refreshDue).not.toHaveBeenCalled();
     expect(state.refresh).not.toHaveBeenCalled();
     await act(async () => renderer!.unmount());
   });

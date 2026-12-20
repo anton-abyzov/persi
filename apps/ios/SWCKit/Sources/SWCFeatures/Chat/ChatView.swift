@@ -68,6 +68,9 @@ private struct ChatScreen: View {
   /// How many of the newest transcript rows are laid out; "Show earlier"
   /// adds more.
   @State private var rowLimit = TranscriptWindow.step
+  @State private var earlier: EarlierRequest?
+  @State private var startedLoad: EarlierLoad?
+  @State private var readerMoved = false
   /// The composer's mic; words land in the draft unsent.
   @State private var dictation = SpeechDictation()
   @State private var composerSelection: TextSelection?
@@ -215,15 +218,19 @@ private struct ChatScreen: View {
 
   // MARK: Transcript
 
-  /// The rows at this chat's Show level (its thread's own, else the phone's
-  /// default): Results only and Folded steps fold each turn's steps behind one
-  /// row; Everything shows them all. A transcript cached mid-run shows settled.
+  /// Filter before the history window counts rows. Both project and personal
+  /// coordinators use the same Results only rules.
   private var visibleRows: [TranscriptRow] {
-    TranscriptFolding.rows(session.rows, detail: model.timelineDetail(for: target), isRunning: session.showsRunning, expandedFolds: expandedFolds)
+    TranscriptFolding.conversation(session.rows, detail: model.timelineDetail(for: target), isRunning: session.showsRunning, expandedFolds: expandedFolds, target: target)
   }
 
   private var transcript: some View {
-    ScrollView {
+    // Capture the task key at render time. A retiring task must not consume
+    // the next snapshot’s initial scan when readiness changes on appearance.
+    let load = EarlierLoad(session: session, request: earlier, detail: model.timelineDetail(for: target))
+    let rows = visibleRows
+    let typing = showsTyping(in: rows)
+    return ScrollView {
       LazyVStack(alignment: .leading, spacing: WeaveSpacing.s4) {
         if case let .project(project) = target {
           LinkedCoordinatorBanner(project: project, coveredMachine: connectionNotice?.coveredMachine)
@@ -238,27 +245,21 @@ private struct ChatScreen: View {
               .accessibilityLabel("Loading messages")
             recoveryButton
           }
-        } else if session.rows.isEmpty {
+        } else if rows.isEmpty && session.historyCursor == nil {
           if let error = session.loadError {
             loadFailedTranscript(error)
           } else {
             emptyTranscript
           }
         }
-        let window = TranscriptWindow.shown(visibleRows, limit: rowLimit)
-        if window.hidden > 0 {
-          Button("Show earlier messages") {
-            var change = Transaction()
-            change.disablesAnimations = true
-            withTransaction(change) { rowLimit += TranscriptWindow.step }
+        let window = TranscriptWindow.shown(rows, limit: rowLimit)
+        if window.hidden > 0 || session.historyCursor != nil {
+          EarlierMessagesButton(session: session, hidden: window.hidden) {
+            readerMoved = false
+            isNearBottom = false
+            earlier = EarlierRequest(generation: session.historyGeneration, detail: model.timelineDetail(for: target), hidden: window.hidden)
+            rowLimit += TranscriptWindow.step
           }
-          .font(.weave(.callout))
-          .foregroundStyle(Color.weave.muted)
-          .buttonStyle(.plain)
-          .frame(maxWidth: .infinity, minHeight: WeaveSize.minTap)
-          .contentShape(Rectangle())
-          .accessibilityHint("\(window.hidden) earlier messages")
-          .accessibilityIdentifier("chat.showEarlier")
         }
         ForEach(window.rows) { row in
           TranscriptRowView(
@@ -278,7 +279,7 @@ private struct ChatScreen: View {
           )
           .id(row.id)
         }
-        if showsTyping {
+        if typing {
           TypingIndicator()
             .padding(.leading, WeaveSpacing.contentInset - WeaveSpacing.gutter)
             .id(Self.typingId)
@@ -294,7 +295,23 @@ private struct ChatScreen: View {
       .padding(.bottom, WeaveSpacing.s4)
     }
     .scrollPosition($position)
-    .defaultScrollAnchor(session.rows.isEmpty ? .top : .bottom)
+    .onScrollPhaseChange { _, phase in
+      if phase == .interacting { readerMoved = true }
+    }
+    .onChange(of: model.timelineDetail(for: target)) {
+      earlier = nil
+      rowLimit = TranscriptWindow.step
+    }
+    .task(id: load) {
+      guard load.shouldStart(after: startedLoad) else { return }
+      startedLoad = load
+      await load.run(session: session, engine: model.engine, rows: { visibleRows }) { id in
+        guard !Task.isCancelled, !readerMoved else { return }
+        rowLimit = TranscriptWindow.limit(revealing: id, in: visibleRows, current: rowLimit)
+        position.scrollTo(id: id, anchor: .top)
+      }
+    }
+    .defaultScrollAnchor(rows.isEmpty ? .top : .bottom)
     .scrollDismissesKeyboard(.interactively)
     // A tap on the conversation puts the keyboard away, even when there is
     // too little to scroll.
@@ -314,7 +331,7 @@ private struct ChatScreen: View {
       // The thread's model changed: a sent model is now either applied or overruled.
       router.sentModels[target] = nil
     }
-    .onChange(of: tailSignature) {
+    .onChange(of: TranscriptTail.signature(rows, showsTyping: typing)) {
       guard isNearBottom else { return }
       withTransaction(TranscriptTail.follow) { position.scrollTo(edge: .bottom) }
     }
@@ -591,15 +608,10 @@ private struct ChatScreen: View {
 
   /// Typing dots while a run is active and no reply is streaming yet; never
   /// over a transcript cached mid-run.
-  private var showsTyping: Bool {
+  private func showsTyping(in rows: [TranscriptRow]) -> Bool {
     guard session.showsRunning else { return false }
-    if case let .assistant(_, streaming) = session.rows.last?.kind, streaming { return false }
+    if case let .assistant(_, streaming) = rows.last?.kind, streaming { return false }
     return true
-  }
-
-  /// Changes whenever the bottom of the transcript changes.
-  private var tailSignature: String {
-    TranscriptTail.signature(session.rows, showsTyping: showsTyping)
   }
 
   // MARK: Header
@@ -894,7 +906,8 @@ private struct ChatScreen: View {
   private var workingAgents: Int {
     switch target {
     case let .aide(project), let .project(project):
-      return model.threads(in: project).count { $0.activity == .working }
+      // "N agents working" tells working from not only: waiting counts.
+      return model.threads(in: project).count(where: \.countsAsWorking)
     case .thread:
       return session.rows.count(where: \.isRunningSubagent)
     }
@@ -1156,7 +1169,7 @@ private struct ChatScreen: View {
   private func openThreadLink(_ url: URL, in row: TranscriptRow) {
     let markdown: String? = switch row.kind {
     case let .user(text, _, _): text
-    case let .assistant(text, _): text
+    case let .assistant(text, _), let .notice(text): text
     default: nil
     }
     openThreadLink(url, markdown: markdown)
@@ -1379,7 +1392,7 @@ private struct ChatScreen: View {
     let sendId = UUID()
     router.lastSendIds[target] = sendId
     session.lastError = nil
-    isNearBottom = true
+    isNearBottom = TranscriptTail.followsSend(nearBottom: isNearBottom, composerFocused: composerFocused)
     let target = target
     Task {
       do {

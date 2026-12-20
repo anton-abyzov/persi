@@ -48,12 +48,9 @@ import {
 
 import { useLocalStorage } from "../../../hooks/useLocalStorage";
 import { PULL_REQUEST_STATE_PRESENTATION } from "../../pullRequest/pullRequestIcons";
-import { useNowMinute } from "../../../hooks/useNowMinute";
+import { useLifecycleNow } from "../../../hooks/useLifecycleNow";
 import { sessionStateSince } from "../../../studio/overviewModel";
-import {
-  threadAttentionNote,
-  type ProjectThreadGroup,
-} from "../../../studio/projectWorkspaceModel";
+import { threadAttentionNote } from "../../../studio/projectWorkspaceModel";
 import { paneWords, withPinnedTopics } from "../../../studio/assistantTerms";
 import { threadLocation } from "../../../studio/threadLocation";
 import { paneAsks } from "../../../studio/threadsPaneAsks";
@@ -82,15 +79,12 @@ import {
   threadToneShowsDot,
   compactAge,
   modelLabel,
-  nowFromMinute,
   THREAD_GROUP_PAGE,
-  THREAD_GROUP_PAGE_STEP,
   type ThreadPaneGroup,
   THREAD_GROUPS_FOLDED_BY_DEFAULT,
   THREAD_SORT_LABELS,
   THREAD_SORTS,
   THREAD_TONE_LABELS,
-  attentionActionWord,
   hiddenWaiting,
   threadRowLead,
   threadAttentionOpenTarget,
@@ -113,7 +107,6 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../../ui/menu";
-import { Button } from "../../ui/button";
 import { toastManager } from "../../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { ModelBadgeMark, ThreadModelBadge, useProviderEntriesByEnvironment } from "./ModelBadge";
@@ -126,6 +119,8 @@ import { Tip } from "./Tip";
 import type { ResolveNotice } from "../../../studio/projectThreadResolution";
 import { ThreadRowRequests } from "./ThreadRowRequests";
 import { ThreadUnpinButton, threadRowMenuHandlers } from "./threadRowMenu";
+import { ThreadGroupPager } from "./ThreadGroupPager";
+import { failureTimeResolver, foldOlderFailures } from "../../../studio/failedThreadFold";
 import { UnplannedThreadChip, UnplannedThreadsFilter } from "./UnplannedThreads";
 import { useUnplannedNotice } from "../../../studio/unplannedNotice";
 import { HandoffRowAction, HandoffRowBadge } from "../../handoff/HandoffBadge";
@@ -171,22 +166,47 @@ function depNodeDotTone(status: DependencyNodeStatus): string {
     case "unknown":
       return "unknown";
     case "stopped":
+    case "paused":
+    case "planned":
       return "idle";
   }
 }
 
-function displayedDependencyNodes(dep: ThreadDependencySummary | undefined): {
+export function displayedDependencyNodes(dep: ThreadDependencySummary | undefined): {
   readonly nodes: readonly ThreadDependencyNode[];
   readonly chain: boolean;
   readonly overflow: number;
 } {
   if (!dep || dep.activeNodes.length === 0) return { nodes: [], chain: false, overflow: 0 };
   if (dep.primaryChain.length > 1) {
+    const displayedKeys = new Set(dep.primaryChain.map((node) => node.key));
+    const overflow = dep.activeNodes.reduce(
+      (count, node) => count + (displayedKeys.has(node.key) ? 0 : 1),
+      0,
+    );
     return {
       nodes: dep.primaryChain,
       chain: true,
-      overflow: Math.max(0, dep.activeNodes.length - dep.primaryChain.length),
+      overflow,
     };
+  }
+  if (dep.primaryChain.length === 1 && dep.primaryChain[0]?.kind === "external_wait") {
+    const primary = dep.primaryChain[0];
+    const peerChild = dep.nodes.find(
+      (node) => node.parentKey === primary.key && node.kind === "thread_wait",
+    );
+    if (peerChild) {
+      const displayedKeys = new Set([primary.key, peerChild.key]);
+      const overflow = dep.activeNodes.reduce(
+        (count, node) => count + (displayedKeys.has(node.key) ? 0 : 1),
+        0,
+      );
+      return {
+        nodes: [primary, peerChild],
+        chain: true,
+        overflow,
+      };
+    }
   }
   const limit = 3;
   return {
@@ -312,7 +332,7 @@ export function ThreadsPane({
   const router = useRouter();
   const say = paneWords(props.personal);
   const tx = useTx();
-  const now = nowFromMinute(useNowMinute());
+  const now = useLifecycleNow(props.allShells ?? allThreads);
   const delegation = useMemo(() => props.delegation?.(now), [props.delegation, now]);
   const [sortBy, setSortBy] = useLocalStorage<ThreadSort, ThreadSort>(
     SORT_STORAGE_KEY,
@@ -329,7 +349,7 @@ export function ThreadsPane({
     "list",
     ViewSchema,
   );
-  const [idleTriage, setIdleTriage] = useState<"all" | "attention" | "ready">("all");
+  const [idleTriage, setIdleTriage] = useState<"all" | "ready" | "unverified">("all");
   const setGroupFolded = (group: ThreadPaneGroup["group"], fold: boolean) =>
     setFolded((current) =>
       fold
@@ -347,7 +367,13 @@ export function ThreadsPane({
   });
   const findKeys = useFinderThreadKeys(allThreads, query);
   const findButtonRef = useRef<HTMLButtonElement>(null);
-  const [limits, setLimits] = useState<Partial<Record<ThreadPaneGroup["group"], number>>>({});
+  const [limits, setLimits] = useState<Readonly<Record<string, number>>>({});
+  // Failures older than 7 days wait behind one line; it starts folded in every window.
+  const [olderFailedOpen, setOlderFailedOpen] = useState(false);
+  const failedAt = useMemo(
+    () => failureTimeResolver(props.allShells ?? allThreads, delegation),
+    [props.allShells, allThreads, delegation],
+  );
   // With the project on one machine the composer already names it, so rows stay quiet.
   // Once it lives on several, every row names its own, so rows compare at a glance.
   const multiMachine =
@@ -628,6 +654,7 @@ export function ThreadsPane({
         props.attention,
         delegation,
         dependencies,
+        now,
       ),
     [
       allThreads,
@@ -637,6 +664,7 @@ export function ThreadsPane({
       props.attention,
       delegation,
       dependencies,
+      now,
     ],
   );
   const groups = useMemo(() => {
@@ -713,33 +741,30 @@ export function ThreadsPane({
       }))
     : groups;
   const matches = shownGroups.reduce((sum, group) => sum + group.threads.length, 0);
-  const idleGroupThreads = shownGroups.find((entry) => entry.group === "Idle")?.threads ?? [];
+  const finishedGroupThreads =
+    shownGroups.find((entry) => entry.group === "Finished")?.threads ?? [];
   const idleTriageAvailability = useMemo(() => {
-    if (idleGroupThreads.length <= 1) return { attention: 0, ready: 0 };
-    let attention = 0;
+    if (finishedGroupThreads.length <= 1) return { ready: 0, unverified: 0 };
     let ready = 0;
-    for (const thread of idleGroupThreads) {
+    let unverified = 0;
+    for (const thread of finishedGroupThreads) {
       const reason = resolveIdleReason(
         thread,
         delegation?.get(`${thread.environmentId}:${thread.id}`),
+        now,
       );
-      if (
-        reason.kind === "failed" ||
-        reason.kind === "stalled" ||
-        reason.kind === "stopped" ||
-        reason.kind === "held"
-      ) {
-        attention += 1;
-      } else if (reason.kind === "ready_to_resolve") {
+      if (reason.kind === "ready_to_resolve") {
         ready += 1;
+      } else {
+        unverified += 1;
       }
     }
-    return { attention, ready };
-  }, [idleGroupThreads, delegation]);
+    return { ready, unverified };
+  }, [finishedGroupThreads, delegation, now]);
   useEffect(() => {
-    if (idleTriage === "attention" && idleTriageAvailability.attention === 0) {
+    if (idleTriage === "ready" && idleTriageAvailability.ready === 0) {
       setIdleTriage("all");
-    } else if (idleTriage === "ready" && idleTriageAvailability.ready === 0) {
+    } else if (idleTriage === "unverified" && idleTriageAvailability.unverified === 0) {
       setIdleTriage("all");
     }
   }, [idleTriage, idleTriageAvailability]);
@@ -770,7 +795,6 @@ export function ThreadsPane({
   );
   const canonicalStatuses = useMemo(() => {
     const map = new Map<string, CanonicalThreadStatus>();
-    if (viewMode !== "timeline") return map;
     for (const thread of timelineThreads) {
       const key = `${thread.environmentId}:${thread.id}`;
       const root = props.attention?.roots.find(
@@ -786,18 +810,19 @@ export function ThreadsPane({
           delegation: delegation?.get(key),
           runningSubagents: props.runningSubagents?.get(key),
           dependencies: dependencies.get(key),
+          nowMs: now,
         }),
       );
     }
     return map;
   }, [
-    viewMode,
     timelineThreads,
     props.attention,
     unreachable,
     delegation,
     props.runningSubagents,
     dependencies,
+    now,
   ]);
   const matchingRemoteWorkers =
     activeMenuFilters === 0
@@ -809,6 +834,8 @@ export function ThreadsPane({
   // A filter is a lasting focus, so Resolved stays folded and paging stays on. A search or
   // the unplanned list looks inside everything, because a hidden match would read as none.
   const openEverything = searching || showUnplannedOnly;
+  const foldOptions = { nowMs: now, showAll: openEverything, timeOf: failedAt };
+  const sections = foldOlderFailures(shownGroups, foldOptions);
   const offerStarters =
     allThreads.length === 0 &&
     props.starters != null &&
@@ -1047,6 +1074,7 @@ export function ThreadsPane({
                     shownWaiting,
                     delegation,
                     dependencies,
+                    now,
                   ),
                 )}
                 asks={asks}
@@ -1321,87 +1349,84 @@ export function ThreadsPane({
             say={say}
           />
         ) : null}
-        {(offerStarters || viewMode === "timeline" ? [] : shownGroups).map(({ group, threads }) => {
+        {(offerStarters || viewMode === "timeline" ? [] : sections).map((section) => {
+          const { group, threads, key, total, older } = section;
           // A group with nothing in it takes no room; the summary line says what is quiet.
-          if (threads.length === 0) return null;
-          const idleMeta =
-            group === "Idle"
+          // The older failures fold away with their group.
+          if (total === 0 || (older && folded.includes(group))) return null;
+          const finishedMeta =
+            group === "Finished"
               ? threads.map((thread) => ({
                   thread,
                   reason: resolveIdleReason(
                     thread,
                     delegation?.get(`${thread.environmentId}:${thread.id}`),
+                    now,
                   ),
                 }))
               : null;
-          const idleAttentionCount =
-            idleMeta?.filter(
-              ({ reason }) =>
-                reason.kind === "failed" ||
-                reason.kind === "stalled" ||
-                reason.kind === "stopped" ||
-                reason.kind === "held",
-            ).length ?? 0;
-          const idleReadyCount =
-            idleMeta?.filter(({ reason }) => reason.kind === "ready_to_resolve").length ?? 0;
+          const finishedReadyCount =
+            finishedMeta?.filter(({ reason }) => reason.kind === "ready_to_resolve").length ?? 0;
+          const finishedUnverifiedCount =
+            finishedMeta?.filter(({ reason }) => reason.kind !== "ready_to_resolve").length ?? 0;
           const showIdleTriage =
-            group === "Idle" &&
+            group === "Finished" &&
             threads.length > 1 &&
-            (idleAttentionCount > 0 || idleReadyCount > 0);
+            finishedReadyCount > 0 &&
+            finishedUnverifiedCount > 0;
           const activeIdleTriage = !showIdleTriage
             ? "all"
-            : idleTriage === "attention" && idleAttentionCount === 0
+            : idleTriage === "ready" && finishedReadyCount === 0
               ? "all"
-              : idleTriage === "ready" && idleReadyCount === 0
+              : idleTriage === "unverified" && finishedUnverifiedCount === 0
                 ? "all"
                 : idleTriage;
           const visibleThreads =
-            group === "Idle" && idleMeta && activeIdleTriage !== "all"
-              ? idleMeta
+            group === "Finished" && finishedMeta && activeIdleTriage !== "all"
+              ? finishedMeta
                   .filter(({ reason }) =>
-                    activeIdleTriage === "attention"
-                      ? reason.kind === "failed" ||
-                        reason.kind === "stalled" ||
-                        reason.kind === "stopped" ||
-                        reason.kind === "held"
-                      : reason.kind === "ready_to_resolve",
+                    activeIdleTriage === "ready"
+                      ? reason.kind === "ready_to_resolve"
+                      : reason.kind !== "ready_to_resolve",
                   )
                   .map(({ thread }) => thread)
               : threads;
-          const limit = openEverything
-            ? visibleThreads.length
-            : (limits[group] ?? THREAD_GROUP_PAGE);
+          const limit = openEverything ? visibleThreads.length : (limits[key] ?? THREAD_GROUP_PAGE);
           const rows = visibleThreads.slice(0, limit);
           const hidden = visibleThreads.length - rows.length;
-          const slug = group.replace(/\s+/g, "-").toLowerCase();
+          const slug = key.replace(/\s+/g, "-").toLowerCase();
           const headingId = `sws-threads-${slug}`;
           const listId = `sws-threads-${slug}-list`;
           // A search looks inside folded groups too; hiding a match would read as "not found".
-          const isFolded = !openEverything && folded.includes(group);
+          const isFolded = older ? !olderFailedOpen : !openEverything && folded.includes(group);
+          const toggle = older
+            ? () => setOlderFailedOpen(isFolded)
+            : () => setGroupFolded(group, !isFolded);
           return (
             <section
               className="sws-thread-group"
-              key={group}
+              key={key}
               aria-labelledby={headingId}
               data-group={group}
+              data-older-failures={older || undefined}
             >
               <h3 id={headingId}>
                 <button
                   type="button"
-                  className="sws-group-bar"
+                  className={older ? "sws-group-bar sws-group-bar-older" : "sws-group-bar"}
                   aria-expanded={!isFolded}
                   aria-controls={isFolded ? undefined : listId}
                   // A search opens every group on purpose; folding one then would change
                   // nothing on screen and still be remembered.
                   aria-disabled={openEverything || undefined}
-                  onClick={openEverything ? undefined : () => setGroupFolded(group, !isFolded)}
+                  onClick={openEverything ? undefined : toggle}
                 >
                   {isFolded ? <ChevronRightIcon aria-hidden /> : <ChevronDownIcon aria-hidden />}
-                  {threadGroupHeading(group)}
+                  {older ? null : threadGroupHeading(group)}
                   <span className="sws-group-count">
-                    {threads.length}
-                    {openEverything ? " shown" : ""}
-                    <span className="sr-only">{say(" threads")}</span>
+                    {total}
+                    {older ? " older" : openEverything ? " shown" : ""}
+                    <span className="sr-only">{say(older ? " failed threads" : " threads")}</span>
                   </span>
                 </button>
               </h3>
@@ -1411,7 +1436,7 @@ export function ThreadsPane({
                     <div
                       className="sws-idle-triage"
                       role="group"
-                      aria-label={say("Filter idle threads")}
+                      aria-label={say("Filter finished threads")}
                       data-idle-triage
                     >
                       <button
@@ -1423,19 +1448,7 @@ export function ThreadsPane({
                       >
                         All <span className="sws-filter-count">{threads.length}</span>
                       </button>
-                      {idleAttentionCount > 0 ? (
-                        <button
-                          type="button"
-                          className="sws-idle-triage-choice"
-                          aria-pressed={activeIdleTriage === "attention"}
-                          data-idle-triage-choice="attention"
-                          onClick={() => setIdleTriage("attention")}
-                        >
-                          Failed &amp; stopped{" "}
-                          <span className="sws-filter-count">{idleAttentionCount}</span>
-                        </button>
-                      ) : null}
-                      {idleReadyCount > 0 ? (
+                      {finishedReadyCount > 0 ? (
                         <button
                           type="button"
                           className="sws-idle-triage-choice"
@@ -1444,7 +1457,19 @@ export function ThreadsPane({
                           onClick={() => setIdleTriage("ready")}
                         >
                           Ready to resolve{" "}
-                          <span className="sws-filter-count">{idleReadyCount}</span>
+                          <span className="sws-filter-count">{finishedReadyCount}</span>
+                        </button>
+                      ) : null}
+                      {finishedUnverifiedCount > 0 ? (
+                        <button
+                          type="button"
+                          className="sws-idle-triage-choice"
+                          aria-pressed={activeIdleTriage === "unverified"}
+                          data-idle-triage-choice="unverified"
+                          onClick={() => setIdleTriage("unverified")}
+                        >
+                          Unverified{" "}
+                          <span className="sws-filter-count">{finishedUnverifiedCount}</span>
                         </button>
                       ) : null}
                     </div>
@@ -1466,9 +1491,11 @@ export function ThreadsPane({
                         delegation: rowDelegation,
                         runningSubagents: subagentsWorking,
                         dependencies: rowDependencies,
+                        nowMs: now,
                       };
+                      const canonical = canonicalStatuses.get(rowKey);
                       const ownTone = threadTone(thread, hostOffline, statusContext);
-                      // An idle thread says what its children leave (waiting on, stalled, unread);
+                      // A quiet thread says what its children leave (waiting on, stalled, unread);
                       // else a subagent's question puts its parent here and the row says which one.
                       const lead = threadRowLead(
                         thread,
@@ -1480,7 +1507,10 @@ export function ThreadsPane({
                         dependencies,
                       );
                       const idleReason =
-                        group === "Idle" ? resolveIdleReason(thread, rowDelegation) : null;
+                        canonical?.idleReason ??
+                        (group === "Finished" || group === "Failed" || group === "Stopped"
+                          ? resolveIdleReason(thread, rowDelegation, now)
+                          : null);
                       const tone = lead.tone;
                       const entry =
                         entriesByEnvironment
@@ -1522,7 +1552,12 @@ export function ThreadsPane({
                               ),
                               subagentsWorking,
                             ));
-                      const rowStatus = statusWord === group ? null : statusWord;
+                      const rowStatus =
+                        statusWord === group ||
+                        (idleReason?.kind === "ready_to_resolve" &&
+                          statusWord?.startsWith("Ready to resolve"))
+                          ? null
+                          : statusWord;
                       const location = locate(thread);
                       // A thread that runs away from home says so even in a one-machine project.
                       const machine = multiMachine || location.moved ? location : null;
@@ -1575,6 +1610,7 @@ export function ThreadsPane({
                                           const blocker =
                                             lead.tip ??
                                             threadAttentionNote(thread) ??
+                                            canonical?.detail ??
                                             (idleReason?.kind === "failed" ||
                                             idleReason?.kind === "stopped"
                                               ? idleReason.detail
@@ -1629,7 +1665,9 @@ export function ThreadsPane({
                                           className="sws-idle-cue"
                                           data-idle-reason="ready_to_resolve"
                                         >
-                                          Ready to resolve · {idleReason.label}
+                                          {idleReason.label.startsWith("Ready to resolve")
+                                            ? idleReason.label
+                                            : `Ready to resolve · ${idleReason.label}`}
                                         </span>
                                       </Tip>
                                     ) : null}
@@ -1693,7 +1731,12 @@ export function ThreadsPane({
                                 </Tooltip>
                               ) : null}
                               <span className="sr-only">
-                                , {lead.spoken ?? THREAD_TONE_LABELS[tone]}, {label.full}, updated
+                                ,{" "}
+                                {lead.spoken ??
+                                  rowStatus ??
+                                  canonical?.label ??
+                                  THREAD_TONE_LABELS[tone]}
+                                , {label.full}, updated
                               </span>
                               <time className="sws-thread-age" dateTime={sessionStateSince(thread)}>
                                 {compactAge(sessionStateSince(thread), now)}
@@ -1816,6 +1859,17 @@ export function ThreadsPane({
                                   {displayed.nodes.map((node, idx) => {
                                     const clickable =
                                       node.threadId !== null && node.environmentId !== null;
+                                    const inactivePeerDetail =
+                                      (node.kind === "thread_wait" || node.kind === "subagent") &&
+                                      node.detail &&
+                                      node.status !== "working" &&
+                                      node.status !== "waiting" &&
+                                      node.status !== "needs_you"
+                                        ? node.detail
+                                        : null;
+                                    const chipText = inactivePeerDetail
+                                      ? `${node.label} · ${inactivePeerDetail}`
+                                      : node.label;
                                     const chip = clickable ? (
                                       <button
                                         type="button"
@@ -1831,7 +1885,7 @@ export function ThreadsPane({
                                           data-tone={depNodeDotTone(node.status)}
                                           aria-hidden
                                         />
-                                        <span>{node.label}</span>
+                                        <span>{chipText}</span>
                                       </button>
                                     ) : (
                                       <span
@@ -1844,7 +1898,7 @@ export function ThreadsPane({
                                           data-tone={depNodeDotTone(node.status)}
                                           aria-hidden
                                         />
-                                        <span>{node.label}</span>
+                                        <span>{chipText}</span>
                                       </span>
                                     );
                                     return (
@@ -1878,38 +1932,16 @@ export function ThreadsPane({
                   </div>
                 </>
               )}
-              {isFolded ? null : hidden > 0 ? (
-                <Button
-                  variant="outline"
-                  size="xs"
-                  className="mx-auto mt-0.5 mb-1 flex w-fit"
-                  data-thread-group-pager
-                  onClick={() =>
-                    setLimits((previous) => ({
-                      ...previous,
-                      [group]: limit + THREAD_GROUP_PAGE_STEP,
-                    }))
-                  }
-                >
-                  Show more
-                  <span className="sr-only">
-                    , {Math.min(hidden, THREAD_GROUP_PAGE_STEP)} of {hidden} hidden{" "}
-                    {threadGroupHeading(group)} threads
-                  </span>
-                </Button>
-              ) : !openEverything && visibleThreads.length > THREAD_GROUP_PAGE ? (
-                <Button
-                  variant="outline"
-                  size="xs"
-                  className="mx-auto mt-0.5 mb-1 flex w-fit"
-                  data-thread-group-pager
-                  onClick={() =>
-                    setLimits((previous) => ({ ...previous, [group]: THREAD_GROUP_PAGE }))
-                  }
-                >
-                  Show fewer
-                </Button>
-              ) : null}
+              {isFolded ? null : (
+                <ThreadGroupPager
+                  available={visibleThreads.length}
+                  limit={limit}
+                  hidden={hidden}
+                  label={older ? `older ${threadGroupHeading(group)}` : threadGroupHeading(group)}
+                  canShowFewer={!openEverything}
+                  onLimit={(next) => setLimits((previous) => ({ ...previous, [key]: next }))}
+                />
+              )}
             </section>
           );
         })}

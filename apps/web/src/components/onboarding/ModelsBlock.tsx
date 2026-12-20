@@ -167,6 +167,12 @@ export function ModelsBlock(props: {
       }),
     [config?.providers, settings],
   );
+  // The sentence is about a thread on the Daily track: it shows only under a Daily line that
+  // names models, on a machine whose threads run on tracks (One model reads no track).
+  const saysLimitRule =
+    settings?.threadModelMode !== "model" &&
+    models.kind === "lines" &&
+    models.lines.some((line) => line.track === "daily" && line.kind === "models");
   const [editing, setEditing] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const scope = useMemo<SettingsScopeSearch>(
@@ -211,6 +217,12 @@ export function ModelsBlock(props: {
           ))}
         </dl>
       )}
+      {saysLimitRule ? (
+        // Held to the runtime's rule at a limit by firstRunModels.fallback.test.ts.
+        <p className="mt-2 text-xs text-muted-foreground" data-models-rule>
+          {tx("A thread on Daily stays on Daily when its model runs out.")}
+        </p>
+      ) : null}
       {editing ? (
         <Dialog open onOpenChange={(open) => (open ? null : setEditing(false))}>
           <DialogPopup className="w-[min(760px,calc(100vw-32px))] max-w-none" data-models-editor>

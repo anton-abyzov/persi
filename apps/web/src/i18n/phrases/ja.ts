@@ -28,6 +28,7 @@ import { allowedDevicesJa } from "./allowedDevices/ja";
 import { phoneInstallsJa } from "./phoneInstalls/ja";
 import { featureLoadJa } from "./featureLoad/ja";
 import { connectAdminFiltersJa } from "./connectAdminFilters/ja";
+import { anotherAccountJa } from "./anotherAccount/ja";
 import { serverListJa } from "./serverList/ja";
 import { storageReclaimJa } from "./storageReclaim/ja";
 
@@ -51,6 +52,7 @@ export const ja: PhraseCatalog = {
   ...phoneInstallsJa,
   ...featureLoadJa,
   ...connectAdminFiltersJa,
+  ...anotherAccountJa,
   ...serverListJa,
   ...storageReclaimJa,
   ...handoffJa,
@@ -1658,8 +1660,22 @@ export const ja: PhraseCatalog = {
     "選んだログインはサインインが切れているため、アクティブな gh ログインを使います。",
   "Use active login": "アクティブなログインを使う",
   "can't be used: {value}": "使用できません: {value}",
-  "{environmentVariable} is set on the server, so it overrides the account chosen here until it is unset.":
-    "サーバーで {environmentVariable} が設定されているため、解除されるまでここで選んだアカウントより優先されます。",
+  "{environmentVariable} is set on the server, so it overrides the host default. Repository rules still apply.":
+    "サーバーに {environmentVariable} が設定されているため、ホストの既定のアカウントより優先されます。リポジトリのルールは引き続き適用されます。",
+  "Repository accounts": "リポジトリのアカウント",
+  "Use owner/repo for one repository or owner/* for all its repositories. A repository rule takes priority across all worktrees.":
+    "特定のリポジトリには owner/repo を、同じ所有者の全リポジトリには owner/* を使います。すべてのワークツリーで個別のリポジトリのルールが優先されます。",
+  "Login unavailable": "アカウントを利用できません",
+  "Remove rule for {target}": "{target} のルールを削除",
+  "Repository or owner": "リポジトリまたは所有者",
+  "Repository account": "リポジトリのアカウント",
+  "Choose login": "アカウントを選択",
+  "Account {number}": "アカウント {number}",
+  "Update rule": "ルールを更新",
+  "Add rule": "ルールを追加",
+  "Enter owner/repo or owner/* without a URL.":
+    "URL を含めずに owner/repo または owner/* を入力してください。",
+  "Could not save this rule. Try again.": "ルールを保存できませんでした。もう一度お試しください。",
   "When adding a machine, copy this machine's GitHub sign-in":
     "マシンを追加するときに、このマシンの GitHub サインインをコピーする",
   "The token goes to that machine's secret store over the tailnet and is used by Persi only. Off: a one-time code is offered first.":
@@ -3311,6 +3327,8 @@ export const ja: PhraseCatalog = {
   "Loading earlier steps…": "以前のステップを読み込み中…",
   "Collapse · {label}": "折りたたむ · {label}",
   "Partial output retained": "一部の出力を保持",
+  "Fork from the latest response": "最新の応答から分岐",
+  "Forking is unavailable in this thread right now.": "現在、この会話からは分岐できません。",
   "Fork from this response": "この応答から分岐",
   Inherited: "継承",
   Synthetic: "合成",
@@ -3921,8 +3939,8 @@ export const ja: PhraseCatalog = {
     "購読中のクライアントが接続している間は、範囲を限定したバックグラウンド確認を許可します。",
   "Also pauses background probes when the host or client is on battery.":
     "ホストまたはクライアントがバッテリー駆動のときもバックグラウンド確認を一時停止します。",
-  "Hide thinking, tool runs and in-between messages; one line per turn, opened on click":
-    "思考、ツール実行、途中のメッセージを非表示にし、ターンごとに 1 行にまとめてクリックで開きます",
+  "Show conversation and decisions. Choose Everything for activity.":
+    "会話と決定事項を表示します。アクティビティを表示するには「Everything」を選択してください。",
   "Fold finished turns and tool groups": "完了したターンとツールのグループを折りたたむ",
   "Open every turn, tool call and thought": "すべてのターン、ツール呼び出し、思考を展開する",
   "In each project, matches recent change descriptions and change request titles.":
@@ -5788,6 +5806,8 @@ export const ja: PhraseCatalog = {
   "Add one": "追加する",
   "+{n} more": "ほか {n} 件",
   "Ready once an agent is signed in.": "エージェントがサインインすると使えます。",
+  "A thread on Daily stays on Daily when its model runs out.":
+    "「日常」トラックのスレッドは、モデルが上限に達しても「日常」にとどまります。",
   // 1398: the first feature guide and its offer.
   "Your first feature": "最初の機能",
   "Turn SpecWeave on": "SpecWeave をオンにする",
@@ -6080,8 +6100,8 @@ export const ja: PhraseCatalog = {
   Removed: "削除しました",
   "Some configuration files could not be read, so this list may be incomplete. “Compare by AI tool” shows which.":
     "一部の設定ファイルを読み取れなかったため、この一覧は不完全な可能性があります。「AI ツール別に比較」でどれかを確認できます。",
-  "Persi reads each tool's own configuration files on {machine}. It cannot tell whether a server is signed in or running.":
-    "Persi は {machine} 上の各ツール自身の設定ファイルを読み取ります。サーバーがサインイン済みか、実行中かは判別できません。",
+  "Persi reads each tool's configuration files on {machine}. These files show which servers are added. Checking sign-in is a separate step.":
+    "Persi は {machine} 上の各ツールの設定ファイルを読み取ります。設定ファイルには追加済みのサーバーが記載されています。サインインの状態は別途確認します。",
   "Scanned {when}.": "スキャン日時: {when}。",
   "No MCP servers yet.": "まだ MCP サーバーがありません。",
   "Where is the code?": "コードはどこにありますか？",

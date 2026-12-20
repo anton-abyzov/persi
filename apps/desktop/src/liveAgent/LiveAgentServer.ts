@@ -28,6 +28,7 @@ import {
 import {
   LIVE_AGENT_DECIDE_TIMEOUT_MS,
   LIVE_AGENT_MAX_STREAM_LINE,
+  LIVE_AGENT_CONFIG_KEY_SOURCES_QUERY,
   LIVE_AGENT_ROUTES,
   parseVisionModels,
   parseVoiceSample,
@@ -42,6 +43,13 @@ import {
   parseSpeechSecret,
   parseStatusResponse,
   parseStreamChunk,
+  parseVoiceChunk,
+  parseVoiceOpen,
+  parseVoiceSend,
+  LIVE_AGENT_VOICE_MAX_LINE,
+  type LiveAgentVoiceChunk,
+  type LiveAgentVoiceEndReason,
+  type LiveAgentVoiceSend,
   type LiveAgentBridgeError,
   type LiveAgentBridgeResult,
   type LiveAgentConfig,
@@ -59,6 +67,24 @@ import {
   type StreamEndReason,
   type LiveAgentTurnError,
 } from "@specweave-studio/shared/liveAgent/protocol";
+
+import {
+  LIVE_AGENT_PLAN_VOICE_MAX_LINE,
+  LIVE_AGENT_PLAN_VOICE_ROUTE,
+  LIVE_AGENT_PLAN_VOICE_SEND_ROUTE,
+  parsePlanVoiceChunk,
+  parsePlanVoiceOpen,
+  parsePlanVoiceSend,
+  type LiveAgentPlanVoiceChunk,
+  type LiveAgentPlanVoiceEndReason,
+  type LiveAgentPlanVoiceSend,
+  LIVE_AGENT_PLAN_VOICE_CHECK_ROUTE,
+  parsePlanVoiceCheck,
+  parsePlanVoiceCheckChunk,
+  parsePlanVoiceCheckOpen,
+  type LiveAgentPlanVoiceCheck,
+  type LiveAgentPlanVoiceCheckChunk,
+} from "@specweave-studio/shared/liveAgent/voiceSession";
 
 import { isThisMachineServiceUrl } from "../backend/desktopServiceCredential.ts";
 
@@ -84,6 +110,8 @@ const MAX_PROJECTS_BYTES = 1024 * 1024;
 /** A connection check can list 500 model IDs with their prices and image support. */
 const MAX_ROUTE_CHECK_BYTES = 128 * 1024;
 const JSON_TIMEOUT_MS = 10_000;
+/** This build parses which saved key pays for speech; an older desktop never asks for it. */
+const CONFIG_WITH_KEY_SOURCES = `${LIVE_AGENT_ROUTES.config}?${LIVE_AGENT_CONFIG_KEY_SOURCES_QUERY}`;
 /** Allow the server to report its own timeouts (10 s for the list, 60 s for inference). */
 const ROUTE_CHECK_TIMEOUT_MS = { connection: 15_000, vision: 65_000 } as const;
 /** The plan check starts Codex and asks OpenAI about the sign-in: the server bounds it at 32 s. */
@@ -114,6 +142,32 @@ export type TurnResult =
       /** The plan header, when the service sent it before the stream failed (log only). */
       readonly plan?: LiveAgentPlanTurn;
     };
+
+/**
+ * How a GPT-Live voice stream ended. Never a provider body: `end` names the server's reason, and
+ * any other end is a fixed word the relay turns into a fallback to this Mac.
+ */
+export type VoiceStreamResult = StreamResult<LiveAgentVoiceEndReason>;
+
+/** How a ChatGPT voice stream ended, in the same words. */
+export type PlanVoiceStreamResult = StreamResult<LiveAgentPlanVoiceEndReason>;
+
+/** How the ChatGPT voice check stream ended: `result` when its last line was the result. */
+export type PlanVoiceCheckStreamResult = StreamResult<"result">;
+
+type StreamFailure = LiveAgentBridgeError | "malformed" | "too_large" | "no_end" | "aborted";
+type StreamResult<End extends string> =
+  | { readonly ok: true; readonly end: End }
+  | { readonly ok: false; readonly error: StreamFailure };
+
+/** An answer that is exactly `{ok: true}`. */
+const parseOk = (value: unknown): { readonly ok: true } | null =>
+  value !== null &&
+  typeof value === "object" &&
+  Object.keys(value).length === 1 &&
+  (value as { ok?: unknown }).ok === true
+    ? ({ ok: true } as const)
+    : null;
 
 function usable(place: LiveAgentPlace | null, token: string): place is LiveAgentPlace {
   if (!place || !token || !place.proof) return false;
@@ -302,14 +356,14 @@ export class LiveAgentServer {
   }
 
   getConfig(signal?: AbortSignal): Promise<Result<LiveAgentConfig>> {
-    return this.#json(LIVE_AGENT_ROUTES.config, { method: "GET" }, parseConfig, signal);
+    return this.#json(CONFIG_WITH_KEY_SOURCES, { method: "GET" }, parseConfig, signal);
   }
 
   saveConfig(patch: unknown, signal?: AbortSignal): Promise<Result<LiveAgentConfig>> {
     const checked = parseConfigPatch(patch);
     if (checked === null) return Promise.resolve({ ok: false, error: "bad_request" });
     return this.#json(
-      LIVE_AGENT_ROUTES.config,
+      CONFIG_WITH_KEY_SOURCES,
       { method: "PUT", body: checked },
       parseConfig,
       signal,
@@ -422,6 +476,180 @@ export class LiveAgentServer {
       parseProjectsResponse,
       signal,
     );
+  }
+
+  /**
+   * Opens GPT-Live voice on the live grant `session` and reads its NDJSON lines until `end`. It has
+   * its own reader: a voice session lasts as long as the person talks, so only each line is bounded
+   * (`LIVE_AGENT_VOICE_MAX_LINE`), never the whole stream's bytes, records or time. The caller
+   * ends it with `signal`. Nothing may follow `end`, and a stream that stops without it is
+   * `no_end`.
+   */
+  async voice(
+    session: string,
+    signal: AbortSignal,
+    onChunk: (chunk: LiveAgentVoiceChunk) => void,
+  ): Promise<VoiceStreamResult> {
+    const open = parseVoiceOpen({ session });
+    if (open === null) return { ok: false, error: "bad_request" };
+    return this.#ndjson(
+      LIVE_AGENT_ROUTES.voice,
+      open,
+      parseVoiceChunk,
+      LIVE_AGENT_VOICE_MAX_LINE,
+      signal,
+      onChunk,
+    );
+  }
+
+  /**
+   * Opens ChatGPT voice (1953, route B) on the live grant `session` with the voice window's SDP
+   * offer, and reads its NDJSON lines until `end`, as `voice` does. The offer and the answer are
+   * secret for the call: never logged, never put in an error.
+   */
+  async planVoice(
+    session: string,
+    sdp: string,
+    signal: AbortSignal,
+    onChunk: (chunk: LiveAgentPlanVoiceChunk) => void,
+  ): Promise<PlanVoiceStreamResult> {
+    const open = parsePlanVoiceOpen({ session, sdp });
+    if (open === null) return { ok: false, error: "bad_request" };
+    return this.#ndjson(
+      LIVE_AGENT_PLAN_VOICE_ROUTE,
+      open,
+      parsePlanVoiceChunk,
+      LIVE_AGENT_PLAN_VOICE_MAX_LINE,
+      signal,
+      onChunk,
+    );
+  }
+
+  /** The last ChatGPT voice check for this Mac as it is now. Nothing starts and nothing is spent. */
+  planVoiceCheckStatus(): Promise<Result<LiveAgentPlanVoiceCheck>> {
+    return this.#json(LIVE_AGENT_PLAN_VOICE_CHECK_ROUTE, { method: "GET" }, parsePlanVoiceCheck);
+  }
+
+  /**
+   * Runs one ChatGPT voice check with the hidden voice window's offer and reads its NDJSON lines
+   * until the `result`. The caller bounds it with `signal`; dropping the stream fails the check
+   * on the server and stops Codex. The offer and the answer are never logged.
+   */
+  async planVoiceCheck(
+    sdp: string,
+    signal: AbortSignal,
+    onChunk: (chunk: LiveAgentPlanVoiceCheckChunk) => void,
+  ): Promise<PlanVoiceCheckStreamResult> {
+    const open = parsePlanVoiceCheckOpen({ sdp });
+    if (open === null) return { ok: false, error: "bad_request" };
+    return this.#ndjson(
+      LIVE_AGENT_PLAN_VOICE_CHECK_ROUTE,
+      open,
+      parsePlanVoiceCheckChunk,
+      LIVE_AGENT_PLAN_VOICE_MAX_LINE,
+      signal,
+      onChunk,
+      (chunk) => (chunk.t === "result" ? "result" : null),
+    );
+  }
+
+  /** One message into the open ChatGPT voice session; a body the contract refuses is never sent. */
+  planVoiceSend(
+    body: LiveAgentPlanVoiceSend,
+    signal?: AbortSignal,
+  ): Promise<Result<{ readonly ok: true }>> {
+    if (parsePlanVoiceSend(body) === null)
+      return Promise.resolve({ ok: false, error: "bad_request" });
+    return this.#json(LIVE_AGENT_PLAN_VOICE_SEND_ROUTE, { method: "POST", body }, parseOk, signal);
+  }
+
+  /**
+   * A voice stream's own reader: a voice session lasts as long as the person talks, so only each
+   * line is bounded (`maxLine`), never the whole stream's bytes, records or time. The caller ends
+   * it with `signal`. Nothing may follow `end`, and a stream that stops without it is `no_end`.
+   */
+  async #ndjson<Chunk extends { readonly t: string }, End extends string>(
+    path: string,
+    open: unknown,
+    parse: (line: string) => Chunk | null,
+    maxLine: number,
+    signal: AbortSignal,
+    onChunk: (chunk: Chunk) => void,
+    endOf: (chunk: Chunk) => End | null = (chunk) =>
+      chunk.t === "end" ? (chunk as unknown as { readonly reason: End }).reason : null,
+  ): Promise<StreamResult<End>> {
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    const fail = async (error: StreamFailure) => {
+      await reader?.cancel().catch(() => undefined);
+      return { ok: false, error } as const;
+    };
+    try {
+      const response = await this.#send(path, { method: "POST", body: open }, signal);
+      if (!response) return { ok: false, error: "unavailable" };
+      if (!response.ok) {
+        const body = await readBounded(response, MAX_JSON_BYTES, signal);
+        return { ok: false, error: parseRouteError(body)?.error ?? "unavailable" };
+      }
+      reader = response.body?.getReader();
+      if (!reader) return { ok: false, error: "unavailable" };
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      let pending = "";
+      let end: End | null = null;
+      const take = (line: string): "malformed" | null => {
+        if (line.length === 0) return null;
+        if (end !== null) return "malformed";
+        const chunk = parse(line);
+        if (chunk === null) return "malformed";
+        end = endOf(chunk);
+        onChunk(chunk);
+        return null;
+      };
+      for (;;) {
+        const part = await reader.read();
+        if (signal.aborted) return fail("aborted");
+        if (part.done) break;
+        let text: string;
+        try {
+          text = decoder.decode(part.value, { stream: true });
+        } catch {
+          return fail("malformed");
+        }
+        pending += text;
+        let nl: number;
+        while ((nl = pending.indexOf("\n")) !== -1) {
+          const line = pending.slice(0, nl);
+          pending = pending.slice(nl + 1);
+          const problem = take(line);
+          if (problem) return fail(problem);
+          if (signal.aborted) return fail("aborted");
+        }
+        if (pending.length > maxLine) return fail("too_large");
+      }
+      try {
+        pending += decoder.decode();
+      } catch {
+        return { ok: false, error: "malformed" };
+      }
+      if (pending.trim()) {
+        const problem = take(pending);
+        if (problem) return { ok: false, error: problem };
+      }
+      return end === null ? { ok: false, error: "no_end" } : { ok: true, end };
+    } catch {
+      return fail(signal.aborted ? "aborted" : "unavailable");
+    }
+  }
+
+  /**
+   * One message into the open voice session: microphone audio, mute, unmute, a released line, or
+   * close. Checked with the shared contract first; a body it refuses is never sent.
+   */
+  voiceSend(
+    body: LiveAgentVoiceSend,
+    signal?: AbortSignal,
+  ): Promise<Result<{ readonly ok: true }>> {
+    if (parseVoiceSend(body) === null) return Promise.resolve({ ok: false, error: "bad_request" });
+    return this.#json(LIVE_AGENT_ROUTES.voiceSend, { method: "POST", body }, parseOk, signal);
   }
 
   /**

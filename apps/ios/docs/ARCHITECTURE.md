@@ -178,8 +178,8 @@ is the UI gold from Weave, not the icon's gold body. Gold is text-safe (4.5:1 or
 panel, sunken, iris-tint and gold-tint; a badge is gold-fill with on-gold text.
 
 Layout follows a simple chat-first phone pattern: a drawer (Persi, pinned projects, recents, machines,
-settings), a project that opens as its coordinator chat, an overview with threads grouped as
-Working and Idle, a thread view with a menu, a capsule composer with send, queue and stop, a
+settings), a project that opens as its coordinator chat, an overview with threads grouped by the desktop's
+status (Needs you, Failed, Working, Waiting and the rest), a thread view with a menu, a capsule composer with send, queue and stop, a
 project settings sheet and a short global settings sheet. Every tap target is at least 44 pt;
 text follows Dynamic Type.
 

@@ -380,13 +380,29 @@
       "types": "./src/liveAgent/names.ts",
       "import": "./src/liveAgent/names.ts"
     },
+    "./liveAgent/protectedApps": {
+      "types": "./src/liveAgent/protectedApps.ts",
+      "import": "./src/liveAgent/protectedApps.ts"
+    },
     "./liveAgent/quickAnswers": {
       "types": "./src/liveAgent/quickAnswers.ts",
       "import": "./src/liveAgent/quickAnswers.ts"
     },
+    "./liveAgent/jarvisProject": {
+      "types": "./src/liveAgent/jarvisProject.ts",
+      "import": "./src/liveAgent/jarvisProject.ts"
+    },
+    "./liveAgent/jarvisAssistant": {
+      "types": "./src/liveAgent/jarvisAssistant.ts",
+      "import": "./src/liveAgent/jarvisAssistant.ts"
+    },
     "./liveAgent/protocol": {
       "types": "./src/liveAgent/protocol.ts",
       "import": "./src/liveAgent/protocol.ts"
+    },
+    "./liveAgent/voiceSession": {
+      "types": "./src/liveAgent/voiceSession.ts",
+      "import": "./src/liveAgent/voiceSession.ts"
     },
     "./liveAgent/modelRoutes": {
       "types": "./src/liveAgent/modelRoutes.ts",
@@ -395,6 +411,10 @@
     "./liveAgent/planStatus": {
       "types": "./src/liveAgent/planStatus.ts",
       "import": "./src/liveAgent/planStatus.ts"
+    },
+    "./liveAgent/modelSelection": {
+      "types": "./src/liveAgent/modelSelection.ts",
+      "import": "./src/liveAgent/modelSelection.ts"
     },
     "./liveAgent/commandLines": {
       "types": "./src/liveAgent/commandLines.ts",
@@ -946,6 +966,7 @@
       "import": "./src/coordinatorReplySources.ts"
     },
     "./threadList.cases.json": "./src/threadList.cases.json",
+    "./threadStatusGroups.json": "./src/threadStatusGroups.json",
     "./transcriptDetail.cases.json": "./src/transcriptDetail.cases.json",
     "./meaningfulSearch": {
       "types": "./src/meaningfulSearch.ts",

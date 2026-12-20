@@ -44,6 +44,17 @@ type PermissionActions = {
   /** Saves the plan's speed tier or model; answers the plan status, read with `parsePlanStatus`. */
   readonly planChoose?: (choice: LiveAgentPlanChoice) => Promise<LiveAgentBridgeResult<unknown>>;
   /**
+   * The ChatGPT voice check. `run: false` reads the last result for this Mac; `run: true` runs a
+   * new check, which uses some of the plan's voice allowance, so only a click asks for it. It plays
+   * a test sentence made on this Mac into the hidden voice window, never the microphone. Absent
+   * on desktop builds before it. The value is read with `parsePlanVoiceCheck`.
+   */
+  readonly planVoiceCheck?: (
+    run: boolean,
+    /** Only with `run`: each step of the running check, as the desktop names it. */
+    onStep?: (step: string) => void,
+  ) => Promise<LiveAgentBridgeResult<unknown>>;
+  /**
    * The sidebar button's start: the same activation as the File menu and the talk shortcut, in
    * the desktop's main process. Absent on desktop builds before it, which use `start`.
    */
@@ -258,7 +269,7 @@ export function liveAgentErrorText(error: string, tx: ReturnType<typeof useTx>):
     case "showing_remote":
       return tx("Close the window that shows another machine's screen first.");
     case "voice_check_open":
-      return tx("Click the square to finish the voice check, then start {name}.", { name });
+      return tx("Click Stop to finish the voice check, then start {name}.", { name });
     case "live_control_on":
       return tx("Live Control is open. Wait for it to close, then try again.");
     case "project_call_on":

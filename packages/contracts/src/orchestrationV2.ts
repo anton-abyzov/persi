@@ -1,5 +1,9 @@
 import { TeamRulesCarried } from "./teamRules.ts";
-import { LifecycleReceipt, LifecycleReceiptReport } from "./threadLifecycleEvidence.ts";
+import {
+  LifecycleReceipt,
+  LifecycleReceiptReport,
+  ThreadLifecycleSummary,
+} from "./threadLifecycleEvidence.ts";
 import { ThreadRuntimeModeSetCommand } from "./threadRuntimeModeCommand.ts";
 import { ManualCodexCreditIntent } from "./manualCodexCredits.ts";
 import {
@@ -551,6 +555,13 @@ export const OrchestrationV2AppThread = Schema.Struct({
   launchFallbackFrom: Schema.optional(Schema.NullOr(ModelSelection)),
   /** The model a usage pre-switch moved this thread off, until it goes back or a pick replaces it. */
   limitPreswitchFrom: Schema.optional(Schema.NullOr(OrchestrationV2LimitPreswitchOrigin)),
+  /** Earlier fallback runs cannot undo a manual selection or repeat a completed return. */
+  limitSelectionBoundary: Schema.optional(
+    Schema.Struct({
+      atMs: Schema.Number,
+      returned: Schema.Boolean,
+    }),
+  ),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /**
@@ -2590,6 +2601,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   settledOverride: Schema.NullOr(Schema.Literals(["settled", "active"])),
   settledAt: Schema.NullOr(Schema.DateTimeUtc),
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** Bounded projection of persisted lifecycleReceipt; omitted when absent or on older servers. */
+  lifecycleSummary: Schema.optional(Schema.NullOr(ThreadLifecycleSummary)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
@@ -3594,6 +3607,8 @@ export const OrchestrationV2Command = Schema.Union([
      * replaces a pick made after it was planned.
      */
     expectedModelSelection: Schema.optional(ModelSelection),
+    expectedReturnRunId: Schema.optional(RunId),
+    expectedReturnUpdatedAtMs: Schema.optional(Schema.Number),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.advisor-mode.set"),
@@ -3632,6 +3647,8 @@ export const OrchestrationV2Command = Schema.Union([
     /** Seed the temporary title and generate a durable replacement for the first message. */
     titleSeed: Schema.optional(TrimmedNonEmptyString),
     modelSelection: Schema.optional(ModelSelection),
+    /** The person selected this model even if it equals the current stand-in. */
+    modelSelectionExplicit: Schema.optional(Schema.Boolean),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
     /** The completed report an automatic subscription-change message would continue. */

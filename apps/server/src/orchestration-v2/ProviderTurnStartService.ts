@@ -41,7 +41,6 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItem,
   type ProviderTurnId,
   ProjectEnvironmentError,
   ProjectWorkspaceError,
@@ -62,6 +61,7 @@ import * as Schema from "effect/Schema";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { projectBoardLeaseKey, withWorkspaceLease } from "../workspace/workspaceLease.ts";
+import * as ProjectFormerRoots from "../project/ProjectFormerRoots.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
@@ -79,6 +79,8 @@ import {
   latestNativeContextUsage,
   nativeSessionTooFullForHandoff,
 } from "./ContextHandoffBudget.ts";
+import { executedHistory, historyRange } from "./handoffRunHistory.ts";
+import { goalBrief, receiptBrief } from "./handoffBrief.ts";
 import { coordinatorIdleRestart } from "./coordinatorIdleRestart.ts";
 import { deliverContextHandoffs, isPromptlessContinuation } from "./ContextHandoffDelivery.ts";
 import {
@@ -119,11 +121,18 @@ import {
   verifiedTopicHint,
 } from "../project/coordinatorRouting.ts";
 import { ownerCheckWords, workerFollowUpText } from "../project/workerFollowUp.ts";
+import { coordinatorGuideNote, guideNote, prepareGuide } from "./jarvisHandoff.ts";
 import { questionAnswerRequestId, withAskedQuestions } from "./questionAnswerText.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { missedBeforeRun } from "./startOnlyDispatch.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ThreadWorkspaceRestore from "./ThreadWorkspaceRestore.ts";
+import {
+  canStartOnFreshBranch,
+  missingWorktreeBranchMessage,
+  unreachableOwnerMessage,
+} from "./missingWorktreeFreshStart.ts";
+import { readWorktreeSet } from "../worktreeSet.ts";
 import { withWorktreeFolderLease } from "../git/worktreeOwnership.ts";
 import {
   isRestartNoteContinuation,
@@ -163,24 +172,6 @@ function workspaceMissingCause(error: unknown): ProviderWorkspaceMissingError | 
       typeof current === "object" ? (current as { readonly cause?: unknown }).cause : undefined;
   }
   return undefined;
-}
-
-/**
- * Says what was lost and what recovers it. The folder is never recreated from
- * another branch: that would hand the thread different files than it worked
- * on, so the user restores the branch or moves the work to a new thread.
- */
-export function missingWorktreeBranchMessage(input: {
-  readonly worktreePath: string;
-  readonly branch: string;
-}): string {
-  return (
-    `This thread's folder ${input.worktreePath} was deleted outside Persi, ` +
-    `and its branch ${input.branch} no longer exists, so Persi can't restore it. ` +
-    "Sending again or switching models will fail the same way. " +
-    `To continue here, recreate the branch at the commit it was on (git branch ${input.branch} <commit>) ` +
-    "and send again. Otherwise continue the work in a new thread."
-  );
 }
 
 export interface ProviderTurnStartServiceV2Shape {
@@ -337,6 +328,7 @@ export const layer: Layer.Layer<
     const repositorySyncRuntime = yield* makeRepositorySyncRuntime;
     const fileSystem = yield* FileSystem.FileSystem;
     const projects = yield* ProjectService.ProjectService;
+    const readFormerRoots = yield* ProjectFormerRoots.makeReader;
     const worktreeRestoreContext = yield* Effect.context<
       FileSystem.FileSystem | Path.Path | GitWorkflowService.GitWorkflowService
     >();
@@ -544,6 +536,7 @@ export const layer: Layer.Layer<
       const checkpointScope = projection.checkpointScopes.find(
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
       );
+      const history = executedHistory(projection.runs, run.id);
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>
           handoff.status === "ready" &&
@@ -627,15 +620,9 @@ export const layer: Layer.Layer<
             )
             .map((candidate) => [candidate.id, candidate]),
         );
-        const previousNativeRun = projection.runs.reduce<OrchestrationV2Run | undefined>(
-          (previous, candidate) =>
-            candidate.ordinal < run.ordinal &&
-            candidate.providerThreadId !== null &&
-            nativeThreads.has(candidate.providerThreadId) &&
-            (previous === undefined || candidate.ordinal > previous.ordinal)
-              ? candidate
-              : previous,
-          undefined,
+        const previousNativeRun = history.findLast(
+          (candidate) =>
+            candidate.providerThreadId !== null && nativeThreads.has(candidate.providerThreadId),
         );
         const nativeThread = nativeThreads.get(
           previousNativeRun?.providerThreadId ??
@@ -713,6 +700,8 @@ export const layer: Layer.Layer<
       // A failed recreate may be transient (a git lock, a concurrent
       // worktree add), so a folder still missing after one keeps its retries.
       let recreateAttempted = false;
+      // The folder's recorded repository was not there: said when the start settles.
+      let unreachableOwner = null as string | null;
       if (worktreePath !== null && branch !== null) {
         const checkAndRestore = Effect.gen(function* () {
           const exists = yield* fileSystem
@@ -732,12 +721,57 @@ export const layer: Layer.Layer<
             worktreePath,
             branch,
           });
-          return yield* ThreadWorkspaceRestore.restoreMissingWorktree({
+          const outcome = yield* ThreadWorkspaceRestore.restoreMissingWorktree({
             threadId: projection.thread.id,
             worktreePath,
             branch,
             workspaceRoot,
+            formerRoots: yield* readFormerRoots({
+              projectId: projection.thread.projectId,
+              currentRoot: workspaceRoot,
+            }),
           }).pipe(Effect.provide(worktreeRestoreContext));
+          if (outcome._tag === "OwnerUnreachable") unreachableOwner = outcome.repository;
+          // A thread that never ran has nothing on its branch to lose, so it
+          // starts in a new folder at the same path, in the repository that
+          // owns it, instead of being refused. Never for a worktree set,
+          // which restores each member itself.
+          if (
+            outcome._tag !== "BranchMissing" ||
+            outcome.ownerRepository === null ||
+            !(yield* ThreadWorkspaceRestore.repositoryInProject(
+              outcome.ownerRepository,
+              workspaceRoot,
+            ).pipe(Effect.provide(worktreeRestoreContext))) ||
+            !canStartOnFreshBranch({ ...projection, currentRunId: run.id }) ||
+            (yield* readWorktreeSet(worktreePath).pipe(Effect.provide(worktreeRestoreContext))) !==
+              null
+          )
+            return outcome;
+          const fresh = yield* ThreadWorkspaceRestore.recreateOnFreshBranch({
+            threadId: projection.thread.id,
+            worktreePath,
+            branch,
+            repository: outcome.ownerRepository,
+          }).pipe(Effect.provide(worktreeRestoreContext));
+          if (fresh._tag === "Failed") {
+            yield* Effect.logWarning("could not start a fresh folder", {
+              threadId: projection.thread.id,
+              worktreePath,
+              branch,
+              repository: fresh.repository,
+              error: fresh.error instanceof Error ? fresh.error.message : String(fresh.error),
+            });
+            return outcome;
+          }
+          yield* Effect.logInfo("started a fresh folder", {
+            threadId: projection.thread.id,
+            worktreePath,
+            branch,
+            base: fresh.baseRef,
+            repository: fresh.repository,
+          });
+          return fresh;
         });
         // The cleanup sweep removes a folder under the lease on its resolved and
         // real path, so the check and restore wait for a removal in progress
@@ -768,7 +802,12 @@ export const layer: Layer.Layer<
                   class: "validation_error",
                   code: ORCHESTRATION_V2_WORKSPACE_BRANCH_MISSING_FAILURE_CODE,
                   retryable: false,
-                  message: missingWorktreeBranchMessage({ worktreePath, branch }),
+                  message: missingWorktreeBranchMessage({
+                    worktreePath,
+                    branch,
+                    checkedRepositories: restored.checkedRepositories,
+                    ownerRecord: restored.ownerRecord,
+                  }),
                 }),
               },
               providerThreadUpdate: {
@@ -861,13 +900,9 @@ export const layer: Layer.Layer<
           ? false
           : yield* projectionStore.getTurnStartHistory(projection.thread.id).pipe(
               Effect.map((items) => {
-                const latestPriorRun = projection.runs
-                  .filter(
-                    (candidate) =>
-                      candidate.providerThreadId === providerThread.id &&
-                      candidate.ordinal < run.ordinal,
-                  )
-                  .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+                const latestPriorRun = history.findLast(
+                  (candidate) => candidate.providerThreadId === providerThread.id,
+                );
                 if (latestPriorRun === undefined || latestPriorRun.status !== "failed") {
                   return false;
                 }
@@ -984,7 +1019,10 @@ export const layer: Layer.Layer<
               class: "validation_error",
               code: ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE,
               retryable: false,
-              message: workspaceMissing.message,
+              message:
+                unreachableOwner !== null && worktreePath !== null && branch !== null
+                  ? unreachableOwnerMessage({ worktreePath, branch, repository: unreachableOwner })
+                  : workspaceMissing.message,
             }),
           },
           providerThreadUpdate: {
@@ -1202,7 +1240,35 @@ export const layer: Layer.Layer<
         // A coordinator back after its prompt cache lapsed starts fresh with
         // the capped summary instead of writing its whole context again.
         const measuredNative = latestNativeContextUsage(projection, providerThread);
-        const coordinatorIdle = coordinatorIdleRestart({
+        const boundary = projection.thread.limitSelectionBoundary;
+        // Only the first new human turn after an automatic return. A queued
+        // provider wake may not be among the messages in this projection.
+        const fallbackReturn =
+          !resolvedRuntimePolicy.isCoordinator &&
+          boundary?.returned === true &&
+          DateTime.toEpochMillis(run.requestedAt) >= boundary.atMs &&
+          messageSentByPerson(message) &&
+          (message.creationSource === "web" || message.creationSource === "mobile") &&
+          !message.text.trimStart().startsWith("/") &&
+          !run.manualCodexCreditIntent &&
+          !run.startOnly &&
+          !run.workStartedAt &&
+          !run.restartContinuationOfRunId &&
+          (!providerThread.goal || providerThread.goal.status === "complete") &&
+          handoffs.some(
+            (h) => h.targetRunId === run.id && h.strategy === "delta_since_target_last_seen",
+          ) &&
+          !projection.runs.some(
+            (other) =>
+              other.id !== run.id &&
+              (other.status === "queued" ||
+                other.status === "preparing" ||
+                other.status === "running" ||
+                other.status === "starting" ||
+                (other.startedAt && DateTime.toEpochMillis(other.startedAt) >= boundary.atMs)),
+          );
+        const idle = coordinatorIdleRestart({
+          fallbackReturn,
           isCoordinator: resolvedRuntimePolicy.isCoordinator,
           driver: session.driver,
           usage:
@@ -1237,8 +1303,42 @@ export const layer: Layer.Layer<
             )),
           nowMs: yield* Clock.currentTimeMillis,
         });
+        const readHistory = Effect.gen(function* () {
+          const ids = new Set(history.map((source) => source.id));
+          return (yield* projectionStore.getTurnStartHistory(input.threadId)).filter(
+            (item) => item.runId === null || ids.has(item.runId),
+          );
+        });
+        // A cost optimization must not discard the native session if durable
+        // history cannot be read or the fresh prompt would fit only pointers.
+        const coldHistory =
+          idle &&
+          fallbackReturn &&
+          handoffBudget({
+            tokenCap: yield* handoffTokenCapConfig.pipe(
+              Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
+            ),
+            modelContextWindow: session.getModelContextWindow?.(
+              run.modelSelection,
+              resolvedRuntimePolicy.cwd,
+            ),
+            userText: message.text,
+            attachments: message.attachments,
+            providerThread: { ...providerThread, contextUsage: null },
+            nativeContextEstimate: 0,
+          }) >= 8192
+            ? yield* readHistory.pipe(Effect.orElseSucceed(() => []))
+            : [];
+        const coldReturn = coldHistory.some(
+          (item) =>
+            item.type === "user_message" &&
+            item.createdBy === "user" &&
+            (item.creationSource === "web" || item.creationSource === "mobile") &&
+            item.text.trim().length > 0,
+        );
+        const coordinatorIdle = idle && resolvedRuntimePolicy.isCoordinator;
         const resumed = yield* Effect.result(
-          uncertainDelivery || sessionFull || nativeHistoryInvalid || coordinatorIdle
+          uncertainDelivery || sessionFull || nativeHistoryInvalid || coordinatorIdle || coldReturn
             ? Effect.fail(
                 new ProviderAdapterTurnStartError({
                   driver: session.driver,
@@ -1251,7 +1351,9 @@ export const layer: Layer.Layer<
                       ? "Uncertain native history injection"
                       : sessionFull
                         ? "Native session too full for the context handoff"
-                        : "Coordinator idle past the prompt cache",
+                        : coldReturn
+                          ? "Cold Claude return after a model fallback"
+                          : "Coordinator idle past the prompt cache",
                 }),
               )
             : session.resumeThread({
@@ -1278,7 +1380,9 @@ export const layer: Layer.Layer<
                 ? "native_session_full"
                 : coordinatorIdle
                   ? "coordinator_idle_restart"
-                  : "resume_failed",
+                  : coldReturn
+                    ? "cold_fallback_return"
+                    : "resume_failed",
           errorTag: resumed.failure._tag,
         });
         const replacement = yield* loadFromProvider(
@@ -1308,16 +1412,10 @@ export const layer: Layer.Layer<
           toProviderThreadId: providerThread.id,
           fromProviderInstanceId: providerThread.providerInstanceId,
           toProviderInstanceId: run.providerInstanceId,
-          coveredRunOrdinals: { from: 1, to: Math.max(1, run.ordinal - 1) },
+          coveredRunOrdinals: historyRange(history),
           strategy: "full_thread_summary",
           runs: projection.runs,
-          items: (yield* projectionStore.getTurnStartHistory(input.threadId)).filter(
-            (item) =>
-              item.runId === null ||
-              projection.runs.some(
-                (source) => source.id === item.runId && source.ordinal < run.ordinal,
-              ),
-          ),
+          items: coldReturn ? coldHistory : yield* readHistory,
           createdAt,
         });
         effectiveHandoffs = [handoff, ...effectiveHandoffs];
@@ -1398,9 +1496,8 @@ export const layer: Layer.Layer<
       const measuredContext = latestNativeContextUsage(projection, providerThread);
       const previousSelection =
         measuredContext?.modelSelection ??
-        projection.runs.findLast(
+        history.findLast(
           (source) =>
-            source.ordinal < run.ordinal &&
             source.startedAt !== null &&
             source.status !== "rolled_back" &&
             source.providerThreadId === providerThread.id,
@@ -1598,9 +1695,27 @@ export const layer: Layer.Layer<
             yield* projectionStore.getThreadShell(candidate).pipe(Effect.orElseSucceed(() => null)),
           )
         : "";
+      // Only workers can use Chrome. Preserve the selected worker's ownership
+      // and the user's original words across the coordinator hop.
+      const guide = resolvedRuntimePolicy.isCoordinator
+        ? null
+        : yield* prepareGuide(
+            message,
+            run,
+            projection.runs,
+            projectionStore.getThreadRecords,
+            projectionStore.getShellSnapshot,
+          );
+      const guideRoute = resolvedRuntimePolicy.isCoordinator
+        ? coordinatorGuideNote(message, routingNote)
+        : routingNote;
       const providerText = projectComposerContextForProvider({
         // Words said aloud carry one short instruction for the reply (1886).
-        text: [routingNote, hint, withSpokenTurnNote(message, message.text)]
+        text: [
+          guide ? guideNote(guide) : guideRoute,
+          hint,
+          withSpokenTurnNote(message, message.text),
+        ]
           .filter(Boolean)
           .join("\n\n"),
         records: message.context?.records ?? [],
@@ -1933,10 +2048,7 @@ export const layer: Layer.Layer<
                     toProviderThreadId: providerThread.id,
                     fromProviderInstanceId: run.providerInstanceId,
                     toProviderInstanceId: run.providerInstanceId,
-                    coveredRunOrdinals: {
-                      from: missedRuns[0]!.ordinal,
-                      to: missedRuns.at(-1)!.ordinal,
-                    },
+                    coveredRunOrdinals: historyRange(missedRuns),
                     strategy: "delta_since_target_last_seen",
                     items: missedItems,
                     runs: projection.runs,
@@ -1959,6 +2071,15 @@ export const layer: Layer.Layer<
               );
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff],
+            recordedActions: [
+              goalBrief(
+                projection.providerThreads.find((t) => t.id === history.at(-1)?.providerThreadId)
+                  ?.goal ?? providerThread.goal,
+              ),
+              receiptBrief(journal),
+            ]
+              .filter(Boolean)
+              .join("\n"),
             deferInline: compact,
             promptless: !noteContinuation && isPromptlessContinuation(turnInput.message),
             ...(checkpointPreface === null ? {} : { preface: checkpointPreface }),

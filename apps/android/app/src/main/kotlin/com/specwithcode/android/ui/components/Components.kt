@@ -39,9 +39,9 @@ import androidx.compose.ui.unit.sp
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveRadius
 import com.specwithcode.android.ui.theme.WeaveSpacing
+import com.specwithcode.sync.CanonicalState
 import com.specwithcode.sync.MachineStatus
 import com.specwithcode.sync.ProjectIcon
-import com.specwithcode.sync.ThreadActivity
 import com.specwithcode.sync.ThreadSummary
 
 /** The tone of a chip, dot or banner. */
@@ -122,26 +122,15 @@ fun MachineStatus.tone(): Tone = when (this) {
     MachineStatus.Offline -> Tone.Neutral
 }
 
-/** How a thread's state reads in lists. */
-fun ThreadSummary.statusLabel(): String = when {
-    isUnknown -> "Unknown"
-    asksForAccess -> "Asks for access"
-    activity == ThreadActivity.NeedsYou || waitsOnUser -> "Needs you"
-    waitReason != null -> waitReason!!
-    activity == ThreadActivity.Working -> "Working"
-    activity == ThreadActivity.Failed -> "Failed"
-    isResolved -> "Resolved"
-    isDone -> "Done"
-    else -> "Idle"
-}
+/** How a thread's state reads in lists: the desktop's word for its canonical state. What it asks or waits on goes in the preview. */
+fun ThreadSummary.statusLabel(): String = state.label
 
-fun ThreadSummary.statusTone(): Tone = when {
-    isUnknown -> Tone.Neutral
-    activity == ThreadActivity.NeedsYou || waitsOnUser || asksForAccess -> Tone.Warn
-    activity == ThreadActivity.Working -> Tone.Accent
-    activity == ThreadActivity.Failed -> Tone.Fail
-    isDone || isResolved -> Tone.Pass
-    else -> Tone.Neutral
+fun ThreadSummary.statusTone(): Tone = when (state) {
+    CanonicalState.NeedsYou -> Tone.Warn
+    CanonicalState.Working, CanonicalState.Waiting -> Tone.Accent
+    CanonicalState.Failed -> Tone.Fail
+    CanonicalState.Finished, CanonicalState.Resolved -> Tone.Pass
+    CanonicalState.Stopped, CanonicalState.Planned, CanonicalState.Paused, CanonicalState.Unknown -> Tone.Neutral
 }
 
 /** A project's icon: a tinted tile with its emoji or initials. */

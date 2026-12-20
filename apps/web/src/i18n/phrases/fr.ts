@@ -28,6 +28,7 @@ import { allowedDevicesFr } from "./allowedDevices/fr";
 import { phoneInstallsFr } from "./phoneInstalls/fr";
 import { featureLoadFr } from "./featureLoad/fr";
 import { connectAdminFiltersFr } from "./connectAdminFilters/fr";
+import { anotherAccountFr } from "./anotherAccount/fr";
 import { serverListFr } from "./serverList/fr";
 import { storageReclaimFr } from "./storageReclaim/fr";
 
@@ -51,6 +52,7 @@ export const fr: PhraseCatalog = {
   ...phoneInstallsFr,
   ...featureLoadFr,
   ...connectAdminFiltersFr,
+  ...anotherAccountFr,
   ...serverListFr,
   ...storageReclaimFr,
   ...handoffFr,
@@ -1665,8 +1667,21 @@ export const fr: PhraseCatalog = {
     "La connexion choisie n'est plus active, la connexion gh active est donc utilisée.",
   "Use active login": "Utiliser la connexion active",
   "can't be used: {value}": "inutilisable : {value}",
-  "{environmentVariable} is set on the server, so it overrides the account chosen here until it is unset.":
-    "{environmentVariable} est définie sur le serveur ; elle remplace donc le compte choisi ici tant qu'elle n'est pas supprimée.",
+  "{environmentVariable} is set on the server, so it overrides the host default. Repository rules still apply.":
+    "{environmentVariable} est définie sur le serveur et remplace le compte par défaut de l’hôte. Les règles des dépôts restent applicables.",
+  "Repository accounts": "Comptes des dépôts",
+  "Use owner/repo for one repository or owner/* for all its repositories. A repository rule takes priority across all worktrees.":
+    "Utilisez owner/repo pour un dépôt ou owner/* pour tous les dépôts du même propriétaire. La règle propre au dépôt est prioritaire dans tous les arbres de travail.",
+  "Login unavailable": "Compte indisponible",
+  "Remove rule for {target}": "Supprimer la règle pour {target}",
+  "Repository or owner": "Dépôt ou propriétaire",
+  "Repository account": "Compte du dépôt",
+  "Choose login": "Choisir un compte",
+  "Account {number}": "Compte {number}",
+  "Update rule": "Mettre à jour la règle",
+  "Add rule": "Ajouter une règle",
+  "Enter owner/repo or owner/* without a URL.": "Saisissez owner/repo ou owner/* sans URL.",
+  "Could not save this rule. Try again.": "Impossible d’enregistrer cette règle. Réessayez.",
   "When adding a machine, copy this machine's GitHub sign-in":
     "Lors de l'ajout d'une machine, copier la connexion GitHub de cette machine",
   "The token goes to that machine's secret store over the tailnet and is used by Persi only. Off: a one-time code is offered first.":
@@ -3334,6 +3349,9 @@ export const fr: PhraseCatalog = {
   "Loading earlier steps…": "Chargement des étapes précédentes…",
   "Collapse · {label}": "Replier · {label}",
   "Partial output retained": "Sortie partielle conservée",
+  "Fork from the latest response": "Bifurquer depuis la dernière réponse",
+  "Forking is unavailable in this thread right now.":
+    "La bifurcation est indisponible pour le moment dans cette conversation.",
   "Fork from this response": "Bifurquer depuis cette réponse",
   Inherited: "Hérité",
   Synthetic: "Synthétique",
@@ -3950,8 +3968,8 @@ export const fr: PhraseCatalog = {
     "Autorise des sondages d’arrière-plan limités tant qu’un client abonné reste connecté.",
   "Also pauses background probes when the host or client is on battery.":
     "Met aussi en pause les sondages d’arrière-plan quand l’hôte ou le client est sur batterie.",
-  "Hide thinking, tool runs and in-between messages; one line per turn, opened on click":
-    "Masquer la réflexion, les exécutions d’outils et les messages intermédiaires ; une ligne par tour, ouverte au clic",
+  "Show conversation and decisions. Choose Everything for activity.":
+    "Afficher la conversation et les décisions. Choisissez « Everything » pour voir l’activité.",
   "Fold finished turns and tool groups": "Replier les tours terminés et les groupes d’outils",
   "Open every turn, tool call and thought": "Ouvrir chaque tour, appel d’outil et réflexion",
   "In each project, matches recent change descriptions and change request titles.":
@@ -5832,6 +5850,8 @@ export const fr: PhraseCatalog = {
   "Add one": "En ajouter un",
   "+{n} more": "+{n} de plus",
   "Ready once an agent is signed in.": "Prêt dès qu’un agent est connecté.",
+  "A thread on Daily stays on Daily when its model runs out.":
+    "Un fil du parcours « Quotidien » y reste quand son modèle atteint sa limite.",
   // 1398: the first feature guide and its offer.
   "Your first feature": "Votre première fonctionnalité",
   "Turn SpecWeave on": "Activer SpecWeave",
@@ -6125,8 +6145,8 @@ export const fr: PhraseCatalog = {
   Removed: "Supprimé",
   "Some configuration files could not be read, so this list may be incomplete. “Compare by AI tool” shows which.":
     "Certains fichiers de configuration n’ont pas pu être lus, la liste est donc peut-être incomplète. « Comparer par outil d’IA » indique lesquels.",
-  "Persi reads each tool's own configuration files on {machine}. It cannot tell whether a server is signed in or running.":
-    "Persi lit les fichiers de configuration de chaque outil sur {machine}. Il ne peut pas savoir si un serveur est connecté ou en cours d’exécution.",
+  "Persi reads each tool's configuration files on {machine}. These files show which servers are added. Checking sign-in is a separate step.":
+    "Persi lit les fichiers de configuration de chaque outil sur {machine}. Ces fichiers indiquent quels serveurs ont été ajoutés. La connexion à chaque serveur se vérifie séparément.",
   "Scanned {when}.": "Analysé : {when}.",
   "No MCP servers yet.": "Aucun serveur MCP pour l’instant.",
   "Where is the code?": "Où se trouve le code ?",

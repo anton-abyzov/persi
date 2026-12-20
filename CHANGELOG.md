@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **See your models during setup.** The Agents step of first-run setup shows a **Models** block for each computer: the Daily, Complex and Review tracks in order, fitted to the agents that are ready. **Change** opens the tracks editor for that computer. Under a Daily list, one sentence now says what happens at a limit: a thread on Daily stays on Daily when its model runs out. [Welcome wizard](docs/user/welcome-wizard.md#models).
+
+- **A failed SpecWeave review moves to another model family.** Persi now installs SpecWeave 3.2.11, whose review step retries with another eligible model family when a reviewer fails or times out, instead of stopping at the first failure. If no eligible reviewer is left, it stops and says why.
+
+- **Avoid adding the same MCP server twice.** Select **Check connectors** to see which servers Claude Code already has through claude.ai. The server list and add review flag matches on that machine. Open **Sign in once** on a web server’s row to copy each tool’s command.
+
+- **One review shows once.** A feature reviewed once now lists one review on its Board card and in the First feature guide. Before, the saved copy of a review and the reviewer's own report each showed as another review, so one review could show as three. Two review rounds still show as two.
+
+- **Allow free models on Complex.** Free models such as GPT-6 Luna can now be added to the Complex track, picked for complex work, and used in Daily’s configured order when Complex falls back to Daily. Sources billed per use and open-model routes are still skipped automatically, and Review still rejects free models.
+
+- **Show me the next step.** After a worker gives setup instructions, ask Persi Jarvis to point to a control in a paired Chrome tab. You keep control of all clicks and typing. [How to use it](README.md#see-the-next-setup-step-in-chrome).
+
+- **Check sign-in on an MCP server’s row.** In **MCP connections**, select **Check sign-in** to see each tool’s status and sign in where needed. **Manage** in the catalog opens the existing server.
+
 - **Run tests in VS Code with Persi Jarvis on Mac.** With Visual Studio Code in front, say “run the test”, “run the tests in this file” or “run all tests”. Persi Jarvis opens the Testing view, starts the run with VS Code's own commands, waits for that run and says which tests passed or failed and why. It runs nothing while a file has unsaved changes, never reports an older result, and uses no model.
 
 - **Empty the Complex track.** In **Settings > Models > Tracks**, removing the last Complex model now leaves the track with no models. Before, the X did nothing and the built-in models came back. The card says where hard work goes, and **Use the built-in order** brings the built-in models back. A new switch on the card, **Use Daily when Complex has no model**, is on by default. While it is on, hard work starts on the first Daily model that can take it, skipping free models and sources billed per use. Off, hard work waits for a Complex model or a model you name. A project can set its own Complex list and switch ([Models for one project](docs/user/project-settings.md#models-for-one-project)).

@@ -12,7 +12,6 @@
  * Logs and spans carry counts, stages and fixed codes only, never text, coordinates, labels,
  * keys or provider bodies.
  */
-import { speedInstruction } from "@specweave-studio/shared/liveAgent/instantCommands";
 import { ProviderInstanceId } from "@specweave-studio/contracts";
 import {
   LIVE_AGENT_GRID,
@@ -48,6 +47,10 @@ import {
   encodeStreamChunk,
   OPENAI_DECISIONS_MODEL,
   LIVE_AGENT_CLOUD_SPEECH,
+  LIVE_AGENT_LIVE_AUDIO_RECIPIENT,
+  LIVE_AGENT_LIVE_VOICE,
+  LIVE_AGENT_PLAN_VOICE,
+  LIVE_AGENT_PLAN_VOICE_AUDIO_RECIPIENT,
   LIVE_AGENT_CLOUD_SPEECH_MODEL,
   LIVE_AGENT_MAX_TURN_TEXT,
   LIVE_AGENT_VISION_MODELS,
@@ -136,6 +139,8 @@ import {
   writePlanTier,
 } from "./LiveAgentPlan.ts";
 import { checkConnection, checkVision } from "./LiveAgentRouteCheck.ts";
+import { LiveAgentLiveVoice } from "./LiveAgentLiveVoice.ts";
+import { LiveAgentPlanVoice } from "./LiveAgentPlanVoice.ts";
 import { LiveAgentCloudSpeech } from "./LiveAgentSpeechSecret.ts";
 import * as LiveAgentSpend from "./LiveAgentSpend.ts";
 import { VISION_PROBES } from "./visionProbes.ts";
@@ -224,14 +229,22 @@ function plannerRecipient(config: LiveAgentConfig): string {
 /**
  * Every company that receives the screen, the request or the voice in a session with this
  * config. OpenAI speech sends the microphone audio of each request to OpenAI, so consent names it.
+ * GPT-Live voice (1953) hears the whole open session and gets Persi's replies, which describe the
+ * screen, as text to speak, so consent names "OpenAI GPT-Live" even beside a non-OpenAI planner.
+ * ChatGPT voice (route B) does the same through Codex, so consent names "OpenAI ChatGPT voice".
  */
 export function recipientsOf(
   config: LiveAgentConfig,
   jev: string | null,
   cloudSpeech: boolean = LIVE_AGENT_CLOUD_SPEECH,
+  liveVoice: boolean = LIVE_AGENT_LIVE_VOICE,
+  planVoice: boolean = LIVE_AGENT_PLAN_VOICE,
 ): string[] {
   const list = [plannerRecipient(config)];
-  if (speechBackendOf(config, cloudSpeech) === "openai-realtime") list.push("OpenAI");
+  const speech = speechBackendOf(config, cloudSpeech, false, liveVoice, planVoice);
+  if (speech === "openai-realtime") list.push("OpenAI");
+  if (speech === "openai-live") list.push(LIVE_AGENT_LIVE_AUDIO_RECIPIENT);
+  if (speech === "chatgpt-voice") list.push(LIVE_AGENT_PLAN_VOICE_AUDIO_RECIPIENT);
   if (config.decider === "openai-decisions") list.push("OpenAI");
   if (config.decider === "jev" && jev !== null) list.push(jev);
   return [...new Set(list)];
@@ -330,6 +343,8 @@ export function rulesRefusal(
 // for the provider's cache. The window line and its rule came after that check and are not measured.
 // The extra commands (drag, draw, handwrite, text, ink, place) and their rules came later still and
 // are not measured either: the context says which of them this Mac can run, so the text stays fixed.
+// The two sentences on answering a question in one say line and on never asking in a say line
+// whether to send, pay or delete came on December 18, 2026. Accuracy was not measured again.
 const plannerPrompt = (
   grid: boolean,
 ) => `You are ${LIVE_AGENT_NAME}. You see one screenshot of the person's Mac and you do what they ask on it, at once.
@@ -378,14 +393,14 @@ How to act:
 - Write every step you are sure of in one turn when the steps are safe together, like press cmd+l, type "weather in Miami", press return. Stop after a step that changes the screen a lot (opening an app, a page, a dialog or another tab): you get a new screenshot next turn. At most 6 commands.
 - To open an app, write open with its name; never use Spotlight or the Dock for it. To open a project or folder, write open folder with its name, never a path.
 - If the feedback says an app or folder was not found, say so in one line and write done.
-- In a browser, keys are fastest: press cmd+t opens a new tab, press cmd+w closes the current tab, press cmd+[ goes back, press cmd+l selects the address bar. To open a website write visit with the most direct https address, like https://www.linkedin.com/notifications/ for notifications.
+- In a browser, keys are fastest: press cmd+t opens a new tab, press cmd+w closes the current tab, press cmd+[ goes back, press cmd+l selects the address bar. To open a website write visit with the most direct https address, like https://www.linkedin.com/notifications/ for notifications. Persi's own public GitHub repository is https://github.com/anton-abyzov/persi and its releases page is https://github.com/anton-abyzov/persi/releases.
 - To change the front window's size, write window. Never click a window's close, minimize or full screen buttons, and never double click a title bar. To resize another app's window, open it first.
 - Prefer element commands (#N) when the element table has the target. Never guess a coordinate outside the screenshot.
 - To show, find or point at something ("show me", "where is", "where do I", "how do I find"), point at it or highlight it and say one short sentence; do not click it.
-- Speech can arrive cut off, or as a follow-up. Read the request together with the recent requests and the earlier lines: "the application" after "what is" asks for the app's name; "no, the other one" means the other choice than the one last picked. When the request alone is unclear and nothing earlier explains it, change nothing: answer, point, or ask one short question in a say line. Never click on a guess.
-- A say line is one sentence of at most 12 words.
+- Speech can arrive cut off, or as a follow-up. Read the request together with the recent requests and the earlier lines: "the application" after "what is" asks for the app's name; "no, the other one" means the other choice than the one last picked. If the request names a clear target from known context, recent requests or the screen, act on it. When the request alone is unclear and nothing earlier explains it, change nothing: answer, point, or ask one short question in a say line. Never click on a guess.
+- A say line is one sentence of at most 12 words. For a question or small talk, answer in one say line, then write done with no summary and no follow-up question.
 - When the request is complete, write done. When you cannot do it, say why in one say line and write done.
-- Sending, posting, paying, deleting, changing roles or permissions, inviting and similar steps are confirmed by the person on screen before they run; write them as usual.
+- Sending, posting, paying, deleting, changing roles or permissions, inviting and similar steps are confirmed by the person on screen before they run; write them as usual. Never ask in a say line whether to send, pay, delete or similar: the app asks the person on screen.
 - A captcha, "I'm not a robot", "slide to verify" or a signature field is the person's. Never click, type, drag or draw on one: say "This one is yours." and write done.
 - One command per line. Quote text with straight double quotes. Never hold or release keys or buttons. Drag only with drag, and only when this Mac can run it.
 
@@ -644,6 +659,8 @@ export class LiveAgentModels extends Context.Service<
     ) => Effect.Effect<LiveAgentPlanStatus | "bad_request">;
     /** Speech started: a warm thread for this live grant. No screen or request is sent. */
     readonly planWarm: (session: string) => Effect.Effect<LiveAgentPlanWarm | LiveAgentRouteError>;
+    /** The Codex home Settings name now; null for Codex's own default. */
+    readonly codexHome: Effect.Effect<string | null>;
   }
 >()("specweave-studio/liveAgent/LiveAgentModels") {}
 
@@ -665,6 +682,8 @@ const make = Effect.gen(function* () {
   const resolve = yield* LiveAgentResolve;
   const connect = (yield* LiveAgentConnect) ?? pinnedConnect;
   const cloudSpeech = yield* LiveAgentCloudSpeech;
+  const liveVoice = yield* LiveAgentLiveVoice;
+  const planVoice = yield* LiveAgentPlanVoice;
   const grants = new Map<string, GrantState>();
   let codex: CodexPlanClient | null = null;
   /**
@@ -772,16 +791,33 @@ const make = Effect.gen(function* () {
       return permitted.map((entry) => entry.value).filter((id) => ids.has(id));
     });
 
-  // OpenAI speech also needs consent that named OpenAI for the microphone audio.
+  const onPlanVoice = (config: LiveAgentConfig) =>
+    speechBackendOf(config, cloudSpeech, false, liveVoice, planVoice) === "chatgpt-voice";
+
+  // OpenAI speech also needs consent that named OpenAI for the microphone audio. ChatGPT voice
+  // also needs that consent bound to the Codex home Settings name now: another home is cleared.
   const covers = (config: LiveAgentConfig, recipients: readonly string[]) =>
-    consentCovers(config, recipients, speechAudioRecipients(config, cloudSpeech));
+    Effect.gen(function* () {
+      if (
+        !consentCovers(
+          config,
+          recipients,
+          speechAudioRecipients(config, cloudSpeech, liveVoice, planVoice),
+        )
+      )
+        return false;
+      return onPlanVoice(config) ? yield* store.planVoiceConsent(yield* codexHomeNow) : true;
+    });
 
   const speechRefusal = (config: LiveAgentConfig) =>
     Effect.gen(function* () {
       const refused = yield* policy(config);
       if (refused !== null) return refused;
       const jev = config.decider === "jev" ? yield* jevProvider : null;
-      return covers(config, recipientsOf(config, labelOf(jev), cloudSpeech))
+      return (yield* covers(
+        config,
+        recipientsOf(config, labelOf(jev), cloudSpeech, liveVoice, planVoice),
+      ))
         ? null
         : ("consent_required" as const);
     });
@@ -811,12 +847,12 @@ const make = Effect.gen(function* () {
       // A generic settings change can move or turn on the Jev destination without a new config
       // version: the recipients must still be the ones the grant was issued for.
       const jev = config.decider === "jev" ? yield* jevProvider : null;
-      const recipients = recipientsOf(config, labelOf(jev), cloudSpeech);
+      const recipients = recipientsOf(config, labelOf(jev), cloudSpeech, liveVoice, planVoice);
       const moved =
         jev !== state.jev ||
         recipients.length !== grant.recipients.length ||
         recipients.some((name) => !grant.recipients.includes(name)) ||
-        !covers(config, recipients);
+        !(yield* covers(config, recipients));
       if (
         config.version !== grant.configVersion ||
         !sameLiveAgentShare(config.share, grant.share) ||
@@ -830,7 +866,8 @@ const make = Effect.gen(function* () {
         return "grant_revoked" as const;
       // The key, model or rules of the chosen check changed in the generic settings.
       if ((yield* jevReason(grant)) !== null) return "grant_revoked" as const;
-      // Codex turned off, or its home moved to another account, ends a plan grant.
+      // Codex turned off, or its home moved to another account, ends a plan grant. With ChatGPT
+      // voice the voice falls back on its own, and a moved home clears consent (`covers`).
       if (
         grant.provider === "codex-plan" &&
         (!(yield* codexAvailable) || (yield* codexHomeNow) !== state.codexHome)
@@ -845,12 +882,12 @@ const make = Effect.gen(function* () {
 
   const status = Effect.gen(function* () {
     const config = yield* store.read;
-    const recipients = recipientsOf(config, yield* jevLabel, cloudSpeech);
+    const recipients = recipientsOf(config, yield* jevLabel, cloudSpeech, liveVoice, planVoice);
     const codex = yield* codexAvailable;
     let reason: LiveAgentStatusReason | null = configReason(config, codex);
     if (reason === null) reason = yield* jevReason(config);
     if (reason === null && (yield* policy(config)) !== null) reason = "rules_hold";
-    if (reason === null && !covers(config, recipients)) reason = "consent_required";
+    if (reason === null && !(yield* covers(config, recipients))) reason = "consent_required";
     const now = yield* Clock.currentTimeMillis;
     let live = [...grants.values()].find(
       (state) => !state.revoked && now - state.lastUsedMs <= LIVE_AGENT_GRANT_IDLE_MS,
@@ -980,8 +1017,9 @@ const make = Effect.gen(function* () {
       const refused = yield* policy(config);
       if (refused !== null) return { ok: false, error: refused } as const;
       const jev = config.decider === "jev" ? yield* jevProvider : null;
-      const recipients = recipientsOf(config, labelOf(jev), cloudSpeech);
-      if (!covers(config, recipients)) return { ok: false, error: "consent_required" } as const;
+      const recipients = recipientsOf(config, labelOf(jev), cloudSpeech, liveVoice, planVoice);
+      if (!(yield* covers(config, recipients)))
+        return { ok: false, error: "consent_required" } as const;
       // Recheck the saved key, version, allowed model and image capability at each start.
       // No screenshot can be submitted with a stale or invented discovery result.
       if (config.provider === "anthropic") {
@@ -1392,13 +1430,10 @@ const make = Effect.gen(function* () {
       const state = grants.get(request.session)!;
       // On the plan: the session's warm thread, the saved tier and the frame lines parse on.
       const onPlan = checked.config.provider === "codex-plan";
-      // Ask for the highest supported tier only on this final request. The plan adapter
-      // checks actual model entitlement and steps down without changing the saved choice.
-      const tier = !onPlan
-        ? undefined
-        : !request.speculative && (request.boost || speedInstruction(request.task) !== null)
-          ? "ultrafast"
-          : yield* planTier;
+      // The saved speed is the ceiling: a spoken speed cue or boost may pick a tier up to it,
+      // never above it (increment 1959), so every request asks for the saved tier. The plan
+      // adapter checks actual model entitlement and steps down without changing the saved choice.
+      const tier = onPlan ? yield* planTier : undefined;
       /** On the plan: whether this turn took the session's warmed thread, once Codex said. */
       let warmThread: boolean | null = null;
       const setup = yield* planner(
@@ -1593,6 +1628,7 @@ const make = Effect.gen(function* () {
     planStatus,
     planChoose,
     planWarm,
+    codexHome: codexHomeNow,
   });
 });
 

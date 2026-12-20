@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - realpathSync.native resolves Windows 8.3 short names, which the Effect realPath does not.
+import * as NodeOS from "node:os";
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
@@ -30,6 +31,7 @@ import {
   type WorktreeSubmodules,
 } from "@specweave-studio/contracts";
 import * as ServerConfig from "../config.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import * as WorkspaceSensitivePaths from "../workspace/WorkspaceSensitivePaths.ts";
 import { gitCommandDuration } from "../observability/Metrics.ts";
 import {
@@ -531,6 +533,11 @@ it.effect("coalesces concurrent ref pages into one repository snapshot", () =>
       );
       const worktreeScans = firstSnapshotCommands.filter(
         (args) => args.includes("worktree") && args.includes("--porcelain"),
+      );
+      assert.isFalse(
+        firstSnapshotCommands.some(
+          (args) => args.includes("symbolic-ref") && args.includes("refs/remotes/origin/HEAD"),
+        ),
       );
       assert.equal(snapshotRefScans.length, 1);
       assert.equal(worktreeScans.length, 1);
@@ -3265,6 +3272,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           true,
         );
 
+        const local = yield* driver.listRefs({
+          cwd,
+          refKind: "local",
+          includeMatchingRemoteRefs: true,
+        });
+        assert.deepEqual(
+          local.refs,
+          complete.refs.filter((ref) => !ref.isRemote),
+        );
+        assert.equal(local.totalCount, 1);
+
         const remoteOnly = yield* driver.listRefs({
           cwd,
           includeMatchingRemoteRefs: true,
@@ -3879,7 +3897,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         });
 
         assert.notInclude(yield* git(cwd, ["worktree", "list", "--porcelain"]), "locked");
-        assert.equal(yield* fs.readFileString(path.join(worktreePath, "checkout-workers")), "0\n");
+        const expectedWorkers =
+          (yield* HostProcessPlatform) === "darwin"
+            ? Math.min(6, NodeOS.availableParallelism())
+            : 0;
+        assert.equal(
+          yield* fs.readFileString(path.join(worktreePath, "checkout-workers")),
+          String(expectedWorkers) + "\n",
+        );
         assert.equal(yield* fs.readFileString(path.join(worktreePath, "asset.txt")), "filtered\n");
         assert.equal(
           yield* git(worktreePath, ["rev-parse", "HEAD"]),
@@ -3891,7 +3916,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         );
         for (const [configured, expected] of [
           ["1", "1"],
-          ["", "0"],
+          ["0", "0"],
+          ["", String(expectedWorkers)],
         ] as const) {
           yield* git(cwd, ["config", "checkout.workers", configured]);
           const configuredPath = path.join(yield* makeTmpDir("git-worktrees-"), "configured");
@@ -3899,7 +3925,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             cwd,
             path: configuredPath,
             refName: initialBranch,
-            newRefName: `feature/configured-${expected}`,
+            newRefName: `feature/configured-${configured || "empty"}`,
           });
           assert.equal(
             yield* fs.readFileString(path.join(configuredPath, "checkout-workers")),
@@ -4024,8 +4050,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    for (const interruptedStage of ["tracking", "checkout"] as const) {
-      it.effect(`removes the new branch when cancelled during ${interruptedStage}`, () =>
+    it.effect.each(["tracking", "checkout"] as const)(
+      "removes the new branch when cancelled during %s",
+      (interruptedStage) =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
           const { initialBranch } = yield* initRepoWithCommit(cwd);
@@ -4078,8 +4105,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.notInclude(yield* git(cwd, ["branch", "--list"]), "feature/cancelled");
           assert.notInclude(yield* git(cwd, ["worktree", "list", "--porcelain"]), worktreePath);
         }),
-      );
-    }
+    );
 
     it.effect("creates worktrees under the configured worktrees directory", () =>
       Effect.gen(function* () {
@@ -5315,6 +5341,57 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(remote, ["log", "-1", "--pretty=%s", "effect-atom"]),
           "Add alias update",
         );
+      }),
+    );
+
+    it.effect("keeps a direct local push destination when an unrelated account is bound", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const bare = yield* makeTmpDir("direct-push-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(bare, ["init", "--bare"]);
+        yield* git(cwd, ["config", "branch." + initialBranch + ".pushRemote", bare]);
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provide(
+            ServerSettingsService.layerTest({
+              github: {
+                hosts: {
+                  "github.com": { enabled: true, repositoryAccounts: { "team/web": "work" } },
+                },
+              },
+            }).pipe(Layer.provideMerge(layerServerConfig)),
+          ),
+        );
+        yield* driver.pushCurrentBranch(cwd, initialBranch);
+        assert.equal(
+          yield* git(bare, ["rev-parse", "refs/heads/" + initialBranch]),
+          yield* git(cwd, ["rev-parse", "HEAD"]),
+        );
+      }),
+    );
+
+    it.effect("pushes a tracked branch to its fork without retargeting pulls", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const base = yield* makeTmpDir("git-upstream-");
+        const fork = yield* makeTmpDir("git-fork-");
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(base, ["init", "--bare"]);
+        yield* git(fork, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "upstream", base]);
+        yield* git(cwd, ["remote", "add", "origin", fork]);
+        yield* git(cwd, ["push", "-u", "upstream", "main"]);
+        yield* git(cwd, ["config", "remote.pushDefault", "upstream"]);
+        yield* git(cwd, ["config", "branch.main.pushRemote", "origin"]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "fork work"]);
+        assert.equal(yield* driver.resolvePushDestination(cwd, "main"), "origin");
+        const pushed = yield* driver.pushCurrentBranch(cwd, "main");
+        assert.equal(pushed.upstreamBranch, "origin/main");
+        assert.equal(yield* git(cwd, ["config", "branch.main.remote"]), "upstream");
+        assert.equal(yield* git(base, ["log", "-1", "--pretty=%s", "main"]), "initial commit");
+        assert.equal(yield* git(fork, ["log", "-1", "--pretty=%s", "main"]), "fork work");
       }),
     );
 

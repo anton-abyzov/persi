@@ -28,6 +28,7 @@ import { allowedDevicesKo } from "./allowedDevices/ko";
 import { phoneInstallsKo } from "./phoneInstalls/ko";
 import { featureLoadKo } from "./featureLoad/ko";
 import { connectAdminFiltersKo } from "./connectAdminFilters/ko";
+import { anotherAccountKo } from "./anotherAccount/ko";
 import { serverListKo } from "./serverList/ko";
 import { storageReclaimKo } from "./storageReclaim/ko";
 
@@ -51,6 +52,7 @@ export const ko: PhraseCatalog = {
   ...phoneInstallsKo,
   ...featureLoadKo,
   ...connectAdminFiltersKo,
+  ...anotherAccountKo,
   ...serverListKo,
   ...storageReclaimKo,
   ...handoffKo,
@@ -1644,8 +1646,21 @@ export const ko: PhraseCatalog = {
     "선택한 로그인이 더 이상 로그인되어 있지 않아 활성 gh 로그인을 사용합니다.",
   "Use active login": "활성 로그인 사용",
   "can't be used: {value}": "사용할 수 없음: {value}",
-  "{environmentVariable} is set on the server, so it overrides the account chosen here until it is unset.":
-    "서버에 {environmentVariable}이(가) 설정되어 있어, 해제될 때까지 여기서 선택한 계정보다 우선합니다.",
+  "{environmentVariable} is set on the server, so it overrides the host default. Repository rules still apply.":
+    "서버에 설정된 {environmentVariable}이(가) 호스트 기본 계정보다 우선합니다. 저장소 규칙은 계속 적용됩니다.",
+  "Repository accounts": "저장소 계정",
+  "Use owner/repo for one repository or owner/* for all its repositories. A repository rule takes priority across all worktrees.":
+    "저장소 하나에는 owner/repo를, 같은 소유자의 모든 저장소에는 owner/*를 사용하세요. 모든 작업 트리에서 개별 저장소 규칙이 우선합니다.",
+  "Login unavailable": "계정을 사용할 수 없음",
+  "Remove rule for {target}": "{target} 규칙 삭제",
+  "Repository or owner": "저장소 또는 소유자",
+  "Repository account": "저장소 계정",
+  "Choose login": "계정 선택",
+  "Account {number}": "계정 {number}",
+  "Update rule": "규칙 업데이트",
+  "Add rule": "규칙 추가",
+  "Enter owner/repo or owner/* without a URL.": "URL 없이 owner/repo 또는 owner/*를 입력하세요.",
+  "Could not save this rule. Try again.": "규칙을 저장하지 못했습니다. 다시 시도하세요.",
   "When adding a machine, copy this machine's GitHub sign-in":
     "컴퓨터를 추가할 때 이 컴퓨터의 GitHub 로그인 복사",
   "The token goes to that machine's secret store over the tailnet and is used by Persi only. Off: a one-time code is offered first.":
@@ -3282,6 +3297,8 @@ export const ko: PhraseCatalog = {
   "Loading earlier steps…": "이전 단계를 불러오는 중…",
   "Collapse · {label}": "접기 · {label}",
   "Partial output retained": "일부 출력 유지됨",
+  "Fork from the latest response": "최근 응답에서 분기",
+  "Forking is unavailable in this thread right now.": "지금은 이 대화에서 분기할 수 없습니다.",
   "Fork from this response": "이 응답에서 분기",
   Inherited: "상속됨",
   Synthetic: "합성",
@@ -3887,8 +3904,8 @@ export const ko: PhraseCatalog = {
     "구독 중인 클라이언트가 연결되어 있는 동안 범위가 제한된 백그라운드 확인을 허용합니다.",
   "Also pauses background probes when the host or client is on battery.":
     "호스트나 클라이언트가 배터리로 동작할 때도 백그라운드 확인을 일시 중지합니다.",
-  "Hide thinking, tool runs and in-between messages; one line per turn, opened on click":
-    "생각, 도구 실행, 중간 메시지를 숨기고 턴마다 한 줄로 표시하며 클릭하면 엽니다",
+  "Show conversation and decisions. Choose Everything for activity.":
+    "대화와 결정 사항을 표시합니다. 활동을 보려면 ‘Everything’을 선택하세요.",
   "Fold finished turns and tool groups": "완료된 턴과 도구 그룹 접기",
   "Open every turn, tool call and thought": "모든 턴, 도구 호출, 생각 펼치기",
   "In each project, matches recent change descriptions and change request titles.":
@@ -5721,6 +5738,8 @@ export const ko: PhraseCatalog = {
   "Add one": "추가하기",
   "+{n} more": "+{n}개 더",
   "Ready once an agent is signed in.": "에이전트가 로그인하면 준비됩니다.",
+  "A thread on Daily stays on Daily when its model runs out.":
+    "‘일상’ 트랙의 스레드는 모델이 한도에 도달해도 ‘일상’에 머뭅니다.",
   // 1398: the first feature guide and its offer.
   "Your first feature": "첫 기능",
   "Turn SpecWeave on": "SpecWeave 켜기",
@@ -6011,8 +6030,8 @@ export const ko: PhraseCatalog = {
   Removed: "제거됨",
   "Some configuration files could not be read, so this list may be incomplete. “Compare by AI tool” shows which.":
     "일부 구성 파일을 읽을 수 없어 이 목록이 불완전할 수 있습니다. “AI 도구별 비교”에서 어떤 파일인지 볼 수 있습니다.",
-  "Persi reads each tool's own configuration files on {machine}. It cannot tell whether a server is signed in or running.":
-    "Persi는 {machine}에서 각 도구의 구성 파일을 읽습니다. 서버가 로그인되어 있는지, 실행 중인지는 알 수 없습니다.",
+  "Persi reads each tool's configuration files on {machine}. These files show which servers are added. Checking sign-in is a separate step.":
+    "Persi는 {machine}에서 각 도구의 구성 파일을 읽습니다. 이 파일에는 추가된 서버가 표시됩니다. 로그인 상태는 별도로 확인합니다.",
   "Scanned {when}.": "스캔: {when}.",
   "No MCP servers yet.": "아직 MCP 서버가 없습니다.",
   "Where is the code?": "코드는 어디에 있나요?",

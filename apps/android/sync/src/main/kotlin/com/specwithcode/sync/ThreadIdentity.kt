@@ -54,12 +54,21 @@ data class ThreadIdentity(
     companion object {
         val Unknown = ThreadIdentity(provider = "Unknown provider", model = "Unknown model")
 
-        private val names = mapOf(
-            "claudeAgent" to "Claude Code", "codex" to "Codex", "githubCopilot" to "GitHub Copilot", "copilot" to "GitHub Copilot",
-            "gemini" to "Gemini CLI", "grok" to "Grok Build", "cursor" to "Grok Build", "opencode" to "OpenCode", "pi" to "Pi", "muse" to "Muse",
+        /**
+         * The harness that runs a thread, by its driver, as the desktop's `modelLabel` names it:
+         * "Claude" alone reads as the model's maker, and a second Claude Code instance someone
+         * named "Claude Max" is still Claude Code in a row. Both Grok Build connections read plain
+         * "Grok Build": the server's "Grok Build (Cursor account)" and an older "Cursor" belong to pickers.
+         */
+        private val harnessNames = mapOf(
+            "claudeAgent" to "Claude Code", "codex" to "Codex", "cursor" to "Grok Build", "grok" to "Grok Build", "muse" to "Muse Code",
+            "pi" to "Pi", "opencode" to "OpenCode", "antigravity" to "Antigravity",
         )
 
-        private val grokBuildDrivers = setOf("grok", "cursor")
+        /** Names for drivers a person may rename, used only when the catalog gives no name. */
+        private val otherNames = mapOf("githubCopilot" to "GitHub Copilot", "copilot" to "GitHub Copilot", "gemini" to "Gemini CLI")
+
+        private val claudeSlug = Regex("^\\s*claude[-_ ]", RegexOption.IGNORE_CASE)
 
         fun from(selection: ModelSelection, providers: List<ServerProviderSummary>): ThreadIdentity {
             val catalog = providers.firstOrNull { it.instanceId == selection.instanceId }
@@ -69,15 +78,17 @@ data class ThreadIdentity(
             } else {
                 providerBrand(id)
             }
-            // Both Grok Build connections read plain "Grok Build", like the other clients: the server's
-            // "Grok Build (Cursor account)" and an older snapshot's "Cursor" belong to pickers, not threads.
-            val harness = names[id]?.takeIf { id in grokBuildDrivers }
-            val provider = harness ?: catalog?.displayName?.trim()?.ifEmpty { null } ?: names[id] ?: selection.instanceId
-            val model = catalog?.models?.firstOrNull { it.slug == selection.model || (it.aliases ?: emptyList()).contains(selection.model) }?.name
-                ?: modelName(selection.model)
-            // A model named exactly like its provider ("Grok Build" on Grok Build) reads "Default".
-            val shown = if (model.trim().equals(provider.trim(), ignoreCase = true)) "Default" else model
-            return ThreadIdentity(provider, shown, brand, modelBrand(selection.model))
+            val provider = harnessNames[id] ?: catalog?.displayName?.trim()?.ifEmpty { null } ?: otherNames[id] ?: selection.instanceId
+            val catalogued = catalog?.models?.firstOrNull { it.slug == selection.model || (it.aliases ?: emptyList()).contains(selection.model) }?.name
+            var named = catalogued ?: modelName(selection.model)
+            // A short name drops "Claude"; through another harness the maker is the point.
+            if (catalogued == null && !ModelChoice.maker(provider).equals("Claude", ignoreCase = true) &&
+                claudeSlug.containsMatchIn(selection.model) && !named.lowercase().startsWith("claude")
+            ) {
+                named = "Claude $named"
+            }
+            // "Claude Code · Claude Opus 5.5" says Claude twice; a model named like its harness reads "Default".
+            return ThreadIdentity(provider, ModelChoice.withoutMaker(named, provider), brand, modelBrand(selection.model))
         }
 
         internal fun registryBrand(icon: String?): String? {
@@ -133,21 +144,50 @@ data class ThreadIdentity(
             }
         }
 
-        /** Known family and version ids only; a custom model keeps its exact identifier. */
+        /**
+         * A model the machine's catalog does not list, as the desktop's `shortModelName` reads it:
+         * `claude-opus-5-5[1m]` is "Opus 5.5", `claude-sonnet-4-5-20250929` is "Sonnet 4.5",
+         * `gpt-6.1-sol` is "GPT-6.1 Sol". Only the Claude and GPT families are read this way; a
+         * custom model keeps its exact identifier.
+         */
         internal fun modelName(slug: String): String {
-            val lower = slug.lowercase()
-            for (family in listOf("opus", "sonnet", "haiku", "fable")) {
-                val prefix = "claude-$family-"
-                if (lower.startsWith(prefix)) {
-                    val version = slug.drop(prefix.length)
-                    if (version.all { it.isDigit() || it == '-' || it == '.' }) {
-                        return family.replaceFirstChar { it.uppercase() } + " " + version.replace('-', '.')
-                    }
-                }
+            val trimmed = slug.trim()
+            if (trimmed.isEmpty()) return "Unknown model"
+            if (trimmed.lowercase() == "auto") return "Auto"
+            // A context-window suffix, a host prefix and a date are noise in a list row.
+            var cleaned = trimmed
+            for (noise in modelNoise) cleaned = noise.replaceFirst(cleaned, "")
+            val parts = mutableListOf<String>()
+            for (part in cleaned.split('-', '_', ' ').filter { it.isNotEmpty() }) {
+                // Adjacent bare numbers are one version: 5-5 reads 5.5.
+                val last = parts.lastOrNull()
+                if (last != null && part.isDigits() && last.isDigits()) parts[parts.size - 1] = "$last.$part" else parts += part
             }
-            if (lower.startsWith("gpt-")) return "GPT-" + slug.drop(4)
-            if (lower == "auto") return "Auto"
-            return slug.ifEmpty { "Unknown model" }
+            val head = parts.firstOrNull()?.lowercase()
+            if (head == null || parts.size < 2) return slug
+            val rest = parts.drop(1)
+            if (head == "claude") {
+                val family = rest.firstOrNull { it.lowercase() in claudeFamilies } ?: return rest.joinToString(" ") { titleWord(it) }
+                val version = rest.firstOrNull { versionPart.matches(it) }
+                return listOfNotNull(titleWord(family), version).joinToString(" ")
+            }
+            if (head == "gpt" && rest[0].firstOrNull()?.isDigit() == true) {
+                return (listOf("GPT-" + rest[0]) + rest.drop(1).map { titleWord(it) }).joinToString(" ")
+            }
+            return slug
         }
+
+        private val modelNoise = listOf(
+            Regex("\\[[^\\]]*\\]$"),
+            Regex("^[a-z0-9.-]+/", RegexOption.IGNORE_CASE),
+            Regex("-(20\\d{6}|latest|preview)$", RegexOption.IGNORE_CASE),
+        )
+        private val claudeFamilies = setOf("opus", "sonnet", "haiku", "fable")
+        private val versionPart = Regex("^\\d+(\\.\\d+)?$")
+
+        private fun String.isDigits(): Boolean = isNotEmpty() && all { it in '0'..'9' }
+
+        private fun titleWord(word: String): String =
+            if (word.lowercase() in setOf("gpt", "xl", "ai", "oss")) word.uppercase() else word.replaceFirstChar { it.uppercase() }
     }
 }

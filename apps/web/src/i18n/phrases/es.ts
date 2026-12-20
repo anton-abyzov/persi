@@ -28,6 +28,7 @@ import { allowedDevicesEs } from "./allowedDevices/es";
 import { phoneInstallsEs } from "./phoneInstalls/es";
 import { featureLoadEs } from "./featureLoad/es";
 import { connectAdminFiltersEs } from "./connectAdminFilters/es";
+import { anotherAccountEs } from "./anotherAccount/es";
 import { serverListEs } from "./serverList/es";
 import { storageReclaimEs } from "./storageReclaim/es";
 
@@ -51,6 +52,7 @@ export const es: PhraseCatalog = {
   ...phoneInstallsEs,
   ...featureLoadEs,
   ...connectAdminFiltersEs,
+  ...anotherAccountEs,
   ...serverListEs,
   ...storageReclaimEs,
   ...handoffEs,
@@ -1664,8 +1666,21 @@ export const es: PhraseCatalog = {
     "El inicio de sesión elegido ya no está activo, así que se usa el inicio de sesión activo de gh.",
   "Use active login": "Usar el inicio de sesión activo",
   "can't be used: {value}": "no se puede usar: {value}",
-  "{environmentVariable} is set on the server, so it overrides the account chosen here until it is unset.":
-    "{environmentVariable} está definida en el servidor, así que anula la cuenta elegida aquí hasta que se quite.",
+  "{environmentVariable} is set on the server, so it overrides the host default. Repository rules still apply.":
+    "{environmentVariable} está definida en el servidor y tiene prioridad sobre la cuenta predeterminada del host. Las reglas de los repositorios siguen vigentes.",
+  "Repository accounts": "Cuentas de repositorios",
+  "Use owner/repo for one repository or owner/* for all its repositories. A repository rule takes priority across all worktrees.":
+    "Usa owner/repo para un repositorio u owner/* para todos los del mismo propietario. La regla del repositorio tiene prioridad en todos los árboles de trabajo.",
+  "Login unavailable": "Cuenta no disponible",
+  "Remove rule for {target}": "Eliminar regla de {target}",
+  "Repository or owner": "Repositorio o propietario",
+  "Repository account": "Cuenta del repositorio",
+  "Choose login": "Elegir cuenta",
+  "Account {number}": "Cuenta {number}",
+  "Update rule": "Actualizar regla",
+  "Add rule": "Añadir regla",
+  "Enter owner/repo or owner/* without a URL.": "Introduce owner/repo u owner/* sin URL.",
+  "Could not save this rule. Try again.": "No se pudo guardar la regla. Inténtalo de nuevo.",
   "When adding a machine, copy this machine's GitHub sign-in":
     "Al añadir un equipo, copiar el inicio de sesión de GitHub de este equipo",
   "The token goes to that machine's secret store over the tailnet and is used by Persi only. Off: a one-time code is offered first.":
@@ -3327,6 +3342,9 @@ export const es: PhraseCatalog = {
   "Loading earlier steps…": "Cargando pasos anteriores…",
   "Collapse · {label}": "Contraer · {label}",
   "Partial output retained": "Se conservó una salida parcial",
+  "Fork from the latest response": "Bifurcar desde la última respuesta",
+  "Forking is unavailable in this thread right now.":
+    "Ahora no se puede bifurcar esta conversación.",
   "Fork from this response": "Bifurcar desde esta respuesta",
   Inherited: "Heredado",
   Synthetic: "Sintético",
@@ -3940,8 +3958,8 @@ export const es: PhraseCatalog = {
     "Permite sondeos en segundo plano limitados mientras haya algún cliente suscrito conectado.",
   "Also pauses background probes when the host or client is on battery.":
     "También pausa los sondeos en segundo plano cuando el host o el cliente funcionan con batería.",
-  "Hide thinking, tool runs and in-between messages; one line per turn, opened on click":
-    "Ocultar razonamiento, ejecuciones de herramientas y mensajes intermedios; una línea por turno, se abre al hacer clic",
+  "Show conversation and decisions. Choose Everything for activity.":
+    "Mostrar la conversación y las decisiones. Elige «Everything» para ver la actividad.",
   "Fold finished turns and tool groups":
     "Plegar los turnos terminados y los grupos de herramientas",
   "Open every turn, tool call and thought": "Abrir cada turno, llamada a herramienta y pensamiento",
@@ -5808,6 +5826,8 @@ export const es: PhraseCatalog = {
   "Add one": "Añadir uno",
   "+{n} more": "+{n} más",
   "Ready once an agent is signed in.": "Listo cuando un agente inicie sesión.",
+  "A thread on Daily stays on Daily when its model runs out.":
+    "Un hilo de la ruta «Diario» permanece en ella cuando su modelo llega al límite.",
   // 1398: the first feature guide and its offer.
   "Your first feature": "Tu primera función",
   "Turn SpecWeave on": "Activa SpecWeave",
@@ -6100,8 +6120,8 @@ export const es: PhraseCatalog = {
   Removed: "Eliminado",
   "Some configuration files could not be read, so this list may be incomplete. “Compare by AI tool” shows which.":
     "No se pudieron leer algunos archivos de configuración, así que la lista puede estar incompleta. «Comparar por herramienta de IA» muestra cuáles.",
-  "Persi reads each tool's own configuration files on {machine}. It cannot tell whether a server is signed in or running.":
-    "Persi lee los archivos de configuración de cada herramienta en {machine}. No puede saber si un servidor tiene la sesión iniciada o está en marcha.",
+  "Persi reads each tool's configuration files on {machine}. These files show which servers are added. Checking sign-in is a separate step.":
+    "Persi lee los archivos de configuración de cada herramienta en {machine}. Estos archivos indican qué servidores se han añadido. El inicio de sesión se comprueba por separado.",
   "Scanned {when}.": "Analizado: {when}.",
   "No MCP servers yet.": "Aún no hay servidores MCP.",
   "Where is the code?": "¿Dónde está el código?",

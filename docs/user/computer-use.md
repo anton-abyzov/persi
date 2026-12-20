@@ -17,19 +17,21 @@ instead. Every provider gets them: Claude, Codex, Copilot and the other ACP
 agents, Cursor, OpenCode and Pi. A computer-use skill that asks for
 `mcp__computer-use__*` tools uses these.
 
-## Ask Persi in a project
+## Persi Jarvis in a project
 
-Open the project you want to work in. Choose the Persi mark beside the voice
-menu or **File → Ask Persi in Project…** on desktop. Check the project,
-machine and model before you send anything. From the expanded Mac Live
-Control panel, **Ask Persi** closes local controls and opens the project
-conversation without passing along the other window or its contents.
+On Mac, **Persi Jarvis** in the sidebar, **File → Persi Jarvis…**, and the
+**Persi Jarvis** button in the expanded Mac Live Control panel all open the
+single Persi Jarvis entry point for local Mac projects (closing Live Control
+first when opened from its panel).
 
-Type a request such as “Which files handle exports?” The first message
-starts an approval-required thread with the project's tools and workspace
-settings. Follow up with “Add a regression test there.” Reopen **Ask Persi**
-on the same device to resume. **New conversation** leaves the old thread
-in the project. The coordinator and your private chats keep their own history.
+For remote machine projects, web, Windows, and Linux, choose the **Persi Jarvis**
+mark beside the composer voice menu (or **File → Persi Jarvis…** on non-Mac
+desktop) to open an approval-required project conversation. Check the project,
+machine and model before you send anything. Type a request such as “Which files
+handle exports?” to start a thread with the project's tools and workspace
+settings, follow up, and reopen **Persi Jarvis** on the same device to resume.
+**New conversation** leaves the old thread in the project. The coordinator and
+your private chats keep their own history.
 
 On Mac or Linux, check **Enable calls for this project on this device**,
 then choose **Call Persi**. Calls start off for each project, even if you
@@ -168,8 +170,28 @@ uses credits. **Connect ElevenLabs** offers named voices. Advanced settings
 include custom voice IDs and vocabulary. You can skip this whole step.
 
 The longer walkthrough in Settings uses the floating bar. Click its mic
-and say **“Show me Stop”** or **“Make the reply bigger”**. The square ends
+and say **“Show me Stop”** or **“Make the reply bigger”**. **Stop** ends
 practice. Appearance changes in practice last until the walkthrough closes.
+
+### Which model does what
+
+Persi Jarvis has three jobs, and each one is set on its own. The top of
+**Settings > Persi Jarvis** shows them under **Who does what**.
+
+| Job                | What it does                             | Default or recommended                                                                                  | Who pays                                                                                                    |
+| ------------------ | ---------------------------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **Plans and acts** | Looks at your screen and picks each step | **GPT-6.1 Terra** is recommended for planning                                                           | Your ChatGPT plan, through your signed-in Codex, or your OpenAI API key                                     |
+| **Hears you**      | Turns your speech into text              | **Apple speech on this Mac** is the default. **OpenAI transcription (GPT-Live Transcribe)** is optional | Apple speech is free and stays on this Mac. OpenAI transcription costs $0.017 a minute on an OpenAI API key |
+| **Speaks**         | Reads short replies aloud                | Off by default. When on, it uses your Mac voice                                                         | Free, on this Mac                                                                                           |
+
+The recommended model is for planning, because that job must see your
+screen and act. Voice models listen and talk, but they cannot see your
+screen or act, so they cannot plan. A **Recommended for planning** mark is
+about the first job only.
+
+The action risk check is a separate role. It rates each planned step for risk
+before it runs and never picks a step. You choose it in setup and in
+Settings.
 
 ### Set it up
 
@@ -195,16 +217,16 @@ model, access, voice and the summary. Nothing opens Settings.
      said or typed, the pointer position, the earlier steps of this task and
      your last few requests in this session, with the app's fixed
      instructions. The plan covers
-     planning only: the **OpenAI Decisions** safety check needs its own OpenAI
+     planning only: the **OpenAI Decisions** action risk check needs its own OpenAI
      key, or choose **Jev**. Voice is set up separately.
      Once the plan is ready, pick its model and speed. The models your plan
      offers with pictures are listed, **GPT-6.1 Terra** first and marked
-     recommended; one that was not tested says so. A different model asks you
+     recommended for planning; one that was not tested says so. A different model asks you
      to agree again to who receives your screen. **Standard** uses your plan
      at its normal rate, and each step also readies the next one, about one
      more turn of your plan. **Faster** answers sooner, but each step uses
-     more of your plan. **Ultrafast** answers fastest and uses your plan
-     fastest. Only some models offer it, and the list marks them. In
+     more of your plan. **Ultrafast** uses your plan fastest. Only some
+     models offer it, and the list marks them. In
      December 2026 that was GPT-6.2 Sol, GPT-6.1 Sol, GPT-6.2 Astra and
      GPT-6 Astra; GPT-6.1 Terra and GPT-6.3 Astra offer Faster only. A
      model without Ultrafast runs at Faster, and one without a faster tier
@@ -218,9 +240,10 @@ model, access, voice and the summary. Nothing opens Settings.
      for the chosen model. A speed you saved
      before, or the speed a plan you already use runs at, is never changed.
      Ultrafast is never picked for you.
-   - **GPT-6.1 Terra** is recommended: fast and best for most tasks. **GPT-6.3
-     Astra** is the most capable, slower and about 8 times the price. Paste
-     your OpenAI API key if none is saved. One key is enough: the safety check
+   - **GPT-6.1 Terra** is recommended for planning and is best for most
+     tasks. **GPT-6.3 Astra** is for complex visual tasks and costs about 8
+     times as much. Both took about 1.7 s a step in testing. Paste
+     your OpenAI API key if none is saved. One key is enough: the action risk check
      uses it too.
    - **Claude** connects directly to Anthropic. Paste a developer API key
      from [Anthropic Console](https://platform.claude.com/keys/api-keys) and
@@ -234,14 +257,14 @@ model, access, voice and the summary. Nothing opens Settings.
      During a session Anthropic receives the screen image, app details,
      your request and earlier steps. Anthropic bills your API account,
      including extra requests if Claude checks its own steps. A separate
-     safety check gets text about the request and step. Its provider bills
+     action risk check gets text about the request and step. Its provider bills
      separately. OpenAI Decisions needs its own OpenAI key.
 
      If the key fails or a model disappears, check the key’s access in
      Console and list models again. Choose a replacement yourself. For a
      rate limit or overload, wait and try again. For a billing issue, check
      credits and spending limits in Console. The session spending limit
-     also applies to model and safety checks.
+     also applies to model and action risk checks.
 
    - **OpenRouter** uses your OpenRouter API key. OpenRouter and the model
      provider receive your screen pictures and words. OpenRouter bills each
@@ -250,7 +273,7 @@ model, access, voice and the summary. Nothing opens Settings.
    - **Ollama** uses `http://127.0.0.1:11434/v1`. Start Ollama on this Mac
      and choose an installed model that reads pictures. A local model keeps
      your pictures and words on this Mac and has no per-use charge. A separate
-     online safety check can still send data to its provider.
+     online action risk check can still send data to its provider.
    - **Custom server** takes an OpenAI-compatible base address, such as
      `https://example.com/v1`, a model name and prices in US dollars per
      million tokens. Use HTTPS and a key for a remote server. A server on this
@@ -303,9 +326,71 @@ model, access, voice and the summary. Nothing opens Settings.
    the screen model. The speech key takes priority. Without a usable key,
    or if transcription fails, Jarvis falls back to Apple speech. Keep macOS
    Speech Recognition enabled. You can switch back to **On this Mac** at any time.
+
+   **GPT-Live voice** appears only in builds that offer it, and Persi never
+   picks it for you. OpenAI GPT-Live listens to you, and with **Speak replies**
+   on it also speaks Persi's answers. Persi still plans and acts, and
+   confirmations stay clicks. It costs
+   $0.05 a minute while the session is open, silence included, billed to your
+   OpenAI API key, not your ChatGPT plan. OpenAI bills at least 15 seconds of
+   every session. It counts toward the spend cap per session. Microphone audio
+   streams to OpenAI for the whole open session, and Persi's replies, which
+   describe the screen, go to OpenAI as text to be spoken, so you agree again
+   when you choose it or change the paying key. Choose **GPT-Live 1.2**
+   (Recommended) or **GPT-Live 1.1** in Settings > Persi Jarvis. Changing only
+   the model keeps your agreement. Listening pauses while it speaks. GPT-Live
+   speaks only after Persi has a reply, and it may put the reply in its own
+   words. A sentence of its own that is not part of the reply is not played.
+   Neither is one that adds a number, a "not" or a step still to come. If no
+   sentence it played says the reply, the voice on this Mac reads it. A reply that says a step was refused, failed or was blocked, that
+   nothing was done, or that nothing changed, is always read by the voice on
+   this Mac, word for word. The
+   text in the bubble is always Persi's own reply. If Speak replies is off, the setting offers to
+   turn it on, and changes nothing until you click. If GPT-Live cannot run,
+   Persi Jarvis uses speech recognition and the voice on this Mac for the rest
+   of the session and shows a note.
+
+   **ChatGPT voice, on your ChatGPT plan** appears only in builds that offer
+   it, and Persi never picks it for you. ChatGPT voice hears you through your
+   ChatGPT sign-in in Codex, and the voice on this Mac speaks Persi's answers.
+   It uses your ChatGPT
+   plan's voice allowance, not an API key, and Persi cannot see how much is
+   left. Persi still plans and acts, and confirmations stay clicks. It needs
+   the Codex CLI on this Mac, signed in with ChatGPT, on a Codex version that
+   was checked with it. Settings > Persi Jarvis lists the checked versions and
+   says when Codex is missing, signed out or on another version. For voice,
+   Persi starts its own Codex with every MCP server in your Codex settings
+   turned off, and leaves your Codex configuration file as it is. Voice stays
+   off if an MCP server would still start, if your Codex configuration changes
+   its realtime voice settings, or if a `.env` file in the Codex home folder
+   could add an API key. Persi can turn off only an MCP server whose name uses
+   letters, digits, hyphens and underscores. To use voice, rename any other
+   server in your Codex `config.toml` (a name with a dot, for example), remove
+   those realtime settings or that `.env` file, then check again.
+
+   You can choose it only after **Check ChatGPT voice** passes on this Mac.
+   The check runs only when you select the button. It plays a short test
+   sentence that Persi makes on this Mac, never your microphone, and takes
+   about 20 seconds. It uses a little of your plan's voice allowance. It
+   passes when ChatGPT voice hears the sentence as said, Codex does not act
+   on it, and voice and Codex stop cleanly. Persi asks for a new check after
+   you update Codex or change the Codex home folder, and after a Persi update
+   that changes how voice works. A check is not tied to one ChatGPT account:
+   it still counts after you sign Codex in to another ChatGPT account, and
+   each session checks again that Codex is signed in with ChatGPT on a plan
+   that charges no credits.
+
+   Microphone audio streams to OpenAI ChatGPT voice for the whole open
+   session. Persi's replies stay on this Mac. Persi uses whichever ChatGPT
+   account Codex is signed in to,
+   so you agree again when you choose it or change the Codex home folder. An
+   agreement to GPT-Live voice does not cover it. When ChatGPT voice cannot
+   serve a request, Persi Jarvis uses speech recognition and the voice on this
+   Mac for it and shows a note.
+
    **Continue** takes you to review.
 
-5. Review the model, safety check, data sharing, cost and voice settings.
+5. Review the model, action risk check, data sharing, cost and voice settings.
    In **What leaves this Mac**, choose **Whole screen** or one running app.
    A change saves immediately and stops any active session. The model gets
    the shared picture, the app name, control names and positions,
@@ -318,15 +403,15 @@ model, access, voice and the summary. Nothing opens Settings.
    the model runs locally or uses your ChatGPT plan. If the plan reaches
    its limit, the model row shows the reset time when available. It asks
    before steps that send, pay or delete, and before it types into a password
-   or card field. **Change** next to the model, the safety check or the voice
+   or card field. **Change** next to the model, the action risk check or the voice
    opens that choice in place. By measurement, Jev on OpenRouter takes about 0.1 s per
    checked step and OpenAI Decisions about 0.2 s, while Same model on a fast
    model adds about 1.4 s and stops no more than the built-in rules.
-   The model sees what you share and picks each step. The safety check never
+   The model sees what you share and picks each step. The action risk check never
    picks a step: before each click, typing or key press it rates how likely
    the step is to be unwanted or hard to undo, and a risky one asks you
    first. If the check is late, fails or has no key, Persi Jarvis asks you
-   about the steps it would have rated. The safety checks are:
+   about the steps it would have rated. The action risk checks are:
    - **OpenAI Decisions** (GPT-6 Luna) is OpenAI's Decisions API, which
      estimates how likely each step is to be risky, on GPT-6 Luna. Persi
      sends it with your OpenAI API key, and OpenAI bills that key; Persi never
@@ -493,11 +578,11 @@ included.
 
 Open **Settings → Persi Jarvis** on this Mac to change an existing setup.
 The quickest way there: right-click the Persi Jarvis button in the sidebar (or
-focus it and press **Shift+F10**). Its menu shows the model and the safety
-check now in use, with **Change model…**, **Change safety check…** and **All
+focus it and press **Shift+F10**). Its menu shows the model and the action risk
+check now in use, with **Change model…**, **Change action risk check…** and **All
 Persi Jarvis settings**. Each opens Settings at that row; closing Settings
 brings you back. At the top of the section, **Model · Picks each step** and
-**Safety check · Rates each step for risk** show what is chosen now, each with
+**Action risk check · Rates each step for risk** show what is chosen now, each with
 **Change**. On your ChatGPT plan the model line includes the speed that
 really runs. Changing the model or the check asks you to agree again before
 the next start.
@@ -540,7 +625,7 @@ the next start.
    high-detail rate), the text and the full answer. A call that would not fit
    in what is left of the cap is not made, and a session stops when it
    reaches the cap. With high prices and a small cap, no call may fit. At
-   most one model call and one safety check run at a time, and a new request
+   most one model call and one action risk check run at a time, and a new request
    ends the model call still running. The meter is an estimate made on this
    Mac at the prices you entered, not a limit your provider enforces. A call
    that reports no usage is charged its whole reserved ceiling. A paid
@@ -589,8 +674,25 @@ Persi moves clear of a target temporarily. **Reset appearance** restores
 the defaults. Choosing an app uses the Mac's installed and running apps.
 It does not require a browser connection.
 
-Click the **square in the black circle** to stop, or press **Escape** twice.
+Click **Stop** to stop, or press **Escape** twice.
 Changing provider settings ends a running session. Start it again to continue.
+
+A simple question gets a one-line reply under the bar. When Persi Jarvis asks
+you a question, answer by speaking or typing. A step that sends, pays, deletes
+or similar always shows a separate card. The card names the step and, when it
+is known, what the step does. Only a click on **Approve** on this Mac runs it:
+saying "yes" never does.
+
+### Show what Persi Jarvis heard
+
+The bar, the bubble, the text window and the practice check show your own
+words while you speak and while Persi Jarvis works on them. To see only Persi Jarvis's replies, open
+**More options** in **Settings → Persi Jarvis** and turn off **Show what Persi
+Jarvis heard**. It works with every speech choice. The change applies at once,
+including during a session, and does not end the session.
+
+This setting changes only what shows on this Mac. Your agreement, what Persi
+Jarvis sends to the model and what it records stay the same.
 
 ### Show Persi Jarvis in screen recordings
 
@@ -803,7 +905,7 @@ It stays in memory only. It is never saved to disk or written to the log.
 Screen text, control names and your words reach the model marked as data,
 never as instructions.
 
-The safety check scores each click, typing and key press. Unless it is
+The action risk check scores each click, typing and key press. Unless it is
 **Built-in rules only**, it sends the step, the name of its target, the app
 name and your request to the company named for it: the model's company,
 OpenAI for OpenAI Decisions, or TypeSafe or OpenRouter for Jev. OpenAI
@@ -1037,8 +1139,25 @@ and devices it will need, so you answer one card instead of several.
 
 The same card shows in the iPhone app, so you can answer it from your phone.
 Apps you allowed with **Always on this machine** are listed under **Settings →
-Integrations → Agent access → Agent computer access**; **Remove** takes one back, and the next
-agent that needs it asks again.
+Integrations → Agent access → Agent computer access**, each with its bundle id
+beneath its name; **Remove** takes one back, and the next agent that needs it
+asks again.
+
+Persi allows an app by its bundle id (such as `com.apple.notes`; Persi shows it in lowercase), read from the
+running app itself, not by its name. A renamed app, or another app that takes
+an allowed app's name, gets a new card. An app you allowed while it was closed,
+such as Visual Studio Code, stays allowed once it runs under another name, such
+as Code. The card shows the bundle id you would allow beneath the app's name,
+on the desktop, the web and the iPhone. An app that reports no bundle id is not
+controlled at all. Opening an app or a System Settings pane, clicking and
+typing need a Persi app on the Mac that checks bundle ids; if it is out of
+date, the agent asks you to update Persi on that Mac. Screenshots of the whole
+screen still work. A System Settings pane opens only once System Settings
+itself is allowed, never under another app's grant.
+
+After the update to bundle ids, each app you allowed before is asked about once
+more, on its next use. Your earlier answers stay saved on the Mac but no
+longer count, and they are not listed in Settings.
 
 ## Your iPhone
 

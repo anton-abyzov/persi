@@ -1,0 +1,118 @@
+{
+  "scenarios": [
+    {
+      "name": "waiting on another listed thread",
+      "offline": false,
+      "shells": [
+        {
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "id": "thr_waits_on_peer",
+          "projectId": "proj_status",
+          "title": "thr_waits_on_peer",
+          "providerInstanceId": "claudeAgent",
+          "modelSelection": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": null,
+          "lineage": {
+            "parentThreadId": null,
+            "relationshipToParent": null,
+            "rootThreadId": "thr_waits_on_peer"
+          },
+          "forkedFrom": null,
+          "activeProviderThreadId": null,
+          "latestRunId": "run_thr_waits_on_peer",
+          "activeRunId": "run_thr_waits_on_peer",
+          "status": "running",
+          "pendingRuntimeRequest": null,
+          "latestVisibleMessage": null,
+          "latestUserMessageAt": null,
+          "hasActionableProposedPlan": false,
+          "pendingBackgroundTasks": [],
+          "providerInstanceHistory": [],
+          "itemCount": 0,
+          "visibleItemCount": 0,
+          "createdAt": "2026-11-30T09:00:00.000Z",
+          "updatedAt": "2026-12-01T11:59:30.000Z",
+          "archivedAt": null,
+          "settledOverride": null,
+          "settledAt": null,
+          "deletedAt": null,
+          "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
+          "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "latestRunCompletedAt": null,
+          "activityRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "activityRunStatus": "running",
+          "activeRunActivityAt": "2026-12-01T11:59:30.000Z",
+          "activeWork": {
+            "label": "Waiting on thr_peer",
+            "startedAt": "2026-12-01T11:59:30.000Z",
+            "waitThreadId": "thr_peer",
+            "kind": "thread"
+          }
+        },
+        {
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "id": "thr_peer",
+          "projectId": "proj_status",
+          "title": "thr_peer",
+          "providerInstanceId": "claudeAgent",
+          "modelSelection": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": null,
+          "lineage": {
+            "parentThreadId": null,
+            "relationshipToParent": null,
+            "rootThreadId": "thr_peer"
+          },
+          "forkedFrom": null,
+          "activeProviderThreadId": null,
+          "latestRunId": "run_thr_peer",
+          "activeRunId": "run_thr_peer",
+          "status": "running",
+          "pendingRuntimeRequest": null,
+          "latestVisibleMessage": null,
+          "latestUserMessageAt": null,
+          "hasActionableProposedPlan": false,
+          "pendingBackgroundTasks": [],
+          "providerInstanceHistory": [],
+          "itemCount": 0,
+          "visibleItemCount": 0,
+          "createdAt": "2026-11-30T09:00:00.000Z",
+          "updatedAt": "2026-12-01T11:59:30.000Z",
+          "archivedAt": null,
+          "settledOverride": null,
+          "settledAt": null,
+          "deletedAt": null,
+          "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
+          "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "latestRunCompletedAt": null,
+          "activityRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "activityRunStatus": "running",
+          "activeRunActivityAt": "2026-12-01T11:59:30.000Z"
+        }
+      ],
+      "expect": {
+        "thr_peer": {
+          "state": "working",
+          "group": "Working"
+        },
+        "thr_waits_on_peer": {
+          "state": "waiting",
+          "group": "Waiting"
+        }
+      }
+    }
+  ]
+}

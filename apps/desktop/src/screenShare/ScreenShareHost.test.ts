@@ -72,7 +72,8 @@ function rig(
         calls.push(`opened:${sid}:${environmentId}:${device.label}`);
       },
       received: (sid, payload) => void calls.push(`received:${sid}:${[...payload].join(",")}`),
-      closed: (sid) => void calls.push(`closed:${sid}`),
+      closed: (sid, reason) =>
+        void calls.push(reason === undefined ? `closed:${sid}` : `closed:${sid}:${reason}`),
       disconnected: () => void calls.push("disconnected"),
     },
     onLink: (link) => void links.push(link),
@@ -144,9 +145,16 @@ describe("ScreenShareHost", () => {
     );
     socket.onMessage?.(encodeScreenShareHostFrame(SID, new Uint8Array([1, 2])));
     socket.onMessage?.(JSON.stringify({ t: "closed", sid: SID }));
+    socket.onMessage?.(JSON.stringify({ t: "closed", sid: SID, reason: "device_removed" }));
+    socket.onMessage?.(JSON.stringify({ t: "closed", sid: SID, reason: "not_a_real_reason" }));
+    // A real reason the relay never gives is not taken from the server either.
+    socket.onMessage?.(JSON.stringify({ t: "closed", sid: SID, reason: "denied" }));
     expect(r.calls).toEqual([
       `opened:${SID}:env:Work laptop`,
       `received:${SID}:1,2`,
+      `closed:${SID}`,
+      `closed:${SID}:device_removed`,
+      `closed:${SID}`,
       `closed:${SID}`,
     ]);
     r.host.send(SID, new Uint8Array([9]));
@@ -192,6 +200,26 @@ describe("ScreenShareHost", () => {
       ...DEVICE,
       machine: { environmentId: "env-office", name: "M5", detail: "Office Mac" },
     });
+  });
+
+  it("keeps the server's proven machine link only as true, with or without a machine name (1958)", async () => {
+    const r = rig();
+    await r.attached();
+    const socket = r.sockets[0]!;
+    const open = (device: unknown) =>
+      socket.onMessage?.(JSON.stringify({ t: "open", sid: SID, environmentId: "env", device }));
+    open({ ...DEVICE, linked: true });
+    expect(r.devices[0]).toEqual({ ...DEVICE, linked: true });
+    open({ ...DEVICE, linked: true, machine: { environmentId: "env-office", name: "Desk" } });
+    expect(r.devices[1]).toEqual({
+      ...DEVICE,
+      linked: true,
+      machine: { environmentId: "env-office", name: "Desk" },
+    });
+    // Anything but `true` is no link, and the session still opens.
+    for (const bad of [false, "true", 1, null, {}]) open({ ...DEVICE, linked: bad });
+    expect(r.devices).toHaveLength(7);
+    for (const device of r.devices.slice(2)) expect(device).not.toHaveProperty("linked");
   });
 
   it("drops what is not a message it knows", async () => {

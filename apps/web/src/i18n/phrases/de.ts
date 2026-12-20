@@ -28,6 +28,7 @@ import { allowedDevicesDe } from "./allowedDevices/de";
 import { phoneInstallsDe } from "./phoneInstalls/de";
 import { featureLoadDe } from "./featureLoad/de";
 import { connectAdminFiltersDe } from "./connectAdminFilters/de";
+import { anotherAccountDe } from "./anotherAccount/de";
 import { serverListDe } from "./serverList/de";
 import { storageReclaimDe } from "./storageReclaim/de";
 
@@ -51,6 +52,7 @@ export const de: PhraseCatalog = {
   ...phoneInstallsDe,
   ...featureLoadDe,
   ...connectAdminFiltersDe,
+  ...anotherAccountDe,
   ...serverListDe,
   ...storageReclaimDe,
   ...handoffDe,
@@ -1668,8 +1670,22 @@ export const de: PhraseCatalog = {
     "Die gewählte Anmeldung ist nicht mehr angemeldet, daher wird die aktive gh-Anmeldung verwendet.",
   "Use active login": "Aktive Anmeldung nutzen",
   "can't be used: {value}": "nicht nutzbar: {value}",
-  "{environmentVariable} is set on the server, so it overrides the account chosen here until it is unset.":
-    "{environmentVariable} ist auf dem Server gesetzt und überschreibt daher das hier gewählte Konto, bis sie entfernt wird.",
+  "{environmentVariable} is set on the server, so it overrides the host default. Repository rules still apply.":
+    "{environmentVariable} ist auf dem Server gesetzt und hat Vorrang vor dem Standardkonto des Hosts. Repository-Regeln gelten weiterhin.",
+  "Repository accounts": "Repository-Konten",
+  "Use owner/repo for one repository or owner/* for all its repositories. A repository rule takes priority across all worktrees.":
+    "Verwende owner/repo für ein Repository oder owner/* für alle Repositorys dieses Eigentümers. Die Regel für ein einzelnes Repository hat in allen Worktrees Vorrang.",
+  "Login unavailable": "Anmeldung nicht verfügbar",
+  "Remove rule for {target}": "Regel für {target} entfernen",
+  "Repository or owner": "Repository oder Eigentümer",
+  "Repository account": "Repository-Konto",
+  "Choose login": "Anmeldung wählen",
+  "Account {number}": "Konto {number}",
+  "Update rule": "Regel aktualisieren",
+  "Add rule": "Regel hinzufügen",
+  "Enter owner/repo or owner/* without a URL.": "Gib owner/repo oder owner/* ohne URL ein.",
+  "Could not save this rule. Try again.":
+    "Die Regel konnte nicht gespeichert werden. Versuche es erneut.",
   "When adding a machine, copy this machine's GitHub sign-in":
     "Beim Hinzufügen eines Rechners die GitHub-Anmeldung dieses Rechners kopieren",
   "The token goes to that machine's secret store over the tailnet and is used by Persi only. Off: a one-time code is offered first.":
@@ -3324,6 +3340,9 @@ export const de: PhraseCatalog = {
   "Loading earlier steps…": "Frühere Schritte werden geladen…",
   "Collapse · {label}": "Einklappen · {label}",
   "Partial output retained": "Teilausgabe behalten",
+  "Fork from the latest response": "Von der letzten Antwort abzweigen",
+  "Forking is unavailable in this thread right now.":
+    "In diesem Chat kann derzeit nicht abgezweigt werden.",
   "Fork from this response": "Von dieser Antwort abzweigen",
   Inherited: "Geerbt",
   Synthetic: "Synthetisch",
@@ -3938,8 +3957,8 @@ export const de: PhraseCatalog = {
     "Erlaubt begrenzte Hintergrundabfragen, solange ein abonnierter Client verbunden ist.",
   "Also pauses background probes when the host or client is on battery.":
     "Pausiert Hintergrundabfragen zusätzlich, wenn Host oder Client im Akkubetrieb sind.",
-  "Hide thinking, tool runs and in-between messages; one line per turn, opened on click":
-    "Denken, Werkzeugläufe und Zwischennachrichten ausblenden; eine Zeile pro Turn, per Klick geöffnet",
+  "Show conversation and decisions. Choose Everything for activity.":
+    "Gespräch und Entscheidungen anzeigen. Für Aktivitäten „Everything“ wählen.",
   "Fold finished turns and tool groups": "Abgeschlossene Turns und Werkzeuggruppen einklappen",
   "Open every turn, tool call and thought": "Jeden Turn, Werkzeugaufruf und Gedanken aufklappen",
   "In each project, matches recent change descriptions and change request titles.":
@@ -5819,6 +5838,8 @@ export const de: PhraseCatalog = {
   "Add one": "Eines hinzufügen",
   "+{n} more": "+{n} weitere",
   "Ready once an agent is signed in.": "Bereit, sobald ein Agent angemeldet ist.",
+  "A thread on Daily stays on Daily when its model runs out.":
+    "Ein Thread in der Spur „Täglich“ bleibt in dieser Spur, wenn sein Modell das Limit erreicht.",
   // 1398: the first feature guide and its offer.
   "Your first feature": "Deine erste Funktion",
   "Turn SpecWeave on": "SpecWeave einschalten",
@@ -6113,8 +6134,8 @@ export const de: PhraseCatalog = {
   Removed: "Entfernt",
   "Some configuration files could not be read, so this list may be incomplete. “Compare by AI tool” shows which.":
     "Einige Konfigurationsdateien konnten nicht gelesen werden, die Liste ist daher vielleicht unvollständig. „Nach KI-Tool vergleichen“ zeigt, welche.",
-  "Persi reads each tool's own configuration files on {machine}. It cannot tell whether a server is signed in or running.":
-    "Persi liest die Konfigurationsdateien jedes Tools auf {machine}. Ob ein Server angemeldet ist oder läuft, ist daraus nicht zu erkennen.",
+  "Persi reads each tool's configuration files on {machine}. These files show which servers are added. Checking sign-in is a separate step.":
+    "Persi liest auf {machine} die Konfigurationsdateien der einzelnen Tools. Darin steht, welche Server hinzugefügt wurden. Die Anmeldung wird separat geprüft.",
   "Scanned {when}.": "Gescannt: {when}.",
   "No MCP servers yet.": "Noch keine MCP-Server.",
   "Where is the code?": "Wo steht der Code?",

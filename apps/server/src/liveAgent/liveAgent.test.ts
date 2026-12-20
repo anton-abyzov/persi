@@ -3,7 +3,7 @@ import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import {
   AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
@@ -14,9 +14,11 @@ import { currentScreenShareHostProof } from "@specweave-studio/shared/desktopBoo
 import { DESKTOP_OWNER_PROOF_HEADER } from "@specweave-studio/shared/httpObservability";
 import {
   LIVE_AGENT_CLOUD_SPEECH_MODEL,
+  LIVE_AGENT_CONFIG_KEY_SOURCES_QUERY,
   LIVE_AGENT_CONSENT_VERSION,
   LIVE_AGENT_SHARE_SCREEN,
   LIVE_AGENT_DEFAULT_CONFIG,
+  LIVE_AGENT_LIVE_AUDIO_RECIPIENT,
   LIVE_AGENT_ROUTES,
   LIVE_AGENT_VISION_MODELS,
   visionModelEffort,
@@ -24,7 +26,9 @@ import {
   parseStatusResponse,
   parseStreamChunk,
   parseTurnRequest,
+  parseVoiceChunk,
   type LiveAgentStreamChunk,
+  type LiveAgentVoiceChunk,
 } from "@specweave-studio/shared/liveAgent/protocol";
 import {
   describePlanState,
@@ -37,6 +41,7 @@ import {
   parsePlanStatus,
   parsePlanTurnHeader,
 } from "@specweave-studio/shared/liveAgent/planStatus";
+import { LIVE_AGENT_PLAN_VOICE_CHECK_ROUTE } from "@specweave-studio/shared/liveAgent/voiceSession";
 import { mergeRisk } from "@specweave-studio/shared/liveAgent/safetyRules";
 import type { TeamRulesState } from "@specweave-studio/shared/teamRules";
 import * as Clock from "effect/Clock";
@@ -102,7 +107,20 @@ import * as LiveAgentModels from "./LiveAgentModels.ts";
 import { LIVE_AGENT_PLAN_CHOICE_FILE, planStatusOf, readPlanTierChoice } from "./LiveAgentPlan.ts";
 import * as LiveAgentSpend from "./LiveAgentSpend.ts";
 import { LiveAgentLocalSpeech } from "./LiveAgentLocalSpeech.ts";
+import { LiveAgentLiveVoice } from "./LiveAgentLiveVoice.ts";
+import * as LiveAgentVoice from "./LiveAgentVoice.ts";
+import * as LiveAgentCodexVoice from "./LiveAgentCodexVoice.ts";
+import { GptLive, GptLiveError, type GptLiveShape } from "../voice/live/gptLivePort.ts";
+import { makeFakeGptLive } from "../voice/live/gptLive.testkit.ts";
 import { LiveAgentCloudSpeech, OPENAI_CLIENT_SECRETS_URL } from "./LiveAgentSpeechSecret.ts";
+// The desktop's half of GPT-Live voice, driven against these routes end to end (1953).
+import { LiveAgentServer as DesktopLiveAgentServer } from "../../../desktop/src/liveAgent/LiveAgentServer.ts";
+import {
+  VoiceRelay,
+  voiceFallbackText,
+  type FinalEvent,
+  type VoiceHelperRequest,
+} from "../../../desktop/src/liveAgent/liveAgentVoice.ts";
 
 const secret = "live-agent-route-fixture";
 const CANARY = "CANARY7f3a";
@@ -201,6 +219,11 @@ function harness(
     /** OpenAI speech switched on; off, as it ships, by default. */
     readonly cloudSpeech?: boolean;
     readonly localSpeech?: boolean;
+    /** GPT-Live voice switched on (1953); off, as it ships, by default. */
+    readonly liveVoice?: boolean;
+    /** The GPT-Live port the voice route opens; by default one that never reaches OpenAI. */
+    readonly gptLive?: GptLiveShape;
+    readonly onLog?: () => void;
   } = {},
 ) {
   const provider = fakeProvider();
@@ -241,6 +264,17 @@ function harness(
   const services = Layer.mergeAll(
     LiveAgentDecider.layer,
     Layer.effect(LiveAgentAsk, makeAsk(port)),
+    LiveAgentVoice.layer.pipe(
+      Layer.provide(
+        Layer.succeed(GptLive)(
+          options.gptLive ?? {
+            connect: () => Effect.fail(new GptLiveError({ reason: "unreachable" })),
+          },
+        ),
+      ),
+    ),
+    // ChatGPT voice is off here, so it refuses before any Codex would start.
+    LiveAgentCodexVoice.layer,
   ).pipe(
     Layer.provideMerge(LiveAgentModels.layer),
     Layer.provideMerge(Layer.mergeAll(LiveAgentConfig.layer, LiveAgentSpend.layer)),
@@ -255,6 +289,7 @@ function harness(
     Layer.provide(Layer.succeed(LiveAgentModels.LiveAgentConnect, () => provider.send)),
     // Consent, rules and grants see the same switch as the speech secret route.
     Layer.provide(Layer.succeed(LiveAgentCloudSpeech, options.cloudSpeech ?? false)),
+    Layer.provide(Layer.succeed(LiveAgentLiveVoice, options.liveVoice ?? false)),
     Layer.provide(
       options.installed === undefined
         ? Layer.empty
@@ -313,6 +348,7 @@ function harness(
     logs.push(
       JSON.stringify({ message, annotations: fiber.getRef(References.CurrentLogAnnotations) }),
     );
+    options.onLog?.();
   });
   const socket = HttpRouter.serve(routeLayer, { disableListenLog: true, disableLogger: true }).pipe(
     // The routes read these themselves: the speech secret is minted through the fake provider.
@@ -321,6 +357,7 @@ function harness(
         Layer.succeed(LiveAgentModels.LiveAgentFetch, provider.send),
         Layer.succeed(LiveAgentCloudSpeech, options.cloudSpeech ?? false),
         Layer.succeed(LiveAgentLocalSpeech, options.localSpeech ?? false),
+        Layer.succeed(LiveAgentLiveVoice, options.liveVoice ?? false),
       ),
     ),
     Layer.provideMerge(services),
@@ -386,7 +423,7 @@ function harness(
           return { status: res.status, body: (await res.json()) as Record<string, unknown> };
         }),
       );
-    return { call, json, main, readOnly: "Bearer " + readOnly.token };
+    return { base, call, json, main, readOnly: "Bearer " + readOnly.token };
   });
   return { provider, socket, client, logs, sends, texts, rules, dns };
 }
@@ -1003,6 +1040,38 @@ it.effect("discards model lists when the saved config or team rules change mid-r
       status: 403,
       body: { error: "rules_hold" },
     });
+  }).pipe(Effect.provide(h.socket));
+});
+
+it.effect("lets only this Mac's desktop main process read or run the ChatGPT voice check", () => {
+  const h = harness();
+  return Effect.gen(function* () {
+    const { call, main, readOnly } = yield* h.client;
+    const offer = { sdp: "v=0\r\ns=-\r\n" };
+    const status = (method: "GET" | "POST", headers: Record<string, string>, body?: unknown) =>
+      Effect.promise(async () => {
+        const res = await call(method, LIVE_AGENT_PLAN_VOICE_CHECK_ROUTE, body, headers);
+        return [res.status, await res.text()] as const;
+      });
+    for (const method of ["GET", "POST"] as const) {
+      const body = method === "POST" ? offer : undefined;
+      expect(yield* status(method, {}, body)).toEqual([401, '{"error":"unauthorized"}']);
+      // A page (an Origin or a cookie), a session without the owner proof, a read-only session:
+      // refused before anything starts, whatever the target.
+      expect((yield* status(method, { ...main, origin: "https://example.org" }, body))[0]).toBe(
+        403,
+      );
+      expect((yield* status(method, { ...main, cookie: "session=abc" }, body))[0]).toBe(403);
+      expect((yield* status(method, { authorization: main.authorization }, body))[0]).toBe(403);
+      expect((yield* status(method, { ...main, authorization: readOnly }, body))[1]).toBe(
+        '{"error":"forbidden"}',
+      );
+      // The desktop main process itself: the build switch is on as it ships.
+      if (method === "GET") {
+        expect((yield* status(method, main))[0]).toBe(200);
+      }
+    }
+    expect((yield* status("POST", main, { sdp: "not an offer" }))[0]).toBe(400);
   }).pipe(Effect.provide(h.socket));
 });
 
@@ -4688,10 +4757,17 @@ it.effect(
     ),
 );
 
-it.effect("a speed cue uses the fastest plan tier for just that task", () => {
+/** The Codex service tier each saved speed sends with a screen turn. */
+const SERVICE_TIER = { standard: "default", faster: "priority", ultrafast: "ultrafast" } as const;
+
+it.effect("a speed cue never asks for a plan tier above the saved one", () => {
+  // The model lists both faster tiers, so the tier asked for is also the one served.
   const stub = planStub({
     "model/list": {
-      data: PLAN_MODELS.data.map((model) => ({ ...model, serviceTiers: [{ id: "ultrafast" }] })),
+      data: PLAN_MODELS.data.map((model) => ({
+        ...model,
+        serviceTiers: [{ id: "priority" }, { id: "ultrafast" }],
+      })),
     },
   });
   const h = harness({ codex: stub.open });
@@ -4706,22 +4782,38 @@ it.effect("a speed cue uses the fastest plan tier for just that task", () => {
         share: LIVE_AGENT_SHARE_SCREEN,
       },
     });
-    const session = yield* startGrant(json, "guide");
-    for (const [task, tier, extra] of [
-      ["quickly show the next move", "ultrafast", {}],
-      ["show the next move", "ultrafast", { boost: true }],
-      ["quickly show the next move", "standard", { speculative: true }],
-      ["show the next move", "standard", {}],
-    ] as const) {
-      const response = yield* Effect.promise(() =>
-        call("POST", LIVE_AGENT_ROUTES.turn, { ...turnBody(session, task), ...extra }, main),
-      );
-      expect(parsePlanTurnHeader(response.headers.get(LIVE_AGENT_PLAN_TURN_HEADER))?.tier).toBe(
-        tier,
-      );
-      expect(yield* Effect.promise(() => response.text())).toContain('"reason":"stop"');
+    for (const saved of ["standard", "faster", "ultrafast"] as const) {
+      yield* json("PUT", LIVE_AGENT_PLAN_CHOICE_ROUTE, { tier: saved });
+      const session = yield* startGrant(json, "guide");
+      for (const [task, extra] of [
+        ["quickly show the next move", {}],
+        ["show the next move", { boost: true }],
+        ["quickly show the next move", { speculative: true }],
+        ["show the next move", {}],
+      ] as const) {
+        const before = stub.seen.length;
+        const response = yield* Effect.promise(() =>
+          call("POST", LIVE_AGENT_ROUTES.turn, { ...turnBody(session, task), ...extra }, main),
+        );
+        expect(
+          parsePlanTurnHeader(response.headers.get(LIVE_AGENT_PLAN_TURN_HEADER)),
+        ).toMatchObject({ asked: saved, tier: saved });
+        expect(yield* Effect.promise(() => response.text())).toContain('"reason":"stop"');
+        // The screen turn Codex bills asks for the saved tier too; warm-ups carry no screen.
+        const screenTurns = stub.seen
+          .slice(before)
+          .filter(
+            (rpc) =>
+              rpc.method === "turn/start" &&
+              JSON.stringify(rpc.params?.input).includes("data:image/jpeg"),
+          );
+        expect(screenTurns.map((rpc) => rpc.params?.serviceTierForTurn)).toEqual([
+          SERVICE_TIER[saved],
+        ]);
+      }
+      // A cue never changes the saved speed.
+      expect((yield* json("GET", LIVE_AGENT_PLAN_ROUTE)).body.tier).toBe(saved);
     }
-    expect((yield* json("GET", LIVE_AGENT_PLAN_ROUTE)).body.tier).toBe("standard");
   }).pipe(Effect.provide(h.socket));
 });
 
@@ -4824,7 +4916,8 @@ it.effect("saves the speech choice, and loads a file written before it existed a
     let store = yield* restartedStore;
     let read = yield* store.read;
     const { hasSpeechKey: _hasSpeechKey, ...before } = ready.body;
-    const { hasSpeechKey, ...after } = read;
+    // The HTTP body leaves the key sources out for a client that did not ask for them.
+    const { hasSpeechKey, speechKeyFrom: _from, ...after } = read;
     expect(after).toEqual(before);
     expect(hasSpeechKey).toBe(false);
     expect(read).not.toHaveProperty("speechBackend");
@@ -5024,6 +5117,290 @@ it.effect(
   },
 );
 
+/** The config route as this build's desktop asks for it, with the key sources. */
+const WITH_SOURCES = `${LIVE_AGENT_ROUTES.config}?${LIVE_AGENT_CONFIG_KEY_SOURCES_QUERY}`;
+
+/** The plan with OpenAI speech chosen and agreed to, as on the owner's M3. */
+const PLAN_SPEECH = {
+  provider: "codex-plan",
+  speechBackend: "openai-realtime",
+  consent: { ...READY.consent, audio: ["OpenAI"] },
+} as const;
+
+it.effect("M3-06: an older desktop reads the config without the fields it does not know", () => {
+  const stub = planStub();
+  const h = harness({ codex: stub.open, cloudSpeech: true });
+  return Effect.gen(function* () {
+    const { json } = yield* h.client;
+    yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+    const saved = yield* json("PUT", LIVE_AGENT_ROUTES.config, PLAN_SPEECH);
+    const read = yield* json("GET", LIVE_AGENT_ROUTES.config);
+    for (const body of [saved.body, read.body]) {
+      // 1.3.8's parser refuses any field it does not list.
+      expect(body).not.toHaveProperty("speechKeyFrom");
+      expect(body).not.toHaveProperty("hasEarlierOpenAIKey");
+      expect(parseConfig(body)).not.toBeNull();
+    }
+    // Its consent page could not name the earlier model's key, so that consent is not kept.
+    expect(saved.body.consent).toBeNull();
+    // This build's desktop asks for the sources, names the key and its consent stands.
+    expect((yield* json("GET", WITH_SOURCES)).body).toMatchObject({
+      speechKeyFrom: "model",
+      hasEarlierOpenAIKey: true,
+      hasKey: false,
+    });
+    const named = yield* json("PUT", WITH_SOURCES, { consent: PLAN_SPEECH.consent });
+    expect(named.body.consent).toEqual(PLAN_SPEECH.consent);
+  }).pipe(Effect.provide(h.socket));
+});
+
+it.effect(
+  "M3-06: on the plan the visible key for checks pays before an earlier model's key",
+  () => {
+    const stub = planStub();
+    const h = harness({ codex: stub.open, cloudSpeech: true });
+    return Effect.gen(function* () {
+      const { json } = yield* h.client;
+      const checkKey = `sk-test-SYNTHETIC-${CANARY}-checks`;
+      yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+      yield* json("PUT", WITH_SOURCES, {
+        ...PLAN_SPEECH,
+        decider: "openai-decisions",
+        decisionsApiKey: checkKey,
+      });
+      const store = yield* restartedStore;
+      const read = yield* store.read;
+      expect(read).toMatchObject({ speechKeyFrom: "decisions", hasEarlierOpenAIKey: true });
+      expect(Redacted.value((yield* store.speechKey(read))!)).toBe(checkKey);
+      // Removing the key for checks moves the bill to the earlier key: consent is asked again.
+      const removed = yield* json("PUT", WITH_SOURCES, { decisionsApiKey: "" });
+      expect(removed.body).toMatchObject({ speechKeyFrom: "model", consent: null });
+      // The earlier key stays visible until removed; removing it leaves nothing that pays.
+      const agreedAgain = yield* json("PUT", WITH_SOURCES, { consent: PLAN_SPEECH.consent });
+      // A Settings window that read an older version removes nothing.
+      const stale = yield* json("PUT", WITH_SOURCES, {
+        apiKey: "",
+        expectedVersion: (agreedAgain.body.version as number) - 1,
+      });
+      expect(stale.status).toBe(400);
+      expect((yield* json("GET", WITH_SOURCES)).body).toMatchObject({ hasEarlierOpenAIKey: true });
+      const gone = yield* json("PUT", WITH_SOURCES, {
+        apiKey: "",
+        expectedVersion: agreedAgain.body.version,
+      });
+      expect(gone.body).not.toHaveProperty("hasEarlierOpenAIKey");
+      expect(gone.body).not.toHaveProperty("speechKeyFrom");
+      expect(gone.body.consent).toBeNull();
+    }).pipe(Effect.provide(h.socket));
+  },
+);
+
+it.effect("1953 + M3-06: changing the paying key for GPT-Live voice clears consent", () => {
+  const h = harness({ liveVoice: true });
+  return Effect.gen(function* () {
+    const { json } = yield* h.client;
+    const liveConsent = {
+      ...READY.consent,
+      recipients: ["OpenAI", "OpenAI GPT-Live"],
+      audio: ["OpenAI GPT-Live"],
+    };
+    yield* json("PUT", WITH_SOURCES, {
+      ...READY,
+      speechBackend: "openai-live",
+      consent: liveConsent,
+    });
+    const replaced = yield* json("PUT", WITH_SOURCES, {
+      speechApiKey: `sk-test-SYNTHETIC-${CANARY}-live-speech`,
+    });
+    expect(replaced.body.consent).toBeNull();
+    yield* json("PUT", WITH_SOURCES, { consent: liveConsent });
+    const rotated = yield* json("PUT", WITH_SOURCES, {
+      speechApiKey: `sk-test-SYNTHETIC-${CANARY}-live-speech-2`,
+    });
+    expect(rotated.body.consent).toBeNull();
+  }).pipe(Effect.provide(h.socket));
+});
+
+it.effect("M3-06: a key that does not pay for speech changes, and consent stays", () => {
+  const stub = planStub();
+  const h = harness({ codex: stub.open, cloudSpeech: true });
+  return Effect.gen(function* () {
+    const { json } = yield* h.client;
+    const checkKey = `sk-test-SYNTHETIC-${CANARY}-checks`;
+    yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+    yield* json("PUT", WITH_SOURCES, {
+      ...PLAN_SPEECH,
+      decider: "openai-decisions",
+      decisionsApiKey: checkKey,
+      speechApiKey: SPEECH_KEY,
+    });
+    // Speech's own key pays: a new key for checks changes nobody's speech bill.
+    const checks = yield* json("PUT", WITH_SOURCES, { decisionsApiKey: `${checkKey}-2` });
+    expect(checks.body).toMatchObject({ speechKeyFrom: "speech", consent: PLAN_SPEECH.consent });
+    // Removing speech's own key moves the bill to the key for checks: asked again.
+    const removed = yield* json("PUT", WITH_SOURCES, { speechApiKey: "" });
+    expect(removed.body).toMatchObject({ speechKeyFrom: "decisions", consent: null });
+  }).pipe(Effect.provide(h.socket));
+});
+
+it.effect("M3-06: consent from 1.3.8 is asked again once when a key only pays from now on", () => {
+  const stub = planStub();
+  const h = harness({ codex: stub.open, cloudSpeech: true });
+  return Effect.gen(function* () {
+    const { json } = yield* h.client;
+    const file = yield* settingsFile;
+    /** The same settings as 1.3.8 wrote them: no agreed payer under the key references. */
+    const asWrittenBy138 = Effect.gen(function* () {
+      const saved = JSON.parse(yield* file.text) as { keyRefs: Record<string, unknown> };
+      expect(saved.keyRefs).toHaveProperty("speechAgreed");
+      delete saved.keyRefs.speechAgreed;
+      yield* file.write(JSON.stringify(saved));
+      return yield* (yield* restartedStore).read;
+    });
+    // 1.3.8's consent page said speech stayed on this Mac: the key for checks was never named.
+    yield* json("PUT", LIVE_AGENT_ROUTES.config, {
+      ...READY,
+      apiKey: "",
+      decider: "openai-decisions",
+      decisionsApiKey: SPEECH_KEY,
+    });
+    yield* json("PUT", WITH_SOURCES, PLAN_SPEECH);
+    const upgraded = yield* asWrittenBy138;
+    expect(upgraded).toMatchObject({ speechKeyFrom: "decisions", consent: null });
+    // Speech's own key paid on 1.3.8 too: that agreement stands.
+    yield* json("PUT", LIVE_AGENT_ROUTES.config, {
+      speechApiKey: SPEECH_KEY,
+      consent: PLAN_SPEECH.consent,
+    });
+    const own = yield* asWrittenBy138;
+    expect(own).toMatchObject({ speechKeyFrom: "speech", consent: PLAN_SPEECH.consent });
+  }).pipe(Effect.provide(h.socket));
+});
+
+it.effect(
+  "M3-06: a key saved for checks pays for speech only once chosen and agreed, inside the cap",
+  () => {
+    const h = harness({ cloudSpeech: true });
+    return Effect.gen(function* () {
+      const { call, json, main } = yield* h.client;
+      const mint = () => mintRequest(call, main);
+      const checkKey = `sk-test-SYNTHETIC-${CANARY}-checks`;
+      const { consent: agreed, ...unagreed } = SPEECH_READY;
+      // The compatible server's own key never pays; the key saved for checks does, but only
+      // after OpenAI speech is chosen and agreed to. Until then nothing reaches OpenAI.
+      yield* json("PUT", LIVE_AGENT_ROUTES.config, {
+        ...unagreed,
+        speechBackend: "apple",
+        decisionsApiKey: checkKey,
+      });
+      expect((yield* mint()).text).toBe('{"error":"not_configured"}');
+      const chosen = yield* json("PUT", WITH_SOURCES, { speechBackend: "openai-realtime" });
+      expect(chosen.body).toMatchObject({ speechKeyFrom: "decisions", consent: null });
+      expect((yield* mint()).text).toBe('{"error":"consent_required"}');
+      expect(h.provider.calls).toHaveLength(0);
+
+      yield* json("PUT", WITH_SOURCES, { consent: agreed });
+      const session = yield* startGrant(json);
+      h.provider.onCall((upstream) => {
+        upstream.push(
+          JSON.stringify({ value: SPEECH_SECRET, expires_at: 1_900_000_000, session: {} }),
+        );
+        upstream.close();
+      });
+      expect((yield* mint()).status).toBe(200);
+      expect(h.provider.calls.map((c) => [c.url, c.auth])).toEqual([
+        [OPENAI_CLIENT_SECRETS_URL, `Bearer ${checkKey}`],
+      ]);
+
+      // The borrowed key meets the same session limit as speech's own key: once this session's
+      // spending reaches its cap, no new speech secret is minted.
+      const spend = yield* LiveAgentSpend.LiveAgentSpend;
+      const { capUsd } = (yield* json("GET", LIVE_AGENT_ROUTES.status)).body as { capUsd: number };
+      const all = yield* spend.reserve(session, capUsd, "turn");
+      yield* spend.commit(all!, capUsd);
+      expect((yield* mint()).text).toBe('{"error":"budget"}');
+      expect(h.provider.calls).toHaveLength(1);
+      expect(h.logs.join("\n")).not.toContain(CANARY);
+    }).pipe(Effect.provide(h.socket));
+  },
+);
+
+it.effect(
+  "M3-06 on 1.3.8: the ChatGPT plan with OpenAI speech mints with a key saved before, no 409",
+  () =>
+    Effect.gen(function* () {
+      const plan = {
+        provider: "codex-plan",
+        speechBackend: "openai-realtime",
+        consent: { ...READY.consent, audio: ["OpenAI"] },
+      } as const;
+      // The owner's M3 state: the plan, OpenAI speech chosen and agreed, and an OpenAI key saved
+      // earlier, either for the model before the move to the plan or for safety checks. 1.3.8
+      // answered 409 `no_speech_key` and every request ran on this Mac's recognizer.
+      for (const [label, first, key, from] of [
+        ["model key", READY, READY.apiKey, "model"],
+        [
+          "checks key",
+          { ...READY, apiKey: "", decider: "openai-decisions", decisionsApiKey: SPEECH_KEY },
+          SPEECH_KEY,
+          "decisions",
+        ],
+      ] as const) {
+        const stub = planStub();
+        const h = harness({ codex: stub.open, cloudSpeech: true });
+        yield* Effect.gen(function* () {
+          const { call, json, main } = yield* h.client;
+          yield* json("PUT", LIVE_AGENT_ROUTES.config, first);
+          const saved = yield* json("PUT", WITH_SOURCES, plan);
+          expect(saved.body, label).toMatchObject({
+            provider: "codex-plan",
+            hasSpeechKey: false,
+            speechKeyFrom: from,
+          });
+          yield* startGrant(json, "guide");
+          h.provider.onCall((upstream) => {
+            upstream.push(
+              JSON.stringify({ value: SPEECH_SECRET, expires_at: 1_900_000_000, session: {} }),
+            );
+            upstream.close();
+          });
+          const minted = yield* mintRequest(call, main);
+          expect(minted.status, label).toBe(200);
+          expect(
+            h.provider.calls.map((c) => c.auth),
+            label,
+          ).toEqual([`Bearer ${key}`]);
+        }).pipe(Effect.provide(h.socket));
+      }
+    }),
+);
+
+it.effect("M3-06: an agreed key that cannot be read passes no payment to the next key", () => {
+  const stub = planStub();
+  const h = harness({ codex: stub.open, cloudSpeech: true });
+  return Effect.gen(function* () {
+    const { json } = yield* h.client;
+    yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+    yield* json("PUT", WITH_SOURCES, {
+      ...PLAN_SPEECH,
+      decider: "openai-decisions",
+      decisionsApiKey: `sk-test-SYNTHETIC-${CANARY}-checks`,
+      speechApiKey: SPEECH_KEY,
+    });
+    // Speech's own key was agreed to; its slot is damaged now.
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    for (const slot of ["a", "b"] as const)
+      yield* secrets.set(
+        LiveAgentConfig.keySlotName("speech", slot),
+        new TextEncoder().encode("damaged"),
+      );
+    const store = yield* restartedStore;
+    const read = yield* store.read;
+    expect(read.consent).toBeNull();
+    expect(yield* store.speechKey(read)).toBeNull();
+  }).pipe(Effect.provide(h.socket));
+});
+
 /**
  * A settings file that already names OpenAI speech, written before the server first reads it: a
  * local planner, so no key is needed, and the given consent.
@@ -5118,6 +5495,42 @@ it.effect("saves only a speech choice this build offers", () => {
     ),
   );
 });
+
+it.effect(
+  "saves GPT-Live voice only while its switch is on, with its model, across a restart",
+  () => {
+    const off = harness({ cloudSpeech: true });
+    const on = harness({ cloudSpeech: true, liveVoice: true });
+    return Effect.gen(function* () {
+      const { json } = yield* off.client;
+      yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+      for (const patch of [{ speechBackend: "openai-live" }, { liveModel: "gpt-live-1.1" }])
+        expect(yield* json("PUT", LIVE_AGENT_ROUTES.config, patch)).toEqual({
+          status: 400,
+          body: { error: "bad_request" },
+        });
+    }).pipe(
+      Effect.provide(off.socket),
+      Effect.andThen(
+        Effect.gen(function* () {
+          const { json } = yield* on.client;
+          yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+          const chosen = yield* json("PUT", LIVE_AGENT_ROUTES.config, {
+            speechBackend: "openai-live",
+            liveModel: "gpt-live-1.1",
+          });
+          expect(chosen.body).toMatchObject({
+            speechBackend: "openai-live",
+            liveModel: "gpt-live-1.1",
+            consent: null,
+          });
+          const read = yield* (yield* restartedStore).read;
+          expect(read).toMatchObject({ speechBackend: "openai-live", liveModel: "gpt-live-1.1" });
+        }).pipe(Effect.provide(on.socket)),
+      ),
+    );
+  },
+);
 
 it.effect(
   "a consent that named no audio covers the recognizer on this Mac, never OpenAI speech",
@@ -5284,4 +5697,413 @@ it.effect("the team rules stop OpenAI speech like any other model", () => {
     expect((yield* mintRequest(call, main)).text).toBe('{"error":"rules_hold"}');
     expect(h.provider.calls).toHaveLength(0);
   }).pipe(Effect.provide(h.socket));
+});
+
+it.effect("streams a GPT-Live session only on a live grant, and Stop ends it (1953)", () =>
+  Effect.gen(function* () {
+    const fake = yield* makeFakeGptLive();
+    const h = harness({ liveVoice: true, gptLive: fake.port });
+    yield* Effect.gen(function* () {
+      const { call, json, main } = yield* h.client;
+      const live = LIVE_AGENT_LIVE_AUDIO_RECIPIENT;
+      yield* json("PUT", LIVE_AGENT_ROUTES.config, {
+        ...READY,
+        speechBackend: "openai-live",
+        speechApiKey: SPEECH_KEY,
+        consent: { ...READY.consent, recipients: ["OpenAI", live], audio: [live] },
+      });
+      const post = (path: string, body: unknown) =>
+        Effect.promise(() => call("POST", path, body, main));
+      // No grant: the usual route error, and no socket.
+      const none = yield* post(LIVE_AGENT_ROUTES.voice, { session: "hands-unknown-grant" });
+      expect(none.status).toBe(409);
+      expect(yield* Effect.promise(() => none.json())).toEqual({ error: "grant_expired" });
+      expect(fake.sessions).toHaveLength(0);
+
+      const started = yield* json("POST", LIVE_AGENT_ROUTES.session, {
+        action: "start",
+        mode: "act",
+      });
+      const session = started.body.session as string;
+      const res = yield* post(LIVE_AGENT_ROUTES.voice, { session });
+      expect(res.headers.get("content-type")).toBe("application/x-ndjson");
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      const next = () =>
+        Effect.promise(async () => {
+          for (;;) {
+            const index = buffer.indexOf("\n");
+            if (index !== -1) {
+              const line = buffer.slice(0, index);
+              buffer = buffer.slice(index + 1);
+              return parseVoiceChunk(line);
+            }
+            const { done, value } = await reader.read();
+            if (done) return null;
+            buffer += decoder.decode(value, { stream: true });
+          }
+        });
+      const opened = yield* next();
+      expect(opened).toMatchObject({ t: "open", model: "gpt-live-1.2" });
+      expect(Redacted.value(fake.sessions[0]!.input.key)).toBe(SPEECH_KEY);
+      const voice = opened?.t === "open" ? opened.voice : "";
+      const stop = yield* post(LIVE_AGENT_ROUTES.voiceSend, { session, voice, m: "close" });
+      expect(yield* Effect.promise(() => stop.json())).toEqual({ ok: true });
+      expect(yield* next()).toEqual({ t: "spend", seconds: 15, usd: 0.0125 });
+      expect(yield* next()).toEqual({ t: "end", reason: "closed" });
+      expect(yield* next()).toBeNull();
+      expect(fake.sessions[0]!.closed()).toBe(true);
+      // The session is gone: a late send names nothing.
+      const late = yield* post(LIVE_AGENT_ROUTES.voiceSend, { session, voice, m: "unmute" });
+      expect(late.status).toBe(404);
+      expect(h.logs.join("\n")).not.toContain(CANARY);
+    }).pipe(Effect.provide(h.socket));
+  }),
+);
+
+describe("GPT-Live voice from the helper to OpenAI and back (1953)", () => {
+  const live = LIVE_AGENT_LIVE_AUDIO_RECIPIENT;
+  /** 20 ms of a loud tone, 960 bytes of 24 kHz PCM16, as the helper's `voiceIn` sends it. */
+  const VOICED = Buffer.from(
+    Int16Array.from({ length: 480 }, (_, i) => (i % 2 === 0 ? 9000 : -9000)).buffer,
+  ).toString("base64");
+  const REPLY = Buffer.alloc(4_800, 1).toString("base64");
+  const SILENT_REPLY = Buffer.alloc(4_800).toString("base64");
+  const CHOSEN = {
+    ...READY,
+    speechBackend: "openai-live",
+    speechApiKey: SPEECH_KEY,
+    consent: { ...READY.consent, recipients: ["OpenAI", live], audio: [live] },
+  };
+  /** Event-driven waiter subscribed to stream, helper, socket and log updates. */
+  const makeSignal = () => {
+    const waiters = new Set<() => void>();
+    const notify = () => {
+      for (const wake of [...waiters]) wake();
+    };
+    const until = (ready: () => boolean, what: string) =>
+      Effect.callback<void>((resume) => {
+        if (ready()) {
+          resume(Effect.void);
+          return;
+        }
+        const check = () => {
+          if (!ready()) return;
+          waiters.delete(check);
+          resume(Effect.void);
+        };
+        waiters.add(check);
+        return Effect.sync(() => {
+          waiters.delete(check);
+        });
+      }).pipe(
+        Effect.timeoutOption("10 seconds"),
+        Effect.flatMap((done) =>
+          done._tag === "Some" ? Effect.void : Effect.die(`never happened: ${what}`),
+        ),
+      );
+    return { notify, until };
+  };
+
+  /**
+   * The desktop's real relay and NDJSON reader on the routes, with a fake helper: it plays what it
+   * is sent and says `voicePlaying` on at the first chunk, as the Swift player does.
+   */
+  const desktop = (
+    client: Effect.Success<ReturnType<typeof harness>["client"]>,
+    session: () => string | null,
+    notify: () => void = () => undefined,
+  ) => {
+    const server = new DesktopLiveAgentServer({
+      place: async () => ({
+        httpBaseUrl: new URL(client.base),
+        proof: client.main[DESKTOP_OWNER_PROOF_HEADER]!,
+      }),
+      token: async () => client.main.authorization!.slice("Bearer ".length),
+    });
+    const chunks: LiveAgentVoiceChunk[] = [];
+    const helper: VoiceHelperRequest[] = [];
+    const fallbacks: string[] = [];
+    const delivered: FinalEvent[] = [];
+    let playing = false;
+    const relay: VoiceRelay = new VoiceRelay({
+      server: {
+        voice: (id, signal, onChunk) =>
+          server.voice(id, signal, (chunk) => {
+            chunks.push(chunk);
+            onChunk(chunk);
+            notify();
+          }),
+        voiceSend: (body, signal) => server.voiceSend(body, signal),
+      },
+      session,
+      helper: async (request) => {
+        helper.push(request);
+        if (request.op === "voicePlay" && !playing) {
+          playing = true;
+          relay.playing(true);
+        }
+        if (request.op === "voiceStop") playing = false;
+        notify();
+        return { ok: true };
+      },
+      now: () => 0,
+      after: () => () => undefined,
+      fallback: (reason) => {
+        fallbacks.push(voiceFallbackText(reason));
+        notify();
+      },
+      note: () => undefined,
+    });
+    const final = (utterance: number, text: string) =>
+      relay.final({ event: "final", utterance, revision: 1, text }, (ready) => {
+        delivered.push(ready);
+        notify();
+      });
+    return { server, relay, chunks, helper, fallbacks, delivered, final };
+  };
+
+  it.effect("hears, speaks a released line half duplex, and closes on Stop", () =>
+    Effect.gen(function* () {
+      const { notify, until } = makeSignal();
+      const fake = yield* makeFakeGptLive({ onChange: notify });
+      const h = harness({ liveVoice: true, gptLive: fake.port, onLog: notify });
+      yield* Effect.gen(function* () {
+        const client = yield* h.client;
+        yield* client.json("PUT", LIVE_AGENT_ROUTES.config, CHOSEN);
+        const started = yield* client.json("POST", LIVE_AGENT_ROUTES.session, {
+          action: "start",
+          mode: "act",
+        });
+        const session = started.body.session as string;
+        const d = desktop(client, () => session, notify);
+
+        // The helper hears speech start: the relay opens GPT-Live on the speech key.
+        d.relay.utteranceOpened();
+        yield* until(() => d.relay.state === "open", "the voice session opened");
+        const socket = fake.sessions[0]!;
+        expect(Redacted.value(socket.input.key)).toBe(SPEECH_KEY);
+        expect(socket.input.session.model).toBe("gpt-live-1.2");
+        const appended = () =>
+          socket.sent.filter((event) => event.type === "session.input_audio.append");
+        for (let i = 0; i < 10; i += 1) d.relay.input(VOICED);
+        yield* until(
+          () =>
+            appended().reduce(
+              (sum, event) => sum + Buffer.from(event.audio, "base64").length,
+              0,
+            ) === 9_600,
+          "every microphone frame reached GPT-Live",
+        );
+
+        // The helper's final waits for GPT-Live's settled words, which then start the turn once.
+        d.final(1, "open main dot pie");
+        yield* socket.emit({
+          type: "session.input_transcript.delta",
+          event_id: "in_1",
+          delta: "Open main",
+        });
+        yield* socket.emit({
+          type: "session.input_transcript.delta",
+          event_id: "in_2",
+          delta: " dot py",
+        });
+        // A replayed event adds nothing.
+        yield* socket.emit({
+          type: "session.input_transcript.delta",
+          event_id: "in_2",
+          delta: " dot py",
+        });
+        yield* until(
+          () => d.chunks.some((chunk) => chunk.t === "transcript" && !chunk.final),
+          "partial transcript",
+        );
+        expect(d.delivered).toEqual([]);
+        // Whatever the model may delegate starts nothing.
+        yield* socket.emit({ type: "session.delegation.created", delegation: { id: "del_1" } });
+        // The words settle once the tail after the last voiced frame had time to come.
+        yield* TestClock.adjust(LiveAgentVoice.VOICE_TAIL_MS);
+        yield* until(() => d.delivered.length === 1, "the turn entry got the settled words");
+        expect(d.delivered[0]).toMatchObject({
+          utterance: 1,
+          text: "Open main dot py",
+          speech: "openai-live",
+        });
+        // Closing punctuation after the final starts no second turn.
+        yield* socket.emit({
+          type: "session.input_transcript.delta",
+          event_id: "in_3",
+          delta: ".",
+        });
+        yield* TestClock.adjust(LiveAgentVoice.VOICE_SETTLE_MS);
+        yield* until(() => d.chunks.length >= 3, "chunks read");
+        expect(d.delivered).toHaveLength(1);
+        expect(d.chunks.filter((chunk) => chunk.t === "transcript" && chunk.final)).toHaveLength(1);
+
+        // The planner's released line goes up as commentary, and only its reply plays.
+        const said = d.relay.say("Opened main.py in VS Code.");
+        yield* until(
+          () => socket.sent.some((event) => event.type === "session.commentary.append"),
+          "commentary sent",
+        );
+        expect(socket.sent.find((event) => event.type === "session.commentary.append")).toEqual({
+          type: "session.commentary.append",
+          event_id: expect.any(String),
+          delegation_id: "del_1",
+          content: "Opened main.py in VS Code.",
+        });
+        // The server took the line, so the helper only shows it.
+        expect(yield* Effect.promise(() => said.taken)).toBe(true);
+        // GPT-Live says the line: its words lead its audio, and only then does the audio play.
+        yield* socket.emit({ type: "session.output_transcript.delta", delta: "Opened main.py" });
+        yield* socket.emit({ type: "session.output_audio.delta", delta: REPLY });
+        yield* socket.emit({ type: "session.output_transcript.delta", delta: " in VS Code." });
+        for (let i = 0; i < 6; i++) {
+          yield* TestClock.adjust("100 millis");
+          yield* socket.emit({ type: "session.output_audio.delta", delta: SILENT_REPLY });
+        }
+        yield* until(
+          () => d.helper.some((request) => request.op === "voicePlay"),
+          "reply audio reached the player",
+        );
+        const play = d.helper.find((request) => request.op === "voicePlay");
+        expect(play).toEqual({ op: "voicePlay", seq: 1, pcm: REPLY });
+
+        // Half duplex: the reply playing mutes GPT-Live, and a stray frame meanwhile is dropped.
+        yield* until(
+          () => socket.sent.some((event) => event.type === "session.input_audio.mute"),
+          "input muted",
+        );
+        const before = appended().length;
+        d.relay.input(VOICED);
+        d.relay.playing(false);
+        yield* until(
+          () => socket.sent.some((event) => event.type === "session.input_audio.unmute"),
+          "input heard again",
+        );
+        expect(appended()).toHaveLength(before);
+        const kinds = socket.sent.map((event) => event.type);
+        expect(kinds.indexOf("session.input_audio.mute")).toBeLessThan(
+          kinds.indexOf("session.input_audio.unmute"),
+        );
+
+        // A cough starts a newer utterance: send a voiced frame after unmute so the server knows
+        // the person spoke again, then the transcript delta allocates item 2.
+        d.relay.input(VOICED);
+        yield* until(() => appended().length > before, "cough frame reached GPT-Live");
+        yield* socket.emit({
+          type: "session.input_transcript.delta",
+          event_id: "in_4",
+          delta: "Hm",
+        });
+        yield* until(
+          () => d.chunks.some((chunk) => chunk.t === "transcript" && chunk.item === 2),
+          "a newer utterance",
+        );
+        expect(yield* Effect.promise(() => d.relay.say("It is open.").taken)).toBe(false);
+        // The line GPT-Live said got its verdict: this Mac does not say it again.
+        expect(yield* Effect.promise(() => said.heard)).toBe(true);
+
+        // Stop: GPT-Live closes, the session is charged, and the stream ends.
+        d.relay.close();
+        yield* until(() => socket.closed(), "socket closed");
+        expect(socket.sent.at(-1)?.type).toBe("session.close");
+        // Charged OpenAI's 15 s start minimum, and nothing reopens on the closed relay.
+        yield* until(
+          () => h.logs.some((line) => line.includes("live-agent voice ended")),
+          "the session was charged",
+        );
+        expect(
+          JSON.parse(h.logs.find((line) => line.includes("live-agent voice ended"))!).annotations,
+        ).toMatchObject({ end: "closed", seconds: 15 });
+        expect(d.relay.state).toBe("over");
+        expect(d.fallbacks).toEqual([]);
+        expect(h.logs.join("\n")).not.toContain(CANARY);
+      }).pipe(Effect.provide(h.socket));
+    }),
+  );
+
+  it.effect("falls back with a visible reason when the socket drops or the desktop goes", () =>
+    Effect.gen(function* () {
+      const { notify, until } = makeSignal();
+      const fake = yield* makeFakeGptLive({ onChange: notify });
+      const h = harness({ liveVoice: true, gptLive: fake.port, onLog: notify });
+      yield* Effect.gen(function* () {
+        const client = yield* h.client;
+        yield* client.json("PUT", LIVE_AGENT_ROUTES.config, CHOSEN);
+        const started = yield* client.json("POST", LIVE_AGENT_ROUTES.session, {
+          action: "start",
+          mode: "act",
+        });
+        const session = started.body.session as string;
+        const d = desktop(client, () => session, notify);
+        d.relay.open();
+        yield* until(() => d.relay.state === "open", "opened");
+        // OpenAI drops the socket: this Mac hears and speaks, and the pill says why.
+        yield* fake.sessions[0]!.end;
+        yield* until(() => d.fallbacks.length === 1, "fallback shown");
+        expect(d.fallbacks).toEqual([voiceFallbackText("unreachable")]);
+        expect(d.fallbacks[0]).toContain("GPT-Live could not be reached.");
+        expect(d.helper).toContainEqual({ op: "voiceStop", fallback: true });
+        expect(d.relay.state).toBe("fallback");
+        // The next request uses this Mac's words at once.
+        d.final(1, "scroll down");
+        expect(d.delivered).toEqual([expect.objectContaining({ text: "scroll down" })]);
+        expect(d.delivered[0]!.speech).toBeUndefined();
+
+        // A desktop that goes away without a close still closes GPT-Live and is charged.
+        const abort = new AbortController();
+        const stream = d.server.voice(session, abort.signal, () => undefined);
+        yield* until(() => fake.sessions.length === 2, "second session opened");
+        const second = fake.sessions[1]!;
+        abort.abort();
+        yield* Effect.promise(() => stream);
+        yield* until(() => second.closed(), "the server closed GPT-Live after the reader left");
+        expect(second.sent.at(-1)?.type).toBe("session.close");
+      }).pipe(Effect.provide(h.socket));
+    }),
+  );
+
+  it.effect("opens no socket while the switch is off or without GPT-Live consent", () =>
+    Effect.gen(function* () {
+      const { notify, until } = makeSignal();
+      const fake = yield* makeFakeGptLive({ onChange: notify });
+      const off = harness({ liveVoice: false, gptLive: fake.port, onLog: notify });
+      yield* Effect.gen(function* () {
+        const client = yield* off.client;
+        yield* client.json("PUT", LIVE_AGENT_ROUTES.config, READY);
+        const started = yield* client.json("POST", LIVE_AGENT_ROUTES.session, {
+          action: "start",
+          mode: "act",
+        });
+        const d = desktop(client, () => started.body.session as string, notify);
+        d.relay.open();
+        yield* until(() => d.fallbacks.length === 1, "fallback shown");
+        expect(d.chunks[0]).toEqual({ t: "fallback", reason: "not_built" });
+        expect(d.fallbacks[0]).toContain("GPT-Live is not available");
+      }).pipe(Effect.provide(off.socket));
+      const unconsented = harness({ liveVoice: true, gptLive: fake.port });
+      yield* Effect.gen(function* () {
+        const client = yield* unconsented.client;
+        // Consent to OpenAI transcription does not cover GPT-Live: no grant, so no voice.
+        yield* client.json("PUT", LIVE_AGENT_ROUTES.config, {
+          ...CHOSEN,
+          consent: { ...READY.consent, recipients: ["OpenAI"], audio: ["OpenAI"] },
+        });
+        const started = yield* client.json("POST", LIVE_AGENT_ROUTES.session, {
+          action: "start",
+          mode: "act",
+        });
+        expect(started.body).toEqual({ error: "consent_required" });
+        const d = desktop(client, () => "hands-no-grant");
+        expect(
+          yield* Effect.promise(() =>
+            d.server.voice("hands-no-grant", new AbortController().signal, () => undefined),
+          ),
+        ).toEqual({ ok: false, error: "grant_expired" });
+      }).pipe(Effect.provide(unconsented.socket));
+      expect(fake.sessions).toHaveLength(0);
+    }),
+  );
 });

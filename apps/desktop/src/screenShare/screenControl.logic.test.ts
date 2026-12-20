@@ -14,6 +14,8 @@ import {
   CONTROL_KEY_CODES,
   HelperRescue,
   HeldInput,
+  RELOCK_RESCUE_KEYS,
+  UNLOCK_RESCUE_KEYS,
   parseHelperLine,
   keysLetGoWithCommand,
   parseInputRecord,
@@ -31,6 +33,58 @@ const actionsSource = NodeFS.readFileSync(
   NodePath.join(import.meta.dirname, "../../../../native/screen-control/Actions.swift"),
   "utf8",
 );
+
+describe("the gate-3 helper protocol", () => {
+  it("reads only known lock replies and never echoes unrecognized data", () => {
+    for (const reply of [
+      { t: "ready", trusted: true, gate: 3 },
+      { t: "gate", blocked: "lock_screen" },
+      { t: "unlock", ok: true },
+      { t: "unlock", ok: false, reason: "changed" },
+      { t: "relocked", ok: false },
+      { t: "left_unlocked" },
+      { t: "lock_state", screenLocked: true, lockScreen: true },
+      { t: "lock_state", screenLocked: null, lockScreen: false },
+    ])
+      expect(parseHelperLine(JSON.stringify({ ...reply, extra: "ignored" }))).toEqual(reply);
+    for (const reason of ["future", "constructor", "__proto__", 7, null])
+      expect(parseHelperLine(JSON.stringify({ t: "unlock", ok: false, reason }))).toEqual({
+        t: "unlock",
+        ok: false,
+      });
+    for (const malformed of [
+      { t: "unlock", ok: true, reason: "changed" },
+      { t: "unlock", ok: 1 },
+      { t: "relocked", ok: "true" },
+      { t: "lock_state", screenLocked: "true", lockScreen: true },
+      { t: "lock_state", screenLocked: false },
+      { t: "lock_state", lockScreen: false },
+    ])
+      expect(parseHelperLine(JSON.stringify(malformed))).toBeNull();
+  });
+
+  it("tracks unnumbered runs separately until each one is answered", () => {
+    const rescue = new HelperRescue();
+    const first = rescue.pressing(UNLOCK_RESCUE_KEYS);
+    const second = rescue.pressing(RELOCK_RESCUE_KEYS);
+    rescue.handled(rescue.release({ keys: ["Enter", "KeyQ"], buttons: [] }));
+    expect(rescue.targets().keys).toEqual(
+      expect.arrayContaining([
+        "Enter",
+        "Backspace",
+        "AltLeft",
+        "ShiftLeft",
+        "ControlLeft",
+        "MetaLeft",
+        "KeyQ",
+      ]),
+    );
+    first.answered();
+    expect(rescue.targets().keys).toEqual(ACTION_CHORD_KEYS.lock);
+    second.answered();
+    expect(rescue.targets().keys).toEqual([]);
+  });
+});
 
 describe("1519 security review: rescue targets until the helper acknowledges", () => {
   it("knows exactly the shortcut each action presses, as the helper's table lists it", () => {
@@ -84,6 +138,14 @@ describe("screen control rules", () => {
       [...table.matchAll(/"([A-Za-z0-9]+)":\s*0x/g)].map((match) => match[1]),
     );
     expect([...swiftKeys].sort()).toEqual([...CONTROL_KEY_CODES].sort());
+  });
+
+  it("posts the grave key as virtual key 50 and the ISO key as 10, whatever the layout (1975)", () => {
+    expect(helperSource).toMatch(/"Backquote":\s*0x32\b/);
+    expect(helperSource).toMatch(/"IntlBackslash":\s*0x0A\b/);
+    expect(ACTION_CHORD_KEYS.next_window).toEqual(["MetaLeft", "Backquote"]);
+    expect(ACTION_CHORD_KEYS.previous_window).toEqual(["MetaLeft", "ShiftLeft", "Backquote"]);
+    expect(ACTION_CHORD_KEYS.app_windows).toEqual(["ControlLeft", "ArrowDown"]);
   });
 
   it("knows exactly the actions the helper runs (AC-50)", () => {
@@ -200,6 +262,23 @@ describe("screen control rules", () => {
     ).toEqual([
       { t: "key", code: "KeyQ", down: false },
       { t: "scroll", dx: 1, dy: 2, x: 1512, y: -200 },
+    ]);
+  });
+
+  it("maps a Dock push to the chosen display's last global point, even above the main screen", () => {
+    const bounds = { x: -400, y: -982, width: 1512, height: 982 };
+    const input = parseInputRecord({
+      displayId: "2",
+      events: [
+        { t: "move", x: 0.5, y: 1 },
+        { t: "move", x: 0.75, y: 1.05 },
+        { t: "button", button: "left", down: true, x: 0.75, y: 1.05 },
+      ],
+    });
+    expect(toHelperEvents(bounds, input!.events)).toEqual([
+      { t: "move", x: 356, y: -1 },
+      { t: "move", x: 734, y: -1, push: true },
+      { t: "button", button: "left", down: true, x: 734, y: -1 },
     ]);
   });
 

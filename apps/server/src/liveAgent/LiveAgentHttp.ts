@@ -17,7 +17,10 @@ import {
   LIVE_AGENT_MODES,
   LIVE_AGENT_NDJSON_HEADERS,
   LIVE_AGENT_ROUTES,
+  LIVE_AGENT_VOICE_MAX_LINE,
+  parseVoiceOpen,
   parseVoiceSample,
+  parseVoiceSend,
   parseConfigPatch,
   parseDecideRequest,
   parseHandoffQuery,
@@ -26,11 +29,13 @@ import {
   parseTurnRequest,
   isDisplayOnlyPatch,
   isFolderPath,
-  LIVE_AGENT_LOCAL_SPEECH_BACKEND,
+  speechChoiceOffered,
   speechBackendOf,
   type LiveAgentMode,
   type LiveAgentProject,
   type LiveAgentRouteError,
+  LIVE_AGENT_CONFIG_KEY_SOURCES_QUERY,
+  withoutKeySources,
 } from "@specweave-studio/shared/liveAgent/protocol";
 import {
   encodePlanTurnHeader,
@@ -41,6 +46,15 @@ import {
   parsePlanChoice,
   parsePlanWarmRequest,
 } from "@specweave-studio/shared/liveAgent/planStatus";
+import {
+  LIVE_AGENT_PLAN_VOICE_CHECK_ROUTE,
+  LIVE_AGENT_PLAN_VOICE_MAX_LINE,
+  LIVE_AGENT_PLAN_VOICE_ROUTE,
+  LIVE_AGENT_PLAN_VOICE_SEND_ROUTE,
+  parsePlanVoiceCheckOpen,
+  parsePlanVoiceOpen,
+  parsePlanVoiceSend,
+} from "@specweave-studio/shared/liveAgent/voiceSession";
 import * as ByteSize from "effect/ByteSize";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -60,11 +74,16 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServiceUpdateHold from "../serviceUpdate/ServiceUpdateHold.ts";
 import { synthesizeVoiceReply, voiceReplyAllowed } from "../voice/VoiceSpeech.ts";
+import * as GptLivePort from "../voice/live/gptLivePort.ts";
 import * as LiveAgentAskLayer from "./LiveAgentAsk.ts";
 import * as LiveAgentConfigLayer from "./LiveAgentConfig.ts";
 import * as LiveAgentDeciderLayer from "./LiveAgentDecider.ts";
 import * as LiveAgentModelsLayer from "./LiveAgentModels.ts";
 import * as LiveAgentSpendLayer from "./LiveAgentSpend.ts";
+import * as LiveAgentVoiceLayer from "./LiveAgentVoice.ts";
+import { LiveAgentLiveVoice } from "./LiveAgentLiveVoice.ts";
+import { LiveAgentPlanVoice } from "./LiveAgentPlanVoice.ts";
+import * as LiveAgentCodexVoiceLayer from "./LiveAgentCodexVoice.ts";
 import { LiveAgentLocalSpeech } from "./LiveAgentLocalSpeech.ts";
 import { LiveAgentCloudSpeech, mintSpeechSecret } from "./LiveAgentSpeechSecret.ts";
 
@@ -140,6 +159,8 @@ const BODY_CAP = {
   turn: LIVE_AGENT_MAX_BODY_BYTES,
   decide: 16 * 1024,
   handoff: 16 * 1024,
+  voiceSend: LIVE_AGENT_VOICE_MAX_LINE,
+  planVoice: LIVE_AGENT_PLAN_VOICE_MAX_LINE,
 } as const;
 
 export const routeLayer = HttpRouter.use((router) =>
@@ -154,6 +175,10 @@ export const routeLayer = HttpRouter.use((router) =>
     const send = yield* LiveAgentModelsLayer.LiveAgentFetch;
     const cloudSpeech = yield* LiveAgentCloudSpeech;
     const localSpeech = yield* LiveAgentLocalSpeech;
+    const liveVoice = yield* LiveAgentLiveVoice;
+    const planVoice = yield* LiveAgentPlanVoice;
+    const voice = yield* LiveAgentVoiceLayer.LiveAgentVoice;
+    const planVoiceSessions = yield* LiveAgentCodexVoiceLayer.LiveAgentCodexVoice;
 
     /** The refusal for this request, or null when it is the desktop main process of this Mac. */
     const authorize = Effect.gen(function* () {
@@ -181,6 +206,12 @@ export const routeLayer = HttpRouter.use((router) =>
       )
         return "forbidden" as const;
       return null;
+    });
+
+    /** Whether the client asked for the key source fields an older desktop does not parse. */
+    const asksKeySources = Effect.map(HttpServerRequest.HttpServerRequest, (request) => {
+      const [name, value] = LIVE_AGENT_CONFIG_KEY_SOURCES_QUERY.split("=");
+      return new URLSearchParams(request.url.split("?")[1] ?? "").get(name!) === value;
     });
 
     /** The JSON body, after authorization, within the route's cap; a code on refusal. */
@@ -226,7 +257,16 @@ export const routeLayer = HttpRouter.use((router) =>
       ),
     );
 
-    yield* router.add("GET", LIVE_AGENT_ROUTES.config, route(Effect.map(store.read, json)));
+    yield* router.add(
+      "GET",
+      LIVE_AGENT_ROUTES.config,
+      route(
+        Effect.gen(function* () {
+          const config = yield* store.read;
+          return json((yield* asksKeySources) ? config : withoutKeySources(config));
+        }),
+      ),
+    );
 
     // The ChatGPT plan check. It starts the installed Codex CLI and asks it about the sign-in,
     // models and limits; no screen, request or credential passes. POST "recheck" runs it again.
@@ -324,17 +364,25 @@ export const routeLayer = HttpRouter.use((router) =>
             return refuse("codex_unavailable");
           // Only a speech choice this build offers can be saved: OpenAI speech needs the cloud
           // route on, so no consent given while it is off covers a choice that only works later.
+          // The local model runs on this Mac and sends no audio anywhere.
           if (
             patch.speechBackend !== undefined &&
-            patch.speechBackend !== "apple" &&
-            !(cloudSpeech && patch.speechBackend === "openai-realtime") &&
-            // The local model runs on this Mac and sends no audio anywhere.
-            !(localSpeech && patch.speechBackend === LIVE_AGENT_LOCAL_SPEECH_BACKEND)
+            !speechChoiceOffered(patch.speechBackend, {
+              cloud: cloudSpeech,
+              local: localSpeech,
+              live: liveVoice,
+              plan: planVoice,
+            })
           )
             return refuse("bad_request");
           // A check nobody picked follows the planner: OpenAI Decisions where the rules allow it.
           const decisionsAllowed = yield* models.decisionsAllowed;
-          const saved = yield* store.save(patch, { decisionsAllowed }).pipe(Effect.result);
+          // A consent on ChatGPT voice is bound to the Codex home Settings name now.
+          const codexHome = yield* models.codexHome;
+          const keySources = yield* asksKeySources;
+          const saved = yield* store
+            .save(patch, { decisionsAllowed, codexHome, keySources })
+            .pipe(Effect.result);
           if (Result.isFailure(saved)) {
             // A failed write was rolled back, but a key may have changed for a moment: end every
             // grant anyway, so no session keeps running across a half-saved change.
@@ -344,7 +392,7 @@ export const routeLayer = HttpRouter.use((router) =>
           // Any other saved change bumps the version; grants pinned to the old one are over. A
           // display-only change keeps the version and every grant.
           if (!isDisplayOnlyPatch(patch)) yield* models.revokeAll;
-          return json(saved.success);
+          return json(keySources ? saved.success : withoutKeySources(saved.success));
         }),
       ),
     );
@@ -382,6 +430,129 @@ export const routeLayer = HttpRouter.use((router) =>
           if (latest.session !== active.session || !latest.ready) return refuse("grant_revoked");
           if (latest.spentUsd >= latest.capUsd) return refuse("budget");
           return json(minted);
+        }),
+      ),
+    );
+
+    // GPT-Live voice (1953) on a live grant. Grant problems answer the usual route errors; every
+    // refusal past the grant (switch, rules, consent, key, spend, OpenAI) is streamed as
+    // `fallback` then `end`, so the person sees why the Mac serves the turn instead.
+    yield* router.add(
+      "POST",
+      LIVE_AGENT_ROUTES.voice,
+      route(
+        Effect.gen(function* () {
+          const read = yield* body(BODY_CAP.session);
+          if ("error" in read) return refuse(read.error);
+          const request = parseVoiceOpen(read.value);
+          if (request === null) return refuse("bad_request");
+          const checked = yield* models.check(request.session);
+          if (!checked.ok) return refuse(checked.error);
+          return HttpServerResponse.stream(
+            voice.open(request.session, checked.config).pipe(Stream.encodeText),
+            {
+              contentType: LIVE_AGENT_NDJSON_HEADERS["content-type"],
+              headers: LIVE_AGENT_NDJSON_HEADERS,
+            },
+          );
+        }),
+      ),
+    );
+
+    // Audio, mute, a released line or Stop, into an open voice session of a live grant.
+    yield* router.add(
+      "POST",
+      LIVE_AGENT_ROUTES.voiceSend,
+      route(
+        Effect.gen(function* () {
+          const read = yield* body(BODY_CAP.voiceSend);
+          if ("error" in read) return refuse(read.error);
+          const request = parseVoiceSend(read.value);
+          if (request === null) return refuse("bad_request");
+          const checked = yield* models.check(request.session);
+          if (!checked.ok) return refuse(checked.error);
+          const sent = yield* voice.send(request);
+          return sent === "ok" ? json({ ok: true }) : refuse(sent);
+        }),
+      ),
+    );
+
+    // ChatGPT voice (1953, route B) on a live grant: the voice window's offer goes to the person's
+    // own Codex, and its answer comes back as the first line. Every refusal past the grant check
+    // is streamed as `fallback` then `end`, so the turn uses Apple and the person sees why.
+    yield* router.add(
+      "POST",
+      LIVE_AGENT_PLAN_VOICE_ROUTE,
+      route(
+        Effect.gen(function* () {
+          const read = yield* body(BODY_CAP.planVoice);
+          if ("error" in read) return refuse(read.error);
+          const request = parsePlanVoiceOpen(read.value);
+          if (request === null) return refuse("bad_request");
+          const checked = yield* models.check(request.session);
+          if (!checked.ok) return refuse(checked.error);
+          return HttpServerResponse.stream(
+            planVoiceSessions
+              .open(request.session, checked.config, request.sdp)
+              .pipe(Stream.encodeText),
+            {
+              contentType: LIVE_AGENT_NDJSON_HEADERS["content-type"],
+              headers: LIVE_AGENT_NDJSON_HEADERS,
+            },
+          );
+        }),
+      ),
+    );
+
+    // The ChatGPT voice check (1953, route B) for this Mac. GET reads the last result for this
+    // Codex release, binary and home; nothing starts. POST runs one check with the hidden voice
+    // window's offer, only from a click in Settings: it uses a little of the plan's voice allowance
+    // and hears a generated sentence, never the microphone. Only the desktop main process of this
+    // Mac passes `authorize`; no grant is needed, since nothing it hears starts anything.
+    yield* router.add(
+      "GET",
+      LIVE_AGENT_PLAN_VOICE_CHECK_ROUTE,
+      route(
+        Effect.map(planVoiceSessions.checkStatus, (status) =>
+          typeof status === "string" ? refuse(status) : json(status),
+        ),
+      ),
+    );
+    yield* router.add(
+      "POST",
+      LIVE_AGENT_PLAN_VOICE_CHECK_ROUTE,
+      route(
+        Effect.gen(function* () {
+          const read = yield* body(BODY_CAP.planVoice);
+          if ("error" in read) return refuse(read.error);
+          const request = parsePlanVoiceCheckOpen(read.value);
+          if (request === null) return refuse("bad_request");
+          if (yield* updateHold.isHeld) return refuse("busy");
+          const lines = yield* planVoiceSessions.check(request.sdp);
+          if (typeof lines === "string") return refuse(lines);
+          return HttpServerResponse.stream(lines.pipe(Stream.encodeText), {
+            contentType: LIVE_AGENT_NDJSON_HEADERS["content-type"],
+            headers: LIVE_AGENT_NDJSON_HEADERS,
+          });
+        }),
+      ),
+    );
+
+    // An utterance opening or closing, a released line, an interrupt or Stop, into an open
+    // ChatGPT voice session of a live grant.
+    yield* router.add(
+      "POST",
+      LIVE_AGENT_PLAN_VOICE_SEND_ROUTE,
+      route(
+        Effect.gen(function* () {
+          const read = yield* body(BODY_CAP.voiceSend);
+          if ("error" in read) return refuse(read.error);
+          const request = parsePlanVoiceSend(read.value);
+          if (request === null) return refuse("bad_request");
+          const checked = yield* models.check(request.session);
+          if (!checked.ok) return refuse(checked.error);
+          const sent = yield* planVoiceSessions.send(request);
+          return sent === "ok" ? json({ ok: true }) : refuse(sent);
         }),
       ),
     );
@@ -547,9 +718,21 @@ export const routeLayer = HttpRouter.use((router) =>
   }),
 );
 
-/** The routes with their services; the hand-off reaches the assistant's conversation. */
+/**
+ * The routes with their services; the hand-off reaches the assistant's conversation and GPT-Live
+ * voice reaches OpenAI.
+ */
 export const layer = routeLayer.pipe(
-  Layer.provide(Layer.mergeAll(LiveAgentDeciderLayer.layer, LiveAgentAskLayer.layer)),
+  Layer.provide(
+    Layer.mergeAll(
+      LiveAgentDeciderLayer.layer,
+      LiveAgentAskLayer.layer,
+      // GPT-Live voice opens the real OpenAI socket here; tests provide a fake port.
+      LiveAgentVoiceLayer.layer.pipe(Layer.provide(GptLivePort.layerSocket)),
+      // ChatGPT voice starts the person's own Codex CLI; tests provide a fake app-server.
+      LiveAgentCodexVoiceLayer.layer,
+    ),
+  ),
   Layer.provide(LiveAgentModelsLayer.layer),
   Layer.provide(Layer.mergeAll(LiveAgentConfigLayer.layer, LiveAgentSpendLayer.layer)),
 );

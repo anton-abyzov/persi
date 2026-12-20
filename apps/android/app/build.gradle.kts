@@ -239,3 +239,8 @@ dependencies {
     androidTestImplementation(libs.okhttp.mockwebserver)
     androidTestUtil(libs.androidx.test.orchestrator)
 }
+
+// HomeParityTest reads the desktop's status cases from disk: a changed case must rerun the unit tests.
+tasks.withType<Test>().configureEach {
+    inputs.dir(rootProject.file("../../packages/shared/src/threadStatusCases")).withPropertyName("threadStatusCases")
+}

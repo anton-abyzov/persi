@@ -8,6 +8,7 @@ import type {
 } from "@specweave-studio/shared/liveAgent/protocol";
 import {
   LIVE_AGENT_CONSENT_VERSION,
+  LIVE_AGENT_LIVE_VOICE,
   LIVE_AGENT_SHARE_SCREEN,
   LIVE_AGENT_DEFAULT_CONFIG,
   sameLiveAgentShare,
@@ -68,10 +69,16 @@ vi.mock("../ui/switch", () => ({
 vi.mock("../ui/radio-group", () => ({
   RadioGroup: (props: {
     "aria-label": string;
+    value: string;
     onValueChange: (value: string) => void;
     children: ReactNode;
   }) => (
-    <div role="radiogroup" aria-label={props["aria-label"]} data-change={props.onValueChange}>
+    <div
+      role="radiogroup"
+      aria-label={props["aria-label"]}
+      data-value={props.value}
+      data-change={props.onValueChange}
+    >
       {props.children}
     </div>
   ),
@@ -149,15 +156,19 @@ const readyStatus = (recipients: readonly string[]): LiveAgentStatus => ({
 });
 
 /** A desktop bridge that keeps config in memory and names recipients by provider. */
-function fakeBridge(initial: LiveAgentConfig) {
+function fakeBridge(initial: LiveAgentConfig, liveVoice = true) {
   let config = initial;
-  // As the server's `recipientsOf`: the planner, then OpenAI when it receives the audio.
-  const recipients = () =>
-    config.provider === "openai-compatible"
+  // As the server's `recipientsOf`: the planner, then OpenAI when it receives the audio, and
+  // "OpenAI GPT-Live" beside any planner while that build offers GPT-Live voice.
+  const recipients = () => [
+    ...(config.provider === "openai-compatible"
       ? ["Local server"]
       : config.provider === "anthropic"
         ? ["Anthropic", ...(config.speechBackend === "openai-realtime" ? ["OpenAI"] : [])]
-        : ["OpenAI"];
+        : ["OpenAI"]),
+    ...(liveVoice && config.speechBackend === "openai-live" ? ["OpenAI GPT-Live"] : []),
+    ...(liveVoice && config.speechBackend === "chatgpt-voice" ? ["OpenAI ChatGPT voice"] : []),
+  ];
   const bridge = {
     getConfig: vi.fn(async () => ({ ok: true as const, value: config })),
     saveConfig: vi.fn(async (patch: LiveAgentConfigPatch) => {
@@ -200,10 +211,15 @@ function fakeBridge(initial: LiveAgentConfig) {
 
 let renderer: ReactTestRenderer;
 
-async function render(onThisMac = true, cloud?: boolean) {
+async function render(onThisMac = true, cloud?: boolean, live?: boolean, plan?: boolean) {
   await act(async () => {
     renderer = create(
-      <LiveAgentSettings onThisMac={onThisMac} {...(cloud === undefined ? {} : { cloud })} />,
+      <LiveAgentSettings
+        onThisMac={onThisMac}
+        {...(cloud === undefined ? {} : { cloud })}
+        {...(live === undefined ? {} : { live })}
+        {...(plan === undefined ? {} : { plan })}
+      />,
     );
   });
 }
@@ -389,7 +405,8 @@ describe("LiveAgentSettings", () => {
     // The safety check row says what each check measured.
     expect(text()).toContain("Jev on OpenRouter takes about 0.1 s per checked step");
     const checks = hosts(
-      (node) => node.props.role === "radiogroup" && node.props["aria-label"] === "Safety check",
+      (node) =>
+        node.props.role === "radiogroup" && node.props["aria-label"] === "Action risk check",
     )[0]!;
     await act(async () => checks.props["data-change"]("planner"));
     expect(bridge.saveConfig).toHaveBeenCalledExactlyOnceWith({ decider: "planner" });
@@ -433,7 +450,7 @@ describe("LiveAgentSettings", () => {
     // The radios in page order, which is also keyboard order, and the value the group holds.
     const checks = () => {
       const group = renderer.root.find(
-        (node) => typeof node.type !== "string" && node.props["aria-label"] === "Safety check",
+        (node) => typeof node.type !== "string" && node.props["aria-label"] === "Action risk check",
       );
       const radios = group
         .findAll((node) => typeof node.type === "string" && node.props["data-radio"] !== undefined)
@@ -1016,6 +1033,212 @@ describe("LiveAgentSettings", () => {
     expect(button("Start").props.disabled).toBe(true);
   });
 
+  describe("GPT-Live voice", () => {
+    const LIVE_AUDIO = `${SENT} ${CHECKS} Microphone audio streams to OpenAI GPT-Live for the whole open session, not only during requests. Persi's replies, which describe the screen, go to OpenAI as text to be spoken. Persi's own windows and password fields are never sent. $0.05 a minute while the session is open, billed to your OpenAI API key, not your ChatGPT plan. It counts toward the spend cap per session.`;
+    const liveConsent = {
+      recipients: ["OpenAI", "OpenAI GPT-Live"],
+      audio: ["OpenAI GPT-Live"],
+      version: LIVE_AGENT_CONSENT_VERSION,
+      share: LIVE_AGENT_SHARE_SCREEN,
+    };
+    const speechGroup = (label: string) =>
+      hosts((node) => node.props.role === "radiogroup" && node.props["aria-label"] === label)[0];
+
+    it("is not offered while its switch is off, and a saved choice keeps screen-only consent", async () => {
+      const bridge = fakeBridge(
+        { ...configured, consent: null, speechBackend: "openai-live" },
+        false,
+      );
+      setBridge(bridge);
+      await render(true, true, false);
+      expect(speechGroup("Speech to text")!.props["data-value"]).toBe("apple");
+      expect(speechGroup("GPT-Live model")).toBeUndefined();
+      expect(text()).not.toContain("GPT-Live voice");
+      expect(text()).toContain(SCREEN_ONLY);
+      await click("Agree and allow");
+      expect(bridge.saveConfig).toHaveBeenLastCalledWith({
+        expectedVersion: expect.any(Number),
+        consent: {
+          recipients: ["OpenAI"],
+          version: LIVE_AGENT_CONSENT_VERSION,
+          share: LIVE_AGENT_SHARE_SCREEN,
+        },
+      });
+    });
+
+    it("names OpenAI GPT-Live for the screen-derived replies and the audio of the whole session", async () => {
+      const bridge = fakeBridge({ ...configured, consent: null, speechBackend: "openai-live" });
+      setBridge(bridge);
+      await render(true, true, true);
+      expect(text()).toContain("Who receives your screen, audio and replies");
+      expect(text()).toContain(LIVE_AUDIO);
+      expect(text()).not.toContain("Audio, Persi's own windows");
+      expect(button("Start").props.disabled).toBe(true);
+      await click("Agree and allow");
+      expect(bridge.saveConfig).toHaveBeenLastCalledWith({
+        expectedVersion: expect.any(Number),
+        consent: liveConsent,
+      });
+      expect(button("Start").props.disabled).toBe(false);
+    });
+
+    it("asks again after switching to it, but not after changing only its model", async () => {
+      const bridge = fakeBridge({
+        ...configured,
+        consent: {
+          recipients: ["OpenAI"],
+          version: LIVE_AGENT_CONSENT_VERSION,
+          share: LIVE_AGENT_SHARE_SCREEN,
+        },
+      });
+      // The server clears consent when the speech choice changes, never for the model alone.
+      const persist = bridge.saveConfig.getMockImplementation()!;
+      bridge.saveConfig.mockImplementation(async (patch) =>
+        persist(patch.speechBackend === undefined ? patch : { ...patch, consent: null }),
+      );
+      setBridge(bridge);
+      await render(true, true, true);
+      expect(button("Start").props.disabled).toBe(false);
+      await act(async () => speechGroup("Speech to text")!.props["data-change"]("openai-live"));
+      expect(bridge.saveConfig).toHaveBeenCalledWith({ speechBackend: "openai-live" });
+      expect(text()).toContain("Your speech settings changed. Review them and agree again.");
+      expect(button("Start").props.disabled).toBe(true);
+      await click("Agree and allow");
+      expect(bridge.saveConfig).toHaveBeenLastCalledWith({
+        expectedVersion: expect.any(Number),
+        consent: liveConsent,
+      });
+      expect(button("Start").props.disabled).toBe(false);
+      expect(speechGroup("GPT-Live model")!.props["data-value"]).toBe("gpt-live-1.2");
+      await act(async () => speechGroup("GPT-Live model")!.props["data-change"]("gpt-live-1.1"));
+      expect(bridge.saveConfig).toHaveBeenLastCalledWith({ liveModel: "gpt-live-1.1" });
+      expect(speechGroup("GPT-Live model")!.props["data-value"]).toBe("gpt-live-1.1");
+      expect(text()).not.toContain("Your speech settings changed.");
+      expect(text()).toContain("You agreed to send to these companies.");
+      expect(button("Start").props.disabled).toBe(false);
+    });
+
+    it("asks again after the paying key changes while it is chosen", async () => {
+      const bridge = fakeBridge({
+        ...configured,
+        speechBackend: "openai-live",
+        consent: liveConsent,
+      });
+      const persist = bridge.saveConfig.getMockImplementation()!;
+      bridge.saveConfig.mockImplementation((patch) =>
+        persist(patch.apiKey === undefined ? patch : { ...patch, consent: null }),
+      );
+      setBridge(bridge);
+      await render(true, true, true);
+      expect(button("Start").props.disabled).toBe(false);
+      await click("Replace");
+      const field = hosts((node) => node.type === "input" && node.props.type === "password")[0]!;
+      await act(async () => field.props.onChange({ target: { value: SECRET } }));
+      const form = hosts((node) => node.type === "form")[0]!;
+      await act(async () => form.props.onSubmit({ preventDefault() {} }));
+      expect(bridge.saveConfig).toHaveBeenCalledWith({ apiKey: SECRET });
+      expect(text()).toContain("Your speech settings changed. Review them and agree again.");
+      expect(button("Start").props.disabled).toBe(true);
+      expect(text()).not.toContain(SECRET);
+    });
+  });
+
+  describe("ChatGPT voice", () => {
+    const PLAN_AUDIO = `${SENT} ${CHECKS} Microphone audio streams to OpenAI ChatGPT voice for the whole open session, not only during requests. Persi uses whichever ChatGPT account Codex is signed in to. Persi's own windows and password fields are never sent. Uses your ChatGPT plan's voice allowance, not an API key. Persi cannot see how much is left.`;
+    const planConsent = {
+      recipients: ["OpenAI", "OpenAI ChatGPT voice"],
+      audio: ["OpenAI ChatGPT voice"],
+      version: LIVE_AGENT_CONSENT_VERSION,
+      share: LIVE_AGENT_SHARE_SCREEN,
+    };
+    const passed = { state: "passed", version: "0.177.3", checkedAtMs: 1 };
+    const withCheck = (config: LiveAgentConfig, offered = true) => ({
+      ...fakeBridge(config, offered),
+      planVoiceCheck: vi.fn(async (_run: boolean) => ({ ok: true as const, value: passed })),
+    });
+
+    it("names its own recipient for the audio and replies, and a GPT-Live agreement does not cover it", async () => {
+      const bridge = withCheck({
+        ...configured,
+        speechBackend: "chatgpt-voice",
+        consent: {
+          recipients: ["OpenAI", "OpenAI GPT-Live"],
+          audio: ["OpenAI GPT-Live"],
+          version: LIVE_AGENT_CONSENT_VERSION,
+          share: LIVE_AGENT_SHARE_SCREEN,
+        },
+      });
+      setBridge(bridge);
+      await render(true, false, false, true);
+      expect(text()).toContain("Who receives your screen and audio");
+      expect(text()).toContain(PLAN_AUDIO);
+      expect(text()).not.toContain("Audio, Persi's own windows");
+      expect(text()).not.toContain("OpenAI API key for speech");
+      expect(text()).toContain(
+        "Off by default. Reads short replies aloud with your Mac voice. Listening pauses while it speaks.",
+      );
+      expect(button("Start").props.disabled).toBe(true);
+      await click("Agree and allow");
+      expect(bridge.saveConfig).toHaveBeenLastCalledWith({
+        expectedVersion: expect.any(Number),
+        consent: planConsent,
+      });
+      expect(button("Start").props.disabled).toBe(false);
+      // Opening Settings only reads the last check; none ran.
+      expect(bridge.planVoiceCheck).toHaveBeenCalled();
+      expect(bridge.planVoiceCheck.mock.calls.every(([run]) => run === false)).toBe(true);
+    });
+
+    it("asks to agree again when status reports consent_required despite stale cached consent", async () => {
+      const bridge = withCheck({
+        ...configured,
+        speechBackend: "chatgpt-voice",
+        consent: planConsent,
+      });
+      const baseStatus = bridge.status;
+      bridge.status = vi.fn(async () => {
+        const res = await baseStatus();
+        return res.ok
+          ? {
+              ok: true as const,
+              value: {
+                ...res.value,
+                ready: false,
+                reason: "consent_required" as const,
+                recipients: ["OpenAI", PLAN_AUDIO],
+              },
+            }
+          : res;
+      });
+      setBridge(bridge);
+      await render(true, false, false, true);
+      expect(text()).toContain("Agree and allow");
+      expect(button("Start").props.disabled).toBe(true);
+    });
+
+    it("offers no check, and asks no bridge, while Settings shows another machine", async () => {
+      const bridge = withCheck({ ...configured, speechBackend: "chatgpt-voice" });
+      setBridge(bridge);
+      // The switch on, but a remote target: the check can only run on this Mac's own app.
+      await render(false, false, false, true);
+      expect(text()).not.toContain("Check ChatGPT voice");
+      expect(bridge.planVoiceCheck).not.toHaveBeenCalled();
+      expect(bridge.getConfig).not.toHaveBeenCalled();
+    });
+
+    it("is not shown while its switch is off, and a saved choice keeps screen-only consent", async () => {
+      const bridge = withCheck(
+        { ...configured, consent: null, speechBackend: "chatgpt-voice" },
+        false,
+      );
+      setBridge(bridge);
+      await render(true, true, false, false);
+      expect(text()).not.toContain("ChatGPT voice");
+      expect(text()).toContain(SCREEN_ONLY);
+      expect(bridge.planVoiceCheck).not.toHaveBeenCalled();
+    });
+  });
+
   it("opens the plan picker when a saved plan has no model", async () => {
     const bridge = fakeBridge({ ...configured, provider: "codex-plan", model: "", hasKey: false });
     bridge.status.mockResolvedValue({
@@ -1093,7 +1316,7 @@ describe("LiveAgentSettings", () => {
     expect(text()).toContain("OpenAI key for checks");
     expect(button("Start").props.disabled).toBe(true);
     expect(text()).toContain(
-      "Add an OpenAI API key for OpenAI Decisions, or pick another safety check.",
+      "Add an OpenAI API key for OpenAI Decisions, or pick another action risk check.",
     );
     const adds = hosts((node) => node.type === "button" && node.children.join("") === "Add key");
     // The planner's key is saved; only the check's key is missing.
@@ -1116,13 +1339,33 @@ describe("LiveAgentSettings", () => {
     });
     setBridge(bridge);
     await render();
-    expect(glanceText("model")).toContain("Model · Picks each step");
+    expect(glanceText("model")).toContain(
+      "Plans and acts · Looks at your screen and picks each step",
+    );
     expect(glanceText("model")).toContain("GPT-6.1 Terra with your OpenAI key");
-    expect(glanceText("check")).toContain("Safety check · Rates each step for risk");
+    expect(glanceText("check")).toContain("Action risk check · Rates each step for risk");
     expect(glanceText("check")).toContain("OpenAI Decisions (GPT-6 Luna)");
+    // Who does what: the mark sits inside the planning job, and hearing and speaking are named
+    // beside it, so a voice model is never read as missing from the recommended choice.
+    expect(glanceText("model")).toContain("Recommended for planning");
+    expect(glanceText("hears")).toContain("Hears you · Turns your speech into text");
+    expect(glanceText("hears")).toContain("Apple speech on this Mac");
+    expect(glanceText("speaks")).toContain("Speaks · Reads replies aloud");
+    expect(glanceText("speaks")).toContain("Off");
+    expect(text()).toContain(
+      "Voice models listen and talk, but they cannot see your screen or act",
+    );
+    // Only the model and the check have a Change here: the order of Tab stops is unchanged.
+    expect(
+      renderer.root
+        .find((node) => node.props["data-live-agent-glance"] === true)
+        .findAll((node) => node.type === "button" || node.type === "input")
+        .map((node) => node.props["aria-label"]),
+    ).toEqual(["Change the planning model", "Change Action risk check"]);
     // The check alone: only the decider is sent, and the model stays as it was.
     const checks = hosts(
-      (node) => node.props.role === "radiogroup" && node.props["aria-label"] === "Safety check",
+      (node) =>
+        node.props.role === "radiogroup" && node.props["aria-label"] === "Action risk check",
     )[0]!;
     await act(async () => checks.props["data-change"]("planner"));
     expect(bridge.saveConfig).toHaveBeenCalledExactlyOnceWith({ decider: "planner" });
@@ -1196,6 +1439,42 @@ describe("LiveAgentSettings", () => {
     });
     await render();
     expect(text()).not.toContain("OpenAI key for checks");
+  });
+
+  it("M3-06: names the OpenAI keys speech borrows and removes the earlier one by version", async () => {
+    const bridge = fakeBridge({
+      ...configured,
+      provider: "openai-compatible",
+      baseUrl: "http://localhost:11434/v1",
+      decider: "planner",
+      hasKey: false,
+      hasDecisionsKey: true,
+      hasEarlierOpenAIKey: true,
+      speechBackend: "openai-realtime",
+      speechKeyFrom: "decisions",
+    });
+    setBridge(bridge);
+    await render(true, true);
+    // The key for checks pays for speech: checks do not use it, speech does, in one paragraph.
+    expect(text()).toContain("for checks and for OpenAI speech");
+    expect(text()).toContain("Checks do not use it: they are not set to OpenAI Decisions.");
+    expect(text()).not.toContain("Not used now: checks are not set to OpenAI Decisions.");
+    // The earlier model's key stays visible, is not used while the checks key pays, and can go.
+    expect(text()).toContain("OpenAI API key from an earlier model");
+    expect(text()).toContain("It is not used now, but OpenAI speech would use it");
+    const row = renderer.root.find(
+      (node) => node.props.id === "live-agent-earlier-openai-key" && typeof node.type !== "string",
+    );
+    const remove = row.findAll(
+      (node) => node.type === "button" && node.children.join("") === "Remove",
+    );
+    expect(remove).toHaveLength(1);
+    expect(
+      row.findAll((node) => node.type === "button" && node.children.join("") === "Replace"),
+    ).toHaveLength(0);
+    const version = (await bridge.getConfig()).value.version;
+    await act(async () => remove[0]!.props.onClick());
+    expect(bridge.saveConfig).toHaveBeenLastCalledWith({ apiKey: "", expectedVersion: version });
   });
 
   it("finding 12: says a free server on this Mac takes 0 and 0, not empty prices", async () => {
@@ -1347,8 +1626,9 @@ describe("LiveAgentSettings", () => {
     expect(text()).not.toMatch(/Guide|Dry run|Starts in|\bAct\b/);
     expect(text()).toContain("Speak replies");
     const switches = hosts((node) => node.props.role === "switch");
-    // Use Persi Jarvis, Speak replies, Show Persi Jarvis in screen recordings, then Text window.
-    expect(switches).toHaveLength(4);
+    // Use Persi Jarvis, Speak replies, Show what Persi Jarvis heard, Show Persi Jarvis in screen
+    // recordings, then Text window.
+    expect(switches).toHaveLength(5);
     expect(switches[1]!.props["aria-checked"]).toBe(false);
   });
 
@@ -1388,6 +1668,29 @@ describe("LiveAgentSettings", () => {
     expect(toggle().props["aria-checked"]).toBe(true);
     await act(async () => toggle().props.onClick());
     expect(bridge.saveConfig).toHaveBeenLastCalledWith({ showInRecordings: false });
+    expect(toggle().props["aria-checked"]).toBe(false);
+  });
+
+  it("shows what Persi Jarvis heard by default, for every speech choice, and saves it off as display only", async () => {
+    // The default build offers GPT-Live voice, and the setting still shows for every speech choice.
+    expect(LIVE_AGENT_LIVE_VOICE).toBe(true);
+    const bridge = fakeBridge(configured);
+    setBridge(bridge);
+    await render();
+    const more = text().indexOf("More options");
+    expect(text().indexOf("Show what Persi Jarvis heard")).toBeGreaterThan(more);
+    expect(text()).toContain(
+      "When off, the bar, the bubble and the practice check show only Persi Jarvis's replies, not your words.",
+    );
+    const toggle = () =>
+      hosts(
+        (node) =>
+          node.props.role === "switch" &&
+          node.props["aria-label"] === "Show what Persi Jarvis heard",
+      )[0]!;
+    expect(toggle().props["aria-checked"]).toBe(true);
+    await act(async () => toggle().props.onClick());
+    expect(bridge.saveConfig).toHaveBeenCalledExactlyOnceWith({ showHeard: false });
     expect(toggle().props["aria-checked"]).toBe(false);
   });
 
@@ -1445,7 +1748,7 @@ describe("LiveAgentSettings", () => {
   it("does not offer the ChatGPT plan on a build that cannot check it (H8)", async () => {
     setBridge(fakeBridge(configured));
     await render();
-    expect(text()).not.toContain("ChatGPT plan");
+    expect(text()).not.toContain("Your ChatGPT plan");
     expect(text()).not.toContain("Not available in this version");
     expect(hosts((node) => node.props["data-radio"] === "codex-plan")).toHaveLength(0);
   });
@@ -1586,7 +1889,7 @@ describe("LiveAgentSettings", () => {
       hosts((node) => node.type === "button" && node.props.role === "radio").map(textOf);
     // Terra first, marked recommended; Standard is the saved speed.
     expect(radios()[0]).toContain("Terra");
-    expect(radios()[0]).toContain("Recommended, fastest");
+    expect(radios()[0]).toContain("Recommended for planning, fastest");
     // t98: the measured step time shows with each tested model.
     expect(radios()[0]).toContain("About 1.9 s a step in testing.");
     expect(radios()[1]).toContain("About 2.3 s a step in testing.");
@@ -1613,7 +1916,8 @@ describe("LiveAgentSettings", () => {
     await pick("Faster");
     expect(planChoose).toHaveBeenLastCalledWith({ tier: "faster" });
     expect(base.getConfig).toHaveBeenCalledTimes(1);
-    await pick("Fastest answers");
+    expect(text()).not.toContain("Fastest answers");
+    await pick("Uses your plan fastest");
     expect(planChoose).toHaveBeenLastCalledWith({ tier: "ultrafast" });
     // The glance says what really runs, and the speed alone was sent.
     expect(glanceText("model")).toContain("Terra, Ultrafast (runs at Faster) on your ChatGPT plan");
@@ -1623,7 +1927,7 @@ describe("LiveAgentSettings", () => {
     );
     // Settings names the recommended speed but never picks it.
     expect(textOf(hosts((node) => node.props["data-plan-recommended-tier"] === true)[0]!)).toBe(
-      "Recommended for Terra: Faster",
+      "Recommended speed for Terra: Faster",
     );
     // Terra lists Faster but not Ultrafast: the copy names what its steps run at.
     expect(text()).toContain(

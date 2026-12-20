@@ -10,7 +10,9 @@
  *   is off. A press while a session runs brings it forward; it never starts a second one.
  */
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Optional local audio, only in a development home.
-import { open as openFile, constants } from "node:fs/promises";
+import * as NodeFSP from "node:fs/promises";
+import { ClientSettingsSchema, DEFAULT_CLIENT_SETTINGS } from "@specweave-studio/contracts";
+import { computeFontSizeTransition } from "@specweave-studio/shared/liveAgent/jarvisAssistant";
 import {
   isInputCard,
   LIVE_AGENT_SAMPLE_LIMIT,
@@ -36,9 +38,9 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { makeLocalPlace } from "../app/DesktopLooseFileGrant.ts";
 import { DesktopLocalEnvironmentAuth } from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopLocalService from "../backend/DesktopLocalService.ts";
-import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
+  CLIENT_SETTINGS_CHANGED_CHANNEL,
   LIVE_AGENT_ACTIVATE_CHANNEL,
   LIVE_AGENT_GET_CONFIG_CHANNEL,
   LIVE_AGENT_SHAREABLE_APPS_CHANNEL,
@@ -46,20 +48,27 @@ import {
   LIVE_AGENT_PERMISSIONS_CHANNEL,
   LIVE_AGENT_PLAN_CHOICE_CHANNEL,
   LIVE_AGENT_PLAN_STATUS_CHANNEL,
+  LIVE_AGENT_PLAN_VOICE_CHECK_CHANNEL,
+  LIVE_AGENT_PLAN_VOICE_CHECK_STEP_CHANNEL,
   LIVE_AGENT_ROUTE_CHECK_CHANNEL,
   LIVE_AGENT_SAVE_CONFIG_CHANNEL,
   LIVE_AGENT_SHORTCUT_TEST_CHANNEL,
+  LIVE_AGENT_PROJECT_CHANNEL,
   LIVE_AGENT_NOTICE_CHANNEL,
   LIVE_AGENT_START_CHANNEL,
   LIVE_AGENT_STATUS_CHANNEL,
   LIVE_AGENT_VISION_MODELS_CHANNEL,
 } from "../ipc/channels.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
+import * as QuickEntry from "../quickEntry/QuickEntryWindow.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import { MacPermissions } from "../permissions/MacPermissions.ts";
 import { appGlobalShortcuts } from "../quickEntry/appGlobalShortcuts.ts";
 import { listAgentApps, liveControlHelperPath } from "../window/LiveControl.ts";
 import { appFileIcon, snapShotIconDataUrl } from "../snapShot/DesktopSnapShot.ts";
 import { shareableApps } from "./liveAgentApps.ts";
+import { makeVoiceWindowOpener } from "./LiveAgentVoiceWindow.ts";
+import { makePlanVoiceCheck, sayClip } from "./liveAgentPlanVoiceCheck.ts";
 import { makeLiveAgentSettingsBridge } from "./liveAgentSettingsBridge.ts";
 import { LiveAgentServer } from "./LiveAgentServer.ts";
 import { LiveAgentSessions, timingLog, type StartResult } from "./LiveAgentSession.ts";
@@ -96,7 +105,7 @@ export function startRefusalMessage(error: LiveAgentStartRefusal | LiveAgentBrid
     case "showing_remote":
       return "This Mac shows another machine's screen. Close that view first.";
     case "voice_check_open":
-      return `Click the square to finish the voice check, then start ${LIVE_AGENT_NAME}.`;
+      return `Click Stop to finish the voice check, then start ${LIVE_AGENT_NAME}.`;
     case "live_control_on":
       return "Live Control is open. Wait for it to close, then press the shortcut again.";
     case "project_call_on":
@@ -136,9 +145,9 @@ const forbidden = { ok: false as const, error: "forbidden" as const };
 /** Private pre-recorded practice reply. Neither a packaged asset nor a renderer path.
  * No network fallback if playback fails, and no key in the demonstration profile. */
 async function readRehearsal(path: string): Promise<string | null> {
-  const file = await openFile(
+  const file = await NodeFSP.open(
     path,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    NodeFSP.constants.O_RDONLY | NodeFSP.constants.O_NOFOLLOW | NodeFSP.constants.O_NONBLOCK,
   );
   try {
     const info = await file.stat();
@@ -152,13 +161,136 @@ async function readRehearsal(path: string): Promise<string | null> {
   }
 }
 
+/** What a note needs of an app window. */
+interface LiveAgentNoteWindow {
+  isDestroyed(): boolean;
+  isFocused(): boolean;
+  readonly webContents: {
+    isDestroyed(): boolean;
+    send(channel: string, ...args: ReadonlyArray<unknown>): void;
+  };
+}
+
+/**
+ * What a session tells the person in words of its own: `{ note }` on the notice channel to the
+ * focused app window. Only confirmations expire. A window shows notes only once its page has
+ * said so (`listens`): the sign-in and pairing pages and a page from before this shape have not.
+ * With no such window in front, the first one that listens keeps the note and a notification says
+ * it now. Never a dialog: a message box with no parent window is app-modal on macOS, so the main
+ * process, its timers and a session start all wait for the click.
+ */
+export function makeLiveAgentNote<Window extends LiveAgentNoteWindow>(options: {
+  readonly windows: () => Promise<ReadonlyArray<Window>>;
+  readonly listens: (window: Window) => boolean;
+  readonly banner: (body: string) => void;
+}): (message: string, confirmation?: boolean) => void {
+  return (message, confirmation) => {
+    void options.windows().then(
+      (windows) => {
+        const listening = windows.filter(
+          (window) =>
+            !window.isDestroyed() && !window.webContents.isDestroyed() && options.listens(window),
+        );
+        const front = listening.find((window) => window.isFocused());
+        (front ?? listening[0])?.webContents.send(LIVE_AGENT_NOTICE_CHANNEL, {
+          note: message,
+          ...(confirmation ? { confirmation: true } : {}),
+        });
+        if (!front) options.banner(message);
+      },
+      () => options.banner(message),
+    );
+  };
+}
+
+export function makeProjectCalls(list: () => Promise<readonly Electron.BrowserWindow[]>) {
+  // A request belongs to one app window. Neither a second window nor a
+  // navigation can claim its approval or deliver an answer for it.
+  const projectCalls = new Map<
+    string,
+    {
+      owner: Electron.BrowserWindow;
+      authorize: (title: string) => Promise<boolean>;
+      finish: (answer: string) => void;
+    }
+  >();
+  const projectRequest: NonNullable<
+    import("./jarvisPreferences.ts").PersiAppControl["projectRequest"]
+  > = async (text, signal, authorize, id) => {
+    const windows = (await list()).filter(
+      (w) => !w.isDestroyed() && w.isVisible() && !w.isMinimized(),
+    );
+    const owner =
+      windows.find((w) => w.isFocused()) ?? (windows.length === 1 ? windows[0] : undefined);
+    const unavailable = "Focus one Persi project window and try again.";
+    if (!owner || signal.aborted) return unavailable;
+    const contents = owner.webContents;
+    const initial = URL.parse(contents.getURL());
+    return new Promise<string>((resolve) => {
+      const finish = (answer: string) => {
+        if (!projectCalls.delete(id)) return;
+        clearTimeout(timer);
+        signal.removeEventListener("abort", stop);
+        contents.removeListener("destroyed", stop);
+        contents.removeListener("did-navigate", stop);
+        contents.removeListener("did-navigate-in-page", onInPage);
+        contents.removeListener("render-process-gone", stop);
+        resolve(answer);
+      };
+      const stop = () => {
+        finish(unavailable);
+        if (!contents.isDestroyed()) contents.send(LIVE_AGENT_PROJECT_CHANNEL, id);
+      };
+      const onInPage = (_event: unknown, url: string, isMainFrame: boolean) => {
+        if (!isMainFrame) return;
+        const next = URL.parse(url);
+        if (
+          !next ||
+          !initial ||
+          next.origin !== initial.origin ||
+          next.pathname !== initial.pathname
+        )
+          stop();
+      };
+      const timer = setTimeout(stop, 4000);
+      projectCalls.set(id, {
+        owner,
+        authorize: (project) => {
+          clearTimeout(timer);
+          return authorize(project);
+        },
+        finish,
+      });
+      signal.addEventListener("abort", stop, { once: true });
+      contents.once("destroyed", stop);
+      contents.once("did-navigate", stop);
+      contents.on("did-navigate-in-page", onInPage);
+      contents.once("render-process-gone", stop);
+      contents.send(LIVE_AGENT_PROJECT_CHANNEL, id, text);
+    });
+  };
+  const reply = async (input: unknown, owner: Electron.BrowserWindow) => {
+    if (!input || typeof input !== "object" || !("id" in input) || typeof input.id !== "string")
+      return false;
+    const call = projectCalls.get(input.id);
+    if (!call || call.owner !== owner) return false;
+    if ("project" in input && typeof input.project === "string")
+      return call.authorize(input.project);
+    if ("answer" in input && typeof input.answer === "string") {
+      call.finish(input.answer);
+      return true;
+    }
+    return false;
+  };
+  return { projectRequest, reply };
+}
+
 /** @public Service construction is part of the canonical Effect module API. */
 export const make = Effect.gen(function* () {
   const desktop = yield* DesktopWindow;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const ipc = yield* DesktopIpc.DesktopIpc;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
-  const dialog = yield* ElectronDialog.ElectronDialog;
   const place = yield* makeLocalPlace;
   const local = yield* DesktopLocalEnvironmentAuth;
   const localService = yield* DesktopLocalService.DesktopLocalService;
@@ -168,12 +300,17 @@ export const make = Effect.gen(function* () {
     place: () => run(place.pipe(Effect.orElseSucceed(() => null))),
     token: () => run(local.getBearerToken.pipe(Effect.orElseSucceed(() => ""))),
   });
-  const notify = (message: string) =>
-    void run(
-      dialog
-        .showMessageBox({ type: "info", title: LIVE_AGENT_NAME, message, buttons: ["OK"] })
-        .pipe(Effect.ignore),
-    );
+  /** The pages that show a session's notes, by the id of their web contents. */
+  const notePages = new Set<number>();
+  const notePagesWatched = new WeakSet<Electron.WebContents>();
+  const notify = makeLiveAgentNote({
+    windows: () => run(electronWindow.appWindows),
+    listens: (window) => notePages.has(window.webContents.id),
+    banner: (body) => {
+      if (Electron.Notification.isSupported())
+        new Electron.Notification({ title: LIVE_AGENT_NAME, body, silent: true }).show();
+    },
+  });
   const rehearsal =
     environment.isDevelopment && !environment.isPackaged && environment.platform === "darwin"
       ? yield* Effect.promise(() =>
@@ -182,9 +319,118 @@ export const make = Effect.gen(function* () {
           ),
         )
       : null;
+  // ChatGPT voice's WebRTC peer, in a hidden window that is never shown (1953).
+  const voiceWindow = makeVoiceWindowOpener(
+    environment.path.join(environment.dirname, "live-agent-voice-preload.cjs"),
+  );
+
+  const clientSettingsOpt = yield* Effect.serviceOption(
+    DesktopClientSettings.DesktopClientSettings,
+  );
+  const quickEntryOpt = yield* Effect.serviceOption(QuickEntry.QuickEntry);
+  const encodeClientSettings = Schema.encodeEffect(ClientSettingsSchema);
+  const appVersion = readDesktopAppVersion();
+
+  const projectCalls = makeProjectCalls(() => run(electronWindow.appWindows));
   const sessions = new LiveAgentSessions({
+    openSettings: () =>
+      run(desktop.dispatchMenuAction("open-jarvis-preferences", { reveal: true, target: "main" })),
+    appControl: {
+      projectRequest: projectCalls.projectRequest,
+      ...(appVersion ? { appVersion } : {}),
+      readWindowContext: async () => {
+        const windows = await run(electronWindow.appWindows).catch(() => []);
+        const liveWindows = windows.filter((window) => !window.isDestroyed());
+        const focusedWindow = liveWindows.find((window) => window.isFocused());
+        const primary = focusedWindow ?? liveWindows[0];
+        let fontSizeInterface: number = DEFAULT_CLIENT_SETTINGS.fontSizeInterface;
+        if (Option.isSome(clientSettingsOpt)) {
+          const saved = await run(clientSettingsOpt.value.get).catch(() => Option.none());
+          if (Option.isSome(saved)) {
+            fontSizeInterface = saved.value.fontSizeInterface;
+          }
+        }
+        return {
+          windowTitle: primary ? primary.getTitle() || null : null,
+          focused: Boolean(focusedWindow),
+          fontSizeInterface,
+        };
+      },
+      setFontSizeInterface: async (intent) => {
+        if (Option.isNone(clientSettingsOpt)) {
+          throw new Error("Client settings store unavailable");
+        }
+        const store = clientSettingsOpt.value;
+        const state: {
+          transition: ReturnType<typeof computeFontSizeTransition> | null;
+          written: typeof DEFAULT_CLIENT_SETTINGS | null;
+        } = { transition: null, written: null };
+        const verified = store.update
+          ? await run(
+              store.update((saved) => {
+                const base = Option.isSome(saved) ? saved.value : DEFAULT_CLIENT_SETTINGS;
+                const nextTransition = computeFontSizeTransition(base.fontSizeInterface, intent);
+                state.transition = nextTransition;
+                if (nextTransition.status !== "changed") return null;
+                state.written = { ...base, fontSizeInterface: nextTransition.next };
+                return state.written;
+              }),
+            )
+          : await (async () => {
+              const saved = await run(store.get);
+              const base = Option.isSome(saved) ? saved.value : DEFAULT_CLIENT_SETTINGS;
+              const nextTransition = computeFontSizeTransition(base.fontSizeInterface, intent);
+              state.transition = nextTransition;
+              if (nextTransition.status !== "changed") return saved;
+              state.written = { ...base, fontSizeInterface: nextTransition.next };
+              await run(store.set(state.written));
+              return run(store.get);
+            })();
+        const transition = state.transition;
+        if (!transition) {
+          return {
+            transition: { status: "unchanged", current: DEFAULT_CLIENT_SETTINGS.fontSizeInterface },
+            effectiveSize: null,
+          };
+        }
+        if (transition.status !== "changed") {
+          return {
+            transition,
+            effectiveSize: Option.isSome(verified) ? verified.value.fontSizeInterface : null,
+          };
+        }
+        if (Option.isSome(verified)) {
+          const encoded = await run(encodeClientSettings(verified.value));
+          const appWindows = await run(electronWindow.appWindows).catch(() => []);
+          const quickWindows = Option.isSome(quickEntryOpt)
+            ? Option.toArray(await run(quickEntryOpt.value.window).catch(() => Option.none()))
+            : [];
+          for (const window of [...appWindows, ...quickWindows]) {
+            await run(
+              Effect.try(() => {
+                if (window.isDestroyed() || window.webContents.isDestroyed()) return;
+                window.webContents.send(CLIENT_SETTINGS_CHANGED_CHANNEL, encoded);
+              }).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Could not share client settings with a window", cause),
+                ),
+              ),
+            );
+          }
+          return { transition, effectiveSize: verified.value.fontSizeInterface };
+        }
+        // Treat missing post-write readback as unverified (null) and never broadcast unverified values.
+        return { transition, effectiveSize: null };
+      },
+      zoomWindow: (direction) => run(desktop.zoomMain(direction)),
+      openAppearanceSettings: () =>
+        run(
+          desktop.dispatchMenuAction("open-appearance-settings", { reveal: true, target: "main" }),
+        ),
+    },
     ...(rehearsal ? { rehearsal } : {}),
     host: environment,
+    voiceWindow,
     hostGranted: (name) =>
       name === "screen"
         ? Electron.systemPreferences.getMediaAccessStatus("screen") === "granted"
@@ -201,6 +447,9 @@ export const make = Effect.gen(function* () {
     // The pill or the text window's close button: saved like a Settings change, display only.
     saveDisplay: (patch) => settings.saveConfig(patch),
     record: timingLog(environment.path.join(environment.logDir, LIVE_AGENT_TIMING_FILE)),
+    // The pill names the talk shortcut only while this app holds it and a press reaches it: not
+    // while Settings records a new chord (M3-07).
+    talkShortcut: () => shortcut.active(),
   });
 
   // Never start on the transient enabled state between a write and a shortcut rollback.
@@ -249,6 +498,7 @@ export const make = Effect.gen(function* () {
         );
       }),
     environment.platform,
+    () => sessions.syncShortcut(),
   );
   const settings = makeLiveAgentSettingsBridge(server, shortcut, (config) =>
     sessions.configSaved(config),
@@ -285,12 +535,33 @@ export const make = Effect.gen(function* () {
             ),
         }),
       );
+    yield* method(LIVE_AGENT_PROJECT_CHANNEL, projectCalls.reply);
     yield* method(LIVE_AGENT_SHORTCUT_TEST_CHANNEL, async (active, owner) => {
       if (typeof active !== "boolean") return forbidden;
       test(suppressionOwnerOf(owner).contents, active);
+      sessions.syncShortcut();
       return { ok: true, value: null };
     });
-    const unsubscribe = shortcut.onLost(lost);
+    // A page says when it starts and stops showing notes. A reload forgets it until it says so again.
+    yield* method(LIVE_AGENT_NOTICE_CHANNEL, async (listening, owner) => {
+      if (typeof listening !== "boolean") return forbidden;
+      const contents = owner.webContents;
+      const id = contents.id;
+      if (!listening) notePages.delete(id);
+      else {
+        notePages.add(id);
+        if (!notePagesWatched.has(contents)) {
+          notePagesWatched.add(contents);
+          contents.on("did-navigate", () => notePages.delete(id));
+          contents.once("destroyed", () => notePages.delete(id));
+        }
+      }
+      return { ok: true, value: null };
+    });
+    const unsubscribe = shortcut.onLost((chord) => {
+      lost(chord);
+      sessions.syncShortcut();
+    });
     yield* method(LIVE_AGENT_GET_CONFIG_CHANNEL, settings.getConfig);
     yield* method(LIVE_AGENT_SHAREABLE_APPS_CHANNEL, async () => ({
       ok: true,
@@ -306,6 +577,24 @@ export const make = Effect.gen(function* () {
     yield* method(LIVE_AGENT_STATUS_CHANNEL, () => server.status());
     yield* method(LIVE_AGENT_PLAN_STATUS_CHANNEL, (recheck) => server.planStatus(recheck === true));
     yield* method(LIVE_AGENT_PLAN_CHOICE_CHANNEL, (choice) => server.planChoose(choice));
+    // "Check ChatGPT voice": `true` only from its button, since it uses plan voice allowance. It
+    // runs in the same hidden voice window a session uses, and only against this Mac's service.
+    const planVoiceCheck = makePlanVoiceCheck({
+      server,
+      window: voiceWindow,
+      clip: sayClip,
+      after: (ms, run) => {
+        const timer = setTimeout(run, ms);
+        return () => clearTimeout(timer);
+      },
+      sessionOpen: () => sessions.running,
+    });
+    yield* method(LIVE_AGENT_PLAN_VOICE_CHECK_CHANNEL, (run, owner) =>
+      planVoiceCheck(run === true, (step) => {
+        if (!owner.isDestroyed() && !owner.webContents.isDestroyed())
+          owner.webContents.send(LIVE_AGENT_PLAN_VOICE_CHECK_STEP_CHANNEL, step);
+      }),
+    );
     const readPermissions = () => sessions.permissions();
     yield* method(LIVE_AGENT_PERMISSIONS_CHANNEL, readPermissions);
     // Either setup surface may close during helper startup or a voice download. Its
@@ -493,3 +782,11 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(DesktopLiveAgent, make);
+
+function readDesktopAppVersion(): string | undefined {
+  try {
+    return Electron.app?.getVersion?.() || undefined;
+  } catch {
+    return undefined;
+  }
+}

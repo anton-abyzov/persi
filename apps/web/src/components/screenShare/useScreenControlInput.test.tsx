@@ -313,3 +313,177 @@ it("holds a modifier 10 s with no other input, and keeps C held past Command (AC
     vi.useRealTimers();
   }
 });
+
+it("keeps a local field focused across control and display changes, even with late native key events", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  let keyFromTap: (id: string, message: ScreenCaptureKeyMessage) => void = () => {};
+  const captureKeys = vi.fn(async (_lease: { focus: string; on: boolean }) => {});
+  vi.stubGlobal("desktopBridge", {
+    screenShare: {
+      captureKeys,
+      onCaptureKey: (fn: typeof keyFromTap) => {
+        keyFromTap = fn;
+        return () => {};
+      },
+    },
+  });
+  const events: ScreenShareInputEvent[] = [];
+  const noop = () => {};
+  function Picture({ id }: { id: string }) {
+    const area = useRef<HTMLDivElement>(null);
+    const canvas = useRef<HTMLCanvasElement>(null);
+    useScreenControlInput({
+      enabled: id !== "",
+      autoFocus: false,
+      sendShortcuts: true,
+      onCapture: noop,
+      onToggleCapture: noop,
+      token: "test-view",
+      focusRef: area,
+      canvasRef: canvas,
+      displayId: id,
+      send: (_, input) => events.push(...input),
+    });
+    return (
+      <>
+        <input type="password" autoComplete="off" />
+        <div ref={area} tabIndex={0}>
+          <canvas ref={canvas} />
+        </div>
+      </>
+    );
+  }
+  try {
+    act(() => root.render(<Picture id="" />));
+    const field = host.querySelector("input")!;
+    const area = host.querySelector("div")!;
+    field.focus();
+    for (const id of ["1", "2"]) {
+      act(() => root.render(<Picture id={id} />));
+      expect(document.activeElement).toBe(field);
+      expect(captureKeys).not.toHaveBeenCalled();
+    }
+    area.focus();
+    const focus = captureKeys.mock.lastCall![0].focus;
+    keyFromTap(focus, { t: "armed" });
+    field.focus();
+    expect(captureKeys.mock.lastCall![0].on).toBe(false);
+    keyFromTap(focus, { t: "key", code: "KeyA", down: true, repeat: false, caps: false });
+    for (const target of [field, area]) {
+      const key = new KeyboardEvent("keydown", { code: "KeyA", bubbles: true, cancelable: true });
+      target.dispatchEvent(key);
+      expect(key.defaultPrevented).toBe(false);
+    }
+    expect(events).toEqual([]);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("pushes from the last visible row and the lower margin only during desktop mouse control", () => {
+  vi.useFakeTimers();
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const sent: ScreenShareInputEvent[] = [];
+  const noop = () => {};
+  function Picture({ enabled = true, edge = true }) {
+    const area = useRef<HTMLDivElement>(null);
+    const canvas = useRef<HTMLCanvasElement>(null);
+    useScreenControlInput({
+      enabled,
+      edge,
+      token: "viewer",
+      sendShortcuts: false,
+      onCapture: noop,
+      onToggleCapture: noop,
+      focusRef: area,
+      canvasRef: canvas,
+      displayId: "1",
+      send: (_, events) => sent.push(...events),
+    });
+    return (
+      <>
+        <div className="viewer-overlay-backdrop" />
+        <div data-screen-viewer-overlay="">
+          <div ref={area} tabIndex={0}>
+            <canvas width={1600} height={900} ref={canvas} />
+            <button type="button">Local</button>
+          </div>
+        </div>
+      </>
+    );
+  }
+  try {
+    act(() => root.render(<Picture />));
+    const canvas = host.querySelector("canvas")!;
+    const area = canvas.parentElement!;
+    const overlay = host.querySelector("button")!;
+    canvas.getBoundingClientRect = () => new DOMRect(100, 50, 800, 450);
+    const move = (target: Element, x: number, y: number, init: PointerEventInit = {}) =>
+      target.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          pointerType: "mouse",
+          clientX: x,
+          clientY: y,
+          ...init,
+        }),
+      );
+    const leave = (relatedTarget: Element | null) =>
+      canvas.dispatchEvent(
+        new PointerEvent("pointerleave", {
+          pointerType: "mouse",
+          clientX: 500,
+          clientY: 501,
+          relatedTarget,
+        }),
+      );
+    const drain = () => {
+      vi.advanceTimersByTime(34);
+      return sent.splice(0);
+    };
+    move(canvas, 500, 499);
+    expect(drain()).toEqual([{ t: "move", x: 0.5, y: 1.05 }]);
+    move(canvas, 550, 499);
+    move(canvas, 600, 499.5);
+    expect(drain()).toEqual([{ t: "move", x: 0.625, y: 1.05 }]);
+    move(canvas, 600, 455);
+    expect(drain()).toEqual([{ t: "move", x: 0.625, y: 0.9 }]);
+    leave(null);
+    expect(drain()).toEqual([{ t: "move", x: 0.5, y: 1.05 }]);
+    move(area, 300, 505);
+    expect(drain()).toEqual([{ t: "move", x: 0.25, y: 1.05 }]);
+    // A fast exit crosses the dialog border before the next 33 ms flush.
+    const backdrop = host.querySelector(".viewer-overlay-backdrop")!;
+    move(canvas, 500, 499);
+    leave(area.parentElement);
+    expect(drain()).toEqual([{ t: "move", x: 0.5, y: 1.05 }]);
+    leave(backdrop);
+    move(backdrop, 700, 515);
+    expect(drain()).toEqual([{ t: "move", x: 0.75, y: 1.05 }]);
+    move(area, 20, 505);
+    move(overlay, 500, 510);
+    expect(drain()).toEqual([]);
+    leave(overlay);
+    expect(drain()).toEqual([{ t: "move", x: 0.5, y: 1 }]);
+    move(canvas, 500, 501, { buttons: 1 });
+    expect(drain()).toEqual([{ t: "move", x: 0.5, y: 1 }]);
+    move(canvas, 500, 501, { pointerType: "touch" });
+    expect(drain()).toEqual([{ t: "move", x: 0.5, y: 1 }]);
+    act(() => root.render(<Picture edge={false} />));
+    leave(area);
+    move(area, 500, 501);
+    expect(drain()).toEqual([{ t: "move", x: 0.5, y: 1 }]);
+    act(() => root.render(<Picture enabled={false} />));
+    move(canvas, 500, 499);
+    leave(area);
+    expect(drain()).toEqual([]);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+  }
+});

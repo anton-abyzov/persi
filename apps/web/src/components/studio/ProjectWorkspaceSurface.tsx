@@ -1,4 +1,7 @@
 import { ProjectAgent } from "./ProjectAgent";
+import { showProjectAgentFallback } from "./ProjectAgent.logic";
+import { useHandsOnThisMac } from "../sidebar/useHandsOnThisMac";
+import { handsSettingsLocation } from "../settings/settingsScopeNavigation";
 import { ComposerVoiceMenu } from "./ComposerVoiceMenu";
 import { needsYouLabel } from "@specweave-studio/client-runtime/state/projectAttention";
 import {
@@ -76,6 +79,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   CommandId,
+  PROJECT_KNOWLEDGE_SEARCH_MAX_RESULTS,
   projectDisplayTitle,
   type ChatAttachment,
   type EnvironmentId,
@@ -128,7 +132,10 @@ import { resolveShortcutCommand, shortcutLabelForCommand } from "../../keybindin
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { usePhoneKeyboard } from "../../hooks/usePhoneKeyboard";
-import { useClientSettings } from "../../hooks/useSettings";
+import { useFilesystemReadAccess } from "../../state/filesystem";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
+import { useSettingsProjectGroups } from "../settings/useSettingsProjectGroups";
+import { useAideEnabled, useClientSettings } from "../../hooks/useSettings";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { isUnansweredEnvironmentRequest, readableConnectionReason } from "../../lib/machineStatus";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
@@ -372,11 +379,31 @@ export function ProjectWorkspaceSurface({
   whiteboardCheckoutGone?: boolean;
   setSelected: SelectProjectThread;
 }) {
+  const { canReadFiles: canReadNotes } = useFilesystemReadAccess(project.environmentId);
+  const listNotes = useAtomQueryRunner(projectEnvironment.listEntries, {
+    refresh: true,
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const readNote = useAtomQueryRunner(projectEnvironment.readFile, {
+    refresh: true,
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const groupsForJarvis = useSettingsProjectGroups();
+  const personalEnabled = useAideEnabled();
+  const searchJarvis = useAtomCommand(projectWorkspace.knowledgeSearch, { reportFailure: false });
   const projectTitle = projectDisplayTitle(project);
   const environment = useEnvironment(project.environmentId);
   const machineName = useMachineNickname(project.environmentId, environment?.label);
   const machineIdentity = useMachineIdentity(project.environmentId, environment?.label);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const handsOnThisMac = useHandsOnThisMac();
+  const showProjectAgent = showProjectAgentFallback({
+    handsOnThisMac,
+    projectEnvironmentId: project.environmentId,
+    primaryEnvironmentId,
+  });
   const canOperate = useEnvironmentScope(project.environmentId, AuthOrchestrationOperateScope);
   // "Read-only" only once the host has answered; before that the grant is still loading.
   const operateAccess = useEnvironmentScopeAccess(
@@ -1724,7 +1751,7 @@ export function ProjectWorkspaceSurface({
     if (phone) setOverviewOpen(false);
   }, [coordinatorId, phone, setOverviewOpen]);
   const openCoordinatorActivity = useCallback(
-    (runId: string) => {
+    (runId: string | null) => {
       if (!coordinatorId) return;
       setCoordinatorActivityRunId(runId);
       setCoordinatorReviewView("activity");
@@ -2022,8 +2049,6 @@ export function ProjectWorkspaceSurface({
             aria-label={machinePrivate ? "Persi" : "Project coordinator"}
             data-project-pane="coordinator"
           >
-            {/* The top bar spans this column only: the panel beside it runs the full
-                height and keeps its own header in the same title row. */}
             <WorkspacePageHeader
               electron={isElectron}
               reserveNativeControls={isElectron && !paneOpen}
@@ -2114,6 +2139,7 @@ export function ProjectWorkspaceSurface({
                   project={project}
                   projectKey={projectKey}
                   projectTitle={projectTitle}
+                  onOpenActivity={coordinatorId ? () => openCoordinatorActivity(null) : undefined}
                   onOpenPlan={() => setPlanOpen(true)}
                   onOpenBoard={
                     hasBoard
@@ -2445,8 +2471,86 @@ export function ProjectWorkspaceSurface({
                         <ProjectAgent
                           key={JSON.stringify([project.environmentId, project.id])}
                           project={project}
+                          jarvisScope={{
+                            project,
+                            projects: loadedProjects ?? [],
+                            threads: projectShells,
+                            selected: selectedThread?.id ?? null,
+                            coordinator: mainCoordinatorId,
+                            openThread,
+                            personal: personalEnabled && !showProjectAgent,
+                            noteFiles:
+                              canReadNotes && !showProjectAgent
+                                ? {
+                                    list: async (cwd) => {
+                                      const found = await listNotes({
+                                        environmentId: project.environmentId,
+                                        input: { cwd, directoryPath: "", details: true },
+                                      });
+                                      return found._tag === "Success" && !found.value.truncated
+                                        ? found.value.entries
+                                        : [];
+                                    },
+                                    read: async (cwd, relativePath) => {
+                                      const found = await readNote({
+                                        environmentId: project.environmentId,
+                                        input: { cwd, relativePath, maxBytes: 8192 },
+                                      });
+                                      return found._tag === "Success" &&
+                                        !found.value.truncated &&
+                                        found.value.byteLength <= 8192
+                                        ? found.value.contents
+                                        : null;
+                                    },
+                                  }
+                                : undefined,
+                            search: async (source, query) => {
+                              const result = await searchJarvis({
+                                environmentId: source.environmentId,
+                                input: {
+                                  projectId: source.id,
+                                  query,
+                                  limit: PROJECT_KNOWLEDGE_SEARCH_MAX_RESULTS,
+                                },
+                              });
+                              return result._tag === "Failure" ? null : result.value;
+                            },
+                            prepareProject: (source) => {
+                              const group = groupsForJarvis.find(
+                                (g) =>
+                                  g.memberProjects.length === 1 &&
+                                  g.memberProjects.some(
+                                    (m) =>
+                                      m.environmentId === source.environmentId &&
+                                      m.id === source.id,
+                                  ),
+                              );
+                              if (!group) return null;
+                              return () =>
+                                void navigate({
+                                  to: "/projects/$projectKey",
+                                  params: { projectKey: group.projectKey },
+                                });
+                            },
+                          }}
+                          desktopLocal={!showProjectAgent}
                           title={projectTitle}
                           machine={machineName}
+                          viewLabel={
+                            selectedThread
+                              ? `Thread ${selectedThread.title}`
+                              : overviewOpen
+                                ? `Coordinator (${paneTab} pane)`
+                                : "Coordinator"
+                          }
+                          onOpenSettings={(target) => {
+                            if (target === "appearance") {
+                              void navigate({ to: "/settings/appearance" });
+                            } else {
+                              const where = handsSettingsLocation(primaryEnvironmentId);
+                              void navigate({ ...where, search: where.search as never });
+                            }
+                          }}
                           coordinator={mainCoordinatorId}
                           model={
                             threadTrack === undefined
@@ -2467,7 +2571,7 @@ export function ProjectWorkspaceSurface({
                             modelsLoading
                               ? "Waiting for project access and model settings."
                               : liveSettings?.paused || liveSettings?.archived
-                                ? "Resume this project to ask Persi."
+                                ? "Resume this project to use Persi Jarvis."
                                 : null)
                           }
                           openThread={openThread}

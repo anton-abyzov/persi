@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - The protected-folder case needs the real home folder.
 import { expect, it } from "@effect/vitest";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeOs from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -21,6 +22,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -35,6 +37,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { encodeClaudeProjectDir } from "../usage/projectFolderSessions.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import { readWorktreeOrigin, writeWorktreeOrigin } from "../worktreeOrigin.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectFolderChange from "./ProjectFolderChange.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -2593,6 +2596,129 @@ it.layer(NodeServices.layer)("ProjectFolderService", (it) => {
     expectedWorktreePath: stub,
     sameWorkingFolder: true,
   });
+
+  /** The old project folder as a real repository with the thread's worktree beside it. */
+  const ownerScenario = Effect.gen(function* () {
+    const made = yield* keepScenario;
+    const { scenario, stub } = made;
+    const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+      NodeChildProcess.execFileSync(
+        "git",
+        ["-c", "user.name=Folder test", "-c", "user.email=test@example.invalid", ...args],
+        { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+    git(stub, "init", "-q", "-b", "main");
+    git(stub, "commit", "-q", "--allow-empty", "-m", "base");
+    const worktree = `${scenario.root}/worktrees/easychamp/fix`;
+    git(stub, "worktree", "add", "-q", "-b", "fix", worktree);
+    scenario.threads.push(
+      shell("own", {
+        title: "Own worktree",
+        worktreePath: worktree,
+        branch: "fix" as OrchestrationV2ThreadShell["branch"],
+      }),
+    );
+    const gitWorkflow = {
+      hasCommit: (input: { readonly cwd: string; readonly refName: string }) =>
+        Effect.sync(() => {
+          try {
+            git(input.cwd, "rev-parse", "--verify", "--quiet", `${input.refName}^{commit}`);
+            return true;
+          } catch {
+            return false;
+          }
+        }),
+    } as unknown as GitWorkflow.GitWorkflowService["Service"];
+    const change = withFolders(scenario, (folders) =>
+      folders.change({
+        commandId,
+        projectId,
+        workspaceRoot: made.parent,
+        confirmDifferentRepository: true,
+      }),
+    ).pipe(
+      Effect.provideService(GitWorkflow.GitWorkflowService, gitWorkflow),
+      // Owner records are only written for folders in the managed worktrees directory.
+      Effect.provideService(
+        ServerConfig.ServerConfig,
+        ServerConfig.ServerConfig.of({
+          baseDir: `${scenario.root}/data`,
+          worktreesDir: `${scenario.root}/worktrees`,
+        } as never),
+      ),
+    );
+    return { ...made, git, worktree, change };
+  });
+
+  it.effect("a kept thread in its own worktree gets an owner record", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { stub, worktree, change } = yield* ownerScenario;
+        const changed = yield* change;
+        expect(changed.previousRoot).toBe(stub);
+        expect(yield* readWorktreeOrigin(worktree)).toMatchObject({
+          version: 1,
+          repository: stub,
+          branch: "fix",
+        });
+      }),
+    ),
+  );
+
+  it.effect(
+    "a kept thread whose worktree is already gone gets an owner record when the old folder has its branch",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { scenario, stub, git, worktree, change } = yield* ownerScenario;
+          git(stub, "worktree", "remove", worktree);
+          const gone = `${scenario.root}/worktrees/easychamp/gone`;
+          scenario.threads.push(
+            shell("gone", {
+              worktreePath: gone,
+              branch: "no-such-branch" as OrchestrationV2ThreadShell["branch"],
+            }),
+          );
+          yield* change;
+          expect(yield* readWorktreeOrigin(worktree)).toMatchObject({
+            repository: stub,
+            branch: "fix",
+          });
+          // A branch the old folder lacks proves nothing about where the folder came from.
+          expect(yield* readWorktreeOrigin(gone)).toBeNull();
+        }),
+      ),
+  );
+
+  it.effect("a kept thread in a folder of its own outside the worktrees directory gets no record", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { scenario, stub, git, change } = yield* ownerScenario;
+        const handMade = `${scenario.root}/code/myrepo-feature`;
+        git(stub, "worktree", "add", "-q", "-b", "feature", handMade);
+        scenario.threads.push(
+          shell("hand-made", {
+            worktreePath: handMade,
+            branch: "feature" as OrchestrationV2ThreadShell["branch"],
+          }),
+        );
+        yield* change;
+        expect(yield* readWorktreeOrigin(handMade)).toBeNull();
+      }),
+    ),
+  );
+
+  it.effect("an existing record is not overwritten", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { scenario, worktree, change } = yield* ownerScenario;
+        const other = `${scenario.root}/other-clone`;
+        yield* writeWorktreeOrigin(worktree, { repository: other, branch: "fix" });
+        yield* change;
+        expect(yield* readWorktreeOrigin(worktree)).toMatchObject({ repository: other });
+      }),
+    ),
+  );
 
   it.effect("undoes the kept threads when the project update fails", () =>
     Effect.scoped(

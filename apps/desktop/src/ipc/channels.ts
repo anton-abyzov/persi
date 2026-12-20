@@ -198,6 +198,8 @@ export const TAKE_OPEN_REQUESTS_CHANNEL = "desktop:take-open-requests";
 export const SCREEN_SHARE_GET_STATE_CHANNEL = "desktop:screen-share-get-state";
 export const SCREEN_SHARE_SET_ENABLED_CHANNEL = "desktop:screen-share-set-enabled";
 export const SCREEN_SHARE_REMOVE_GRANT_CHANNEL = "desktop:screen-share-remove-grant";
+/** 1958: Can unlock on or off for one device in this Mac's own Settings. */
+export const SCREEN_SHARE_SET_UNLOCK_CHANNEL = "desktop:screen-share-set-unlock";
 export const SCREEN_SHARE_BEGIN_VIEW_CHANNEL = "desktop:screen-share-begin-view";
 export const SCREEN_SHARE_END_VIEW_CHANNEL = "desktop:screen-share-end-view";
 export const SCREEN_SHARE_NOTE_VIEW_CHANNEL = "desktop:screen-share-note-view";
@@ -227,9 +229,13 @@ export const LIVE_AGENT_ROUTE_CHECK_CHANNEL = "desktop:live-agent-route-check";
 export const LIVE_AGENT_STATUS_CHANNEL = "desktop:live-agent-status";
 export const LIVE_AGENT_PLAN_STATUS_CHANNEL = "desktop:live-agent-plan-status";
 export const LIVE_AGENT_PLAN_CHOICE_CHANNEL = "desktop:live-agent-plan-choice";
+export const LIVE_AGENT_PLAN_VOICE_CHECK_CHANNEL = "desktop:live-agent-plan-voice-check";
+/** Main -> the window that asked: the step the ChatGPT voice check is on. */
+export const LIVE_AGENT_PLAN_VOICE_CHECK_STEP_CHANNEL = "desktop:live-agent-plan-voice-check-step";
 export const LIVE_AGENT_PERMISSIONS_CHANNEL = "desktop:live-agent-permissions";
 export const LIVE_AGENT_PERMISSION_ACTION_CHANNEL = "desktop:live-agent-permission-action";
 export const LIVE_AGENT_SHORTCUT_TEST_CHANNEL = "desktop:live-agent-shortcut-test";
+export const LIVE_AGENT_PROJECT_CHANNEL = "desktop:live-agent-project";
 export const LIVE_AGENT_NOTICE_CHANNEL = "desktop:live-agent-notice";
 export const LIVE_AGENT_START_CHANNEL = "desktop:live-agent-start";
 export const LIVE_AGENT_ACTIVATE_CHANNEL = "desktop:live-agent-activate";

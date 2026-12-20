@@ -259,6 +259,19 @@ it("coaches once after the first start that runs, and not after a refused one", 
 });
 
 const text = () => JSON.stringify(tree.toJSON());
+it("dismisses first-call tips when navigating elsewhere in the app", async () => {
+  const bridge = await mount(new Map());
+  bridge.start.mockResolvedValue({ ok: true, value: { state: "started" } });
+  await act(async () => tree.root.findAllByType("button")[0]!.props.onClick());
+  expect(guide("coach")).toHaveLength(1);
+  const coach = tree.root.find(
+    (el) =>
+      el.type === "section" && el.findAll((c) => c.props["data-first-call"] === "coach").length > 0,
+  );
+  act(() => coach.props["data-change"](false, { reason: "outside-press" }));
+  expect(guide("coach")).toHaveLength(0);
+});
+
 const coachWords = () =>
   guide("coach")
     .flatMap((el) => el.findAll((c) => typeof c.children[0] === "string"))
@@ -358,7 +371,7 @@ it("opens the model and safety check from the button's own menu, without startin
   expect(bridge.getConfig).not.toHaveBeenCalled();
   const button = tree.root.findByType("button");
   expect(JSON.stringify(tree.toJSON())).toContain(
-    "Right-click to change the model or the safety check.",
+    "Right-click to change the model or the action risk check.",
   );
   await act(async () => button.props.onContextMenu({ preventDefault: vi.fn() }));
   const rows = () =>
@@ -371,7 +384,7 @@ it("opens the model and safety check from the button's own menu, without startin
   expect(rowText("model")).toContain("Change model…");
   // This file's translator leaves {model} unfilled; the row names the plan and the role.
   expect(rowText("model")).toContain("on your ChatGPT plan · Picks each step");
-  expect(rowText("check")).toContain("Change safety check…");
+  expect(rowText("check")).toContain("Change action risk check…");
   expect(rowText("check")).toContain("Same model · Rates each step for risk");
   await act(async () =>
     rows()

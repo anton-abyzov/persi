@@ -5,9 +5,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { logicalProjectThreads } from "./projectDomain";
 import { projectThreadGroup } from "./projectWorkspaceModel";
+
 import { modelLabel, type ProviderNameSource } from "./shellModel";
 
-// One project's thread list, shared with the iPhone
+// One project's thread list, shared with the iPhone and Android
 // (apps/ios/SWCKit/Tests/SWCFeaturesTests/ThreadListCasesTests.swift): which
 // threads are listed, the group each sits in and the line under its title.
 
@@ -81,7 +82,7 @@ describe("thread list, shared cases", () => {
     true,
   );
 
-  it.each(cases.attention)("groups $name like the iPhone", (input) => {
+  it.each(cases.attention)("groups $name like the phones", (input) => {
     const row = shell(
       threads.find((thread) => thread.id === "thr_login")!,
       input,

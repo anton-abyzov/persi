@@ -125,6 +125,7 @@ internal fun ProjectRow(
                             if (!project.machineOnline) append(", offline")
                             if (section.pendingCount > 0) append(", ${section.pendingCount} need you")
                             if (section.workingCount > 0) append(", ${section.workingCount} working")
+                            if (section.waitingCount > 0) append(", ${section.waitingCount} waiting")
                             badge?.let { append(", ${it.label}") }
                         }
                     },
@@ -147,6 +148,7 @@ internal fun ProjectRow(
                     val detail = buildList {
                         add(if (project.members.size > 1) "${project.members.size} computers" else project.machineLabel)
                         if (section.workingCount > 0) add("${section.workingCount} working")
+                        if (section.waitingCount > 0) add("${section.waitingCount} waiting")
                         if (project.paused) add("Paused")
                     }.joinToString(" · ")
                     Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 1)
@@ -214,9 +216,8 @@ internal fun ThreadRow(
                 Text(second, style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (thread.statusTone() != Tone.Neutral || thread.isUnknown) {
-            StatusChip(status, thread.statusTone(), Modifier.padding(start = WeaveSpacing.s2))
-        }
+        // Every row shows its state's word, as the desktop does, so a Finished or Planned thread is never blank.
+        StatusChip(status, thread.statusTone(), Modifier.padding(start = WeaveSpacing.s2))
         thread.planProgress?.let {
             Text("${it.completed}/${it.total}", style = MaterialTheme.typography.labelSmall, color = colors.muted, modifier = Modifier.padding(start = WeaveSpacing.s2))
         }

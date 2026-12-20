@@ -182,4 +182,57 @@ import Testing
     defaults.set("huge", forKey: TimelineDetail.defaultsKey)
     #expect(TimelineDetail.stored(in: defaults) == .normal)
   }
+
+  @Test func coordinatorCountsOnlyConversationAndDecisions() {
+    var waiting = TranscriptRow(id: "wait", kind: .subagent(title: "Review", child: nil))
+    waiting.agentAttention = "Waiting"
+    let source = [
+      user("human"), edit("edit"), waiting,
+      TranscriptRow(id: "plan", kind: .plan(steps: [])),
+      TranscriptRow(id: "patch", kind: .tool(title: "Patch", detail: "Tool: apply_patch", symbol: "tool", status: .running)),
+      TranscriptRow(id: "echo", kind: .tool(title: "Ask", detail: "Tool: request_user_input", symbol: "tool", status: .completed)),
+      TranscriptRow(id: "ask", kind: .question(requestId: "q", prompt: "Proceed?", resolved: false)),
+      TranscriptRow(id: "approve", kind: .approval(requestId: "a", prompt: "Allow?", resolved: false)),
+      command("attempt", status: .failed), TranscriptRow(id: "failure", kind: .error(message: "Sign in.")), reply("answer")
+    ]
+    let expected = ["human", "ask", "approve", "failure", "answer"]
+    let project = ProjectRef(environmentId: "test", projectId: "p")
+    let targets: [ChatTarget] = [.project(project), .aide(project), .thread(.init(environmentId: "test", threadId: "project-coordinator:p"))]
+    for target in targets {
+      for count in 1...source.count {
+        let page = Array(source.prefix(count))
+        let shown = TranscriptFolding.conversation(page, detail: .concise, isRunning: count < source.count, target: target)
+        #expect(shown.map(\.id) == page.map(\.id).filter(expected.contains))
+      }
+      #expect(TranscriptFolding.conversation(source, detail: .verbose, isRunning: false, target: target) == source)
+    }
+    let thread = ChatTarget.thread(.init(environmentId: "test", threadId: "regular"))
+    #expect(TranscriptFolding.conversation(source, detail: .concise, isRunning: false, target: thread).contains(edit("edit")))
+  }
+
+  @Test func conversationKeepsOnlyAgentsNeedingAttention() {
+    let running = TranscriptRow(id: "done", kind: .subagent(title: "Explorer", child: nil))
+    var waiting = TranscriptRow(id: "wait", kind: .subagent(title: "Review", child: nil, isRunning: true))
+    waiting.agentAttention = "Waiting"
+    let kept = TranscriptFolding.conversation([running, waiting], detail: .concise, isRunning: true)
+    #expect(kept.map(\.kind) == [.subagent(title: "Waiting: Review", child: nil, isRunning: true)])
+  }
+
+  @Test func conversationFiltersBeforeWindowingAndKeepsActions() {
+    let cancellation = "The request was cancelled by the client."
+    let noise = (0..<1_200).map { TranscriptRow(id: "x\($0)", kind: .error(message: cancellation)) }
+    let source = [TranscriptRow(id: "user", kind: .user(text: cancellation))] + noise + [
+      command("retry", status: .failed), command("success"), command("running", status: .running),
+      TranscriptRow(id: "ci", kind: .notice(text: "CI checks queued")),
+      TranscriptRow(id: "review", kind: .subagent(title: "Review the patch", child: nil)),
+      TranscriptRow(id: "advisor", kind: .subagent(title: "Advisor", child: nil)),
+      reply("progress"), edit("edit"), command("blocked", status: .failed),
+      TranscriptRow(id: "ask", kind: .question(requestId: "q", prompt: "Proceed?", resolved: false)),
+      TranscriptRow(id: "failure", kind: .error(message: "Sign in to continue."))
+    ]
+    let shown = TranscriptFolding.conversation(source, detail: .concise, isRunning: true)
+    #expect(shown.map(\.id) == ["user", "progress", "edit", "blocked", "ask", "failure"])
+    #expect(TranscriptFolding.conversation(source, detail: .verbose, isRunning: false) == source)
+  }
+
 }

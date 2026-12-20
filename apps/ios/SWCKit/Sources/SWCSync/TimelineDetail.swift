@@ -26,7 +26,7 @@ public enum TimelineDetail: String, CaseIterable, Sendable, Identifiable {
 
   public var summary: String {
     switch self {
-    case .concise: "Group routine steps between messages. Tap for details."
+    case .concise: "Show conversation and decisions. Choose Everything for activity."
     case .normal: "Fold finished turns and tool groups"
     case .verbose: "Show every step, thought and message"
     }
@@ -41,6 +41,49 @@ public enum TimelineDetail: String, CaseIterable, Sendable, Identifiable {
 /// Folds a transcript's steps to the chosen detail level. Pure, so every
 /// engine (live, cached and fixture) shows the same thing.
 public enum TranscriptFolding {
+  /// Count and display the same rows. Full history and the expandable Folded
+  /// steps view remain available without reloading or modifying the session.
+  public static func conversation(_ source: [TranscriptRow], detail: TimelineDetail, isRunning: Bool, expandedFolds: Set<String> = [], target: ChatTarget? = nil) -> [TranscriptRow] {
+    guard detail == .concise else {
+      return rows(source, detail: detail, isRunning: isRunning, expandedFolds: expandedFolds)
+    }
+    let coordinator: Bool
+    switch target {
+    case .project, .aide: coordinator = true
+    case let .thread(ref): coordinator = ref.threadId.hasPrefix("project-coordinator:")
+    case nil: coordinator = false
+    }
+    var result: [TranscriptRow] = []
+    var successfulCommands = Set<String>()
+    for row in CoordinatorReceipt.visible(source).reversed() {
+      switch row.kind {
+      case .reasoning, .fold: continue
+      // Coordinator actions have their own request cards. A todo or tool echo
+      // must not take a visible history slot, including while it is running.
+      case .plan where coordinator, .tool where coordinator: continue
+      case let .subagent(title, child, running):
+        guard let status = row.agentAttention, !coordinator || status == "Failed" else { continue }
+        var visible = row
+        visible.kind = .subagent(title: "\(status): \(title)", child: child, isRunning: running)
+        result.append(visible)
+        continue
+      case let .error(message, limited, _):
+        if !limited && CoordinatorReceipt.clientCancelled(message) { continue }
+      case let .tool(title, detail, symbol, status):
+        if symbol == "terminal" && status == .completed { successfulCommands.insert(title) }
+        if status == .failed {
+          if symbol == "terminal" && successfulCommands.contains(title) { continue }
+        } else if symbol != "pencil" && !["Tool: apply_patch", "Tool: request_user_input"].contains(detail ?? "") {
+          continue
+        }
+      case .user, .assistant: successfulCommands.removeAll(keepingCapacity: true)
+      default: break
+      }
+      result.append(row)
+    }
+    return result.reversed()
+  }
+
   /// The rows the chat shows. Turns are the rows after each of your messages.
   /// `isRunning` keeps the last turn open as the running one; a turn waiting on
   /// your approval or answer counts as running too. `expandedFolds` holds the
@@ -49,9 +92,11 @@ public enum TranscriptFolding {
     _ rows: [TranscriptRow],
     detail: TimelineDetail,
     isRunning: Bool,
-    expandedFolds: Set<String> = []
+    expandedFolds: Set<String> = [],
+    coordinator: Bool = false
   ) -> [TranscriptRow] {
     guard detail != .verbose else { return rows }
+    let rows = coordinator && detail == .concise ? CoordinatorReceipt.visible(rows) : rows
     var segments: [[TranscriptRow]] = [[]]
     for row in rows {
       if row.isUser { segments.append([row]) } else { segments[segments.count - 1].append(row) }

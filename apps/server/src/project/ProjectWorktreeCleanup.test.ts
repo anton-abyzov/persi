@@ -14,6 +14,7 @@ import { makeWorktreeRemovalGuard } from "../git/worktreeRemovalSafety.ts";
 import * as Settings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { worktreeOriginPath, writeWorktreeOrigin } from "../worktreeOrigin.ts";
 import { worktreeSetManifestPath, writeWorktreeSet } from "../worktreeSet.ts";
 import * as ProjectWorktreeCleanup from "./ProjectWorktreeCleanup.ts";
 
@@ -260,6 +261,27 @@ describe("project worktree cleanup with real Git", () => {
       expect(yield* f.fs.exists(f.coordinated)).toBe(true);
       expect(yield* f.fs.exists(f.helper)).toBe(true);
       expect((yield* f.run(f.repo, ["rev-parse", "--verify", "clean"])).exitCode).toBe(0);
+    }).pipe(Effect.provide(baseLayer)),
+  );
+
+  it.effect("removes a discarded worktree's owner record and keeps a kept one's", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      const gone = f.path.join(f.path.dirname(f.clean), "gone");
+      for (const folder of [f.clean, f.dirty, gone, f.set])
+        yield* writeWorktreeOrigin(folder, { repository: f.repo, branch: "b" });
+      yield* f.deleteProject;
+      const result = yield* f.cleanup.remove({
+        projectId: project,
+        paths: [f.clean, f.dirty, gone, f.set],
+        discardLocalChanges: [],
+      });
+      expect(result.removed).toEqual([f.clean, gone, f.set]);
+      expect(result.kept.map((entry) => entry.path)).toEqual([f.dirty]);
+      expect(yield* f.fs.exists(worktreeOriginPath(f.clean, f.path))).toBe(false);
+      expect(yield* f.fs.exists(worktreeOriginPath(gone, f.path))).toBe(false);
+      expect(yield* f.fs.exists(worktreeOriginPath(f.set, f.path))).toBe(false);
+      expect(yield* f.fs.exists(worktreeOriginPath(f.dirty, f.path))).toBe(true);
     }).pipe(Effect.provide(baseLayer)),
   );
 

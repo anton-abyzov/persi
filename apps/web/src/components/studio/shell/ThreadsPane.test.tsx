@@ -107,6 +107,7 @@ const render = (
       | "canUnpinThread"
       | "onOpen"
       | "allShells"
+      | "query"
     >
   > = {},
 ) =>
@@ -125,7 +126,7 @@ const render = (
         {...access}
         findOpen
         onFindOpenChange={vi.fn()}
-        query=""
+        query={access.query ?? ""}
         onQueryChange={vi.fn()}
         starters={starters ? <p>First ideas</p> : undefined}
         bar={{
@@ -849,7 +850,7 @@ describe("a row's own menu and pin", () => {
     expect(onOpen).toHaveBeenCalledWith("sub-c", "host");
   });
 
-  it("shows OOM failure, ready-to-resolve cue, and non-intrusive Idle triage pills", () => {
+  it("separates OOM failures into Failed and shows Finished triage pills for Ready vs Unverified", () => {
     const oom = {
       ...thread("oom", "Heavy build"),
       runtime: {
@@ -857,6 +858,7 @@ describe("a row's own menu and pin", () => {
         activeRunId: null,
         lastError: "FATAL ERROR: JavaScript heap out of memory (exit code 137)",
       },
+      latestRun: { status: "failed", completedAt: new Date().toISOString() },
     } as unknown as EnvironmentThreadShell;
     const merged = {
       ...thread("merged", "Ship fix"),
@@ -865,23 +867,134 @@ describe("a row's own menu and pin", () => {
         { number: 42, state: "merged", snapshot: { state: "merged", isDraft: false } },
       ],
     } as unknown as EnvironmentThreadShell;
-    const quiet = thread("quiet", "Notes");
+    const finishedQuiet = {
+      ...thread("quiet", "Notes"),
+      latestRun: { status: "completed" },
+    } as unknown as EnvironmentThreadShell;
 
-    render(false, [oom, merged, quiet]);
+    render(false, [oom, merged, finishedQuiet]);
 
-    const idleSection = container.querySelector('[data-group="Idle"]')!;
-    expect(idleSection.textContent).toContain("Out of memory");
-    expect(idleSection.textContent).toContain("Ready to resolve · PR #42 merged");
+    const failedSection = container.querySelector('[data-group="Failed"]')!;
+    expect(failedSection.textContent).toContain("Out of memory");
 
-    const triage = idleSection.querySelector("[data-idle-triage]");
+    const finishedSection = container.querySelector('[data-group="Finished"]')!;
+    expect(finishedSection.textContent).toContain("Ready to resolve · PR #42 merged");
+
+    const triage = finishedSection.querySelector("[data-idle-triage]");
     expect(triage).not.toBeNull();
     const readyPill = triage!.querySelector<HTMLButtonElement>(
       '[data-idle-triage-choice="ready"]',
     )!;
     act(() => readyPill.click());
-    expect(idleSection.querySelector('[data-thread-id="merged"]')).not.toBeNull();
-    expect(idleSection.querySelector('[data-thread-id="oom"]')).toBeNull();
-    expect(idleSection.querySelector('[data-thread-id="quiet"]')).toBeNull();
+    expect(finishedSection.querySelector('[data-thread-id="merged"]')).not.toBeNull();
+    expect(finishedSection.querySelector('[data-thread-id="quiet"]')).toBeNull();
+  });
+
+  it("places recorded lifecycle obligations in Waiting or Needs you and shows scoped deployment N/A ready cue", () => {
+    const cleanGates = {
+      push: "passed",
+      merge: "passed",
+      deployment: "passed",
+      deliverable: "passed",
+      verification: "passed",
+    } as const;
+    const waitingObligation = {
+      ...thread("ob-wait", "Coordinator rollout"),
+      latestRun: { runId: "run-1", status: "completed", requestedAt: "2026-10-08T00:00:00Z" },
+      lifecycleSummary: {
+        threadLifecycleRevision: "rev-1",
+        runId: "run-1",
+        acceptanceRevision: "rev-1",
+        requestedAt: "2026-10-08T00:00:00Z",
+        recordedAt: "2026-10-08T01:00:00Z",
+        validUntil: "2099-01-01T00:00:00Z",
+        kind: "code",
+        scope: "Rollout",
+        reportedBy: "coordinator",
+        obligationCount: 1,
+        obligations: [
+          {
+            kind: "waiting",
+            reason: "Wait for merge queue verification",
+            owner: "release-bot",
+            nextEvent: "CI passes",
+            needsUserOutput: false,
+          },
+        ],
+        goalObligationCount: 0,
+        goalObligations: [],
+        gates: cleanGates,
+        pendingGates: [],
+        scopedDeploymentExempt: false,
+      },
+    } as unknown as EnvironmentThreadShell;
+    const userObligation = {
+      ...thread("ob-user", "Billing confirmation"),
+      latestRun: { runId: "run-2", status: "completed", requestedAt: "2026-10-08T00:00:00Z" },
+      lifecycleSummary: {
+        threadLifecycleRevision: "rev-2",
+        runId: "run-2",
+        acceptanceRevision: "rev-2",
+        requestedAt: "2026-10-08T00:00:00Z",
+        recordedAt: "2026-10-08T01:00:00Z",
+        validUntil: "2099-01-01T00:00:00Z",
+        kind: "no_code",
+        scope: "DNS cutover",
+        reportedBy: "worker",
+        obligationCount: 1,
+        obligations: [
+          {
+            kind: "waiting",
+            reason: "Confirm DNS cutover window",
+            owner: "owner",
+            nextEvent: "User reply",
+            needsUserOutput: true,
+          },
+        ],
+        goalObligationCount: 0,
+        goalObligations: [],
+        gates: cleanGates,
+        pendingGates: [],
+        scopedDeploymentExempt: false,
+      },
+    } as unknown as EnvironmentThreadShell;
+    const scopedWorker = {
+      ...thread("scoped-1", "Docs-only worker"),
+      latestRun: { runId: "run-3", status: "completed", requestedAt: "2026-10-08T00:00:00Z" },
+      lifecycleSummary: {
+        threadLifecycleRevision: "rev-3",
+        runId: "run-3",
+        acceptanceRevision: "rev-3",
+        requestedAt: "2026-10-08T00:00:00Z",
+        recordedAt: "2026-10-08T01:00:00Z",
+        validUntil: "2099-01-01T00:00:00Z",
+        kind: "no_code",
+        scope: "Scoped docs",
+        reportedBy: "worker",
+        obligationCount: 0,
+        obligations: [],
+        goalObligationCount: 0,
+        goalObligations: [],
+        gates: { ...cleanGates, deployment: "not_applicable" },
+        pendingGates: [],
+        scopedDeploymentExempt: true,
+      },
+    } as unknown as EnvironmentThreadShell;
+
+    render(false, [waitingObligation, userObligation, scopedWorker]);
+
+    const waitingSection = container.querySelector('[data-group="Waiting"]')!;
+    expect(waitingSection.querySelector('[data-thread-id="ob-wait"]')).not.toBeNull();
+    expect(waitingSection.textContent).toContain("release-bot");
+
+    const needsYouSection = container.querySelector('[data-group="Needs you"]')!;
+    expect(needsYouSection.querySelector('[data-thread-id="ob-user"]')).not.toBeNull();
+    expect(needsYouSection.textContent).toContain("Confirm DNS cutover window");
+
+    const finishedSection = container.querySelector('[data-group="Finished"]')!;
+    expect(finishedSection.querySelector('[data-thread-id="scoped-1"]')).not.toBeNull();
+    expect(finishedSection.textContent).toContain("Ready to resolve · deployment N/A");
+    expect(finishedSection.textContent).not.toContain("Ready to resolve · Ready to resolve");
   });
 
   it("toggles opt-in Dependency Timeline view from the pane toolbar", () => {
@@ -907,7 +1020,7 @@ describe("a row's own menu and pin", () => {
     expect(container.querySelector('[data-group="Working"]')).not.toBeNull();
   });
 
-  it("resets idleTriage back to all when the selected triage bucket becomes empty", () => {
+  it("resets finished triage back to all when the selected triage bucket becomes empty", () => {
     const merged = {
       ...thread("merged", "Ship fix"),
       latestRun: { status: "completed" },
@@ -915,21 +1028,24 @@ describe("a row's own menu and pin", () => {
         { number: 42, state: "merged", snapshot: { state: "merged", isDraft: false } },
       ],
     } as unknown as EnvironmentThreadShell;
-    const quiet = thread("quiet", "Notes");
+    const finishedQuiet = {
+      ...thread("quiet", "Notes"),
+      latestRun: { status: "completed" },
+    } as unknown as EnvironmentThreadShell;
 
-    render(false, [merged, quiet]);
+    render(false, [merged, finishedQuiet]);
     const readyPill = container.querySelector<HTMLButtonElement>(
       '[data-idle-triage-choice="ready"]',
     )!;
     act(() => readyPill.click());
     expect(container.querySelector('[data-thread-id="quiet"]')).toBeNull();
 
-    // Merged thread leaves Idle -> filter resets to "all"
-    render(false, [quiet]);
+    // Merged thread leaves Finished -> filter resets to "all"
+    render(false, [finishedQuiet]);
     expect(container.querySelector('[data-thread-id="quiet"]')).not.toBeNull();
 
     // Another merged thread appears later -> filter must stay "all", not silently re-filter!
-    render(false, [merged, quiet]);
+    render(false, [merged, finishedQuiet]);
     expect(container.querySelector('[data-thread-id="merged"]')).not.toBeNull();
     expect(container.querySelector('[data-thread-id="quiet"]')).not.toBeNull();
   });
@@ -972,5 +1088,237 @@ describe("a row's own menu and pin", () => {
     act(() => morePill.click());
     expect(container.querySelector("[data-dependency-timeline]")).toBeNull();
     expect(container.querySelector("#sws-threads-needs-you")).not.toBeNull();
+  });
+
+  it("renders held-queue and paused-goal explanations on both live-wait and direct-subagent dependency chips", () => {
+    const nowIso = new Date().toISOString();
+    const futureIso = "2099-01-01T00:00:00Z";
+    const cleanGates = {
+      push: "verified",
+      merge: "verified",
+      deployment: "pending",
+      deliverable: "verified",
+      verification: "verified",
+    };
+    const makeObligationSummary = (owner: string) => ({
+      threadLifecycleRevision: "rev-chip",
+      runId: "run-chip",
+      acceptanceRevision: "rev-chip",
+      requestedAt: nowIso,
+      recordedAt: nowIso,
+      validUntil: futureIso,
+      kind: "code",
+      scope: "Verification",
+      reportedBy: "worker",
+      obligationCount: 1,
+      obligations: [
+        {
+          kind: "dependency",
+          reason: "Awaiting peer",
+          owner,
+          nextEvent: "Peer resumes",
+          needsUserOutput: false,
+        },
+      ],
+      goalObligationCount: 0,
+      goalObligations: [],
+      gates: cleanGates,
+      pendingGates: [],
+      scopedDeploymentExempt: false,
+    });
+
+    // Live-wait route with held peer + running descendant
+    const heldPeerWait = {
+      ...thread("peer-held-wait", "Held Wait Peer"),
+      heldQueuedCount: 2,
+      runtime: { status: "waiting", activeRunId: "r-hw", updatedAt: nowIso },
+      latestRun: { runId: "r-hw", status: "running", requestedAt: nowIso, startedAt: nowIso },
+      updatedAt: nowIso,
+    } as unknown as EnvironmentThreadShell;
+    const heldWaitChild = {
+      ...thread("peer-held-wait-child", "Held Wait Child"),
+      lineage: {
+        parentThreadId: "peer-held-wait",
+        relationshipToParent: "subagent",
+        rootThreadId: "peer-held-wait",
+      },
+      runtime: { status: "running", activeRunId: "r-hwc", updatedAt: nowIso },
+      latestRun: { runId: "r-hwc", status: "running", requestedAt: nowIso, startedAt: nowIso },
+      updatedAt: nowIso,
+    } as unknown as EnvironmentThreadShell;
+    const srcWait = {
+      ...thread("src-chip-wait", "Source Live Wait"),
+      latestRun: { runId: "run-chip", status: "completed", requestedAt: nowIso },
+      lifecycleSummary: makeObligationSummary("peer-held-wait"),
+      updatedAt: nowIso,
+    } as unknown as EnvironmentThreadShell;
+    const workerWait = {
+      ...thread("worker-chip-wait", "Waiting Worker"),
+      lineage: {
+        parentThreadId: "src-chip-wait",
+        relationshipToParent: "subagent",
+        rootThreadId: "src-chip-wait",
+      },
+      runtime: { status: "running", activeRunId: "r-ww", updatedAt: nowIso },
+      latestRun: { runId: "r-ww", status: "running", requestedAt: nowIso, startedAt: nowIso },
+      activeWork: {
+        kind: "thread",
+        label: "Waiting on Held Wait Peer",
+        startedAt: nowIso,
+        waitThreadId: "peer-held-wait",
+      },
+      updatedAt: nowIso,
+    } as unknown as EnvironmentThreadShell;
+
+    // Direct-subagent route with paused-goal subagent + running descendant
+    const srcDirect = {
+      ...thread("src-chip-direct", "Source Direct Subagent"),
+      latestRun: { runId: "run-chip", status: "completed", requestedAt: nowIso },
+      lifecycleSummary: makeObligationSummary("sub-paused-direct"),
+      updatedAt: nowIso,
+    } as unknown as EnvironmentThreadShell;
+    const pausedDirectSub = {
+      ...thread("sub-paused-direct", "Paused Direct Subagent"),
+      lineage: {
+        parentThreadId: "src-chip-direct",
+        relationshipToParent: "subagent",
+        rootThreadId: "src-chip-direct",
+      },
+      snoozedUntil: null,
+      goal: { objective: "Wait for release window", status: "paused" },
+      updatedAt: nowIso,
+    } as unknown as EnvironmentThreadShell;
+    const pausedDirectChild = {
+      ...thread("sub-paused-direct-child", "Paused Direct Child"),
+      lineage: {
+        parentThreadId: "sub-paused-direct",
+        relationshipToParent: "subagent",
+        rootThreadId: "src-chip-direct",
+      },
+      runtime: { status: "running", activeRunId: "r-pdc", updatedAt: nowIso },
+      latestRun: { runId: "r-pdc", status: "running", requestedAt: nowIso, startedAt: nowIso },
+      updatedAt: nowIso,
+    } as unknown as EnvironmentThreadShell;
+
+    const allShells = [
+      srcWait,
+      workerWait,
+      heldPeerWait,
+      heldWaitChild,
+      srcDirect,
+      pausedDirectSub,
+      pausedDirectChild,
+    ];
+    render(false, [srcWait, srcDirect], false, { allShells });
+
+    const waitChip = container.querySelector(
+      '[data-thread-deps="src-chip-wait"] [data-dep-kind="thread_wait"][data-dep-status="stopped"]',
+    );
+    expect(waitChip).not.toBeNull();
+    expect(waitChip?.textContent).toContain("Held Wait Peer");
+    expect(waitChip?.textContent).toContain("2 queued messages held");
+
+    const directChip = container.querySelector(
+      '[data-thread-deps="src-chip-direct"] [data-dep-kind="subagent"][data-dep-status="paused"]',
+    );
+    expect(directChip).not.toBeNull();
+    expect(directChip?.textContent).toContain("Paused Direct Subagent");
+    expect(directChip?.textContent).toContain("Thread goal is paused until resumed.");
+  });
+
+  describe("failures older than 7 days", () => {
+    const DAY = 86_400_000;
+    const failedAgo = (id: string, title: string, days: number) =>
+      ({
+        ...thread(id, title),
+        runtime: { status: "failed", activeRunId: null, lastError: "boom" },
+        latestRun: {
+          status: "failed",
+          completedAt: new Date(Date.now() - days * DAY).toISOString(),
+        },
+      }) as unknown as EnvironmentThreadShell;
+    const sections = () => [...container.querySelectorAll<HTMLElement>(".sws-thread-group")];
+    const older = () => container.querySelector<HTMLElement>("[data-older-failures]");
+    const olderBar = () => older()!.querySelector<HTMLButtonElement>(".sws-group-bar")!;
+    const rowTitles = (section: Element | null) =>
+      [...(section?.querySelectorAll(".sws-thread-row") ?? [])].map(
+        (item) => (item as HTMLElement).dataset.threadId,
+      );
+    const mixed = [
+      { ...thread("ask", "Ask"), hasPendingUserInput: true } as EnvironmentThreadShell,
+      { ...thread("busy", "Busy"), runtime: { status: "running" } } as EnvironmentThreadShell,
+      failedAgo("new", "New failure", 1),
+      failedAgo("old-a", "Old failure A", 9),
+      failedAgo("old-b", "Old failure B", 30),
+    ];
+
+    it("puts Failed under Needs you and folds the old ones behind one line", () => {
+      render(false, mixed);
+      expect(sections().map((section) => section.dataset.group)).toEqual([
+        "Needs you",
+        "Failed",
+        "Failed",
+        "Working",
+      ]);
+      const failedSection = container.querySelector('[data-group="Failed"]')!;
+      expect(failedSection.querySelector(".sws-group-count")?.textContent).toContain("3");
+      expect(rowTitles(failedSection)).toEqual(["new"]);
+      expect(olderBar().textContent).toContain("2 older");
+      expect(olderBar().getAttribute("aria-expanded")).toBe("false");
+      expect(rowTitles(older())).toEqual([]);
+
+      act(() => olderBar().click());
+      expect(olderBar().getAttribute("aria-expanded")).toBe("true");
+      expect(rowTitles(older())).toEqual(["old-a", "old-b"]);
+      act(() => olderBar().click());
+      expect(rowTitles(older())).toEqual([]);
+    });
+
+    it("keeps the heading and the line when every failure is old", () => {
+      render(false, [
+        failedAgo("old-a", "Old failure A", 9),
+        failedAgo("old-b", "Old failure B", 30),
+      ]);
+      const failedSection = container.querySelector('[data-group="Failed"]')!;
+      expect(failedSection.querySelector(".sws-group-count")?.textContent).toContain("2");
+      expect(rowTitles(failedSection)).toEqual([]);
+      expect(olderBar().textContent).toContain("2 older");
+    });
+
+    it("pages the older failures like any group", () => {
+      render(
+        false,
+        Array.from({ length: 7 }, (_, index) =>
+          failedAgo(`old-${index}`, `Old ${index}`, 10 + index),
+        ),
+      );
+      act(() => olderBar().click());
+      expect(rowTitles(older())).toHaveLength(5);
+      act(() => older()!.querySelector<HTMLButtonElement>("[data-thread-group-pager]")!.click());
+      expect(rowTitles(older())).toHaveLength(7);
+    });
+
+    it("shows every failure as a row while searching", () => {
+      render(false, mixed, false, { query: "failure" });
+      expect(older()).toBeNull();
+      expect(rowTitles(container.querySelector('[data-group="Failed"]'))).toEqual([
+        "new",
+        "old-a",
+        "old-b",
+      ]);
+    });
+
+    it("hides the line when the Failed group is folded", () => {
+      render(false, mixed);
+      act(() =>
+        container.querySelector<HTMLButtonElement>('[data-group="Failed"] .sws-group-bar')!.click(),
+      );
+      expect(older()).toBeNull();
+      expect(sections().map((section) => section.dataset.group)).toEqual([
+        "Needs you",
+        "Failed",
+        "Working",
+      ]);
+    });
   });
 });

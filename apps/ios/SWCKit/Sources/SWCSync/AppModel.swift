@@ -155,8 +155,11 @@ public struct ProjectSummary: Identifiable, Hashable, Sendable {
   public var archived: Bool
   /// Made by a check or agent for itself; listed under "Automated", apart from the person's projects.
   public var isAutomated: Bool
-  /// Threads of this project that are working right now.
+  /// Threads of this project the desktop calls working, as its sidebar
+  /// counts them: the row's spinner and "N working".
   public var workingCount: Int
+  /// Threads of this project the desktop calls waiting: "N waiting".
+  public var waitingCount: Int = 0
   public var hasUnread: Bool
   /// Each machine's copy of a project linked across machines, coordinator
   /// first. Empty for a project on one machine.
@@ -272,7 +275,10 @@ public struct ThreadSummary: Identifiable, Hashable, Sendable {
   /// When the current run started, for "2m" style elapsed labels.
   public var workStartedAt: Date?
   public var isPinned: Bool
-  public var isResolved: Bool
+  /// The person's own Resolve, for a row built without the engine (samples,
+  /// tests). Nothing reads it but `state`: whether a row is resolved is
+  /// `isResolved`, which follows the canonical state.
+  public var settled: Bool
   public var isUnread: Bool
   /// A coordinator started it: its project lists it, the recents leave it
   /// out, as the desktop's chats do.
@@ -298,6 +304,14 @@ public struct ThreadSummary: Identifiable, Hashable, Sendable {
   /// Where the thread lives and runs, by machine nickname, and whether its
   /// state is unknown because that machine is unreachable.
   public var placement: ThreadPlacement
+  /// The desktop's state for the thread, from `ThreadStatusEngine`. Rows
+  /// built by hand (samples, tests) leave it nil and read `state` from the
+  /// older fields instead.
+  public var canonicalState: CanonicalThreadState?
+  /// Only for a failed thread: when it failed, as the desktop's fold of old
+  /// failures dates it (`FailureTime`). Nil when nothing dates it, and it is
+  /// then never folded.
+  public var failedAt: Date?
 
   public init(ref: ThreadRef, projectRef: ProjectRef? = nil, projectTitle: String? = nil, title: String, activity: ThreadActivity, preview: String? = nil, updatedAt: Date, workStartedAt: Date? = nil, isPinned: Bool = false, isResolved: Bool = false, isUnread: Bool = false, machineLabel: String, machineOnline: Bool, planProgress: PlanProgress? = nil, placement: ThreadPlacement? = nil, activityAt: Date? = nil, identity: ThreadIdentity = .unknown, waitsOnUser: Bool = false) {
     self.ref = ref
@@ -312,7 +326,7 @@ public struct ThreadSummary: Identifiable, Hashable, Sendable {
     self.waitsOnUser = waitsOnUser
     self.workStartedAt = workStartedAt
     self.isPinned = isPinned
-    self.isResolved = isResolved
+    settled = isResolved
     self.isUnread = isUnread
     self.machineLabel = machineLabel
     self.machineOnline = machineOnline
@@ -325,6 +339,34 @@ public struct ThreadSummary: Identifiable, Hashable, Sendable {
 
   /// Its machine is unreachable and past its first attempt, so rows say offline.
   public var showsMachineOffline: Bool { !machineOnline && !machineSettling }
+
+  /// The desktop's state for the thread. Every group, count and status word reads this.
+  public var state: CanonicalThreadState { canonicalState ?? legacyState }
+
+  /// The group a project's thread list shows it under.
+  public var group: CanonicalThreadGroup { state.group }
+
+  /// Resolved exactly when the desktop says so: a settled time alone is
+  /// finished, and a request made after Resolve needs you. Every list that
+  /// hides resolved rows, and every Resolve or Reopen action, reads this.
+  public var isResolved: Bool { state == .resolved }
+
+  /// The row action for it: Reopen a resolved thread, otherwise Resolve.
+  public var resolveAction: ThreadAction { isResolved ? .unresolve : .resolve }
+
+  /// A row built without the engine, read from the older fields in the
+  /// engine's order: an unreachable machine, settlement, the person, then
+  /// the run. A resolved thread reopens only for a request made after it was
+  /// resolved, which these fields cannot tell, so resolved wins.
+  private var legacyState: CanonicalThreadState {
+    if showsMachineOffline || isUnknown { return settled ? .resolved : .unknown }
+    if settled { return .resolved }
+    if activity == .needsYou || (activity != .working && waitsOnUser) { return .needsYou }
+    if activity == .failed { return .failed }
+    if activity == .working { return .working }
+    if waitReason != nil { return .waiting }
+    return isDone ? .finished : .planned
+  }
 }
 
 public struct PlanProgress: Hashable, Sendable {
@@ -396,6 +438,8 @@ public struct TranscriptRow: Identifiable, Hashable, Sendable {
 
   public let id: String
   public var kind: Kind
+  var coordinatorReceipt: CoordinatorReceipt?
+  var agentAttention: String?
   public var questions: [UserInputQuestion] = []
 
   public init(id: String, kind: Kind) {
@@ -523,12 +567,19 @@ public final class ChatSession: Identifiable {
   public var rows: [TranscriptRow] = []
   /// True from the moment the first cached or live data arrives.
   public var isLoaded = false
+  var history = HistoryPosition()
+  public var historyPin: String? { history.turnStart }
+  public var historyGeneration: UUID { history.generation }
+  public var historyCursor: String? { history.cursor }
+  public internal(set) var loadingEarlier = false
+  public internal(set) var earlierError: String?
   /// Content came from the disk cache and is not live yet. Stop and queue stay disabled.
   public var isStale = false
   public var isRunning = false
   public var queuedCount = 0
-  /// The predicted next prompt: set when the latest run completed with one.
-  public var promptSuggestion: String?
+  var suggestion = ComposerSuggestion()
+  /// The completed run’s suggestion until a new message is sent.
+  public var promptSuggestion: String? { suggestion.visible }
   public var plan: PlanProgress?
   public var machineLabel: String
   public var machineOnline: Bool
@@ -676,6 +727,7 @@ public protocol AppEngine: AnyObject {
   func close(_ session: ChatSession)
   /// Loads an open conversation again after `loadError`.
   func reload(_ session: ChatSession)
+  func loadEarlier(_ session: ChatSession) async
   func send(_ text: String, images: [OutgoingImage], to target: ChatTarget) async throws
   /// Sends with the model and options for this message, as the desktop's composer does.
   func send(_ text: String, images: [OutgoingImage], modelSelection: ModelSelection?, to target: ChatTarget) async throws
@@ -755,6 +807,7 @@ public protocol AppEngine: AnyObject {
 }
 
 extension AppEngine {
+  public func loadEarlier(_ session: ChatSession) async {}
   public func chooseAideSeat(_ seat: ProjectRef?, link: String) {}
   public func coordinatorSettings(_ project: ProjectRef) -> ProjectSettingsDraft? { nil }
   public func reloadCoordinatorSettings(_ project: ProjectRef) async throws -> ProjectSettingsDraft {
@@ -1019,6 +1072,9 @@ public final class AppModel {
     sessionViewers[session.id] = remaining > 0 ? remaining : nil
     if remaining <= 0 { engine.close(session) }
   }
+
+  /// A watch send can target a closed chat. Leave unseen chats unallocated.
+  func cachedSession(for target: ChatTarget) -> ChatSession? { sessions[target] }
 
   /// The shared session for a target; views call `openSession` on appear.
   public func session(for target: ChatTarget) -> ChatSession {

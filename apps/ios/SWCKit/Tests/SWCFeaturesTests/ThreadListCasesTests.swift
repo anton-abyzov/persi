@@ -95,9 +95,25 @@ import SWCSync
     return try WireCoding.decoder.decode(ThreadShell.self, from: JSONSerialization.data(withJSONObject: json))
   }
 
+  /// The desktop's group name for a listed thread, nil when it is not listed.
   static func group(of id: String, in groups: ThreadGroups) -> String? {
-    let named: [(String, [ThreadSummary])] = [("Needs you", groups.needsYou), ("Working", groups.working), ("Offline", groups.offline), ("Idle", groups.idle), ("Resolved", groups.resolved)]
-    return named.first { $0.1.contains { $0.ref.threadId == id } }?.0
+    groups.groups.first { $0.threads.contains { $0.ref.threadId == id } }?.group.rawValue
+  }
+
+  /// The project's rows as the phone builds them from one machine's shells,
+  /// through the same listing and status engine as a live machine.
+  static func rows(_ shells: [ThreadShell]) -> [ThreadSummary] {
+    let at = "2026-11-10T15:00:00.000Z"
+    let project = ProjectShell(id: file.projectId, title: "Cases", workspaceRoot: "/srv/cases", createdAt: at, updatedAt: at)
+    let machine = ShellSummaries.Machine(
+      environmentId: file.environmentId,
+      label: "MacBook Air",
+      online: true,
+      settling: false,
+      snapshot: ShellSnapshot(threads: shells, projects: [project]),
+      providers: providers
+    )
+    return ShellSummaries.build([machine]).threadsByProject[ProjectRef(environmentId: file.environmentId, projectId: file.projectId)] ?? []
   }
 
   @MainActor @Test func listsGroupsAndLabelsEachThreadAsTheDesktopDoes() throws {
@@ -107,7 +123,8 @@ import SWCSync
     let listed = shells.filter { ShellSummaries.isTopLevel($0, coordinatorIds: coordinatorIds) }
     #expect(Set(listed.map(\.id)) == Set(file.threads.filter(\.listed).map(\.id)))
 
-    let rows = listed.map { ShellSummaries.threadSummary($0, environmentId: file.environmentId, projectTitle: nil, machineLabel: "MacBook Air", machineOnline: true, providers: Self.providers) }
+    let rows = Self.rows(shells)
+    #expect(Set(rows.map(\.ref.threadId)) == Set(listed.map(\.id)))
     let groups = ThreadGroups(rows)
     for thread in file.threads where thread.listed {
       let row = try #require(rows.first { $0.ref.threadId == thread.id }, "\(thread.name)")
@@ -122,6 +139,9 @@ import SWCSync
   func groupsAttentionAsTheDesktopDoes(_ input: AttentionCase) throws {
     let base = try #require(Self.file.threads.first { $0.id == "thr_login" })
     var thread = try Self.shell(base)
+    // A machine reports a run alongside any run status; with no run at all
+    // the thread has never started and the status is ignored, as on the desktop.
+    thread.latestRunId = "run-1"
     thread.status = ThreadStatus(rawValue: input.status)
     thread.lastErrorClass = input.error.map { ProviderFailureClass(rawValue: $0) }
     thread.heldQueuedCount = input.held
@@ -129,7 +149,8 @@ import SWCSync
     thread.hasActionableProposedPlan = input.plan ?? false
     if input.resolved == true { thread.settledOverride = .settled }
     thread.executionState = input.fenced == true ? .fenced : .running
-    let row = ShellSummaries.threadSummary(thread, environmentId: Self.file.environmentId, projectTitle: nil, machineLabel: "Mac", machineOnline: true)
+    let row = try #require(Self.rows([thread]).first, "\(input.name)")
+    #expect(row.canonicalState != nil, "\(input.name)")
     #expect(Self.group(of: thread.id, in: ThreadGroups([row])) == input.group, "\(input.name)")
     let needsYou = input.group == "Needs you"
     #expect(row.needsAttention == needsYou)

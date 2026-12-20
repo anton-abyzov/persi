@@ -195,6 +195,7 @@ public enum AideLink {
     row.linkedMachineIds = (talk.project.workspaceSettings?.logicalProject?.members ?? []).map(\.environmentId).filter { others.insert($0).inserted }
     row.archived = live.isEmpty
     row.workingCount = reached.reduce(0) { $0 + $1.summary.workingCount }
+    row.waitingCount = reached.reduce(0) { $0 + $1.summary.waitingCount }
     row.hasUnread = reached.contains { $0.summary.hasUnread }
     return (row, threads)
   }

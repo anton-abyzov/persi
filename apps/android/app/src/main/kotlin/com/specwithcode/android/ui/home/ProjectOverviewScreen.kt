@@ -10,8 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -47,22 +46,30 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.ImeAction
 import com.specwithcode.android.ui.components.Banner
 import com.specwithcode.android.ui.components.EmptyState
-import com.specwithcode.android.ui.components.SectionLabel
 import com.specwithcode.android.ui.components.Tone
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
 import com.specwithcode.sync.AppState
+import com.specwithcode.sync.CanonicalGroup
 import com.specwithcode.sync.ProjectKind
 import com.specwithcode.sync.ProjectRef
+import com.specwithcode.sync.ThreadListLayout
 import com.specwithcode.sync.ThreadRef
+import com.specwithcode.sync.ThreadStatusGroups
+import com.specwithcode.sync.ThreadSummary
+import java.time.Instant
 
 /**
- * A project's threads grouped by what they need: Needs you, Working, Offline, Idle, and a folded
- * Resolved section. Search narrows them; a project on several machines can be narrowed to one.
+ * A project's threads grouped by status in the shared group order (see [ThreadStatusGroups]).
+ * Empty groups are hidden, any group folds from its heading, a group the shared file folds
+ * (Resolved) starts closed, and failures older than the fold age wait behind one "N older" line.
+ * The lines come from [ThreadListLayout], where the fold rules are tested. Typing a search
+ * narrows the list and opens everything; a project on several machines can be narrowed to one.
  * Port of the iPhone's `ProjectOverviewView`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,14 +85,22 @@ fun ProjectOverviewScreen(
     val isAssistant = summary?.kind == ProjectKind.Personal
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    var showResolved by rememberSaveable { mutableStateOf(false) }
+    // Groups whose fold the person flipped from its default, by group name, so a reordered group file needs no change here.
+    var toggled by rememberSaveable { mutableStateOf(listOf<String>()) }
+    // The Failed group's "N older" line starts folded.
+    var showOlderFailures by rememberSaveable { mutableStateOf(false) }
     var machine by rememberSaveable { mutableStateOf<String?>(null) }
     val all = state.threads(project)
     val machines = remember(state, summary, all) { summary?.let { state.threadMachines(it, all) } ?: emptyList() }
     val picked = machine?.takeIf { name -> machines.any { it.id == name } }
+    // An open search field with nothing typed is not a search: only a typed query narrows and opens.
     val groups = remember(all, picked, query, searching) {
         ThreadGroups.of(picked?.let { name -> all.filter { it.runsOn(name) } } ?: all, if (searching) query else "")
     }
+    val typed = if (searching) query else ""
+    // The search field is the list's first row: bring it into view when search opens from further down.
+    val listState = rememberLazyListState()
+    LaunchedEffect(searching) { if (searching) listState.scrollToItem(0) }
     val showsMachine = machines.size > 1
     val noun = if (isAssistant) "Topics" else "Threads"
     Scaffold(
@@ -123,6 +138,7 @@ fun ProjectOverviewScreen(
     ) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding).testTag("overview.list"),
+            state = listState,
             contentPadding = PaddingValues(start = WeaveSpacing.gutter, end = WeaveSpacing.gutter, bottom = WeaveSpacing.s8),
         ) {
             if (searching) {
@@ -154,7 +170,7 @@ fun ProjectOverviewScreen(
             }
             if (groups.isEmpty) {
                 item("empty") {
-                    if (searching && query.isNotBlank()) {
+                    if (ThreadListLayout.isSearching(typed)) {
                         EmptyState("No matches", "No ${if (isAssistant) "topic" else "thread"} matches “$query”.")
                     } else {
                         EmptyState(
@@ -164,38 +180,40 @@ fun ProjectOverviewScreen(
                     }
                 }
             } else {
-                section("Needs you", groups.needsYou, host, showsMachine, onOpenThread)
-                section("Working", groups.working, host, showsMachine, onOpenThread)
-                section("Offline", groups.offline, host, showsMachine, onOpenThread)
-                section("Idle", groups.idle, host, showsMachine, onOpenThread)
-                if (groups.resolved.isNotEmpty()) {
-                    val open = showResolved || searching
-                    item("resolved.toggle") {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = WeaveSize.minTap)
-                                .clickable(role = Role.Button) { showResolved = !showResolved }
-                                .padding(top = WeaveSpacing.s3)
-                                .semantics(mergeDescendants = true) {
-                                    heading()
-                                    contentDescription = "Resolved, ${groups.resolved.size}"
-                                    stateDescription = if (open) "Expanded" else "Collapsed"
-                                }
-                                .testTag("overview.resolved"),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Resolved (${groups.resolved.size})", style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted)
-                            Icon(
-                                if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                                contentDescription = null,
-                                tint = Weave.colors.muted,
-                            )
+                val folds = toggled.mapNotNull { CanonicalGroup.fromRaw(it) }.toSet()
+                val searchingNow = ThreadListLayout.isSearching(typed)
+                for (line in ThreadListLayout.lines(groups.sections, Instant.now(), typed, folds, showOlderFailures)) {
+                    when (line) {
+                        is ThreadListLayout.Line.Heading -> {
+                            val name = line.group.raw
+                            item("section/$name") {
+                                // The heading counts every thread of the group, also the ones a fold hides.
+                                FoldLine(
+                                    "${line.heading} · ${line.total}",
+                                    "${line.heading}, ${line.total}",
+                                    open = !line.folded,
+                                    onToggle = { toggled = if (name in toggled) toggled - name else toggled + name },
+                                    tag = "overview.section.$name",
+                                    isHeading = true,
+                                    // A search opens every group on purpose; folding one then would change nothing.
+                                    enabled = !searchingNow,
+                                )
+                            }
                         }
-                    }
-                    if (open) {
-                        items(groups.resolved, key = { "resolved/${it.ref.environmentId}/${it.ref.threadId}" }) { thread ->
-                            OverviewRow(thread, host, showsMachine) { onOpenThread(thread.ref) }
+                        is ThreadListLayout.Line.Row -> {
+                            val thread = line.thread
+                            val key = "${if (line.older) "failed.older" else line.group.raw}/${thread.ref.environmentId}/${thread.ref.threadId}"
+                            item(key) { OverviewRow(thread, host, showsMachine) { onOpenThread(thread.ref) } }
+                        }
+                        is ThreadListLayout.Line.OlderFailures -> item("failed.older") {
+                            FoldLine(
+                                line.label,
+                                "${line.label} failed threads",
+                                open = line.open,
+                                onToggle = { showOlderFailures = !showOlderFailures },
+                                tag = "overview.failed.older",
+                                isHeading = false,
+                            )
                         }
                     }
                 }
@@ -204,29 +222,43 @@ fun ProjectOverviewScreen(
     }
 }
 
-private fun LazyListScope.section(
-    title: String,
-    threads: List<com.specwithcode.sync.ThreadSummary>,
-    host: RowActionHost?,
-    showsMachine: Boolean,
-    onOpenThread: (ThreadRef) -> Unit,
+/** A tappable line that opens or closes the rows under it. */
+@Composable
+private fun FoldLine(
+    text: String,
+    description: String,
+    open: Boolean,
+    onToggle: () -> Unit,
+    tag: String,
+    isHeading: Boolean,
+    enabled: Boolean = true,
 ) {
-    if (threads.isEmpty()) return
-    item("section/$title") {
-        SectionLabel(
-            "$title · ${threads.size}",
-            Modifier.padding(top = WeaveSpacing.s4, bottom = WeaveSpacing.s1).testTag("overview.section.$title")
-                .semantics { heading(); contentDescription = "$title, ${threads.size}" },
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = WeaveSize.minTap)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onToggle)
+            .padding(top = if (isHeading) WeaveSpacing.s3 else 0.dp)
+            .semantics(mergeDescendants = true) {
+                if (isHeading) heading()
+                contentDescription = description
+                stateDescription = if (open) "Expanded" else "Collapsed"
+            }
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted)
+        Icon(
+            if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+            contentDescription = null,
+            tint = Weave.colors.muted,
         )
-    }
-    items(threads, key = { "$title/${it.ref.environmentId}/${it.ref.threadId}" }) { thread ->
-        OverviewRow(thread, host, showsMachine) { onOpenThread(thread.ref) }
     }
 }
 
 /** A thread in the overview: the drawer's row, with where it runs when that tells threads apart and how long ago it changed. */
 @Composable
-private fun OverviewRow(thread: com.specwithcode.sync.ThreadSummary, host: RowActionHost?, showsMachine: Boolean, onOpen: () -> Unit) {
+private fun OverviewRow(thread: ThreadSummary, host: RowActionHost?, showsMachine: Boolean, onOpen: () -> Unit) {
     val note = thread.overviewNote(showsMachine)
     val shown = thread.copy(preview = listOfNotNull(note, thread.age()).joinToString(" · ").ifEmpty { null })
     ActionThreadRow(shown, host, showProject = false, tagPrefix = "overview.thread", onOpen = onOpen)

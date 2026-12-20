@@ -254,15 +254,7 @@ public final class FixtureEngine: AppEngine {
     model.aideSeats = aideEnabled ? [FixtureSample.aide, FixtureSample.buildBoxAide] : []
     model.projects = FixtureSample.projects
     var threads = FixtureSample.threads(now: now)
-    if scenario == .threadLists {
-      threads = Array(threads.prefix(6))
-      for i in threads.indices {
-        let days = [0, 1, 4, 12, 40, 45][i]
-        let at = Calendar.current.date(byAdding: .day, value: -days, to: now)!
-        threads[i].activityAt = at
-        threads[i].updatedAt = at
-      }
-    }
+    if scenario == .threadLists { threads = FixtureSample.threadLists(threads, now: now) }
     if scenario == .imported { threads = FixtureSample.importedThreads(now: now) }
     model.threadsByProject = Dictionary(grouping: threads) { $0.projectRef ?? FixtureSample.specweave }
     if scenario == .devices { model.devices = FixtureSample.devices }
@@ -614,8 +606,8 @@ public final class FixtureEngine: AppEngine {
     switch action {
     case .pin: updateThread(thread) { $0.isPinned = true }
     case .unpin: updateThread(thread) { $0.isPinned = false }
-    case .resolve: updateThread(thread) { $0.isResolved = true }
-    case .unresolve: updateThread(thread) { $0.isResolved = false }
+    case .resolve: updateThread(thread) { $0.settled = true; if $0.canonicalState != nil { $0.canonicalState = .resolved } }
+    case .unresolve: updateThread(thread) { $0.settled = false; if $0.canonicalState == .resolved { $0.canonicalState = nil } }
     case .markUnread: updateThread(thread) { $0.isUnread = true }
     case let .setRuntimeMode(mode):
       threadModes[thread] = mode
@@ -763,7 +755,8 @@ public final class FixtureEngine: AppEngine {
     func refreshed(_ project: ProjectSummary) -> ProjectSummary {
       var p = project
       let threads = model.threadsByProject[p.ref] ?? []
-      p.workingCount = threads.filter { $0.activity == .working && !$0.isResolved }.count
+      p.workingCount = threads.count { $0.state == .working }
+      p.waitingCount = threads.count { $0.state == .waiting }
       p.hasUnread = threads.contains { $0.isUnread }
       p.machineOnline = online[p.ref.environmentId] ?? false
       p.machineLabel = model.machine(p.ref.environmentId)?.label ?? p.machineLabel
@@ -1047,10 +1040,10 @@ public final class FixtureEngine: AppEngine {
       }
       let title = model?.project(ref)?.title ?? "this project"
       let threads = model?.threads(in: ref) ?? []
-      let working = threads.filter { $0.activity == .working }.count
-      let needs = threads.filter { $0.activity == .needsYou }.count
-      var summary = "Here's where **\(title)** stands: \(working) working, \(needsYouLabel(needs)), \(threads.count - working - needs) idle."
-      if let first = threads.first(where: { $0.activity == .needsYou }) {
+      let working = threads.filter { $0.state == .working }.count
+      let needs = threads.filter(\.needsAttention).count
+      var summary = "Here's where **\(title)** stands: \(working) working, \(needsYouLabel(needs)), \(threads.count - working - needs) not running."
+      if let first = threads.first(where: \.needsAttention) {
         summary += "\n\n*\(first.title)* needs an answer before it can continue."
       }
       return [row("u", .user(text: "What's the status?")), row("a", .assistant(markdown: summary, streaming: false))]
@@ -1162,7 +1155,8 @@ private struct FixtureFailure: LocalizedError {
 
 // MARK: - Sample data
 
-private enum FixtureSample {
+/// Sample data for the fixtures; extended in the scenario files beside it.
+enum FixtureSample {
   /// Opus's options as a machine lists them.
   static let claudeOptions: [ProviderOptionDescriptor] = [
     ProviderOptionDescriptor(id: "contextWindow", label: "Context window", kind: .select([
@@ -1302,6 +1296,7 @@ private enum FixtureSample {
       }
       // Handed to the build box, so the project's threads span two machines.
       if id == "t-flaky" { summary.placement.runsOn = "Build box" }
+      if activity == .failed { summary.failedAt = summary.activityAt }
       return summary
     }
     return [
@@ -1478,45 +1473,6 @@ private enum FixtureSample {
       """, streaming: false),
     .approval(requestId: "req-publish", prompt: "npm publish --tag next", resolved: false, kind: "command", options: [ApprovalChoice(decision: .approve, label: "Approve"), ApprovalChoice(decision: .deny, label: "Deny")]),
   ]
-}
-
-private extension FixtureSample {
-  /// A new install's first project, as its machine lists it: the Claude Code
-  /// and Codex sessions the welcome step imported, resolved, and the one thread
-  /// the coordinator started. One title is what a desktop before the import
-  /// fix stored, to show how the row reads until that desktop updates.
-  static func importedThreads(now: Date) -> [ThreadSummary] {
-    func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
-    let claude = ThreadIdentity(provider: "Claude Code", model: "Opus 5.5", providerBrand: "claude", modelBrand: "claude")
-    let codex = ThreadIdentity(provider: "Codex", model: "GPT-5.5", providerBrand: "openai", modelBrand: "openai")
-    func thread(_ id: String, _ title: String, _ identity: ThreadIdentity, updated: Double, resolved: Bool = true) -> ThreadSummary {
-      var summary = ThreadSummary(
-        ref: ThreadRef(environmentId: studio, threadId: id),
-        projectRef: specweave,
-        projectTitle: "SpecWeave",
-        title: ThreadTitle.shown(title),
-        activity: .idle,
-        updatedAt: ago(updated),
-        isResolved: resolved,
-        machineLabel: "Office Mac",
-        machineOnline: true,
-        identity: identity
-      )
-      summary.isDone = true
-      summary.runtimeMode = .fullAccess
-      return summary
-    }
-    let day = 1440.0
-    return [
-      thread("i-inventory", "In-progress tasks inventory", claude, updated: 28, resolved: false),
-      thread("i-workouts", "Plan this week of workouts", claude, updated: 3 * 60),
-      thread("i-readme", "Initialize Git and add a README.", codex, updated: 26 * 60),
-      thread("i-login", "/sw-do fix the login page", claude, updated: 2 * day),
-      thread("i-prices", "Compare the three pricing tables", codex, updated: 4 * day),
-      thread("i-older", "<environment_context>", codex, updated: 9 * day),
-      thread("i-invoice", "Why does the invoice total round down?", claude, updated: 16 * day),
-    ]
-  }
 }
 
 extension FixtureEngine {

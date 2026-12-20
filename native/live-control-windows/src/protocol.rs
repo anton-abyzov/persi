@@ -1732,9 +1732,17 @@ pub fn read_request(v: &Rec, platform: Platform) -> bool {
                     || (is_true(g("frontOnly")) && g("openBundle").is_none()))
         }
         Some("listen") => {
-            keys(v, &["id", "op", "on"], &["shortcut"])
+            keys(v, &["id", "op", "on"], &["shortcut", "reason", "forgetKey"])
                 && boolean(g("on"))
                 && (g("shortcut").is_none() || (is_true(g("on")) && is_true(g("shortcut"))))
+                && (g("reason").is_none()
+                    || (g("on") == Some(&Value::Bool(false))
+                        && string(g("reason")).is_some_and(|s| {
+                            let n = units(s);
+                            n > 0 && n <= 160
+                        })))
+                && (g("forgetKey").is_none()
+                    || (g("on") == Some(&Value::Bool(false)) && is_true(g("forgetKey"))))
         }
         Some("recordable") => keys(v, &["id", "op", "on"], &[]) && boolean(g("on")),
         Some("showInput") => {
@@ -1802,9 +1810,10 @@ pub fn read_request(v: &Rec, platform: Platform) -> bool {
             keys(
                 v,
                 &["id", "op", "obs", "text", "seconds"],
-                &["x", "y", "action"],
+                &["x", "y", "action", "note"],
             ) && obs_id(g("obs"))
                 && label(g("text"), 200)
+                && optional(g("note"), |x| label(x, 120))
                 && int(g("seconds"), 3.0, 30.0)
                 && optional(g("x"), coord)
                 && optional(g("y"), coord)

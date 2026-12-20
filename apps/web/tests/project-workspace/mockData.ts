@@ -997,5 +997,26 @@ export function applySubagentScenario(current) {
     );
   }
 
+  // `?failed-fold`: one run failed yesterday and three failed weeks ago, so the Threads
+  // pane shows Failed under Needs you with its "3 older" line.
+  if (new URLSearchParams(location.search).has("failed-fold")) {
+    const failedDaysAgo = (id, title, days) => {
+      const completedAt = new Date(Date.now() - days * 86_400_000).toISOString();
+      return shell(id, title, {
+        runtime: { status: "failed", activeRunId: null, lastError: "The run ended with an error." },
+        latestRun: { status: "failed", requestedAt: completedAt, completedAt },
+        createdAt: completedAt,
+        updatedAt: completedAt,
+      });
+    };
+    shells = [
+      ...shells,
+      failedDaysAgo("failed-new", "Fix the export crash", 1),
+      failedDaysAgo("failed-old-1", "Migrate the icon set", 9),
+      failedDaysAgo("failed-old-2", "Try the nightly build", 16),
+      failedDaysAgo("failed-old-3", "Benchmark the cold start", 41),
+    ];
+  }
+
   return shells;
 }

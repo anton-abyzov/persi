@@ -5,10 +5,32 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@specweave-studio/contracts";
 import { NativeConnectionsPanel } from "./NativeConnectionsPanel";
 import { ConnectionsLibrarySettings } from "../settings/ConnectionsLibrarySettings";
-// The sign-in check has its own tests (McpSignIn.test.tsx); here it adds nothing.
+// The hook tests cover the check itself. Keep the list wiring observable here.
 // The claude.ai group asks the machine on its own; AccountConnectors.test.tsx covers it.
-vi.mock("./AccountConnectors", () => ({ AccountConnectors: () => "[claude.ai group]" }));
-vi.mock("./McpSignIn", () => ({ useMcpSignIn: () => ({ bar: null, cell: () => null }) }));
+vi.mock("../../studio/mcpSignIn", () => ({
+  mcpSignIn: { accountConnectors: "accountConnectors" },
+  useMcpAccountConnectorsSupported: () => true,
+}));
+vi.mock("./AccountConnectors", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./AccountConnectors")>()),
+  AccountConnectors: ({
+    account,
+    review,
+  }: {
+    account: { check: (fresh: boolean) => void };
+    review?: boolean;
+  }) => {
+    state.check = () => account.check(false);
+    return review ? null : "[claude.ai group]";
+  },
+}));
+vi.mock("./McpSignIn", () => ({
+  useMcpSignIn: () => ({
+    bar: "[sign-in flow]",
+    rowCheck: (name: string) => `[check ${name}]`,
+    cell: (name: string, tool: string) => `[status ${name} ${tool}]`,
+  }),
+}));
 vi.mock("../../studio/machineNickname", () => ({
   useMachineNickname: (_id: string, label?: string | null) => label ?? "",
   useMachineNicknames: () => (id: string, label?: string | null) => label ?? id,
@@ -27,6 +49,7 @@ vi.mock("../ui/tooltip", async () => {
 });
 
 const state = vi.hoisted(() => ({
+  check: () => {},
   permitted: true,
   mayWrite: true,
   mayOperate: true,
@@ -128,9 +151,7 @@ const renderTab = () =>
 const labelled = (label: string) =>
   renderer.root.findAll((n) => n.type === "button" && n.props["aria-label"] === label)[0]!;
 const named = (label: string) =>
-  renderer.root
-    .findAllByType("button")
-    .find((b) => JSON.stringify(b.props.children) === JSON.stringify(label))!;
+  renderer.root.findAllByType("button").find((b) => b.props.children === label)!;
 const byTestId = (id: string) => renderer.root.findAll((n) => n.props["data-testid"] === id);
 /** The matrix sits behind "Compare by AI tool"; the plain list is the default view. */
 const compare = () => act(() => named("Compare by AI tool").props.onClick());
@@ -151,7 +172,15 @@ it.each(["offline", "denied"])(
   async (mode) => {
     state.connected = mode !== "offline";
     state.permitted = mode !== "denied";
+    const readConnections = vi.fn(() => [entry("codex", "cached")]);
+    state.query.data = {
+      ...snapshot,
+      get connections() {
+        return readConnections();
+      },
+    };
     await renderPanel();
+    expect(readConnections).not.toHaveBeenCalled();
     expect(state.request).not.toHaveBeenCalled();
     expect(state.useQuery).toHaveBeenLastCalledWith(null);
     expect(text()).not.toContain("No MCP declarations");
@@ -162,6 +191,61 @@ it.each(["offline", "denied"])(
     expect(text().includes("[claude.ai group]")).toBe(mode === "denied");
   },
 );
+it("opens a configured catalog entry in the list with sign-in and edit controls", async () => {
+  state.query.data = {
+    ...snapshot,
+    plugins: [],
+    connections: [
+      entry("codex", "higgsfield"),
+      entry("claude", "higgsfield", { state: "disabled" }),
+      entry("codex", "other"),
+    ],
+  };
+  await renderTab();
+  await compare();
+  await act(() => labelled("Manage: Higgsfield").props.onClick());
+  expect(byTestId("server-row")).toHaveLength(1);
+  expect(text()).toContain("[check higgsfield]");
+  expect(text()).toContain("[status higgsfield codex]");
+  expect(text()).not.toContain("[status higgsfield claude]");
+  expect(text()).toContain("[sign-in flow]");
+  expect(labelled("Remove: higgsfield")).toBeTruthy();
+  const search = renderer.root.find((n) => n.type === "input" && n.props.type === "search");
+  await act(() => search.props.onChange({ target: { value: "other" } }));
+  expect(text()).not.toContain("[check higgsfield]");
+  await act(() => labelled("Manage: Higgsfield").props.onClick());
+  expect(byTestId("server-row")).toHaveLength(1);
+  expect(text()).toContain("[check higgsfield]");
+  expect(state.apply).not.toHaveBeenCalled();
+});
+
+it("returns from comparison to the same search and filter without losing the sign-in controls", async () => {
+  state.query.data = {
+    ...snapshot,
+    plugins: [],
+    connections: [
+      entry("codex", "higgsfield"),
+      entry("codex", "higgsfield-off", { state: "disabled" }),
+      entry("codex", "other"),
+    ],
+  };
+  await renderTab();
+  await act(() => labelled("Manage: Higgsfield").props.onClick());
+  const search = () => renderer.root.find((n) => n.type === "input" && n.props.type === "search");
+  await act(() => search().props.onChange({ target: { value: "higgs" } }));
+  const added = renderer.root.findAllByType("button").find((b) => b.props.children[0] === "Added")!;
+  await act(() => added.props.onClick());
+  expect(byTestId("server-row")).toHaveLength(1);
+  await compare();
+  expect(byTestId("server-row")).toHaveLength(0);
+  const back = named("Back to server list");
+  expect(back).toBeDefined();
+  await act(() => back.props.onClick());
+  expect(search().props.value).toBe("higgs");
+  expect(byTestId("server-row")).toHaveLength(1);
+  expect(text()).toContain("[check higgsfield]");
+});
+
 it("queries the exact destination and project and exposes refresh", async () => {
   await renderPanel();
   expect(state.request).toHaveBeenCalledWith({ environmentId: mac, input: { projectId } });
@@ -302,6 +386,72 @@ it("asks for a machine when none is connected", async () => {
   });
   expect(text()).toContain("Connect a machine to see its MCP servers.");
   expect(state.request).not.toHaveBeenCalled();
+});
+
+it("shares a checked endpoint with the list and add review, never another machine", async () => {
+  state.query.data = {
+    ...snapshot,
+    plugins: [],
+    connections: [
+      entry("codex", "renamed", { endpointId: "same" }),
+      entry("claude", "renamed", { transport: "stdio" }),
+      entry("claude", "program", { transport: "stdio" }),
+      entry("codex", "other", { endpointId: "different", state: "disabled" }),
+    ],
+  };
+  await renderTab();
+  expect(byTestId("connector-overlap")).toHaveLength(0);
+  expect(byTestId("sign-in-step")).toHaveLength(1);
+  await act(() => byTestId("sign-in-step")[0]!.props.onToggle({ currentTarget: { open: true } }));
+  expect(byTestId("sign-in-command")).toHaveLength(1);
+  expect(text()).toContain("codex mcp login renamed");
+  expect(state.apply).not.toHaveBeenCalled();
+  state.apply.mockResolvedValueOnce({
+    _tag: "Success",
+    value: {
+      status: "read",
+      checkedAt: 1,
+      connectors: [
+        {
+          name: "Unrelated name",
+          address: "https://example.com",
+          endpointId: "same",
+          state: "connected",
+        },
+      ],
+    },
+  });
+  await act(async () => state.check());
+  expect(byTestId("connector-overlap")).toHaveLength(1);
+  expect(text()).toContain("Claude Code on Mac also has this from your claude.ai account.");
+  await act(() => labelled("Add: Higgsfield").props.onClick());
+  state.apply.mockResolvedValueOnce({
+    _tag: "Success",
+    value: { change: { preview: true, review: "seen", endpointId: "same", files: [] } },
+  });
+  await act(() => named("Review").props.onClick());
+  expect(byTestId("connector-overlap")).toHaveLength(2);
+  expect(named("Add anyway")).toBeDefined();
+  expect(named("Save on Mac")).toBeUndefined();
+  await act(() =>
+    renderer.update(<NativeConnectionsPanel environmentId={EnvironmentId.make("elsewhere")} />),
+  );
+  expect(byTestId("connector-overlap")).toHaveLength(0);
+  expect(byTestId("add-review")).toHaveLength(0);
+});
+
+it("shows each tool's connection kind when the same name is both local and remote", async () => {
+  state.query.data = {
+    ...snapshot,
+    plugins: [],
+    connections: [entry("codex", "mixed", { transport: "stdio" }), entry("claude", "mixed")],
+  };
+  await renderTab();
+  const tools = byTestId("server-row")[0]!.findByType("ul").findAllByType("li");
+  expect(
+    tools[0]!.findAll((node) => node.children.includes("Program on this machine")),
+  ).toHaveLength(1);
+  expect(tools[1]!.findAll((node) => node.children.includes("Web address"))).toHaveLength(1);
 });
 
 it("lists a server once with its kind, its tools and where other entries come from", async () => {

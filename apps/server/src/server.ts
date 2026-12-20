@@ -366,6 +366,14 @@ import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@specweave-studio/shared/Net";
 import * as RelayClient from "@specweave-studio/shared/relayClient";
 import { disableTailscaleServe, ensureTailscaleServe } from "@specweave-studio/tailscale";
+import {
+  checkPortOwnershipAtStart,
+  forgetOwnServeMapping,
+  recordOwnServeMapping,
+  startStoredTunnelIfPortIsOwn,
+  tunnelPortIsOwn,
+  unconfirmedTunnelStartOptions,
+} from "./tailscalePublish.ts";
 import * as ServerActivation from "./serverActivation.ts";
 
 // MCP handoff thread IDs include escaped provenance and can exceed find-my-way's
@@ -401,6 +409,7 @@ const layerServerSettings = ServerSettings.layer.pipe(
 const layerSensitivePaths = WorkspaceSensitivePaths.layer.pipe(Layer.provide(layerServerSettings));
 
 const layerGitVcsDriver = GitVcsDriver.layer.pipe(
+  Layer.provide(GitHubCredentials.layer.pipe(Layer.provide(VcsProcess.layer))),
   Layer.provide(layerSensitivePaths),
   Layer.provide(layerServerSettings),
 );
@@ -727,6 +736,8 @@ const layerDocumentSession = DocumentSession.layer.pipe(
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(GitHubCredentials.layer.pipe(Layer.provide(VcsProcess.layer))),
+  Layer.provide(layerRepositoryIdentityResolver),
   Layer.provide(layerDocumentSession),
   Layer.provide(layerScheduledTaskWebhookOrigin),
   Layer.provide(ProviderEventIngestor.layerAnalytics),
@@ -1574,12 +1585,32 @@ const layerMakeServer = Layer.unwrap(
                   }
 
                   const localPort = address.port;
+                  // Serve must not point at a port another user also listens on (1736 AC-13).
+                  if (
+                    !(yield* tunnelPortIsOwn({
+                      port: localPort,
+                      platform: hostPlatform,
+                      uid: process.getuid?.(),
+                    }))
+                  ) {
+                    yield* Effect.logError(
+                      "Tailscale Serve was not configured: another user also listens on this port",
+                      { localPort, servePort: config.tailscaleServePort },
+                    );
+                    return null;
+                  }
                   return yield* ensureTailscaleServe({
                     localPort,
                     servePort: config.tailscaleServePort,
                     localHost: "127.0.0.1",
                   }).pipe(
                     Effect.as({ localPort, servePort: config.tailscaleServePort }),
+                    Effect.tap(() =>
+                      recordOwnServeMapping(config.baseDir, {
+                        servePort: config.tailscaleServePort,
+                        targetPort: localPort,
+                      }),
+                    ),
                     Effect.tap(() =>
                       Effect.logInfo("Tailscale Serve configured", {
                         localPort,
@@ -1599,6 +1630,9 @@ const layerMakeServer = Layer.unwrap(
                   configured
                     ? disableTailscaleServe({ servePort: configured.servePort }).pipe(
                         Effect.tap(() =>
+                          forgetOwnServeMapping(config.baseDir, configured.servePort),
+                        ),
+                        Effect.tap(() =>
                           Effect.logInfo("Tailscale Serve disabled", {
                             servePort: configured.servePort,
                           }),
@@ -1616,9 +1650,25 @@ const layerMakeServer = Layer.unwrap(
           ),
         )
       : Layer.empty;
+    // Every start on Linux: Serve mappings to this instance's ports must reach
+    // only this user's listeners (1736 AC-13).
+    const layerPortOwnershipCheck = Layer.effectDiscard(
+      ServerActivation.forkParked(
+        Effect.gen(function* () {
+          const address = (yield* HttpServer.HttpServer).address;
+          if (typeof address === "string" || !("port" in address)) return;
+          yield* checkPortOwnershipAtStart({
+            baseDir: config.baseDir,
+            listeningPort: address.port,
+            configuredPort: config.port,
+          });
+        }),
+      ),
+    );
     const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
       Effect.gen(function* () {
         const cloudLink = yield* CloudLink.CloudLink;
+        const phoneRevocation = yield* ConnectPhoneRevocation.ConnectPhoneRevocation;
         const releaseManagedTunnel = cloudLink.releaseManagedTunnelOnShutdown().pipe(
           Effect.timeout("10 seconds"),
           Effect.tap((released) =>
@@ -1678,6 +1728,10 @@ const layerMakeServer = Layer.unwrap(
                       Schedule.jittered,
                     ),
                   }),
+                  // After the retries: a refused credential may mean a deregistration.
+                  Effect.tapError(
+                    ConnectPhoneRevocation.requestSyncOnRefusedRecovery(phoneRevocation),
+                  ),
                   Effect.tap((recovered) =>
                     recovered
                       ? Effect.logInfo("Studio Connect managed tunnel recovered")
@@ -1716,7 +1770,13 @@ const layerMakeServer = Layer.unwrap(
                 }
                 const mode = yield* CloudCliState.readCliDesiredLinkMode;
                 if (mode !== "publish_only") {
-                  yield* cloudLink.startManagedTunnelIfOriginConfirmed(localOrigin);
+                  // The same kernel ownership check as the start below (1736 AC-13).
+                  yield* startStoredTunnelIfPortIsOwn({
+                    port: address.port,
+                    platform: hostPlatform,
+                    uid: process.getuid?.(),
+                    start: cloudLink.startManagedTunnelIfOriginConfirmed(localOrigin),
+                  });
                 }
               }).pipe(
                 Effect.catchCause((cause) =>
@@ -1754,35 +1814,52 @@ const layerMakeServer = Layer.unwrap(
                   ),
                 )
               : null;
+            // The kernel must say this port is only this user's before the
+            // tunnel points at it, confirmed or not (1736 AC-13).
+            const startIfPortIsOwn = <E, R>(start: Effect.Effect<boolean, E, R>) =>
+              startStoredTunnelIfPortIsOwn({
+                port: address.port,
+                platform: hostPlatform,
+                uid: process.getuid?.(),
+                start,
+              });
             // A publish-only link must not expose the host, even if a managed
             // config from an earlier link is still stored.
             const startedConfirmed =
               desiredCliLinkMode === "publish_only"
                 ? false
-                : yield* cloudLink.startManagedTunnelIfOriginConfirmed(localOrigin).pipe(
+                : yield* startIfPortIsOwn(
+                    cloudLink.startManagedTunnelIfOriginConfirmed(localOrigin),
+                  ).pipe(
                     Effect.catch((cause) =>
                       Effect.logWarning("Failed to start the confirmed Studio Connect tunnel", {
                         cause,
                       }).pipe(Effect.as(false)),
                     ),
                   );
-            const startStoredManagedTunnel = cloudLink
-              .startManagedTunnelIfOriginConfirmed(localOrigin, {
-                requireConfirmedOrigin: false,
-              })
-              .pipe(
-                Effect.tap((started) =>
-                  started
-                    ? Effect.logWarning(
-                        "Studio Connect started the stored tunnel without relay confirmation",
-                      )
-                    : Effect.void,
-                ),
-                Effect.catch((cause) =>
-                  Effect.logWarning("Failed to start the stored Studio Connect tunnel", { cause }),
-                ),
-                Effect.asVoid,
-              );
+            // On Linux the fallback still needs the marker for this port: the
+            // stored ingress may point at an old port another user now holds,
+            // and the stored config does not say which port that is. So on
+            // Linux it adds nothing to the confirmed start above, and a stored
+            // tunnel without a marker waits for the relay (1736 D-14).
+            const startStoredManagedTunnel = startIfPortIsOwn(
+              cloudLink.startManagedTunnelIfOriginConfirmed(
+                localOrigin,
+                unconfirmedTunnelStartOptions(hostPlatform),
+              ),
+            ).pipe(
+              Effect.tap((started) =>
+                started && hostPlatform !== "linux"
+                  ? Effect.logWarning(
+                      "Studio Connect started the stored tunnel without relay confirmation",
+                    )
+                  : Effect.void,
+              ),
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to start the stored Studio Connect tunnel", { cause }),
+              ),
+              Effect.asVoid,
+            );
             const registerManagedTunnel = retryManagedTunnelRegistration(
               cloudLink.registerManagedTunnelRecovery(localOrigin, {
                 retryRuntimeFailures: true,
@@ -1908,10 +1985,12 @@ const layerMakeServer = Layer.unwrap(
       layerHttpListening,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
       layerTailscaleServe,
+      layerPortOwnershipCheck,
       layerCloudDesiredLinkReconcile,
-      // Ends sessions of Connect phones removed while this computer was offline.
+      // Sends the phone removals the relay has not recorded yet.
       ConnectPhoneRevocation.layerStartupSync,
-      // Forgets the link of a machine its owner deregistered from another device.
+      // Ends sessions of Connect phones removed elsewhere, and forgets the link of a
+      // machine its owner deregistered from another device.
       ConnectLinkWatch.layerWatch,
       HeapSnapshot.layer,
       // Watches the event loop from another thread; arms once the server is active.

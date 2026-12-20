@@ -139,4 +139,78 @@ class TranscriptFoldingTest {
         assertNull(TimelineDetail.fromRaw("huge"))
         assertEquals(listOf("Results only", "Folded steps", "Everything"), TimelineDetail.entries.map { it.label })
     }
+
+    @Test fun emptyAndMetadataOnlyTurnsDoNotSpendTheConversationWindow() {
+        val turns = (1..40).flatMap {
+            listOf(
+                TranscriptRow("empty$it", Kind.Assistant("  ", true)),
+                TranscriptRow("status$it", Kind.Assistant("View activity", false)),
+                TranscriptRow("note$it", Kind.Notice("From m4's coordinator: Error? Please check.")),
+            )
+        }
+        val source = listOf(reply("first")) + turns + reply("final")
+        assertEquals(listOf("first", "final"), TranscriptFolding.conversation(source, TimelineDetail.Concise, true).map { it.id })
+        assertEquals(source, TranscriptFolding.conversation(source, TimelineDetail.Verbose, false))
+    }
+
+    @Test fun coordinatorCountsOnlyConversationAndDecisions() {
+        val source = listOf(
+            user("human"), edit("edit"), agent("wait", true).copy(agentAttention = "Waiting"),
+            TranscriptRow("plan", Kind.Plan(emptyList())),
+            TranscriptRow("patch", Kind.Tool("Patch", "Tool: apply_patch", "tool", ToolStatus.Running)),
+            TranscriptRow("echo", Kind.Tool("Ask", "Tool: request_user_input", "tool", ToolStatus.Completed)),
+            TranscriptRow("ask", Kind.Question("q", "Proceed?", false)),
+            TranscriptRow("approve", Kind.Approval("a", "Allow?", false)),
+            command("attempt", ToolStatus.Failed), TranscriptRow("failure", Kind.Error("Sign in.")), reply("answer"),
+        )
+        val expected = listOf("human", "ask", "approve", "failure", "answer")
+        val project = ProjectRef("test", "p")
+        val targets = listOf(ChatTarget.Project(project), ChatTarget.Aide(project), ChatTarget.Thread(ThreadRef("test", "project-coordinator:p")))
+        for (target in targets) {
+            for (count in 1..source.size) {
+                val page = source.take(count)
+                val shown = TranscriptFolding.conversation(page, TimelineDetail.Concise, count < source.size, target = target)
+                assertEquals(page.map { it.id }.filter { it in expected }, shown.map { it.id })
+            }
+            assertEquals(source, TranscriptFolding.conversation(source, TimelineDetail.Verbose, false, target = target))
+        }
+        val thread = ChatTarget.Thread(ThreadRef("test", "regular"))
+        assertEquals(true, edit("edit") in TranscriptFolding.conversation(source, TimelineDetail.Concise, false, target = thread))
+    }
+
+    @Test fun conversationLabelsFailedAndStoppedReceiptsAndKeepsWaitingAgents() {
+        val back = Kind.Notice("Worker reported back.")
+        val rows = listOf(
+            TranscriptRow("failed", back, receiptFailure = "failed"),
+            TranscriptRow("cancelled", back, receiptFailure = "stopped"),
+            TranscriptRow("done", Kind.Subagent("Explorer", null)),
+            TranscriptRow("wait", Kind.Subagent("Reviewer", null), agentAttention = "Waiting"),
+        )
+        val kept = TranscriptFolding.conversation(rows, TimelineDetail.Concise, true)
+        assertEquals(listOf(Kind.Notice("Worker failed."), Kind.Notice("Worker stopped."), Kind.Subagent("Waiting: Reviewer", null)), kept.map { it.kind })
+        assertEquals(rows, TranscriptFolding.conversation(rows, TimelineDetail.Verbose, false))
+    }
+
+    @Test fun conversationOmitsInternalsWithoutLosingUserRequestsOrRealFailures() {
+        val cancellation = "The request was cancelled by the client."
+        val link = "[Thread](studio://thread/test/mcp%3Atest)"
+        val noise = (1..1200).map { TranscriptRow("cancel$it", Kind.Error(cancellation)) }
+        val source = listOf(TranscriptRow("human", Kind.User(cancellation))) + noise + listOf(
+            TranscriptRow("wake", Kind.Notice("$link on m1 reported back.")),
+            TranscriptRow("ci", Kind.Notice("CI checks queued")),
+            TranscriptRow("queue", Kind.Notice("CI queue: pending")),
+            TranscriptRow("release", Kind.Notice("Release update: queued.")),
+            TranscriptRow("checks", Kind.Notice("#123: checks passed.")),
+            TranscriptRow("copy", Kind.User("#123: checks passed.")),
+            TranscriptRow("blocked", Kind.Notice("CI queue: blocked, waiting")),
+            TranscriptRow("routine", Kind.User("Internal"), receipt = "Delegated task node:one completed. Use task_status with taskId one"),
+            agent("review", true), command("a", ToolStatus.Failed), command("b"), command("running", ToolStatus.Running),
+            reply("progress"), edit("changed"), command("failed", ToolStatus.Failed),
+            TranscriptRow("decision", Kind.Question("q", "Proceed?", false)),
+            TranscriptRow("failure", Kind.Error("Sign in to continue.")),
+        )
+        val visible = TranscriptFolding.conversation(source, TimelineDetail.Concise, true)
+        assertEquals(listOf("human", "copy", "blocked", "progress", "changed", "failed", "decision", "failure"), visible.map { it.id })
+        assertEquals(source, TranscriptFolding.conversation(source, TimelineDetail.Verbose, false))
+    }
 }
