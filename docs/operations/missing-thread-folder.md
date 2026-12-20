@@ -24,7 +24,7 @@ Before every turn, when the thread has a folder path and a branch and the folder
 
 When no repository has the branch:
 
-- If the record's repository, the project folder, a matching former project folder or the single repository of the checkouts beside it answered, and the thread never ran, the app makes the folder again in that repository, on a new branch with the same name from the ref the record names (or that repository's default branch), and the turn starts.
+- If the record's repository, the project folder, a matching former project folder or the single repository of the checkouts beside it answered, the thread never ran, and that repository is the project folder or sits inside it, the app makes the folder again in that repository, on a new branch with the same name from the ref the record names (or that repository's default branch), and the turn starts.
 - If one of those answered and the thread has any history, the run settles as `workspace_branch_missing` and is not retried. The message names the repositories it checked and gives `git -C <repository> branch <branch> <commit>` to bring the branch back.
 - If only a guess answered (a same-named folder next to the project, or one of several repositories sharing the parent folder), it settles as `workspace_missing`, which a later turn tries again.
 

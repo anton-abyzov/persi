@@ -78,11 +78,13 @@ export const writeWorktreeOrigin = Effect.fn("worktreeOrigin.write")(function* (
   if (other && options?.replace !== true) return "refused" as const;
   const existing = other ? null : found;
   yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+  // A refresh that names no base keeps the one the folder was made from.
+  const baseRef = origin.baseRef ?? existing?.baseRef;
   const text = yield* encodeOrigin({
     version: 1,
     repository: existing?.repository ?? repository,
     branch: origin.branch,
-    ...(origin.baseRef ? { baseRef: origin.baseRef } : {}),
+    ...(baseRef ? { baseRef } : {}),
     createdAt: existing?.createdAt ?? DateTime.formatIso(yield* DateTime.now),
   });
   // Each writer its own temporary file: a cleanup, a restore and a folder

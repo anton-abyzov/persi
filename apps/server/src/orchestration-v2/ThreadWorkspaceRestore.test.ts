@@ -365,6 +365,36 @@ describe("restoreMissingWorktree", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect(
+      "names the project the owner over another project's checkouts next to the folder",
+      () =>
+        Effect.gen(function* () {
+          const { fs, path, run, root, studio, worktrees } = yield* fixture;
+          // Another project's repository with the same folder name.
+          const project = path.join(root, "team-b", "studio");
+          yield* fs.makeDirectory(project, { recursive: true });
+          yield* run(project, ["init", "-b", "main"]);
+          yield* run(project, ["config", "user.name", "Restore test"]);
+          yield* run(project, ["config", "user.email", "test@example.invalid"]);
+          yield* run(project, ["commit", "--allow-empty", "-m", "fixture"]);
+
+          const restored = yield* ThreadWorkspaceRestore.restoreMissingWorktree({
+            threadId,
+            worktreePath: path.join(worktrees, "gone-branch"),
+            branch: "gone/branch",
+            workspaceRoot: project,
+            formerRoots: [],
+          });
+
+          expect(restored).toMatchObject({
+            _tag: "BranchMissing",
+            checkedRepositories: [studio, project],
+            ownedFolder: true,
+            ownerRepository: project,
+          });
+        }).pipe(Effect.scoped),
+    );
+
     /**
      * root/old/specweave was the project folder and owns the branch; the
      * project now sits at root/x/umb, next to another clone root/x/specweave.

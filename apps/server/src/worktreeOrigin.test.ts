@@ -130,6 +130,11 @@ describe("worktreeOrigin", () => {
             { replace: true },
           ),
         ).toBe("written");
+        // A refresh that names no base keeps the recorded one.
+        expect(yield* readWorktreeOrigin(folder)).toMatchObject({
+          branch: "tmp/2",
+          baseRef: "main",
+        });
       }).pipe(Effect.scoped),
     );
 

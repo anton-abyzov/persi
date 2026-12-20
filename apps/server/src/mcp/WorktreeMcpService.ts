@@ -35,6 +35,7 @@ import * as DeclaredRepositories from "../project/DeclaredRepositories.ts";
 import { addRepositoryToThread } from "../project/ThreadRepositories.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import { projectUsesWorktrees } from "./toolkits/project/launchWorkspace.ts";
+import { removeWorktreeOrigin } from "../worktreeOrigin.ts";
 import { recordWorktreeOrigin } from "../worktreeOriginRecord.ts";
 
 export class WorktreeMcpService extends Context.Service<
@@ -368,6 +369,15 @@ const make = Effect.gen(function* () {
                   force: true,
                 }),
               ),
+            ),
+            Effect.andThen(
+              Option.isSome(fileSystem)
+                ? removeWorktreeOrigin(worktreePath).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+                    Effect.provideService(Path.Path, path),
+                    Effect.ignore,
+                  )
+                : Effect.void,
             ),
           ),
         ).pipe(Effect.ignoreCause({ log: true }));

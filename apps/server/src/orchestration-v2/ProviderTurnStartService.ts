@@ -739,6 +739,10 @@ export const layer: Layer.Layer<
           if (
             outcome._tag !== "BranchMissing" ||
             outcome.ownerRepository === null ||
+            !(yield* ThreadWorkspaceRestore.repositoryInProject(
+              outcome.ownerRepository,
+              workspaceRoot,
+            ).pipe(Effect.provide(worktreeRestoreContext))) ||
             !canStartOnFreshBranch({ ...projection, currentRunId: run.id }) ||
             (yield* readWorktreeSet(worktreePath).pipe(Effect.provide(worktreeRestoreContext))) !==
               null

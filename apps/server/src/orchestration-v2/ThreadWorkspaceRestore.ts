@@ -437,14 +437,17 @@ export const restoreMissingWorktree = Effect.fn("ThreadWorkspaceRestore.restoreM
       return { _tag: "Failed", repository, error };
     }
     const parentName = comparableFolder(path.basename(path.dirname(input.worktreePath)));
-    const owner =
+    // The project folder outranks a repository only known from the folders
+    // next to the missing one: another project can share that folder name.
+    const owners =
       path.basename(input.worktreePath) === input.branch.replace(/\//g, "-")
-        ? checked.find(
+        ? checked.filter(
             (candidate) =>
               candidate.authoritative &&
               comparableFolder(path.basename(candidate.repository)) === parentName,
           )
-        : undefined;
+        : [];
+    const owner = owners.find((candidate) => candidate.source === "project") ?? owners[0];
     return {
       _tag: "BranchMissing",
       checkedRepositories: checked.map((candidate) => candidate.repository),
@@ -455,6 +458,27 @@ export const restoreMissingWorktree = Effect.fn("ThreadWorkspaceRestore.restoreM
     };
   },
 );
+
+/**
+ * The repository is the project folder or sits inside it (a nested repository
+ * of an umbrella project). A fresh start is only made there: never in another
+ * project's repository or in a folder the project has left.
+ */
+export const repositoryInProject = (repository: string, workspaceRoot: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const real = (folder: string) =>
+      attemptOr(
+        () => fileSystem.realPath(folder),
+        () => path.resolve(folder),
+      );
+    const root = comparableFolder(yield* real(workspaceRoot));
+    const inner = comparableFolder(yield* real(repository));
+    if (root === inner) return true;
+    const relative = path.relative(root, inner);
+    return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+  });
 
 /** origin's default branch as last fetched (`refs/remotes/origin/HEAD`), read without git. */
 const originDefaultBranch = (workspaceRoot: string) =>

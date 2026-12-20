@@ -721,27 +721,43 @@ const ownerRecordFileSystem = (
   };
 };
 
-it("starts fresh in the recorded repository, not the project, for a thread that never ran", async () => {
+it("starts fresh in the recorded repository inside the project, not the project folder", async () => {
   const worktreePath = "/tmp/worktrees/studio/specweave-studio-0a1b2c3d";
   const { start, createWorktree, writeIfRunCurrent, recoveryRead } = deletedBranchHarness(
     worktreePath,
     {
       branch: freshBranch,
-      fileSystem: ownerRecordFileSystem(worktreePath, "/tmp/repos/studio", ["/tmp/repos/studio"]),
+      fileSystem: ownerRecordFileSystem(
+        worktreePath,
+        "/tmp/provider-turn-start-project/repositories/studio",
+        ["/tmp/provider-turn-start-project/repositories/studio"],
+      ),
     },
   );
   const error = await Effect.runPromise(Effect.flip(start));
 
   expect(error._tag).toBe("ProviderTurnStartError");
   expect(createWorktree.mock.calls.map(([input]) => input.cwd)).toEqual([
-    "/tmp/repos/studio",
-    "/tmp/repos/studio",
+    "/tmp/provider-turn-start-project/repositories/studio",
+    "/tmp/provider-turn-start-project/repositories/studio",
   ]);
   expect(createWorktree).toHaveBeenLastCalledWith(
     expect.objectContaining({ newRefName: freshBranch, path: worktreePath }),
   );
   expect(writeIfRunCurrent).not.toHaveBeenCalled();
   expect(recoveryRead).toHaveBeenCalled();
+});
+
+it("does not start fresh in a recorded repository outside the project", async () => {
+  const worktreePath = "/tmp/worktrees/studio/specweave-studio-0a1b2c3d";
+  const { start, createWorktree, writeIfRunCurrent } = deletedBranchHarness(worktreePath, {
+    branch: freshBranch,
+    fileSystem: ownerRecordFileSystem(worktreePath, "/tmp/repos/studio", ["/tmp/repos/studio"]),
+  });
+  await Effect.runPromise(start);
+
+  expect(createWorktree.mock.calls.map(([input]) => input.cwd)).toEqual(["/tmp/repos/studio"]);
+  expect(writeIfRunCurrent).toHaveBeenCalledTimes(1);
 });
 
 it("keeps the retries and tries no other clone when the recorded repository is unreachable", async () => {
