@@ -5,6 +5,7 @@ import {
   teamRulesTurnRefusal,
 } from "@specweave-studio/shared/teamRules";
 import { currentTeamRules, teamRulesForFolder } from "../teamRules/TeamRules.ts";
+import { isAutomatedProject } from "@specweave-studio/shared/projectOrigin";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import {
   advisorGuidance,
@@ -38,7 +39,12 @@ import {
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ServerConfig from "../config.ts";
 import { ensureProjectRuntimeRoot } from "../project/ProjectRuntimeRoot.ts";
-import { conversationIsNarrow, threadIsConversation } from "../project/assistantNarrowMode.ts";
+import {
+  conversationIsNarrow,
+  projectKeepsConversationsNarrow,
+  threadIsConversation,
+} from "../project/assistantNarrowMode.ts";
+import { isScratchWorkspaceRoot } from "../project/scratchProject.ts";
 import { providerEnforcesNoShell } from "@specweave-studio/contracts";
 import { makeProviderGitHubCredential } from "../sourceControl/providerGitHubCredential.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -325,6 +331,19 @@ export const layerFromProjectStore: Layer.Layer<
               thread: input.thread,
               driver,
             });
+        // Folder trust can start local programs. Exclude conversations the
+        // owner restricted even when the selected provider cannot enforce no-shell.
+        const mayTrustProjectRoot =
+          driver === "acpRegistry" &&
+          !advisorChild &&
+          !threadFolderProjectRead.failed &&
+          coordinatorProject?.workspaceRoot === cwd &&
+          !isAutomatedProject(coordinatorProject) &&
+          !(
+            threadIsConversation(input.thread) &&
+            projectKeepsConversationsNarrow(coordinatorProject)
+          ) &&
+          !(Option.isSome(serverConfig) && isScratchWorkspaceRoot(serverConfig.value.baseDir, cwd));
         const repositoryGitHub =
           narrow || advisorChild
             ? undefined
@@ -345,6 +364,7 @@ export const layerFromProjectStore: Layer.Layer<
           isCoordinator:
             coordinatorProject?.workspaceSettings?.coordinatorThreadId === input.thread.id,
           cwd,
+          ...(mayTrustProjectRoot ? { userProjectRoot: cwd } : {}),
           // An advisor only reads: the provider's read-only sandbox where it
           // has one, and nothing to approve because nothing may be written.
           ...(advisorChild

@@ -5,6 +5,7 @@ import {
   type ModelSelection,
   type OrchestrationV2AppThread,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
@@ -20,6 +21,7 @@ import type { ProviderInstance } from "../provider/ProviderDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { TeamRules, teamRulesOf } from "../teamRules/TeamRules.ts";
 import {
@@ -29,6 +31,11 @@ import {
 } from "@specweave-studio/shared/teamRules";
 
 const projectId = ProjectId.make("project:runtime-policy");
+const temporaryProjectId = ProjectId.make("project:temporary");
+const automatedProjectId = ProjectId.make("project:automated");
+const scratchProjectId = ProjectId.make("project:scratch");
+const fixtureProjectId = ProjectId.make("project:fixture");
+const registryInstanceId = ProviderInstanceId.make("acpRegistry");
 const personalProjectId = ProjectId.make("project:runtime-policy-personal");
 const unreadableProjectId = ProjectId.make("project:runtime-policy-unreadable");
 const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
@@ -84,6 +91,7 @@ const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArra
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
+    driverKind: ProviderDriverKind.make(instanceId),
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
@@ -92,6 +100,11 @@ const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   }) as ProviderInstance;
 
 const layerTest = RuntimePolicy.layerFromProjectStore.pipe(
+  Layer.provide(
+    Layer.succeed(ServerConfig.ServerConfig, {
+      baseDir: "/persi-data",
+    } as ServerConfig.ServerConfig["Service"]),
+  ),
   Layer.provideMerge(
     ServerSettings.layerTest({
       agentInstructions: "Environment rule",
@@ -121,13 +134,34 @@ const layerTest = RuntimePolicy.layerFromProjectStore.pipe(
               Option.some({
                 projectId: id,
                 title: "Project",
-                workspaceRoot: "/project-root",
+                workspaceRoot:
+                  id === scratchProjectId
+                    ? "/persi-data/scratch"
+                    : id === fixtureProjectId
+                      ? "/tmp/check"
+                      : "/project-root",
                 defaultModelSelection: null,
                 defaultThreadEnvMode: null,
                 autoPull: false,
                 faviconPath: null,
                 projectIcon: null,
                 scripts: [],
+                ...(id === temporaryProjectId
+                  ? {
+                      workspaceSettings: {
+                        ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+                        temporarySessionId: "test",
+                      },
+                    }
+                  : id === scratchProjectId || id === automatedProjectId
+                    ? {
+                        workspaceSettings: {
+                          ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+                          origin:
+                            id === scratchProjectId ? ("user" as const) : ("automated" as const),
+                        },
+                      }
+                    : {}),
                 ...(id === personalProjectId
                   ? {
                       workspaceSettings: {
@@ -259,6 +293,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         modelSelection,
       });
       assert.equal(resolved.cwd, "/project-root");
+      assert.isUndefined(resolved.userProjectRoot);
       assert.isTrue(resolved.manualWorktreesBlocked);
       assert.equal(
         resolved.agentInstructions,
@@ -333,10 +368,43 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         modelSelection,
       });
       assert.equal(resolved.cwd, "/project-worktree");
+      assert.isUndefined(resolved.userProjectRoot);
       // No worktree guard; its git refuses commits in the project folder's clones instead.
       assert.equal(resolved.manualWorktreesBlocked, "/project-root");
       assert.match(resolved.agentInstructions ?? "", /Environment rule[\s\S]*Project rule/);
     }),
+  );
+
+  it.effect(
+    "only offers workspace trust to ACP in a user project, outside restricted conversations",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* RuntimePolicy.RuntimePolicyV2;
+        const now = yield* DateTime.now;
+        const trust = (id: ProjectId, advisor = false, worktreePath: string | null = null) =>
+          policy
+            .resolve({
+              thread: {
+                ...makeThread({ now, projectId: id, worktreePath }),
+                ...(advisor ? { purpose: "advisor" as const } : {}),
+              },
+              modelSelection: { instanceId: registryInstanceId, model: "gemini-test" },
+            })
+            .pipe(Effect.map((resolved) => resolved.userProjectRoot));
+        assert.equal(yield* trust(projectId), "/project-root");
+        for (const id of [
+          scratchProjectId,
+          automatedProjectId,
+          temporaryProjectId,
+          fixtureProjectId,
+          personalProjectId,
+        ]) {
+          assert.isUndefined(yield* trust(id), id);
+        }
+        assert.isUndefined(yield* trust(projectId, true));
+        assert.isUndefined(yield* trust(projectId, false, "/different"));
+        assert.isUndefined(yield* trust(unreadableProjectId, false, "/project-root"));
+      }),
   );
 
   it.effect("narrows a personal-assistant conversation on Claude to no shell", () =>
