@@ -136,6 +136,8 @@ public final class LiveEngine: AppEngine {
   private var publishTask: Task<Void, Never>?
   /// Publishes again when the earliest connecting grace runs out.
   private var graceTask: Task<Void, Never>?
+  /// Publishes again when a row's state may next change with time alone.
+  private var statusTimeTask: Task<Void, Never>?
   private var pathMonitor: NWPathMonitor?
   private var lastPath: NWPath?
 
@@ -544,6 +546,21 @@ public final class LiveEngine: AppEngine {
     }
   }
 
+  /// Publishes when the earliest snooze ends, receipt expires or turn can
+  /// stall, so a quiet fleet's rows follow the clock as the desktop's do.
+  func scheduleStatusTimeChange(now: Date) {
+    statusTimeTask?.cancel()
+    statusTimeTask = nil
+    guard let wake = summaryCache.nextWake(after: now) else { return }
+    let delay = Duration.seconds(wake.timeIntervalSince(now))
+    statusTimeTask = Task { [weak self] in
+      try? await Task.sleep(for: delay)
+      guard !Task.isCancelled, let self else { return }
+      self.statusTimeTask = nil
+      self.publishNow()
+    }
+  }
+
   func publishNow() {
     publishTask?.cancel()
     publishTask = nil
@@ -573,10 +590,12 @@ public final class LiveEngine: AppEngine {
       if let value = replyStyles(entry) { styles[entry.environmentId] = value }
     })
 
+    // One clock reading for the rows and the wake-up, so a change falling between two readings is not lost.
+    let statusNow = Date()
     let output = ShellSummaries.build(entries.map { entry in
       // A live list replaces the saved one wholesale, so a reconnect never doubles rows.
       ShellSummaries.Machine(environmentId: entry.environmentId, label: entry.label, online: entry.isOnline, canOperate: entry.canOperate, settling: entry.isSettling(at: now), snapshot: entry.snapshot ?? entry.cachedSnapshot, projectOrder: entry.settings?.sidebarProjectOrder, scratchWorkspaceRoot: entry.config?.scratchWorkspaceRoot, lastSeenAt: entry.lastSeenAt, providers: entry.config?.providers ?? [])
-    }, names: fleetNames, nicknames: nicknames, colors: colors, home: fleetHome, includeAide: aideEnabled, aideChoice: aideSeats.choice, cache: summaryCache)
+    }, names: fleetNames, nicknames: nicknames, colors: colors, home: fleetHome, includeAide: aideEnabled, aideChoice: aideSeats.choice, cache: summaryCache, now: statusNow)
     // Automatic keeps the seat it talks to: remember it once its machine is online.
     var choice = aideSeats.choice
     choice.last.merge(output.aideTalk) { _, talk in talk }
@@ -587,6 +606,7 @@ public final class LiveEngine: AppEngine {
     assign(model, \.projects, output.projects)
     assign(model, \.threadsByProject, output.threadsByProject)
     assign(model, \.recentThreads, output.recentThreads)
+    scheduleStatusTimeChange(now: statusNow)
     assign(model, \.devices, entries.reduce(into: [:]) { devices, entry in
       // An offline machine's last state is stale, so it offers no devices.
       if entry.record.enabled, entry.isOnline, let value = entry.devices { devices[entry.environmentId] = value }

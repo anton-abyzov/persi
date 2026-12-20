@@ -906,7 +906,8 @@ private struct ChatScreen: View {
   private var workingAgents: Int {
     switch target {
     case let .aide(project), let .project(project):
-      return model.threads(in: project).count { $0.activity == .working }
+      // "N agents working" tells working from not only: waiting counts.
+      return model.threads(in: project).count(where: \.countsAsWorking)
     case .thread:
       return session.rows.count(where: \.isRunningSubagent)
     }

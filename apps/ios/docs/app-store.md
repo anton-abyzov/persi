@@ -146,7 +146,7 @@ To review without a computer, use the built-in sample data:
 1. Launch the app. The welcome screen opens.
 2. Tap "Explore with sample data" at the bottom of the screen. A "Sample data" bar stays at the top; tap Exit there to leave.
 3. Persi, the personal assistant, opens as a chat. Tap the menu button (top left) for the drawer with projects, recent threads and settings (gear, bottom left).
-4. Tap SpecWeave to open its coordinator chat, then the Threads button (top right) to see threads grouped as Needs you, Working and Idle.
+4. Tap SpecWeave to open its coordinator chat, then the Threads button (top right) to see threads grouped as Needs you, Failed, Working and Finished.
 5. Open "Release 3.1 checklist" to see an approval card with Approve, For session and Deny. The ... menu has Pin, Resolve, Mark unread and Archive.
 6. Tap the project title at the top of a project chat for project settings. Tap the gear in the drawer for global settings and the list of machines.
 
@@ -190,7 +190,7 @@ To send feedback, take a screenshot in the app and tap Share Beta Feedback.
 1. `01-aide-chat`: Persi's morning summary across machines
 2. `02-drawer-projects`: drawer with Persi, projects and recent threads
 3. `03-thread-approval`: a thread with an approval card
-4. `04-threads-overview`: a project's threads grouped as Needs you, Working and Idle
+4. `04-threads-overview`: a project's threads grouped as Needs you, Failed, Working and Finished
 5. `05-project-settings`: project name, goal, instructions and pause
 6. `06-settings-machines`: machines, defaults for new threads and appearance
 

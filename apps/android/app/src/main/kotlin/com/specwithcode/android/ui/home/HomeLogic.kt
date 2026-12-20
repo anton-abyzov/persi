@@ -1,11 +1,15 @@
 package com.specwithcode.android.ui.home
 
 import com.specwithcode.sync.AppState
+import com.specwithcode.sync.CanonicalGroup
+import com.specwithcode.sync.CanonicalState
 import com.specwithcode.sync.MachineNickname
 import com.specwithcode.sync.ProjectKind
 import com.specwithcode.sync.ProjectRef
 import com.specwithcode.sync.ProjectSummary
-import com.specwithcode.sync.ThreadActivity
+import com.specwithcode.sync.ProjectThreadSections
+import com.specwithcode.sync.ThreadSection
+import com.specwithcode.sync.ThreadStatusGroups
 import com.specwithcode.sync.ThreadSummary
 import java.time.Duration
 import java.time.Instant
@@ -59,43 +63,20 @@ data class SearchResults(val projects: List<ProjectSummary>, val threads: List<T
     }
 }
 
-/** A project's threads grouped by what they need, as the iPhone's `ThreadGroups`. */
-data class ThreadGroups(
-    /** Waiting for an answer, or failed. */
-    val needsYou: List<ThreadSummary> = emptyList(),
-    /** Running, or waiting on subagents, CI, a review or a merge. */
-    val working: List<ThreadSummary> = emptyList(),
-    val offline: List<ThreadSummary> = emptyList(),
-    val idle: List<ThreadSummary> = emptyList(),
-    val resolved: List<ThreadSummary> = emptyList(),
-) {
-    val isEmpty: Boolean get() = needsYou.isEmpty() && working.isEmpty() && offline.isEmpty() && idle.isEmpty() && resolved.isEmpty()
+/**
+ * A project's threads in the shared status groups ([ThreadStatusGroups.ordered]), empty groups
+ * left out. A query keeps only matching threads.
+ */
+data class ThreadGroups(val sections: List<ThreadSection>) {
+    val isEmpty: Boolean get() = sections.isEmpty()
+
+    /** The threads in [group], in list order; empty when the group is hidden. */
+    operator fun get(group: CanonicalGroup): List<ThreadSummary> = sections.firstOrNull { it.group == group }?.threads ?: emptyList()
 
     companion object {
         fun of(threads: List<ThreadSummary>, query: String = ""): ThreadGroups {
             val needle = query.trim()
-            val needsYou = mutableListOf<ThreadSummary>()
-            val working = mutableListOf<ThreadSummary>()
-            val offline = mutableListOf<ThreadSummary>()
-            val idle = mutableListOf<ThreadSummary>()
-            val resolved = mutableListOf<ThreadSummary>()
-            val order = compareBy<ThreadSummary> { !it.isPinned }.thenByDescending { it.activityAt }
-                .thenBy { it.ref.environmentId }.thenBy { it.ref.threadId }
-            for (thread in threads.sortedWith(order)) {
-                if (needle.isNotEmpty() && !thread.matches(needle)) continue
-                when {
-                    !thread.machineOnline -> (if (thread.isResolved) resolved else offline) += thread
-                    thread.isUnknown -> (if (thread.isResolved) resolved else idle) += thread
-                    thread.activity == ThreadActivity.NeedsYou -> needsYou += thread
-                    thread.activity == ThreadActivity.Working -> working += thread
-                    thread.waitsOnUser -> needsYou += thread
-                    thread.isResolved -> resolved += thread
-                    thread.waitReason != null -> working += thread
-                    thread.activity == ThreadActivity.Failed -> needsYou += thread
-                    else -> idle += thread
-                }
-            }
-            return ThreadGroups(needsYou, working, offline, idle, resolved)
+            return ThreadGroups(ProjectThreadSections.of(threads) { needle.isEmpty() || it.matches(needle) })
         }
     }
 }
@@ -133,7 +114,7 @@ fun AppState.threadMachines(project: ProjectSummary, threads: List<ThreadSummary
 /** "28m" at a row's edge: how long it has worked, else how long since it last changed. Null while its machine is unreachable. */
 fun ThreadSummary.age(now: Instant = Instant.now()): String? {
     if (isUnknown) return null
-    val since = if (activity == ThreadActivity.Working && !isResolved) workStartedAt ?: updatedAt else updatedAt
+    val since = if (state == CanonicalState.Working) workStartedAt ?: updatedAt else updatedAt
     val seconds = Duration.between(since, now).seconds.coerceAtLeast(0)
     return when {
         seconds < 60 -> "now"
@@ -149,8 +130,8 @@ fun ThreadSummary.overviewNote(showsMachine: Boolean): String? {
     val machine = if (showsMachine || placement.runsOn != null || isUnknown) placement.label else null
     val status = when {
         isUnknown -> null
-        activity == ThreadActivity.Working && !isResolved -> planProgress?.let { "${it.completed}/${it.total} tasks" }
-        activity == ThreadActivity.Failed && !isResolved -> "Failed" + (preview?.let { " · $it" } ?: "")
+        state == CanonicalState.Working -> planProgress?.let { "${it.completed}/${it.total} tasks" }
+        state == CanonicalState.Failed -> "Failed" + (preview?.let { " · $it" } ?: "")
         else -> preview
     }
     return listOfNotNull(machine, status).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { null }

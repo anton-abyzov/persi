@@ -421,8 +421,15 @@ public final class WatchBridge {
   /// A thread can arrive in recents, linked project lists and snapshots from
   /// multiple machines. Keep its newest state and the route that supplied it.
   private func currentThreads() -> [ThreadSummary] {
+    Self.current(model.recentThreads + model.threadsByProject.values.flatMap(\.self))
+  }
+
+  /// Each thread once, newest copy first, without the ones the desktop calls
+  /// resolved: a settled time alone is finished and stays, and a thread
+  /// asking after it was resolved needs you and stays.
+  static func current(_ threads: [ThreadSummary]) -> [ThreadSummary] {
     var latest: [String: ThreadSummary] = [:]
-    for thread in model.recentThreads + model.threadsByProject.values.flatMap(\.self) {
+    for thread in threads {
       if let old = latest[thread.ref.threadId] {
         let oldRank = (old.updatedAt, old.activityAt, old.machineOnline ? 1 : 0, old.ref.environmentId)
         let newRank = (thread.updatedAt, thread.activityAt, thread.machineOnline ? 1 : 0, thread.ref.environmentId)
@@ -444,14 +451,15 @@ public final class WatchBridge {
     )
   }
 
-  private static func row(_ thread: ThreadSummary) -> WatchThread {
+  static func row(_ thread: ThreadSummary) -> WatchThread {
     let place = [thread.projectTitle, thread.machineLabel].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
     return WatchThread(
       target: WatchTarget(kind: .thread, environmentId: thread.ref.environmentId, itemId: thread.ref.threadId),
       title: WatchText.cap(thread.title, WatchLimits.title),
       subtitle: WatchText.cap(place, WatchLimits.title),
       needsYou: thread.needsAttention,
-      working: thread.activity == .working,
+      // The Watch tells working from not working only: waiting counts as working.
+      working: thread.countsAsWorking,
       updatedAt: thread.activityAt
     )
   }

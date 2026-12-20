@@ -456,6 +456,7 @@ struct ProjectStatusGlyphs: View {
   static func spoken(_ project: ProjectSummary) -> String {
     var parts: [String] = []
     if project.workingCount > 0 { parts.append("\(project.workingCount) working") }
+    if project.waitingCount > 0 { parts.append("\(project.waitingCount) waiting") }
     if project.hasUnread { parts.append("Unread") }
     if project.paused { parts.append("Paused") }
     if project.showsMachineOffline { parts.append("\(project.machineLabel) offline") }
@@ -469,10 +470,19 @@ struct ProjectStatusGlyphs: View {
 struct RecentThreadGlyph: View {
   let thread: ThreadSummary
 
+  /// The states a recent row marks; every other state is quiet, and a quiet
+  /// row shows its unread dot.
+  static func isQuiet(_ thread: ThreadSummary) -> Bool {
+    switch thread.state {
+    case .needsYou, .working, .waiting, .failed: false
+    default: true
+    }
+  }
+
   var body: some View {
     HStack(spacing: WeaveSpacing.s2) {
-      if thread.isUnread, thread.displayActivity == .idle { UnreadDot() }
-      switch thread.displayActivity {
+      if thread.isUnread, Self.isQuiet(thread) { UnreadDot() }
+      switch thread.state {
       case .needsYou where thread.asksForAccess:
         Image(systemName: "hand.raised")
           .font(.system(size: 14, weight: .medium))
@@ -480,32 +490,39 @@ struct RecentThreadGlyph: View {
           .accessibilityHidden(true)
       case .needsYou: StatusDot(.needsYou).accessibilityHidden(true)
       case .working: StatusDot(.working).accessibilityHidden(true)
+      // Waiting on CI, a review or another thread: not working, not idle.
+      case .waiting:
+        Image(systemName: "hourglass")
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(Color.weave.iris)
+          .accessibilityHidden(true)
       case .failed:
         Image(systemName: "exclamationmark.triangle")
           .font(.system(size: 15, weight: .regular))
           .foregroundStyle(Color.weave.fail)
           .accessibilityHidden(true)
-      case .idle: EmptyView()
+      default: EmptyView()
       }
     }
   }
 
   static func symbol(for thread: ThreadSummary) -> String {
     if thread.isUnknown { return "questionmark.circle" }
-    return switch thread.displayActivity {
+    return switch thread.state {
     case .needsYou: "hand.raised"
     case .working: "ellipsis.bubble"
+    case .waiting: "hourglass"
     case .failed: "exclamationmark.bubble"
-    case .idle: thread.isPinned ? "pin" : "bubble.left"
+    default: thread.isPinned ? "pin" : "bubble.left"
     }
   }
 
   static func tint(for thread: ThreadSummary) -> Color? {
-    thread.displayActivity == .idle ? Color.weave.muted : Color.weave.ink
+    isQuiet(thread) ? Color.weave.muted : Color.weave.ink
   }
 
   static func spoken(_ thread: ThreadSummary) -> String {
-    var parts = [thread.isResolved ? "Resolved" : thread.isUnknown ? "Unknown" : thread.displayActivity.label]
+    var parts = [thread.state.label]
     if let wait = thread.accessWaitLine { parts.append(wait) }
     parts.append(ProjectOverviewView.spokenPlacement(thread.placement))
     if let project = thread.projectTitle { parts.append(project) }

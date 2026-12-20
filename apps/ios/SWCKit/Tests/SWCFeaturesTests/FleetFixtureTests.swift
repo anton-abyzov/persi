@@ -144,6 +144,20 @@ struct FleetFixtureTests {
     let rows = model.threads(in: docs.ref)
     #expect(!rows.isEmpty)
     #expect(rows.allSatisfy { $0.placement.unknown?.machine == "Travel laptop" && $0.placement.unknown?.lastSeenAt != nil })
-    #expect(ThreadGroups(rows).offline.count == rows.filter { !$0.isResolved }.count)
+    #expect(ThreadGroups(rows).threads(in: .unknown).count == rows.filter { !$0.isResolved }.count)
+  }
+
+  /// The screenshot fixture for the project list shows the desktop's busy
+  /// groups, and one failure on each side of the 7-day fold.
+  @Test func threadListsScenarioShowsEveryBusyGroupAndTheFailedFold() throws {
+    let model = make(.threadLists)
+    let project = try #require(model.projects.first { $0.title == "SpecWeave" })
+    let groups = ThreadGroups(model.threads(in: project.ref))
+    // The order is the shared one; only which groups hold threads is pinned here.
+    let present: Set<CanonicalThreadGroup> = [.needsYou, .working, .waiting, .failed, .finished, .resolved]
+    #expect(groups.groups.map(\.group) == CanonicalThreadGroup.ordered.map(\.group).filter(present.contains))
+    let split = FailedFold.split(groups.threads(in: .failed), failedAt: \.failedAt, now: .now)
+    #expect(split.recent.map(\.ref.threadId) == ["t-lint"])
+    #expect(split.older.map(\.ref.threadId) == ["t-flaky"])
   }
 }

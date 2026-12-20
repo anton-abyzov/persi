@@ -5,6 +5,8 @@ on:
     paths:
       - apps/ios/**
       - packages/shared/src/threadList.cases.json
+      - packages/shared/src/threadStatusCases/**
+      - packages/shared/src/threadStatusGroups.json
       - .github/workflows/ios-device-layout.yml
   workflow_dispatch:
 
@@ -78,7 +80,7 @@ jobs:
 
       - name: Layout, thread, Markdown and transcript tests
         working-directory: apps/ios/SWCKit
-        run: swift test --filter "LayoutClassTests|ChatKindTests|ConnectTests|ConnectEngineTests|PhoneRemoval|NotificationReconcileTests|DeliveredNotificationsTests|ThreadListCasesTests|SidebarSelectionTests|OverviewSpeechTests|FleetRowTests|WatchBridgeTests|ActivityTests|LogicTests|ModelChoicesTests|ThreadIdentityTests|WatchWireTests|ComposerDraftTests|LastOpenedTests|MarkdownMediaTests|TranscriptWindowTests|PromptSuggestionSyncTests|chatSessionPromptSuggestion"
+        run: swift test --filter "LayoutClassTests|ChatKindTests|ConnectTests|ConnectEngineTests|PhoneRemoval|NotificationReconcileTests|DeliveredNotificationsTests|ThreadListCasesTests|ThreadStatusCasesTests|CanonicalStatusTests|NeedsYouCountTests|ResolvedAndCountsTests|ShellSummariesTests|SidebarSelectionTests|OverviewSpeechTests|FleetRowTests|WatchBridgeTests|ActivityTests|LogicTests|ModelChoicesTests|ThreadIdentityTests|WatchWireTests|ComposerDraftTests|LastOpenedTests|MarkdownMediaTests|TranscriptWindowTests|PromptSuggestionSyncTests|chatSessionPromptSuggestion"
 
       - name: Layout tests at every phone width
         id: layout

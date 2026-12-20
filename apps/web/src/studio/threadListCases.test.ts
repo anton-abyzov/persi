@@ -6,36 +6,9 @@ import { describe, expect, it } from "vite-plus/test";
 import { logicalProjectThreads } from "./projectDomain";
 import { projectThreadGroup } from "./projectWorkspaceModel";
 
-type ThreadGroup = ReturnType<typeof projectThreadGroup>;
-
-/**
- * The shared iOS fixture still uses the legacy 5-group taxonomy where Failed,
- * Stopped, Planned, and Finished collapse into "Idle". Web classifies those
- * into the 9 canonical groups; map them back when checking iPhone parity.
- */
-function legacyIphoneGroup(group: ThreadGroup): string {
-  switch (group) {
-    case "Failed":
-    case "Stopped":
-    case "Planned":
-    case "Finished":
-      return "Idle";
-    case "Unknown":
-      return "Offline";
-    default:
-      return group;
-  }
-}
-
-const CANONICAL_ATTENTION_GROUPS: Readonly<Record<string, ThreadGroup>> = {
-  "provider failure": "Failed",
-  "interrupted with an empty queue": "Stopped",
-  "held after Stop": "Stopped",
-  "handed off after a limit": "Failed",
-};
 import { modelLabel, type ProviderNameSource } from "./shellModel";
 
-// One project's thread list, shared with the iPhone
+// One project's thread list, shared with the iPhone and Android
 // (apps/ios/SWCKit/Tests/SWCFeaturesTests/ThreadListCasesTests.swift): which
 // threads are listed, the group each sits in and the line under its title.
 
@@ -109,14 +82,12 @@ describe("thread list, shared cases", () => {
     true,
   );
 
-  it.each(cases.attention)("groups $name like the iPhone", (input) => {
+  it.each(cases.attention)("groups $name like the phones", (input) => {
     const row = shell(
       threads.find((thread) => thread.id === "thr_login")!,
       input,
     );
-    const group = projectThreadGroup(row);
-    expect(group).toBe(CANONICAL_ATTENTION_GROUPS[input.name] ?? input.group);
-    expect(legacyIphoneGroup(group)).toBe(input.group);
+    expect(projectThreadGroup(row)).toBe(input.group);
   });
 
   it("lists the threads the iPhone lists", () => {
@@ -131,9 +102,7 @@ describe("thread list, shared cases", () => {
   it.each(threads.filter((thread) => thread.listed))("groups and labels $name", (thread) => {
     const row = listed.find((candidate) => candidate.id === thread.id);
     expect(row).toBeDefined();
-    const group = projectThreadGroup(row!);
-    expect(group).toBe(thread.group === "Idle" ? "Planned" : thread.group);
-    expect(legacyIphoneGroup(group)).toBe(thread.group);
+    expect(projectThreadGroup(row!)).toBe(thread.group);
     expect(
       modelLabel(providers.get(thread.provider) ?? null, thread.provider, thread.model).full,
     ).toBe(thread.label);

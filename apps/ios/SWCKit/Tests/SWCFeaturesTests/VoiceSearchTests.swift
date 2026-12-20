@@ -129,7 +129,7 @@ struct VoiceSearchRankingTests {
   @Test func aProjectsThreadFinderUsesTheSameMeaning() {
     let threads = [thread("target", "Push alerts on iOS", daysAgo: 2), thread("other", "Recipe import", daysAgo: 1)]
     let groups = ThreadGroups(threads, query: "iphone notifications", now: now)
-    #expect(groups.idle.map(\.ref.threadId) == ["target"])
+    #expect(groups.threads(in: .planned).map(\.ref.threadId) == ["target"])
   }
 }
 

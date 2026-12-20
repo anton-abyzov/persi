@@ -3,17 +3,15 @@ import Synchronization
 import SWCWire
 
 extension ThreadSummary {
-  /// The same attention rule for lists, counts, toolbar buttons and Watch rows.
-  public var needsAttention: Bool {
-    !isResolved && !showsMachineOffline && !isUnknown &&
-      (activity == .needsYou || (activity != .working && waitsOnUser))
-  }
+  /// The same attention rule for lists, counts, badges, notification clearing
+  /// and Watch rows: exactly the threads the desktop says need you. A failed
+  /// run or a held queue alone is not one.
+  public var needsAttention: Bool { state == .needsYou }
 
-  /// An actionable decision takes precedence over an underlying error in a row.
-  public var displayActivity: ThreadActivity {
-    if isResolved || showsMachineOffline || isUnknown { return .idle }
-    return needsAttention ? .needsYou : activity
-  }
+  /// For a surface that only tells working from not working (the Watch's
+  /// working flag, the "N agents" chip): the desktop's working or waiting.
+  /// Project rows count working and waiting apart, from `state`.
+  public var countsAsWorking: Bool { state == .working || state == .waiting }
 }
 
 /// "1 needs you", "2 need you": the one way a count of attention is said.

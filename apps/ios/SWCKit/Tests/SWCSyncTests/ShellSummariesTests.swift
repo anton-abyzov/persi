@@ -916,17 +916,36 @@ import SWCWire
     #expect(output.recentThreads.last?.ref.threadId == "t5")
   }
 
+  /// The row's spinner and "N working" count the desktop's working and
+  /// waiting threads; a thread that needs you is not at work.
   @Test func projectCountsWorkAndUnread() throws {
     var working = try TestData.thread(id: "w")
+    working.latestRunId = "run-w"
+    working.activeRunId = "run-w"
     working.status = .running
-    var waiting = try TestData.thread(id: "q")
-    waiting.pendingRuntimeRequest = PendingRuntimeRequestSummary(id: "r", kind: .command, createdAt: Date())
+    var lead = try TestData.thread(id: "l")
+    lead.latestRunId = "run-l"
+    lead.status = .completed
+    var child = try TestData.thread(id: "c")
+    child.lineage = ThreadLineage(parentThreadId: "l", relationshipToParent: .subagent, rootThreadId: "l")
+    child.latestRunId = "run-c"
+    child.activeRunId = "run-c"
+    child.status = .running
+    child.updatedAt = Date()
+    var asks = try TestData.thread(id: "q")
+    asks.pendingRuntimeRequest = PendingRuntimeRequestSummary(id: "r", kind: .command, createdAt: Date())
     var unread = try TestData.thread(id: "u")
     unread.latestRunCompletedAt = TestData.date("2026-10-18T06:10:00.000Z")
     unread.lastVisitedAt = TestData.date("2026-10-18T06:00:00.000Z")
-    let output = ShellSummaries.build([machine("env", threads: [working, waiting, unread], projects: [try TestData.project()])])
+    let output = ShellSummaries.build([machine("env", threads: [working, lead, child, asks, unread], projects: [try TestData.project()])])
     let project = try #require(output.projects.first)
-    #expect(project.workingCount == 2)
+    let states = Dictionary(uniqueKeysWithValues: (output.threadsByProject[project.ref] ?? []).map { ($0.ref.threadId, $0.state) })
+    #expect(states["w"] == .working)
+    #expect(states["l"] == .waiting)
+    #expect(states["q"] == .needsYou)
+    // Working and waiting are counted apart, as the desktop sidebar does.
+    #expect(project.workingCount == 1)
+    #expect(project.waitingCount == 1)
     #expect(project.hasUnread)
     #expect(project.machineLabel == "ENV")
   }
@@ -1086,8 +1105,11 @@ import SWCWire
 
   @Test func theLinkedRowSumsItsSeatsCounts() throws {
     var machines = try fleet(runner: studio)
-    machines[0].snapshot?.threads[0].status = .running
-    machines[1].snapshot?.threads[0].status = .running
+    for index in 0..<2 {
+      machines[index].snapshot?.threads[0].latestRunId = "run-\(index)"
+      machines[index].snapshot?.threads[0].activeRunId = "run-\(index)"
+      machines[index].snapshot?.threads[0].status = .running
+    }
     machines[1].snapshot?.threads[0].latestRunCompletedAt = TestData.date("2026-11-24T10:00:00.000Z")
     machines[1].snapshot?.threads[0].lastVisitedAt = TestData.date("2026-11-24T09:00:00.000Z")
     let row = try #require(ShellSummaries.build(machines).aide)
