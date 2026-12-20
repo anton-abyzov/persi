@@ -1,5 +1,6 @@
 package com.specwithcode.sync
 
+import com.specwithcode.wire.ActorKind
 import com.specwithcode.wire.ShellSnapshot
 import com.specwithcode.wire.ThreadShell
 import com.specwithcode.wire.WireJson
@@ -158,6 +159,18 @@ class ThreadStatusCasesTest {
         for (scenario in scenarios) {
             val rows = rowsOf(scenario).values.toList()
             assertEquals(needsYouRows(rows).size, needsYouCount(rows), scenario.getValue("name").jsonPrimitive.content)
+        }
+    }
+
+    /**
+     * A subagent's ask reaches the listed thread above it, whoever made that thread. The desktop
+     * lists a person's own thread only in a linked project, so no shared case covers this.
+     */
+    @Test fun aSubagentsAskReachesAPersonsOwnThread() {
+        val shells = shellsOf(scenario("subagent asks for approval"))
+        for (maker in listOf(ActorKind.User, ActorKind.Agent)) {
+            val made = shells.map { if (it.id == "thr_lead_child_asks") it.copy(createdBy = maker) else it }
+            assertEquals(CanonicalGroup.NeedsYou, rows(made, online = true).getValue("thr_lead_child_asks").group, "made by $maker")
         }
     }
 
