@@ -110,9 +110,12 @@ export function CloudEnvironmentConnectRows({
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
-  const refreshDiscoveryWhenIdle = useEffectEvent(async () => {
+  const refreshRelayEnvironmentsDue = useAtomCommand(relayEnvironmentDiscovery.refreshDue, {
+    reportFailure: false,
+  });
+  const refreshDiscoveryWhenIdle = useEffectEvent(async (due: boolean) => {
     if (environmentsState.refreshing || environmentsState.offline) return;
-    await refreshRelayEnvironments();
+    await (due ? refreshRelayEnvironmentsDue() : refreshRelayEnvironments());
   });
   const connectRelayEnvironment = useCallback(
     (environment: RelayClientEnvironmentRecord) =>
@@ -254,24 +257,26 @@ export function CloudEnvironmentConnectRows({
     const schedule = () => {
       clearTimeout(timer);
       if (!disposed && visible()) {
-        timer = setTimeout(() => void refresh(), EMPTY_DISCOVERY_REFRESH_INTERVAL_MS);
+        // The poll waits for a machine to be listed, so it probes only those due.
+        timer = setTimeout(() => void refresh(true), EMPTY_DISCOVERY_REFRESH_INTERVAL_MS);
       }
     };
-    const refresh = async () => {
+    const refresh = async (due: boolean) => {
       if (disposed || pending || !visible()) return;
       clearTimeout(timer);
       pending = true;
       try {
-        await refreshDiscoveryWhenIdle();
+        await refreshDiscoveryWhenIdle(due);
       } finally {
         pending = false;
         schedule();
       }
     };
-    const onFocus = () => void refresh();
+    // Coming back to the app checks every machine again.
+    const onFocus = () => void refresh(false);
     const onVisibilityChange = () => {
       clearTimeout(timer);
-      if (visible()) void refresh();
+      if (visible()) void refresh(false);
     };
 
     schedule();

@@ -1668,6 +1668,7 @@ const layerMakeServer = Layer.unwrap(
     const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
       Effect.gen(function* () {
         const cloudLink = yield* CloudLink.CloudLink;
+        const phoneRevocation = yield* ConnectPhoneRevocation.ConnectPhoneRevocation;
         const releaseManagedTunnel = cloudLink.releaseManagedTunnelOnShutdown().pipe(
           Effect.timeout("10 seconds"),
           Effect.tap((released) =>
@@ -1727,6 +1728,10 @@ const layerMakeServer = Layer.unwrap(
                       Schedule.jittered,
                     ),
                   }),
+                  // After the retries: a refused credential may mean a deregistration.
+                  Effect.tapError(
+                    ConnectPhoneRevocation.requestSyncOnRefusedRecovery(phoneRevocation),
+                  ),
                   Effect.tap((recovered) =>
                     recovered
                       ? Effect.logInfo("Studio Connect managed tunnel recovered")
@@ -1982,9 +1987,10 @@ const layerMakeServer = Layer.unwrap(
       layerTailscaleServe,
       layerPortOwnershipCheck,
       layerCloudDesiredLinkReconcile,
-      // Ends sessions of Connect phones removed while this computer was offline.
+      // Sends the phone removals the relay has not recorded yet.
       ConnectPhoneRevocation.layerStartupSync,
-      // Forgets the link of a machine its owner deregistered from another device.
+      // Ends sessions of Connect phones removed elsewhere, and forgets the link of a
+      // machine its owner deregistered from another device.
       ConnectLinkWatch.layerWatch,
       HeapSnapshot.layer,
       // Watches the event loop from another thread; arms once the server is active.

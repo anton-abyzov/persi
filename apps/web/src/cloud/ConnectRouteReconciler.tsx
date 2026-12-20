@@ -74,6 +74,11 @@ export function ConnectRouteReconciler() {
     label: "Refresh Persi machines",
     reportFailure: false,
   });
+  // The timer reads only the listed ids, so it probes only machines that are due.
+  const refreshDiscoveryDue = useAtomCommand(relayEnvironmentDiscovery.refreshDue, {
+    label: "Refresh Persi machines",
+    reportFailure: false,
+  });
   const inFlightRef = useRef<Set<string>>(new Set());
   // Adds per machine this session. The registry accepts some machines without
   // adding a route (desktop-managed backends), so adds are capped.
@@ -239,9 +244,9 @@ export function ConnectRouteReconciler() {
     ).length > 0;
   useEffect(() => {
     if (!anyUnreachable) return;
-    const timer = setInterval(() => void refreshDiscovery(), UNREACHABLE_REFRESH_MS);
+    const timer = setInterval(() => void refreshDiscoveryDue(), UNREACHABLE_REFRESH_MS);
     return () => clearInterval(timer);
-  }, [anyUnreachable, refreshDiscovery]);
+  }, [anyUnreachable, refreshDiscoveryDue]);
 
   return <GrantedAccountMachines snapshot={fleetSnapshot} />;
 }

@@ -182,6 +182,7 @@ describe("updateOutdatedHost", () => {
                   RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
                 ),
                 refresh: Effect.void,
+                refreshDue: Effect.void,
               }),
             ),
             Layer.succeed(HttpClient.HttpClient, httpClient),
@@ -258,6 +259,7 @@ describe("updateOutdatedHost", () => {
                   RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
                 ),
                 refresh: Effect.void,
+                refreshDue: Effect.void,
               }),
             ),
             Layer.succeed(

@@ -13,8 +13,10 @@ const discovery = vi.hoisted(() => ({
   state: null as Discovery.RelayEnvironmentDiscoveryState | null,
   listeners: new Set<() => void>(),
   refreshCommand: Symbol("refresh"),
+  refreshDueCommand: Symbol("refreshDue"),
   registerCommand: Symbol("register"),
   refresh: vi.fn<() => Promise<AtomCommandResult<void, never>>>(),
+  refreshDue: vi.fn<() => Promise<AtomCommandResult<void, never>>>(),
   register: vi.fn(),
   listEnvironments: vi.fn<() => Promise<DiscoveredEnvironments>>(),
 }));
@@ -22,14 +24,21 @@ const discovery = vi.hoisted(() => ({
 // 1724: the "Approve from" button reads this machine's fleet; its own test covers it.
 vi.mock("../devices/ApproveFromFleetMachine", () => ({ ApproveFromFleetMachine: () => null }));
 vi.mock("~/state/relay", () => ({
-  relayEnvironmentDiscovery: { refresh: discovery.refreshCommand },
+  relayEnvironmentDiscovery: {
+    refresh: discovery.refreshCommand,
+    refreshDue: discovery.refreshDueCommand,
+  },
 }));
 vi.mock("~/connection/catalog", () => ({
   environmentCatalog: { register: discovery.registerCommand },
 }));
 vi.mock("~/state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) =>
-    command === discovery.refreshCommand ? discovery.refresh : discovery.register,
+    command === discovery.refreshCommand
+      ? discovery.refresh
+      : command === discovery.refreshDueCommand
+        ? discovery.refreshDue
+        : discovery.register,
 }));
 vi.mock("~/state/environments", async () => {
   const { useSyncExternalStore } = await import("react");
@@ -148,12 +157,15 @@ beforeEach(() => {
   };
   discovery.listEnvironments.mockReset().mockResolvedValue(new Map());
   discovery.register.mockReset().mockResolvedValue(AsyncResult.success(undefined));
-  discovery.refresh.mockReset().mockImplementation(async () => {
+  // Both list the same way; only which machines the service probes differs.
+  const listAndPublish = async () => {
     publish({ environments: new Map(), refreshing: true, offline: false, error: Option.none() });
     const environments = await discovery.listEnvironments();
     publish({ environments, refreshing: false, offline: false, error: Option.none() });
     return AsyncResult.success(undefined);
-  });
+  };
+  discovery.refresh.mockReset().mockImplementation(listAndPublish);
+  discovery.refreshDue.mockReset().mockImplementation(listAndPublish);
 });
 
 afterEach(async () => {
@@ -323,6 +335,9 @@ describe("cloud onboarding discovery", () => {
     expect(renderer!.root.findByType("button").children).toEqual(["Add"]);
     await advance(30_000);
     expect(discovery.listEnvironments).toHaveBeenCalledTimes(2);
+    // Mount checks every machine; the empty poll probes only those due.
+    expect(discovery.refresh).toHaveBeenCalledTimes(1);
+    expect(discovery.refreshDue).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a discovered computer visible when it is added to the browser", async () => {
@@ -362,6 +377,9 @@ describe("cloud onboarding discovery", () => {
       page.dispatchEvent(new Event("visibilitychange"));
     });
     expect(discovery.listEnvironments).toHaveBeenCalledTimes(1);
+    // Coming back to the page checks every machine again.
+    expect(discovery.refresh).toHaveBeenCalledTimes(1);
+    expect(discovery.refreshDue).not.toHaveBeenCalled();
 
     page.visibilityState = "hidden";
     page.dispatchEvent(new Event("visibilitychange"));

@@ -380,8 +380,10 @@ To remove an environment from Persi, open the account menu and choose
 **Deregister**. This
 revokes its cloud access and frees its host space even when the environment is
 offline or has been wiped. It also works while the environment is online: its
-address stops working at once. Deregistering the machine you are using also turns off remote access on it. A machine deregistered from another device learns it within about two
-minutes while it is running, or when it next starts: it stops showing as linked, and
+address stops working at once. Deregistering the machine you are using also turns off remote access on it. A machine deregistered from another device learns it within
+60 minutes while it sits idle, within 10 minutes while a phone or browser is signed in to it
+through Persi, and within 2 minutes while locked-phone voice is on. It also learns it when it
+next starts, or soon after Persi refuses to restore its remote address. It then stops showing as linked, and
 **Settings → Machines** says it was deregistered from another device and offers **Turn on** to
 link it again. Removing an environment from a device's connection
 settings only forgets it on that device; it stays registered to your account.
