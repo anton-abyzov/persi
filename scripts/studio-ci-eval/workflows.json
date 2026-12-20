@@ -71,6 +71,12 @@
     "verdict": "optimize",
     "reason": "Screenshots moved off the pull request path in 1902 (they hit their 15-minute limit every run). The simulator build and layout tests remain at about 25 minutes."
   },
+  "jarvis-windows.yml": {
+    "purpose": "Builds and tests the Windows Persi Jarvis Rust helper (x64 desktop E2E + pipe, arm64 fixtures + build)",
+    "runs": "pull request on native/live-control-windows, liveAgent fixtures, windowsPipe.test.ts, or itself; manual",
+    "verdict": "keep",
+    "reason": "Path-filtered to the Windows helper and its shared fixtures (increment 1954); runs MSVC builds and Windows desktop tests that Linux and macOS cannot run."
+  },
   "linux-update-proof.yml": {
     "purpose": "Installs the previous Linux build and updates it to the new one",
     "runs": "called by release-windows-linux.yml, manual",
