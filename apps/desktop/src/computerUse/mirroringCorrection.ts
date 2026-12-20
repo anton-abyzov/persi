@@ -7,10 +7,9 @@
  * more keys follow, typed text stops reaching the phone. Escape closes it and
  * leaves the typed text alone, but an Escape with no bubble on screen reaches
  * the phone, where it can clear a field. So an Escape is posted only right
- * after a window read made here that shows a bubble and came back fast, and
- * the replay checks again, in the process that posts it, that the bubble is
- * still there. A slow read, an unreadable one or one without a bubble posts
- * nothing.
+ * after a window read made here that shows a bubble, and the replay checks
+ * again, in the process that posts it, that the bubble is still there. An
+ * unreadable read or one without a bubble posts nothing.
  *
  * Only the window list is read: the bubble also shows when the phone has no
  * text field on screen.
@@ -38,15 +37,8 @@ export const MIRRORING_ESCAPE_DELIVERY: MirroringEscapeDelivery = "process";
 export const MIRRORING_CORRECTION_ATTEMPTS = 2;
 /** How long the bubble gets to close after an Escape before the windows are read again. */
 export const MIRRORING_CORRECTION_SETTLE_MS = 400;
-/** Once closing a bubble has taken this long, no Escape is posted and no new check starts. */
+/** Once closing a bubble has taken this long, no further Escape is posted. */
 export const MIRRORING_CORRECTION_BUDGET_MS = 1_500;
-/**
- * A window read that took longer than this is too old to act on: a busy Mac
- * can take seconds to start the read, and the bubble may be gone by then.
- */
-export const MIRRORING_CORRECTION_FRESH_READ_MS = 500;
-/** Window reads one bubble gets at most: one before each Escape, one after the last, one spare. */
-export const MIRRORING_CORRECTION_READS = 4;
 /**
  * How long after typing the windows are watched for a bubble. It was seen 325
  * to 390 ms after the typing returned; the watch ends at the first one. One
@@ -116,11 +108,11 @@ export interface MirroringCorrectionDeps {
 
 /**
  * Closes the correction bubble `scene` shows and gives the windows as last
- * read. The caller's read may be old, so it only starts the checks: every
- * Escape follows a read made here that shows the bubble with iPhone Mirroring
- * frontmost and took at most `MIRRORING_CORRECTION_FRESH_READ_MS`. A read that
- * fails or shows no bubble ends it, a slow one is made again, and a refused
- * Escape is the last. Never throws.
+ * read. The caller's read only starts the checks: every Escape follows a read
+ * made here that shows the bubble with iPhone Mirroring frontmost. How long
+ * that read took does not matter, because the replay checks the bubble again
+ * in the process that posts. A read that fails or shows no bubble ends it,
+ * and a refused Escape is the last. Never throws.
  */
 export async function dismissMirroringCorrection(
   scene: MirroringScene,
@@ -129,26 +121,20 @@ export async function dismissMirroringCorrection(
   const started = deps.now();
   const spent = () => deps.now() - started >= MIRRORING_CORRECTION_BUDGET_MS;
   let current = scene;
-  let fresh = false;
   let escapes = 0;
-  for (let reads = 0; reads < MIRRORING_CORRECTION_READS; reads++) {
-    const bubble = pendingCorrection(current);
-    if (bubble === undefined) break;
-    if (fresh) {
-      if (escapes === MIRRORING_CORRECTION_ATTEMPTS || spent()) break;
-      escapes++;
-      const posted = await deps.postEscape(bubble).then(
-        () => true,
-        () => false,
-      );
-      if (posted) await deps.sleep(MIRRORING_CORRECTION_SETTLE_MS);
-      else escapes = MIRRORING_CORRECTION_ATTEMPTS;
-    } else if (spent()) break;
-    const readAt = deps.now();
+  // Each pass reads the windows, so it ends: every pass but the last posts an Escape.
+  while (pendingCorrection(current) !== undefined) {
     const next = await deps.readScene().catch(() => undefined);
     if (next === undefined) break;
     current = next;
-    fresh = deps.now() - readAt <= MIRRORING_CORRECTION_FRESH_READ_MS;
+    const bubble = pendingCorrection(current);
+    if (bubble === undefined || escapes === MIRRORING_CORRECTION_ATTEMPTS || spent()) break;
+    const posted = await deps.postEscape(bubble).then(
+      () => true,
+      () => false,
+    );
+    escapes = posted ? escapes + 1 : MIRRORING_CORRECTION_ATTEMPTS;
+    if (posted) await deps.sleep(MIRRORING_CORRECTION_SETTLE_MS);
   }
   return current;
 }

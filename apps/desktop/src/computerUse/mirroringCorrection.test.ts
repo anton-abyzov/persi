@@ -238,12 +238,13 @@ describe("the Escape that closes the bubble", () => {
 });
 
 /**
- * A Mac for the closing logic: what each window read shows and how long it
- * takes (the last entry repeats), on a clock only reads, sleeps and Escapes move.
+ * A Mac for the closing logic: what each window read shows (the last entry
+ * repeats) and how long a read takes, on a clock only reads, sleeps and
+ * Escapes move.
  */
 function fakeMac(options: {
   readonly shows: ReadonlyArray<MirroringScene | undefined>;
-  readonly readMs?: ReadonlyArray<number>;
+  readonly readMs?: number;
   readonly escape?: "closes" | "refused";
   readonly escapeMs?: number;
 }) {
@@ -259,7 +260,7 @@ function fakeMac(options: {
     },
     readScene: async () => {
       const index = reads++;
-      clock += at(options.readMs ?? [75], index) ?? 75;
+      clock += options.readMs ?? 75;
       log.push("read");
       return at(options.shows, index);
     },
@@ -274,13 +275,15 @@ function fakeMac(options: {
 const escapes = (log: ReadonlyArray<string>) => log.filter((entry) => entry.startsWith("escape"));
 
 describe("closing a pending correction bubble", () => {
-  it("posts one Escape after a fresh read that shows it, and reads the windows again", async () => {
-    const mac = fakeMac({ shows: [bubbled, clear] });
-    expect(await dismissMirroringCorrection(bubbled, mac.deps)).toBe(clear);
-    expect(mac.log).toEqual(["read", "escape 65x22", "read"]);
+  it("posts one Escape after a read that shows it, slow or not, and reads again", async () => {
+    for (const readMs of [75, 600]) {
+      const mac = fakeMac({ shows: [bubbled, clear], readMs });
+      expect(await dismissMirroringCorrection(bubbled, mac.deps)).toBe(clear);
+      expect(mac.log).toEqual(["read", "escape 65x22", "read"]);
+    }
   });
 
-  it("posts nothing without a bubble on a readable, fresh read", async () => {
+  it("posts nothing without a bubble on a readable read", async () => {
     const quiet: ReadonlyArray<[MirroringScene, Parameters<typeof fakeMac>[0], Array<string>]> = [
       // No bubble was seen: nothing is read either.
       [clear, { shows: [bubbled] }, []],
@@ -289,22 +292,12 @@ describe("closing a pending correction bubble", () => {
       // The check read cannot be made, or shows the bubble gone.
       [bubbled, { shows: [undefined] }, ["read"]],
       [bubbled, { shows: [clear] }, ["read"]],
-      // Every read is slow: it gives up without an Escape.
-      [bubbled, { shows: [bubbled], readMs: [600] }, ["read", "read", "read"]],
-      // A slow sighting, then a fresh read without the bubble.
-      [bubbled, { shows: [bubbled, clear], readMs: [600, 75] }, ["read", "read"]],
     ];
     for (const [seen, options, log] of quiet) {
       const mac = fakeMac(options);
       await dismissMirroringCorrection(seen, mac.deps);
       expect(mac.log).toEqual(log);
     }
-  });
-
-  it("acts on the fresh read that follows a slow one", async () => {
-    const mac = fakeMac({ shows: [bubbled, bubbled, clear], readMs: [600, 75] });
-    expect(await dismissMirroringCorrection(bubbled, mac.deps)).toBe(clear);
-    expect(mac.log).toEqual(["read", "read", "escape 65x22", "read"]);
   });
 
   it("stops after two Escapes, a refused one or a slow one, and the action runs", async () => {
