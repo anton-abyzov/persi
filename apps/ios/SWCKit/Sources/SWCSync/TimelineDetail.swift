@@ -43,17 +43,26 @@ public enum TimelineDetail: String, CaseIterable, Sendable, Identifiable {
 public enum TranscriptFolding {
   /// Count and display the same rows. Full history and the expandable Folded
   /// steps view remain available without reloading or modifying the session.
-  public static func conversation(_ source: [TranscriptRow], detail: TimelineDetail, isRunning: Bool, expandedFolds: Set<String> = []) -> [TranscriptRow] {
+  public static func conversation(_ source: [TranscriptRow], detail: TimelineDetail, isRunning: Bool, expandedFolds: Set<String> = [], target: ChatTarget? = nil) -> [TranscriptRow] {
     guard detail == .concise else {
       return rows(source, detail: detail, isRunning: isRunning, expandedFolds: expandedFolds)
+    }
+    let coordinator: Bool
+    switch target {
+    case .project, .aide: coordinator = true
+    case let .thread(ref): coordinator = ref.threadId.hasPrefix("project-coordinator:")
+    case nil: coordinator = false
     }
     var result: [TranscriptRow] = []
     var successfulCommands = Set<String>()
     for row in CoordinatorReceipt.visible(source).reversed() {
       switch row.kind {
       case .reasoning, .fold: continue
+      // Coordinator actions have their own request cards. A todo or tool echo
+      // must not take a visible history slot, including while it is running.
+      case .plan where coordinator, .tool where coordinator: continue
       case let .subagent(title, child, running):
-        guard let status = row.agentAttention else { continue }
+        guard let status = row.agentAttention, !coordinator || status == "Failed" else { continue }
         var visible = row
         visible.kind = .subagent(title: "\(status): \(title)", child: child, isRunning: running)
         result.append(visible)

@@ -153,6 +153,31 @@ class TranscriptFoldingTest {
         assertEquals(source, TranscriptFolding.conversation(source, TimelineDetail.Verbose, false))
     }
 
+    @Test fun coordinatorCountsOnlyConversationAndDecisions() {
+        val source = listOf(
+            user("human"), edit("edit"), agent("wait", true).copy(agentAttention = "Waiting"),
+            TranscriptRow("plan", Kind.Plan(emptyList())),
+            TranscriptRow("patch", Kind.Tool("Patch", "Tool: apply_patch", "tool", ToolStatus.Running)),
+            TranscriptRow("echo", Kind.Tool("Ask", "Tool: request_user_input", "tool", ToolStatus.Completed)),
+            TranscriptRow("ask", Kind.Question("q", "Proceed?", false)),
+            TranscriptRow("approve", Kind.Approval("a", "Allow?", false)),
+            command("attempt", ToolStatus.Failed), TranscriptRow("failure", Kind.Error("Sign in.")), reply("answer"),
+        )
+        val expected = listOf("human", "ask", "approve", "failure", "answer")
+        val project = ProjectRef("test", "p")
+        val targets = listOf(ChatTarget.Project(project), ChatTarget.Aide(project), ChatTarget.Thread(ThreadRef("test", "project-coordinator:p")))
+        for (target in targets) {
+            for (count in 1..source.size) {
+                val page = source.take(count)
+                val shown = TranscriptFolding.conversation(page, TimelineDetail.Concise, count < source.size, target = target)
+                assertEquals(page.map { it.id }.filter { it in expected }, shown.map { it.id })
+            }
+            assertEquals(source, TranscriptFolding.conversation(source, TimelineDetail.Verbose, false, target = target))
+        }
+        val thread = ChatTarget.Thread(ThreadRef("test", "regular"))
+        assertEquals(true, edit("edit") in TranscriptFolding.conversation(source, TimelineDetail.Concise, false, target = thread))
+    }
+
     @Test fun conversationLabelsFailedAndStoppedReceiptsAndKeepsWaitingAgents() {
         val back = Kind.Notice("Worker reported back.")
         val rows = listOf(
