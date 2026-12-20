@@ -73,6 +73,8 @@ To change a rule, an order or a heading:
 
 The phones show the same nine groups as the Threads pane, with the same headings, empty groups hidden and `Resolved` folded. They differ in three ways: archived threads are not listed, a row's detail line keeps the phone's own wording, and the Apple Watch shows two lists (Needs you, Recent) rather than groups. Neither native app has a Board.
 
+One case has no desktop answer. The desktop pane lists a person's own thread only in a linked project; a phone lists it everywhere. When a subagent under such a thread asks the person, the phone shows the thread under `Needs you`, as the desktop does in a linked project. The shared cases hold only threads the desktop lists, so this rule is tested on each phone alone, with no desktop case behind it.
+
 ## Board columns vs Threads groups
 
 Board columns describe **increment lifecycle** (`Planned`, `Active`, `Ready to close`, `Done`), while Threads groups describe **thread runtime state**. Increments and threads are not 1:1: an increment may have zero, one, or several linked threads in different canonical states.
