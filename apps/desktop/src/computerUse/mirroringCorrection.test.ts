@@ -20,6 +20,7 @@ import {
   dismissMirroringCorrection,
   MIRRORING_CORRECTION_SETTLE_MS,
   MIRRORING_CORRECTION_TYPE_WAIT_MS,
+  MIRRORING_TARGET_LOST,
   type MirroringCorrectionDeps,
   mirroringCorrectionBubbles,
   mirroringEscapeReplay,
@@ -412,6 +413,8 @@ describe("an action on the phone around the bubble", () => {
       "left the front",
     );
     expect(mac.log).toEqual(["read"]);
+    // The check script repeats a step refused with these words: nothing of it was sent.
+    expect(MIRRORING_TARGET_LOST).toContain("app in front changed");
   });
 
   it("posts nothing for an action that does not land on the phone or that is refused", async () => {

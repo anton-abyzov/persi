@@ -48,6 +48,14 @@ export const MIRRORING_CORRECTION_TYPE_WAIT_MS = 800;
 /** The pause between two window reads while watching. */
 export const MIRRORING_CORRECTION_POLL_MS = 100;
 
+/**
+ * The refusal for an action that stopped landing on iPhone Mirroring while a
+ * bubble closed. The check script (`scripts/computer-use`) repeats a step that
+ * was refused with "app in front changed", as nothing of it was sent.
+ */
+export const MIRRORING_TARGET_LOST =
+  "The app in front changed, or iPhone Mirroring's window moved, while a spelling suggestion over it was being closed, so the action was not sent and nothing reached another app. Take a screenshot, bring iPhone Mirroring to the front with computer_open and try again.";
+
 const ESCAPE_KEY = 53;
 
 /** The correction bubble's windows over the phone's view, front to back; none when it is not up. */

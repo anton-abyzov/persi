@@ -16,6 +16,8 @@
 // running desktop app's version, the load average, the iPhone Mirroring
 // window's bounds, and the text in screenshots the tools returned, with
 // macOS's own text recognition, to find controls by name and judge each step.
+// The window's picture is compared for one thing only: whether the phone still
+// shows its home screen after typing, when no search field took the text.
 //
 // It writes <out>/check.log, one line per check, and ends with one of:
 //   Result: PASS     after "Clicks landed: 20 of 20"
@@ -143,6 +145,8 @@ import {
   SPOTLIGHT_TRIES,
   newTexts,
   showsNoSpotlight,
+  pictureDifference,
+  samePicture,
   stillHome,
   texts,
   inBar,
@@ -164,6 +168,8 @@ import {
  *   pixels; overlays: [{ app, name, layer, x, y, width, height }] in display points,
  *   other apps' windows in front of the Mirroring window that overlap it;
  * deps.ocr(image, region) -> [{ text, x, y, width, height }] in screenshot pixels;
+ * deps.picture(image, region) -> { width, height, data }, optional: the region as
+ *   PICTURE_GRID greyscale cells; without it only the text decides;
  * deps.loadavg() -> the 1-minute load average;
  * deps.desktopApps() -> [{ version, path }] of the running SpecWithCode desktop apps;
  * deps.warmUp() -> ms, optional: starts text recognition, whose first call can take a minute;
@@ -336,6 +342,7 @@ export async function runCheck(deps, options = {}) {
       onMainDisplay: found.onMainDisplay,
       overlays: found.overlays ?? [],
       lines: text,
+      picture: await deps.picture?.(shot.image, found.window),
       shot,
     };
   };
@@ -527,7 +534,10 @@ export async function runCheck(deps, options = {}) {
   };
   // Types into a fresh search. When the phone then shows only what its home screen
   // showed, no search field took the text: that judges nothing, so Spotlight is
-  // opened again, up to SPOTLIGHT_TRIES times. Returns what the last try saw when
+  // opened again, up to SPOTLIGHT_TRIES times. The home screen is told by its
+  // text, or by its picture being the one taken before cmd+3: text recognition
+  // reads the home widgets differently every time. Neither ever passes a step:
+  // a pass needs the typed text read in the field. Returns what the last try saw when
   // every try ended that way; `seen` holds the reading after typing. A reading
   // where `shown` finds the field is judged at once. The text cursor can bend
   // the last letter in one reading, so up to `reads` readings are taken, the
@@ -550,6 +560,8 @@ export async function runCheck(deps, options = {}) {
       if (shown(seen)) return undefined;
       const after = seen;
       let gone = showsNoSpotlight(after.lines, home.lines);
+      const pictured = !gone && samePicture(after.picture, home.picture);
+      if (pictured) gone = true;
       if (!gone && showsNoSpotlight(after.lines, home.lines, after.lines)) {
         // The home screen with new text: home once more tells the screen's own
         // text from a search field's, which closes.
@@ -568,7 +580,12 @@ export async function runCheck(deps, options = {}) {
       }
       if (!gone) return undefined;
       const extra = newTexts(opened.lines, home.lines);
-      const detail = `after typing "${text}" the phone showed only its home screen, no search field (try ${tries} of ${SPOTLIGHT_TRIES}); before typing, after cmd+3, it showed ${extra.length === 0 ? "nothing beyond the home screen" : `new text ${extra.map((entry) => JSON.stringify(entry)).join(", ")}`}; home screen read ${describeLines(home.lines.slice(0, 6))}`;
+      const moved = pictured ? pictureDifference(after.picture, home.picture) : undefined;
+      const byPicture =
+        moved === undefined
+          ? ""
+          : `, told by its picture, the home screen's (${moved.mean.toFixed(2)} of 255 apart, ${(moved.changed * 100).toFixed(1)}% of it changed), not by the text read`;
+      const detail = `after typing "${text}" the phone showed only its home screen, no search field (try ${tries} of ${SPOTLIGHT_TRIES})${byPicture}; before typing, after cmd+3, it showed ${extra.length === 0 ? "nothing beyond the home screen" : `new text ${extra.map((entry) => JSON.stringify(entry)).join(", ")}`}; home screen read ${describeLines(home.lines.slice(0, 6))}`;
       note(`${stamp()} ${name}: ${detail}`);
       if (tries >= SPOTLIGHT_TRIES) return detail;
     }

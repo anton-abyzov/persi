@@ -1,8 +1,10 @@
-// The overlay guard's window filter, read the way the desktop's click target reads windows.
+// The overlay guard's window filter, read the way the desktop's click target
+// reads windows, and the window's picture as the check compares it.
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { overlaysOver } from "./iphone-mirroring-live.mjs";
+import { PICTURE_GRID, samePicture } from "./iphone-mirroring-judge.mjs";
+import { liveDeps, overlaysOver } from "./iphone-mirroring-live.mjs";
 
 // A laptop display with the Dock at the bottom, and a second display to its left.
 const laptop = {
@@ -68,5 +70,24 @@ describe("overlaysOver", () => {
     const { alpha: _alpha, ...reported } = wispr;
     expect(overlaysOver(mirroring(600, 100), [wispr, touching], [laptop])).toEqual([reported]);
     expect(overlaysOver(null, [wispr], [laptop])).toEqual([]);
+  });
+});
+
+describe("the window's picture", () => {
+  it("shows a search field over the home screen, and nothing for a window off the screenshot", async () => {
+    const { default: sharp } = await import("sharp");
+    const window = { x: 300, y: 50, width: 341, height: 519 };
+    const band = '<rect x="310" y="110" width="321" height="30" fill="#eee"/>';
+    const shot = async (field) => {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="700"><rect width="100%" height="100%" fill="#222"/><rect x="300" y="50" width="341" height="519" fill="#345"/><rect x="320" y="300" width="60" height="60" fill="#ddd"/>${field ? band : ""}</svg>`;
+      return (await sharp(Buffer.from(svg)).png().toBuffer()).toString("base64");
+    };
+    const deps = await liveDeps({ scratch: "", outDir: "" });
+    const home = await deps.picture(await shot(false), window);
+    expect(home).toMatchObject(PICTURE_GRID);
+    expect(home.data).toHaveLength(PICTURE_GRID.width * PICTURE_GRID.height);
+    expect(samePicture(home, await deps.picture(await shot(false), window))).toBe(true);
+    expect(samePicture(home, await deps.picture(await shot(true), window))).toBe(false);
+    expect(await deps.picture(await shot(false), { ...window, x: 900 })).toBeUndefined();
   });
 });

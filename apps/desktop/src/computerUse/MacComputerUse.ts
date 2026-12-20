@@ -53,6 +53,7 @@ import {
   toWindowDisplayPoint,
 } from "./computerUseSteps.ts";
 import {
+  MIRRORING_TARGET_LOST,
   type MirroringCorrectionDeps,
   mirroringEscapeReplay,
   runPastMirroringCorrection,
@@ -559,10 +560,7 @@ async function runOnMirroring(
           throw error;
         }
       },
-      lost: () =>
-        new ComputerUseInputError(
-          "iPhone Mirroring stopped being in front while a spelling suggestion over it was being closed, so the action was not sent and nothing reached another app. Take a screenshot, bring iPhone Mirroring to the front with computer_open and try again.",
-        ),
+      lost: () => new ComputerUseInputError(MIRRORING_TARGET_LOST),
     },
     mirroringCorrection,
   );

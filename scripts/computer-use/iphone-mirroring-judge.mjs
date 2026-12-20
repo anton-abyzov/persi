@@ -122,6 +122,56 @@ export function showsNoSpotlight(lines, home, again) {
   return extra.every((text) => stays.has(text));
 }
 
+// Pictures: text recognition reads the home screen's widgets differently on
+// every reading, so text alone cannot always tell the home screen from itself.
+/** The grid the phone window's picture is reduced to: greyscale cells, 0 to 255, row by row. */
+export const PICTURE_GRID = { width: 48, height: 72 };
+/** How far a cell must move to count as changed. */
+export const PICTURE_CELL_CHANGE = 24;
+/**
+ * Two pictures of one screen stay under both: the cells' mean difference and
+ * the share of changed cells. Measured over eight runs on a 341x519 window:
+ * the home screen against itself 0.00 within a step, and up to 0.9 and 1.0%
+ * across a run (a widget redrew); against an open search 3.0 or more and
+ * 3.8% or more.
+ */
+export const SAME_PICTURE = { mean: 1, changed: 0.01 };
+
+/**
+ * How two pictures differ: the cells' mean difference and the share of cells
+ * that changed; undefined when they cannot be compared.
+ */
+export function pictureDifference(a, b) {
+  const size = a?.width * a?.height;
+  if (!(size > 0) || a.width !== b?.width || a.height !== b?.height) return undefined;
+  if (a.data?.length !== size || b.data?.length !== size) return undefined;
+  let sum = 0;
+  let changed = 0;
+  for (let index = 0; index < size; index++) {
+    const difference = Math.abs(a.data[index] - b.data[index]);
+    sum += difference;
+    if (difference > PICTURE_CELL_CHANGE) changed++;
+  }
+  return { mean: sum / size, changed: changed / size };
+}
+
+/**
+ * Whether two pictures show the same screen. It tells the home screen from a
+ * search field over it, whatever text recognition read. It cannot tell two
+ * open searches apart (typed text moves the mean by about 0.2), so it means
+ * "no search field" only next to a picture known to be the home screen's; and
+ * a home screen that redrew a widget or the wallpaper between the two is not
+ * recognised. Pictures that cannot be compared are never the same.
+ */
+export function samePicture(a, b) {
+  const difference = pictureDifference(a, b);
+  return (
+    difference !== undefined &&
+    difference.mean <= SAME_PICTURE.mean &&
+    difference.changed <= SAME_PICTURE.changed
+  );
+}
+
 /**
  * Whether a reading after an app was asked to open is still the home screen:
  * most home labels show again, and the labels it shows that the home screen

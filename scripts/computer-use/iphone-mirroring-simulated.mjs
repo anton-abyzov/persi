@@ -1,6 +1,10 @@
 // A simulated phone for --dry-run and the tests of iphone-mirroring-check.mjs.
 
 import { MIRRORING_APP, PATH_REFUSAL } from "./iphone-mirroring-check.mjs";
+import { PICTURE_GRID } from "./iphone-mirroring-judge.mjs";
+
+// How text recognition has read one home screen widget's caption on three readings.
+const WIDGET_READINGS = ["-Out in St.", "FOut in St.", "COut in SI"];
 
 /**
  * A phone behind a Mirroring window that answers the tools the way the real one
@@ -21,6 +25,8 @@ import { MIRRORING_APP, PATH_REFUSAL } from "./iphone-mirroring-check.mjs";
  * the expanded pill's tab names, "switches" shows them once, then the page.
  * callPx: how far each computer_scroll call moves the list, whatever its notches.
  * overlays: other apps' windows over the Mirroring window, as deps.window reports them.
+ * widgetNoise: the home screen shows a widget whose caption reads differently
+ * on every reading, while its picture stays the same.
  */
 export function simulatedPhone({
   missClick,
@@ -41,6 +47,7 @@ export function simulatedPhone({
   callPx,
   overlays = [],
   timerNoise = false,
+  widgetNoise = false,
   pillExpands,
   // Called with the number of each input call: "refuse" puts SpecWithCode in
   // front first (the product refuses, nothing sent); "partway" sends it, then
@@ -118,8 +125,33 @@ export function simulatedPhone({
     return [...page, ...extra, ...pillLines(), ...behindLines()];
   };
 
+  // The window's picture: the home screen's is the same on every reading, a
+  // search field is a band over it, typed text marks in the band.
+  const picture = () => {
+    const { width, height } = PICTURE_GRID;
+    const onHome = state.app === "home" || state.app === "spotlight";
+    const data = new Uint8Array(width * height).fill(onHome ? 60 : 200);
+    const row = (y, value, from = 4, to = width - 4) =>
+      data.fill(value, y * width + from, y * width + to);
+    if (onHome) for (let y = 28; y < 34; y++) row(y, 180, 6, 18);
+    if (state.app === "spotlight") {
+      for (let y = 8; y < 12; y++) row(y, 235);
+      Array.from(state.query).forEach((char, index) => {
+        data[9 * width + 6 + index] = char.charCodeAt(0) % 128;
+      });
+    }
+    return { width, height, data };
+  };
+  let homeReads = 0;
   const screen = () => {
-    if (state.app === "home") return [line("Clock", 640, 300), line("Settings", 760, 300)];
+    if (state.app === "home") {
+      const widget = WIDGET_READINGS[homeReads++ % WIDGET_READINGS.length];
+      return [
+        line("Clock", 640, 300),
+        line("Settings", 760, 300),
+        ...(widgetNoise ? [line(widget, 640, 400)] : []),
+      ];
+    }
     if (state.app === "spotlight") {
       if (state.query === "") return [line("Search", 640, 160)];
       const shown = state.bent ? `${state.query.slice(0, -1)}a` : state.query;
@@ -276,6 +308,7 @@ export function simulatedPhone({
       call,
       window: async () => ({ window, onMainDisplay: true, overlays }),
       ocr: async () => ocr(),
+      picture: async () => picture(),
       // The icon column, found in the picture only while Clock shows icon tabs.
       icons: async () => ({
         column:

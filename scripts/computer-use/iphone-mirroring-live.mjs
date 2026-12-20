@@ -7,6 +7,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { findIconColumn } from "./iphone-mirroring-icons.mjs";
+import { PICTURE_GRID } from "./iphone-mirroring-judge.mjs";
 
 const MIRRORING_BUNDLE_ID = "com.apple.ScreenContinuity";
 
@@ -327,6 +328,23 @@ export async function liveDeps({ client, scratch, saveScreenshots, outDir }) {
         ),
       );
       return regionToScreenshot(answer.lines, clipped);
+    },
+    // The window as a small greyscale grid, to compare two screenshots of it.
+    picture: async (image, region) => {
+      const source = Buffer.from(image, "base64");
+      const meta = await sharp(source).metadata();
+      const left = Math.max(0, region.x);
+      const top = Math.max(0, region.y);
+      const width = Math.min(region.width, meta.width - left);
+      const height = Math.min(region.height, meta.height - top);
+      if (width <= 0 || height <= 0) return undefined;
+      const { data, info } = await sharp(source)
+        .extract({ left, top, width, height })
+        .greyscale()
+        .resize(PICTURE_GRID.width, PICTURE_GRID.height, { fit: "fill" })
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      return { width: info.width, height: info.height, data };
     },
     // Clock's tab icons: a column of four round icons at the lower right of the window.
     icons: async (image, region) => {
