@@ -5,7 +5,7 @@
  * session, grant, scope and DPoP checks still apply.
  */
 import * as Schema from "effect/Schema";
-import { base64url, compactVerify } from "jose";
+import { base64url, compactVerify, type CryptoKey } from "jose";
 
 const Id = Schema.String.pipe(Schema.check(Schema.isPattern(/^[A-Za-z0-9_.:-]{1,160}$/u)));
 const Key = Schema.String.pipe(Schema.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/u)));
@@ -47,7 +47,7 @@ const decodeAuthorization = Schema.decodeUnknownSync(
   ),
 );
 
-export const MAX_VERIFICATION_SECONDS = 24 * 60 * 60;
+const MAX_VERIFICATION_SECONDS = 24 * 60 * 60;
 export interface ConnectVerification {
   readonly userId: string;
   readonly issuedAt: number;
