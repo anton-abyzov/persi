@@ -16,7 +16,7 @@ export const iphoneJa: PhraseCatalog = {
   "Tried with": "試した例",
   "Walk through the App Store app on the phone and screenshot each screen.":
     "iPhone の App Store アプリを順に見て、各画面のスクリーンショットを撮って。",
-  "Tell the agent where to stop, for example \"stop before Share and ask me\".":
+  'Tell the agent where to stop, for example "stop before Share and ask me".':
     "どこで止まるかをエージェントに伝えてください。たとえば「共有の前で止まって確認して」。",
   "One Mac and one iPhone at a time.": "同時に使えるのは Mac 1 台と iPhone 1 台です。",
   "Not available in the EU.": "EU では利用できません。",

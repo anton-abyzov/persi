@@ -16,8 +16,8 @@ export const iphoneKo: PhraseCatalog = {
   "Tried with": "사용해 본 예",
   "Walk through the App Store app on the phone and screenshot each screen.":
     "휴대폰의 App Store 앱을 둘러보며 화면마다 스크린샷을 찍어 줘.",
-  "Tell the agent where to stop, for example \"stop before Share and ask me\".":
-    "에이전트에게 어디서 멈출지 알려 주세요. 예: \"공유 전에 멈추고 나에게 물어봐\".",
+  'Tell the agent where to stop, for example "stop before Share and ask me".':
+    '에이전트에게 어디서 멈출지 알려 주세요. 예: "공유 전에 멈추고 나에게 물어봐".',
   "One Mac and one iPhone at a time.": "한 번에 Mac 한 대와 iPhone 한 대.",
   "Not available in the EU.": "EU에서는 사용할 수 없습니다.",
   "The iPhone's camera and microphone do not work while mirrored, Face ID included.":

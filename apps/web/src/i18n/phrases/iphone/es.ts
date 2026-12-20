@@ -16,7 +16,7 @@ export const iphoneEs: PhraseCatalog = {
   "Tried with": "Probado con",
   "Walk through the App Store app on the phone and screenshot each screen.":
     "Recorre la app App Store en el teléfono y haz una captura de cada pantalla.",
-  "Tell the agent where to stop, for example \"stop before Share and ask me\".":
+  'Tell the agent where to stop, for example "stop before Share and ask me".':
     "Dile al agente dónde detenerse, por ejemplo «detente antes de Compartir y pregúntame».",
   "One Mac and one iPhone at a time.": "Un Mac y un iPhone a la vez.",
   "Not available in the EU.": "No disponible en la UE.",

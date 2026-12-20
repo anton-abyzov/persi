@@ -16,7 +16,7 @@ export const iphoneZh: PhraseCatalog = {
   "Tried with": "试过的例子",
   "Walk through the App Store app on the phone and screenshot each screen.":
     "在手机上逐一浏览 App Store 应用，并为每个屏幕截图。",
-  "Tell the agent where to stop, for example \"stop before Share and ask me\".":
+  'Tell the agent where to stop, for example "stop before Share and ask me".':
     "告诉代理在哪里停下，例如“在共享之前停下来问我”。",
   "One Mac and one iPhone at a time.": "一次一台 Mac 和一部 iPhone。",
   "Not available in the EU.": "在欧盟不可用。",

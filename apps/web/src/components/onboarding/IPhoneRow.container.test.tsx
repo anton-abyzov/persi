@@ -55,9 +55,9 @@ describe("IPhoneRow", () => {
       (node) => node.type === "ul" && node.props["data-iphone-examples"] !== undefined,
     );
     expect(examples).toHaveLength(1);
-    expect(JSON.stringify(examples[0]!.children.map((child) => (child as { props: object }).props))).toContain(
-      "Walk through the App Store app on the phone and screenshot each screen.",
-    );
+    expect(
+      JSON.stringify(examples[0]!.children.map((child) => (child as { props: object }).props)),
+    ).toContain("Walk through the App Store app on the phone and screenshot each screen.");
     expect(text()).toContain("Tried with");
     expect(text()).toContain("stop before Share and ask me");
     expect(text()).not.toContain("These examples do.");

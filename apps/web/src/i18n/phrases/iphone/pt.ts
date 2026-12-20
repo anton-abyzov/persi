@@ -16,8 +16,8 @@ export const iphonePt: PhraseCatalog = {
   "Tried with": "Testado com",
   "Walk through the App Store app on the phone and screenshot each screen.":
     "Percorra o app App Store no telefone e faça uma captura de cada tela.",
-  "Tell the agent where to stop, for example \"stop before Share and ask me\".":
-    "Diga ao agente onde parar, por exemplo \"pare antes de Compartilhar e me pergunte\".",
+  'Tell the agent where to stop, for example "stop before Share and ask me".':
+    'Diga ao agente onde parar, por exemplo "pare antes de Compartilhar e me pergunte".',
   "One Mac and one iPhone at a time.": "Um Mac e um iPhone por vez.",
   "Not available in the EU.": "Não disponível na UE.",
   "The iPhone's camera and microphone do not work while mirrored, Face ID included.":
