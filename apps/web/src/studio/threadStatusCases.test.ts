@@ -10,6 +10,7 @@ import cases from "@specweave-studio/shared/threadStatus.cases.json";
 import groups from "@specweave-studio/shared/threadStatusGroups.json";
 import { describe, expect, it } from "vite-plus/test";
 
+import { FAILED_FOLD_AFTER_MS } from "./failedThreadFold";
 import { THREAD_GROUPS_FOLDED_BY_DEFAULT, threadGroupHeading } from "./shellModel";
 import {
   CASES_COORDINATOR_ID,
@@ -33,7 +34,7 @@ const casesPath = fileURLToPath(
 function built() {
   return {
     about:
-      "Wire thread shells and the status the desktop's Threads pane gives each listed thread. The desktop is the oracle (apps/web/src/studio/threadStatusCases.ts writes this file; UPDATE_THREAD_STATUS_CASES=1 with threadStatusCases.test.ts). iPhone: apps/ios/SWCKit/Tests/SWCFeaturesTests/ThreadStatusCasesTests.swift. Android: apps/android/sync/src/test/kotlin/com/specwithcode/sync/ThreadStatusCasesTest.kt. A thread a scenario does not expect is not listed.",
+      "Wire thread shells and the status the desktop's Threads pane gives each listed thread; a thread under Failed also carries failedAt, the time the fold of old failures dates it by (null: never folded). The desktop is the oracle (apps/web/src/studio/threadStatusCases.ts writes this file; UPDATE_THREAD_STATUS_CASES=1 with threadStatusCases.test.ts). iPhone: apps/ios/SWCKit/Tests/SWCFeaturesTests/ThreadStatusCasesTests.swift. Android: apps/android/sync/src/test/kotlin/com/specwithcode/sync/ThreadStatusCasesTest.kt. A thread a scenario does not expect is not listed.",
     environmentId: CASES_ENVIRONMENT_ID,
     projectId: CASES_PROJECT_ID,
     coordinatorThreadId: CASES_COORDINATOR_ID,
@@ -101,6 +102,7 @@ describe("thread status, shared cases", () => {
 
     it("folds what the desktop folds", () => {
       expect(groups.foldedByDefault).toEqual([...THREAD_GROUPS_FOLDED_BY_DEFAULT]);
+      expect(groups.failedFoldAfterDays * 86_400_000).toBe(FAILED_FOLD_AFTER_MS);
     });
   });
 });

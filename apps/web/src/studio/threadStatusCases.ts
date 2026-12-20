@@ -22,6 +22,7 @@ import {
 } from "@specweave-studio/contracts";
 import { Schema } from "effect";
 
+import { failureTimeResolver } from "./failedThreadFold";
 import { projectAttentionRoots } from "./projectAttentionScope";
 import { projectThreads } from "./projectWorkspaceModel";
 import { buildThreadPaneGroups } from "./shellModel";
@@ -44,6 +45,12 @@ export interface ThreadStatusScenario {
 export interface ThreadStatusExpectation {
   readonly state: string;
   readonly group: string;
+  /**
+   * For a thread under Failed: when it failed, as the fold of old failures
+   * dates it (failedThreadFold.ts). Null when nothing dates it, so it is never
+   * folded. Absent for every other group.
+   */
+  readonly failedAt?: string | null;
 }
 
 // The same JSON codec the RPC layer decodes a machine's shells with.
@@ -110,6 +117,7 @@ export function expectedFor(
     dependencies,
     nowMs,
   );
+  const failedAt = failureTimeResolver(shells, delegation);
   const expected: Record<string, ThreadStatusExpectation> = {};
   for (const { group, threads } of groups) {
     for (const thread of threads) {
@@ -131,7 +139,14 @@ export function expectedFor(
           `${scenario.name}: ${thread.id} is ${status.group} by row and ${group} by pane`,
         );
       }
-      expected[thread.id] = { state: status.state, group };
+      const failedMs = group === "Failed" ? failedAt(thread) : undefined;
+      expected[thread.id] = {
+        state: status.state,
+        group,
+        ...(failedMs === undefined
+          ? {}
+          : { failedAt: Number.isFinite(failedMs) ? new Date(failedMs).toISOString() : null }),
+      };
     }
   }
   return Object.fromEntries(Object.entries(expected).sort(([a], [b]) => a.localeCompare(b)));
@@ -747,6 +762,216 @@ export const threadStatusScenarios: readonly ThreadStatusScenario[] = [
     shells: [
       ran("thr_lead_offline", "completed"),
       child("thr_lead_offline", active("sub_running_6", "running")),
+    ],
+  },
+  // Edges the phones' ports were checked against
+  one("empty reported wait", ran("thr_empty_wait", "completed", { reportedWait: "" })),
+  one(
+    "peer wait named only by its kind",
+    active("thr_kind_thread", "running", {
+      activeWork: { label: "Waiting on a thread", startedAt: T.recent, kind: "thread" },
+    }),
+  ),
+  one(
+    "snooze ending exactly now",
+    ran("thr_snooze_now", "completed", { snoozedUntil: CASES_NOW, snoozedAt: T.later }),
+  ),
+  one(
+    "receipt valid until exactly now",
+    ran("thr_receipt_now", "completed", {
+      lifecycleSummary: receipt("thr_receipt_now", { validUntil: CASES_NOW }),
+    }),
+  ),
+  one(
+    "reopened question asked before Resolve",
+    ran("thr_reopen_old", "completed", {
+      ...settled,
+      pendingRuntimeRequest: {
+        id: "update-reopen:req_q",
+        kind: "user_input",
+        createdAt: T.recent,
+        reopenedFromAskedAt: T.completed,
+      },
+    }),
+  ),
+  one(
+    "reopened question asked after Resolve",
+    ran("thr_reopen_new", "completed", {
+      ...settled,
+      pendingRuntimeRequest: {
+        id: "update-reopen:req_q2",
+        kind: "user_input",
+        createdAt: T.recent,
+        reopenedFromAskedAt: T.recent,
+      },
+    }),
+  ),
+  one(
+    "approval asked after Resolve",
+    active("thr_ask_after_settle", "waiting", {
+      ...settled,
+      pendingRuntimeRequest: { ...request("command"), createdAt: T.recent },
+    }),
+  ),
+  one(
+    "failure older than the fold",
+    ran("thr_failed_old", "failed", {
+      lastErrorClass: "provider_error",
+      createdAt: "2026-11-01T09:00:00.000Z",
+      latestRunRequestedAt: "2026-11-02T10:00:00.000Z",
+      latestRunStartedAt: "2026-11-02T10:00:05.000Z",
+      latestRunCompletedAt: "2026-11-02T10:30:00.000Z",
+      updatedAt: "2026-11-02T10:30:00.000Z",
+    }),
+  ),
+  one(
+    "old failure the person wrote to since",
+    ran("thr_failed_old_written", "failed", {
+      lastErrorClass: "provider_error",
+      createdAt: "2026-11-01T09:00:00.000Z",
+      latestRunRequestedAt: "2026-11-02T10:00:00.000Z",
+      latestRunStartedAt: "2026-11-02T10:00:05.000Z",
+      latestRunCompletedAt: "2026-11-02T10:30:00.000Z",
+      latestUserMessageAt: T.later,
+      updatedAt: T.later,
+    }),
+  ),
+  {
+    name: "subagent quiet for 15 minutes with nothing in flight",
+    shells: [
+      ran("thr_lead_null_work", "completed"),
+      child(
+        "thr_lead_null_work",
+        active("sub_null_work", "running", {
+          activeWork: null,
+          activeRunActivityAt: "2026-12-01T11:45:00.000Z",
+          updatedAt: "2026-12-01T11:45:00.000Z",
+        }),
+      ),
+    ],
+  },
+  {
+    name: "subagent quiet for 15 minutes on a server that names no step",
+    shells: [
+      ran("thr_lead_no_work_key", "completed"),
+      child(
+        "thr_lead_no_work_key",
+        active("sub_no_work_key", "running", {
+          activeRunActivityAt: "2026-12-01T11:45:00.000Z",
+          updatedAt: "2026-12-01T11:45:00.000Z",
+        }),
+      ),
+    ],
+  },
+  {
+    name: "quiet subagent that waits on another thread",
+    shells: [
+      ran("thr_lead_peer", "completed"),
+      child(
+        "thr_lead_peer",
+        active("sub_peer", "running", {
+          activeWork: { label: "Waiting on thr_x", startedAt: T.created, waitThreadId: "thr_x" },
+          activeRunActivityAt: T.created,
+          updatedAt: T.created,
+        }),
+      ),
+    ],
+  },
+  {
+    name: "subagent question settled by a later lead turn",
+    shells: [
+      ran("thr_lead_later_turn", "completed", {
+        latestRunRequestedAt: T.later,
+        latestRunStartedAt: T.later,
+        latestRunCompletedAt: T.recent,
+      }),
+      child(
+        "thr_lead_later_turn",
+        ran("sub_asked", "completed", { pendingRuntimeRequest: request("user_input") }),
+      ),
+    ],
+  },
+  {
+    name: "stall two levels down",
+    shells: [
+      ran("thr_lead_deep_stall", "completed"),
+      child("thr_lead_deep_stall", ran("sub_mid", "completed")),
+      child(
+        "sub_mid",
+        active("sub_deep_quiet", "running", {
+          activeRunActivityAt: T.created,
+          updatedAt: T.created,
+        }),
+      ),
+    ],
+  },
+  {
+    name: "resolved subagent that lost its background work",
+    shells: [
+      ran("thr_lead_put_away", "completed"),
+      child(
+        "thr_lead_put_away",
+        ran("sub_lost_resolved", "completed", {
+          lostBackgroundWork: ["Run the test suite"],
+          ...settled,
+        }),
+      ),
+    ],
+  },
+  {
+    name: "subagent asks after its lead was resolved",
+    shells: [
+      ran("thr_lead_resolved_ask", "completed", settled),
+      child(
+        "thr_lead_resolved_ask",
+        active("sub_late_ask", "waiting", {
+          pendingRuntimeRequest: { ...request("command"), createdAt: T.recent },
+        }),
+      ),
+    ],
+  },
+  {
+    name: "subagent asked before its lead was resolved",
+    shells: [
+      ran("thr_lead_resolved_asked", "completed", settled),
+      child(
+        "thr_lead_resolved_asked",
+        active("sub_early_ask", "waiting", {
+          pendingRuntimeRequest: { ...request("command"), createdAt: T.completed },
+        }),
+      ),
+    ],
+  },
+  {
+    name: "advisor that hit an unreadable page",
+    shells: [
+      ran("thr_lead_adv", "completed"),
+      child(
+        "thr_lead_adv",
+        active("sub_adv", "waiting", {
+          purpose: "advisor",
+          pendingRuntimeRequest: { ...request("user_input"), unreadablePage: true },
+        }),
+      ),
+    ],
+  },
+  {
+    name: "old lead whose subagent stalled today",
+    shells: [
+      ran("thr_old_stall", "completed", {
+        createdAt: "2026-11-01T09:00:00.000Z",
+        latestRunRequestedAt: "2026-11-02T10:00:00.000Z",
+        latestRunStartedAt: "2026-11-02T10:00:05.000Z",
+        latestRunCompletedAt: "2026-11-02T10:30:00.000Z",
+        updatedAt: "2026-11-02T10:30:00.000Z",
+      }),
+      child(
+        "thr_old_stall",
+        active("sub_quiet_today", "running", {
+          activeRunActivityAt: "2026-12-01T09:00:00.000Z",
+          updatedAt: "2026-12-01T09:00:00.000Z",
+        }),
+      ),
     ],
   },
   // What a project lists
