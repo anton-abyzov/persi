@@ -23,14 +23,18 @@ import SWCSync
     #expect(RecentChatGroups([row], now: now, calendar: calendar).groups.map(\.label) == ["Previous 7 days"])
     #expect(RecentChatGroups([], now: now).groups.isEmpty)
   }
-  @Test func activeAndHeldWorkOutrankSettlement() {
+  /// As on the desktop: settlement outranks a run and an older ask; an
+  /// unresolved ask outranks the run.
+  @Test func settlementOutranksARunAndAnOlderAsk() {
     var row = ThreadSummary(ref: .init(environmentId: "m", threadId: "a"), title: "A", activity: .working,
       updatedAt: .now, isResolved: true, machineLabel: "M", machineOnline: true)
-    #expect(ThreadGroups([row]).working.count == 1)
+    #expect(ThreadGroups([row]).threads(in: .resolved).count == 1)
     row.activity = .idle
     row.waitsOnUser = true
+    #expect(ThreadGroups([row]).threads(in: .resolved).count == 1)
+    row.isResolved = false
     #expect(ThreadGroups([row]).needsYou.count == 1)
     row.machineOnline = false
-    #expect(ThreadGroups([row]).resolved.count == 1)
+    #expect(ThreadGroups([row]).threads(in: .unknown).count == 1)
   }
 }

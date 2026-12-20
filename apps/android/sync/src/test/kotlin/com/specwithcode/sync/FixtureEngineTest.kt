@@ -35,13 +35,23 @@ class FixtureEngineTest {
         assertEquals(listOf("SpecWeave", "Verified Skill", "Docs site", "Recipe app"), model.projects.map { it.title })
         assertEquals(2, model.pinnedProjects.size)
         val specweave = model.projects.first()
-        assertEquals(2, specweave.workingCount)
+        // Working counts threads that are Working or Waiting, as the desktop's project counts.
+        assertEquals(3, specweave.workingCount)
         assertTrue(specweave.hasUnread)
         assertEquals(false, model.projects.firstOrNull { it.title == "Docs site" }?.machineOnline)
-        assertEquals(14, model.threadsByProject.values.sumOf { it.size })
+        assertEquals(16, model.threadsByProject.values.sumOf { it.size })
         assertEquals(10, model.recentThreads.size)
         assertEquals(true, model.recentThreads.firstOrNull()?.isPinned)
-        assertEquals(ThreadActivity.entries.toSet(), model.threadsByProject.values.flatten().map { it.activity }.toSet())
+        // The sample shows every group a phone list needs to look right, and the Failed fold.
+        val states = model.threadsByProject.values.flatten().map { it.state }.toSet()
+        assertTrue(
+            states.containsAll(setOf(CanonicalState.NeedsYou, CanonicalState.Working, CanonicalState.Waiting, CanonicalState.Failed, CanonicalState.Finished, CanonicalState.Resolved)),
+            "sample states: $states",
+        )
+        val failed = model.threadsByProject.values.flatten().filter { it.state == CanonicalState.Failed }
+        val fold = FailedFold.split(failed, java.time.Instant.now(), searching = false)
+        assertEquals(1, fold.recent.size)
+        assertEquals(1, fold.older.size)
         // Threads on the offline laptop show an unknown state, not idle.
         assertTrue(model.threads(FixtureSample.docs).all { it.isUnknown })
     }
@@ -130,13 +140,13 @@ class FixtureEngineTest {
         engine.send("First", target = target)
         engine.send("Second", target = target)
         assertEquals(1, session.queuedCount)
-        assertEquals(ThreadActivity.Working, model.thread(thread)?.activity)
+        assertEquals(CanonicalState.Working, model.thread(thread)?.state)
         engine.stop(target)
         assertFalse(session.isRunning)
         assertEquals(1, session.queuedCount)
         assertEquals(Kind.Notice("Stopped. 1 queued message is on hold."), session.rows.last().kind)
         assertTrue(session.rows.any { it.kind == Kind.User("Second", UserMessageState.Held) })
-        assertEquals(ThreadActivity.Idle, model.thread(thread)?.activity)
+        assertEquals(CanonicalState.Stopped, model.thread(thread)?.state)
     }
 
     @Test fun queuedMessagesShowTheirStateUntilTheyRun() = runTest {
@@ -199,9 +209,9 @@ class FixtureEngineTest {
         engine.respond("req-publish", target, ApprovalDecision.Approve)
         assertTrue(session.rows.any { it.kind == Kind.Approval("req-publish", "npm publish --tag next", resolved = true) })
         assertEquals(PlanProgress(4, 5), session.plan)
-        assertEquals(ThreadActivity.Working, model.thread(release)?.activity)
+        assertEquals(CanonicalState.Working, model.thread(release)?.state)
         advanceUntilIdle()
-        assertEquals(ThreadActivity.Idle, model.thread(release)?.activity)
+        assertEquals(CanonicalState.Finished, model.thread(release)?.state)
         assertFailsWith<FixtureFailure> { engine.respond("req-missing", target, ApprovalDecision.Deny) }
     }
 
@@ -332,7 +342,7 @@ class FixtureEngineTest {
         val ref = engine.startThread(NewThreadRequest(FixtureSample.specweave, "  Add a dark theme\nwith tokens ", choices.first(), RuntimeModeChoice.Auto))
         val thread = assertNotNull(model.thread(ref))
         assertEquals("Add a dark theme", thread.title)
-        assertEquals(ThreadActivity.Working, thread.activity)
+        assertEquals(CanonicalState.Working, thread.state)
         assertTrue(model.threads(FixtureSample.specweave).any { it.ref == ref })
         val session = model.session(ChatTarget.Thread(ref))
         engine.open(session)

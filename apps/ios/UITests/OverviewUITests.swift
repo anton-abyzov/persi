@@ -12,7 +12,8 @@ final class OverviewUITests: SWCUITestCase {
     XCTAssertTrue(text(startingWith: "Threads").label.contains("SpecWeave"))
     waitFor(text(startingWith: "Needs you"))
     waitFor(text(startingWith: "Working"))
-    waitFor(text(startingWith: "Idle"))
+    waitFor(text(startingWith: "Failed"))
+    waitFor(text(startingWith: "Finished"))
     attachScreenshot("Overview")
 
     tap(button(startingWith: "Fix ledger merge conflicts"))

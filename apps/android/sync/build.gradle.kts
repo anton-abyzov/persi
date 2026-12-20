@@ -37,3 +37,18 @@ tasks.named<Test>("test") {
     inputs.file(transcriptDetailCases).withPropertyName("transcriptDetailCases")
     systemProperty("swc.transcriptDetailCases", transcriptDetailCases.absolutePath)
 }
+
+// The thread status tests run the desktop's own cases and group file (docs/studio/thread-status.md):
+// a state, group or listing that drifts from the desktop fails here.
+val sharedStatusFiles = mapOf(
+    "threadStatusCases" to "threadStatus.cases.json",
+    "threadStatusGroups" to "threadStatusGroups.json",
+    "threadListCases" to "threadList.cases.json",
+)
+tasks.named<Test>("test") {
+    for ((name, fileName) in sharedStatusFiles) {
+        val file = rootProject.file("../../packages/shared/src/$fileName")
+        inputs.file(file).withPropertyName(name)
+        systemProperty("swc.$name", file.absolutePath)
+    }
+}

@@ -86,7 +86,7 @@ struct ColumnHeader<Actions: View, ModeTrailing: View>: View {
 
   private var waitingOnYou: Int {
     guard let scope = router.followedProject(in: model) else { return 0 }
-    return ThreadGroups(model.threads(in: scope).filter { !$0.isResolved }).needsYou.count
+    return model.threads(in: scope).count(where: \.needsAttention)
   }
 
   private var modes: some View {

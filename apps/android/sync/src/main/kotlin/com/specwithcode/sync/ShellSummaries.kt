@@ -67,12 +67,14 @@ object ShellSummaries {
             val listed: Set<String>,
             val names: Map<String, String> = emptyMap(),
             val nicknames: Map<String, String> = emptyMap(),
+            /** The clock's minute: a snooze ending, a receipt expiring or a run going quiet changes a state with no shell change. */
+            val minute: Long = 0,
         ) {
             fun matches(other: TopLevelKey): Boolean =
                 snapshot === other.snapshot && environmentId == other.environmentId && label == other.label &&
                     online == other.online && lastSeenAt == other.lastSeenAt && includeAide == other.includeAide &&
                     providers == other.providers && directory == other.directory && listed == other.listed &&
-                    names == other.names && nicknames == other.nicknames
+                    names == other.names && nicknames == other.nicknames && minute == other.minute
         }
 
         private class TopLevel(val key: TopLevelKey, val value: Map<String, List<ThreadSummary>>)
@@ -108,6 +110,7 @@ object ShellSummaries {
      * (see [listedMachines]); empty lists every machine.
      * [includeAide] false hides Persi: no `aide`, and its chats are left out of recents and `threadsByProject`.
      * [cache] reuses unchanged machines' thread rows; the output is the same with or without it.
+     * [now] is the clock thread states are judged by (snoozes, receipts, quiet runs).
      */
     fun build(
         machines: List<Machine>,
@@ -116,6 +119,7 @@ object ShellSummaries {
         names: Map<String, String> = emptyMap(),
         nicknames: Map<String, String> = emptyMap(),
         home: Set<String> = emptySet(),
+        now: Instant = Instant.now(),
     ): Output {
         val withNames = machines.map { if (it.nickname == null && nicknames[it.environmentId] != null) it.copy(nickname = nicknames[it.environmentId]) else it }
         val known = withNames.sortedBy { it.environmentId }
@@ -146,11 +150,11 @@ object ShellSummaries {
         for (machine in ordered) {
             val snapshot = machine.snapshot ?: continue
             val personalIds = snapshot.projects.filter { it.isPersonal }.map { it.id }.toSet()
-            val compute = { topLevelThreads(machine, directory, listed, names, nicknames) { includeAide || it !in personalIds } }
+            val compute = { topLevelThreads(machine, directory, listed, names, nicknames, now) { includeAide || it !in personalIds } }
             val byProject = if (cache == null) compute() else {
                 val key = Cache.TopLevelKey(
                     snapshot, machine.environmentId, machine.label, machine.online, machine.lastSeenAt, machine.providers,
-                    includeAide, directoryInfo, listed, names, nicknames,
+                    includeAide, directoryInfo, listed, names, nicknames, now.epochSecond / 60,
                 )
                 cache.topLevel(key, compute)
             }
@@ -182,7 +186,7 @@ object ShellSummaries {
                 val snapshot = machine.snapshot ?: continue
                 val personalIds = snapshot.projects.filter { it.isPersonal && it.deletedAt == null }.map { it.id }.toSet()
                 if (personalIds.isEmpty()) continue
-                val byProject = topLevelThreads(machine, directory, listed, names, nicknames) { it in personalIds }
+                val byProject = topLevelThreads(machine, directory, listed, names, nicknames, now) { it in personalIds }
                 for (project in snapshot.projects) {
                     if (project.id !in personalIds) continue
                     val ref = ProjectRef(machine.environmentId, project.id)
@@ -234,17 +238,30 @@ object ShellSummaries {
         listed: Set<String>,
         names: Map<String, String> = emptyMap(),
         nicknames: Map<String, String> = emptyMap(),
+        now: Instant = Instant.now(),
         include: (String) -> Boolean,
     ): Map<String, List<ThreadSummary>> {
         val snapshot = machine.snapshot ?: return emptyMap()
         val coordinatorIds = snapshot.projects.map { it.coordinatorThreadId }.toSet()
         val titles = snapshot.projects.associate { it.id to it.displayTitle }
-        val byProject = LinkedHashMap<String, MutableList<ThreadSummary>>()
-        for (thread in snapshot.threads) {
-            if (!include(thread.projectId) || !isTopLevel(thread, coordinatorIds)) continue
+        val shown = snapshot.threads.filter { thread ->
+            if (!include(thread.projectId) || !isTopLevel(thread, coordinatorIds)) return@filter false
             val next = thread.movedTo
-            if (next != null && next.isHandoff && "${next.environmentId ?: machine.environmentId}/${next.threadId}" in listed) continue
-            val summary = threadSummary(thread, machine.environmentId, titles[thread.projectId], machine.displayName, machine.online, machine.providers)
+            !(next != null && next.isHandoff && "${next.environmentId ?: machine.environmentId}/${next.threadId}" in listed)
+        }
+        // A state reads the machine's other threads too (subagents, peers, the coordinator), so
+        // every shell goes in, not only the listed ones.
+        val states = ThreadStatusEngine.classify(
+            shells = snapshot.threads,
+            environmentId = machine.environmentId,
+            online = machine.online,
+            projects = snapshot.projects.map { ThreadStatusEngine.Project(it.id, it.workspaceSettings?.coordinatorThreadId?.takeIf { id -> id.isNotEmpty() }) },
+            listed = shown.map { it.id },
+            now = now,
+        )
+        val byProject = LinkedHashMap<String, MutableList<ThreadSummary>>()
+        for (thread in shown) {
+            val summary = threadSummary(thread, machine.environmentId, titles[thread.projectId], machine.displayName, machine.online, machine.providers, states[thread.id], now)
                 .copy(placement = placement(thread, machine, directory, names, nicknames))
             byProject.getOrPut(thread.projectId) { mutableListOf() } += summary
         }
@@ -461,11 +478,21 @@ object ShellSummaries {
         return ProjectPinning.normalizePath(project.workspaceRoot) == root
     }
 
-    /** Threads the user started: not a coordinator and not a subagent's child. */
+    /**
+     * The threads a project lists: not a coordinator, not an advisor and not another thread's
+     * subagent. A coordinator's own workers are threads, whichever tool started them.
+     */
     fun isTopLevel(thread: ThreadShell, coordinatorIds: Set<String>): Boolean {
         if (thread.isCoordinatorThread || thread.id in coordinatorIds) return false
-        if (thread.isSubagent || thread.isAdvisorThread) return false
+        if (thread.isAdvisorThread) return false
+        if (thread.isSubagent && !isCoordinatorWorker(thread, coordinatorIds)) return false
         return !thread.isArchived && thread.deletedAt == null
+    }
+
+    /** Started by a project's coordinator, such as a delegated task. */
+    fun isCoordinatorWorker(thread: ThreadShell, coordinatorIds: Set<String>): Boolean {
+        val parent = thread.lineage.parentThreadId ?: return false
+        return thread.isSubagent && (parent.startsWith("project-coordinator:") || parent in coordinatorIds)
     }
 
     /** Pinned first, then most recently updated. */
@@ -475,30 +502,28 @@ object ShellSummaries {
 
     // Threads
 
-    fun activity(thread: ThreadShell): ThreadActivity = when {
-        thread.pendingRuntimeRequest != null || thread.hasActionableProposedPlan -> ThreadActivity.NeedsYou
-        thread.status.isWorking || thread.activityRunStatus?.isWorking == true -> ThreadActivity.Working
-        thread.status == ThreadStatus.Failed -> ThreadActivity.Failed
-        else -> ThreadActivity.Idle
-    }
-
-    fun preview(thread: ThreadShell): String? {
-        when (activity(thread)) {
-            ThreadActivity.NeedsYou -> {
-                val request = thread.pendingRuntimeRequest ?: return "Plan ready"
-                if (request.isAccessRequest) {
-                    return AccessRequestCopy.waitingSubtitle(request.access?.subjects?.map { it.copyName } ?: emptyList())
+    /** The words under a thread's title: what it asks, waits on or failed with, else its latest message. */
+    fun preview(thread: ThreadShell, state: CanonicalState): String? {
+        when (state) {
+            CanonicalState.NeedsYou -> {
+                val request = thread.pendingRuntimeRequest
+                if (request != null) {
+                    if (request.isAccessRequest) {
+                        return AccessRequestCopy.waitingSubtitle(request.access?.subjects?.map { it.copyName } ?: emptyList())
+                    }
+                    if (request.kind.isUserInput) return "Answer needed"
+                    return if (request.kind == RuntimeRequestKind.AuthRefresh) "Sign-in needed" else "Approval requested"
                 }
-                if (request.kind.isUserInput) return "Answer needed"
-                return if (request.kind == RuntimeRequestKind.AuthRefresh) "Sign-in needed" else "Approval requested"
+                if (thread.hasActionableProposedPlan) return "Plan ready"
+                if (ThreadAttention.needsReply(thread)) return "Reply needed"
+                if (thread.status == ThreadStatus.Failed && thread.lastErrorClass?.rawValue == "usage_limit") return "Usage limit reached"
             }
-            ThreadActivity.Working -> {
+            CanonicalState.Working, CanonicalState.Waiting -> {
                 ThreadAttention.dependencyWait(thread)?.let { return it }
                 thread.activeWork?.label?.takeIf { it.isNotEmpty() }?.let { return oneLine(it) }
             }
-            ThreadActivity.Failed -> thread.lastError?.takeIf { it.isNotEmpty() }?.let { return oneLine(it) }
-            ThreadActivity.Idle -> {
-                if (ThreadAttention.needsReply(thread)) return "Reply needed"
+            CanonicalState.Failed -> thread.lastError?.takeIf { it.isNotEmpty() }?.let { return oneLine(it) }
+            else -> {
                 if ((thread.heldQueuedCount ?: 0) > 0) return "Queue held"
                 ThreadAttention.dependencyWait(thread)?.let { return it }
             }
@@ -508,6 +533,11 @@ object ShellSummaries {
         return null
     }
 
+    /**
+     * One thread's row. [state] is its canonical state from [ThreadStatusEngine] over the whole
+     * machine; without it the thread is classified from its own shell alone, so a subagent's
+     * ask or a child's work under it is not seen.
+     */
     fun threadSummary(
         thread: ThreadShell,
         environmentId: String,
@@ -515,17 +545,22 @@ object ShellSummaries {
         machineLabel: String,
         machineOnline: Boolean,
         providers: List<ServerProviderSummary> = emptyList(),
+        state: CanonicalState? = null,
+        now: Instant = Instant.now(),
     ): ThreadSummary {
-        val activity = activity(thread)
-        val working = activity == ThreadActivity.Working || activity == ThreadActivity.NeedsYou
+        val canonical = state ?: ThreadStatusEngine.classify(
+            listOf(thread), environmentId, machineOnline, listOf(ThreadStatusEngine.Project(thread.projectId, null)), listOf(thread.id), now,
+        ).getValue(thread.id)
+        val working = canonical == CanonicalState.Working || canonical == CanonicalState.NeedsYou
         val title = thread.title.trim()
+        val activityAt = listOfNotNull(thread.createdAt, thread.latestRunRequestedAt, thread.latestUserMessageAt).max()
         return ThreadSummary(
             ref = ThreadRef(environmentId, thread.id),
             projectRef = ProjectRef(environmentId, thread.projectId),
             projectTitle = projectTitle,
             title = title.ifEmpty { "New thread" },
-            activity = activity,
-            preview = preview(thread),
+            state = canonical,
+            preview = preview(thread, canonical),
             updatedAt = thread.updatedAt,
             workStartedAt = if (working) thread.activityRunStartedAt ?: thread.latestRunStartedAt else null,
             isPinned = thread.isPinned,
@@ -534,16 +569,21 @@ object ShellSummaries {
             machineLabel = machineLabel,
             machineOnline = machineOnline,
             planProgress = thread.planProgress?.takeIf { it.total > 0 }?.let { PlanProgress(it.completed, it.total) },
-            activityAt = listOfNotNull(thread.createdAt, thread.latestRunRequestedAt, thread.latestUserMessageAt).max(),
+            activityAt = activityAt,
             identity = ThreadIdentity.from(thread.modelIdentity?.current ?: thread.modelSelection, providers),
-            waitsOnUser = (thread.heldQueuedCount ?: 0) > 0 || ThreadAttention.needsReply(thread),
-            isDone = thread.status == ThreadStatus.Completed,
             waitReason = ThreadAttention.dependencyWait(thread),
             asksForAccess = thread.pendingRuntimeRequest?.isAccessRequest == true,
             modelSelection = thread.modelSelection,
             runtimeMode = RuntimeModeChoice.fromRaw(thread.runtimeMode.rawValue),
             latestRunStartedAt = thread.latestRunStartedAt,
+            failedAt = if (canonical == CanonicalState.Failed) failureTime(thread, activityAt) else null,
         )
+    }
+
+    /** The latest run's end, as the desktop presents it (the last update when an older server omits it), never before [activityAt]. */
+    internal fun failureTime(thread: ThreadShell, activityAt: Instant): Instant? {
+        val ended = StatusShell(thread, "").latestRun?.completedAt ?: return null
+        return maxOf(ended, activityAt)
     }
 
     // Projects
@@ -561,9 +601,7 @@ object ShellSummaries {
             paused = project.isPaused,
             archived = project.isArchived,
             isAutomated = project.isAutomated,
-            workingCount = threads.count {
-                !it.isUnknown && (it.activity == ThreadActivity.Working || it.activity == ThreadActivity.NeedsYou || it.waitReason != null)
-            },
+            workingCount = threads.count { it.state == CanonicalState.Working || it.state == CanonicalState.Waiting },
             hasUnread = threads.any { it.isUnread },
         )
     }

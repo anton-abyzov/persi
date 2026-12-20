@@ -298,6 +298,13 @@ public struct ThreadSummary: Identifiable, Hashable, Sendable {
   /// Where the thread lives and runs, by machine nickname, and whether its
   /// state is unknown because that machine is unreachable.
   public var placement: ThreadPlacement
+  /// The desktop's state for the thread, from `ThreadStatusEngine`. Rows
+  /// built by hand (samples, tests) leave it nil and read `state` from the
+  /// older fields instead.
+  public var canonicalState: CanonicalThreadState?
+  /// When its run failed: the latest run's end, never earlier than
+  /// `activityAt`; nil when the run's end is unknown.
+  public var failedAt: Date?
 
   public init(ref: ThreadRef, projectRef: ProjectRef? = nil, projectTitle: String? = nil, title: String, activity: ThreadActivity, preview: String? = nil, updatedAt: Date, workStartedAt: Date? = nil, isPinned: Bool = false, isResolved: Bool = false, isUnread: Bool = false, machineLabel: String, machineOnline: Bool, planProgress: PlanProgress? = nil, placement: ThreadPlacement? = nil, activityAt: Date? = nil, identity: ThreadIdentity = .unknown, waitsOnUser: Bool = false) {
     self.ref = ref
@@ -325,6 +332,26 @@ public struct ThreadSummary: Identifiable, Hashable, Sendable {
 
   /// Its machine is unreachable and past its first attempt, so rows say offline.
   public var showsMachineOffline: Bool { !machineOnline && !machineSettling }
+
+  /// The desktop's state for the thread. Every group, count and status word reads this.
+  public var state: CanonicalThreadState { canonicalState ?? legacyState }
+
+  /// The group a project's thread list shows it under.
+  public var group: CanonicalThreadGroup { state.group }
+
+  /// A row built without the engine, read from the older fields in the
+  /// engine's order: an unreachable machine, settlement, the person, then
+  /// the run. A resolved thread reopens only for a request made after it was
+  /// resolved, which these fields cannot tell, so resolved wins.
+  private var legacyState: CanonicalThreadState {
+    if showsMachineOffline || isUnknown { return isResolved ? .resolved : .unknown }
+    if isResolved { return .resolved }
+    if activity == .needsYou || (activity != .working && waitsOnUser) { return .needsYou }
+    if activity == .failed { return .failed }
+    if activity == .working { return .working }
+    if waitReason != nil { return .waiting }
+    return isDone ? .finished : .planned
+  }
 }
 
 public struct PlanProgress: Hashable, Sendable {

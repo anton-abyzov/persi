@@ -216,6 +216,27 @@ struct SidebarSelectionTests {
     #expect(!EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0).hasStatusRail)
   }
 
+  /// The sidebar hides what the desktop calls Resolved, and only that: a
+  /// settled time without an explicit Resolve is Finished and stays listed.
+  @Test func theSidebarHidesOnlyCanonicallyResolvedThreads() throws {
+    let model = model()
+    let router = besideRouter()
+    let aide = try #require(model.aide)
+    let source = try #require(model.recentThreads.first)
+    var finished = source
+    finished.projectRef = aide.ref
+    finished.isResolved = true
+    finished.canonicalState = .finished
+    var resolved = try #require(model.recentThreads.dropFirst().first)
+    resolved.projectRef = aide.ref
+    resolved.isResolved = false
+    resolved.canonicalState = .resolved
+    model.threadsByProject = [aide.ref: [finished, resolved]]
+    model.recentThreads = [finished, resolved]
+    router.open(.thread(finished.ref))
+    #expect(router.sidebarThreads(in: model).map(\.ref) == [finished.ref])
+  }
+
   @Test func anAideThreadListsAidesThreads() throws {
     let model = model()
     let router = besideRouter()
@@ -262,11 +283,11 @@ struct SidebarSelectionTests {
     let model = model()
     let threads = Array(model.recentThreads.prefix(5))
     try #require(threads.count == 5)
-    let folded = SidebarView.fold([("Needs you", Array(threads.prefix(2))), ("Working", []), ("Idle", Array(threads.suffix(3)))], to: 3)
-    #expect(folded.map(\.title) == ["Needs you", "Idle"])
+    let folded = SidebarView.fold([("Needs you", Array(threads.prefix(2))), ("Working", []), ("Finished, not resolved", Array(threads.suffix(3)))], to: 3)
+    #expect(folded.map(\.title) == ["Needs you", "Finished, not resolved"])
     #expect(folded.map(\.count) == [2, 3])
     #expect(folded.map(\.shown.count) == [2, 1])
-    #expect(SidebarView.fold([("Idle", threads)], to: 0).isEmpty)
+    #expect(SidebarView.fold([("Planned & paused", threads)], to: 0).isEmpty)
   }
 
   @Test func theMachineChipFiltersUntilItsMachineIsGone() throws {
@@ -320,6 +341,8 @@ struct SidebarSelectionTests {
 
   @Test func everyThreadStateHasItsOwnMark() throws {
     var thread = try #require(model().recentThreads.first)
+    // A hand-built row: the mark reads its older fields in the engine's order.
+    thread.canonicalState = nil
     thread.machineOnline = true
     thread.isResolved = false
     thread.waitsOnUser = false
@@ -336,9 +359,9 @@ struct SidebarSelectionTests {
     #expect(thread.needsAttention)
     thread.waitsOnUser = false
     thread.activity = .idle
-    #expect(ThreadStatusMark.state(of: thread) == .idle)
+    #expect(ThreadStatusMark.state(of: thread) == .planned)
     thread.isDone = true
-    #expect(ThreadStatusMark.state(of: thread) == .done)
+    #expect(ThreadStatusMark.state(of: thread) == .finished)
     thread.waitsOnUser = true
     #expect(ThreadStatusMark.state(of: thread) == .needsYou)
 
@@ -347,21 +370,38 @@ struct SidebarSelectionTests {
     #expect(!thread.needsAttention)
     thread.machineOnline = true
 
-    // A dependency wait is working, in the mark and the group alike.
+    // A dependency wait is Waiting, in the mark and the group alike.
     thread.waitsOnUser = false
     thread.isDone = false
     thread.waitReason = "Waiting for CI"
-    #expect(ThreadStatusMark.state(of: thread) == .working)
-    #expect(ThreadGroups([thread]).working.count == 1)
+    #expect(ThreadStatusMark.state(of: thread) == .waiting)
+    #expect(ThreadGroups([thread]).threads(in: .waiting).count == 1)
     thread.waitReason = nil
 
     // Marks and chips agree about a thread on an offline machine.
     thread.machineOnline = false
     thread.activity = .working
     #expect(ThreadStatusMark.state(of: thread) == .offline)
-    #expect(ThreadGroups([thread]).offline.count == 1)
+    #expect(ThreadStatusMark.state(of: thread).label == "Unknown")
+    #expect(ThreadGroups([thread]).threads(in: .unknown).count == 1)
     thread.isResolved = true
-    #expect(ThreadGroups([thread]).resolved.count == 1)
+    #expect(ThreadGroups([thread]).threads(in: .resolved).count == 1)
+  }
+
+  /// The engine's state wins over the older fields, and every state has a
+  /// mark whose word is the desktop's; none says Idle or Offline.
+  @Test func everyCanonicalStateHasAMarkAndTheDesktopsWord() throws {
+    var thread = try #require(model().recentThreads.first)
+    thread.machineOnline = true
+    thread.activity = .working
+    for state in CanonicalThreadState.allCases {
+      thread.canonicalState = state
+      let mark = ThreadStatusMark.state(of: thread)
+      #expect(mark.label == state.label, "\(state)")
+      #expect(!["Idle", "Offline", "Done"].contains(mark.label), "\(state)")
+      #expect(ThreadGroups([thread]).groups.map(\.group) == [state.group], "\(state)")
+      #expect(thread.needsAttention == (state == .needsYou), "\(state)")
+    }
   }
 
   @Test func everyWayIntoAChatEndsAllProjects() throws {

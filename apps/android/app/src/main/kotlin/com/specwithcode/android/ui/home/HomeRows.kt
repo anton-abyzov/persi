@@ -214,9 +214,8 @@ internal fun ThreadRow(
                 Text(second, style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (thread.statusTone() != Tone.Neutral || thread.isUnknown) {
-            StatusChip(status, thread.statusTone(), Modifier.padding(start = WeaveSpacing.s2))
-        }
+        // Every row shows its state's word, as the desktop does, so a Finished or Planned thread is never blank.
+        StatusChip(status, thread.statusTone(), Modifier.padding(start = WeaveSpacing.s2))
         thread.planProgress?.let {
             Text("${it.completed}/${it.total}", style = MaterialTheme.typography.labelSmall, color = colors.muted, modifier = Modifier.padding(start = WeaveSpacing.s2))
         }

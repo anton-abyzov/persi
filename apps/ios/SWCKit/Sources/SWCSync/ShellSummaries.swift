@@ -71,7 +71,8 @@ public enum ShellSummaries {
   ///     the one automatic used last (see `AideLink.talkSeat`).
   ///   - cache: Each machine's rows from the previous build, reused for a
   ///     machine whose rows would come out the same.
-  public static func build(_ machines: [Machine], names: [String: String] = [:], nicknames: [String: String] = [:], colors: [String: MachineColor] = [:], home: Set<String> = [], includeAide: Bool = true, aideChoice: AideLink.Choice = AideLink.Choice(), cache: Cache? = nil) -> Output {
+  ///   - now: The clock thread states are judged by: snoozes, receipts and stalls.
+  public static func build(_ machines: [Machine], names: [String: String] = [:], nicknames: [String: String] = [:], colors: [String: MachineColor] = [:], home: Set<String> = [], includeAide: Bool = true, aideChoice: AideLink.Choice = AideLink.Choice(), cache: Cache? = nil, now: Date = Date()) -> Output {
     let known = machines.map { machine in
       var machine = machine
       if machine.nickname == nil { machine.nickname = nicknames[machine.environmentId] }
@@ -146,7 +147,7 @@ public enum ShellSummaries {
       }
     }
     for (machine, records, filter) in visible {
-      let byProject = topLevelThreads(on: machine, directory: directory, listed: listed, filter: filter, cache: cache)
+      let byProject = topLevelThreads(on: machine, directory: directory, listed: listed, filter: filter, cache: cache, now: now)
       all += byProject.values.joined()
 
       for project in records where project.deletedAt == nil {
@@ -177,7 +178,7 @@ public enum ShellSummaries {
         guard let snapshot = machine.snapshot else { continue }
         let personalIds = Set(snapshot.projects.filter { $0.isPersonal && $0.deletedAt == nil }.map(\.id))
         guard !personalIds.isEmpty else { continue }
-        let byProject = topLevelThreads(on: machine, directory: directory, listed: listed, filter: .only(personalIds), cache: cache)
+        let byProject = topLevelThreads(on: machine, directory: directory, listed: listed, filter: .only(personalIds), cache: cache, now: now)
         for project in snapshot.projects where personalIds.contains(project.id) {
           let threads = sortThreads(byProject[project.id] ?? [])
           let summary = projectSummary(project, environmentId: machine.environmentId, machineLabel: machine.displayName, machineOnline: machine.online, machineSettling: machine.settling, threads: threads)
@@ -273,9 +274,11 @@ public enum ShellSummaries {
   }
 
   /// Every machine's rows from the last build. A machine's rows are made only
-  /// from what `Key` holds, so while that is equal they are reused instead of
-  /// summarizing each of its threads again. Not thread-safe: one owner builds
-  /// with it at a time.
+  /// from what `Key` holds and the clock, so while the key is equal and no
+  /// thread's state can have moved with time they are reused instead of
+  /// summarizing each of its threads again. The key holds the machine's whole
+  /// thread list, so a child or peer that changes rebuilds its parent's row.
+  /// Not thread-safe: one owner builds with it at a time.
   public final class Cache {
     struct Key: Equatable {
       var machine: Machine
@@ -285,19 +288,20 @@ public enum ShellSummaries {
       var filter: ProjectFilter
     }
 
-    private var entries: [String: (key: Key, rows: [String: [ThreadSummary]])] = [:]
+    private var entries: [String: (key: Key, rows: [String: [ThreadSummary]], until: Date?)] = [:]
     private var used: Set<String> = []
     /// How often each machine's threads were summarized afresh, for tests.
     private(set) var summarized: [String: Int] = [:]
 
     public init() {}
 
-    func rows(_ key: Key, make: () -> [String: [ThreadSummary]]) -> [String: [ThreadSummary]] {
+    /// - Parameter until: When the rows made now may next change with time alone.
+    func rows(_ key: Key, now: Date = Date(), until: () -> Date? = { nil }, make: () -> [String: [ThreadSummary]]) -> [String: [ThreadSummary]] {
       let id = key.machine.environmentId
       used.insert(id)
-      if let entry = entries[id], entry.key == key { return entry.rows }
+      if let entry = entries[id], entry.key == key, entry.until.map({ now < $0 }) ?? true { return entry.rows }
       let rows = make()
-      entries[id] = (key, rows)
+      entries[id] = (key, rows, until())
       summarized[id, default: 0] += 1
       return rows
     }
@@ -310,8 +314,8 @@ public enum ShellSummaries {
   }
 
   /// `topLevelThreads` through `cache`, when there is one.
-  static func topLevelThreads(on machine: Machine, directory: Directory, listed: Set<String>, filter: ProjectFilter, cache: Cache?) -> [String: [ThreadSummary]] {
-    guard let cache else { return topLevelThreads(on: machine, directory: directory, listed: listed, include: filter.includes) }
+  static func topLevelThreads(on machine: Machine, directory: Directory, listed: Set<String>, filter: ProjectFilter, cache: Cache?, now: Date = Date()) -> [String: [ThreadSummary]] {
+    guard let cache else { return topLevelThreads(on: machine, directory: directory, listed: listed, include: filter.includes, now: now) }
     let continuations = Set((machine.snapshot?.threads ?? []).compactMap { thread -> String? in
       guard let next = thread.movedTo, next.isHandoff else { return nil }
       let key = "\(next.environmentId ?? machine.environmentId)/\(next.threadId)"
@@ -322,20 +326,39 @@ public enum ShellSummaries {
     var keyed = machine
     if keyed.online { keyed.lastSeenAt = nil }
     let key = Cache.Key(machine: keyed, directory: directory, continuations: continuations, filter: filter)
-    return cache.rows(key) { topLevelThreads(on: machine, directory: directory, listed: listed, include: filter.includes) }
+    return cache.rows(key, now: now, until: { statusMachine(machine).flatMap { ThreadStatusEngine.nextChange($0, after: now) } }) {
+      topLevelThreads(on: machine, directory: directory, listed: listed, include: filter.includes, now: now)
+    }
+  }
+
+  /// What the status engine reads of a machine: all of its threads, whether
+  /// it answers, and each project's coordinator.
+  static func statusMachine(_ machine: Machine) -> ThreadStatusEngine.Machine? {
+    guard let snapshot = machine.snapshot else { return nil }
+    return ThreadStatusEngine.Machine(
+      environmentId: machine.environmentId,
+      shells: snapshot.threads,
+      offline: !machine.online && !machine.settling,
+      coordinators: Dictionary(snapshot.projects.map { ($0.id, $0.coordinatorThreadId) }, uniquingKeysWith: { first, _ in first })
+    )
   }
 
   /// One machine's top-level threads by project id, for the projects `include`
   /// accepts. A handed-off copy is left out when its continuation is listed.
-  static func topLevelThreads(on machine: Machine, directory: Directory, listed: Set<String>, include: (String) -> Bool) -> [String: [ThreadSummary]] {
-    guard let snapshot = machine.snapshot else { return [:] }
+  static func topLevelThreads(on machine: Machine, directory: Directory, listed: Set<String>, include: (String) -> Bool, now: Date = Date()) -> [String: [ThreadSummary]] {
+    guard let snapshot = machine.snapshot, let status = statusMachine(machine) else { return [:] }
     let coordinatorIds = Set(snapshot.projects.map(\.coordinatorThreadId))
     let titles = Dictionary(snapshot.projects.map { ($0.id, $0.displayTitle) }, uniquingKeysWith: { first, _ in first })
+    let topLevel = snapshot.threads.filter { include($0.projectId) && isTopLevel($0, coordinatorIds: coordinatorIds) }
+    // Each row's state reads the machine's other threads too: its subagents,
+    // the peers it waits on, the questions its children ask.
+    let states = ThreadStatusEngine.classify(status, listed: Set(topLevel.map(\.id)), now: now)
     var byProject: [String: [ThreadSummary]] = [:]
-    for thread in snapshot.threads where include(thread.projectId) && isTopLevel(thread, coordinatorIds: coordinatorIds) {
+    for thread in topLevel {
       // A handed-off copy is listed through its continuation when that is known.
       if let next = thread.movedTo, next.isHandoff, listed.contains("\(next.environmentId ?? machine.environmentId)/\(next.threadId)") { continue }
       var summary = threadSummary(thread, environmentId: machine.environmentId, projectTitle: titles[thread.projectId], machineLabel: machine.displayName, machineOnline: machine.online, machineSettling: machine.settling, providers: machine.providers, coordinatorIds: coordinatorIds)
+      summary.canonicalState = states[thread.id]
       summary.placement = placement(thread, on: machine, directory: directory)
       summary.isCoordinatorWorker = isCoordinatorWorker(thread, coordinatorIds: coordinatorIds)
       byProject[thread.projectId, default: []].append(summary)
@@ -715,6 +738,8 @@ public enum ShellSummaries {
     summary.modelSelectionIdentity = ThreadIdentity(selection: thread.modelSelection, providers: providers)
     summary.latestRunStartedAt = thread.latestRunStartedAt
     summary.runtimeMode = RuntimeModeChoice(rawValue: thread.runtimeMode.rawValue)
+    // A failure folds by when its run ended, never before the row's own activity.
+    summary.failedAt = StatusShell.latestRun(of: thread)?.completedAt.map { max($0, summary.activityAt) }
     return summary
   }
 

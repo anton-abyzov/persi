@@ -120,9 +120,13 @@ struct LogicTests {
       thread("done", .idle, minutesAgo: 3, resolved: true),
     ])
     #expect(groups.needsYou.map(\.ref.threadId) == ["needs"])
-    #expect(groups.working.map(\.ref.threadId) == ["working"])
-    #expect(groups.idle.map(\.ref.threadId) == ["idle-pinned", "idle-new", "failed", "idle-old"])
-    #expect(groups.resolved.map(\.ref.threadId) == ["done"])
+    #expect(groups.threads(in: .working).map(\.ref.threadId) == ["working"])
+    #expect(groups.threads(in: .failed).map(\.ref.threadId) == ["failed"])
+    // Pinned first, then the latest activity.
+    #expect(groups.threads(in: .planned).map(\.ref.threadId) == ["idle-pinned", "idle-new", "idle-old"])
+    #expect(groups.threads(in: .resolved).map(\.ref.threadId) == ["done"])
+    // The shared order, empty groups left out.
+    #expect(groups.groups.map(\.group) == [.needsYou, .working, .failed, .planned, .resolved])
     #expect(!groups.isEmpty)
     #expect(ThreadGroups([]).isEmpty)
   }
@@ -134,8 +138,8 @@ struct LogicTests {
       thread("c", .idle, minutesAgo: 1, title: "Other"),
     ]
     let groups = ThreadGroups(threads, query: "  release ")
-    #expect(groups.idle.map(\.ref.threadId) == ["a"])
-    #expect(groups.working.map(\.ref.threadId) == ["b"])
+    #expect(groups.threads(in: .planned).map(\.ref.threadId) == ["a"])
+    #expect(groups.threads(in: .working).map(\.ref.threadId) == ["b"])
   }
 
   @Test func searchMatchesProjectsAndThreads() {

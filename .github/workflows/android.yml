@@ -4,12 +4,22 @@ on:
   pull_request:
     paths:
       - apps/android/**
+      # Shared cases the Kotlin tests read.
+      - packages/shared/src/threadStatus.cases.json
+      - packages/shared/src/threadStatusGroups.json
+      - packages/shared/src/threadList.cases.json
+      - packages/shared/src/transcriptDetail.cases.json
       - .github/workflows/android.yml
   push:
     branches:
       - main
     paths:
       - apps/android/**
+      # Shared cases the Kotlin tests read.
+      - packages/shared/src/threadStatus.cases.json
+      - packages/shared/src/threadStatusGroups.json
+      - packages/shared/src/threadList.cases.json
+      - packages/shared/src/transcriptDetail.cases.json
       - .github/workflows/android.yml
   workflow_dispatch:
     inputs:

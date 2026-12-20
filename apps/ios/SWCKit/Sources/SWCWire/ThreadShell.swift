@@ -87,6 +87,24 @@ public struct ThreadShell: Codable, Hashable, Sendable, Identifiable {
   public var movedTo: ThreadMoveLink?
   /// "advisor" on a child that exists only to advise its parent. Kept raw.
   public var purpose: String?
+  /// The running turn's latest provider activity; absent from older servers.
+  /// Messages queued behind the turn do not move it, unlike `updatedAt`.
+  public var activeRunActivityAt: Date?
+  /// Background work the latest run lost to a restart, with no run since.
+  public var lostBackgroundWork: [String]?
+  /// The parent's latest record of a provider-native child: `running`,
+  /// `completed` and the like. Kept raw so a newer status never fails the thread.
+  public var nativeSubagentStatus: String?
+  public var nativeSubagentCompletedAt: Date?
+  /// The latest delivery receipt's summary; nil from older servers.
+  public var lifecycleSummary: ThreadLifecycleSummary?
+  /// Whether the machine sent `activeWork` at all. Absent means a server that
+  /// cannot say what a turn waits on, which the stall rule reads differently
+  /// from "nothing in flight".
+  public var reportsActiveWork = false
+  /// Whether the machine sent `latestRunCompletedAt`. Older servers leave it
+  /// out, and an ended run then counts as finished at `updatedAt`.
+  public var reportsLatestRunCompletedAt = false
 
   enum CodingKeys: String, CodingKey {
     case createdBy, creationSource, id, projectId, title, providerInstanceId, modelSelection, modelIdentity, runtimeMode, interactionMode
@@ -100,6 +118,7 @@ public struct ThreadShell: Codable, Hashable, Sendable, Identifiable {
     case lastVisitedAt, titleRegeneration, deletedAt
     case ownerMachineId, executionMachineId, executionMachineLabel, executionState, executionLastSeenAt, movedTo
     case purpose
+    case activeRunActivityAt, lostBackgroundWork, nativeSubagentStatus, nativeSubagentCompletedAt, lifecycleSummary
   }
 
   public init(from decoder: Decoder) throws {
@@ -173,6 +192,13 @@ public struct ThreadShell: Codable, Hashable, Sendable, Identifiable {
     executionLastSeenAt = (try? c.decodeIfPresent(Date.self, forKey: .executionLastSeenAt)) ?? nil
     movedTo = (try? c.decodeIfPresent(ThreadMoveLink.self, forKey: .movedTo)) ?? nil
     purpose = (try? c.decodeIfPresent(String.self, forKey: .purpose)) ?? nil
+    activeRunActivityAt = (try? c.decodeIfPresent(Date.self, forKey: .activeRunActivityAt)) ?? nil
+    lostBackgroundWork = (try? c.decodeLossyArray(String.self, forKey: .lostBackgroundWork)).flatMap { c.contains(.lostBackgroundWork) ? $0 : nil }
+    nativeSubagentStatus = (try? c.decodeIfPresent(String.self, forKey: .nativeSubagentStatus)) ?? nil
+    nativeSubagentCompletedAt = (try? c.decodeIfPresent(Date.self, forKey: .nativeSubagentCompletedAt)) ?? nil
+    lifecycleSummary = (try? c.decodeIfPresent(ThreadLifecycleSummary.self, forKey: .lifecycleSummary)) ?? nil
+    reportsActiveWork = c.contains(.activeWork)
+    reportsLatestRunCompletedAt = c.contains(.latestRunCompletedAt)
   }
 
   public var isPinned: Bool { pinnedAt != nil }

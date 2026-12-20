@@ -27,12 +27,29 @@ final class ThreadListParityUITests: SWCUITestCase {
     launch(fixture: "thread-lists", route: "overview", appearance: appearance)
     waitFor(text(startingWith: "Needs you"))
     waitFor(text(startingWith: "Working"))
+    waitFor(text(startingWith: "Waiting"))
+    XCTAssertFalse(text(startingWith: "Idle").exists)
+    XCTAssertFalse(text(startingWith: "Offline").exists)
     XCTAssertTrue(button(startingWith: "Release 3.1 checklist").label.contains("Claude Code · Opus 5.5"))
     XCTAssertTrue(button(startingWith: "Write handoff docs").label.contains("Codex · GPT-6.1 Sol"))
     XCTAssertTrue(button(startingWith: "Fix ledger merge conflicts").label.contains("GitHub Copilot · Opus 5.5"))
     attachScreenshot("Project-groups-\(appearance)")
+    // Failed: the recent failure is a row, the one older than 7 days folds
+    // behind "1 older" until it is opened.
+    let older = app.buttons["overview.failed-older"]
+    for _ in 0..<4 where !older.isHittable { app.swipeUp() }
+    waitForHittable(older)
+    XCTAssertTrue(older.label.hasPrefix("1 older"), older.label)
+    waitFor(text(startingWith: "Failed"))
+    waitFor(button(startingWith: "Fix lint errors"))
+    XCTAssertFalse(button(startingWith: "Investigate flaky").exists)
+    attachScreenshot("Project-failed-\(appearance)")
+    older.tap()
+    waitFor(button(startingWith: "Investigate flaky"))
+    older.tap()
+    waitForGone(button(startingWith: "Investigate flaky"))
     app.swipeUp()
-    waitFor(text(startingWith: "Idle"))
+    waitFor(text(startingWith: "Finished"))
     let resolved = button(startingWith: "Resolved")
     waitForHittable(resolved)
     resolved.tap()
@@ -49,7 +66,7 @@ final class ThreadListParityUITests: SWCUITestCase {
   /// listed, and no imported session prints harness markup.
   private func verifyImported(appearance: String) throws {
     launch(fixture: "imported", route: "overview", appearance: appearance)
-    waitFor(text(startingWith: "Idle"))
+    waitFor(text(startingWith: "Finished"))
     XCTAssertTrue(button(startingWith: "In-progress tasks inventory").label.contains("Claude Code · Opus 5.5"))
     let resolved = button(startingWith: "Resolved")
     waitForHittable(resolved)

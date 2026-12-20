@@ -151,20 +151,13 @@ data class ProjectMember(
 
 // MARK: - Threads
 
-enum class ThreadActivity {
-    /** Waiting for an approval or an answer from you. */
-    NeedsYou,
-    Working,
-    Failed,
-    Idle,
-}
-
 data class ThreadSummary(
     val ref: ThreadRef,
     val projectRef: ProjectRef? = null,
     val projectTitle: String? = null,
     val title: String,
-    val activity: ThreadActivity,
+    /** What the thread is doing, in the desktop's canonical words; its group follows from it. */
+    val state: CanonicalState,
     /** Latest status line or message preview. */
     val preview: String? = null,
     val updatedAt: Instant,
@@ -180,10 +173,7 @@ data class ThreadSummary(
     val placement: ThreadPlacement = ThreadPlacement(owner = MachineNickname.shortName(machineLabel)),
     val activityAt: Instant = updatedAt,
     val identity: ThreadIdentity = ThreadIdentity.Unknown,
-    val waitsOnUser: Boolean = false,
-    /** Its last run finished, as opposed to a thread nothing has run in yet. */
-    val isDone: Boolean = false,
-    /** What it waits on other than the person ("Waiting for CI"); it counts as working. */
+    /** What it waits on other than the person ("Waiting for CI"), as detail under its state. */
     val waitReason: String? = null,
     /** It waits for the person to allow access to apps, devices, machines or folders. */
     val asksForAccess: Boolean = false,
@@ -193,8 +183,19 @@ data class ThreadSummary(
     val runtimeMode: RuntimeModeChoice? = null,
     /** When its latest run started, so a model sent from the phone knows when the thread has caught up. */
     val latestRunStartedAt: Instant? = null,
+    /**
+     * When a failed thread failed: its latest run's end, never earlier than [activityAt]. Null
+     * when that is unknown or the thread has not failed; such a failure is never folded as old.
+     */
+    val failedAt: Instant? = null,
 ) {
     val id: ThreadRef get() = ref
+
+    /** The section of a project's thread list it sits in. */
+    val group: CanonicalGroup get() = state.group
+
+    /** Waiting on the person. Counts, badges and Home's Needs you list read only this. */
+    val needsAttention: Boolean get() = state == CanonicalState.NeedsYou
 
     /** Its machine is unreachable, so its activity is the last known one. */
     val isUnknown: Boolean get() = placement.unknown != null

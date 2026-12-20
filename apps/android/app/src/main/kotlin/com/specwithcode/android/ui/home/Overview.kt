@@ -1,15 +1,15 @@
 package com.specwithcode.android.ui.home
 
 import com.specwithcode.sync.AppState
+import com.specwithcode.sync.CanonicalState
 import com.specwithcode.sync.ProjectSummary
-import com.specwithcode.sync.ThreadActivity
 import com.specwithcode.sync.ThreadSummary
 
 /** A project row in the drawer, with its threads and badge counts. */
 data class ProjectSection(
     val project: ProjectSummary,
     val threads: List<ThreadSummary>,
-    /** Threads waiting on an approval, an answer or access. */
+    /** Threads in the Needs you state, exactly; a failure or a held queue alone is not counted. */
     val pendingCount: Int,
     val workingCount: Int,
 )
@@ -34,7 +34,7 @@ data class OverviewUi(
                     project = project,
                     threads = threads.sortedWith(compareBy<ThreadSummary> { !it.isPinned }.thenByDescending { it.updatedAt }),
                     pendingCount = state.threads(project.ref).count { it.needsAttention },
-                    workingCount = threads.count { it.activity == ThreadActivity.Working && !it.isUnknown },
+                    workingCount = threads.count { it.state == CanonicalState.Working || it.state == CanonicalState.Waiting },
                 )
             }
             val all = state.threadsByProject.values.flatten().distinctBy { it.ref }
@@ -52,6 +52,3 @@ data class OverviewUi(
     }
 }
 
-/** Waiting on the person: an approval, a question or an access request. */
-val ThreadSummary.needsAttention: Boolean
-    get() = !isResolved && !isUnknown && (activity == ThreadActivity.NeedsYou || waitsOnUser || asksForAccess)

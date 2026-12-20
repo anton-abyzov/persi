@@ -22,7 +22,8 @@ struct NotificationReconcile: Equatable {
     let known = threads.filter { thread in
       trusted.contains(thread.ref.environmentId) && !thread.isUnknown && seen.insert(thread.ref).inserted
     }
-    let waiting = Set(ThreadGroups(known.filter { !$0.isResolved }).needsYou.map(\.ref))
+    // Exactly the desktop's Needs you: a failed run or a held queue alone is not.
+    let waiting = Set(known.filter(\.needsAttention).map(\.ref))
     let notWaiting = Set(known.map(\.ref)).subtracting(waiting)
     // A machine paused on this phone may still have requests waiting, so its
     // share is unknown and the badge is left to the relay.

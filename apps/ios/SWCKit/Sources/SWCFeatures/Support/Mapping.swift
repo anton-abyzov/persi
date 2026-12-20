@@ -14,14 +14,6 @@ extension ThreadActivity {
     }
   }
 
-  var label: String {
-    switch self {
-    case .needsYou: "Needs you"
-    case .working: "Working"
-    case .failed: "Failed"
-    case .idle: "Idle"
-    }
-  }
 }
 
 extension MachineStatus {

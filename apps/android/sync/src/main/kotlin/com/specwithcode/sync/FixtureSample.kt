@@ -53,8 +53,8 @@ internal object FixtureSample {
     fun threads(now: Instant): List<ThreadSummary> {
         fun ago(minutes: Double): Instant = now.minusMillis((minutes * 60_000).toLong())
         fun thread(
-            id: String, project: ProjectRef, projectTitle: String, machine: String, title: String, activity: ThreadActivity, preview: String,
-            updated: Double, started: Double? = null, pinned: Boolean = false, resolved: Boolean = false, unread: Boolean = false,
+            id: String, project: ProjectRef, projectTitle: String, machine: String, title: String, state: CanonicalState, preview: String,
+            updated: Double, started: Double? = null, pinned: Boolean = false, unread: Boolean = false,
             plan: Pair<Int, Int>? = null,
         ): ThreadSummary {
             val identity = when (id) {
@@ -72,21 +72,21 @@ internal object FixtureSample {
                 projectRef = project,
                 projectTitle = projectTitle,
                 title = title,
-                activity = activity,
+                state = state,
                 preview = preview,
                 updatedAt = ago(updated),
                 workStartedAt = started?.let(::ago),
                 isPinned = pinned,
-                isResolved = resolved,
+                isResolved = state == CanonicalState.Resolved,
                 isUnread = unread,
                 machineLabel = machine,
                 machineOnline = project.environmentId != TRAVEL,
                 planProgress = plan?.let { PlanProgress(it.first, it.second) },
                 identity = identity,
-                isDone = activity == ThreadActivity.Idle,
                 modelSelection = selection,
                 runtimeMode = RuntimeModeChoice.ApprovalRequired,
                 latestRunStartedAt = started?.let(::ago),
+                failedAt = if (state == CanonicalState.Failed) ago(updated) else null,
             )
             // Handed to the build box, so the project's threads span two machines.
             return if (id == "t-flaky") summary.copy(placement = summary.placement.copy(runsOn = "Build box")) else summary
@@ -96,20 +96,24 @@ internal object FixtureSample {
         val ra = "Recipe app"
         val ds = "Docs site"
         return listOf(
-            thread("t-release", specweave, sw, "Office Mac", "Release 3.1 checklist", ThreadActivity.NeedsYou, "Wants to run npm publish --tag next", 1.0, 9.0, unread = true, plan = 3 to 5),
-            thread("t-handoff", specweave, sw, "Office Mac", "Write handoff docs for cross-tool pickup", ThreadActivity.Working, "Editing docs/handoff.md", 0.5, 2.0, plan = 2 to 5),
-            thread("t-ledger", specweave, sw, "Office Mac", "Fix ledger merge conflicts", ThreadActivity.Working, "Running the ledger tests", 3.0, 14.0, plan = 3 to 4),
-            thread("t-flaky", specweave, sw, "Office Mac", "Investigate flaky end-to-end run", ThreadActivity.Failed, "npm test exited with code 1 in 3 files", 40.0),
-            thread("t-verify-gate", specweave, sw, "Office Mac", "Add verify gate to CI", ThreadActivity.Idle, "PR #42 open; waiting for checks", 120.0, pinned = true),
-            thread("t-changelog", specweave, sw, "Office Mac", "Draft changelog for 3.0.24", ThreadActivity.Idle, "Changelog merged in #39", 1440.0, resolved = true),
-            thread("t-ranking", verified, vs, "Office Mac", "Improve skill search ranking", ThreadActivity.Working, "Comparing ranking results", 2.0, 6.0, plan = 1 to 3),
-            thread("t-dedupe", verified, vs, "Office Mac", "Deduplicate skill imports", ThreadActivity.Idle, "Tests pass; ready to merge", 25.0, unread = true),
-            thread("t-crawler", verified, vs, "Office Mac", "Crawler retry backoff", ThreadActivity.Idle, "Shipped in 1.4.2", 4320.0, resolved = true),
-            thread("t-offline", recipes, ra, "Build box", "Offline mode for saved recipes", ThreadActivity.Working, "Writing the sync queue", 4.0, 48.0, plan = 4 to 6),
-            thread("t-onboarding", recipes, ra, "Build box", "Polish onboarding screens", ThreadActivity.Idle, "Screenshots attached for review", 300.0),
-            thread("t-images", recipes, ra, "Build box", "Shrink the image cache", ThreadActivity.Idle, "Cache now capped at 200 MB", 1500.0),
-            thread("t-search-index", docs, ds, "Travel laptop", "Rebuild the search index", ThreadActivity.Idle, "Index rebuilt; 1,284 pages", 2880.0),
-            thread("t-links", docs, ds, "Travel laptop", "Fix broken links after the move", ThreadActivity.Idle, "12 links fixed; 3 need a decision", 5760.0),
+            thread("t-release", specweave, sw, "Office Mac", "Release 3.1 checklist", CanonicalState.NeedsYou, "Wants to run npm publish --tag next", 1.0, 9.0, unread = true, plan = 3 to 5),
+            thread("t-handoff", specweave, sw, "Office Mac", "Write handoff docs for cross-tool pickup", CanonicalState.Working, "Editing docs/handoff.md", 0.5, 2.0, plan = 2 to 5),
+            thread("t-ledger", specweave, sw, "Office Mac", "Fix ledger merge conflicts", CanonicalState.Working, "Running the ledger tests", 3.0, 14.0, plan = 3 to 4),
+            thread("t-verify-gate", specweave, sw, "Office Mac", "Add verify gate to CI", CanonicalState.Waiting, "Waiting for PR #42 checks", 120.0, pinned = true),
+            thread("t-flaky", specweave, sw, "Office Mac", "Investigate flaky end-to-end run", CanonicalState.Failed, "npm test exited with code 1 in 3 files", 40.0),
+            // Older than the fold age, so it sits behind the "1 older" line under Failed.
+            thread("t-old-migration", specweave, sw, "Office Mac", "Migrate the spec index", CanonicalState.Failed, "Migration stopped at step 4 of 7", 14_400.0),
+            thread("t-benchmarks", specweave, sw, "Office Mac", "Benchmark the spec parser", CanonicalState.Finished, "Benchmarks posted; ready for review", 200.0),
+            thread("t-changelog", specweave, sw, "Office Mac", "Draft changelog for 3.0.24", CanonicalState.Resolved, "Changelog merged in #39", 1440.0),
+            thread("t-ranking", verified, vs, "Office Mac", "Improve skill search ranking", CanonicalState.Working, "Comparing ranking results", 2.0, 6.0, plan = 1 to 3),
+            thread("t-dedupe", verified, vs, "Office Mac", "Deduplicate skill imports", CanonicalState.Finished, "Tests pass; ready to merge", 25.0, unread = true),
+            thread("t-crawler", verified, vs, "Office Mac", "Crawler retry backoff", CanonicalState.Resolved, "Shipped in 1.4.2", 4320.0),
+            thread("t-offline", recipes, ra, "Build box", "Offline mode for saved recipes", CanonicalState.Working, "Writing the sync queue", 4.0, 48.0, plan = 4 to 6),
+            thread("t-onboarding", recipes, ra, "Build box", "Polish onboarding screens", CanonicalState.Finished, "Screenshots attached for review", 300.0),
+            thread("t-images", recipes, ra, "Build box", "Shrink the image cache", CanonicalState.Finished, "Cache now capped at 200 MB", 1500.0),
+            // The travel laptop is offline, so its unsettled threads read Unknown, as on the desktop.
+            thread("t-search-index", docs, ds, "Travel laptop", "Rebuild the search index", CanonicalState.Unknown, "Index rebuilt; 1,284 pages", 2880.0),
+            thread("t-links", docs, ds, "Travel laptop", "Fix broken links after the move", CanonicalState.Unknown, "12 links fixed; 3 need a decision", 5760.0),
         )
     }
 

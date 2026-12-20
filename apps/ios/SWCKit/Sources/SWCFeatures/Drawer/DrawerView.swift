@@ -505,7 +505,7 @@ struct RecentThreadGlyph: View {
   }
 
   static func spoken(_ thread: ThreadSummary) -> String {
-    var parts = [thread.isResolved ? "Resolved" : thread.isUnknown ? "Unknown" : thread.displayActivity.label]
+    var parts = [thread.state.label]
     if let wait = thread.accessWaitLine { parts.append(wait) }
     parts.append(ProjectOverviewView.spokenPlacement(thread.placement))
     if let project = thread.projectTitle { parts.append(project) }
