@@ -101,8 +101,7 @@ internal class StatusShell(val raw: ThreadShell, val environmentId: String) {
         fun runtimeIsActive(runtime: StatusRuntime?): Boolean = runtime != null && runtime.status in ACTIVE_RUNTIME
 
         /** Commands may run for hours after the agent is done; subagents, monitors and workflows wake it (`backgroundWorkHoldsCompletion`). */
-        fun holdsCompletion(kind: BackgroundTaskKind): Boolean = kind == BackgroundTaskKind.Subagent ||
-            kind == BackgroundTaskKind.Monitor || kind == BackgroundTaskKind.Workflow || kind == BackgroundTaskKind.BackgroundTask
+        fun holdsCompletion(kind: BackgroundTaskKind): Boolean = kind != BackgroundTaskKind.Command
     }
 }
 

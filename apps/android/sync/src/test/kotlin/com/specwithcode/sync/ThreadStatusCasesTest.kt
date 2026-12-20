@@ -1,6 +1,5 @@
 package com.specwithcode.sync
 
-import com.specwithcode.wire.ProjectWorkspaceSettings
 import com.specwithcode.wire.ShellSnapshot
 import com.specwithcode.wire.ThreadShell
 import com.specwithcode.wire.WireJson
@@ -54,7 +53,9 @@ class ThreadStatusCasesTest {
         val projectId = cases.getValue("projectId").jsonPrimitive.content
         val coordinator = cases.getValue("coordinatorThreadId").jsonPrimitive.content
         val now = Instant.parse(cases.getValue("now").jsonPrimitive.content)
-        val project = TestData.project(id = projectId).copy(workspaceSettings = ProjectWorkspaceSettings(coordinatorThreadId = coordinator))
+        // No workspace settings: the cases use the default coordinator id, which the phone must work out itself.
+        val project = TestData.project(id = projectId).copy(workspaceSettings = null)
+        check(project.coordinatorThreadId == coordinator) { "the cases no longer use the default coordinator id" }
         val machine = ShellSummaries.Machine(
             environmentId = environmentId,
             label = "Cases",

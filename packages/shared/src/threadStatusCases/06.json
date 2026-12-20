@@ -1,6 +1,210 @@
 {
   "scenarios": [
     {
+      "name": "failed lead with a running subagent",
+      "offline": false,
+      "shells": [
+        {
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "id": "thr_lead_failed",
+          "projectId": "proj_status",
+          "title": "thr_lead_failed",
+          "providerInstanceId": "claudeAgent",
+          "modelSelection": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": null,
+          "lineage": {
+            "parentThreadId": null,
+            "relationshipToParent": null,
+            "rootThreadId": "thr_lead_failed"
+          },
+          "forkedFrom": null,
+          "activeProviderThreadId": null,
+          "latestRunId": "run_thr_lead_failed",
+          "activeRunId": null,
+          "status": "failed",
+          "pendingRuntimeRequest": null,
+          "latestVisibleMessage": null,
+          "latestUserMessageAt": null,
+          "hasActionableProposedPlan": false,
+          "pendingBackgroundTasks": [],
+          "providerInstanceHistory": [],
+          "itemCount": 0,
+          "visibleItemCount": 0,
+          "createdAt": "2026-11-30T09:00:00.000Z",
+          "updatedAt": "2026-11-30T10:30:00.000Z",
+          "archivedAt": null,
+          "settledOverride": null,
+          "settledAt": null,
+          "deletedAt": null,
+          "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
+          "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "latestRunCompletedAt": "2026-11-30T10:30:00.000Z",
+          "lastErrorClass": "provider_error"
+        },
+        {
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "id": "sub_running_4",
+          "projectId": "proj_status",
+          "title": "sub_running_4",
+          "providerInstanceId": "claudeAgent",
+          "modelSelection": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": null,
+          "lineage": {
+            "parentThreadId": "thr_lead_failed",
+            "relationshipToParent": "subagent",
+            "rootThreadId": "thr_lead_failed"
+          },
+          "forkedFrom": null,
+          "activeProviderThreadId": null,
+          "latestRunId": "run_sub_running_4",
+          "activeRunId": "run_sub_running_4",
+          "status": "running",
+          "pendingRuntimeRequest": null,
+          "latestVisibleMessage": null,
+          "latestUserMessageAt": null,
+          "hasActionableProposedPlan": false,
+          "pendingBackgroundTasks": [],
+          "providerInstanceHistory": [],
+          "itemCount": 0,
+          "visibleItemCount": 0,
+          "createdAt": "2026-11-30T09:00:00.000Z",
+          "updatedAt": "2026-12-01T11:59:30.000Z",
+          "archivedAt": null,
+          "settledOverride": null,
+          "settledAt": null,
+          "deletedAt": null,
+          "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
+          "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "latestRunCompletedAt": null,
+          "activityRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "activityRunStatus": "running",
+          "activeRunActivityAt": "2026-12-01T11:59:30.000Z"
+        }
+      ],
+      "expect": {
+        "thr_lead_failed": {
+          "state": "failed",
+          "group": "Failed",
+          "failedAt": "2026-11-30T10:30:00.000Z"
+        }
+      }
+    },
+    {
+      "name": "resolved lead with a running subagent",
+      "offline": false,
+      "shells": [
+        {
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "id": "thr_lead_settled",
+          "projectId": "proj_status",
+          "title": "thr_lead_settled",
+          "providerInstanceId": "claudeAgent",
+          "modelSelection": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": null,
+          "lineage": {
+            "parentThreadId": null,
+            "relationshipToParent": null,
+            "rootThreadId": "thr_lead_settled"
+          },
+          "forkedFrom": null,
+          "activeProviderThreadId": null,
+          "latestRunId": "run_thr_lead_settled",
+          "activeRunId": null,
+          "status": "completed",
+          "pendingRuntimeRequest": null,
+          "latestVisibleMessage": null,
+          "latestUserMessageAt": null,
+          "hasActionableProposedPlan": false,
+          "pendingBackgroundTasks": [],
+          "providerInstanceHistory": [],
+          "itemCount": 0,
+          "visibleItemCount": 0,
+          "createdAt": "2026-11-30T09:00:00.000Z",
+          "updatedAt": "2026-11-30T10:30:00.000Z",
+          "archivedAt": null,
+          "settledOverride": "settled",
+          "settledAt": "2026-11-30T11:00:00.000Z",
+          "deletedAt": null,
+          "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
+          "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "latestRunCompletedAt": "2026-11-30T10:30:00.000Z"
+        },
+        {
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "id": "sub_running_5",
+          "projectId": "proj_status",
+          "title": "sub_running_5",
+          "providerInstanceId": "claudeAgent",
+          "modelSelection": {
+            "instanceId": "claudeAgent",
+            "model": "claude-opus-5-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": null,
+          "lineage": {
+            "parentThreadId": "thr_lead_settled",
+            "relationshipToParent": "subagent",
+            "rootThreadId": "thr_lead_settled"
+          },
+          "forkedFrom": null,
+          "activeProviderThreadId": null,
+          "latestRunId": "run_sub_running_5",
+          "activeRunId": "run_sub_running_5",
+          "status": "running",
+          "pendingRuntimeRequest": null,
+          "latestVisibleMessage": null,
+          "latestUserMessageAt": null,
+          "hasActionableProposedPlan": false,
+          "pendingBackgroundTasks": [],
+          "providerInstanceHistory": [],
+          "itemCount": 0,
+          "visibleItemCount": 0,
+          "createdAt": "2026-11-30T09:00:00.000Z",
+          "updatedAt": "2026-12-01T11:59:30.000Z",
+          "archivedAt": null,
+          "settledOverride": null,
+          "settledAt": null,
+          "deletedAt": null,
+          "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
+          "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "latestRunCompletedAt": null,
+          "activityRunStartedAt": "2026-11-30T10:00:05.000Z",
+          "activityRunStatus": "running",
+          "activeRunActivityAt": "2026-12-01T11:59:30.000Z"
+        }
+      ],
+      "expect": {
+        "thr_lead_settled": {
+          "state": "resolved",
+          "group": "Resolved"
+        }
+      }
+    },
+    {
       "name": "subagent watches a pull request",
       "offline": false,
       "shells": [
@@ -980,214 +1184,6 @@
         "thr_lead_no_work_key": {
           "state": "waiting",
           "group": "Waiting"
-        }
-      }
-    },
-    {
-      "name": "quiet subagent that waits on another thread",
-      "offline": false,
-      "shells": [
-        {
-          "createdBy": "agent",
-          "creationSource": "mcp",
-          "id": "thr_lead_peer",
-          "projectId": "proj_status",
-          "title": "thr_lead_peer",
-          "providerInstanceId": "claudeAgent",
-          "modelSelection": {
-            "instanceId": "claudeAgent",
-            "model": "claude-opus-5-5"
-          },
-          "runtimeMode": "full-access",
-          "interactionMode": "default",
-          "branch": null,
-          "worktreePath": null,
-          "lineage": {
-            "parentThreadId": null,
-            "relationshipToParent": null,
-            "rootThreadId": "thr_lead_peer"
-          },
-          "forkedFrom": null,
-          "activeProviderThreadId": null,
-          "latestRunId": "run_thr_lead_peer",
-          "activeRunId": null,
-          "status": "completed",
-          "pendingRuntimeRequest": null,
-          "latestVisibleMessage": null,
-          "latestUserMessageAt": null,
-          "hasActionableProposedPlan": false,
-          "pendingBackgroundTasks": [],
-          "providerInstanceHistory": [],
-          "itemCount": 0,
-          "visibleItemCount": 0,
-          "createdAt": "2026-11-30T09:00:00.000Z",
-          "updatedAt": "2026-11-30T10:30:00.000Z",
-          "archivedAt": null,
-          "settledOverride": null,
-          "settledAt": null,
-          "deletedAt": null,
-          "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
-          "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
-          "latestRunCompletedAt": "2026-11-30T10:30:00.000Z"
-        },
-        {
-          "createdBy": "agent",
-          "creationSource": "mcp",
-          "id": "sub_peer",
-          "projectId": "proj_status",
-          "title": "sub_peer",
-          "providerInstanceId": "claudeAgent",
-          "modelSelection": {
-            "instanceId": "claudeAgent",
-            "model": "claude-opus-5-5"
-          },
-          "runtimeMode": "full-access",
-          "interactionMode": "default",
-          "branch": null,
-          "worktreePath": null,
-          "lineage": {
-            "parentThreadId": "thr_lead_peer",
-            "relationshipToParent": "subagent",
-            "rootThreadId": "thr_lead_peer"
-          },
-          "forkedFrom": null,
-          "activeProviderThreadId": null,
-          "latestRunId": "run_sub_peer",
-          "activeRunId": "run_sub_peer",
-          "status": "running",
-          "pendingRuntimeRequest": null,
-          "latestVisibleMessage": null,
-          "latestUserMessageAt": null,
-          "hasActionableProposedPlan": false,
-          "pendingBackgroundTasks": [],
-          "providerInstanceHistory": [],
-          "itemCount": 0,
-          "visibleItemCount": 0,
-          "createdAt": "2026-11-30T09:00:00.000Z",
-          "updatedAt": "2026-11-30T09:00:00.000Z",
-          "archivedAt": null,
-          "settledOverride": null,
-          "settledAt": null,
-          "deletedAt": null,
-          "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
-          "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
-          "latestRunCompletedAt": null,
-          "activityRunStartedAt": "2026-11-30T10:00:05.000Z",
-          "activityRunStatus": "running",
-          "activeRunActivityAt": "2026-11-30T09:00:00.000Z",
-          "activeWork": {
-            "label": "Waiting on thr_x",
-            "startedAt": "2026-11-30T09:00:00.000Z",
-            "waitThreadId": "thr_x"
-          }
-        }
-      ],
-      "expect": {
-        "thr_lead_peer": {
-          "state": "waiting",
-          "group": "Waiting"
-        }
-      }
-    },
-    {
-      "name": "subagent question settled by a later lead turn",
-      "offline": false,
-      "shells": [
-        {
-          "createdBy": "agent",
-          "creationSource": "mcp",
-          "id": "thr_lead_later_turn",
-          "projectId": "proj_status",
-          "title": "thr_lead_later_turn",
-          "providerInstanceId": "claudeAgent",
-          "modelSelection": {
-            "instanceId": "claudeAgent",
-            "model": "claude-opus-5-5"
-          },
-          "runtimeMode": "full-access",
-          "interactionMode": "default",
-          "branch": null,
-          "worktreePath": null,
-          "lineage": {
-            "parentThreadId": null,
-            "relationshipToParent": null,
-            "rootThreadId": "thr_lead_later_turn"
-          },
-          "forkedFrom": null,
-          "activeProviderThreadId": null,
-          "latestRunId": "run_thr_lead_later_turn",
-          "activeRunId": null,
-          "status": "completed",
-          "pendingRuntimeRequest": null,
-          "latestVisibleMessage": null,
-          "latestUserMessageAt": null,
-          "hasActionableProposedPlan": false,
-          "pendingBackgroundTasks": [],
-          "providerInstanceHistory": [],
-          "itemCount": 0,
-          "visibleItemCount": 0,
-          "createdAt": "2026-11-30T09:00:00.000Z",
-          "updatedAt": "2026-11-30T10:30:00.000Z",
-          "archivedAt": null,
-          "settledOverride": null,
-          "settledAt": null,
-          "deletedAt": null,
-          "latestRunRequestedAt": "2026-11-30T11:00:00.000Z",
-          "latestRunStartedAt": "2026-11-30T11:00:00.000Z",
-          "latestRunCompletedAt": "2026-12-01T11:59:30.000Z"
-        },
-        {
-          "createdBy": "agent",
-          "creationSource": "mcp",
-          "id": "sub_asked",
-          "projectId": "proj_status",
-          "title": "sub_asked",
-          "providerInstanceId": "claudeAgent",
-          "modelSelection": {
-            "instanceId": "claudeAgent",
-            "model": "claude-opus-5-5"
-          },
-          "runtimeMode": "full-access",
-          "interactionMode": "default",
-          "branch": null,
-          "worktreePath": null,
-          "lineage": {
-            "parentThreadId": "thr_lead_later_turn",
-            "relationshipToParent": "subagent",
-            "rootThreadId": "thr_lead_later_turn"
-          },
-          "forkedFrom": null,
-          "activeProviderThreadId": null,
-          "latestRunId": "run_sub_asked",
-          "activeRunId": null,
-          "status": "completed",
-          "pendingRuntimeRequest": {
-            "id": "req_user_input",
-            "kind": "user_input",
-            "createdAt": "2026-11-30T11:00:00.000Z"
-          },
-          "latestVisibleMessage": null,
-          "latestUserMessageAt": null,
-          "hasActionableProposedPlan": false,
-          "pendingBackgroundTasks": [],
-          "providerInstanceHistory": [],
-          "itemCount": 0,
-          "visibleItemCount": 0,
-          "createdAt": "2026-11-30T09:00:00.000Z",
-          "updatedAt": "2026-11-30T10:30:00.000Z",
-          "archivedAt": null,
-          "settledOverride": null,
-          "settledAt": null,
-          "deletedAt": null,
-          "latestRunRequestedAt": "2026-11-30T10:00:00.000Z",
-          "latestRunStartedAt": "2026-11-30T10:00:05.000Z",
-          "latestRunCompletedAt": "2026-11-30T10:30:00.000Z"
-        }
-      ],
-      "expect": {
-        "thr_lead_later_turn": {
-          "state": "finished",
-          "group": "Finished"
         }
       }
     }

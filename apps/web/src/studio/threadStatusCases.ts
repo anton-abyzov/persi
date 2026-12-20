@@ -685,6 +685,29 @@ export const threadStatusScenarios: readonly ThreadStatusScenario[] = [
     ],
   },
   {
+    name: "the coordinator's own subagent asks a question",
+    shells: [
+      active(CASES_COORDINATOR_ID, "running"),
+      child(
+        CASES_COORDINATOR_ID,
+        active("sub_coordinator_question", "waiting", {
+          creationSource: "provider",
+          pendingRuntimeRequest: request("user_input"),
+        }),
+      ),
+    ],
+  },
+  {
+    name: "a worker of the coordinator asks a question",
+    shells: [
+      active(CASES_COORDINATOR_ID, "running"),
+      child(
+        CASES_COORDINATOR_ID,
+        active("thr_worker_question", "waiting", { pendingRuntimeRequest: request("user_input") }),
+      ),
+    ],
+  },
+  {
     name: "subagent went quiet",
     shells: [
       ran("thr_lead_stalled", "completed"),

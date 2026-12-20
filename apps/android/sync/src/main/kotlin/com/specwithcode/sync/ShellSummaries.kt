@@ -271,7 +271,7 @@ object ShellSummaries {
             shells = snapshot.threads,
             environmentId = machine.environmentId,
             online = machine.online,
-            projects = snapshot.projects.map { ThreadStatusEngine.Project(it.id, it.workspaceSettings?.coordinatorThreadId?.takeIf { id -> id.isNotEmpty() }) },
+            projects = snapshot.projects.map { ThreadStatusEngine.Project(it.id, it.coordinatorThreadId.takeIf { id -> id.isNotEmpty() }) },
             listed = shown.map { it.id },
             now = now,
         )

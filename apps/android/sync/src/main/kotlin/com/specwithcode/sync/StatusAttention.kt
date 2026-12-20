@@ -210,7 +210,7 @@ internal object StatusAttention {
             } else {
                 dependencyWait(thread)
             }
-            if (wait != null && wait !in root.waits) root.waits += wait
+            if (!wait.isNullOrEmpty() && wait !in root.waits) root.waits += wait
         }
     }
 

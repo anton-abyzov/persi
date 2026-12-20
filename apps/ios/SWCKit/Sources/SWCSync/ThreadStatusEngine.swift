@@ -74,6 +74,8 @@ public enum ThreadStatusEngine {
   /// change state with no new shell: a snooze ends, a receipt expires, or a
   /// running turn could go quiet long enough to stall. Nil when nothing will.
   public static func nextChange(_ machine: Machine, after now: Date) -> Date? {
+    // An unreachable machine's rows read Unknown or Resolved whatever the time.
+    if machine.offline { return nil }
     var next: Date?
     func consider(_ date: Date?) {
       guard let date, date > now else { return }
