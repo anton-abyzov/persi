@@ -1155,21 +1155,27 @@ const overlaps = (a: ScreenArea, b: ScreenArea) =>
 
 /**
  * The small windows iPhone Mirroring draws over the phone's view, front to
- * back: its normal-layer windows under `MIRRORING_PHONE_MIN_SIDE` on a side
- * that overlap its first window of at least that size. `owned` says which
- * windows are iPhone Mirroring's. None when the phone's view is not on screen.
+ * back: its normal-layer windows in front of its first window of at least
+ * `MIRRORING_PHONE_MIN_SIDE` on each side that overlap that window. `owned`
+ * says which windows are iPhone Mirroring's. None when the phone's view is
+ * not on screen.
  */
 export function mirroringBubbleWindows<W extends ScreenWindow>(
   windows: ReadonlyArray<W>,
   owned: (window: W) => boolean,
 ): Array<W> {
   const own = windows.filter(
-    (window) => owned(window) && window.layer === 0 && window.alpha > 0 && window.width > 0,
+    (window) =>
+      owned(window) &&
+      window.layer === 0 &&
+      window.alpha > 0 &&
+      window.width > 0 &&
+      window.height > 0,
   );
-  const phone = own.find(isPhoneSized);
-  return phone === undefined
-    ? []
-    : own.filter((window) => !isPhoneSized(window) && overlaps(window, phone));
+  const phoneAt = own.findIndex(isPhoneSized);
+  const phone = own[phoneAt];
+  if (phone === undefined) return [];
+  return own.slice(0, phoneAt).filter((window) => overlaps(window, phone));
 }
 
 /**

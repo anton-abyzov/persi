@@ -497,7 +497,7 @@ const mirroringCorrection: MirroringCorrectionDeps = {
     return replay(steps, options);
   },
   sleep,
-  now: Date.now,
+  now: () => performance.now(),
 };
 
 /**
@@ -559,6 +559,10 @@ async function runOnMirroring(
           throw error;
         }
       },
+      lost: () =>
+        new ComputerUseInputError(
+          "iPhone Mirroring stopped being in front while a spelling suggestion over it was being closed, so the action was not sent and nothing reached another app. Take a screenshot, bring iPhone Mirroring to the front with computer_open and try again.",
+        ),
     },
     mirroringCorrection,
   );

@@ -144,8 +144,10 @@ export async function dismissMirroringCorrection(
  * bubble is closed before any of the action's own events, and the plan is
  * then made again from the fresh windows. Nothing is posted for an action
  * that does not land there (`planFrom` gives undefined, and so does this) or
- * that `planFrom` refuses. After typing, a bubble that shows is closed before
- * the result is given.
+ * that `planFrom` refuses. One that landed there and no longer does once the
+ * windows were read again is refused with `lost`: it was on its way to the
+ * phone and must not take another app's steps. After typing, a bubble that
+ * shows is closed before the result is given.
  */
 export async function runPastMirroringCorrection<Plan, Result>(
   action: {
@@ -154,6 +156,8 @@ export async function runPastMirroringCorrection<Plan, Result>(
     readonly typed: boolean;
     readonly planFrom: (scene: MirroringScene) => Plan | undefined;
     readonly run: (plan: Plan) => Promise<Result>;
+    /** The refusal for an action that stopped landing on iPhone Mirroring meanwhile. */
+    readonly lost: () => Error;
   },
   deps: MirroringCorrectionDeps,
 ): Promise<Result | undefined> {
@@ -161,7 +165,7 @@ export async function runPastMirroringCorrection<Plan, Result>(
   if (first === undefined) return undefined;
   const windows = await dismissMirroringCorrection(action.scene, deps);
   const plan = windows === action.scene ? first : action.planFrom(windows);
-  if (plan === undefined) return undefined;
+  if (plan === undefined) throw action.lost();
   const result = await action.run(plan);
   // The text is on the phone: nothing after it may turn the action into a failure.
   if (action.typed) await dismissMirroringCorrectionAfterTyping(deps).catch(() => undefined);

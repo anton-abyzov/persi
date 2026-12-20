@@ -18,6 +18,7 @@ import {
 } from "./computerUseSteps.ts";
 import {
   dismissMirroringCorrection,
+  MIRRORING_CORRECTION_SETTLE_MS,
   MIRRORING_CORRECTION_TYPE_WAIT_MS,
   type MirroringCorrectionDeps,
   mirroringCorrectionBubbles,
@@ -85,6 +86,14 @@ describe("the phone's view under a correction bubble", () => {
     expect(frontMirroringWindow(clear)).toEqual(phone);
   });
 
+  it("is at least 100 points on each side", () => {
+    const view = (width: number, height: number) =>
+      frontMirroringWindow(sceneOf([mirrored(chip), mirrored({ ...phone, width, height })]));
+    expect(view(100, 100)).toEqual({ ...phone, width: 100, height: 100 });
+    expect(view(99, 100)).toBeUndefined();
+    expect(view(100, 99)).toBeUndefined();
+  });
+
   it("gets the pointer for keys and typed text, never the bubble", () => {
     const actions: ReadonlyArray<ComputerUseAction> = [
       { kind: "key", keys: "cmd+1" },
@@ -120,8 +129,11 @@ describe("the correction bubble's windows", () => {
       [others(chip), mirrored(phone)],
       // Above the normal layer, as a menu is.
       [mirrored(chip, 101), mirrored(phone)],
-      // See-through.
+      // See-through, or with no height.
       [{ ...mirrored(chip), alpha: 0 }, mirrored(phone)],
+      [mirrored({ ...chip, height: 0 }), mirrored(phone)],
+      // Behind the phone's view and showing beside it, not in front.
+      [mirrored(phone), mirrored({ ...chip, x: 1150 })],
       // A second full-size window is not a bubble, and without the phone's view nothing is.
       [mirrored({ x: 1200, y: 300, width: 480, height: 320 }), mirrored(phone)],
       [mirrored(chip), mirrored(halo)],
@@ -280,6 +292,8 @@ describe("closing a pending correction bubble", () => {
       const mac = fakeMac({ shows: [bubbled, clear], readMs });
       expect(await dismissMirroringCorrection(bubbled, mac.deps)).toBe(clear);
       expect(mac.log).toEqual(["read", "escape 65x22", "read"]);
+      // The bubble gets its time to close before the second read (an Escape takes 100 here).
+      expect(mac.now()).toBe(2 * readMs + 100 + MIRRORING_CORRECTION_SETTLE_MS);
     }
   });
 
@@ -323,17 +337,18 @@ describe("closing a pending correction bubble", () => {
 describe("an action on the phone around the bubble", () => {
   const posts = (step: InputStep) => step.type !== "sleep" && step.type !== "awaitFront";
   type Mac = ReturnType<typeof fakeMac>;
-  const act = (action: ComputerUseAction, scene: MirroringScene, mac: Mac) =>
+  const act = (action: ComputerUseAction, scene: MirroringScene, mac: Mac, cursor = onPhone) =>
     runPastMirroringCorrection(
       {
         scene,
         typed: action.kind === "type",
-        planFrom: (windows) =>
-          mirroringActionSteps(action, display, { scene: windows, cursor: onPhone }),
+        planFrom: (windows) => mirroringActionSteps(action, display, { scene: windows, cursor }),
         run: async (plan) => {
-          mac.log.push(...plan.steps.filter(posts).map((step) => `${action.kind} ${step.type}`));
-          return "ran";
+          const sent = plan.steps.filter(posts);
+          mac.log.push(...sent.map((step) => `${action.kind} ${step.type}`));
+          return sent[0];
         },
+        lost: () => new ComputerUseInputError("left the front"),
       },
       mac.deps,
     );
@@ -341,7 +356,7 @@ describe("an action on the phone around the bubble", () => {
   it("closes a bubble that shows after the watch before the next action's events", async () => {
     // Nothing shows while the typing is watched: no Escape, and the watch ends.
     const typing = fakeMac({ shows: [clear] });
-    expect(await act({ kind: "type", text: "hbdt" }, clear, typing)).toBe("ran");
+    expect(await act({ kind: "type", text: "hbdt" }, clear, typing)).toBeDefined();
     expect(typing.log.slice(0, 8)).toEqual(Array.from({ length: 8 }, () => "type key"));
     expect(escapes(typing.log)).toEqual([]);
     expect(typing.now()).toBeGreaterThanOrEqual(MIRRORING_CORRECTION_TYPE_WAIT_MS);
@@ -356,7 +371,7 @@ describe("an action on the phone around the bubble", () => {
     ];
     for (const action of next) {
       const mac = fakeMac({ shows: [bubbled, clear] });
-      expect(await act(action, bubbled, mac)).toBe("ran");
+      expect(await act(action, bubbled, mac)).toBeDefined();
       expect(mac.log.slice(0, 3)).toEqual(["read", "escape 65x22", "read"]);
       expect(mac.log[3]).toMatch(new RegExp(`^${action.kind} `));
       expect(escapes(mac.log)).toHaveLength(1);
@@ -373,6 +388,30 @@ describe("an action on the phone around the bubble", () => {
       await act({ kind: "type", text: "hi" }, clear, ended);
       expect(ended.log.slice(4)).toEqual(["read"]);
     }
+  });
+
+  it("runs from the windows as last read, also when the bubble will not close", async () => {
+    // The phone's view moved while the bubble closed: the pointer goes where it is now.
+    const moved = sceneOf([mirrored({ ...phone, x: 800 })]);
+    const key = { kind: "key", keys: "cmd+1" } as const;
+    const after = await act(key, bubbled, fakeMac({ shows: [bubbled, moved] }), outside);
+    expect(after).toMatchObject({ type: "mouse", x: 970, y: 503 });
+
+    const stays = fakeMac({ shows: [bubbled] });
+    expect(await act(key, bubbled, stays, outside)).toMatchObject({ type: "mouse", x: 1339 });
+    expect(stays.log.slice(0, 6)).toEqual([
+      ...["read", "escape 65x22", "read", "escape 65x22", "read"],
+      "key mouse",
+    ]);
+  });
+
+  it("refuses an action whose target left while the bubble was closing", async () => {
+    // Another app came to the front: the key must not take that app's usual steps.
+    const mac = fakeMac({ shows: [sceneOf(bubbled.windows.slice(1, 4), OTHER_BUNDLE)] });
+    await expect(act({ kind: "key", keys: "cmd+1" }, bubbled, mac)).rejects.toThrow(
+      "left the front",
+    );
+    expect(mac.log).toEqual(["read"]);
   });
 
   it("posts nothing for an action that does not land on the phone or that is refused", async () => {
