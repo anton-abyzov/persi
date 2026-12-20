@@ -3,8 +3,8 @@
 import { MIRRORING_APP, PATH_REFUSAL } from "./iphone-mirroring-check.mjs";
 import { PICTURE_GRID } from "./iphone-mirroring-judge.mjs";
 
-// How text recognition has read one home screen widget's caption on three readings.
-const WIDGET_READINGS = ["-Out in St.", "FOut in St.", "COut in SI"];
+// An invented widget caption, misread a different way on each of three readings.
+const WIDGET_READINGS = ["-Lunch at 12.", "FLunch at 12.", "CLunch at I2"];
 
 /**
  * A phone behind a Mirroring window that answers the tools the way the real one
