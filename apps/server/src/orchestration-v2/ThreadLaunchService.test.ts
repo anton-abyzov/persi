@@ -847,6 +847,15 @@ it.effect("creates a worktree set: one folder, each repository at its path, one 
           ),
         ),
       );
+      // A set's manifest names its repositories; it gets no owner record.
+      assert.isFalse(
+        NodeFS.existsSync(
+          NodePath.join(
+            NodePath.dirname(folder),
+            `.${NodePath.basename(folder)}.worktree-origin.json`,
+          ),
+        ),
+      );
       // The generated name reaches every member.
       yield* waitUntil(() => Effect.sync(() => harness.renameBranch.mock.calls.length === 2));
       assert.deepEqual(
@@ -856,6 +865,55 @@ it.effect("creates a worktree set: one folder, each repository at its path, one 
           [NodePath.join(folder, "repositories/acme/api"), "generated-branch"],
         ],
       );
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("launch writes the owner record", () =>
+  Effect.gen(function* () {
+    const root = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "launch-origin-")),
+    );
+    const repository = NodePath.join(root, "repo");
+    const worktree = NodePath.join(root, "worktrees", "repo", "feature");
+    NodeFS.mkdirSync(NodePath.join(repository, ".git"), { recursive: true });
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
+    );
+    const harness = makeHarness({
+      withFileSystem: true,
+      project: { ...project, workspaceRoot: repository } as never,
+      createWorktree: (input) =>
+        Effect.sync(() => {
+          NodeFS.mkdirSync(worktree, { recursive: true });
+          return {
+            worktree: { path: worktree, refName: input.newRefName, headSha: "abc" },
+          } as never;
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { threadId } = yield* launches.launch(
+        launchInput({
+          command: "command:launch:origin",
+          thread: "thread:launch:origin",
+          workspace: { type: "worktree", baseRef: "main", branch: "feature/origin" },
+        }),
+      );
+      yield* waitUntil(() =>
+        threads
+          .getThreadProjection(threadId)
+          .pipe(Effect.map((projection) => projection.thread.worktreePath !== null)),
+      );
+      const record = NodePath.join(root, "worktrees", "repo", ".feature.worktree-origin.json");
+      assert.isTrue(NodeFS.existsSync(record));
+      assert.deepInclude(JSON.parse(NodeFS.readFileSync(record, "utf8")), {
+        version: 1,
+        repository,
+        branch: "feature/origin",
+        baseRef: "main",
+      });
     }).pipe(Effect.provide(harness.layer));
   }).pipe(Effect.scoped),
 );

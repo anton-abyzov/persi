@@ -35,6 +35,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Schema from "effect/Schema";
 import * as EffectAcpErrors from "@specweave-studio/effect-acp/errors";
 
@@ -61,6 +62,7 @@ import {
 } from "./ProviderAdapter.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
+import { missingWorktreeBranchMessage } from "./missingWorktreeFreshStart.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import { LEGACY_LISTENING_NOTES, spokenTurnNote } from "./spokenTurnNote.ts";
@@ -187,7 +189,7 @@ it("does not commit running state when inherited background routing cannot be re
 });
 
 function deletedBranchHarness(
-  worktreePath: string,
+  worktreePath: string | null,
   options: {
     /** Extra FileSystem methods; `exists` defaults to false for every path. */
     readonly fileSystem?: Record<string, unknown>;
@@ -195,6 +197,16 @@ function deletedBranchHarness(
     readonly branchIn?: ReadonlyArray<string>;
     /** Git's refusal in every repository instead of invalid_reference. */
     readonly createFailure?: GitCommandError;
+    /** The thread's branch; a renamed one by default. */
+    readonly branch?: string;
+    /** Earlier runs of the thread, before this one. */
+    readonly priorRuns?: ReadonlyArray<{ readonly startedAt: DateTime.Utc | null }>;
+    /** The provider thread's native session. */
+    readonly nativeThreadRef?: unknown;
+    /** The project's former folders, as its history lists them, newest first. */
+    readonly formerRoots?: ReadonlyArray<string>;
+    /** Git's refusal when a folder is made on a new branch. */
+    readonly freshFailure?: GitCommandError;
   } = {},
 ) {
   const threadId = ThreadId.make("thread_provider_turn_start_branch_missing");
@@ -209,10 +221,22 @@ function deletedBranchHarness(
     thread: {
       id: threadId,
       projectId: ProjectId.make("project_provider_turn_start_branch_missing"),
-      branch: "ops/nr-repair-20261019",
+      branch: options.branch ?? "ops/nr-repair-20261019",
       worktreePath,
+      forkedFrom: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
     },
     runs: [
+      ...(options.priorRuns ?? []).map((prior, index) => ({
+        id: RunId.make(`run_provider_turn_start_branch_missing_prior_${index}`),
+        status: "failed",
+        startedAt: prior.startedAt,
+        rootNodeId: null,
+        activeAttemptId: null,
+        providerThreadId,
+        userMessageId: messageId,
+        ordinal: index + 1,
+      })),
       {
         id: runId,
         status: "starting",
@@ -225,7 +249,13 @@ function deletedBranchHarness(
     ],
     nodes: [{ id: rootNodeId, checkpointScopeId }],
     attempts: [{ id: attemptId }],
-    providerThreads: [{ id: providerThreadId, providerSessionId, nativeThreadRef: null }],
+    providerThreads: [
+      {
+        id: providerThreadId,
+        providerSessionId,
+        nativeThreadRef: options.nativeThreadRef ?? null,
+      },
+    ],
     messages: [{ id: messageId, role: "user", text: "complete the job!", attachments: [] }],
     checkpointScopes: [{ id: checkpointScopeId }],
     contextHandoffs: [],
@@ -237,19 +267,39 @@ function deletedBranchHarness(
   );
   const startRootRun = vi.fn(() => Effect.void);
   const open = vi.fn(() => Effect.die("a provider session must not open"));
-  const createWorktree = vi.fn((input: { readonly cwd: string }) =>
-    options.branchIn?.includes(input.cwd)
-      ? Effect.succeed({} as never)
-      : Effect.fail(
-          options.createFailure ??
-            new GitCommandError({
-              operation: "GitVcsDriver.createWorktree",
-              command: "git",
-              cwd: input.cwd,
-              reason: "invalid_reference",
-              detail: "git worktree add failed: fatal: invalid reference: ops/nr-repair-20261019",
-            }),
-        ),
+  // Read only once the start is past the folder step.
+  const recoveryRead = vi.fn(() =>
+    Effect.fail(
+      new ProjectionStore.ProjectionStoreReadError({
+        threadId,
+        cause: "the start continued past the worktree check",
+      }),
+    ),
+  );
+  const createWorktree = vi.fn(
+    (input: {
+      readonly cwd: string;
+      readonly refName: string;
+      readonly newRefName?: string | undefined;
+      readonly path: string | null;
+    }) =>
+      input.newRefName !== undefined
+        ? options.freshFailure === undefined
+          ? Effect.succeed({} as never)
+          : Effect.fail(options.freshFailure)
+        : options.branchIn?.includes(input.cwd)
+          ? Effect.succeed({} as never)
+          : Effect.fail(
+              options.createFailure ??
+                new GitCommandError({
+                  operation: "GitVcsDriver.createWorktree",
+                  command: "git",
+                  cwd: input.cwd,
+                  reason: "invalid_reference",
+                  detail:
+                    "git worktree add failed: fatal: invalid reference: ops/nr-repair-20261019",
+                }),
+            ),
   );
   const pruneWorktrees = vi.fn((_input: { readonly cwd: string }) => Effect.void);
   const layer = ProviderTurnStart.layer.pipe(
@@ -267,23 +317,29 @@ function deletedBranchHarness(
           exists: () => Effect.succeed(false),
           ...options.fileSystem,
         } as never),
-        Layer.mock(GitWorkflow.GitWorkflowService)({ pruneWorktrees, createWorktree }),
+        Layer.mock(GitWorkflow.GitWorkflowService)({
+          pruneWorktrees,
+          createWorktree,
+          // The project has `main` checked out and no branch with the thread's name.
+          hasCommit: (input: { readonly refName: string }) =>
+            Effect.succeed(input.refName === "refs/heads/main"),
+          localStatus: () => Effect.succeed({ refName: "main" } as never),
+        }),
         Layer.mock(ProjectService.ProjectService)({
           getById: () =>
             Effect.succeed(
               Option.some({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
             ),
         }),
+        // The project's event history, read for its former folders.
+        Layer.succeed(SqlClient.SqlClient, (() =>
+          Effect.succeed(
+            (options.formerRoots ?? []).map((root) => ({ root })),
+          )) as unknown as SqlClient.SqlClient),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadShell: () => Effect.succeed(null),
           getTurnStartContext: () => Effect.succeed({ ...projection, hasConversation: true }),
-          getRuntimeRecoveryProjection: () =>
-            Effect.fail(
-              new ProjectionStore.ProjectionStoreReadError({
-                threadId,
-                cause: "the start continued past the worktree check",
-              }),
-            ),
+          getRuntimeRecoveryProjection: recoveryRead,
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({ open }),
         Layer.mock(ProviderAuthService.ProviderAuthService)({
@@ -300,8 +356,18 @@ function deletedBranchHarness(
     Effect.flatMap((service) => service.start({ threadId, runId, willRetry: true })),
     Effect.provide(layer),
   );
-  return { start, createWorktree, pruneWorktrees, open, startRootRun, writeIfRunCurrent };
+  return {
+    start,
+    createWorktree,
+    pruneWorktrees,
+    open,
+    startRootRun,
+    writeIfRunCurrent,
+    recoveryRead,
+  };
 }
+
+const earlierStart = DateTime.makeUnsafe("2026-12-19T10:00:00Z");
 
 const notFound = (method: string, target: string) =>
   PlatformError.systemError({
@@ -402,8 +468,10 @@ it("tries the next repository when the project repository lacks the branch", asy
 
 it("settles a deleted branch in the sibling repository that owns the folder", async () => {
   const worktreePath = "/tmp/worktrees/studio/ops-nr-repair-20261019";
+  // A thread that already ran: its folder is never remade on a fresh branch.
   const { start, createWorktree, open, writeIfRunCurrent } = deletedBranchHarness(worktreePath, {
     fileSystem: siblingCheckoutFileSystem,
+    priorRuns: [{ startedAt: earlierStart }],
   });
   await Effect.runPromise(start);
 
@@ -445,8 +513,11 @@ it("keeps the retries when git refuses for another reason, without trying furthe
 
 it("settles once without opening a provider when the thread's branch was deleted", async () => {
   const worktreePath = "/tmp/worktrees/provider-turn-start-project/ops-nr-repair-20261019";
-  const { start, createWorktree, open, startRootRun, writeIfRunCurrent } =
-    deletedBranchHarness(worktreePath);
+  // A thread that already ran: its folder is never remade on a fresh branch.
+  const { start, createWorktree, open, startRootRun, writeIfRunCurrent } = deletedBranchHarness(
+    worktreePath,
+    { priorRuns: [{ startedAt: earlierStart }] },
+  );
   await Effect.runPromise(start);
 
   expect(createWorktree).toHaveBeenCalledTimes(1);
@@ -465,9 +536,11 @@ it("settles once without opening a provider when the thread's branch was deleted
       class: "validation_error",
       code: "workspace_branch_missing",
       retryable: false,
-      message: ProviderTurnStart.missingWorktreeBranchMessage({
+      message: missingWorktreeBranchMessage({
         worktreePath,
         branch: "ops/nr-repair-20261019",
+        checkedRepositories: ["/tmp/provider-turn-start-project"],
+        ownerRecord: null,
       }),
     },
   });
@@ -487,6 +560,173 @@ it("does not call a nested repository's branch deleted when the project repo lac
   expect(error._tag).toBe("ProviderTurnStartError");
   expect(writeIfRunCurrent).not.toHaveBeenCalled();
   expect(open).not.toHaveBeenCalled();
+});
+
+/** A temporary branch Persi named, and its folder in the project's own worktrees folder. */
+const freshBranch = "specweave-studio/0a1b2c3d";
+const freshWorktreePath = "/tmp/worktrees/provider-turn-start-project/specweave-studio-0a1b2c3d";
+
+function settledFailure(
+  writeIfRunCurrent: ReturnType<typeof deletedBranchHarness>["writeIfRunCurrent"],
+) {
+  expect(writeIfRunCurrent).toHaveBeenCalledTimes(1);
+  const events = writeIfRunCurrent.mock.calls[0]![0].events as ReadonlyArray<{
+    readonly type: string;
+    readonly payload: Record<string, unknown>;
+  }>;
+  return events.find((event) => event.type === "turn-item.updated")!.payload as {
+    readonly failure: { readonly code: string; readonly message: string };
+  };
+}
+
+it("starts a thread that never ran on a fresh branch when its branch is nowhere", async () => {
+  const { start, createWorktree, open, writeIfRunCurrent, recoveryRead } = deletedBranchHarness(
+    freshWorktreePath,
+    { branch: freshBranch, priorRuns: [{ startedAt: null }] },
+  );
+  const error = await Effect.runPromise(Effect.flip(start));
+
+  expect(error._tag).toBe("ProviderTurnStartError");
+  expect(createWorktree).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      cwd: "/tmp/provider-turn-start-project",
+      newRefName: freshBranch,
+      baseRefName: "main",
+      path: freshWorktreePath,
+    }),
+  );
+  expect(writeIfRunCurrent).not.toHaveBeenCalled();
+  // The start went on past the folder step.
+  expect(recoveryRead).toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("keeps the refusal for a thread with a run that started", async () => {
+  const { start, createWorktree, writeIfRunCurrent } = deletedBranchHarness(freshWorktreePath, {
+    branch: freshBranch,
+    priorRuns: [{ startedAt: earlierStart }],
+  });
+  await Effect.runPromise(start);
+
+  expect(createWorktree.mock.calls.some(([input]) => input.newRefName !== undefined)).toBe(false);
+  expect(settledFailure(writeIfRunCurrent).failure.code).toBe("workspace_branch_missing");
+});
+
+it("keeps the refusal for a branch someone renamed", async () => {
+  const { start, createWorktree, writeIfRunCurrent } = deletedBranchHarness(
+    "/tmp/worktrees/provider-turn-start-project/feature-login",
+    { branch: "feature/login" },
+  );
+  await Effect.runPromise(start);
+
+  expect(createWorktree.mock.calls.some(([input]) => input.newRefName !== undefined)).toBe(false);
+  expect(settledFailure(writeIfRunCurrent).failure.code).toBe("workspace_branch_missing");
+});
+
+it("keeps the refusal for a thread whose provider holds a session", async () => {
+  const { start, createWorktree, writeIfRunCurrent } = deletedBranchHarness(freshWorktreePath, {
+    branch: freshBranch,
+    nativeThreadRef: { driver: "codex", nativeId: "native-1", strength: "strong" },
+  });
+  await Effect.runPromise(start);
+
+  expect(createWorktree.mock.calls.some(([input]) => input.newRefName !== undefined)).toBe(false);
+  expect(settledFailure(writeIfRunCurrent).failure.code).toBe("workspace_branch_missing");
+});
+
+it("keeps the refusal when the fresh folder can't be made", async () => {
+  const { start, createWorktree, writeIfRunCurrent } = deletedBranchHarness(freshWorktreePath, {
+    branch: freshBranch,
+    freshFailure: new GitCommandError({
+      operation: "GitVcsDriver.createWorktree",
+      command: "git",
+      cwd: "/tmp/provider-turn-start-project",
+      detail: "git worktree add failed: fatal: could not create directory",
+    }),
+  });
+  await Effect.runPromise(start);
+
+  expect(createWorktree).toHaveBeenLastCalledWith(
+    expect.objectContaining({ newRefName: freshBranch }),
+  );
+  const { failure } = settledFailure(writeIfRunCurrent);
+  expect(failure.code).toBe("workspace_branch_missing");
+  expect(failure.message).toContain("/tmp/provider-turn-start-project");
+});
+
+it("restores the folder from the project's former folder before starting fresh", async () => {
+  const worktreePath = "/tmp/worktrees/x/specweave-studio-0a1b2c3d";
+  const { start, createWorktree, writeIfRunCurrent, recoveryRead } = deletedBranchHarness(
+    worktreePath,
+    {
+      branch: freshBranch,
+      formerRoots: ["/tmp/old/x"],
+      fileSystem: { exists: (target: string) => Effect.succeed(target === "/tmp/old/x") },
+      branchIn: ["/tmp/old/x"],
+    },
+  );
+  const error = await Effect.runPromise(Effect.flip(start));
+
+  expect(error._tag).toBe("ProviderTurnStartError");
+  expect(createWorktree.mock.calls.map(([input]) => input)).toEqual([
+    { cwd: "/tmp/provider-turn-start-project", refName: freshBranch, path: worktreePath },
+    { cwd: "/tmp/old/x", refName: freshBranch, path: worktreePath },
+  ]);
+  expect(writeIfRunCurrent).not.toHaveBeenCalled();
+  expect(recoveryRead).toHaveBeenCalled();
+});
+
+it("keeps the retries when only a folder named like the parent lacks the branch", async () => {
+  // /tmp/x is a guess by name: its answer does not make the folder owned, so
+  // nothing settles and nothing is made on a fresh branch.
+  const { start, createWorktree, writeIfRunCurrent, open } = deletedBranchHarness(
+    "/tmp/worktrees/x/specweave-studio-0a1b2c3d",
+    {
+      branch: freshBranch,
+      fileSystem: { exists: (target: string) => Effect.succeed(target === "/tmp/x") },
+    },
+  );
+  const error = await Effect.runPromise(Effect.flip(start));
+
+  expect(error._tag).toBe("ProviderTurnStartError");
+  expect(createWorktree.mock.calls.map(([input]) => input.cwd)).toEqual([
+    "/tmp/provider-turn-start-project",
+    "/tmp/x",
+  ]);
+  expect(createWorktree.mock.calls.some(([input]) => input.newRefName !== undefined)).toBe(false);
+  expect(writeIfRunCurrent).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("names every repository it checked and blames no one when it refuses", async () => {
+  const worktreePath = "/tmp/worktrees/studio/ops-nr-repair-20261019";
+  const { start, writeIfRunCurrent } = deletedBranchHarness(worktreePath, {
+    fileSystem: siblingCheckoutFileSystem,
+    priorRuns: [{ startedAt: earlierStart }],
+  });
+  await Effect.runPromise(start);
+
+  const { message } = settledFailure(writeIfRunCurrent).failure;
+  expect(message).toContain(worktreePath);
+  expect(message).toContain("ops/nr-repair-20261019");
+  expect(message).toContain("/tmp/repos/studio");
+  expect(message).toContain("/tmp/provider-turn-start-project");
+  expect(message).toContain("git -C /tmp/repos/studio branch ops/nr-repair-20261019 <commit>");
+  expect(message).not.toContain("outside Persi");
+  expect(message).not.toContain("no longer exists");
+});
+
+it("skips the folder check for a thread that runs in the project folder", async () => {
+  // "Use the project folder" clears worktreePath after a branch-missing failure.
+  const { start, createWorktree, pruneWorktrees, writeIfRunCurrent, recoveryRead } =
+    deletedBranchHarness(null, { priorRuns: [{ startedAt: earlierStart }] });
+  const error = await Effect.runPromise(Effect.flip(start));
+
+  expect(error._tag).toBe("ProviderTurnStartError");
+  expect(pruneWorktrees).not.toHaveBeenCalled();
+  expect(createWorktree).not.toHaveBeenCalled();
+  expect(writeIfRunCurrent).not.toHaveBeenCalled();
+  expect(recoveryRead).toHaveBeenCalled();
 });
 
 function makeLocalCommandHarness(input: {

@@ -83,6 +83,25 @@ A sweep of every folder runs every hour, when the cleanup settings change and wh
 
 **Clean up now** runs one sweep of the chat worktree pass and the leftover downloads only, with the same rules, and shows what it removed; the other passes run only in the periodic sweep. The list and the sweep share one decision, so the list shows what a sweep would do at that moment; a chat that starts work or a new commit after the check changes it.
 
+### The owner record, and how a removed folder comes back
+
+A chat's own worktree has an owner record beside it: `.<folder>.worktree-origin.json` in the same parent folder, holding the absolute path of the repository the worktree was made from, its branch and, when known, the ref it started from. The dot keeps it out of folder scans. A set of worktrees has none; its `.<folder>.worktree-set.json` already names each repository.
+
+The app writes the record when it makes the worktree (a new chat, or a handoff received here), before the sweep removes the folder (from the repository the folder's Git registration names), and when a project's folder changes while a chat stays in its own worktree inside the app's worktrees folders (from the folder's registration, or from the old project folder when the worktree is already gone and that folder still has the branch). A worktree you made yourself outside those folders gets no record. A record that names another repository is replaced only by Git's own answer: the sweep's reading of the folder's registration, or a restore or fresh start that just added the worktree in another repository. A folder change never replaces one. When the sweep cannot write a record and none exists, the folder stays, as it does when its history cannot be kept. A folder change never fails or is undone because a record could not be written; that is only logged. The record stays after the folder goes and is deleted with the folder's other files when the app discards the worktree for good.
+
+When a chat starts a turn and its folder is gone, the app recreates it on the chat's branch. It looks for the branch in this order and stops at the first repository that has it:
+
+1. the repository in the owner record;
+2. the one repository the other folders beside it belong to;
+3. the project's folder;
+4. the project's former folders that still exist and have the same name as the worktree's parent folder;
+5. any repository the other folders beside it belong to, when there are several;
+6. a folder next to the project with the parent folder's name.
+
+When the record's repository answers that the branch is not there, that answer stands and no other repository is tried. Only repositories 1 to 4 can tell the app the branch is really missing; the last two are guesses, and a miss there is treated as "not found yet", which a later turn can try again. To bring back a missing branch, run `git -C <repository> branch <branch> <commit>` with its last commit and start the turn again.
+
+When the branch is really missing and the chat never ran (no earlier run started, no agent session, not forked, not a child, not received or moved from another machine, and the branch still has the temporary name the app gave it), the app does not refuse the turn. It makes the folder again at the same path, on a new branch with the same name cut from the project's default branch in the project's folder, writes the owner record for that repository and logs `recreated missing worktree on a fresh branch`. An existing branch with that name is never touched; the fresh start then fails and the turn is refused as before. Any other chat settles as `workspace_branch_missing`, not retried, with a message that names the repositories it checked and the `git -C <repository> branch <branch> <commit>` command.
+
 ## The scratch folder
 
 `<baseDir>/scratch` (for example `~/.specwithcode/<id>/scratch`) is the Scratch project, shown as "No project". Each chat there has a folder of its own, named `YYYY-MM-DD-<words>-<id>`, holding whatever the chat made. Those folders cannot be recreated: nothing else has a copy. Agents also leave probes and run logs beside them. Never clear this folder by age or by script; on 2026-10-27 a script that removed every folder idle for a day took 147 of them, chats included.

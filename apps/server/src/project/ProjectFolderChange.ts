@@ -69,6 +69,10 @@ import {
 import * as ProjectService from "./ProjectService.ts";
 import { CHAT_FOLDER_REFUSAL, isScratchWorkspaceRoot } from "./scratchProject.ts";
 import * as ServerConfig from "../config.ts";
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import { recordStayingWorktreeOrigins } from "./ProjectFolderOwnerRecords.ts";
+import * as Settings from "../serverSettings.ts";
+import { managedWorktreesDirectories } from "../worktreesDirectory.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
 export interface ProjectFolderChangeInput {
@@ -289,6 +293,22 @@ export const make = Effect.gen(function* () {
       : Option.none<ProjectStore.ProjectStoreV2["Service"]>();
 
   const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  // Checks a branch in the old folder for owner records; without it that case is skipped.
+  const gitWorkflow = yield* Effect.serviceOption(GitWorkflow.GitWorkflowService);
+  // Where Persi keeps threads' own worktrees; owner records go only there.
+  const serverSettings = yield* Effect.serviceOption(Settings.ServerSettingsService);
+  const managedWorktreeRoots = Effect.gen(function* () {
+    const worktreesDir = Option.isNone(serverConfig) ? undefined : serverConfig.value.worktreesDir;
+    if (typeof worktreesDir !== "string") return [] as ReadonlyArray<string>;
+    const settings = Option.isNone(serverSettings)
+      ? null
+      : yield* serverSettings.value.getSettings.pipe(Effect.orElseSucceed(() => null));
+    return managedWorktreesDirectories(
+      settings ?? { worktreesDirectory: "", previousWorktreesDirectories: [] },
+      worktreesDir,
+      path,
+    );
+  });
 
   const checkFailure = (message: string) => new ProjectFolderCheckError({ message });
 
@@ -964,6 +984,22 @@ export const make = Effect.gen(function* () {
             }),
           ),
         );
+    // Restore can no longer find the old folder through the project: a thread
+    // left in its own worktree records the repository the folder came from.
+    yield* recordStayingWorktreeOrigins({
+      threads: latest.filter((thread) => !moves(thread)),
+      previousRoot,
+      managedRoots: yield* managedWorktreeRoots,
+      hasBranch: Option.isNone(gitWorkflow)
+        ? null
+        : (repository, branch) =>
+            gitWorkflow.value
+              .hasCommit({ cwd: repository, refName: `refs/heads/${branch}` })
+              .pipe(Effect.orElseSucceed(() => false)),
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
     const relocatedSessions = yield* relocateSessions(
       shells.flatMap((thread) => {
         if (keptIds.has(thread.id)) return [];

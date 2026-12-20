@@ -63,6 +63,8 @@ import {
 } from "../git/worktreeSetGit.ts";
 import { prepareWorktreeSetFolder } from "../worktreePlacement.ts";
 import type { WorktreeSetMember } from "../worktreeSet.ts";
+import { removeWorktreeOrigin } from "../worktreeOrigin.ts";
+import { recordWorktreeOrigin } from "../worktreeOriginRecord.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { projectKeepsConversationsNarrow } from "../project/assistantNarrowMode.ts";
 import { emptyThreadFolderLaunch } from "../mcp/toolkits/project/launchWorkspace.ts";
@@ -795,6 +797,16 @@ const make = Effect.gen(function* () {
         worktreePath = worktree.worktree.path;
         branch = worktree.worktree.refName;
         createdWorktreePath = worktreePath;
+        // Which repository the folder came from, for restore after it is gone.
+        if (Option.isSome(setFileSystem) && Option.isSome(setPath))
+          yield* recordWorktreeOrigin(worktreePath, {
+            repository: gitRoot.cwd,
+            branch,
+            baseRef: baseRefName,
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, setFileSystem.value),
+            Effect.provideService(Path.Path, setPath.value),
+          );
         yield* setupTracker.update(threadId, (snapshot) => ({ ...snapshot, worktreePath, branch }));
         yield* setupTracker.stageStatus(threadId, "checkout", "done");
       }
@@ -1116,6 +1128,16 @@ const make = Effect.gen(function* () {
                   : undefined,
               )
               .pipe(
+                // Its owner record goes with it, as a set's manifest does.
+                Effect.andThen(
+                  Option.isSome(setFileSystem) && Option.isSome(setPath)
+                    ? removeWorktreeOrigin(removedPath).pipe(
+                        Effect.provideService(FileSystem.FileSystem, setFileSystem.value),
+                        Effect.provideService(Path.Path, setPath.value),
+                        Effect.ignore,
+                      )
+                    : Effect.void,
+                ),
                 Effect.andThen(
                   threads
                     .dispatch({

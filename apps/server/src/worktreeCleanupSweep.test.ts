@@ -29,6 +29,7 @@ import {
   sweepTest,
   testLayer,
 } from "./worktreeCleanupSweep.testkit.ts";
+import { readWorktreeOrigin, worktreeOriginPath, writeWorktreeOrigin } from "./worktreeOrigin.ts";
 import { readWorktreeSet, worktreeSetManifestPath } from "./worktreeSet.ts";
 
 describe("a chat counts as quiet", () => {
@@ -160,6 +161,63 @@ describe("the worktree sweep", () => {
           for (const kept of [busy, waiting]) expect(yield* f.fs.exists(kept)).toBe(true);
           // The branch stays so the chat gets its folder back when it resumes.
           expect((yield* f.run(f.repo, ["rev-parse", "--verify", "shared-done"])).exitCode).toBe(0);
+        }),
+    );
+
+    sweepTest("a removal leaves the owner record and the retired ref", () =>
+      Effect.gen(function* () {
+        const f = yield* sweepFixture;
+        const done = yield* f.addWorktree("origin-done");
+        yield* f.addChat({
+          id: "origin-done",
+          folder: done,
+          branch: "origin-done",
+          state: "settled",
+        });
+        yield* f.sweep("apply");
+        expect(f.removed).toEqual([done]);
+        expect(yield* f.fs.exists(done)).toBe(false);
+        const record = yield* f.fs.readFileString(worktreeOriginPath(done, f.path));
+        expect(JSON.parse(record)).toMatchObject({
+          version: 1,
+          repository: f.repo,
+          branch: "origin-done",
+        });
+        const retired = yield* f.run(f.repo, [
+          "for-each-ref",
+          "--format=%(refname)",
+          "refs/specwithcode/retired-worktrees/",
+        ]);
+        expect(retired.stdout).toContain("refs/specwithcode/retired-worktrees/origin-done-");
+      }),
+    );
+
+    sweepTest(
+      "keeps a folder whose owner record can't be written, and points a stale record at the repository Git registered it with",
+      () =>
+        Effect.gen(function* () {
+          const f = yield* sweepFixture;
+          const blocked = yield* f.addWorktree("origin-blocked");
+          // A folder where the record goes: it can be neither read nor replaced.
+          yield* f.fs.makeDirectory(f.path.join(worktreeOriginPath(blocked, f.path), "taken"), {
+            recursive: true,
+          });
+          const owned = yield* f.addWorktree("origin-owned");
+          const other = f.path.join(f.root, "other-clone");
+          yield* writeWorktreeOrigin(owned, { repository: other, branch: "origin-owned" });
+          for (const [id, folder] of [
+            ["origin-blocked", blocked],
+            ["origin-owned", owned],
+          ] as const)
+            yield* f.addChat({ id, folder, branch: id, state: "settled" });
+          yield* f.sweep("apply");
+          expect(f.removed).toEqual([owned]);
+          expect(yield* f.fs.exists(blocked)).toBe(true);
+          // Git's own registration wins over an older record naming another clone.
+          expect(yield* readWorktreeOrigin(owned)).toMatchObject({
+            repository: f.repo,
+            branch: "origin-owned",
+          });
         }),
     );
 

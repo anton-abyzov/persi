@@ -2,12 +2,15 @@
  * ThreadWorkspaceRestore - recreates a thread's deleted worktree folder from
  * its own branch, at the exact path the thread records.
  *
- * A folder removed outside the app (a manual or scripted cleanup) may belong
- * to a repository other than the project's: a thread launched in a nested or
- * sibling checkout keeps its worktree under `<worktrees>/<repo>/<slug>`. The
- * owning repository is found from the folders next to it, then the project
- * folder, then a sibling of the project folder named like the parent folder.
- * The folder is never recreated from another branch. A worktree set
+ * A removed folder may belong to a repository other than the project's: a
+ * thread launched in a nested or sibling checkout keeps its worktree under
+ * `<worktrees>/<repo>/<slug>`, and the project folder may have changed since.
+ * The owning repository is the one in the folder's owner record
+ * (worktreeOrigin.ts) when there is one; otherwise it is searched for in the
+ * folders next to it, the project folder, the project's former folders and a
+ * sibling of the project folder named like the parent folder. The folder is
+ * never recreated from another branch here; `recreateOnFreshBranch` makes a
+ * new one for a caller that decided nothing can be lost. A worktree set
  * (worktreeSet.ts) recreates each missing member from its own repository.
  *
  * @module ThreadWorkspaceRestore
@@ -31,7 +34,9 @@ import * as Schema from "effect/Schema";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { withWorktreeFolderLease } from "../git/worktreeOwnership.ts";
 import { restoreWorktreeSet } from "../git/worktreeSetGit.ts";
+import { readWorktreeOrigin, writeWorktreeOrigin } from "../worktreeOrigin.ts";
 import { readWorktreeSet } from "../worktreeSet.ts";
+import * as ProjectFormerRoots from "../project/ProjectFormerRoots.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -74,7 +79,7 @@ const attemptOr = <A, B, E, R>(
  * points to. Undefined for anything else (a submodule, a plain folder, a
  * repository that is no longer there).
  */
-const owningRepository = (folder: string) =>
+export const owningRepository = (folder: string) =>
   attemptOr(
     () =>
       Effect.gen(function* () {
@@ -107,24 +112,58 @@ const owningRepository = (folder: string) =>
     () => undefined,
   );
 
+/** Where a candidate repository came from. */
+export type WorktreeRepositorySource =
+  | "owner-record"
+  | "sibling-checkouts"
+  | "project"
+  | "former-project"
+  | "shared-siblings"
+  | "named-sibling";
+
+export interface WorktreeRepositoryCandidate {
+  readonly repository: string;
+  readonly source: WorktreeRepositorySource;
+  /**
+   * The repository is known to own folders like this one, so its answer that
+   * the branch is missing counts. A guess (one of several repositories
+   * sharing the folder, a folder that only has the right name) never does.
+   */
+  readonly authoritative: boolean;
+}
+
 /**
  * Repositories that may own the missing folder at `worktreePath`, most likely
  * first, deduplicated by real path:
- * 1. the repository of the checkouts next to it, when they all share one;
- * 2. the project folder;
- * 3. the other repositories next to it, most common first (a shared
+ * 1. the repository in the folder's owner record, when it is still there;
+ * 2. the repository of the checkouts next to it, when they all share one;
+ * 3. the project folder;
+ * 4. the project's former folders named like the missing folder's parent
+ *    (the `<worktrees>/<repo>/<slug>` layout), newest first, when they exist;
+ * 5. the other repositories next to it, most common first (a shared
  *    worktrees folder holds checkouts of many repositories, so none of them
  *    outranks the project there);
- * 4. a folder next to the project folder named like the missing folder's
- *    parent (the `<worktrees>/<repo>/<slug>` layout), when it exists.
+ * 6. a folder next to the project folder named like the missing folder's
+ *    parent, when it exists. Only a guess: another clone can have that name.
  */
 export const worktreeRepositoryCandidates = Effect.fn(
   "ThreadWorkspaceRestore.worktreeRepositoryCandidates",
-)(function* (input: { readonly worktreePath: string; readonly workspaceRoot: string }) {
+)(function* (input: {
+  readonly worktreePath: string;
+  readonly workspaceRoot: string;
+  readonly formerRoots: ReadonlyArray<string>;
+  readonly ownerRepository: string | null;
+}) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const parent = path.dirname(input.worktreePath);
+  const parentName = path.basename(parent);
   const ownName = path.basename(input.worktreePath);
+  const exists = (folder: string) =>
+    attemptOr(
+      () => fileSystem.exists(folder),
+      () => false,
+    );
 
   const siblingNames = yield* attemptOr(
     () => fileSystem.readDirectory(parent),
@@ -140,32 +179,43 @@ export const worktreeRepositoryCandidates = Effect.fn(
     .toSorted((left, right) => right[1] - left[1])
     .map(([repository]) => repository);
 
-  const namedSibling = path.join(path.dirname(input.workspaceRoot), path.basename(parent));
-  const namedSiblingExists =
-    namedSibling !== input.workspaceRoot &&
-    (yield* attemptOr(
-      () => fileSystem.exists(namedSibling),
-      () => false,
-    ));
+  const formerRoots: Array<string> = [];
+  for (const root of input.formerRoots)
+    if (path.basename(root) === parentName && (yield* exists(root))) formerRoots.push(root);
 
+  const namedSibling = path.join(path.dirname(input.workspaceRoot), parentName);
+  const namedSiblingExists = namedSibling !== input.workspaceRoot && (yield* exists(namedSibling));
+  const ownerExists = input.ownerRepository !== null && (yield* exists(input.ownerRepository));
+
+  const candidate = (
+    repository: string,
+    source: WorktreeRepositorySource,
+    authoritative: boolean,
+  ): WorktreeRepositoryCandidate => ({ repository, source, authoritative });
   const ordered = [
-    ...(siblingRepositories.length === 1 ? siblingRepositories : []),
-    input.workspaceRoot,
-    ...(siblingRepositories.length > 1 ? siblingRepositories : []),
-    ...(namedSiblingExists ? [namedSibling] : []),
+    ...(ownerExists ? [candidate(input.ownerRepository!, "owner-record", true)] : []),
+    ...(siblingRepositories.length === 1
+      ? [candidate(siblingRepositories[0]!, "sibling-checkouts", true)]
+      : []),
+    candidate(input.workspaceRoot, "project", true),
+    ...formerRoots.map((root) => candidate(root, "former-project", true)),
+    ...(siblingRepositories.length > 1
+      ? siblingRepositories.map((repository) => candidate(repository, "shared-siblings", false))
+      : []),
+    ...(namedSiblingExists ? [candidate(namedSibling, "named-sibling", false)] : []),
   ];
   const seen = new Set<string>();
-  const candidates: Array<string> = [];
-  for (const repository of ordered) {
+  const candidates: Array<WorktreeRepositoryCandidate> = [];
+  for (const entry of ordered) {
     const realPath = yield* attemptOr(
-      () => fileSystem.realPath(repository),
-      () => repository,
+      () => fileSystem.realPath(entry.repository),
+      () => entry.repository,
     );
     if (seen.has(realPath)) continue;
     seen.add(realPath);
-    candidates.push(repository);
+    candidates.push(entry);
   }
-  return candidates as ReadonlyArray<string>;
+  return candidates as ReadonlyArray<WorktreeRepositoryCandidate>;
 });
 
 export type MissingWorktreeRestore =
@@ -173,22 +223,69 @@ export type MissingWorktreeRestore =
   | {
       /** No candidate repository has the branch. */
       readonly _tag: "BranchMissing";
-      /** Repositories that answered that the branch does not exist. */
+      /** Repositories that answered that the branch does not exist, in the order tried. */
       readonly checkedRepositories: ReadonlyArray<string>;
       /**
-       * The folder is `<worktrees>/<repo>/<branch slug>` for one of those
-       * repositories, so its branch really was deleted there.
+       * A repository that owns the folder answered: the owner record's, or an
+       * authoritative one named like the parent of a folder laid out as
+       * `<worktrees>/<repo>/<branch slug>`. Its branch really is not there.
        */
       readonly ownedFolder: boolean;
+      /** The repository the folder's owner record names, reachable or not. */
+      readonly ownerRecord: string | null;
+      /** The project's former folders that were tried. */
+      readonly formerRoots: ReadonlyArray<string>;
     }
   | { readonly _tag: "Failed"; readonly repository: string; readonly error: unknown };
 
 /**
+ * Records the repository git just added the folder's worktree in. That
+ * answer replaces a record naming another repository: left as it was, the
+ * old record would decide the next restore against where the branch now
+ * lives. A failed write only logs.
+ */
+const recordOrigin = (input: {
+  readonly worktreePath: string;
+  readonly repository: string;
+  readonly branch: string;
+  readonly baseRef?: string;
+}) =>
+  attemptOr(
+    () =>
+      writeWorktreeOrigin(
+        input.worktreePath,
+        {
+          repository: input.repository,
+          branch: input.branch,
+          ...(input.baseRef === undefined ? {} : { baseRef: input.baseRef }),
+        },
+        { replace: true },
+      ),
+    () => "failed" as const,
+  ).pipe(
+    Effect.tap((outcome) =>
+      outcome === "failed"
+        ? Effect.logWarning("could not record the worktree's repository", {
+            worktreePath: input.worktreePath,
+            repository: input.repository,
+          })
+        : outcome === "replaced"
+          ? Effect.logInfo("the worktree's owner record now names the repository it came from", {
+              worktreePath: input.worktreePath,
+              repository: input.repository,
+            })
+          : Effect.void,
+    ),
+  );
+
+/**
  * Prunes stale worktree entries and adds the worktree for `branch` at
  * `worktreePath`, trying each candidate repository in turn. A repository
- * without the branch (or one that is not a repository) moves on to the next;
- * any other failure ends the attempt, so a transient one (a git lock) keeps
- * the caller's retries.
+ * without the branch (or one that is not a repository) moves on to the next,
+ * except the owner record's: its answer that the branch is missing is final.
+ * Any other failure ends the attempt, so a transient one (a git lock) keeps
+ * the caller's retries. A folder restored from a repository found by search
+ * gets an owner record naming it.
  */
 export const restoreMissingWorktree = Effect.fn("ThreadWorkspaceRestore.restoreMissingWorktree")(
   function* (input: {
@@ -196,6 +293,8 @@ export const restoreMissingWorktree = Effect.fn("ThreadWorkspaceRestore.restoreM
     readonly worktreePath: string;
     readonly branch: string;
     readonly workspaceRoot: string;
+    /** The project's former folders, newest first (ProjectFormerRoots.ts). */
+    readonly formerRoots: ReadonlyArray<string>;
   }): Effect.fn.Return<
     MissingWorktreeRestore,
     never,
@@ -223,12 +322,23 @@ export const restoreMissingWorktree = Effect.fn("ThreadWorkspaceRestore.restoreM
           _tag: "BranchMissing",
           checkedRepositories: [outcome.member.repository],
           ownedFolder: false,
+          ownerRecord: null,
+          formerRoots: [],
         };
       return { _tag: "Failed", repository: outcome.member.repository, error: outcome.error };
     }
-    const candidates = yield* worktreeRepositoryCandidates(input);
-    const checkedRepositories: Array<string> = [];
-    for (const repository of candidates) {
+    const record = yield* readWorktreeOrigin(input.worktreePath);
+    const ownerRecord = record?.repository ?? null;
+    const candidates = yield* worktreeRepositoryCandidates({
+      ...input,
+      ownerRepository: ownerRecord,
+    });
+    const formerRoots = candidates
+      .filter((candidate) => candidate.source === "former-project")
+      .map((candidate) => candidate.repository);
+    const checked: Array<WorktreeRepositoryCandidate> = [];
+    for (const candidate of candidates) {
+      const { repository } = candidate;
       const exit = yield* git.pruneWorktrees({ cwd: repository }).pipe(
         Effect.andThen(
           git.createWorktree({
@@ -245,7 +355,14 @@ export const restoreMissingWorktree = Effect.fn("ThreadWorkspaceRestore.restoreM
           worktreePath: input.worktreePath,
           branch: input.branch,
           repository,
+          source: candidate.source,
         });
+        if (candidate.source !== "owner-record")
+          yield* recordOrigin({
+            worktreePath: input.worktreePath,
+            repository,
+            branch: input.branch,
+          });
         return { _tag: "Restored", repository };
       }
       if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.interrupt;
@@ -258,7 +375,17 @@ export const restoreMissingWorktree = Effect.fn("ThreadWorkspaceRestore.restoreM
       const error = Cause.squash(exit.cause);
       const reason = isGitCommandError(error) ? error.reason : undefined;
       if (reason === "invalid_reference") {
-        checkedRepositories.push(repository);
+        // The repository the folder was made from decides alone: a same-named
+        // branch in another clone is not this thread's work.
+        if (candidate.source === "owner-record")
+          return {
+            _tag: "BranchMissing",
+            checkedRepositories: [repository],
+            ownedFolder: true,
+            ownerRecord,
+            formerRoots: [],
+          };
+        checked.push(candidate);
         continue;
       }
       if (reason === "not_a_repository" || isNotARepository(error)) continue;
@@ -267,10 +394,154 @@ export const restoreMissingWorktree = Effect.fn("ThreadWorkspaceRestore.restoreM
     const parentName = path.basename(path.dirname(input.worktreePath));
     const ownedFolder =
       path.basename(input.worktreePath) === input.branch.replace(/\//g, "-") &&
-      checkedRepositories.some((repository) => path.basename(repository) === parentName);
-    return { _tag: "BranchMissing", checkedRepositories, ownedFolder };
+      checked.some(
+        (candidate) =>
+          candidate.authoritative && path.basename(candidate.repository) === parentName,
+      );
+    return {
+      _tag: "BranchMissing",
+      checkedRepositories: checked.map((candidate) => candidate.repository),
+      ownedFolder,
+      ownerRecord,
+      formerRoots,
+    };
   },
 );
+
+/** origin's default branch as last fetched (`refs/remotes/origin/HEAD`), read without git. */
+const originDefaultBranch = (workspaceRoot: string) =>
+  attemptOr(
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const repository = yield* owningRepository(workspaceRoot);
+        if (repository === undefined) return null;
+        const head = yield* fileSystem.readFileString(
+          path.join(repository, ".git", "refs", "remotes", "origin", "HEAD"),
+        );
+        return /^ref: refs\/remotes\/origin\/(.+)$/mu.exec(head)?.[1]?.trim() || null;
+      }),
+    () => null,
+  );
+
+export type FreshBranchRecreate =
+  | { readonly _tag: "Restored"; readonly repository: string; readonly baseRef: string }
+  | { readonly _tag: "Failed"; readonly repository: string; readonly error: unknown };
+
+/**
+ * Makes the thread's folder again at `worktreePath` on a new branch named
+ * `branch`, cut from the project's default branch (origin's, as last
+ * fetched, when this checkout has it; else the checked-out branch, as a
+ * launch falls back), and records it as the owner, replacing a record that
+ * named the repository which lacked the branch. Only for a caller that checked
+ * nothing can be lost; it runs under the caller's folder lease. A branch of
+ * that name already in the project is never touched: the attempt fails.
+ */
+export const recreateOnFreshBranch = Effect.fn("ThreadWorkspaceRestore.recreateOnFreshBranch")(
+  function* (input: {
+    readonly threadId: ThreadId;
+    readonly worktreePath: string;
+    readonly branch: string;
+    readonly workspaceRoot: string;
+  }): Effect.fn.Return<
+    FreshBranchRecreate,
+    never,
+    FileSystem.FileSystem | Path.Path | GitWorkflowService.GitWorkflowService
+  > {
+    const git = yield* GitWorkflowService.GitWorkflowService;
+    const repository = input.workspaceRoot;
+    const failed = (detail: string): FreshBranchRecreate => ({
+      _tag: "Failed",
+      repository,
+      error: new GitCommandError({
+        operation: "ThreadWorkspaceRestore.recreateOnFreshBranch",
+        command: "git worktree add",
+        cwd: repository,
+        detail,
+      }),
+    });
+    const hasBranch = (name: string) =>
+      git
+        .hasCommit({ cwd: repository, refName: `refs/heads/${name}` })
+        .pipe(Effect.orElseSucceed(() => false));
+    // `createWorktree` refuses an existing branch too; this keeps git from being asked at all.
+    if (yield* hasBranch(input.branch))
+      return failed(`Branch ${input.branch} already exists in ${repository}.`);
+    const defaultBranch = yield* originDefaultBranch(repository);
+    let base: string | null =
+      defaultBranch !== null && (yield* hasBranch(defaultBranch)) ? defaultBranch : null;
+    if (base === null) {
+      const current = yield* git.localStatus({ cwd: repository }).pipe(
+        Effect.map((status) => status.refName),
+        Effect.orElseSucceed(() => null),
+      );
+      if (current !== null && (yield* hasBranch(current))) base = current;
+    }
+    if (base === null) return failed(`No branch to start from was found in ${repository}.`);
+    const exit = yield* git
+      .createWorktree({
+        cwd: repository,
+        refName: base,
+        newRefName: input.branch,
+        baseRefName: base,
+        path: input.worktreePath,
+      })
+      .pipe(Effect.exit);
+    if (Exit.isFailure(exit)) {
+      if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.interrupt;
+      yield* Effect.logWarning("failed to recreate the worktree on a fresh branch", {
+        threadId: input.threadId,
+        worktreePath: input.worktreePath,
+        repository,
+        cause: Cause.pretty(exit.cause),
+      });
+      return { _tag: "Failed", repository, error: Cause.squash(exit.cause) };
+    }
+    yield* Effect.logInfo("recreated missing worktree on a fresh branch", {
+      threadId: input.threadId,
+      worktreePath: input.worktreePath,
+      branch: input.branch,
+      repository,
+      baseRef: base,
+    });
+    yield* recordOrigin({
+      worktreePath: input.worktreePath,
+      repository,
+      branch: input.branch,
+      baseRef: base,
+    });
+    return { _tag: "Restored", repository, baseRef: base };
+  },
+);
+
+/**
+ * What to tell the person when no repository has the branch: where it was
+ * looked for and the command that brings it back, never that it was deleted.
+ */
+function branchMissingMessage(input: {
+  readonly branch: string;
+  readonly checkedRepositories: ReadonlyArray<string>;
+  readonly ownerRecord: string | null;
+}): string {
+  const checked = input.checkedRepositories;
+  const places =
+    checked.length <= 1
+      ? (checked[0] ?? "any repository")
+      : `${checked.slice(0, -1).join(", ")} or ${checked.at(-1)}`;
+  // The repository the folder was made from, when it answered; else the first one asked.
+  const repair =
+    input.ownerRecord !== null && checked.includes(input.ownerRecord)
+      ? input.ownerRecord
+      : checked[0];
+  return (
+    `Branch ${input.branch} was not found in ${places}, so the folder can't be recreated. ` +
+    (repair === undefined
+      ? ""
+      : `If you have its last commit, run git -C ${repair} branch ${input.branch} <commit> and try again. `) +
+    "Otherwise use the project folder or resolve the thread."
+  );
+}
 
 function failureMessage(error: unknown): string {
   const detail =
@@ -325,6 +596,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
+  const readFormerRoots = yield* ProjectFormerRoots.makeReader;
   const context = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | GitWorkflowService.GitWorkflowService
   >();
@@ -398,6 +670,10 @@ const make = Effect.gen(function* () {
         message: "This thread's project has no folder, so its worktree cannot be made again.",
       } as const;
     }
+    const formerRoots = yield* readFormerRoots({
+      projectId: thread.projectId,
+      currentRoot: workspaceRoot,
+    });
     // Under the folder's lease: a cleanup removal in progress finishes first.
     const outcome = yield* withWorktreeFolderLease(
       worktreePath,
@@ -406,6 +682,7 @@ const make = Effect.gen(function* () {
         worktreePath,
         branch,
         workspaceRoot,
+        formerRoots,
       }),
     ).pipe(Effect.provide(context));
     switch (outcome._tag) {
@@ -421,7 +698,11 @@ const make = Effect.gen(function* () {
           ? ({
               status: "branch-missing",
               worktreePath,
-              message: `Branch ${branch} no longer exists, so the folder can't be recreated. Use the project folder or resolve the thread.`,
+              message: branchMissingMessage({
+                branch,
+                checkedRepositories: outcome.checkedRepositories,
+                ownerRecord: outcome.ownerRecord,
+              }),
             } as const)
           : ({
               status: "failed",
