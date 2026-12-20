@@ -56,6 +56,7 @@ import {
   generateDeviceSignInCode,
   normalizeDeviceSignInCode,
 } from "../auth/DeviceSignInRequests.ts";
+import { verificationRequired, verifiedDevice } from "../auth/ConnectVerification.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -436,6 +437,8 @@ export class DeviceTrustError extends Schema.TaggedError<DeviceTrustError>()("De
 }
 
 export interface ConnectDeviceTrustShape {
+  /** Remote transfers without a device binding require refusal once opted in. */
+  readonly requiresBoundTransfer: Effect.Effect<boolean>;
   /**
    * Whether a gated device may go on. Other sessions are allowed unless they
    * carry a binding whose approval no longer stands (or cannot be read), or
@@ -508,6 +511,7 @@ const refusedUnwired: TrustVerdict = {
 
 /** Without the store a gated device is refused: failing closed is the point of the gate. */
 const unwired: ConnectDeviceTrustShape = {
+  requiresBoundTransfer: Effect.succeed(false),
   check: (session) =>
     Effect.succeed(gatedDevice(session) === null ? { _tag: "allowed" } : refusedUnwired),
   bindingFor: () => Effect.succeed(null),
@@ -609,6 +613,8 @@ export const makeWith = (options: MakeOptions = {}) =>
     /** Devices with a live session at the first start after the update, before any request: kept, flagged. */
     const keptByUpdate = (now: string) =>
       Effect.gen(function* () {
+        // Do not turn pre-enrollment sessions into device approvals.
+        if ((yield* sessions.connectVerification).status !== "off") return [];
         const active = yield* sessions.listActive();
         const kept = new Map<string, DeviceRecord>();
         for (const session of active) {
@@ -872,9 +878,9 @@ export const makeWith = (options: MakeOptions = {}) =>
       `${machineName} no longer lets this device in. Approve it again in Persi on ${machineName}.`;
 
     const bindingFor: ConnectDeviceTrustShape["bindingFor"] = (key) =>
-      withLock(load).pipe(
-        Effect.map((loaded) => {
-          if (loaded._tag !== "ok") return null;
+      Effect.all([withLock(load), sessions.connectVerification]).pipe(
+        Effect.map(([loaded, state]) => {
+          if (loaded._tag !== "ok" || !verifiedDevice(state, key)) return null;
           const device = loaded.file.devices.find((entry) => entry.key === key);
           return device === undefined ? null : { key, approval: approvalOf(device) };
         }),
@@ -884,6 +890,8 @@ export const makeWith = (options: MakeOptions = {}) =>
       Effect.gen(function* () {
         const machineName = yield* machine;
         const loaded = yield* withLock(load);
+        if (!verifiedDevice(yield* sessions.connectVerification, binding.key))
+          return { _tag: "refused", message: verificationRequired } as const;
         // A lost or damaged list cannot vouch for the device, so what it was given stops.
         if (loaded._tag !== "ok")
           return { _tag: "refused", message: damagedMessage(machineName) } as const;
@@ -944,6 +952,13 @@ export const makeWith = (options: MakeOptions = {}) =>
     const check: ConnectDeviceTrustShape["check"] = (session) =>
       Effect.gen(function* () {
         const device = gatedDevice(session);
+        const verification = yield* sessions.connectVerification;
+        if (
+          (session.subject === "mcp-client" &&
+            !verification.allows("worker", session.proofKeyThumbprint)) ||
+          (device !== null && !verification.allows("device", session.proofKeyThumbprint))
+        )
+          return { _tag: "refused", message: verificationRequired } as const;
         if (device === null) {
           if (session.boundDevice !== undefined) return yield* checkBinding(session.boundDevice);
           // Exempt subjects too: a key this machine removed or denied gets nothing here.
@@ -985,6 +1000,8 @@ export const makeWith = (options: MakeOptions = {}) =>
     const refuseAtMint: ConnectDeviceTrustShape["refuseAtMint"] = ({ thumbprint }) =>
       Effect.gen(function* () {
         const machineName = yield* machine;
+        if (!(yield* sessions.connectVerification).allows("device", thumbprint))
+          return verificationRequired;
         const device = gatedDevice({ subject: CONNECT_SUBJECT, proofKeyThumbprint: thumbprint });
         if (device?.key == null) return null;
         const waiting = yield* ensureWaiting({ ...device, key: device.key }).pipe(Effect.result);
@@ -1001,10 +1018,12 @@ export const makeWith = (options: MakeOptions = {}) =>
       });
 
     const isApproved: ConnectDeviceTrustShape["isApproved"] = (key) =>
-      withLock(load).pipe(
+      Effect.all([withLock(load), sessions.connectVerification]).pipe(
         Effect.map(
-          (loaded) =>
-            loaded._tag === "ok" && loaded.file.devices.some((entry) => entry.key === key),
+          ([loaded, state]) =>
+            verifiedDevice(state, key) &&
+            loaded._tag === "ok" &&
+            loaded.file.devices.some((entry) => entry.key === key),
         ),
       );
 
@@ -1047,6 +1066,7 @@ export const makeWith = (options: MakeOptions = {}) =>
     const approve: ConnectDeviceTrustShape["approve"] = (input) =>
       Effect.gen(function* () {
         const machineName = yield* machine;
+        const verification = yield* sessions.connectVerification;
         return yield* modify((file, now): readonly [ApproveOutcome, StoreFile | undefined] => {
           if (input.approverKey !== null) {
             if (now - wrongCodes.windowStart >= WRONG_CODE_WINDOW_MS)
@@ -1055,7 +1075,7 @@ export const makeWith = (options: MakeOptions = {}) =>
               return [{ status: "paused" }, undefined];
           }
           const match = file.pending.find((entry) => codeMatches(input.code, entry.codeHash));
-          if (match === undefined) {
+          if (match === undefined || !verifiedDevice(verification, match.key)) {
             if (input.approverKey !== null) wrongCodes.count += 1;
             return [{ status: "not-found" }, undefined];
           }
@@ -1221,6 +1241,9 @@ export const makeWith = (options: MakeOptions = {}) =>
     yield* withLock(load);
 
     return {
+      requiresBoundTransfer: sessions.connectVerification.pipe(
+        Effect.map((state) => state.status !== "off"),
+      ),
       check,
       bindingFor,
       checkBinding,

@@ -748,6 +748,8 @@ const make = Effect.gen(function* () {
             const said = yield* client.peerRules(machine.id).pipe(Effect.result);
             if (said._tag === "Success" && said.success?.reviewLock === true)
               row.handoffReviewLock = true;
+            if (probed.success.independentVerification !== undefined)
+              row.independentVerification = probed.success.independentVerification;
             if (probed.success.platform !== undefined) row.platform = probed.success.platform;
             Object.assign(row, yield* factsStore.evaluateRow(machine));
             let scope = probed.success.projectScope;

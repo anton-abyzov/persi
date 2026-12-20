@@ -113,6 +113,7 @@ const makeRequest = Effect.gen(function* () {
 });
 
 function layerTest(input?: {
+  readonly policy?: NonNullable<typeof config.connectVerification>;
   readonly upsert?: EnvironmentLinks.EnvironmentLinks["Service"]["upsert"];
   readonly consume?: DpopProofs.DpopProofReplay["Service"]["consume"];
   readonly deprovision?: ManagedEndpointProvider.ManagedEndpointProvider["Service"]["deprovision"];
@@ -127,7 +128,9 @@ function layerTest(input?: {
     Layer.provideMerge(RelayTokens.layer),
     Layer.provide(
       Layer.mergeAll(
-        RelayConfiguration.layer(config),
+        RelayConfiguration.layer(
+          input?.policy ? { ...config, connectVerification: input.policy } : config,
+        ),
         NodeCryptoLayer.layer,
         Layer.succeed(ConnectAccounts.ConnectAccounts, {
           ensureAccount:
@@ -188,6 +191,26 @@ function layerTest(input?: {
 }
 
 describe("EnvironmentLinker", () => {
+  it.effect("a signed machine link and account do not replace independent key approval", () =>
+    Effect.gen(function* () {
+      const { request } = yield* makeRequest;
+      const linker = yield* EnvironmentLinker.EnvironmentLinker;
+      const refusal = yield* Effect.flip(linker.link({ userId: "user_123", request }));
+      expect(refusal._tag).toBe("EnvironmentLinkProofInvalid");
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          policy: {
+            userId: "user_123",
+            issuedAt: 0,
+            expiresAt: 600,
+            grants: [{ destination: "env-link-test", purpose: "link", key: "different" }],
+          },
+        }),
+      ),
+    ),
+  );
+
   it.effect("uses verified JWT claims when linking an environment", () => {
     let persistedEnvironmentId: string | null = null;
     return Effect.gen(function* () {

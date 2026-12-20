@@ -4,7 +4,6 @@ import {
   type RelayClientInstallProgressStage,
 } from "@specweave-studio/contracts";
 import { RelayOkResponse } from "@specweave-studio/contracts/relay";
-import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { teamRulesReachRefusal } from "@specweave-studio/shared/teamRules";
 import { CloudLinkTeamRulesRefusedError } from "../cloud/CloudLink.ts";
 import { readMachineTeamRules } from "../teamRules/TeamRules.ts";
@@ -15,6 +14,7 @@ import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Crypto from "effect/Crypto";
 import * as Duration from "effect/Duration";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -26,6 +26,13 @@ import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
+import { existingLinkKeyId } from "../cloud/environmentKeys.ts";
+import {
+  machineVerification,
+  VerificationReader,
+  verificationDirectory,
+  type MachineVerification,
+} from "../auth/ConnectVerification.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
@@ -139,6 +146,10 @@ function stringToBytes(value: string): Uint8Array {
 }
 
 interface CloudCliStatus {
+  readonly independentVerification: MachineVerification["status"];
+  readonly verificationDirectory: string;
+  readonly environmentId: string;
+  readonly linkKeyId: string | null;
   readonly desired: boolean;
   readonly authenticated: boolean;
   readonly linked: boolean;
@@ -196,6 +207,7 @@ function formatCloudStatus(status: CloudCliStatus, options?: { readonly json?: b
     `  Exposure: ${status.desired ? "enabled" : "disabled"}`,
     `  Authorization: ${status.authenticated ? "stored credential" : "missing"}`,
     `  Environment link: ${provisioned}`,
+    `  Independent verification (saved machine policy): ${status.independentVerification}`,
     `  Relay: ${status.relayUrl ?? "not provisioned"}`,
     `  Publish agent activity: ${status.publishAgentActivity ? "enabled" : "disabled"}`,
     ...formatRelayClientStatus(status.relayClient),
@@ -554,7 +566,22 @@ const connectStatusCommand = Command.make("status", {
             ],
             { concurrency: "unbounded" },
           );
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
+          .getEnvironmentId;
+        const platform = yield* HostProcessPlatform;
+        const verification = yield* machineVerification(
+          (yield* VerificationReader)(stateDir, platform),
+          environmentId,
+          secrets,
+        );
         const status: CloudCliStatus = {
+          independentVerification: verification.status,
+          verificationDirectory: verificationDirectory(stateDir, platform),
+          environmentId,
+          linkKeyId: flags.json
+            ? yield* existingLinkKeyId(secrets).pipe(Effect.orElseSucceed(() => null))
+            : null,
           desired,
           authenticated,
           linked: Option.isSome(cloudUserId),

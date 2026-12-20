@@ -70,6 +70,7 @@ beforeEach(() => {
 });
 
 interface World {
+  readonly requireVerification?: boolean;
   readonly owners?: ReadonlyArray<string> | undefined;
   readonly identities?: Partial<AdminIdentities.AdminIdentities["Service"]>;
   readonly signUps?: Partial<AdminSignUps.AdminSignUps["Service"]>;
@@ -121,7 +122,19 @@ const withAdmin = <A, E>(
     const layerBase = Layer.mergeAll(
       layerDb,
       RelayConfiguration.layer(
-        adminTestConfig(world.owners === undefined ? {} : { adminUserIds: world.owners }),
+        adminTestConfig({
+          ...(world.owners === undefined ? {} : { adminUserIds: world.owners }),
+          ...(world.requireVerification
+            ? {
+                connectVerification: {
+                  userId: "user_owner",
+                  issuedAt: 0,
+                  expiresAt: 600,
+                  grants: [],
+                },
+              }
+            : {}),
+        }),
       ),
     );
     const layerServices = Layer.mergeAll(
@@ -203,6 +216,14 @@ const expectHidden = (response: Response) =>
   });
 
 describe("who may use the Connect admin routes", () => {
+  it.effect("a protected admin cannot act with a Clerk sign-in alone", () =>
+    withAdmin({ owners: ["user_owner"], requireVerification: true }, (call) =>
+      Effect.gen(function* () {
+        yield* expectHidden(yield* call("/v1/admin/me", "owner-session"));
+      }),
+    ),
+  );
+
   it.effect("hides every route from everyone while no owner is set", () =>
     withAdmin({}, (call) =>
       Effect.gen(function* () {

@@ -36,6 +36,10 @@
       "types": "./src/reservedDeviceNames.ts",
       "import": "./src/reservedDeviceNames.ts"
     },
+    "./connectVerification": {
+      "types": "./src/connectVerification.ts",
+      "import": "./src/connectVerification.ts"
+    },
     "./deviceShortId": {
       "types": "./src/deviceShortId.ts",
       "import": "./src/deviceShortId.ts"

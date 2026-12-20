@@ -561,6 +561,9 @@ const mapSessionVerificationErrors = <A, R>(
       SessionStore.isSessionCredentialInvalidError(cause)
         ? new ServerAuthInvalidCredentialError({
             cause,
+            ...(cause._tag === "IndependentVerificationRequired"
+              ? { diagnostic: "independent_verification_required", teamRulesMessage: cause.message }
+              : {}),
             ...(cause._tag === "DeviceReapprovalRequiredError"
               ? { diagnostic: "device_reapproval_required" }
               : {}),
@@ -685,6 +688,17 @@ export const make = Effect.gen(function* () {
     request: HttpServerRequest.HttpServerRequest,
   ) =>
     Effect.gen(function* () {
+      // Local desktop/CLI exceptions are never credentials for remote access,
+      // including websocket tickets issued to those sessions.
+      if (
+        !session.proofKeyThumbprint &&
+        (yield* sessions.connectVerification).status !== "off" &&
+        !arrivedFromThisMachine(request)
+      ) {
+        return yield* new ServerAuthInvalidCredentialError({
+          diagnostic: "independent_verification_required",
+        });
+      }
       const state = yield* currentTeamRules;
       const refused =
         teamRulesReachOff(state, "connect") && arrivedOverConnect(request)
@@ -1778,33 +1792,37 @@ export const make = Effect.gen(function* () {
   // A locked phone's voice login (1690 D-09) cannot renew, so its socket ends at
   // its 7-day expiry too, not only on revoke.
   const watchSessionEnd: EnvironmentAuth["Service"]["watchSessionEnd"] = (session) =>
-    sessions
-      .watchEnd({
-        sessionId: session.sessionId,
-        expiresAt:
-          session.method === "browser-session-cookie" ||
-          (session.scopes !== undefined && EnvironmentAuthPolicy.isVoiceOnlyScopes(session.scopes))
-            ? session.expiresAt
-            : undefined,
-      })
-      .pipe(
-        Effect.map((ended) => {
-          const ruled = {
-            subject: session.subject,
-            deviceType: session.clientDeviceType,
-            coordinator: session.principal?.kind === "coordinator",
-          };
-          const ruledEnd = sessionFollowsReachRules(ruled)
-            ? Effect.raceFirst(ended, untilTeamRulesRefuse(ruled))
-            : ended;
-          // A removed device's open socket closes within the check interval.
-          return ConnectDeviceTrust.gatedDevice(session) === null &&
-            session.deviceKey === undefined &&
-            session.boundDevice === undefined
-            ? ruledEnd
-            : Effect.raceFirst(ruledEnd, untilDeviceRefused(session));
+    Effect.serviceOption(HttpServerRequest.HttpServerRequest).pipe(
+      Effect.flatMap((request) =>
+        sessions.watchEnd({
+          // Remember the physical origin even if verification is enabled later.
+          directLocal: Option.isSome(request) && arrivedFromThisMachine(request.value),
+          sessionId: session.sessionId,
+          expiresAt:
+            session.method === "browser-session-cookie" ||
+            (session.scopes !== undefined &&
+              EnvironmentAuthPolicy.isVoiceOnlyScopes(session.scopes))
+              ? session.expiresAt
+              : undefined,
         }),
-      );
+      ),
+      Effect.map((ended) => {
+        const ruled = {
+          subject: session.subject,
+          deviceType: session.clientDeviceType,
+          coordinator: session.principal?.kind === "coordinator",
+        };
+        const ruledEnd = sessionFollowsReachRules(ruled)
+          ? Effect.raceFirst(ended, untilTeamRulesRefuse(ruled))
+          : ended;
+        // A removed device's open socket closes within the check interval.
+        return ConnectDeviceTrust.gatedDevice(session) === null &&
+          session.deviceKey === undefined &&
+          session.boundDevice === undefined
+          ? ruledEnd
+          : Effect.raceFirst(ruledEnd, untilDeviceRefused(session));
+      }),
+    );
 
   const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (request) => {
     const bearer = parseBearerToken(request);

@@ -23,12 +23,13 @@ function layerManagedRelayTest(
   fetchFn: typeof globalThis.fetch,
   relayUrl = "https://relay.example.test",
   accessTokenStore?: ManagedRelay.ManagedRelayAccessTokenStore,
+  thumbprint = "client-thumbprint",
 ) {
   const layerHttpClient = RpcHttp.layerRemoteHttpClient(fetchFn);
   const layerSigner = Layer.succeed(
     ManagedRelay.ManagedRelayDpopSigner,
     ManagedRelay.ManagedRelayDpopSigner.of({
-      thumbprint: Effect.succeed("client-thumbprint"),
+      thumbprint: Effect.succeed(thumbprint),
       createProof: (input: ManagedRelay.ManagedRelayDpopProofInput) =>
         Effect.succeed(`proof:${input.url}`),
     }),
@@ -598,6 +599,41 @@ describe("ManagedRelayClient", () => {
       expect(error.message).toBe("Could not list relay-managed environments.");
     }).pipe(Effect.provide(layerManagedRelayTest(fetchFn)));
   });
+
+  it.effect(
+    "offers only the local public fingerprint on an independent verification challenge",
+    () => {
+      const local = "a".repeat(43);
+      const remote = "b".repeat(43);
+      const fetchFn = (() =>
+        Promise.resolve(
+          Response.json(
+            {
+              _tag: "RelayAuthInvalidError",
+              code: "auth_invalid",
+              reason: "not_authorized",
+              traceId: "trace",
+              independentVerificationRequired: true,
+              candidateThumbprint: remote,
+            },
+            { status: 401 },
+          ),
+        )) satisfies typeof globalThis.fetch;
+      return Effect.gen(function* () {
+        const client = yield* ManagedRelay.ManagedRelayClient;
+        const failure = yield* Effect.flip(
+          client.getEnvironmentStatus({
+            clerkToken: clerkToken("user-1", "session-1"),
+            scopes: [RelayEnvironmentStatusScope],
+            environmentId: EnvironmentId.make("env-1"),
+          }),
+        );
+        const detail = ManagedRelay.managedRelayFailureDetail(failure).detail;
+        expect(detail).toContain(local);
+        expect(detail).not.toContain(remote);
+      }).pipe(Effect.provide(layerManagedRelayTest(fetchFn, undefined, undefined, local)));
+    },
+  );
 
   it.effect("accepts generic DPoP errors from relays without the optional reason", () => {
     const fetchFn = (() =>

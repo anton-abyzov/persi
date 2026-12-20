@@ -114,6 +114,9 @@ const registration = (deviceId: string): RelayDeviceRegistrationRequest => ({
  * the key thumbprint it proves.
  */
 const makeRelay = Effect.gen(function* () {
+  const policy: {
+    connectVerification?: RelayConfiguration.RelayConfiguration["Service"]["connectVerification"];
+  } = {};
   const sessionCreatedAt = new Map<string, number>();
   const revokedSessions: Array<string> = [];
   const notified: Array<
@@ -197,6 +200,7 @@ const makeRelay = Effect.gen(function* () {
         }),
     }),
     Layer.mock(EnvironmentLinks.EnvironmentLinks, {
+      listForUser: () => Effect.succeed([]),
       findActiveManagedForEnvironment: (input) =>
         Effect.succeed(
           input.environmentId === "env-mac" && input.environmentPublicKey === "mac-key"
@@ -221,7 +225,10 @@ const makeRelay = Effect.gen(function* () {
     Layer.mock(EnvironmentLinker.EnvironmentLinker, {}),
     Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
     Layer.mock(ManagedEndpointAllocations.ManagedEndpointAllocations, {}),
-    Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
+    Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {
+      resolve: () =>
+        Effect.succeed({ maxTunnels: 1, source: "free" as const, freeTunnels: 1, paidTunnels: 0 }),
+    }),
     Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {}),
     Layer.mock(HookInbox.HookInbox, {}),
     Layer.mock(AccountDeletion.AccountRecords, {}),
@@ -235,7 +242,12 @@ const makeRelay = Effect.gen(function* () {
       Layer.mergeAll(
         layerSqliteRelayDb(),
         NodeCryptoLayer.layer,
-        Layer.succeed(RelayConfiguration.RelayConfiguration, settings),
+        Layer.succeed(RelayConfiguration.RelayConfiguration, {
+          ...settings,
+          get connectVerification() {
+            return policy.connectVerification;
+          },
+        } as RelayConfiguration.RelayConfiguration["Service"]),
       ),
     ),
   );
@@ -455,6 +467,7 @@ const makeRelay = Effect.gen(function* () {
   }).pipe(Effect.provide(context));
 
   return {
+    policy,
     faults,
     markDeleted,
     userRows,
@@ -492,6 +505,53 @@ const removedError = {
   code: "auth_invalid",
   reason: "device_removed",
 };
+
+describe("independent verification over HTTP", () => {
+  it.live("rechecks prior tokens, new exchanges, registrations, destination and expiry", () =>
+    withClerk(
+      Effect.gen(function* () {
+        const relay = yield* makeRelay;
+        const phone = { sid: "sess_phone", key: "key-phone", deviceId: "phone-1" };
+        const now = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+        const previous = { ...phone, token: yield* relay.accessToken(phone) };
+        const grant = { purpose: "device", destination: "env-1", key: phone.key } as const;
+        const gated = { userId: USER, issuedAt: now - 5, expiresAt: now + 60, grants: [grant] };
+        relay.policy.connectVerification = { ...gated, grants: [] };
+        expect(yield* relay.exchange(phone)).toMatchObject({
+          status: 401,
+          body: { independentVerificationRequired: true },
+        });
+        expect((yield* relay.register(previous)).status).toBe(401);
+        expect((yield* relay.connect(previous)).status).toBe(401);
+        expect(
+          (yield* relay.clientRequest("DELETE", "/v1/client/phones/phone-1", "sess_web")).status,
+        ).toBe(401);
+        relay.policy.connectVerification = {
+          ...gated,
+          grants: [{ ...grant, destination: "env-2" }],
+        };
+        expect((yield* relay.connect(previous)).status).toBe(401);
+        expect(relay.connects).toHaveLength(0);
+        relay.policy.connectVerification = gated;
+        const policyStatus = () =>
+          relay
+            .clientRequest("GET", "/v1/environments", "sess_web")
+            .pipe(Effect.map((r) => r.body.independentVerification));
+        expect(yield* policyStatus()).toBe("active");
+        expect((yield* relay.exchange(phone)).status).toBe(200);
+        expect((yield* relay.register(previous)).status).toBe(200);
+        expect((yield* relay.connect(previous)).status).toBe(200);
+        relay.policy.connectVerification = { ...gated, expiresAt: now };
+        expect(yield* policyStatus()).toBe("blocked");
+        expect((yield* relay.connect(previous)).status).toBe(401);
+        relay.policy.connectVerification = { ...gated, userId: "user_other", grants: [] };
+        expect(yield* policyStatus()).toBeUndefined();
+        expect((yield* relay.exchange(phone)).status).toBe(200);
+        expect((yield* relay.connect(previous)).status).toBe(200);
+      }),
+    ),
+  );
+});
 
 describe("phone removal over HTTP", () => {
   it.live("refuses a removed phone until it signs in again interactively", () =>

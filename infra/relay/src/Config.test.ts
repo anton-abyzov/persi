@@ -6,6 +6,7 @@ import * as Redacted from "effect/Redacted";
 
 import {
   adminUserIdsConfig,
+  connectVerificationConfig,
   checkProductionTunnelCaps,
   clerkWebhookSigningSecretConfig,
   connectFreeTunnelLimitConfig,
@@ -193,3 +194,23 @@ describe("checkProductionTunnelCaps", () => {
     ).toBeUndefined();
   });
 });
+
+it.effect("does not deploy a partial verification configuration", () =>
+  Effect.gen(function* () {
+    const read = (env: Record<string, string>) =>
+      connectVerificationConfig.pipe(
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+        Effect.exit,
+      );
+    expect(yield* read({})).toMatchObject({ _tag: "Success", value: undefined });
+    expect(yield* read({ RELAY_VERIFICATION_OWNER: "user_owner" })).toMatchObject({
+      _tag: "Failure",
+    });
+    expect(yield* read({ RELAY_VERIFICATION_POLICY: "invalid" })).toMatchObject({
+      _tag: "Failure",
+    });
+    expect(
+      yield* read({ RELAY_VERIFICATION_OWNER: "user_owner", RELAY_VERIFICATION_POLICY: "invalid" }),
+    ).toMatchObject({ _tag: "Failure" });
+  }),
+);

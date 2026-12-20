@@ -6,6 +6,8 @@
  */
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import { arrivedFromThisMachine } from "../auth/deviceApprover.ts";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ConnectDeviceTrust from "./ConnectDeviceTrust.ts";
@@ -53,9 +55,14 @@ export const bindingRefused = (
   trust: ConnectDeviceTrust.ConnectDeviceTrustShape,
   binding: ConnectDeviceTrust.DeviceBinding | undefined,
 ) =>
-  binding === undefined
-    ? Effect.succeed(false)
-    : trust.checkBinding(binding).pipe(Effect.map((verdict) => verdict._tag === "refused"));
+  Effect.gen(function* () {
+    if (binding !== undefined) return (yield* trust.checkBinding(binding))._tag === "refused";
+    if (!(yield* trust.requiresBoundTransfer)) return false;
+    // A legacy URL or copy bearer is not proof of independent approval.
+    // Unbound desktop assets remain available over a direct local connection.
+    const request = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
+    return Option.isNone(request) || !arrivedFromThisMachine(request.value);
+  });
 
 const OPERATION_PATH = /^\/([a-f0-9-]{36})\//;
 
