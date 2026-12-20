@@ -4,9 +4,8 @@
  * bound to. The relay orders this environment to end those sessions when the
  * owner removes a phone elsewhere; revoking a phone here tells the relay, so
  * its other environments end theirs and it cannot connect again without a
- * fresh sign-in; and a start, a relay config change and a slow periodic
- * catch-up pull the keys removed while this environment was offline or
- * missed the relay's order.
+ * fresh sign-in; and the link watch (ConnectLinkWatch.ts) pulls the keys
+ * removed while this environment was offline or missed the relay's order.
  */
 import type { EnvironmentId } from "@specweave-studio/contracts";
 import {
@@ -24,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -31,7 +31,6 @@ import { HttpClient } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ConnectDeviceTrust from "../fleet/ConnectDeviceTrust.ts";
 import { makeRelayEnvironmentHttpClient } from "../relay/relayEnvironmentClient.ts";
@@ -45,13 +44,12 @@ import {
 import {
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
-  readRelayConnection,
   readRelayConnectionStrictly,
   RELAY_ISSUER_SECRET,
   RELAY_URL_SECRET,
 } from "./config.ts";
 import { hasBoundedCloudProofLifetime, hasExactScope } from "./linkChecks.ts";
-import { lockedPhoneVoiceAt } from "./voiceMint.ts";
+import { RelayRequestError } from "./relayResponse.ts";
 
 const CLOUD_REVOKE_NONCE_PREFIX = "cloud-revoke-nonce-";
 const CLOUD_REVOKE_JTI_PREFIX = "cloud-revoke-jti-";
@@ -201,14 +199,87 @@ export const keepPendingPhoneRemoval = (entry: PendingPhoneRemoval) =>
     if (next !== entries) yield* writePendingRemovals(secrets, next);
   });
 
-/** How often a running environment re-checks the account for removed phones. */
-export const REMOVED_CLIENT_KEYS_CATCH_UP_INTERVAL = "10 minutes";
+/** How often the outbox of pending phone removals is sent again; local while it is empty. */
+export const PENDING_REMOVALS_RETRY_INTERVAL = "2 minutes";
+
 /**
- * The re-check while locked-phone voice is on (1690): a voice login lasts 7
- * days, so a missed removal order is caught within this, not 10 minutes.
+ * One `client-keys/removed` answer. `linked`: the relay accepted this
+ * machine's credential, and the phones it listed were ended here. `revoked`:
+ * the relay said the owner deregistered this machine; the caller forgets the
+ * link if it still holds `credential`. `unknown` proves nothing; `transient`
+ * says a quick retry may help (no answer, a timeout or a failure on the
+ * relay's side), never for a refusal.
  */
-export const VOICE_REMOVED_CLIENT_KEYS_CATCH_UP_INTERVAL = "2 minutes";
-const CATCH_UP_TICKS_PER_SLOW_CHECK = 5;
+export type RelayCheck =
+  | { readonly _tag: "not_linked" }
+  | { readonly _tag: "linked"; readonly revoked: number }
+  | { readonly _tag: "revoked"; readonly credential: string }
+  | { readonly _tag: "unknown"; readonly transient: boolean };
+
+/**
+ * A check with a few quick retries while the relay is briefly unreachable,
+ * for the start and for a check asked for at once. A refusal is never retried.
+ */
+export const withQuickRetries = (check: Effect.Effect<RelayCheck>): Effect.Effect<RelayCheck> =>
+  check.pipe(
+    Effect.filterOrFail(
+      (answer) => !(answer._tag === "unknown" && answer.transient),
+      (answer) => answer,
+    ),
+    Effect.retry({ schedule: Schedule.exponential("2 seconds"), times: 3 }),
+    Effect.catch((answer) => Effect.succeed<RelayCheck>(answer)),
+  );
+
+type RemovedClientKeysAnswer =
+  | { readonly _tag: "linked"; readonly proofKeyThumbprints: ReadonlyArray<string> }
+  | { readonly _tag: "revoked" }
+  | { readonly _tag: "unknown"; readonly transient: boolean };
+
+/**
+ * One request, classified. The response status is kept so that a refusal the
+ * relay did not word (a proxy's 401 page) is not retried like an outage.
+ * Never fails.
+ */
+const requestRemovedClientKeys = (
+  connection: { readonly url: string; readonly environmentCredential: string },
+  environmentId: EnvironmentId,
+) =>
+  Effect.gen(function* () {
+    const httpClient = yield* HttpClient.HttpClient;
+    let status: number | undefined;
+    const client = yield* makeRelayEnvironmentHttpClient(connection).pipe(
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.tap(httpClient, (response) =>
+          Effect.sync(() => void (status = response.status)),
+        ),
+      ),
+    );
+    return yield* client.server.listRemovedClientKeys({ params: { environmentId } }).pipe(
+      Effect.map(({ proofKeyThumbprints }): RemovedClientKeysAnswer => ({
+        _tag: "linked",
+        proofKeyThumbprints,
+      })),
+      Effect.timeoutOption(RELAY_REQUEST_TIMEOUT),
+      Effect.map(
+        Option.getOrElse((): RemovedClientKeysAnswer => ({ _tag: "unknown", transient: true })),
+      ),
+      Effect.catchTags({
+        RelayAuthInvalidError: (error) =>
+          Effect.succeed<RemovedClientKeysAnswer>(
+            error.environmentLink === "revoked"
+              ? { _tag: "revoked" }
+              : { _tag: "unknown", transient: false },
+          ),
+      }),
+      Effect.catchCause(() =>
+        Effect.sync((): RemovedClientKeysAnswer => ({
+          _tag: "unknown",
+          transient: status === undefined || status >= 500,
+        })),
+      ),
+    );
+  });
 
 /**
  * Forgets the approvals of removed phones on this machine (1690), so the
@@ -255,7 +326,7 @@ export class ConnectPhoneRevocation extends Context.Service<
      * answers "none" for another client, such as a browser, or when this
      * machine is not linked. When the relay cannot be reached the key goes to
      * this machine's outbox and the answer is "pending": it is retried with
-     * backoff, at every start and every catch-up, until the relay records it.
+     * backoff, at every start and every 2 minutes, until the relay records it.
      * If the outbox cannot be written either, it fails: not recorded.
      */
     readonly removeAtRelay: (
@@ -264,13 +335,24 @@ export class ConnectPhoneRevocation extends Context.Service<
     /** Sends the outbox's pending removals again; answers how many are still pending. */
     readonly retryPendingRemovals: () => Effect.Effect<number>;
     /**
-     * Ends the local sessions of phones removed from the account, for removals
-     * made while this environment was offline or missed the relay's order. Best
-     * effort; returns how many.
+     * Asks the relay once, with no retry, which phones were removed from the
+     * account, and ends their local sessions and approvals. The same answer
+     * says whether this machine is still linked. Never fails.
+     */
+    readonly checkRelay: () => Effect.Effect<RelayCheck>;
+    /**
+     * {@link checkRelay} with a few quick retries, for removals made while
+     * this environment was offline or missed the relay's order. Best effort;
+     * returns how many sessions ended.
      */
     readonly syncRemovedClientKeys: () => Effect.Effect<number>;
-    /** {@link syncRemovedClientKeys} in the background, for the life of this service. */
+    /**
+     * Asks the link watch to check now, for example after a relay config
+     * change. Requests close together become one.
+     */
     readonly requestSync: () => Effect.Effect<void>;
+    /** Waits for the next {@link requestSync}; only the link watch takes them. */
+    readonly syncRequested: Effect.Effect<void>;
   }
 >()("specweave-studio/cloud/ConnectPhoneRevocation") {}
 
@@ -359,24 +441,6 @@ const make = Effect.gen(function* () {
     return { revoked } satisfies RelayRevokeClientKeysResponse;
   });
 
-  const withRelay = <A, E>(
-    operation: (
-      client: Effect.Success<ReturnType<typeof makeRelayEnvironmentHttpClient>>,
-      environmentId: EnvironmentId,
-    ) => Effect.Effect<A, E>,
-  ) =>
-    Effect.gen(function* () {
-      const connection = yield* readRelayConnection.pipe(
-        Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
-      );
-      if (connection === null) return Option.none<A>();
-      const client = yield* makeRelayEnvironmentHttpClient(connection);
-      return Option.some(yield* operation(client, yield* environment.getEnvironmentId));
-    }).pipe(
-      Effect.timeout(RELAY_REQUEST_TIMEOUT),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
-    );
-
   const removeOnce = (removal: PhoneRemovalRequest) =>
     environment.getEnvironmentId.pipe(
       Effect.flatMap((environmentId) => removeClientKeyAtRelay(removal, environmentId)),
@@ -385,7 +449,7 @@ const make = Effect.gen(function* () {
     );
 
   // The outbox: one read-modify-write at a time, and one sender at a time, so
-  // the start, the catch-up and a quick retry never send the same entry twice.
+  // the start, the 2-minute retry and a quick retry never send the same entry twice.
   const outbox = yield* Semaphore.make(1);
   const sending = yield* Semaphore.make(1);
   const readPending = readPendingRemovals(secrets);
@@ -428,7 +492,7 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  /** Retries soon after a failure; the start and the catch-up keep trying after that. */
+  /** Retries soon after a failure; the start and the 2-minute retry keep trying after that. */
   const retrySoon = retryPendingRemovals().pipe(
     Effect.flatMap((left) => (left > 0 ? Effect.fail("pending" as const) : Effect.void)),
     Effect.retry({ schedule: PENDING_REMOVAL_RETRY, times: PENDING_REMOVAL_RETRIES }),
@@ -463,49 +527,82 @@ const make = Effect.gen(function* () {
       return "pending" as const;
     });
 
-  const pullRemovedClientKeys = Effect.fn("environment.cloud.pullRemovedClientKeys")(function* () {
-    const result = yield* withRelay((client, environmentId) =>
-      client.server.listRemovedClientKeys({ params: { environmentId } }),
-    );
-    if (Option.isNone(result) || result.value.proofKeyThumbprints.length === 0) return 0;
-    const revoked = yield* environmentAuth.revokeSessionsByProofKeyThumbprints(
-      result.value.proofKeyThumbprints,
-    );
-    yield* forgetRemovedPhones(result.value.proofKeyThumbprints);
-    return revoked;
-  });
+  const checkRelay = Effect.fn("environment.cloud.checkRelay")(
+    function* () {
+      // A store that cannot be read now is not "not linked": it fails, below.
+      const connection = yield* readRelayConnectionStrictly.pipe(
+        Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
+      );
+      if (connection === null) return { _tag: "not_linked" } satisfies RelayCheck;
+      const answer = yield* requestRemovedClientKeys(
+        connection,
+        yield* environment.getEnvironmentId,
+      ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+      if (answer._tag === "revoked") {
+        return {
+          _tag: "revoked",
+          credential: connection.environmentCredential,
+        } satisfies RelayCheck;
+      }
+      if (answer._tag === "unknown") return answer satisfies RelayCheck;
+      if (answer.proofKeyThumbprints.length === 0) {
+        return { _tag: "linked", revoked: 0 } satisfies RelayCheck;
+      }
+      const revoked = yield* environmentAuth.revokeSessionsByProofKeyThumbprints(
+        answer.proofKeyThumbprints,
+      );
+      yield* forgetRemovedPhones(answer.proofKeyThumbprints);
+      if (revoked > 0) {
+        yield* Effect.logInfo("Ended the sessions of phones removed from the Persi account", {
+          revoked,
+        });
+      }
+      return { _tag: "linked", revoked } satisfies RelayCheck;
+    },
+    // The relay answered but the sessions could not be ended here: checked
+    // again soon, like any answer that proves nothing.
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not check Persi for removed phones", { cause }).pipe(
+        Effect.as<RelayCheck>({ _tag: "unknown", transient: true }),
+      ),
+    ),
+  );
 
   const syncRemovedClientKeys = () =>
-    pullRemovedClientKeys().pipe(
-      // The relay can be briefly unreachable at startup; a few tries are enough,
-      // and the periodic catch-up covers a longer outage.
-      Effect.retry({ schedule: Schedule.exponential("2 seconds"), times: 3 }),
-      Effect.tap((revoked) =>
-        revoked > 0
-          ? Effect.logInfo("Ended the sessions of phones removed while this computer was offline", {
-              revoked,
-            })
-          : Effect.void,
-      ),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Could not check Persi for removed phones", {
-          cause,
-        }).pipe(Effect.as(0)),
-      ),
+    withQuickRetries(checkRelay()).pipe(
+      Effect.map((answer) => (answer._tag === "linked" ? answer.revoked : 0)),
     );
 
-  const requestSync = () => syncRemovedClientKeys().pipe(Effect.forkIn(scope), Effect.asVoid);
+  // One pending request is enough: the check it starts answers every request made before it.
+  const syncRequests = yield* Queue.sliding<void>(1);
+  const requestSync = () => Queue.offer(syncRequests, undefined).pipe(Effect.asVoid);
 
   return ConnectPhoneRevocation.of({
     revokeClientKeys,
     removeAtRelay,
     retryPendingRemovals,
+    checkRelay,
     syncRemovedClientKeys,
     requestSync,
+    syncRequested: Queue.take(syncRequests),
   });
 });
 
 export const layer = Layer.effect(ConnectPhoneRevocation, make);
+
+const isRelayRequestError = Schema.is(RelayRequestError);
+
+/**
+ * For a failed tunnel recovery: when the relay refused this machine's
+ * credential, the machine may have been deregistered, so the link watch
+ * checks now instead of at its cadence. Any other failure changes nothing.
+ */
+export const requestSyncOnRefusedRecovery =
+  (revocation: { readonly requestSync: () => Effect.Effect<void> }) =>
+  (error: unknown): Effect.Effect<void> =>
+    isRelayRequestError(error) && error.rejection === "unauthorized"
+      ? revocation.requestSync()
+      : Effect.void;
 
 /**
  * `removeAtRelay` without the service, for the CLI while no server runs: it
@@ -556,35 +653,22 @@ export const removeClientKeyAtRelay = Effect.fn("environment.cloud.removeClientK
 );
 
 /**
- * Pulls the keys removed while this environment was offline once it is active,
- * then every {@link REMOVED_CLIENT_KEYS_CATCH_UP_INTERVAL}, so a missed relay
- * order still ends a removed phone's sessions; every
- * {@link VOICE_REMOVED_CLIENT_KEYS_CATCH_UP_INTERVAL} while the owner's
- * locked-phone voice switch is on (1690). Each check is one small relay
- * request and never fails.
+ * Sends the outbox of pending phone removals once this environment is active,
+ * then every {@link PENDING_REMOVALS_RETRY_INTERVAL}. An empty outbox sends
+ * nothing. The removed-phone check itself runs in the link watch
+ * (ConnectLinkWatch.ts), one request for both.
  */
 export const layerStartupSync = Layer.effectDiscard(
   Effect.gen(function* () {
     const revocation = yield* ConnectPhoneRevocation;
-    const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
-    const voiceOn = Option.isSome(config)
-      ? lockedPhoneVoiceAt(config.value.stateDir)
-      : Effect.succeed(false);
-    let tick = 0;
-    const catchUp = Effect.gen(function* () {
-      tick += 1;
-      yield* revocation.retryPendingRemovals();
-      if (tick % CATCH_UP_TICKS_PER_SLOW_CHECK === 0 || (yield* voiceOn)) {
-        yield* revocation.syncRemovedClientKeys();
-      }
-    });
     yield* forkParked(
       revocation
         .retryPendingRemovals()
         .pipe(
-          Effect.andThen(revocation.syncRemovedClientKeys()),
           Effect.andThen(
-            catchUp.pipe(Effect.delay(VOICE_REMOVED_CLIENT_KEYS_CATCH_UP_INTERVAL), Effect.forever),
+            revocation
+              .retryPendingRemovals()
+              .pipe(Effect.delay(PENDING_REMOVALS_RETRY_INTERVAL), Effect.forever),
           ),
           Effect.asVoid,
         ),

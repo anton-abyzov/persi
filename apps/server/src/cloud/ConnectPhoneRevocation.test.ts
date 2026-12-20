@@ -6,10 +6,10 @@ import {
   RELAY_MINT_REQUEST_TYP,
   signRelayJwt,
 } from "@specweave-studio/shared/relayJwt";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -19,15 +19,8 @@ import { HttpClient, HttpClientResponse, type HttpClientRequest } from "effect/h
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ConnectDeviceTrust from "../fleet/ConnectDeviceTrust.ts";
-import {
-  EMPTY_VOICE_SPEND,
-  encodeVoiceSpend,
-  nodeVoiceSpendFile,
-  voiceSpendPath,
-} from "../voice/live/VoiceSpend.ts";
 import {
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
@@ -139,6 +132,18 @@ const makeHarness = (input: Harness = {}) => {
   );
   return { layer, revokedKeys, requests, values, faults };
 };
+
+const refusal = (extra: Record<string, unknown> = {}) =>
+  Response.json(
+    {
+      _tag: "RelayAuthInvalidError",
+      code: "auth_invalid",
+      reason: "not_authorized",
+      traceId: "trace-1",
+      ...extra,
+    },
+    { status: 401 },
+  );
 
 const requestJson = (request: HttpClientRequest.HttpClientRequest) =>
   Effect.sync(() => {
@@ -599,83 +604,88 @@ describe("ConnectPhoneRevocation relay calls", () => {
     }).pipe(Effect.provide(harness.layer));
   });
 
-  it.effect("checks at startup and again every catch-up interval", () => {
+  it.effect("retries the outbox every 2 minutes and never asks for removed phones itself", () => {
+    let relayUp = false;
     const harness = makeHarness({
-      respond: () => Response.json({ proofKeyThumbprints: ["phone-key-3"] }),
-    });
-    const checks = () =>
-      harness.requests.filter((request) => request.url.endsWith("/client-keys/removed")).length;
-    return Effect.gen(function* () {
-      yield* Layer.build(ConnectPhoneRevocation.layerStartupSync);
-      yield* TestClock.adjust("1 second");
-      expect(checks()).toBe(1);
-      yield* TestClock.adjust("9 minutes");
-      expect(checks()).toBe(1);
-      yield* TestClock.adjust(ConnectPhoneRevocation.REMOVED_CLIENT_KEYS_CATCH_UP_INTERVAL);
-      expect(checks()).toBe(2);
-      yield* TestClock.adjust(ConnectPhoneRevocation.REMOVED_CLIENT_KEYS_CATCH_UP_INTERVAL);
-      expect(checks()).toBe(3);
-      expect(harness.revokedKeys).toEqual([["phone-key-3"], ["phone-key-3"], ["phone-key-3"]]);
-    }).pipe(Effect.provide(harness.layer), Effect.scoped);
-  });
-
-  it.effect("checks every 2 minutes while locked-phone voice is on (1690)", () => {
-    const harness = makeHarness({
-      respond: () => Response.json({ proofKeyThumbprints: ["phone-key-3"] }),
-    });
-    const checks = () =>
-      harness.requests.filter((request) => request.url.endsWith("/client-keys/removed")).length;
-    return Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const spendFile = nodeVoiceSpendFile(voiceSpendPath(config.stateDir));
-      yield* spendFile.write(
-        encodeVoiceSpend({
-          ...EMPTY_VOICE_SPEND,
-          preferences: { ...EMPTY_VOICE_SPEND.preferences, lockedPhoneVoice: true },
-        }),
-      );
-      yield* Layer.build(ConnectPhoneRevocation.layerStartupSync);
-      yield* TestClock.adjust("1 second");
-      expect(checks()).toBe(1);
-      // The switch is read from the real file: let that read finish before counting.
-      const fileRead = Effect.sleep("200 millis").pipe(TestClock.withLive);
-      yield* TestClock.adjust(ConnectPhoneRevocation.VOICE_REMOVED_CLIENT_KEYS_CATCH_UP_INTERVAL);
-      yield* fileRead;
-      expect(checks()).toBe(2);
-      yield* TestClock.adjust(ConnectPhoneRevocation.VOICE_REMOVED_CLIENT_KEYS_CATCH_UP_INTERVAL);
-      yield* fileRead;
-      expect(checks()).toBe(3);
-    }).pipe(
-      Effect.provide(
-        Layer.merge(
-          harness.layer,
-          ServerConfig.layerTest(process.cwd(), { prefix: "studio-revoke-voice-" }).pipe(
-            Layer.provide(NodeServices.layer),
-          ),
-        ),
-      ),
-      Effect.scoped,
-    );
-  });
-
-  it.effect("keeps checking after a check fails", () => {
-    let calls = 0;
-    const harness = makeHarness({
+      secrets: [
+        ...linkedSecrets,
+        [
+          ConnectPhoneRevocation.PENDING_PHONE_REMOVALS_SECRET,
+          JSON.stringify([
+            { proofKeyThumbprint: "phone-key-1", requestedAt: "2026-12-06T10:00:00.000Z" },
+          ]),
+        ],
+      ],
       respond: () =>
-        (calls += 1) <= 4
-          ? new Response("down", { status: 503 })
-          : Response.json({ proofKeyThumbprints: ["phone-key-4"] }),
+        relayUp ? Response.json({ removed: true }) : new Response("down", { status: 503 }),
     });
+    const removals = () =>
+      harness.requests.filter((request) => request.url.endsWith("/client-keys/remove")).length;
     return Effect.gen(function* () {
       yield* Layer.build(ConnectPhoneRevocation.layerStartupSync);
-      // The first check and its three retries fail; it gives up quietly.
-      yield* TestClock.adjust("1 minute");
-      expect(calls).toBe(4);
-      expect(harness.revokedKeys).toEqual([]);
-      yield* TestClock.adjust(ConnectPhoneRevocation.REMOVED_CLIENT_KEYS_CATCH_UP_INTERVAL);
-      expect(harness.revokedKeys).toEqual([["phone-key-4"]]);
+      yield* TestClock.adjust("1 second");
+      expect(removals()).toBe(1);
+      relayUp = true;
+      yield* TestClock.adjust(ConnectPhoneRevocation.PENDING_REMOVALS_RETRY_INTERVAL);
+      expect(removals()).toBe(2);
+      expect(harness.values.has(ConnectPhoneRevocation.PENDING_PHONE_REMOVALS_SECRET)).toBe(false);
+      // An empty outbox sends nothing, and the removed-phone check is the link watch's.
+      yield* TestClock.adjust("30 minutes");
+      expect(harness.requests).toHaveLength(2);
     }).pipe(Effect.provide(harness.layer), Effect.scoped);
   });
+
+  it.effect.each([
+    [
+      "a revoked link, naming the credential it used",
+      () => refusal({ environmentLink: "revoked" }),
+      { _tag: "revoked", credential: "environment-credential" },
+    ],
+    [
+      "a plain refusal, not worth a quick retry",
+      () => refusal(),
+      { _tag: "unknown", transient: false },
+    ],
+    [
+      "a refusal that is not the relay's, not worth a quick retry",
+      () => new Response("<html>", { status: 401 }),
+      { _tag: "unknown", transient: false },
+    ],
+    [
+      "a failure on the relay's side, worth a quick retry",
+      () => new Response("down", { status: 503 }),
+      { _tag: "unknown", transient: true },
+    ],
+  ] as const)("reads %s from one request", ([, respond, expected]) => {
+    const harness = makeHarness({ respond });
+    return Effect.gen(function* () {
+      const revocation = yield* ConnectPhoneRevocation.ConnectPhoneRevocation;
+      expect(yield* revocation.checkRelay()).toEqual(expected);
+      expect(harness.requests).toHaveLength(1);
+      expect(harness.revokedKeys).toEqual([]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect(
+    "retries a check quickly only while the relay is unreachable, never on a refusal",
+    () => {
+      const failing = makeHarness({ respond: () => new Response("down", { status: 503 }) });
+      const refused = makeHarness({ respond: () => refusal() });
+      return Effect.gen(function* () {
+        for (const harness of [failing, refused]) {
+          const fiber = yield* ConnectPhoneRevocation.ConnectPhoneRevocation.pipe(
+            Effect.flatMap((revocation) => revocation.syncRemovedClientKeys()),
+            Effect.provide(harness.layer),
+            Effect.forkChild,
+          );
+          yield* TestClock.adjust("1 minute");
+          expect(yield* Fiber.join(fiber)).toBe(0);
+        }
+        expect(failing.requests).toHaveLength(4);
+        expect(refused.requests).toHaveLength(1);
+      });
+    },
+  );
 
   it.effect("revokes nothing when no phone was removed or the environment is unlinked", () => {
     const empty = makeHarness({ respond: () => Response.json({ proofKeyThumbprints: [] }) });
