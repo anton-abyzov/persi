@@ -1,5 +1,6 @@
-import { writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- the test writes the shared cases file on request.
+import * as NodeFS from "node:fs";
+import * as NodeURL from "node:url";
 
 import {
   CANONICAL_THREAD_GROUPS,
@@ -27,7 +28,7 @@ import {
 // The desktop's Threads pane is the oracle: the expectations in the JSON are
 // what it shows, and both phones must show the same.
 
-const casesPath = fileURLToPath(
+const casesPath = NodeURL.fileURLToPath(
   new URL("../../../../packages/shared/src/threadStatus.cases.json", import.meta.url),
 );
 
@@ -52,7 +53,7 @@ describe("thread status, shared cases", () => {
   it("the shared file says what the Threads pane shows", () => {
     const fresh = built();
     if (process.env.UPDATE_THREAD_STATUS_CASES === "1") {
-      writeFileSync(casesPath, `${JSON.stringify(fresh, null, 2)}\n`);
+      NodeFS.writeFileSync(casesPath, `${JSON.stringify(fresh, null, 2)}\n`);
       return;
     }
     expect(JSON.parse(JSON.stringify(fresh))).toEqual(cases);
