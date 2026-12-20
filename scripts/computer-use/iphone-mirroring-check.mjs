@@ -146,6 +146,7 @@ import {
   newTexts,
   showsNoSpotlight,
   pictureDifference,
+  provenHomePicture,
   samePicture,
   stillHome,
   texts,
@@ -536,9 +537,11 @@ export async function runCheck(deps, options = {}) {
   // showed, no search field took the text: that judges nothing, so Spotlight is
   // opened again, up to SPOTLIGHT_TRIES times. The home screen is told by its
   // text, or by its picture: text recognition reads the home widgets differently
-  // every time. The picture must be the one taken before cmd+3 and stay the same
-  // through one more home key, which closes a search: a home key that did not
-  // arrive leaves a search open in both pictures. Neither ever passes a step:
+  // every time, and a home key that did not arrive leaves this try's own home
+  // reading a search. So the picture is compared with `homePicture`, the home
+  // screen as an earlier try proved it (`provenHomePicture`), and must stay the
+  // same through one more home key. Nothing is known before the first proof, and
+  // the text decides alone until then. Neither ever passes a step:
   // a pass needs the typed text read in the field. Returns what the last try saw when
   // every try ended that way; `seen` holds the reading after typing. A reading
   // where `shown` finds the field is judged at once. The text cursor can bend
@@ -547,6 +550,7 @@ export async function runCheck(deps, options = {}) {
   // decided; `readings` says how many were. With `reopen`, a search the home
   // key closed to tell it from the home screen is opened again.
   let readings = 0;
+  let homePicture;
   const typeInSpotlight = async (text, name, waitMs, shown, reopen = false, reads = 1) => {
     for (let tries = 1; ; tries++) {
       const { home, opened } = await freshSearch();
@@ -559,21 +563,26 @@ export async function runCheck(deps, options = {}) {
         seen = await look();
         readings++;
       }
-      if (shown(seen)) return undefined;
+      if (shown(seen)) {
+        // An app's name also reads on the home screen, so opening an app proves nothing
+        // (after a lost home key, cmd+3 closes the search and "Clock" reads as typed).
+        if (!reopen) homePicture = provenHomePicture(homePicture, home.picture, opened.picture);
+        return undefined;
+      }
       const after = seen;
       let gone = showsNoSpotlight(after.lines, home.lines);
-      const pictured = !gone && samePicture(after.picture, home.picture);
+      const pictured = !gone && samePicture(after.picture, homePicture);
       let moved;
       if (!gone && (pictured || showsNoSpotlight(after.lines, home.lines, after.lines))) {
-        // The home screen with new text, or the picture taken before cmd+3: home
-        // once more tells the screen's own from a search field's, which closes.
+        // The home screen with new text, or its proven picture: home once more
+        // tells the screen's own from a search field's, which closes.
         await call("computer_key", { keys: "cmd+1" });
         await deps.sleep(config.settleMs);
         const again = await look();
         gone = showsNoSpotlight(after.lines, home.lines, again.lines);
-        if (!gone && pictured && samePicture(again.picture, after.picture)) {
+        if (!gone && pictured && samePicture(again.picture, homePicture)) {
           gone = true;
-          moved = pictureDifference(after.picture, home.picture);
+          moved = pictureDifference(after.picture, homePicture);
         }
         seen = after;
         if (!gone && reopen) {
@@ -589,8 +598,13 @@ export async function runCheck(deps, options = {}) {
       const byPicture =
         moved === undefined
           ? ""
-          : `, told by its picture, the same before cmd+3 and after one more home key (${moved.mean.toFixed(2)} of 255 apart, ${(moved.changed * 100).toFixed(1)}% of it changed), not by the text read`;
-      const detail = `after typing "${text}" the phone showed only its home screen, no search field (try ${tries} of ${SPOTLIGHT_TRIES})${byPicture}; before typing, after cmd+3, it showed ${extra.length === 0 ? "nothing beyond the home screen" : `new text ${extra.map((entry) => JSON.stringify(entry)).join(", ")}`}; home screen read ${describeLines(home.lines.slice(0, 6))}`;
+          : `, told by its picture, the home screen's as an earlier try proved it, also after one more home key (${moved.mean.toFixed(2)} of 255 apart, ${(moved.changed * 100).toFixed(1)}% of it changed), not by the text read`;
+      // By its picture the reading before cmd+3 can be another screen: that home key did not arrive.
+      const homeRead =
+        moved === undefined || samePicture(home.picture, homePicture)
+          ? "home screen read"
+          : "before cmd+3 the phone showed another screen, so the home key had not arrived, and read";
+      const detail = `after typing "${text}" the phone showed only its home screen, no search field (try ${tries} of ${SPOTLIGHT_TRIES})${byPicture}; before typing, after cmd+3, it showed ${extra.length === 0 ? "nothing beyond the home screen" : `new text ${extra.map((entry) => JSON.stringify(entry)).join(", ")}`}; ${homeRead} ${describeLines(home.lines.slice(0, 6))}`;
       note(`${stamp()} ${name}: ${detail}`);
       if (tries >= SPOTLIGHT_TRIES) return detail;
     }

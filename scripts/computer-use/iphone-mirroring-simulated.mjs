@@ -13,8 +13,9 @@ const WIDGET_READINGS = ["-Lunch at 12.", "FLunch at 12.", "CLunch at I2"];
  * the phone as N - 1 presses. keepsQuery: Spotlight reopens with its last text.
  * tabsOnTop: Clock shows its tabs in a row at the top, under the status bar.
  * spotlightMisses: called with the number of each cmd+3; true leaves the phone
- * on the home screen. deadReturn: Return in Spotlight opens nothing; the app's
- * result under the field still opens it when tapped. iconTabs: Clock shows its
+ * on what it shows. A cmd+3 that arrives closes an open search. deadReturn:
+ * Return in Spotlight opens nothing; the app's result under the field still
+ * opens it when tapped. iconTabs: Clock shows its
  * tabs as unlabelled icons in a column at the lower right, and each page its
  * title. behind: text of other windows showing in the window's margins, the
  * same in every reading. cursorBends: typed texts whose first reading after
@@ -226,7 +227,7 @@ export function simulatedPhone({
           if (!homeMisses?.(++homes)) state.app = "home";
         } else if (args.keys === "cmd+3") {
           if (spotlightMisses?.(++spotlights)) return done();
-          state.app = "spotlight";
+          state.app = state.app === "spotlight" ? "home" : "spotlight";
           if (!keepsQuery) state.query = "";
           state.inline = false;
         } else if (args.keys === "backspace") {

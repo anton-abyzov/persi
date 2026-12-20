@@ -130,12 +130,12 @@ export const PICTURE_GRID = { width: 48, height: 72 };
 export const PICTURE_CELL_CHANGE = 24;
 /**
  * Two pictures of one screen stay under both: the cells' mean difference and
- * the share of changed cells. Measured over eight runs on a 341x519 window:
- * the home screen against itself 0.00 within a step, and up to 0.9 and 1.0%
- * across a run (a widget redrew); against an open search 3.0 or more and
- * 3.8% or more.
+ * the share of changed cells. Measured over twelve runs on a 341x519 window
+ * (631 pictures): the home screen was at most 0.9 and 1.0% from its last
+ * sighting (a widget redrew), and every other screen, an open search first,
+ * at least 3.0 and 3.8% from it. The bound sits between the two.
  */
-export const SAME_PICTURE = { mean: 1, changed: 0.01 };
+export const SAME_PICTURE = { mean: 1.5, changed: 0.02 };
 
 /**
  * How two pictures differ: the cells' mean difference and the share of cells
@@ -159,11 +159,9 @@ export function pictureDifference(a, b) {
 /**
  * Whether two pictures show the same screen. It tells the home screen from a
  * search field over it, whatever text recognition read. It cannot tell two
- * open searches apart (typed text moves the mean by about 0.2), so it means
- * "no search field" only when the picture also stays the same through a home
- * key, which closes a search; and a home screen that redrew a widget or the
- * wallpaper between the two is not recognised. Pictures that cannot be
- * compared are never the same.
+ * open searches apart (typed text moves the mean by about 0.2), so one of the
+ * two must be known to be the home screen: see `provenHomePicture`. Pictures
+ * that cannot be compared are never the same.
  */
 export function samePicture(a, b) {
   const difference = pictureDifference(a, b);
@@ -172,6 +170,25 @@ export function samePicture(a, b) {
     difference.mean <= SAME_PICTURE.mean &&
     difference.changed <= SAME_PICTURE.changed
   );
+}
+
+/**
+ * The home screen's picture after a try that read its typed text in a search
+ * field, a text the home screen cannot show. `home` was taken before the
+ * Spotlight key and `opened` after it, before typing. `home` counts as the
+ * home screen when the screen changed between the two: a search that is open
+ * closes on the Spotlight key and then takes no text, and one that stayed open
+ * because the key was lost shows the same picture twice, unless clearing it
+ * removed a list of results. A picture replaces `known` only while it shows
+ * the same screen, so the known picture follows a widget that redraws and
+ * never jumps to another screen. The search with results can so be taken only
+ * as the first picture; it then matches no later screen, and the picture
+ * decides nothing in that run. Returns the picture to keep; undefined while
+ * none is known.
+ */
+export function provenHomePicture(known, home, opened) {
+  if (pictureDifference(home, opened) === undefined || samePicture(home, opened)) return known;
+  return known === undefined || samePicture(known, home) ? home : known;
 }
 
 /**
