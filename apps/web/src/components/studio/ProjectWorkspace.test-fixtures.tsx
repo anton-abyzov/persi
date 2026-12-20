@@ -131,6 +131,7 @@ const state = vi.hoisted(() => ({
   sendShortcut: "enter",
   /** The client's timeline detail, which sets how soon worker messages fold. */
   timelineDetail: "normal" as "concise" | "normal" | "verbose",
+  threadTimelineDetail: {} as Record<string, "concise" | "normal" | "verbose">,
   uploadsSupported: true,
   /** The host takes files with a question's answer. */
   questionAttachments: true,
@@ -669,7 +670,7 @@ vi.mock("../../hooks/useSettings", async () => {
         sendShortcut: string;
         projectCoordinatorMachines: Record<string, string>;
         timelineDetail: "concise" | "normal" | "verbose";
-        threadTimelineDetail: Record<string, never>;
+        threadTimelineDetail: typeof state.threadTimelineDetail;
         sidebarProjectGroupingMode: "repository";
         sidebarProjectGroupingOverrides: Record<string, never>;
       }) => unknown,
@@ -678,7 +679,7 @@ vi.mock("../../hooks/useSettings", async () => {
         sendShortcut: state.sendShortcut,
         projectCoordinatorMachines: state.savedMachines,
         timelineDetail: state.timelineDetail,
-        threadTimelineDetail: {},
+        threadTimelineDetail: state.threadTimelineDetail,
         sidebarProjectGroupingMode: "repository" as const,
         sidebarProjectGroupingOverrides: {},
       };
@@ -1083,6 +1084,7 @@ beforeEach(() => {
   state.coarse = false;
   state.sendShortcut = "enter";
   state.timelineDetail = "normal";
+  state.threadTimelineDetail = {};
   state.uploadsSupported = true;
   state.questionAttachments = true;
   state.uploadFails = false;

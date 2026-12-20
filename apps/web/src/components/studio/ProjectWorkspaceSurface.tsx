@@ -2122,7 +2122,13 @@ export function ProjectWorkspaceSurface({
                   appearance="project"
                   active={!(paneOpen && (paneExpanded || phone))}
                   coordinator
-                  threadKey={coordinatorRef ? scopedThreadKey(coordinatorRef) : null}
+                  threadKey={
+                    conversationCoordinatorId
+                      ? scopedThreadKey(
+                          scopeThreadRef(project.environmentId, conversationCoordinatorId),
+                        )
+                      : null
+                  }
                   project={headerProject}
                 />
                 <Tip label="Project settings">
