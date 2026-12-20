@@ -86,7 +86,8 @@ export function GrantedAccountMachines({
     label: "Add Persi route",
     reportFailure: false,
   });
-  const refresh = useAtomCommand(relayEnvironmentDiscovery.refresh, {
+  // The lookup reads only which machines are listed, so it probes only those due.
+  const refresh = useAtomCommand(relayEnvironmentDiscovery.refreshDue, {
     label: "Refresh Persi machines",
     reportFailure: false,
   });
