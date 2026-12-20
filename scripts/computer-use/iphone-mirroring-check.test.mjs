@@ -1175,7 +1175,9 @@ describe("judging the screen", () => {
     const results = paint(field, (data) => data.fill(200, 14 * width, 40 * width));
     expect(provenHomePicture(home, results, field)).toBe(home);
     // Its limit: a search with results, emptied by the backspaces, can be taken as
-    // the first picture. It then matches no later screen, and nothing replaces it.
+    // the first picture, and nothing replaces it. A later search with a similar
+    // results list could match it. The confirming home key stops that: the picture
+    // must match again after it, and a search closes on that key.
     expect(provenHomePicture(undefined, results, field)).toBe(results);
     expect(samePicture(results, wrong)).toBe(false);
     expect(provenHomePicture(results, home, field)).toBe(results);

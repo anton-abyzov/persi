@@ -14,7 +14,10 @@ export const iphoneZh: PhraseCatalog = {
   "Ask an agent, and approve the access card for iPhone Mirroring the first time.":
     "让代理去做，并在第一次批准 iPhone 镜像的访问卡片。",
   "Tried with": "试过的例子",
-  "Tell the agent where to stop. These examples do.": "告诉代理在哪里停下。这些例子都这样做。",
+  "Walk through the App Store app on the phone and screenshot each screen.":
+    "在手机上逐一浏览 App Store 应用，并为每个屏幕截图。",
+  "Tell the agent where to stop, for example \"stop before Share and ask me\".":
+    "告诉代理在哪里停下，例如“在共享之前停下来问我”。",
   "One Mac and one iPhone at a time.": "一次一台 Mac 和一部 iPhone。",
   "Not available in the EU.": "在欧盟不可用。",
   "The iPhone's camera and microphone do not work while mirrored, Face ID included.":

@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { useTx } from "../../i18n";
-import { IPHONE_PROVEN_EXAMPLES } from "../../onboarding/iphoneExamples";
+import { IPHONE_PROVEN_EXAMPLES, IPHONE_STOP_SENTENCE } from "../../onboarding/iphoneExamples";
 import { useComputerUsePermissions } from "../computerUse/ComputerUsePermissions";
 import type { AccessRowOpen } from "./AccessStep";
 import { AccessRow, AccessRowAction, AccessRowChip, PhoneRowGlyph } from "./AccessRow";
@@ -122,7 +122,7 @@ export function IPhoneRowView({
             </ul>
           </div>
         ) : null}
-        <p>{tx("Tell the agent where to stop. These examples do.")}</p>
+        <p>{tx(IPHONE_STOP_SENTENCE)}</p>
         <div>
           <h3 className="font-medium">{tx("Limits")}</h3>
           <ul className="list-disc space-y-0.5 ps-5 text-muted-foreground">

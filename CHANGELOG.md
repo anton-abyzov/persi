@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Your iPhone in setup.** On a Mac with iPhone Mirroring, the Access step of first-run setup now shows **Your iPhone**: how agents work in apps on your iPhone through iPhone Mirroring, the example that was tried on a real phone, and the limits. It has no permission of its own and is ready once Mac apps are allowed. Tell the agent where to stop; that is an instruction to the agent, not something Persi enforces. [Your iPhone](docs/user/computer-use.md#your-iphone).
+
+- **Fixed: typing through iPhone Mirroring on macOS 27.3.** After the Mac showed a spelling suggestion over the phone, typing and taps could stop reaching the phone, and single key presses were sometimes lost. Persi now closes the suggestion before the next action, refuses a click aimed at the suggestion instead of tapping the phone under it, and holds each key press long enough for the phone to take it.
+
 - **See your models during setup.** The Agents step of first-run setup shows a **Models** block for each computer: the Daily, Complex and Review tracks in order, fitted to the agents that are ready. **Change** opens the tracks editor for that computer. Under a Daily list, one sentence now says what happens at a limit: a thread on Daily stays on Daily when its model runs out. [Welcome wizard](docs/user/welcome-wizard.md#models).
 
 - **A failed SpecWeave review moves to another model family.** Persi now installs SpecWeave 3.2.11, whose review step retries with another eligible model family when a reviewer fails or times out, instead of stopping at the first failure. If no eligible reviewer is left, it stops and says why.

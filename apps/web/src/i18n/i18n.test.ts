@@ -17,6 +17,7 @@ import {
 import { COMPUTER_USE_PERMISSION_COPY } from "../components/computerUse/ComputerUsePermissions";
 import * as FirstFeatureLogic from "../components/studio/firstFeature/firstFeature.logic";
 import { DRIVER_OPTIONS } from "../components/settings/providerDriverMeta";
+import { IPHONE_PROVEN_EXAMPLES, IPHONE_STOP_SENTENCE } from "../onboarding/iphoneExamples";
 import { onboardingAgentUses } from "../onboarding/providerReadiness.logic";
 import { CHAT_OPTION_LABELS, DATE_BUCKETS, THREAD_TONE_LABELS } from "../studio/shellModel";
 import { MACHINE_LABEL_PHRASES } from "../studio/machineLabels";
@@ -363,6 +364,8 @@ const FIRST_RUN_PHRASES = [
     ...Object.values(FULL_DISK_ACCESS_UNLOCK_PHRASES),
     FULL_DISK_ACCESS_RISK_PHRASE,
     ...Object.values(COMPUTER_USE_PERMISSION_COPY).map((copy) => copy.title),
+    ...IPHONE_PROVEN_EXAMPLES,
+    IPHONE_STOP_SENTENCE,
   ]),
 ];
 

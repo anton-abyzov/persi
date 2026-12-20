@@ -14,8 +14,10 @@ export const iphoneFr: PhraseCatalog = {
   "Ask an agent, and approve the access card for iPhone Mirroring the first time.":
     "Demande à un agent, puis approuve la carte d'accès pour Recopie de l'iPhone la première fois.",
   "Tried with": "Essayé avec",
-  "Tell the agent where to stop. These examples do.":
-    "Dis à l'agent où s'arrêter. Ces exemples le font.",
+  "Walk through the App Store app on the phone and screenshot each screen.":
+    "Parcours l'app App Store sur le téléphone et fais une capture de chaque écran.",
+  "Tell the agent where to stop, for example \"stop before Share and ask me\".":
+    "Dis à l'agent où s'arrêter, par exemple « arrête-toi avant Partager et demande-moi ».",
   "One Mac and one iPhone at a time.": "Un Mac et un iPhone à la fois.",
   "Not available in the EU.": "Non disponible dans l'UE.",
   "The iPhone's camera and microphone do not work while mirrored, Face ID included.":

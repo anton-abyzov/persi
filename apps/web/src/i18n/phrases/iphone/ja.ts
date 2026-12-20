@@ -14,8 +14,10 @@ export const iphoneJa: PhraseCatalog = {
   "Ask an agent, and approve the access card for iPhone Mirroring the first time.":
     "エージェントに頼み、初回は iPhone ミラーリングのアクセスカードを承認します。",
   "Tried with": "試した例",
-  "Tell the agent where to stop. These examples do.":
-    "どこで止まるかをエージェントに伝えてください。これらの例はそうしています。",
+  "Walk through the App Store app on the phone and screenshot each screen.":
+    "iPhone の App Store アプリを順に見て、各画面のスクリーンショットを撮って。",
+  "Tell the agent where to stop, for example \"stop before Share and ask me\".":
+    "どこで止まるかをエージェントに伝えてください。たとえば「共有の前で止まって確認して」。",
   "One Mac and one iPhone at a time.": "同時に使えるのは Mac 1 台と iPhone 1 台です。",
   "Not available in the EU.": "EU では利用できません。",
   "The iPhone's camera and microphone do not work while mirrored, Face ID included.":

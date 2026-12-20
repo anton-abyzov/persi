@@ -14,8 +14,10 @@ export const iphoneRu: PhraseCatalog = {
   "Ask an agent, and approve the access card for iPhone Mirroring the first time.":
     "Попросите агента и в первый раз одобрите карточку доступа для приложения «Видеоповтор iPhone».",
   "Tried with": "Проверено на",
-  "Tell the agent where to stop. These examples do.":
-    "Скажите агенту, где остановиться. Эти примеры так и делают.",
+  "Walk through the App Store app on the phone and screenshot each screen.":
+    "Пройди по приложению App Store на телефоне и сделай снимок каждого экрана.",
+  "Tell the agent where to stop, for example \"stop before Share and ask me\".":
+    "Скажите агенту, где остановиться, например «остановись перед „Поделиться“ и спроси меня».",
   "One Mac and one iPhone at a time.": "Один Mac и один iPhone одновременно.",
   "Not available in the EU.": "Недоступно в ЕС.",
   "The iPhone's camera and microphone do not work while mirrored, Face ID included.":

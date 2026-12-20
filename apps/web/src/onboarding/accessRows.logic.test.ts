@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { accessRows, type AccessRowsMachine } from "./accessRows.logic";
+import { IPHONE_PROVEN_EXAMPLES } from "./iphoneExamples";
 
 const mac = (overrides: Partial<AccessRowsMachine> = {}): AccessRowsMachine => ({
   id: "this-mac",
@@ -135,6 +136,16 @@ describe("accessRows", () => {
         }),
       ),
     ).toEqual(["files:this-mac"]);
+  });
+
+  it("shows the iPhone row with the shipped examples", () => {
+    expect(IPHONE_PROVEN_EXAMPLES.length).toBeGreaterThan(0);
+    const rows = accessRows({
+      desktopApp: true,
+      provenIphoneExamples: IPHONE_PROVEN_EXAMPLES.length,
+      machines: [mac({ iphoneMirroring: "present" })],
+    });
+    expect(ids(rows)).toContain("iphone:this-mac");
   });
 
   it.each([0, undefined])(
