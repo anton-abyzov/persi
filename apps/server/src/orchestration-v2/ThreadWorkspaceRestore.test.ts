@@ -727,6 +727,8 @@ describe("ThreadWorkspaceRestore.restore", () => {
         for (const folder of [former, current]) {
           yield* fs.makeDirectory(folder, { recursive: true });
           yield* run(folder, ["init", "-b", "main"]);
+          yield* run(folder, ["config", "user.name", "Restore test"]);
+          yield* run(folder, ["config", "user.email", "test@example.invalid"]);
           yield* run(folder, ["commit", "--allow-empty", "-m", "fixture"]);
         }
         yield* run(former, ["branch", "fix/moved"]);
