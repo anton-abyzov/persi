@@ -6,7 +6,7 @@ import SWCWire
 /// desktop's Threads pane feeds it (`expectedFor` in
 /// apps/web/src/studio/threadStatusCases.ts). Pure and UI-free: it reads one
 /// machine's shells, whether the machine answers, and the clock.
-/// packages/shared/src/threadStatus.cases.json holds the desktop's answers;
+/// packages/shared/src/threadStatusCases/ holds the desktop's answers;
 /// ThreadStatusCasesTests checks the phone gives the same ones.
 public enum ThreadStatusEngine {
   /// One machine's threads, as the phone has them.

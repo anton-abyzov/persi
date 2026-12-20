@@ -125,15 +125,15 @@ Everything else reads the same state:
 - The drawer's project row says "N working" for Working threads and "N waiting" for Waiting threads. A waiting thread is never counted as working or idle.
 - The status word, chip, dot and thread info sheet use the state's own word.
 
-Three shared files hold all three apps to the desktop:
+Three shared sources hold all three apps to the desktop:
 
 | File | What it holds | Android test |
 | --- | --- | --- |
 | `packages/shared/src/threadStatusGroups.json` | The group order, headings, state-to-group map, the groups folded by default and the failed fold age (7 days) | `ThreadStatusCasesTest.groupsMatchTheSharedGroupFile` against `ThreadStatusGroups.ordered`, the only place Android writes the order |
-| `packages/shared/src/threadStatus.cases.json` | Scenarios of shells with the desktop's state, group and, under Failed, `failedAt` (when the fold dates the failure, or null for undated) | `ThreadStatusCasesTest`: every scenario's state, group and `failedAt` to the millisecond; resolved and Needs you counts from the scenarios' shells |
+| `packages/shared/src/threadStatusCases/` (`index.json` and the parts it lists) | Scenarios of shells with the desktop's state, group and, under Failed, `failedAt` (when the fold dates the failure, or null for undated) | `ThreadStatusCasesTest`: every scenario's state, group and `failedAt` to the millisecond; resolved and Needs you counts from the scenarios' shells |
 | `packages/shared/src/threadList.cases.json` | Which threads a project lists, their group and their "provider · model" label | `ThreadListCasesTest` |
 
-`apps/web/src/studio/threadStatusCases.ts` writes the cases file from the desktop's own engine. `ThreadSectionsTest` covers the fold lines. `FixtureEngineTest` checks that the sample data shows Needs you, Failed (one recent row, one behind "1 older"), Working, Waiting, Finished and Resolved in that order. `app/src/test/.../HomeParityTest.kt` checks the drawer's badges, hiding and actions from the same shells. Run the first three with `./gradlew :wire:test :sync:test`.
+`apps/web/src/studio/threadStatusCases.ts` builds the cases folder from the desktop's own engine. `ThreadSectionsTest` covers the fold lines. `FixtureEngineTest` checks that the sample data shows Needs you, Failed (one recent row, one behind "1 older"), Working, Waiting, Finished and Resolved in that order. `app/src/test/.../HomeParityTest.kt` checks the drawer's badges, hiding and actions from the same shells. Run the first three with `./gradlew :wire:test :sync:test`.
 
 ## Markdown, pictures and diagrams
 

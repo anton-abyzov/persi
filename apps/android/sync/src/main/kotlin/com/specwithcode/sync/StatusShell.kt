@@ -118,8 +118,8 @@ internal object StatusRules {
     const val COORDINATOR_PREFIX = "project-coordinator:"
     private val TERMINAL_SUBAGENT = setOf("completed", "failed", "cancelled", "interrupted")
     private val WORK_ACTIVE = setOf("pending", "running", "waiting")
-    private const val RUN_STALL_IDLE_MS = 10 * 60_000L
-    private const val RUN_STALL_WAITING_IDLE_MS = 2 * 60 * 60_000L
+    const val RUN_STALL_IDLE_MS = 10 * 60_000L
+    const val RUN_STALL_WAITING_IDLE_MS = 2 * 60 * 60_000L
     private const val LABEL_MAX = 60
 
     fun isWorkActive(status: String): Boolean = status in WORK_ACTIVE

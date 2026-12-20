@@ -1,5 +1,5 @@
 /**
- * The shared thread status cases (packages/shared/src/threadStatus.cases.json):
+ * The shared thread status cases (packages/shared/src/threadStatusCases/):
  * wire thread shells as a machine sends them, and the canonical state and group
  * the desktop's Threads pane gives each listed thread. The desktop is the
  * oracle: `expectedFor` runs the pane's own pipeline, and the iPhone and

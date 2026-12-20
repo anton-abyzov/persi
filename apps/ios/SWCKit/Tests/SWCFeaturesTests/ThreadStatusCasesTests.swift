@@ -4,12 +4,13 @@ import SWCWire
 import SWCSync
 @testable import SWCFeatures
 
-/// The desktop's thread states, from packages/shared/src/threadStatus.cases.json,
-/// which the desktop's own Threads pane pipeline writes
+/// The desktop's thread states, from packages/shared/src/threadStatusCases/
+/// (index.json and the part files it lists, read in order), which the
+/// desktop's own Threads pane pipeline writes
 /// (apps/web/src/studio/threadStatusCases.ts). Each scenario's shells go
 /// through the phone's wire decoder, listing rule and status engine, and must
 /// come out listed, grouped and stated exactly as on the desktop. Android runs
-/// the same file in apps/android/sync/src/test/kotlin/com/specwithcode/sync/ThreadStatusCasesTest.kt.
+/// the same folder in apps/android/sync/src/test/kotlin/com/specwithcode/sync/ThreadStatusCasesTest.kt.
 @Suite("Thread status, shared cases") struct ThreadStatusCasesTests {
   struct Expectation: Equatable, Sendable {
     let state: String
@@ -33,6 +34,8 @@ import SWCSync
     let projectId: String
     let coordinatorThreadId: String
     let now: Date
+    /// The part files index.json lists, in order.
+    let parts: [String]
     let scenarios: [Scenario]
   }
 
@@ -47,10 +50,18 @@ import SWCSync
       .appendingPathComponent("packages/shared/src/\(name)")
   }
 
+  static let casesFolder = "threadStatusCases"
+
   static let file: File = {
     // swiftlint:disable force_try force_cast
-    let root = try! JSONSerialization.jsonObject(with: Data(contentsOf: sharedURL("threadStatus.cases.json"))) as! [String: Any]
-    let scenarios = (root["scenarios"] as! [[String: Any]]).map { raw in
+    // A missing index or listed part stops here, so no scenario passes unread.
+    let root = try! JSONSerialization.jsonObject(with: Data(contentsOf: sharedURL("\(casesFolder)/index.json"))) as! [String: Any]
+    let parts = root["files"] as! [String]
+    let rawScenarios = parts.flatMap { part in
+      let partRoot = try! JSONSerialization.jsonObject(with: Data(contentsOf: sharedURL("\(casesFolder)/\(part)"))) as! [String: Any]
+      return partRoot["scenarios"] as! [[String: Any]]
+    }
+    let scenarios = rawScenarios.map { raw in
       Scenario(
         name: raw["name"] as! String,
         offline: raw["offline"] as? Bool ?? false,
@@ -70,6 +81,7 @@ import SWCSync
       projectId: root["projectId"] as! String,
       coordinatorThreadId: root["coordinatorThreadId"] as! String,
       now: WireCoding.parseDate(root["now"] as! String)!,
+      parts: parts,
       scenarios: scenarios
     )
     // swiftlint:enable force_try force_cast
@@ -125,6 +137,16 @@ import SWCSync
 
   static func millis(_ date: Date?) -> Int64? {
     date.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) }
+  }
+
+  /// The index lists every part in the folder and nothing else, and the parts hold scenarios.
+  @Test func theIndexListsEveryPartOnDisk() throws {
+    let onDisk = try FileManager.default.contentsOfDirectory(atPath: Self.sharedURL(Self.casesFolder).path)
+      .filter { $0.hasSuffix(".json") && $0 != "index.json" }
+      .sorted()
+    #expect(!Self.file.parts.isEmpty)
+    #expect(onDisk == Self.file.parts.sorted())
+    #expect(!Self.file.scenarios.isEmpty)
   }
 
   @Test func everyFailedExpectationCarriesAFailureTime() {

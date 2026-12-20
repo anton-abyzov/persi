@@ -5,7 +5,7 @@ on:
     paths:
       - apps/android/**
       # Shared cases the Kotlin tests read.
-      - packages/shared/src/threadStatus.cases.json
+      - packages/shared/src/threadStatusCases/**
       - packages/shared/src/threadStatusGroups.json
       - packages/shared/src/threadList.cases.json
       - packages/shared/src/transcriptDetail.cases.json
@@ -16,7 +16,7 @@ on:
     paths:
       - apps/android/**
       # Shared cases the Kotlin tests read.
-      - packages/shared/src/threadStatus.cases.json
+      - packages/shared/src/threadStatusCases/**
       - packages/shared/src/threadStatusGroups.json
       - packages/shared/src/threadList.cases.json
       - packages/shared/src/transcriptDetail.cases.json

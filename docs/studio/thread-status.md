@@ -55,15 +55,15 @@ To prevent threads with recorded open obligations or pending delivery gates from
 
 ## iPhone and Android
 
-The native apps cannot run the TypeScript engine, and the server sends no status group: a machine cannot know which machines a phone reaches, or the phone's clock. Each native app therefore has its own port of `classifyCanonicalThreadStatus`, and two shared files hold the ports to the desktop.
+The native apps cannot run the TypeScript engine, and the server sends no status group: a machine cannot know which machines a phone reaches, or the phone's clock. Each native app therefore has its own port of `classifyCanonicalThreadStatus`, and three shared sources hold the ports to the desktop.
 
-| File                                          | What it holds                                                                                                                                                 |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/shared/src/threadStatus.cases.json` | Thread shells as a machine sends them, and the canonical state and group the desktop's Threads pane gives each listed thread.                                 |
-| `packages/shared/src/threadStatusGroups.json` | The groups in order, their headings, the states in each, the groups folded by default, and the age after which a failure folds behind "N older" on the phone. |
-| `packages/shared/src/threadList.cases.json`   | One project's thread list: which threads are listed, their group and their model label.                                                                       |
+| File                                          | What it holds                                                                                                                                                                                                                                    |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `packages/shared/src/threadStatusCases/`      | Thread shells as a machine sends them, and the canonical state and group the desktop's Threads pane gives each listed thread. `index.json` holds the shared fields and lists the part files in order; each part holds the next run of scenarios. |
+| `packages/shared/src/threadStatusGroups.json` | The groups in order, their headings, the states in each, the groups folded by default, and the age after which a failure folds behind "N older" on the phone.                                                                                    |
+| `packages/shared/src/threadList.cases.json`   | One project's thread list: which threads are listed, their group and their model label.                                                                                                                                                          |
 
-The desktop is the oracle. `apps/web/src/studio/threadStatusCases.ts` holds the scenarios and runs the Threads pane's own pipeline on them; `threadStatusCases.test.ts` fails when the cases file differs from what the pane shows, or when the group file differs from `CANONICAL_THREAD_GROUPS`, `canonicalStateToGroup`, `threadGroupHeading` or `THREAD_GROUPS_FOLDED_BY_DEFAULT`. `ThreadStatusCasesTests` on the iPhone and `ThreadStatusCasesTest` on Android decode the same shells with the app's own decoder and must give the same state and group, list the same threads, and keep their group order equal to the group file.
+The desktop is the oracle. `apps/web/src/studio/threadStatusCases.ts` holds the scenarios and runs the Threads pane's own pipeline on them; `threadStatusCases.test.ts` fails when the cases folder differs from what the pane shows or holds a part its index does not list, or when the group file differs from `CANONICAL_THREAD_GROUPS`, `canonicalStateToGroup`, `threadGroupHeading` or `THREAD_GROUPS_FOLDED_BY_DEFAULT`. `ThreadStatusCasesTests` on the iPhone and `ThreadStatusCasesTest` on Android decode the same shells with the app's own decoder and must give the same state and group, list the same threads, and keep their group order equal to the group file.
 
 To change a rule, an order or a heading:
 

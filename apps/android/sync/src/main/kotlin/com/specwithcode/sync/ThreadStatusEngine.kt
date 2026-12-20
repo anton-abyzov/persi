@@ -8,7 +8,7 @@ import java.time.Instant
  * packages/client-runtime/src/state/threadStatusEngine.ts), fed the way the desktop's Threads
  * pane feeds it (`expectedFor` in apps/web/src/studio/threadStatusCases.ts): project attention
  * over all of the machine's shells, each listed thread's delegation, and its dependency graph.
- * packages/shared/src/threadStatus.cases.json holds the desktop's answers; ThreadStatusCasesTest
+ * packages/shared/src/threadStatusCases/ holds the desktop's answers; ThreadStatusCasesTest
  * runs them here.
  */
 object ThreadStatusEngine {
@@ -67,6 +67,36 @@ object ThreadStatusEngine {
             result[thread.id] = Classified(state, failedAt)
         }
         return result
+    }
+
+    /**
+     * The earliest time after [now] at which a thread among [shells] may change state with no
+     * new shell, or null when none will: a snooze ends ([StatusRules.isPaused]), a receipt's
+     * window opens or closes ([Lifecycle.evaluate]), or a running turn could go quiet long
+     * enough to stall ([StatusRules.runStalled]). Every comparison the classifier makes with
+     * its clock is one of these.
+     */
+    fun nextChange(shells: List<ThreadShell>, now: Instant): Instant? {
+        val nowMs = now.toEpochMilli()
+        var next: Long? = null
+        fun consider(ms: Long?) {
+            if (ms == null || ms <= nowMs) return
+            next = minOf(next ?: ms, ms)
+        }
+        for (shell in shells) {
+            consider(shell.snoozedUntil?.toEpochMilli())
+            shell.lifecycleSummary?.let {
+                consider(parseMillis(it.validUntil))
+                consider(parseMillis(it.recordedAt))
+            }
+            val status = StatusShell(shell, "").runtime?.status
+            if (status == "running" || status == "waiting") {
+                val last = (shell.activeRunActivityAt ?: shell.updatedAt).toEpochMilli()
+                consider(last + StatusRules.RUN_STALL_IDLE_MS)
+                consider(last + StatusRules.RUN_STALL_WAITING_IDLE_MS)
+            }
+        }
+        return next?.let(Instant::ofEpochMilli)
     }
 
     /**

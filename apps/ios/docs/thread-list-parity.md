@@ -2,10 +2,10 @@
 
 Recent chats use local calendar days: Today, Yesterday, Previous 7 days (2–7), Previous 30 days (8–30), Older. Future timestamps count as Today. Empty groups stay hidden. The drawer initially shows eight chats and offers Show all for the retained thirty-chat window.
 
-Project threads use the desktop's status, from `ThreadStatusEngine` in SWCSync, a port of `classifyCanonicalThreadStatus`. Three shared files hold the contract:
+Project threads use the desktop's status, from `ThreadStatusEngine` in SWCSync, a port of `classifyCanonicalThreadStatus`. Three shared sources hold the contract:
 
 - `packages/shared/src/threadStatusGroups.json`: the group order, headings and states. The phone writes the order down once, in `CanonicalThreadGroup.ordered`, and every list walks that constant. `ThreadStatusCasesTests` fails when it differs from the file.
-- `packages/shared/src/threadStatus.cases.json`: wire shells and the state, group and failure time the desktop gives each listed thread. `ThreadStatusCasesTests` runs every scenario through the phone's decoder, listing rule and engine.
+- `packages/shared/src/threadStatusCases/`: `index.json` and the part files it lists, in order, hold wire shells and the state, group and failure time the desktop gives each listed thread. `ThreadStatusCasesTests` runs every scenario through the phone's decoder, listing rule and engine.
 - `packages/shared/src/threadList.cases.json`: which threads are listed and their labels (see below).
 
 The groups, in order: Needs you, Failed, Working, Waiting, Stopped, Planned & paused, Unknown & offline, Finished, not resolved, and Resolved. Empty groups stay hidden. Resolved stays folded behind its toggle, and a search opens it. Inside a group, pinned threads come first, then the latest activity.

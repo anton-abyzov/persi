@@ -1,0 +1,8 @@
+{
+  "about": "Wire thread shells and the status the desktop's Threads pane gives each listed thread; a thread under Failed also carries failedAt, the time the fold of old failures dates it by (null: never folded). This index holds the fields every scenario shares and lists, in order, the part files that together hold the scenarios. The desktop is the oracle (apps/web/src/studio/threadStatusCases.ts builds the cases; UPDATE_THREAD_STATUS_CASES=1 with threadStatusCases.test.ts writes this folder). iPhone: apps/ios/SWCKit/Tests/SWCFeaturesTests/ThreadStatusCasesTests.swift. Android: apps/android/sync/src/test/kotlin/com/specwithcode/sync/ThreadStatusCasesTest.kt. A thread a scenario does not expect is not listed.",
+  "environmentId": "env_status",
+  "projectId": "proj_status",
+  "coordinatorThreadId": "project-coordinator:proj_status",
+  "now": "2026-12-01T12:00:00.000Z",
+  "files": ["01.json", "02.json", "03.json", "04.json", "05.json", "06.json", "07.json"]
+}

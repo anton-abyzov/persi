@@ -135,15 +135,25 @@ class HomeParityTest {
         assertEquals(1, overview.others.single().pendingCount)
     }
 
-    // The drawer built from the desktop's own cases (packages/shared/src/threadStatus.cases.json),
-    // so hiding, counting and Resolve or Reopen read the canonical state, not a separate flag.
+    // The drawer built from the desktop's own cases (packages/shared/src/threadStatusCases/:
+    // index.json and the part files it lists), so hiding, counting and Resolve or Reopen read the
+    // canonical state, not a separate flag.
+
+    private val casesDir = File("../../../packages/shared/src/threadStatusCases")
 
     private val cases: JsonObject by lazy {
-        Json.parseToJsonElement(File("../../../packages/shared/src/threadStatus.cases.json").readText()).jsonObject
+        Json.parseToJsonElement(File(casesDir, "index.json").readText()).jsonObject
+    }
+
+    private val caseScenarios: List<JsonObject> by lazy {
+        cases.getValue("files").jsonArray.flatMap { part ->
+            Json.parseToJsonElement(File(casesDir, part.jsonPrimitive.content).readText()).jsonObject
+                .getValue("scenarios").jsonArray.map { it.jsonObject }
+        }
     }
 
     private fun scenarioShells(vararg names: String): List<ThreadShell> = names.flatMap { name ->
-        val scenario = cases.getValue("scenarios").jsonArray.map { it.jsonObject }.first { it.getValue("name").jsonPrimitive.content == name }
+        val scenario = caseScenarios.first { it.getValue("name").jsonPrimitive.content == name }
         WireJson.decodeFromJsonElement(ListSerializer(ThreadShell.serializer()), scenario.getValue("shells"))
     }
 

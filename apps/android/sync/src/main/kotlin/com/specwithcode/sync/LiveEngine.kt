@@ -730,12 +730,34 @@ class LiveEngine(
         )
     }
 
+    /** The one pending republish for when a thread's state changes with time alone; see [scheduleStatusTimeChange]. */
+    private var statusTimeJob: Job? = null
+
+    /**
+     * Publishes again when the earliest snooze ends, receipt expires or turn can stall, so a
+     * quiet fleet's rows follow the clock as the desktop's do. Replaces any earlier wake-up;
+     * schedules nothing when no row changes with time.
+     */
+    private fun scheduleStatusTimeChange(now: Instant) {
+        statusTimeJob?.cancel()
+        statusTimeJob = null
+        val wake = summaryCache.nextWake(now) ?: return
+        val delayMs = (wake.toEpochMilli() - now.toEpochMilli()).coerceAtLeast(0)
+        statusTimeJob = scope.launch {
+            delay(delayMs)
+            statusTimeJob = null
+            publish()
+        }
+    }
+
     /** Rebuilds [AppState] from every machine. */
     internal fun publish() {
         if (!::model.isInitialized) return
         val entries = machines.values.toList()
         val aideEnabled = entries.any { (it.settings?.aideEnabled ?: it.cachedAideEnabled) == true }
         val nicknames = fleetNicknames
+        // Rows are judged by this clock, and the next wake-up is set against it.
+        val now = Instant.now()
         val output = ShellSummaries.build(
             entries.map {
                 ShellSummaries.Machine(
@@ -754,7 +776,9 @@ class LiveEngine(
             names = fleetNames,
             nicknames = nicknames,
             home = fleetHome,
+            now = now,
         )
+        scheduleStatusTimeChange(now)
         val enabled = entries.filter { it.record.enabled }
         val choices = entries.associate { it.environmentId to modelChoices(it.config) }.filterValues { it.isNotEmpty() }
         val summaries = entries.map { summary(it, nicknames) }

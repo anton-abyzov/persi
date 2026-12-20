@@ -23,8 +23,8 @@ import kotlin.test.fail
 
 /**
  * The desktop's thread status, case by case. apps/web/src/studio/threadStatusCases.ts writes
- * packages/shared/src/threadStatus.cases.json from the desktop's own engine; the iPhone runs the
- * same file. Each scenario's shells go through the production decoder, listing and engine, and
+ * packages/shared/src/threadStatusCases/ (index.json and the part files it lists, read in order)
+ * from the desktop's own engine; the iPhone runs the same folder. Each scenario's shells go through the production decoder, listing and engine, and
  * the listed threads, their states and groups must match the desktop's.
  */
 class ThreadStatusCasesTest {
@@ -34,7 +34,18 @@ class ThreadStatusCasesTest {
         return Json.parseToJsonElement(file.readText()).jsonObject
     }
 
-    private val cases: JsonObject by lazy { shared("swc.threadStatusCases", "threadStatus.cases.json") }
+    private val casesDir: File by lazy {
+        File(System.getProperty("swc.threadStatusCases") ?: "../../../packages/shared/src/threadStatusCases")
+    }
+
+    /** index.json: the fields every scenario shares and the part files, in order. */
+    private val cases: JsonObject by lazy {
+        val file = File(casesDir, "index.json")
+        assertTrue(file.isFile, "Missing cases index at ${file.absolutePath}")
+        Json.parseToJsonElement(file.readText()).jsonObject
+    }
+
+    private val parts: List<String> by lazy { cases.getValue("files").jsonArray.map { it.jsonPrimitive.content } }
     private val groupsFile: JsonObject by lazy { shared("swc.threadStatusGroups", "threadStatusGroups.json") }
 
     /** The project's rows as a phone builds them from one machine's shells. */
@@ -54,7 +65,14 @@ class ThreadStatusCasesTest {
         return output.threadsByProject[ProjectRef(environmentId, projectId)].orEmpty().associateBy { it.ref.threadId }
     }
 
-    private val scenarios: List<JsonObject> by lazy { cases.getValue("scenarios").jsonArray.map { it.jsonObject } }
+    private val scenarios: List<JsonObject> by lazy {
+        assertTrue(parts.isNotEmpty(), "threadStatusCases/index.json lists no parts")
+        parts.flatMap { name ->
+            val file = File(casesDir, name)
+            assertTrue(file.isFile, "Missing listed part at ${file.absolutePath}")
+            Json.parseToJsonElement(file.readText()).jsonObject.getValue("scenarios").jsonArray.map { it.jsonObject }
+        }
+    }
 
     private fun scenario(name: String): JsonObject = scenarios.firstOrNull { it.getValue("name").jsonPrimitive.content == name } ?: fail("no scenario \"$name\"")
 
@@ -65,7 +83,7 @@ class ThreadStatusCasesTest {
         rows(shellsOf(scenario), online = scenario["offline"]?.jsonPrimitive?.booleanOrNull != true)
 
     @Test fun everyScenarioMatchesTheDesktop() {
-        assertTrue(scenarios.isNotEmpty(), "threadStatus.cases.json has no scenarios")
+        assertTrue(scenarios.isNotEmpty(), "threadStatusCases has no scenarios")
         val failures = mutableListOf<String>()
         val reached = mutableSetOf<CanonicalState>()
         var dated = 0
@@ -106,6 +124,14 @@ class ThreadStatusCasesTest {
         assertTrue(dated > 0, "no Failed expectation carries a failedAt")
         // A fixture that stopped reaching a state would let a broken branch pass unnoticed.
         assertEquals(CanonicalState.entries.toSet(), reached, "states the cases reach")
+    }
+
+    /** The index lists every part in the folder and nothing else. */
+    @Test fun indexListsEveryPartOnDisk() {
+        val onDisk = casesDir.list { _, name -> name.endsWith(".json") && name != "index.json" }?.sorted()
+            ?: fail("Missing cases folder at ${casesDir.absolutePath}")
+        assertTrue(parts.isNotEmpty(), "threadStatusCases/index.json lists no parts")
+        assertEquals(parts.sorted(), onDisk, "part files on disk")
     }
 
     /**

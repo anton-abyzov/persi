@@ -5,7 +5,7 @@ on:
     paths:
       - apps/ios/**
       - packages/shared/src/threadList.cases.json
-      - packages/shared/src/threadStatus.cases.json
+      - packages/shared/src/threadStatusCases/**
       - packages/shared/src/threadStatusGroups.json
       - .github/workflows/ios-device-layout.yml
   workflow_dispatch:

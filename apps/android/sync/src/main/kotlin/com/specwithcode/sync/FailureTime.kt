@@ -6,7 +6,7 @@ import java.time.Instant
  * When a thread under Failed failed, as the desktop's fold of old failures dates it:
  * `failureTimeMs` and `failureTimeResolver` in apps/web/src/studio/failedThreadFold.ts, ported
  * step for step. Built once per machine from every shell it holds, like the desktop's resolver
- * for one render. threadStatus.cases.json carries the desktop's answer as `failedAt`.
+ * for one render. threadStatusCases/ carries the desktop's answer as `failedAt`.
  */
 internal class FailureTime(private val shells: List<StatusShell>) {
     /** Every shell by id, deleted ones too, as the desktop's `byKey` holds them. One machine, so the id alone is the key. */

@@ -77,7 +77,8 @@ object ShellSummaries {
                     names == other.names && nicknames == other.nicknames && minute == other.minute
         }
 
-        private class TopLevel(val key: TopLevelKey, val value: Map<String, List<ThreadSummary>>)
+        /** [until]: when rows made with no new shell may next change with time alone; null when they will not. */
+        private class TopLevel(val key: TopLevelKey, val value: Map<String, List<ThreadSummary>>, val until: Instant?)
 
         private class Listed(val snapshot: ShellSnapshot?, val ids: List<String>)
 
@@ -91,10 +92,23 @@ object ShellSummaries {
             return ids
         }
 
-        internal fun topLevel(key: TopLevelKey, compute: () -> Map<String, List<ThreadSummary>>): Map<String, List<ThreadSummary>> {
-            topLevel[key.environmentId]?.takeIf { it.key.matches(key) }?.let { return it.value }
-            return compute().also { topLevel[key.environmentId] = TopLevel(key, it) }
+        internal fun topLevel(
+            key: TopLevelKey,
+            now: Instant,
+            until: () -> Instant?,
+            compute: () -> Map<String, List<ThreadSummary>>,
+        ): Map<String, List<ThreadSummary>> {
+            topLevel[key.environmentId]?.takeIf { it.key.matches(key) && (it.until == null || now < it.until) }?.let { return it.value }
+            return compute().also { topLevel[key.environmentId] = TopLevel(key, it, until()) }
         }
+
+        /**
+         * When to build again so rows that change with time alone are redrawn: the earliest time
+         * a machine's rows may change, one second late so the boundary has passed (the
+         * classifier's comparisons are strict). Null when nothing will change with time.
+         */
+        fun nextWake(after: Instant): Instant? =
+            topLevel.values.mapNotNull { it.until }.filter { it > after }.minOrNull()?.plusSeconds(1)
 
         /** Forgets machines that are gone. */
         internal fun retain(environmentIds: Set<String>) {
@@ -156,7 +170,9 @@ object ShellSummaries {
                     snapshot, machine.environmentId, machine.label, machine.online, machine.lastSeenAt, machine.providers,
                     includeAide, directoryInfo, listed, names, nicknames, now.epochSecond / 60,
                 )
-                cache.topLevel(key, compute)
+                // An unreachable machine's threads read Unknown or Resolved whatever the time.
+                val until = { if (machine.online) ThreadStatusEngine.nextChange(snapshot.threads, now) else null }
+                cache.topLevel(key, now, until, compute)
             }
             byProject.values.forEach { all += it }
             for (project in snapshot.projects) {

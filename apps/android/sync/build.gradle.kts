@@ -40,15 +40,18 @@ tasks.named<Test>("test") {
 
 // The thread status tests run the desktop's own cases and group file (docs/studio/thread-status.md):
 // a state, group or listing that drifts from the desktop fails here.
+// The status cases are a folder: index.json and the part files it lists.
 val sharedStatusFiles = mapOf(
-    "threadStatusCases" to "threadStatus.cases.json",
     "threadStatusGroups" to "threadStatusGroups.json",
     "threadListCases" to "threadList.cases.json",
 )
+val threadStatusCasesDir = rootProject.file("../../packages/shared/src/threadStatusCases")
 tasks.named<Test>("test") {
     for ((name, fileName) in sharedStatusFiles) {
         val file = rootProject.file("../../packages/shared/src/$fileName")
         inputs.file(file).withPropertyName(name)
         systemProperty("swc.$name", file.absolutePath)
     }
+    inputs.dir(threadStatusCasesDir).withPropertyName("threadStatusCases")
+    systemProperty("swc.threadStatusCases", threadStatusCasesDir.absolutePath)
 }
