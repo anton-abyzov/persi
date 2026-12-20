@@ -447,9 +447,9 @@ describe("a project's Threads pane", () => {
       buildThreadPaneGroups(rows, "activity").map((g) => [g.group, g.threads.map((t) => t.id)]),
     ).toEqual([
       ["Needs you", ["ask"]],
+      ["Failed", []],
       ["Working", ["busy"]],
       ["Waiting", []],
-      ["Failed", []],
       ["Stopped", []],
       ["Planned", ["idle-new", "idle-old"]],
       ["Unknown", []],

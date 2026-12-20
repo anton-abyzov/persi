@@ -100,9 +100,9 @@ describe("Project thread lifecycle", () => {
   it("exposes all 9 canonical groups and separates explicit open states without Idle", () => {
     expect(PROJECT_THREAD_GROUPS).toEqual([
       "Needs you",
+      "Failed",
       "Working",
       "Waiting",
-      "Failed",
       "Stopped",
       "Planned",
       "Unknown",
