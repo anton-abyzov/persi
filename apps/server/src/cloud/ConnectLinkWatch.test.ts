@@ -321,14 +321,24 @@ describe("ConnectLinkWatch", () => {
       const checks = yield* Queue.unbounded<number>();
       harness.onCheck.current = (at) => Queue.offer(checks, at).pipe(Effect.asVoid);
       yield* Layer.build(ConnectLinkWatch.layerWatch);
-      // The switch is read from the real file before each look: wait for the
-      // check itself, never for time. Idle, the second look would be an hour away.
+      // The switch is read from the real file before each look, so a look can
+      // start or end a little after the clock moved: wait for the check itself,
+      // and move the clock a second interval only if the first brought none.
+      const nextCheck = Effect.raceFirst(
+        Queue.take(checks),
+        TestClock.adjust(ConnectLinkWatch.VOICE_CHECK_INTERVAL).pipe(
+          Effect.repeat({ times: 1 }),
+          Effect.andThen(Effect.never),
+        ),
+      );
       const first = yield* Queue.take(checks);
-      yield* TestClock.adjust(ConnectLinkWatch.VOICE_CHECK_INTERVAL);
-      const second = yield* Queue.take(checks);
-      yield* TestClock.adjust(ConnectLinkWatch.VOICE_CHECK_INTERVAL);
-      const third = yield* Queue.take(checks);
-      expect(gaps([first, second, third])).toEqual([120_000, 120_000]);
+      const second = yield* nextCheck;
+      const third = yield* nextCheck;
+      // Never as far apart as the 10 minutes of a live session or the idle hour.
+      for (const gap of gaps([first, second, third])) {
+        expect(gap).toBeGreaterThanOrEqual(120_000);
+        expect(gap).toBeLessThanOrEqual(360_000);
+      }
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

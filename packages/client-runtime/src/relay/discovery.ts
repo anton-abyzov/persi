@@ -121,7 +121,9 @@ function nextProbeMemo(
   now: number,
 ): RelayEnvironmentProbeMemo | undefined {
   if (status.status === "offline") {
-    return { status, probedAt: now, offlineSince: previous?.offlineSince ?? now };
+    // A start in the future means the clock moved back: count from now.
+    const since = previous?.offlineSince ?? now;
+    return { status, probedAt: now, offlineSince: since > now ? now : since };
   }
   const descriptor = status.descriptor;
   if (descriptor === undefined || orchestrationProtocolCompatibilityError(descriptor) !== null) {
