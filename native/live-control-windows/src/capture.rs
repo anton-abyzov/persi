@@ -206,12 +206,13 @@ mod win {
     };
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoIncrementMTAUsage,
-        CoInitializeEx, STREAM_SEEK_CUR,
+        CoInitializeEx, STREAM_SEEK_CUR, STREAM_SEEK_SET,
     };
     use windows::Win32::System::WinRT::Direct3D11::{
         CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
     };
     use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
+    use windows::Win32::UI::Shell::SHCreateMemStream;
     use windows::core::{GUID, HRESULT, IInspectable, Interface};
 
     fn api(e: windows::core::Error) -> CaptureError {
@@ -320,6 +321,10 @@ mod win {
         /// Mask lists from the time they were read (100 ns units), oldest first; a list is kept
         /// only when it differs from the one before.
         history: std::collections::VecDeque<(i64, Vec<Rect>)>,
+        /// Latest protected window handles discovered by `sample`, `FrameArrived`, or `grab`,
+        /// so newly opened windows enter the 4 ms sampler immediately without waiting `REFRESH`.
+        hwnds: Vec<isize>,
+        hwnd_gen: u64,
     }
 
     impl Latest {
@@ -336,25 +341,60 @@ mod win {
                 self.history.pop_front();
             }
         }
+
+        fn sync_hwnds(&mut self, mut next: Vec<isize>) {
+            next.sort_unstable();
+            next.dedup();
+            if self.hwnds != next {
+                self.hwnds = next;
+                self.hwnd_gen = self.hwnd_gen.wrapping_add(1);
+            }
+        }
+
+        fn record_windows(&mut self, at: i64, found: Vec<mask::Window>) {
+            let hwnds: Vec<isize> = found.iter().map(|w| w.hwnd).collect();
+            let rects: Vec<Rect> = found.into_iter().map(|w| w.bounds).collect();
+            self.sync_hwnds(hwnds);
+            self.record(at, rects);
+        }
     }
 
     /// Reads the masked windows' places every few milliseconds until `stop`.
     fn sample(latest: Shared, policy: Policy, stop: Arc<AtomicBool>) {
         let mut hwnds: Vec<isize> = Vec::new();
+        let mut seen_gen: u64 = 0;
         let mut refreshed: Option<Instant> = None;
         while !stop.load(Ordering::SeqCst) {
-            let list = if refreshed.is_none_or(|t| t.elapsed() >= REFRESH) {
+            if let Ok(l) = latest.0.lock() {
+                if l.closed {
+                    return;
+                }
+                if l.hwnd_gen != seen_gen {
+                    hwnds = l.hwnds.clone();
+                    seen_gen = l.hwnd_gen;
+                }
+            }
+            let (list, discovered) = if refreshed.is_none_or(|t| t.elapsed() >= REFRESH) {
                 let found = mask::protected_windows(&policy);
                 hwnds = found.iter().map(|w| w.hwnd).collect();
+                hwnds.sort_unstable();
+                hwnds.dedup();
                 refreshed = Some(Instant::now());
-                found.into_iter().map(|w| w.bounds).collect()
+                (
+                    found.into_iter().map(|w| w.bounds).collect(),
+                    Some(hwnds.clone()),
+                )
             } else {
-                mask::bounds_of(&hwnds)
+                (mask::bounds_of(&hwnds), None)
             };
             let at = now_100ns();
             if let Ok(mut l) = latest.0.lock() {
                 if l.closed {
                     return;
+                }
+                if let Some(next) = discovered {
+                    l.sync_hwnds(next);
+                    seen_gen = l.hwnd_gen;
                 }
                 l.record(at, list);
             }
@@ -432,7 +472,7 @@ mod win {
                                 .SystemRelativeTime()
                                 .map(|t| t.duration)
                                 .unwrap_or_else(|_| now_100ns());
-                            let mask = mask::protected_rects(&handler_policy);
+                            let found = mask::protected_windows(&handler_policy);
                             let read = now_100ns();
                             let (lock, ready) = &*shared;
                             if let Ok(mut l) = lock.lock() {
@@ -449,7 +489,7 @@ mod win {
                                     at,
                                     composed,
                                 });
-                                l.record(read, mask);
+                                l.record_windows(read, found);
                                 ready.notify_all();
                             }
                             Ok(())
@@ -465,7 +505,12 @@ mod win {
                     return Err(api(e));
                 }
             };
-            session.SetIsCursorCaptureEnabled(false).map_err(api)?;
+            if let Err(e) = session.SetIsCursorCaptureEnabled(false) {
+                let _ = session.Close();
+                let _ = pool.RemoveFrameArrived(token);
+                let _ = pool.Close();
+                return Err(api(e));
+            }
             let sampling = Arc::new(AtomicBool::new(false));
             let sampler = {
                 let (latest, policy, stop) = (latest.clone(), policy.clone(), sampling.clone());
@@ -539,13 +584,14 @@ mod win {
             self.grab()
         }
 
-        fn record(&self, list: Vec<Rect>) -> Result<(), CaptureError> {
+        fn record_windows(&self, found: Vec<mask::Window>) -> Result<Vec<Rect>, CaptureError> {
+            let rects: Vec<Rect> = found.iter().map(|w| w.bounds).collect();
             let (lock, _) = &*self.latest;
             let mut l = lock
                 .lock()
                 .map_err(|_| CaptureError::Api("poisoned".into()))?;
-            l.record(now_100ns(), list);
-            Ok(())
+            l.record_windows(now_100ns(), found);
+            Ok(rects)
         }
 
         /// The screen now, masked: the newest delivered frame. While a masked window is moving
@@ -554,8 +600,7 @@ mod win {
         pub fn grab(&mut self) -> Result<Frame, CaptureError> {
             let deadline = Instant::now() + Duration::from_millis(300);
             loop {
-                let before = mask::protected_rects(&self.policy);
-                self.record(before.clone())?;
+                let before = self.record_windows(mask::protected_windows(&self.policy))?;
                 let (frame, seq, at, composed) = {
                     let (lock, _) = &*self.latest;
                     let l = lock
@@ -567,8 +612,7 @@ mod win {
                 let mut out = self.read(&frame, seq, at)?;
                 out.composed = composed;
                 drop(frame);
-                let after = mask::protected_rects(&self.policy);
-                self.record(after.clone())?;
+                let after = self.record_windows(mask::protected_windows(&self.policy))?;
                 if mask::same(&before, &after) {
                     let cover = {
                         let (lock, _) = &*self.latest;
@@ -806,13 +850,8 @@ mod win {
                     WICBitmapPaletteTypeCustom,
                 )
                 .map_err(api)?;
-            // A JPEG is never larger than its raw pixels plus headers.
-            let mut out = vec![0u8; width as usize * height as usize * 3 + 64 * 1024];
-            let stream = factory.CreateStream().map_err(api)?;
-            // WIC writes into this memory through the pointer the slice carries; `out` is not
-            // touched again until the encoder is done.
-            let target = std::slice::from_raw_parts(out.as_mut_ptr(), out.len());
-            stream.InitializeFromMemory(target).map_err(api)?;
+            let stream = SHCreateMemStream(None)
+                .ok_or_else(|| CaptureError::Api("SHCreateMemStream failed".into()))?;
             let encoder: IWICBitmapEncoder = factory
                 .CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())
                 .map_err(api)?;
@@ -824,6 +863,9 @@ mod win {
             create(encoder.as_raw(), &mut raw, std::ptr::null_mut())
                 .ok()
                 .map_err(api)?;
+            if raw.is_null() {
+                return Err(CaptureError::Api("WIC CreateNewFrame returned null".into()));
+            }
             let frame = IWICBitmapFrameEncode::from_raw(raw);
             let init: FrameInitialize = slot(frame.as_raw(), FRAME_INITIALIZE);
             init(frame.as_raw(), std::ptr::null_mut())
@@ -837,11 +879,31 @@ mod win {
                 .map_err(api)?;
             frame.Commit().map_err(api)?;
             encoder.Commit().map_err(api)?;
+            drop(frame);
+            drop(encoder);
             let mut len = 0u64;
             stream
                 .Seek(0, STREAM_SEEK_CUR, Some(&mut len))
                 .map_err(api)?;
-            out.truncate(len as usize);
+            stream.Seek(0, STREAM_SEEK_SET, None).map_err(api)?;
+            let total = usize::try_from(len)
+                .map_err(|_| CaptureError::Api("encoded JPEG length overflow".into()))?;
+            let mut out = vec![0u8; total];
+            let mut read_total = 0usize;
+            while read_total < total {
+                let chunk = (total - read_total).min(u32::MAX as usize) as u32;
+                let mut got = 0u32;
+                stream
+                    .Read(out[read_total..].as_mut_ptr().cast(), chunk, Some(&mut got))
+                    .ok()
+                    .map_err(api)?;
+                if got == 0 {
+                    return Err(CaptureError::Api(
+                        "short read from WIC memory stream".into(),
+                    ));
+                }
+                read_total += got as usize;
+            }
             Ok(out)
         }
     }

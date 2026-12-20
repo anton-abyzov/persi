@@ -3113,5 +3113,11 @@ describe("Persi Jarvis on Windows: the shared contract (increment 1954)", () => 
     expect(speechBackendOf(null, true, false, false, false, "windows")).toBe("parakeet-v3");
     expect(speechBackendOf(cloud, true, false, false, false, "windows")).toBe("openai-realtime");
     expect(speechBackendOf(cloud, false, false, false, false, "windows")).toBe("parakeet-v3");
+    expect(
+      speechBackendOf({ speechBackend: "openai-live" }, true, false, true, true, "windows"),
+    ).toBe("parakeet-v3");
+    expect(
+      speechBackendOf({ speechBackend: "chatgpt-voice" }, true, false, true, true, "windows"),
+    ).toBe("parakeet-v3");
   });
 });

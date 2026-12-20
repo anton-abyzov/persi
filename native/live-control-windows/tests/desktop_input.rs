@@ -445,7 +445,6 @@ fn acts_in_a_scratch_window_with_the_takeover_rule() {
         "keyboard Raw Input in this process silences every keyboard hook of it"
     );
     let input = Arc::new(Input::new(hooks.clone()));
-    input.set_field_reader(Box::new(persi_live_control::uia::focused_text_len));
     let mut moves = Timings::new("move");
     let mut clicks = Timings::new("click");
     let mut typing = Timings::new("type run");
@@ -481,6 +480,26 @@ fn acts_in_a_scratch_window_with_the_takeover_rule() {
         "a hook stayed silent: {calls:?}"
     );
     assert_eq!(calls.3, 0, "no Raw Input record may confirm a step");
+
+    // Scaled FrameMap::to_physical check: verifies Input::pointer does not double-add +0.5.
+    {
+        let origin = s.point(0.25, 0.25);
+        let bounds =
+            persi_live_control::displays::Rect::new(origin.0 - 200, origin.1 - 100, 400, 200);
+        let scaled = persi_live_control::displays::FrameMap::new(bounds, 200, 100);
+        let frame_pt = (100.0, 50.0);
+        let expected = scaled.to_physical(frame_pt.0, frame_pt.1);
+        let map = |x: f64, y: f64| Some(scaled.to_physical(x, y));
+        let reply = input
+            .act(&json!({"verb":"move","x":frame_pt.0,"y":frame_pt.1}), &map)
+            .json(1);
+        assert_eq!(reply["outcome"], "done", "{reply}");
+        let got = persi_live_control::input::cursor().expect("cursor");
+        assert!(
+            (got.0 - expected.0).abs() <= 1 && (got.1 - expected.1).abs() <= 1,
+            "scaled FrameMap move landed at {got:?}, want {expected:?}"
+        );
+    }
 
     // Move: 24 points inside the edit, each read back within 1 px.
     for i in 0..24 {

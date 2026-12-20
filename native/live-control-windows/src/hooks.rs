@@ -231,6 +231,7 @@ mod windows_hooks {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows::Win32::UI::Input::{
         GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
         RIDEV_INPUTSINK, RIM_TYPEKEYBOARD, RegisterRawInputDevices,
@@ -370,7 +371,13 @@ mod windows_hooks {
                 }
                 match message {
                     WM_KEYDOWN | WM_SYSKEYDOWN => {
-                        let repeat = !current.keys_down.insert(info.vkCode);
+                        let was_down = !current.keys_down.insert(info.vkCode);
+                        // If a keyup was missed across an elevated window or secure desktop,
+                        // Windows reports the key as not physically down when this new press enters
+                        // WH_KEYBOARD_LL, so treat it as a fresh press rather than a stuck repeat.
+                        let repeat = was_down
+                            && (unsafe { GetAsyncKeyState(info.vkCode as i32) } as u16 & 0x8000)
+                                != 0;
                         let injected = info.flags.0 & LLKHF_INJECTED.0 != 0;
                         let escape = info.vkCode == VK_ESCAPE && !repeat && !injected;
                         if !repeat && let Ok(mut n) = current.shared.hook_downs.lock() {

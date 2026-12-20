@@ -2157,7 +2157,11 @@ fn read_reply(v: &Rec, platform: Platform) -> bool {
                 && int(g("version"), 1.0, MAX_ID)
                 && caps.is_some_and(|c| {
                     c.iter().all(|x| {
-                        one_of(CAPABILITIES, Some(x)) || one_of(GESTURE_CAPABILITIES, Some(x))
+                        string(Some(x)).is_some_and(|s| {
+                            !s.is_empty()
+                                && s.len() <= 64
+                                && s.bytes().all(|b| b.is_ascii_alphabetic())
+                        })
                     }) && (0..c.len()).all(|i| (i + 1..c.len()).all(|j| c[i] != c[j]))
                 })
                 && read_permissions(g("permissions"))

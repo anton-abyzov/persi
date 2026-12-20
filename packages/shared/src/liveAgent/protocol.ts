@@ -4038,9 +4038,9 @@ export function speechBackendOf(
   platform: LiveAgentPlatform = "macos",
 ): LiveAgentSpeechBackend {
   if (cloud && config?.speechBackend === "openai-realtime") return "openai-realtime";
+  if (platform === "windows") return LIVE_AGENT_LOCAL_SPEECH_BACKEND;
   if (live && config?.speechBackend === LIVE_AGENT_LIVE_VOICE_BACKEND) return "openai-live";
   if (plan && config?.speechBackend === LIVE_AGENT_PLAN_VOICE_BACKEND) return "chatgpt-voice";
-  if (platform === "windows") return LIVE_AGENT_LOCAL_SPEECH_BACKEND;
   if (local && config?.speechBackend === LIVE_AGENT_LOCAL_SPEECH_BACKEND) return "parakeet-v3";
   return "apple";
 }
