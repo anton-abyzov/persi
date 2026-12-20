@@ -5800,6 +5800,8 @@ export const ru: PhraseCatalog = {
   "Add one": "Добавить",
   "+{n} more": "ещё {n}",
   "Ready once an agent is signed in.": "Будет готово, когда агент войдёт в систему.",
+  "A thread on Daily stays on Daily when its model runs out.":
+    "Тред на треке «Ежедневно» остаётся на этом треке, когда его модель исчерпает лимит.",
   // 1398: the first feature guide and its offer.
   "Your first feature": "Ваша первая функция",
   "Turn SpecWeave on": "Включить SpecWeave",

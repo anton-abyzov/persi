@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **See your models during setup.** The Agents step of first-run setup shows a **Models** block for each computer: the Daily, Complex and Review tracks in order, fitted to the agents that are ready. **Change** opens the tracks editor for that computer. Under a Daily list, one sentence now says what happens at a limit: a thread on Daily stays on Daily when its model runs out. [Welcome wizard](docs/user/welcome-wizard.md#models).
+
 - **A failed SpecWeave review moves to another model family.** Persi now installs SpecWeave 3.2.11, whose review step retries with another eligible model family when a reviewer fails or times out, instead of stopping at the first failure. If no eligible reviewer is left, it stops and says why.
 
 - **Avoid adding the same MCP server twice.** Select **Check connectors** to see which servers Claude Code already has through claude.ai. The server list and add review flag matches on that machine. Open **Sign in once** on a web server’s row to copy each tool’s command.

@@ -5803,6 +5803,8 @@ export const pt: PhraseCatalog = {
   "Add one": "Adicionar um",
   "+{n} more": "+{n} mais",
   "Ready once an agent is signed in.": "Pronto assim que um agente entrar.",
+  "A thread on Daily stays on Daily when its model runs out.":
+    "Uma thread da trilha “Diário” permanece nela quando o modelo atinge o limite.",
   // 1398: the first feature guide and its offer.
   "Your first feature": "Sua primeira funcionalidade",
   "Turn SpecWeave on": "Ativar o SpecWeave",

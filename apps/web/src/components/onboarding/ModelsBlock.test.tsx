@@ -151,6 +151,24 @@ describe("ModelsBlock", () => {
     expect(named("review")).toEqual(["Gemini 4 Neon", "GPT-6.1 Sol"]);
   });
 
+  it("says what happens at a limit only where it holds", () => {
+    const rule = () => host.querySelector("[data-models-rule]");
+    show([claude, codex]);
+    expect(rule()).not.toBeNull();
+    // Muse Code runs no Daily model, and with no agent ready there is no Daily line.
+    show([muse]);
+    expect(rule()).toBeNull();
+    show([signedOut(claude)]);
+    expect(rule()).toBeNull();
+    // On One model a thread follows no track.
+    mocks.config = {
+      providers: [claude, codex],
+      settings: { ...settings, threadModelMode: "model" },
+    };
+    act(() => root.render(<ModelsBlock environmentId={environmentId} machineLabel="This Mac" />));
+    expect(rule()).toBeNull();
+  });
+
   it("follows a sign-in on the step on the next render", () => {
     show([signedOut(claude), signedOut(codex)]);
     expect(host.querySelector("dl")).toBeNull();
