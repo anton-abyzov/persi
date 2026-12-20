@@ -153,6 +153,26 @@ class TranscriptFoldingTest {
         assertEquals(source, TranscriptFolding.conversation(source, TimelineDetail.Verbose, false))
     }
 
+    @Test fun coordinatorCountsOnlyConversationAndDecisions() {
+        val source = listOf(
+            user("human"), edit("edit"), agent("wait", true).copy(agentAttention = "Waiting"),
+            TranscriptRow("plan", Kind.Plan(emptyList())),
+            TranscriptRow("patch", Kind.Tool("Patch", "Tool: apply_patch", "tool", ToolStatus.Running)),
+            TranscriptRow("echo", Kind.Tool("Ask", "Tool: request_user_input", "tool", ToolStatus.Completed)),
+            TranscriptRow("ask", Kind.Question("q", "Proceed?", false)),
+            TranscriptRow("approve", Kind.Approval("a", "Allow?", false)),
+            command("failure", ToolStatus.Failed), reply("answer"),
+        )
+        val expected = listOf("human", "ask", "approve", "failure", "answer")
+        for (count in 1..source.size) {
+            val page = source.take(count)
+            val shown = TranscriptFolding.conversation(page, TimelineDetail.Concise, count < source.size, coordinator = true)
+            assertEquals(page.map { it.id }.filter { it in expected }, shown.map { it.id })
+        }
+        assertEquals(source, TranscriptFolding.conversation(source, TimelineDetail.Verbose, false, coordinator = true))
+        assertEquals(true, edit("edit") in TranscriptFolding.conversation(source, TimelineDetail.Concise, false))
+    }
+
     @Test fun conversationLabelsFailedAndStoppedReceiptsAndKeepsWaitingAgents() {
         val back = Kind.Notice("Worker reported back.")
         val rows = listOf(

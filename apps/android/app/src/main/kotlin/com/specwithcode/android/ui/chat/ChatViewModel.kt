@@ -203,7 +203,7 @@ class ChatViewModel(
             busyRequests = l.busy,
             error = l.error,
             sending = l.sending,
-            rows = TranscriptFolding.conversation(chat.rows, detail, running, l.expandedFolds),
+            rows = TranscriptFolding.conversation(chat.rows, detail, running, l.expandedFolds, coordinator = target !is ChatTarget.Thread),
             detail = detail,
             ownDetail = details.hasOwn(detailKey),
             defaultDetail = details.default,

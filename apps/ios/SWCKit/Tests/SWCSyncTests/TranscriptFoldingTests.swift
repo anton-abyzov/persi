@@ -183,6 +183,28 @@ import Testing
     #expect(TimelineDetail.stored(in: defaults) == .normal)
   }
 
+  @Test func coordinatorCountsOnlyConversationAndDecisions() {
+    var waiting = TranscriptRow(id: "wait", kind: .subagent(title: "Review", child: nil))
+    waiting.agentAttention = "Waiting"
+    let source = [
+      user("human"), edit("edit"), waiting,
+      TranscriptRow(id: "plan", kind: .plan(steps: [])),
+      TranscriptRow(id: "patch", kind: .tool(title: "Patch", detail: "Tool: apply_patch", symbol: "tool", status: .running)),
+      TranscriptRow(id: "echo", kind: .tool(title: "Ask", detail: "Tool: request_user_input", symbol: "tool", status: .completed)),
+      TranscriptRow(id: "ask", kind: .question(requestId: "q", prompt: "Proceed?", resolved: false)),
+      TranscriptRow(id: "approve", kind: .approval(requestId: "a", prompt: "Allow?", resolved: false)),
+      command("failure", status: .failed), reply("answer")
+    ]
+    let expected = ["human", "ask", "approve", "failure", "answer"]
+    for count in 1...source.count {
+      let page = Array(source.prefix(count))
+      let shown = TranscriptFolding.conversation(page, detail: .concise, isRunning: count < source.count, coordinator: true)
+      #expect(shown.map(\.id) == page.map(\.id).filter(expected.contains))
+    }
+    #expect(TranscriptFolding.conversation(source, detail: .verbose, isRunning: false, coordinator: true) == source)
+    #expect(TranscriptFolding.conversation(source, detail: .concise, isRunning: false).contains(edit("edit")))
+  }
+
   @Test func conversationKeepsOnlyAgentsNeedingAttention() {
     let running = TranscriptRow(id: "done", kind: .subagent(title: "Explorer", child: nil))
     var waiting = TranscriptRow(id: "wait", kind: .subagent(title: "Review", child: nil, isRunning: true))

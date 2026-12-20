@@ -218,11 +218,10 @@ private struct ChatScreen: View {
 
   // MARK: Transcript
 
-  /// The rows at this chat's Show level (its thread's own, else the phone's
-  /// default): Results only and Folded steps fold each turn's steps behind one
-  /// row; Everything shows them all. A transcript cached mid-run shows settled.
+  /// Filter before the history window counts rows. Both project and personal
+  /// coordinators use the same Results only rules.
   private var visibleRows: [TranscriptRow] {
-    TranscriptFolding.conversation(session.rows, detail: model.timelineDetail(for: target), isRunning: session.showsRunning, expandedFolds: expandedFolds)
+    TranscriptFolding.conversation(session.rows, detail: model.timelineDetail(for: target), isRunning: session.showsRunning, expandedFolds: expandedFolds, coordinator: target.projectRef != nil)
   }
 
   private var transcript: some View {

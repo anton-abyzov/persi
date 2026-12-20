@@ -85,7 +85,7 @@ object TranscriptFolding {
     }
 
     /** The same projection feeds the page target and LazyColumn. */
-    fun conversation(source: List<TranscriptRow>, detail: TimelineDetail, running: Boolean, expanded: Set<String> = emptySet()): List<TranscriptRow> {
+    fun conversation(source: List<TranscriptRow>, detail: TimelineDetail, running: Boolean, expanded: Set<String> = emptySet(), coordinator: Boolean = false): List<TranscriptRow> {
         if (detail != TimelineDetail.Concise) return rows(source, detail, running, expanded)
         val successful = mutableSetOf<String>()
         val notices = mutableSetOf<String>()
@@ -106,11 +106,14 @@ object TranscriptFolding {
                     if (kind.symbol == "terminal" && kind.status == ToolStatus.Completed) successful += kind.title
                     if (kind.status == ToolStatus.Failed) {
                         if (kind.symbol == "terminal" && kind.title in successful) continue
-                    } else if (kind.symbol != "pencil" && kind.detail !in setOf("Tool: apply_patch", "Tool: request_user_input")) continue
+                    } else if (coordinator || (kind.symbol != "pencil" && kind.detail !in setOf("Tool: apply_patch", "Tool: request_user_input"))) continue
                 }
+                // The actual decision lives on a request card, not the tool or todo row.
+                is Kind.Plan -> if (coordinator) continue
                 is Kind.Reasoning, is Kind.Fold -> continue
                 is Kind.Subagent -> {
                     val status = row.agentAttention ?: continue
+                    if (coordinator && status != "Failed") continue
                     kept += row.copy(kind = kind.copy(title = "$status: ${kind.title}"))
                     notices.clear()
                     continue
