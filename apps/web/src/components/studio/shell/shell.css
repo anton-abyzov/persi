@@ -2955,6 +2955,9 @@ html.dark[data-theme-id]:not([data-theme-id=""])
   background: none;
   font-weight: 400;
 }
+.sws-thread-group[data-older-failures] {
+  margin-top: 0;
+}
 .sws-group-bar-older .sws-group-count {
   margin-left: 0;
 }

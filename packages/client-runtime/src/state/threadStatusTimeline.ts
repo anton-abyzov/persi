@@ -160,9 +160,9 @@ export function buildDependencyTimeline(input: {
   const maxRoots = input.maxRoots ?? 40;
   const groupRank: Record<CanonicalThreadGroup, number> = {
     "Needs you": 0,
-    Working: 1,
-    Waiting: 2,
-    Failed: 3,
+    Failed: 1,
+    Working: 2,
+    Waiting: 3,
     Stopped: 4,
     Unknown: 5,
     Planned: 6,

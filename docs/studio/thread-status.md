@@ -28,7 +28,7 @@ Failed threads never age out, so the Threads pane folds the old ones instead of 
 - Older failures wait behind one `N older` line under those rows. It is folded in every new window and opens in place, with the same row cap. If every failure is older, the group shows its heading and that line only.
 - The `Failed` heading counts every failed thread, recent and older.
 - A search and the unplanned-only list show every failed thread as a row.
-- The failure time is the failed run's completion; for a thread listed under `Failed` because a subagent stalled, that subagent's last activity when it is loaded. It is never earlier than the activity time the pane sorts by, and a failure with no usable time is shown.
+- The failure time is the failed run's completion; for a thread listed under `Failed` because a subagent stalled, the latest activity under that subagent, and the thread is shown when the subagent is not loaded. The Timeline view ranks `Failed` roots second too. It is never earlier than the activity time the pane sorts by, and a failure with no usable time is shown.
 
 This is presentation only: nothing is resolved, archived or hidden by age, and the server has no such rule. The sidebar's group-by-status follows the new order without the fold.
 

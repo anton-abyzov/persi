@@ -59,26 +59,56 @@ export function failureTimeMs(
   ]);
 }
 
-/** One lookup per render from a parent to its stalled children that are loaded here. */
+/** Subagents rarely nest deeply; the cap only stops a malformed cycle. */
+const MAX_DEPTH = 16;
+
+/**
+ * The time function for one render. A parent listed for a stall is dated by the latest
+ * activity anywhere under its stalled children, because a child is listed for a stall
+ * below it too. A stalled child that is not among `shells` leaves the parent undated, so
+ * it is shown rather than folded on a guess.
+ */
 export function failureTimeResolver(
   shells: readonly EnvironmentThreadShell[],
   delegation: ReadonlyMap<string, ThreadDelegationState> | undefined,
 ): (thread: EnvironmentThreadShell) => number {
   let byKey: Map<string, EnvironmentThreadShell> | null = null;
+  let childrenOf: Map<string, EnvironmentThreadShell[]> | null = null;
+  const index = () => {
+    if (byKey !== null && childrenOf !== null) return { byKey, childrenOf };
+    byKey = new Map();
+    childrenOf = new Map();
+    for (const shell of shells) {
+      byKey.set(`${shell.environmentId}:${shell.id}`, shell);
+      const parentId = shell.lineage?.parentThreadId;
+      if (!parentId) continue;
+      const parentKey = `${shell.environmentId}:${parentId}`;
+      const siblings = childrenOf.get(parentKey);
+      if (siblings) siblings.push(shell);
+      else childrenOf.set(parentKey, [shell]);
+    }
+    return { byKey, childrenOf };
+  };
   return (thread) => {
     const stalled = delegation?.get(`${thread.environmentId}:${thread.id}`)?.stalled ?? [];
-    if (stalled.length === 0) return failureTimeMs(thread);
-    if (byKey === null) {
-      byKey = new Map();
-      for (const shell of shells) byKey.set(`${shell.environmentId}:${shell.id}`, shell);
-    }
-    const children: EnvironmentThreadShell[] = [];
+    if (stalled.length === 0 || thread.runtime?.status === "failed") return failureTimeMs(thread);
+    const loaded = index();
+    const subtree: EnvironmentThreadShell[] = [];
+    const seen = new Set<string>([thread.id]);
+    const collect = (shell: EnvironmentThreadShell, depth: number) => {
+      if (seen.has(shell.id) || depth > MAX_DEPTH) return;
+      seen.add(shell.id);
+      subtree.push(shell);
+      for (const child of loaded.childrenOf.get(`${shell.environmentId}:${shell.id}`) ?? [])
+        collect(child, depth + 1);
+    };
     for (const entry of stalled) {
       // A child is listed on its parent's machine.
-      const child = byKey.get(`${thread.environmentId}:${entry.threadId}`);
-      if (child) children.push(child);
+      const child = loaded.byKey.get(`${thread.environmentId}:${entry.threadId}`);
+      if (!child) return Number.NaN;
+      collect(child, 1);
     }
-    return failureTimeMs(thread, children);
+    return failureTimeMs(thread, subtree);
   };
 }
 

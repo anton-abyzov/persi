@@ -172,8 +172,28 @@ describe("failureTimeMs", () => {
       ],
     ]);
     expect(failureTimeResolver([parent, child], delegation)(parent)).toBe(NOW - 2 * DAY);
-    // The child is not loaded in this window: the parent's own run dates it.
-    expect(failureTimeResolver([parent], delegation)(parent)).toBe(NOW - 10 * DAY);
+    // The child is not loaded in this window: nothing dates the stall, so it is not folded.
+    expect(failureTimeResolver([parent], delegation)(parent)).toBeNaN();
+    const group: ThreadPaneGroup = { group: "Failed", threads: [parent] };
+    expect(
+      foldOlderFailures([group], {
+        nowMs: NOW,
+        timeOf: failureTimeResolver([parent], delegation),
+      }),
+    ).toHaveLength(1);
+    // The child is listed for a stall below it: the grandchild's activity dates the parent.
+    const quietChild = thread("child", { updatedAt: ago(10 * DAY) });
+    const grandchild = thread("grandchild", {
+      lineage: {
+        parentThreadId: "child",
+        relationshipToParent: "subagent",
+        rootThreadId: "parent",
+      },
+      activeRunActivityAt: ago(DAY),
+    } as unknown as Partial<EnvironmentThreadShell>);
+    expect(failureTimeResolver([parent, quietChild, grandchild], delegation)(parent)).toBe(
+      NOW - DAY,
+    );
     // A failed run is dated by itself, whatever a child did since.
     const failedParent = failed("parent", 10 * DAY);
     expect(failureTimeResolver([failedParent, child], delegation)(failedParent)).toBe(
