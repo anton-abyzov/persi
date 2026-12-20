@@ -5260,6 +5260,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         "--show-current",
       ])).stdout.trim();
       expect(worktreeBranch).toBe("feature/pr-worktree");
+      // Restore finds the repository by the owner record once the folder is gone.
+      const worktreePath = result.worktreePath as string;
+      const record = NodePath.join(
+        NodePath.dirname(worktreePath),
+        `.${NodePath.basename(worktreePath)}.worktree-origin.json`,
+      );
+      expect(JSON.parse(NodeFS.readFileSync(record, "utf8"))).toMatchObject({
+        version: 1,
+        repository: repoDir,
+        branch: "feature/pr-worktree",
+      });
     }),
   );
 

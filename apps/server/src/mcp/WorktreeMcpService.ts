@@ -35,6 +35,8 @@ import * as DeclaredRepositories from "../project/DeclaredRepositories.ts";
 import { addRepositoryToThread } from "../project/ThreadRepositories.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import { projectUsesWorktrees } from "./toolkits/project/launchWorkspace.ts";
+import { removeWorktreeOrigin } from "../worktreeOrigin.ts";
+import { recordWorktreeOrigin } from "../worktreeOriginRecord.ts";
 
 export class WorktreeMcpService extends Context.Service<
   WorktreeMcpService,
@@ -324,6 +326,23 @@ const make = Effect.gen(function* () {
             .pipe(asOperationFailed("Unable to create the worktree")),
         );
         const worktreePath = worktree.worktree.path;
+        // Which repository a folder in Persi's worktrees directory came from,
+        // for restore after it is gone; a path the caller chose is its own.
+        if (input.path === undefined && Option.isSome(fileSystem))
+          yield* fileSystem.value.exists(worktreePath).pipe(
+            Effect.flatMap((made) =>
+              made
+                ? recordWorktreeOrigin(
+                    worktreePath,
+                    { repository: projectCwd, branch: worktree.worktree.refName, baseRef },
+                    { replace: true },
+                  )
+                : Effect.void,
+            ),
+            Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+            Effect.provideService(Path.Path, path),
+            Effect.ignore,
+          );
 
         // Shared shape for "the handoff already succeeded, so report the failure
         // in the result instead of failing the call" (continuation, setup script).
@@ -350,6 +369,15 @@ const make = Effect.gen(function* () {
                   force: true,
                 }),
               ),
+            ),
+            Effect.andThen(
+              Option.isSome(fileSystem)
+                ? removeWorktreeOrigin(worktreePath).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+                    Effect.provideService(Path.Path, path),
+                    Effect.ignore,
+                  )
+                : Effect.void,
             ),
           ),
         ).pipe(Effect.ignoreCause({ log: true }));

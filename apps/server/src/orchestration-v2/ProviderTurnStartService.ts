@@ -61,6 +61,7 @@ import * as Schema from "effect/Schema";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { projectBoardLeaseKey, withWorkspaceLease } from "../workspace/workspaceLease.ts";
+import * as ProjectFormerRoots from "../project/ProjectFormerRoots.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
@@ -126,6 +127,12 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import { missedBeforeRun } from "./startOnlyDispatch.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ThreadWorkspaceRestore from "./ThreadWorkspaceRestore.ts";
+import {
+  canStartOnFreshBranch,
+  missingWorktreeBranchMessage,
+  unreachableOwnerMessage,
+} from "./missingWorktreeFreshStart.ts";
+import { readWorktreeSet } from "../worktreeSet.ts";
 import { withWorktreeFolderLease } from "../git/worktreeOwnership.ts";
 import {
   isRestartNoteContinuation,
@@ -165,24 +172,6 @@ function workspaceMissingCause(error: unknown): ProviderWorkspaceMissingError | 
       typeof current === "object" ? (current as { readonly cause?: unknown }).cause : undefined;
   }
   return undefined;
-}
-
-/**
- * Says what was lost and what recovers it. The folder is never recreated from
- * another branch: that would hand the thread different files than it worked
- * on, so the user restores the branch or moves the work to a new thread.
- */
-export function missingWorktreeBranchMessage(input: {
-  readonly worktreePath: string;
-  readonly branch: string;
-}): string {
-  return (
-    `This thread's folder ${input.worktreePath} was deleted outside Persi, ` +
-    `and its branch ${input.branch} no longer exists, so Persi can't restore it. ` +
-    "Sending again or switching models will fail the same way. " +
-    `To continue here, recreate the branch at the commit it was on (git branch ${input.branch} <commit>) ` +
-    "and send again. Otherwise continue the work in a new thread."
-  );
 }
 
 export interface ProviderTurnStartServiceV2Shape {
@@ -339,6 +328,7 @@ export const layer: Layer.Layer<
     const repositorySyncRuntime = yield* makeRepositorySyncRuntime;
     const fileSystem = yield* FileSystem.FileSystem;
     const projects = yield* ProjectService.ProjectService;
+    const readFormerRoots = yield* ProjectFormerRoots.makeReader;
     const worktreeRestoreContext = yield* Effect.context<
       FileSystem.FileSystem | Path.Path | GitWorkflowService.GitWorkflowService
     >();
@@ -710,6 +700,8 @@ export const layer: Layer.Layer<
       // A failed recreate may be transient (a git lock, a concurrent
       // worktree add), so a folder still missing after one keeps its retries.
       let recreateAttempted = false;
+      // The folder's recorded repository was not there: said when the start settles.
+      let unreachableOwner = null as string | null;
       if (worktreePath !== null && branch !== null) {
         const checkAndRestore = Effect.gen(function* () {
           const exists = yield* fileSystem
@@ -729,12 +721,57 @@ export const layer: Layer.Layer<
             worktreePath,
             branch,
           });
-          return yield* ThreadWorkspaceRestore.restoreMissingWorktree({
+          const outcome = yield* ThreadWorkspaceRestore.restoreMissingWorktree({
             threadId: projection.thread.id,
             worktreePath,
             branch,
             workspaceRoot,
+            formerRoots: yield* readFormerRoots({
+              projectId: projection.thread.projectId,
+              currentRoot: workspaceRoot,
+            }),
           }).pipe(Effect.provide(worktreeRestoreContext));
+          if (outcome._tag === "OwnerUnreachable") unreachableOwner = outcome.repository;
+          // A thread that never ran has nothing on its branch to lose, so it
+          // starts in a new folder at the same path, in the repository that
+          // owns it, instead of being refused. Never for a worktree set,
+          // which restores each member itself.
+          if (
+            outcome._tag !== "BranchMissing" ||
+            outcome.ownerRepository === null ||
+            !(yield* ThreadWorkspaceRestore.repositoryInProject(
+              outcome.ownerRepository,
+              workspaceRoot,
+            ).pipe(Effect.provide(worktreeRestoreContext))) ||
+            !canStartOnFreshBranch({ ...projection, currentRunId: run.id }) ||
+            (yield* readWorktreeSet(worktreePath).pipe(Effect.provide(worktreeRestoreContext))) !==
+              null
+          )
+            return outcome;
+          const fresh = yield* ThreadWorkspaceRestore.recreateOnFreshBranch({
+            threadId: projection.thread.id,
+            worktreePath,
+            branch,
+            repository: outcome.ownerRepository,
+          }).pipe(Effect.provide(worktreeRestoreContext));
+          if (fresh._tag === "Failed") {
+            yield* Effect.logWarning("could not start a fresh folder", {
+              threadId: projection.thread.id,
+              worktreePath,
+              branch,
+              repository: fresh.repository,
+              error: fresh.error instanceof Error ? fresh.error.message : String(fresh.error),
+            });
+            return outcome;
+          }
+          yield* Effect.logInfo("started a fresh folder", {
+            threadId: projection.thread.id,
+            worktreePath,
+            branch,
+            base: fresh.baseRef,
+            repository: fresh.repository,
+          });
+          return fresh;
         });
         // The cleanup sweep removes a folder under the lease on its resolved and
         // real path, so the check and restore wait for a removal in progress
@@ -765,7 +802,12 @@ export const layer: Layer.Layer<
                   class: "validation_error",
                   code: ORCHESTRATION_V2_WORKSPACE_BRANCH_MISSING_FAILURE_CODE,
                   retryable: false,
-                  message: missingWorktreeBranchMessage({ worktreePath, branch }),
+                  message: missingWorktreeBranchMessage({
+                    worktreePath,
+                    branch,
+                    checkedRepositories: restored.checkedRepositories,
+                    ownerRecord: restored.ownerRecord,
+                  }),
                 }),
               },
               providerThreadUpdate: {
@@ -977,7 +1019,10 @@ export const layer: Layer.Layer<
               class: "validation_error",
               code: ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE,
               retryable: false,
-              message: workspaceMissing.message,
+              message:
+                unreachableOwner !== null && worktreePath !== null && branch !== null
+                  ? unreachableOwnerMessage({ worktreePath, branch, repository: unreachableOwner })
+                  : workspaceMissing.message,
             }),
           },
           providerThreadUpdate: {

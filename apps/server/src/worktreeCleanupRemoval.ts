@@ -12,14 +12,15 @@ import * as NodeFSP from "node:fs/promises";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import type * as Path from "effect/Path";
+import * as Path from "effect/Path";
 import * as Random from "effect/Random";
 
 import type * as GitManager from "./git/GitManager.ts";
 import { checkWorktreeRegistration } from "./git/worktreeRegistration.ts";
 import { dependencyInstallPaths } from "./orphanWorktrees.ts";
+import { keepWorktreeOwnerRecord } from "./worktreeOriginRecord.ts";
 import type * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import {
   entriesOutsideMembers,
@@ -826,6 +827,33 @@ export function makeRemoval(deps: {
   );
 
   /**
+   * A single worktree's owner record exists before Git removes the folder:
+   * written from the repository its registration names (checked against the
+   * assessment's just before), or one already there. A record naming another
+   * repository is replaced: git's registration is where the branch lives, and
+   * a stale record would send the next restore to the wrong clone. False
+   * when no record naming that repository is there afterwards; the worktree
+   * then stays. A set keeps its manifest, and a folder with no branch has
+   * nothing a record would bring back.
+   */
+  const keepOwnerRecord = Effect.fn("WorktreeCleanupSweep.keepOwnerRecord")(
+    function* (assessment: Assessment, state: MemberState) {
+      if (
+        assessment.members.length !== 1 ||
+        state.member.relativePath !== "" ||
+        state.member.repository !== ""
+      )
+        return true;
+      const branch = state.git?.branch ?? assessment.chatBranch;
+      if (branch === null) return true;
+      return yield* keepWorktreeOwnerRecord(state.path, { repository: state.repository, branch });
+    },
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, path),
+    Effect.orElseSucceed(() => false),
+  );
+
+  /**
    * Removes the members deepest first without force, stopping at the first
    * that changed or that Git could not remove, then removes the folders left
    * empty. Branches and the manifest stay.
@@ -932,6 +960,9 @@ export function makeRemoval(deps: {
       // branch deleted elsewhere meanwhile loses nothing.
       if (!(yield* keepReflog(state, target)))
         return yield* keepAside("Its history could not be kept");
+      // Restore finds the repository by the owner record once the folder is gone.
+      if (!(yield* keepOwnerRecord(assessment, state)))
+        return yield* keepAside("Its owner record could not be written");
       // Last: a process holding a file open in it, even one started outside
       // the folder, could still write after the readings above.
       const realTarget = (yield* realOrNull(target)) ?? target;

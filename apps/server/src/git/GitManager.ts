@@ -92,6 +92,7 @@ import type { GitManagerServiceError } from "@specweave-studio/contracts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import { detectPrTemplate } from "../sourceControl/PrTemplateDetection.ts";
+import { recordWorktreeOrigin } from "../worktreeOriginRecord.ts";
 import type { ChangeRequest } from "@specweave-studio/contracts";
 
 export interface GitActionProgressReporter {
@@ -2922,6 +2923,15 @@ export const make = Effect.gen(function* () {
             Effect.orElseSucceed(() => null),
           ),
         },
+      );
+      // Which repository the folder came from, for restore after it is gone.
+      yield* recordWorktreeOrigin(
+        worktree.worktree.path,
+        { repository: input.cwd, branch: worktree.worktree.refName },
+        { replace: true },
+      ).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
       );
       yield* ensureExistingWorktreeUpstream(worktree.worktree.path);
       yield* maybeRunSetupScript(worktree.worktree.path);
