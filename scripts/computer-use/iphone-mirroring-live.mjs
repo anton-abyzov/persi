@@ -333,10 +333,11 @@ export async function liveDeps({ client, scratch, saveScreenshots, outDir }) {
     picture: async (image, region) => {
       const source = Buffer.from(image, "base64");
       const meta = await sharp(source).metadata();
+      // Only the part of the window the screenshot holds; none, no picture.
       const left = Math.max(0, region.x);
       const top = Math.max(0, region.y);
-      const width = Math.min(region.width, meta.width - left);
-      const height = Math.min(region.height, meta.height - top);
+      const width = Math.min(meta.width, region.x + region.width) - left;
+      const height = Math.min(meta.height, region.y + region.height) - top;
       if (width <= 0 || height <= 0) return undefined;
       const { data, info } = await sharp(source)
         .extract({ left, top, width, height })

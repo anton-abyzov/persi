@@ -638,6 +638,26 @@ describe("dry run", () => {
     expect(unsure.lines.at(-1)).toMatch(/^Result: INVALID \(could not judge type "x@y#h"/);
   });
 
+  it("fails wrong text in a search the home key left open, whose pictures match", async () => {
+    // Before "QHBR" neither the home key (cmd+1 number 3) nor cmd+3 (number 3)
+    // arrives: the search of the sample before stays open, so the picture taken
+    // "on the home screen" is a search, and so is the one after typing.
+    const phone = simulatedPhone({
+      homeMisses: (n) => n === 3,
+      spotlightMisses: (n) => n === 3,
+    });
+    const call = phone.deps.call;
+    phone.deps.call = (tool, args) =>
+      tool === "computer_type" && args.text === "QHBR"
+        ? call(tool, { text: "QHBX" })
+        : call(tool, args);
+    const result = await runCheck(phone.deps);
+    expect(result.lines).toContainEqual(
+      expect.stringMatching(/^FAIL type "QHBR": not shown as typed/),
+    );
+    expect(result.lines.some((entry) => /type "QHBR".*no search field/.test(entry))).toBe(false);
+  });
+
   it("taps the app's result when Return leaves Spotlight up, outside the counted clicks", async () => {
     const phone = simulatedPhone({ deadReturn: true, suggestion: true });
     const result = await runCheck(phone.deps);
@@ -1037,8 +1057,10 @@ describe("judging the screen", () => {
     // Nothing to compare, or another grid, is never the same picture.
     expect(samePicture(undefined, home)).toBe(false);
     expect(samePicture(home, { width: 2, height: 2, data: new Uint8Array(4) })).toBe(false);
+    const inside = { width: -2, height: -2, data: new Uint8Array(4) };
+    expect(samePicture(inside, inside)).toBe(false);
     // Its limit: two open searches with different text read as one picture, so
-    // it only says "no search field" next to a picture taken on the home screen.
+    // the check also needs the picture to stay through a home key, which closes a search.
     expect(samePicture(field, wrong)).toBe(true);
   });
 

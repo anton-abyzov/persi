@@ -88,6 +88,12 @@ describe("the window's picture", () => {
     expect(home.data).toHaveLength(PICTURE_GRID.width * PICTURE_GRID.height);
     expect(samePicture(home, await deps.picture(await shot(false), window))).toBe(true);
     expect(samePicture(home, await deps.picture(await shot(true), window))).toBe(false);
-    expect(await deps.picture(await shot(false), { ...window, x: 900 })).toBeUndefined();
+    for (const x of [900, -500]) {
+      expect(await deps.picture(await shot(false), { ...window, x })).toBeUndefined();
+    }
+    // A window partly off the screenshot is cut at its own edge, not filled from beside it.
+    const cut = await deps.picture(await shot(false), { ...window, x: -100 });
+    const part = await deps.picture(await shot(false), { ...window, x: 0, width: 241 });
+    expect(samePicture(cut, part)).toBe(true);
   });
 });

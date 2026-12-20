@@ -142,8 +142,9 @@ export const SAME_PICTURE = { mean: 1, changed: 0.01 };
  * that changed; undefined when they cannot be compared.
  */
 export function pictureDifference(a, b) {
-  const size = a?.width * a?.height;
-  if (!(size > 0) || a.width !== b?.width || a.height !== b?.height) return undefined;
+  if (!(a?.width > 0 && a.height > 0)) return undefined;
+  if (a.width !== b?.width || a.height !== b.height) return undefined;
+  const size = a.width * a.height;
   if (a.data?.length !== size || b.data?.length !== size) return undefined;
   let sum = 0;
   let changed = 0;
@@ -159,9 +160,10 @@ export function pictureDifference(a, b) {
  * Whether two pictures show the same screen. It tells the home screen from a
  * search field over it, whatever text recognition read. It cannot tell two
  * open searches apart (typed text moves the mean by about 0.2), so it means
- * "no search field" only next to a picture known to be the home screen's; and
- * a home screen that redrew a widget or the wallpaper between the two is not
- * recognised. Pictures that cannot be compared are never the same.
+ * "no search field" only when the picture also stays the same through a home
+ * key, which closes a search; and a home screen that redrew a widget or the
+ * wallpaper between the two is not recognised. Pictures that cannot be
+ * compared are never the same.
  */
 export function samePicture(a, b) {
   const difference = pictureDifference(a, b);

@@ -26,7 +26,8 @@ const WIDGET_READINGS = ["-Out in St.", "FOut in St.", "COut in SI"];
  * callPx: how far each computer_scroll call moves the list, whatever its notches.
  * overlays: other apps' windows over the Mirroring window, as deps.window reports them.
  * widgetNoise: the home screen shows a widget whose caption reads differently
- * on every reading, while its picture stays the same.
+ * on every reading, while its picture stays the same. homeMisses: called with
+ * the number of each cmd+1; true leaves the phone on what it shows.
  */
 export function simulatedPhone({
   missClick,
@@ -48,6 +49,7 @@ export function simulatedPhone({
   overlays = [],
   timerNoise = false,
   widgetNoise = false,
+  homeMisses,
   pillExpands,
   // Called with the number of each input call: "refuse" puts SpecWithCode in
   // front first (the product refuses, nothing sent); "partway" sends it, then
@@ -184,6 +186,7 @@ export function simulatedPhone({
   const APPS = new Set(["Clock", "Settings"]);
   let inputs = 0;
   let spotlights = 0;
+  let homes = 0;
   const call = async (tool, args) => {
     state.calls.push(tool);
     if (
@@ -219,8 +222,9 @@ export function simulatedPhone({
       case "computer_screenshot":
         return { ...done(), image: "simulated" };
       case "computer_key": {
-        if (args.keys === "cmd+1") state.app = "home";
-        else if (args.keys === "cmd+3") {
+        if (args.keys === "cmd+1") {
+          if (!homeMisses?.(++homes)) state.app = "home";
+        } else if (args.keys === "cmd+3") {
           if (spotlightMisses?.(++spotlights)) return done();
           state.app = "spotlight";
           if (!keepsQuery) state.query = "";
