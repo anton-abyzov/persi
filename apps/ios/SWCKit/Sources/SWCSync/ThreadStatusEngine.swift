@@ -45,6 +45,9 @@ public enum ThreadStatusEngine {
     let coordinatorIds = Set(machine.coordinators.values)
     let dependencies = StatusDependencies(shells: shells, order: order, coordinatorIds: coordinatorIds, unreachable: unreachable, now: now)
     // Every listed thread is an attention root, as is each project's coordinator.
+    // The desktop roots a person's own thread only where its pane lists it (a
+    // linked project); the phone lists those threads everywhere, so a
+    // subagent's ask always reaches the thread the person sees.
     var roots: [String: String?] = [:]
     for id in listed { roots[id] = shells[id].flatMap { machine.coordinators[$0.shell.projectId] } }
     for (_, coordinator) in machine.coordinators where shells[coordinator] != nil { roots[coordinator] = coordinator }

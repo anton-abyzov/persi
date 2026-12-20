@@ -943,7 +943,9 @@ import SWCWire
     #expect(states["w"] == .working)
     #expect(states["l"] == .waiting)
     #expect(states["q"] == .needsYou)
-    #expect(project.workingCount == 2)
+    // Working and waiting are counted apart, as the desktop sidebar does.
+    #expect(project.workingCount == 1)
+    #expect(project.waitingCount == 1)
     #expect(project.hasUnread)
     #expect(project.machineLabel == "ENV")
   }

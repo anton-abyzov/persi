@@ -306,6 +306,13 @@ public enum ShellSummaries {
       return rows
     }
 
+    /// When to build again so rows that change with time alone are redrawn:
+    /// the earliest time a machine's rows may change, a second late so the
+    /// boundary has passed. Nil when nothing will change with time.
+    public func nextWake(after now: Date) -> Date? {
+      entries.values.compactMap(\.until).filter { $0 > now }.min().map { $0.addingTimeInterval(1) }
+    }
+
     /// Forgets machines the last build did not visit.
     func finish() {
       entries = entries.filter { used.contains($0.key) }
@@ -584,6 +591,7 @@ public enum ShellSummaries {
     // Automated only when no machine holds it as the person's own.
     summary.isAutomated = copies.allSatisfy { $0.summary.isAutomated }
     summary.workingCount = copies.reduce(0) { $0 + $1.summary.workingCount }
+    summary.waitingCount = copies.reduce(0) { $0 + $1.summary.waitingCount }
     summary.hasUnread = copies.contains { $0.summary.hasUnread }
     return (summary, threads)
   }
@@ -778,9 +786,10 @@ public enum ShellSummaries {
       paused: project.isPaused,
       archived: project.isArchived,
       isAutomated: project.isAutomated,
-      workingCount: threads.count(where: \.countsAsWorking),
+      workingCount: threads.count { $0.state == .working },
       hasUnread: threads.contains { $0.isUnread }
     )
+    summary.waitingCount = threads.count { $0.state == .waiting }
     summary.repositoryPlaces[summary.ref] = repositoryPlace(project)
     summary.machineSettling = machineSettling
     return summary

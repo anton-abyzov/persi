@@ -7,6 +7,8 @@ import SWCWire
 /// whether any dependency is still working, waiting or asking the person.
 /// The desktop's labels, chains and timelines are not ported.
 struct StatusDependencies {
+  /// Peer-wait and obligation targets. A deleted thread is left out, as the
+  /// desktop's graph leaves it out: a wait on it is unresolved, so waiting.
   let shells: [String: StatusShell]
   /// Nested subagents by parent id, in shell order (`lineageIndex`).
   let children: [String: [StatusShell]]
@@ -15,7 +17,7 @@ struct StatusDependencies {
   let now: Date
 
   init(shells: [String: StatusShell], order: [StatusShell], coordinatorIds: Set<String>, unreachable: Set<String>, now: Date) {
-    self.shells = shells
+    self.shells = shells.filter { !$0.value.isDeleted }
     self.coordinatorIds = coordinatorIds
     self.unreachable = unreachable
     self.now = now

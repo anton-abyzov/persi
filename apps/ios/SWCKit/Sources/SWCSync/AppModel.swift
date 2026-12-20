@@ -155,9 +155,11 @@ public struct ProjectSummary: Identifiable, Hashable, Sendable {
   public var archived: Bool
   /// Made by a check or agent for itself; listed under "Automated", apart from the person's projects.
   public var isAutomated: Bool
-  /// Threads of this project the desktop calls working or waiting: the
-  /// row's spinner and "N working" only tell working from not working.
+  /// Threads of this project the desktop calls working, as its sidebar
+  /// counts them: the row's spinner and "N working".
   public var workingCount: Int
+  /// Threads of this project the desktop calls waiting: "N waiting".
+  public var waitingCount: Int = 0
   public var hasUnread: Bool
   /// Each machine's copy of a project linked across machines, coordinator
   /// first. Empty for a project on one machine.

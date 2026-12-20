@@ -456,6 +456,7 @@ struct ProjectStatusGlyphs: View {
   static func spoken(_ project: ProjectSummary) -> String {
     var parts: [String] = []
     if project.workingCount > 0 { parts.append("\(project.workingCount) working") }
+    if project.waitingCount > 0 { parts.append("\(project.waitingCount) waiting") }
     if project.hasUnread { parts.append("Unread") }
     if project.paused { parts.append("Paused") }
     if project.showsMachineOffline { parts.append("\(project.machineLabel) offline") }

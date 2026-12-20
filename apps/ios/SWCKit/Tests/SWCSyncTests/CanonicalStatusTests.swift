@@ -260,6 +260,29 @@ import SWCWire
     #expect(cache.summarized["env"] == 2)
   }
 
+  /// The phone builds again when time alone can move a row, a second after
+  /// the boundary, so a quiet fleet still sees a snooze end.
+  @Test func theNextWakeIsTheEarliestTimeARowCanChange() throws {
+    var snoozed = try TestData.thread(id: "thr_snoozed")
+    snoozed.latestRunId = "run-s"
+    snoozed.status = .completed
+    snoozed.snoozedUntil = Self.now.addingTimeInterval(300)
+    var quiet = try TestData.thread(id: "thr_quiet")
+    quiet.latestRunId = "run-q"
+    quiet.status = .completed
+    let cache = ShellSummaries.Cache()
+    func build(_ threads: [ThreadShell], at now: Date) throws -> CanonicalThreadState? {
+      let machine = ShellSummaries.Machine(environmentId: "env", label: "Mac", online: true, snapshot: try TestData.shell(threads: threads))
+      let rows = ShellSummaries.build([machine], cache: cache, now: now).threadsByProject.values.flatMap { $0 }
+      return rows.first { $0.ref.threadId == "thr_snoozed" }?.canonicalState
+    }
+    #expect(try build([snoozed, quiet], at: Self.now) == .paused)
+    let wake = try #require(cache.nextWake(after: Self.now))
+    #expect(wake == Self.now.addingTimeInterval(301))
+    #expect(try build([snoozed, quiet], at: wake) == .finished)
+    #expect(cache.nextWake(after: wake) == nil)
+  }
+
   static func rows(_ threads: [ThreadShell]) throws -> [ThreadSummary] {
     let machine = ShellSummaries.Machine(environmentId: "env", label: "Mac", online: true, snapshot: try TestData.shell(threads: threads))
     return ShellSummaries.build([machine], now: now).threadsByProject.values.flatMap { $0 }

@@ -8,9 +8,9 @@ extension ThreadSummary {
   /// run or a held queue alone is not one.
   public var needsAttention: Bool { state == .needsYou }
 
-  /// For a surface that only tells working from not working (a project
-  /// row's spinner and "N working", the Watch's working flag): the desktop's
-  /// working or waiting. Surfaces that can say more read `state`.
+  /// For a surface that only tells working from not working (the Watch's
+  /// working flag, the "N agents" chip): the desktop's working or waiting.
+  /// Project rows count working and waiting apart, from `state`.
   public var countsAsWorking: Bool { state == .working || state == .waiting }
 }
 

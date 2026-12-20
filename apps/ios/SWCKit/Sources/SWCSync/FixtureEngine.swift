@@ -755,7 +755,8 @@ public final class FixtureEngine: AppEngine {
     func refreshed(_ project: ProjectSummary) -> ProjectSummary {
       var p = project
       let threads = model.threadsByProject[p.ref] ?? []
-      p.workingCount = threads.count(where: \.countsAsWorking)
+      p.workingCount = threads.count { $0.state == .working }
+      p.waitingCount = threads.count { $0.state == .waiting }
       p.hasUnread = threads.contains { $0.isUnread }
       p.machineOnline = online[p.ref.environmentId] ?? false
       p.machineLabel = model.machine(p.ref.environmentId)?.label ?? p.machineLabel

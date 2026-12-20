@@ -143,8 +143,9 @@ import SWCWire
 
   // MARK: Working
 
-  /// A surface that only tells working from not: working or waiting, never
-  /// needs you, failed or finished.
+  /// The Watch and the agents chip only tell working from not: working or
+  /// waiting. A project row counts them apart, as the desktop sidebar and
+  /// Android do: "1 working, 1 waiting".
   @Test func workingCountsAreWorkingOrWaiting() throws {
     let rows = Self.rows([
       try Self.shell("running") { $0.status = .running; $0.activeRunId = "run-running"; $0.updatedAt = WireCoding.parseDate(Self.at)! },
@@ -166,8 +167,44 @@ import SWCWire
       ProjectShell(id: "proj", title: "Counts", workspaceRoot: "/srv/counts", createdAt: Self.at, updatedAt: Self.at),
       environmentId: "env", machineLabel: "Mac", machineOnline: true, threads: rows
     )
-    #expect(project.workingCount == 2)
+    #expect(project.workingCount == 1)
+    #expect(project.waitingCount == 1)
+    #expect(ProjectStatusGlyphs.spoken(project) == "1 working, 1 waiting")
     #expect(Set(rows.filter { WatchBridge.row($0).working }.map(\.ref.threadId)) == ["running", "lead"])
+  }
+
+  // MARK: Attention roots
+
+  /// A subagent's ask reaches the listed thread above it, whoever made that
+  /// thread and whether or not the project is linked: the phone lists a
+  /// person's own threads everywhere, so the ask must show on the row they see.
+  @Test func aSubagentsAskReachesTheListedThreadAboveIt() throws {
+    func asking(_ id: String, under parent: String) throws -> ThreadShell {
+      try Self.shell(id) {
+        $0.lineage = ThreadLineage(parentThreadId: parent, relationshipToParent: .subagent, rootThreadId: parent)
+        $0.status = .waiting
+        $0.activeRunId = "run-\(id)"
+        $0.pendingRuntimeRequest = Self.request()
+        $0.updatedAt = WireCoding.parseDate(Self.at)!
+      }
+    }
+    let threads = [
+      try Self.shell("mine"), try asking("mine-child", under: "mine"),
+      try Self.shell("theirs") { $0.createdBy = .agent }, try asking("theirs-child", under: "theirs"),
+    ]
+    func states(linked: Bool) -> [String: CanonicalThreadState] {
+      var project = ProjectShell(id: "proj", title: "Counts", workspaceRoot: "/srv/counts", createdAt: Self.at, updatedAt: Self.at)
+      if linked {
+        var settings = project.workspaceSettings ?? ProjectWorkspaceSettings()
+        settings.logicalProject = LogicalProject(id: "logical", title: "Counts", coordinatorId: "env")
+        project.workspaceSettings = settings
+      }
+      let machine = ShellSummaries.Machine(environmentId: "env", label: "Mac", online: true, snapshot: ShellSnapshot(threads: threads, projects: [project]))
+      let rows = ShellSummaries.build([machine], now: WireCoding.parseDate(Self.at)!).threadsByProject.values.flatMap { $0 }
+      return Dictionary(uniqueKeysWithValues: rows.map { ($0.ref.threadId, $0.state) })
+    }
+    #expect(states(linked: false) == ["mine": .needsYou, "theirs": .needsYou])
+    #expect(states(linked: true) == ["mine": .needsYou, "theirs": .needsYou])
   }
 
   /// The recents mark waiting as waiting: not working and not quiet.
