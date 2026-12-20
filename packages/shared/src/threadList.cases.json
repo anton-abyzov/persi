@@ -1,5 +1,5 @@
 {
-  "about": "One project's thread list as the desktop and the iPhone must both show it. Web: apps/web/src/studio/threadListCases.test.ts. iPhone: apps/ios/SWCKit/Tests/SWCFeaturesTests/ThreadListCasesTests.swift. The project is a new install's first project after its Claude Code and Codex sessions were imported and the coordinator started one thread.",
+  "about": "One project's thread list as the desktop, the iPhone and Android must all show it, in the desktop's canonical groups (packages/shared/src/threadStatusGroups.json). Web: apps/web/src/studio/threadListCases.test.ts. iPhone: apps/ios/SWCKit/Tests/SWCFeaturesTests/ThreadListCasesTests.swift. The project is a new install's first project after its Claude Code and Codex sessions were imported and the coordinator started one thread.",
   "environmentId": "env_air",
   "projectId": "proj_fresh",
   "providers": [
@@ -23,10 +23,15 @@
     }
   ],
   "attention": [
-    { "name": "provider failure", "status": "failed", "error": "provider_error", "group": "Idle" },
-    { "name": "interrupted with an empty queue", "status": "interrupted", "group": "Idle" },
+    {
+      "name": "provider failure",
+      "status": "failed",
+      "error": "provider_error",
+      "group": "Failed"
+    },
+    { "name": "interrupted with an empty queue", "status": "interrupted", "group": "Stopped" },
     { "name": "follow-up queued after interruption", "status": "queued", "group": "Working" },
-    { "name": "held after Stop", "status": "interrupted", "held": 1, "group": "Idle" },
+    { "name": "held after Stop", "status": "interrupted", "held": 1, "group": "Stopped" },
     {
       "name": "decision survives a failure",
       "status": "failed",
@@ -60,7 +65,7 @@
       "status": "failed",
       "error": "usage_limit",
       "fenced": true,
-      "group": "Idle"
+      "group": "Failed"
     }
   ],
   "threads": [
@@ -99,7 +104,7 @@
       "provider": "claudeAgent",
       "model": "claude-opus-5-5",
       "listed": true,
-      "group": "Idle",
+      "group": "Planned",
       "label": "Claude Code · Opus 5.5"
     },
     {
@@ -129,7 +134,7 @@
       "provider": "codex",
       "model": "gpt-5.5",
       "listed": true,
-      "group": "Idle",
+      "group": "Planned",
       "label": "Codex · GPT-5.5"
     },
     {
@@ -140,7 +145,7 @@
       "provider": "claudeAgent",
       "model": "claude-sonnet-5-5",
       "listed": true,
-      "group": "Idle",
+      "group": "Planned",
       "label": "Claude Code · Sonnet 5.5"
     },
     {
@@ -151,7 +156,7 @@
       "provider": "claudeAgent",
       "model": "claude-opus-5-5[1m]",
       "listed": true,
-      "group": "Idle",
+      "group": "Planned",
       "label": "Claude Code · Opus 5.5"
     },
     {
@@ -162,7 +167,7 @@
       "provider": "claudeAgent",
       "model": "claude-sonnet-4-5-20250929",
       "listed": true,
-      "group": "Idle",
+      "group": "Planned",
       "label": "Claude Code · Sonnet 4.5"
     },
     {
@@ -173,7 +178,7 @@
       "provider": "claude_max",
       "model": "claude-opus-5-5",
       "listed": true,
-      "group": "Idle",
+      "group": "Planned",
       "label": "Claude Code · Opus 5.5"
     },
     {
@@ -184,7 +189,7 @@
       "provider": "codex",
       "model": "gpt-6.1-sol",
       "listed": true,
-      "group": "Idle",
+      "group": "Planned",
       "label": "Codex · GPT-6.1 Sol"
     },
     {

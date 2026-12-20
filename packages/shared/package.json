@@ -966,6 +966,8 @@
       "import": "./src/coordinatorReplySources.ts"
     },
     "./threadList.cases.json": "./src/threadList.cases.json",
+    "./threadStatus.cases.json": "./src/threadStatus.cases.json",
+    "./threadStatusGroups.json": "./src/threadStatusGroups.json",
     "./transcriptDetail.cases.json": "./src/transcriptDetail.cases.json",
     "./meaningfulSearch": {
       "types": "./src/meaningfulSearch.ts",

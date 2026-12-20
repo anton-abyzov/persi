@@ -1,0 +1,16 @@
+{
+  "about": "The groups a project's thread list is shown in, in order, on the desktop, the iPhone and Android. The desktop's engine (packages/client-runtime/src/state/threadStatusEngine.ts) decides a thread's state; this file is the one place the group order, headings and state-to-group map are written down for the phones. Each app's tests read it: apps/web/src/studio/threadStatusCases.test.ts, apps/ios/SWCKit/Tests/SWCFeaturesTests/ThreadStatusCasesTests.swift and apps/android/sync/src/test/kotlin/com/specwithcode/sync/ThreadStatusCasesTest.kt. Change the order here and in CANONICAL_THREAD_GROUPS together; the tests fail until all three apps agree.",
+  "groups": [
+    { "group": "Needs you", "heading": "Needs you", "states": ["needs_you"] },
+    { "group": "Working", "heading": "Working", "states": ["working"] },
+    { "group": "Waiting", "heading": "Waiting", "states": ["waiting"] },
+    { "group": "Failed", "heading": "Failed", "states": ["failed"] },
+    { "group": "Stopped", "heading": "Stopped", "states": ["stopped"] },
+    { "group": "Planned", "heading": "Planned & paused", "states": ["planned", "paused"] },
+    { "group": "Unknown", "heading": "Unknown & offline", "states": ["unknown"] },
+    { "group": "Finished", "heading": "Finished, not resolved", "states": ["finished"] },
+    { "group": "Resolved", "heading": "Resolved", "states": ["resolved"] }
+  ],
+  "foldedByDefault": ["Resolved"],
+  "failedFoldAfterDays": 7
+}
