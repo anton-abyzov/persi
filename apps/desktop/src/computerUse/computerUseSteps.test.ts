@@ -608,17 +608,15 @@ describe("input replay guard", () => {
         Array.from({ length: repeat }, () => [true, false]).flat(),
       );
       expect(keys.every((event) => event.hid)).toBe(true);
-      // A repeat holds each press and paces the next like a person would; one press is sent at once.
+      // Every press is held, a single one too, and a repeat paces the next like a person would.
       const sleeps = plan!.steps.filter((step) => step.type === "sleep").map((step) => step.ms);
       const paced = sleeps.filter((ms) => ms !== 40);
       expect(paced).toEqual(
-        repeat === 1
-          ? []
-          : Array.from({ length: repeat }, (_, index) =>
-              index === 0
-                ? [MIRRORING_REPEAT_HOLD_MS]
-                : [MIRRORING_REPEAT_GAP_MS, MIRRORING_REPEAT_HOLD_MS],
-            ).flat(),
+        Array.from({ length: repeat }, (_, index) =>
+          index === 0
+            ? [MIRRORING_REPEAT_HOLD_MS]
+            : [MIRRORING_REPEAT_GAP_MS, MIRRORING_REPEAT_HOLD_MS],
+        ).flat(),
       );
     }
   });

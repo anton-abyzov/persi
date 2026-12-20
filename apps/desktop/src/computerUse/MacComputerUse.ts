@@ -52,6 +52,11 @@ import {
   toScreenshotPoint,
   toWindowDisplayPoint,
 } from "./computerUseSteps.ts";
+import {
+  type MirroringCorrectionDeps,
+  mirroringEscapeReplay,
+  runPastMirroringCorrection,
+} from "./mirroringCorrection.ts";
 import { isResettableBundleId, TCC_SERVICE, waitForPermission } from "./permissionWait.ts";
 import { askThroughCapture, makeScreenRecordingRequester } from "./screenRecordingRequest.ts";
 
@@ -484,6 +489,17 @@ async function readMirroringScene(): Promise<MirroringScene | undefined> {
 /** The last display point an action used on the iPhone Mirroring window. */
 let lastMirroringPoint: DisplayPoint | undefined;
 
+/** How macOS's spelling correction bubble over the phone is read and closed (`mirroringCorrection.ts`). */
+const mirroringCorrection: MirroringCorrectionDeps = {
+  readScene: readMirroringScene,
+  postEscape: (bubble) => {
+    const { steps, options } = mirroringEscapeReplay(bubble, process.pid);
+    return replay(steps, options);
+  },
+  sleep,
+  now: Date.now,
+};
+
 /**
  * Runs an action on the iPhone Mirroring window when it lands there, and
  * reports the frontmost app afterwards; undefined when it does not land there,
@@ -492,6 +508,8 @@ let lastMirroringPoint: DisplayPoint | undefined;
  * click, scroll or drag takes its usual steps, while typing and keys are
  * refused, because pasted text and unguarded keys go wrong on the phone.
  * The app comes forward through Launch Services, as `computer_open` does.
+ * A pending spelling correction bubble is closed before the action, and one
+ * that shows after typing is closed before the result is reported.
  */
 async function runOnMirroring(
   action: ComputerUseAction,
@@ -510,32 +528,40 @@ async function runOnMirroring(
     return undefined;
   }
   if (scene.windows.length === 0) return undefined;
-  const plan = mirroringActionSteps(action, display, {
-    scene,
-    cursor: Electron.screen.getCursorScreenPoint(),
-    lastPoint: lastMirroringPoint,
-    ...(displayPoint === undefined ? {} : { displayPoint }),
-    ...(displayToPoint === undefined ? {} : { displayToPoint }),
-  });
-  if (plan === undefined) return undefined;
-  if (plan.activate) {
-    await execFile("/usr/bin/open", ["-b", IPHONE_MIRRORING_BUNDLE_ID], 10_000).catch(
-      (error: Error) => {
-        throw new ComputerUseInputError(
-          `Could not bring iPhone Mirroring forward: ${error.message || "it did not open"}.`,
-        );
+  return runPastMirroringCorrection(
+    {
+      scene,
+      typed: action.kind === "type",
+      planFrom: (windows) =>
+        mirroringActionSteps(action, display, {
+          scene: windows,
+          cursor: Electron.screen.getCursorScreenPoint(),
+          lastPoint: lastMirroringPoint,
+          ...(displayPoint === undefined ? {} : { displayPoint }),
+          ...(displayToPoint === undefined ? {} : { displayToPoint }),
+        }),
+      run: async (plan) => {
+        if (plan.activate) {
+          await execFile("/usr/bin/open", ["-b", IPHONE_MIRRORING_BUNDLE_ID], 10_000).catch(
+            (error: Error) => {
+              throw new ComputerUseInputError(
+                `Could not bring iPhone Mirroring forward: ${error.message || "it did not open"}.`,
+              );
+            },
+          );
+        }
+        if (plan.point !== undefined) lastMirroringPoint = plan.point;
+        try {
+          const options = BundleIds.mirroringReplayOptions(plan, process.pid);
+          return { frontmost: await replay(plan.steps, options) };
+        } catch (error) {
+          BundleIds.throwIfMirroringRefusal(error);
+          throw error;
+        }
       },
-    );
-  }
-  if (plan.point !== undefined) lastMirroringPoint = plan.point;
-  try {
-    return {
-      frontmost: await replay(plan.steps, BundleIds.mirroringReplayOptions(plan, process.pid)),
-    };
-  } catch (error) {
-    BundleIds.throwIfMirroringRefusal(error);
-    throw error;
-  }
+    },
+    mirroringCorrection,
+  );
 }
 
 /** Types text directly to the verified frontmost PID via Unicode CGEvents without touching the clipboard. */
