@@ -516,14 +516,14 @@ describe("CloudManagedEndpointRuntime", () => {
 
   it("doubles the registration recovery wait up to an hour and only shortens it by jitter", () => {
     const minute = 60_000;
-    const delay = ManagedEndpointRuntime.connectorRegistrationRetryDelayMillis;
+    const waitMillis = ManagedEndpointRuntime.connectorRegistrationRetryDelayMillis;
     const nearOne = 1 - Number.EPSILON;
-    expect([1, 2, 3, 4, 5, 6, 40].map((prompts) => delay(prompts, nearOne))).toEqual(
+    expect([1, 2, 3, 4, 5, 6, 40].map((prompts) => waitMillis(prompts, nearOne))).toEqual(
       [6, 12, 24, 48, 60, 60, 60].map((minutes) => minutes * minute),
     );
-    expect(delay(1, 0)).toBe(4.5 * minute);
-    expect(delay(5, 0)).toBe(45 * minute);
-    expect(delay(5, 0.5)).toBe(52.5 * minute);
+    expect(waitMillis(1, 0)).toBe(4.5 * minute);
+    expect(waitMillis(5, 0)).toBe(45 * minute);
+    expect(waitMillis(5, 0.5)).toBe(52.5 * minute);
   });
 
   it.effect("backs off recovery requests while the connector never registers a connection", () =>
