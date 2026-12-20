@@ -85,8 +85,13 @@ object TranscriptFolding {
     }
 
     /** The same projection feeds the page target and LazyColumn. */
-    fun conversation(source: List<TranscriptRow>, detail: TimelineDetail, running: Boolean, expanded: Set<String> = emptySet(), coordinator: Boolean = false): List<TranscriptRow> {
+    fun conversation(source: List<TranscriptRow>, detail: TimelineDetail, running: Boolean, expanded: Set<String> = emptySet(), target: ChatTarget? = null): List<TranscriptRow> {
         if (detail != TimelineDetail.Concise) return rows(source, detail, running, expanded)
+        val coordinator = when (target) {
+            is ChatTarget.Aide, is ChatTarget.Project -> true
+            is ChatTarget.Thread -> target.thread.threadId.startsWith("project-coordinator:")
+            null -> false
+        }
         val successful = mutableSetOf<String>()
         val notices = mutableSetOf<String>()
         val kept = ArrayList<TranscriptRow>()
@@ -103,10 +108,12 @@ object TranscriptFolding {
             if (row.workerMessage) continue
             when (val kind = row.kind) {
                 is Kind.Tool -> {
+                    // Raw attempts belong to Everything. Run errors have a separate row.
+                    if (coordinator) continue
                     if (kind.symbol == "terminal" && kind.status == ToolStatus.Completed) successful += kind.title
                     if (kind.status == ToolStatus.Failed) {
                         if (kind.symbol == "terminal" && kind.title in successful) continue
-                    } else if (coordinator || (kind.symbol != "pencil" && kind.detail !in setOf("Tool: apply_patch", "Tool: request_user_input"))) continue
+                    } else if (kind.symbol != "pencil" && kind.detail !in setOf("Tool: apply_patch", "Tool: request_user_input")) continue
                 }
                 // The actual decision lives on a request card, not the tool or todo row.
                 is Kind.Plan -> if (coordinator) continue

@@ -221,7 +221,7 @@ private struct ChatScreen: View {
   /// Filter before the history window counts rows. Both project and personal
   /// coordinators use the same Results only rules.
   private var visibleRows: [TranscriptRow] {
-    TranscriptFolding.conversation(session.rows, detail: model.timelineDetail(for: target), isRunning: session.showsRunning, expandedFolds: expandedFolds, coordinator: target.projectRef != nil)
+    TranscriptFolding.conversation(session.rows, detail: model.timelineDetail(for: target), isRunning: session.showsRunning, expandedFolds: expandedFolds, target: target)
   }
 
   private var transcript: some View {

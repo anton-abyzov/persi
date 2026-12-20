@@ -161,16 +161,21 @@ class TranscriptFoldingTest {
             TranscriptRow("echo", Kind.Tool("Ask", "Tool: request_user_input", "tool", ToolStatus.Completed)),
             TranscriptRow("ask", Kind.Question("q", "Proceed?", false)),
             TranscriptRow("approve", Kind.Approval("a", "Allow?", false)),
-            command("failure", ToolStatus.Failed), reply("answer"),
+            command("attempt", ToolStatus.Failed), TranscriptRow("failure", Kind.Error("Sign in.")), reply("answer"),
         )
         val expected = listOf("human", "ask", "approve", "failure", "answer")
-        for (count in 1..source.size) {
-            val page = source.take(count)
-            val shown = TranscriptFolding.conversation(page, TimelineDetail.Concise, count < source.size, coordinator = true)
-            assertEquals(page.map { it.id }.filter { it in expected }, shown.map { it.id })
+        val project = ProjectRef("test", "p")
+        val targets = listOf(ChatTarget.Project(project), ChatTarget.Aide(project), ChatTarget.Thread(ThreadRef("test", "project-coordinator:p")))
+        for (target in targets) {
+            for (count in 1..source.size) {
+                val page = source.take(count)
+                val shown = TranscriptFolding.conversation(page, TimelineDetail.Concise, count < source.size, target = target)
+                assertEquals(page.map { it.id }.filter { it in expected }, shown.map { it.id })
+            }
+            assertEquals(source, TranscriptFolding.conversation(source, TimelineDetail.Verbose, false, target = target))
         }
-        assertEquals(source, TranscriptFolding.conversation(source, TimelineDetail.Verbose, false, coordinator = true))
-        assertEquals(true, edit("edit") in TranscriptFolding.conversation(source, TimelineDetail.Concise, false))
+        val thread = ChatTarget.Thread(ThreadRef("test", "regular"))
+        assertEquals(true, edit("edit") in TranscriptFolding.conversation(source, TimelineDetail.Concise, false, target = thread))
     }
 
     @Test fun conversationLabelsFailedAndStoppedReceiptsAndKeepsWaitingAgents() {

@@ -193,16 +193,21 @@ import Testing
       TranscriptRow(id: "echo", kind: .tool(title: "Ask", detail: "Tool: request_user_input", symbol: "tool", status: .completed)),
       TranscriptRow(id: "ask", kind: .question(requestId: "q", prompt: "Proceed?", resolved: false)),
       TranscriptRow(id: "approve", kind: .approval(requestId: "a", prompt: "Allow?", resolved: false)),
-      command("failure", status: .failed), reply("answer")
+      command("attempt", status: .failed), TranscriptRow(id: "failure", kind: .error(message: "Sign in.")), reply("answer")
     ]
     let expected = ["human", "ask", "approve", "failure", "answer"]
-    for count in 1...source.count {
-      let page = Array(source.prefix(count))
-      let shown = TranscriptFolding.conversation(page, detail: .concise, isRunning: count < source.count, coordinator: true)
-      #expect(shown.map(\.id) == page.map(\.id).filter(expected.contains))
+    let project = ProjectRef(environmentId: "test", projectId: "p")
+    let targets: [ChatTarget] = [.project(project), .aide(project), .thread(.init(environmentId: "test", threadId: "project-coordinator:p"))]
+    for target in targets {
+      for count in 1...source.count {
+        let page = Array(source.prefix(count))
+        let shown = TranscriptFolding.conversation(page, detail: .concise, isRunning: count < source.count, target: target)
+        #expect(shown.map(\.id) == page.map(\.id).filter(expected.contains))
+      }
+      #expect(TranscriptFolding.conversation(source, detail: .verbose, isRunning: false, target: target) == source)
     }
-    #expect(TranscriptFolding.conversation(source, detail: .verbose, isRunning: false, coordinator: true) == source)
-    #expect(TranscriptFolding.conversation(source, detail: .concise, isRunning: false).contains(edit("edit")))
+    let thread = ChatTarget.thread(.init(environmentId: "test", threadId: "regular"))
+    #expect(TranscriptFolding.conversation(source, detail: .concise, isRunning: false, target: thread).contains(edit("edit")))
   }
 
   @Test func conversationKeepsOnlyAgentsNeedingAttention() {
