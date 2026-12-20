@@ -13,8 +13,12 @@ import {
   mcpClient,
   pageSignature,
   parseArgs,
+  PICTURE_GRID,
+  pictureDifference,
+  provenHomePicture,
   regionToScreenshot,
   runCheck,
+  samePicture,
   scrolled,
   newTexts,
   showsNoSpotlight,
@@ -592,6 +596,166 @@ describe("dry run", () => {
     expect(result.lines.at(-1)).toMatch(/^Result: INVALID \(could not judge type "x@y#h"/);
   });
 
+  it("takes the home screen by its picture when its widgets read differently every time", async () => {
+    // cmd+3 number 5 misses, and a home widget never reads the same twice.
+    const options = { spotlightMisses: (n) => n === 5, widgetNoise: true };
+    const result = await runCheck(simulatedPhone(options).deps);
+    expect(result.lines.at(-1)).toMatch(/^Result: PASS/);
+    const note = result.lines.find((entry) => /^NOTE .* type "x@y#h": after typing/.test(entry));
+    expect(note).toMatch(/no search field \(try 1 of 3\), told by its picture/);
+    expect(result.lines).toContain(
+      'PASS type "x@y#h": shown on the phone; frontmost iPhone Mirroring',
+    );
+    // Without the picture the text decides alone, and reads the home screen as wrong text.
+    const blind = simulatedPhone(options);
+    delete blind.deps.picture;
+    expect((await runCheck(blind.deps)).lines).toContainEqual(
+      expect.stringMatching(/^FAIL type "x@y#h": not shown as typed/),
+    );
+  });
+
+  it("never passes a step or hides a wrong key by the picture", async () => {
+    const phone = simulatedPhone({ widgetNoise: true });
+    const call = phone.deps.call;
+    let wrong = 0;
+    phone.deps.call = (tool, args) =>
+      tool === "computer_type" && args.text === "hbdt" && wrong++ === 0
+        ? call(tool, { text: "gbdt" })
+        : call(tool, args);
+    const result = await runCheck(phone.deps);
+    expect(result.lines).toContainEqual(
+      expect.stringMatching(/^FAIL type "hbdt": not shown as typed/),
+    );
+    expect(result.lines.some((entry) => /no search field/.test(entry))).toBe(false);
+    // The home screen's picture on every try: unsure, and the run proves nothing.
+    const never = simulatedPhone({ spotlightMisses: (n) => n >= 5 && n <= 7, widgetNoise: true });
+    const unsure = await runCheck(never.deps);
+    expect(unsure.lines).toContainEqual(
+      expect.stringMatching(
+        /^UNSURE type "x@y#h": the phone showed no Spotlight after typing on 3 tries/,
+      ),
+    );
+    expect(unsure.lines.some((entry) => /^(PASS|FAIL) type "x@y#h"/.test(entry))).toBe(false);
+    expect(unsure.lines.at(-1)).toMatch(/^Result: INVALID \(could not judge type "x@y#h"/);
+  });
+
+  it("fails wrong text in a search the home key left open, whose pictures match", async () => {
+    // Before "QHBR" neither the home key (cmd+1 number 3) nor cmd+3 (number 3)
+    // arrives: the search of the sample before stays open, so the picture taken
+    // "on the home screen" is a search, and so is the one after typing.
+    const phone = simulatedPhone({
+      homeMisses: (n) => n === 3,
+      spotlightMisses: (n) => n === 3,
+    });
+    const call = phone.deps.call;
+    phone.deps.call = (tool, args) =>
+      tool === "computer_type" && args.text === "QHBR"
+        ? call(tool, { text: "QHBX" })
+        : call(tool, args);
+    const result = await runCheck(phone.deps);
+    expect(result.lines).toContainEqual(
+      expect.stringMatching(/^FAIL type "QHBR": not shown as typed/),
+    );
+    expect(result.lines.some((entry) => /type "QHBR".*no search field/.test(entry))).toBe(false);
+  });
+
+  // A computer_type of `text` that reaches the phone as `typed`, the first time only.
+  const mistyping = (phone, text, typed) => {
+    const call = phone.deps.call;
+    let wrong = 0;
+    phone.deps.call = (tool, args) =>
+      tool === "computer_type" && args.text === text && wrong++ === 0
+        ? call(tool, { text: typed })
+        : call(tool, args);
+    return phone;
+  };
+
+  it("takes the home screen by its proven picture after a home key that did not arrive", async () => {
+    // Before "x@y#h" the home key (cmd+1 number 5) misses: the reading "on the
+    // home screen" is the search for "4207", cmd+3 closes it, and the text goes nowhere.
+    const options = { homeMisses: (n) => n === 5, widgetNoise: true };
+    const result = await runCheck(simulatedPhone(options).deps);
+    expect(result.lines.at(-1)).toMatch(/^Result: PASS/);
+    const note = result.lines.find((entry) => /^NOTE .* type "x@y#h": after typing/.test(entry));
+    expect(note).toMatch(/no search field \(try 1 of 3\), told by its picture/);
+    expect(note).toMatch(/before cmd\+3 the phone showed another screen/);
+    expect(result.lines).toContain(
+      'PASS type "x@y#h": shown on the phone; frontmost iPhone Mirroring',
+    );
+    // Every later try ends on the home screen too (cmd+3 numbers 6 and 7 miss): unsure, never a pass.
+    const never = simulatedPhone({ ...options, spotlightMisses: (n) => n === 6 || n === 7 });
+    const unsure = await runCheck(never.deps);
+    expect(unsure.lines).toContainEqual(
+      expect.stringMatching(
+        /^UNSURE type "x@y#h": the phone showed no Spotlight after typing on 3 tries/,
+      ),
+    );
+    expect(unsure.lines.some((entry) => /^(PASS|FAIL) type "x@y#h"/.test(entry))).toBe(false);
+    // Without the picture the text decides alone, as it always has.
+    const blind = simulatedPhone(options);
+    delete blind.deps.picture;
+    expect((await runCheck(blind.deps)).lines).toContainEqual(
+      expect.stringMatching(/^FAIL type "x@y#h": not shown as typed/),
+    );
+  });
+
+  it("never takes a search three lost keys left open for the home screen", async () => {
+    // Before "QHBR" the home key (cmd+1 number 3) and cmd+3 (number 3) miss, the
+    // text is typed wrong into the search that stayed open, and the next home
+    // key (number 4) misses too: three pictures of one search, 4 cells apart.
+    const phone = mistyping(
+      simulatedPhone({ homeMisses: (n) => n === 3 || n === 4, spotlightMisses: (n) => n === 3 }),
+      "QHBR",
+      "QHBX",
+    );
+    const result = await runCheck(phone.deps);
+    expect(result.lines).toContainEqual(
+      expect.stringMatching(/^FAIL type "QHBR": not shown as typed/),
+    );
+    expect(result.lines.some((entry) => /type "QHBR".*no search field/.test(entry))).toBe(false);
+    expect(result.lines.some((entry) => entry.startsWith('PASS type "QHBR"'))).toBe(false);
+  });
+
+  it("lets the text decide alone until a try has proven the home screen's picture", async () => {
+    // cmd+3 number 2 misses on the first sample, before any picture is proven:
+    // the widget reads as new text, as it did before pictures were taken.
+    const first = simulatedPhone({ spotlightMisses: (n) => n === 2 || n === 5, widgetNoise: true });
+    const result = await runCheck(first.deps);
+    expect(result.lines).toContainEqual(
+      expect.stringMatching(/^FAIL type "hbdt": not shown as typed/),
+    );
+    expect(result.lines.some((entry) => /type "hbdt".*told by its picture/.test(entry))).toBe(
+      false,
+    );
+    // "QHBR" then proved it, and the same miss on a later sample is told by the picture.
+    expect(result.lines).toContainEqual(
+      expect.stringMatching(/^NOTE .* type "x@y#h": .*told by its picture/),
+    );
+    expect(result.lines).toContain(
+      'PASS type "x@y#h": shown on the phone; frontmost iPhone Mirroring',
+    );
+  });
+
+  it("takes no home picture from a search that never closed", async () => {
+    // Before "hbdt" the home key and cmd+3 (numbers 2) miss: the probe's empty
+    // search stays open and takes the text, which proves no home screen. So the
+    // three lost keys before "QHBR" cannot pass a wrong typing as the home screen.
+    const phone = mistyping(
+      simulatedPhone({
+        homeMisses: (n) => n >= 2 && n <= 4,
+        spotlightMisses: (n) => n === 2 || n === 3,
+      }),
+      "QHBR",
+      "QHBX",
+    );
+    const result = await runCheck(phone.deps);
+    expect(result.lines.some((entry) => entry.startsWith('PASS type "hbdt"'))).toBe(true);
+    expect(result.lines).toContainEqual(
+      expect.stringMatching(/^FAIL type "QHBR": not shown as typed/),
+    );
+    expect(result.lines.some((entry) => /told by its picture/.test(entry))).toBe(false);
+  });
+
   it("taps the app's result when Return leaves Spotlight up, outside the counted clicks", async () => {
     const phone = simulatedPhone({ deadReturn: true, suggestion: true });
     const result = await runCheck(phone.deps);
@@ -952,6 +1116,69 @@ describe("judging the screen", () => {
     expect(showsNoSpotlight([at("Search")], home)).toBe(false);
     expect(showsNoSpotlight([], home)).toBe(false);
     expect(showsNoSpotlight(home, [])).toBe(false);
+  });
+
+  it("tells the home screen from a search field by the picture, whatever was read", () => {
+    const { width, height } = PICTURE_GRID;
+    const paint = (base, cells) => {
+      const data = Uint8Array.from(base.data);
+      cells(data);
+      return { width, height, data };
+    };
+    const home = paint({ data: new Uint8Array(width * height).fill(60) }, (data) =>
+      data.fill(180, 30 * width, 34 * width),
+    );
+    // The same picture is the home screen, and so is one where a clock's digit ticked.
+    expect(
+      samePicture(
+        home,
+        paint(home, () => {}),
+      ),
+    ).toBe(true);
+    expect(
+      samePicture(
+        home,
+        paint(home, (data) => data.fill(250, 100, 104)),
+      ),
+    ).toBe(true);
+    // A search field is a band across it; wrong text in the field is no home screen either.
+    const field = paint(home, (data) => data.fill(235, 8 * width, 12 * width));
+    const wrong = paint(field, (data) => data.fill(20, 9 * width + 6, 9 * width + 10));
+    expect(samePicture(home, field)).toBe(false);
+    expect(samePicture(home, wrong)).toBe(false);
+    // A faint, thin band moves the mean little, and shows in the cells that changed.
+    const faint = paint(home, (data) => {
+      for (let index = 8 * width; index < 10 * width; index++) data[index] += 30;
+    });
+    expect(pictureDifference(home, faint).mean).toBeLessThan(1);
+    expect(samePicture(home, faint)).toBe(false);
+    // Nothing to compare, or another grid, is never the same picture.
+    expect(samePicture(undefined, home)).toBe(false);
+    expect(samePicture(home, { width: 2, height: 2, data: new Uint8Array(4) })).toBe(false);
+    const inside = { width: -2, height: -2, data: new Uint8Array(4) };
+    expect(samePicture(inside, inside)).toBe(false);
+    // Its limit: two open searches with different text read as one picture, so
+    // one side must be the home screen as a try proved it.
+    expect(samePicture(field, wrong)).toBe(true);
+
+    // A try that read its text in a field proves the picture taken before cmd+3,
+    // when the screen changed after it.
+    expect(provenHomePicture(undefined, home, field)).toBe(home);
+    // A search that stayed open shows the same picture twice, and nothing to compare proves nothing.
+    expect(provenHomePicture(undefined, field, wrong)).toBeUndefined();
+    expect(provenHomePicture(undefined, home, undefined)).toBeUndefined();
+    expect(provenHomePicture(undefined, undefined, field)).toBeUndefined();
+    expect(provenHomePicture(home, field, wrong)).toBe(home);
+    // The known picture follows a widget that redrew, and never jumps to another screen.
+    const redrawn = paint(home, (data) => data.fill(250, 100, 104));
+    expect(provenHomePicture(home, redrawn, field)).toBe(redrawn);
+    const results = paint(field, (data) => data.fill(200, 14 * width, 40 * width));
+    expect(provenHomePicture(home, results, field)).toBe(home);
+    // Its limit: a search with results, emptied by the backspaces, can be taken as
+    // the first picture. It then matches no later screen, and nothing replaces it.
+    expect(provenHomePicture(undefined, results, field)).toBe(results);
+    expect(samePicture(results, wrong)).toBe(false);
+    expect(provenHomePicture(results, home, field)).toBe(results);
   });
 
   it("finds a column of four round icons at the lower right, and nothing else", () => {

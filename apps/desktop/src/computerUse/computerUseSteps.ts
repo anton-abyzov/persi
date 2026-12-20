@@ -803,6 +803,8 @@ export function windowAtPoint<W extends ScreenWindow>(
  * Finds the topmost standard on-screen window owned by `application`
  * (case-insensitive match, exact case preferred). Used for background
  * per-window capture and AXUIElement targeting without raising the window.
+ * The small windows iPhone Mirroring draws over the phone's view are passed
+ * over, so its name gives the phone's view; no other app is read differently.
  */
 export function findWindowForApplication(
   scene: ScreenScene,
@@ -811,11 +813,16 @@ export function findWindowForApplication(
   const target = application.trim();
   if (target === "") return undefined;
   const lower = target.toLowerCase();
+  const bubbles = mirroringBubbleWindows(
+    scene.windows,
+    (window) => window.bundleId?.toLowerCase() === IPHONE_MIRRORING_BUNDLE_ID.toLowerCase(),
+  );
   let fallback: ScreenWindow | undefined;
   for (const window of scene.windows) {
     if (window.layer !== 0 || !(window.alpha > 0) || !(window.width > 0) || !(window.height > 0)) {
       continue;
     }
+    if (bubbles.includes(window)) continue;
     const owner = named(window.owner);
     if (owner === undefined) continue;
     if (owner === target) return window;
@@ -1020,12 +1027,19 @@ export const MIRRORING_TAP_HOLD_MS = 50;
 /** The pause between typed characters. */
 export const MIRRORING_KEY_GAP_MS = 15;
 /**
- * A repeated key holds each press and leaves a gap before the next, the pace
- * of a person pressing it: the phone was seen to take one press fewer than
- * asked when repeats came 30 ms apart without a hold. 50 repeats take 6.5 s.
+ * Every key press holds the key, and a repeated key leaves a gap before the
+ * next, the pace of a person pressing it: the phone was seen to take one
+ * press fewer than asked when repeats came 30 ms apart without a hold, and to
+ * miss a chord pressed and released in the same instant. 50 repeats take 6.5 s.
  */
 export const MIRRORING_REPEAT_HOLD_MS = 30;
 export const MIRRORING_REPEAT_GAP_MS = 100;
+/**
+ * The phone's view is at least this many points on each side. The small
+ * windows iPhone Mirroring draws over it, such as macOS's spelling correction
+ * bubble, are smaller on at least one.
+ */
+export const MIRRORING_PHONE_MIN_SIDE = 100;
 /** The most characters one `computer_type` sends to the phone, well inside the replay's 30 s limit. */
 export const MIRRORING_MAX_TYPED_CHARS = 1_000;
 
@@ -1133,6 +1147,37 @@ const boundsOf = (window: ScreenArea): ScreenArea => ({
 const isMirroringWindow = (window: MirroringSceneWindow) =>
   window.mirroring && window.layer === 0 && window.alpha > 0 && window.width > 0;
 
+const isPhoneSized = (window: ScreenArea) =>
+  window.width >= MIRRORING_PHONE_MIN_SIDE && window.height >= MIRRORING_PHONE_MIN_SIDE;
+
+const overlaps = (a: ScreenArea, b: ScreenArea) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/**
+ * The small windows iPhone Mirroring draws over the phone's view, front to
+ * back: its normal-layer windows in front of its first window of at least
+ * `MIRRORING_PHONE_MIN_SIDE` on each side that overlap that window. `owned`
+ * says which windows are iPhone Mirroring's. None when the phone's view is
+ * not on screen.
+ */
+export function mirroringBubbleWindows<W extends ScreenWindow>(
+  windows: ReadonlyArray<W>,
+  owned: (window: W) => boolean,
+): Array<W> {
+  const own = windows.filter(
+    (window) =>
+      owned(window) &&
+      window.layer === 0 &&
+      window.alpha > 0 &&
+      window.width > 0 &&
+      window.height > 0,
+  );
+  const phoneAt = own.findIndex(isPhoneSized);
+  const phone = own[phoneAt];
+  if (phone === undefined) return [];
+  return own.slice(0, phoneAt).filter((window) => overlaps(window, phone));
+}
+
 /**
  * The iPhone Mirroring window a point falls on: the window a click there
  * reaches, read as `applicationAtPoint` reads it, must be one of its own.
@@ -1145,10 +1190,13 @@ export function mirroringWindowAt(
   return typeof hit === "object" && isMirroringWindow(hit) ? boundsOf(hit) : undefined;
 }
 
-/** iPhone Mirroring's front window, when the app is frontmost. */
+/**
+ * The phone's view, when iPhone Mirroring is frontmost: its first window of
+ * at least `MIRRORING_PHONE_MIN_SIDE` on each side, never a bubble over it.
+ */
 export function frontMirroringWindow(scene: MirroringScene): ScreenArea | undefined {
   if (scene.frontmostBundleId !== IPHONE_MIRRORING_BUNDLE_ID) return undefined;
-  const window = scene.windows.find(isMirroringWindow);
+  const window = scene.windows.find((w) => isMirroringWindow(w) && isPhoneSized(w));
   return window === undefined ? undefined : boundsOf(window);
 }
 
@@ -1365,7 +1413,7 @@ export function mirroringActionSteps(
         if (index > 0) steps.push({ type: "sleep", ms: MIRRORING_REPEAT_GAP_MS });
         for (const step of chordSteps(chord)) {
           steps.push(step.type === "key" ? { ...step, source: "hid" } : step);
-          if (repeat > 1 && step.type === "key" && step.down && step.keyCode === chord.keyCode) {
+          if (step.type === "key" && step.down && step.keyCode === chord.keyCode) {
             steps.push({ type: "sleep", ms: MIRRORING_REPEAT_HOLD_MS });
           }
         }
