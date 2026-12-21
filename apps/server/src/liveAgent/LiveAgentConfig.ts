@@ -53,6 +53,7 @@ import {
   LIVE_AGENT_LIVE_TEAM_RULE,
   LIVE_AGENT_LIVE_VOICE,
   LIVE_AGENT_LIVE_VOICE_BACKEND,
+  LIVE_AGENT_LOCAL_SPEECH_BACKEND,
   LIVE_AGENT_PLAN_VOICE,
   LIVE_AGENT_PLAN_VOICE_BACKEND,
   LIVE_AGENT_SHARE_SCREEN,
@@ -354,9 +355,18 @@ const readJson = (text: string): unknown => {
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 
 const CONSENT_FIELDS = ["provider", "baseUrl", "model", "decider", "speechBackend"] as const;
-/** An absent speech choice is the recognizer on this Mac: naming it moves no recipient. */
-const consentValue = (config: Stored, field: (typeof CONSENT_FIELDS)[number]) =>
-  field === "speechBackend" ? (config.speechBackend ?? "apple") : config[field];
+/**
+ * An absent speech choice is the on-device default: the recognizer on this Mac, or the local model
+ * on a PC (`speechBackendOf`). Naming it moves no recipient.
+ */
+const consentValue = (
+  config: Stored,
+  field: (typeof CONSENT_FIELDS)[number],
+  platform: LiveAgentPlatform = "macos",
+) =>
+  field === "speechBackend"
+    ? (config.speechBackend ?? (platform === "windows" ? LIVE_AGENT_LOCAL_SPEECH_BACKEND : "apple"))
+    : config[field];
 /** The prices belong to this provider, endpoint and model; any other one needs its own. */
 const PRICE_FIELDS = ["provider", "baseUrl", "model"] as const;
 
@@ -448,7 +458,7 @@ export function applyPatch(
   const withUrl =
     decided.provider === "openai-compatible" ? decided : { ...decided, baseUrl: "" as const };
   const changed = CONSENT_FIELDS.some(
-    (field) => consentValue(withUrl, field) !== consentValue(current, field),
+    (field) => consentValue(withUrl, field, platform) !== consentValue(current, field, platform),
   );
   const repriced = PRICE_FIELDS.some((field) => withUrl[field] !== current[field]);
   if (
@@ -837,7 +847,8 @@ const make = Effect.gen(function* () {
             current.deciderChosen ? null : { decisionsAllowed: context.decisionsAllowed === true },
             liveVoice,
             planVoice,
-            context.platform ?? "macos",
+            // A save that names no platform is this store's: the desktop on this machine.
+            context.platform ?? platform,
           );
           if (next === null) return yield* new LiveAgentConfigError({ reason: "invalid" });
           // A setup draft can disappear on restart or be replaced by another check. Check the

@@ -262,7 +262,7 @@ import {
   type FileReader,
 } from "./liveAgentFiles.ts";
 import type { HelperRequestBody, ReplyFor } from "./LiveAgentPipe.ts";
-import { matchAppOn } from "./liveAgentApps.ts";
+import { matchAppOn, onThisMachine } from "./liveAgentApps.ts";
 import {
   answerWindow,
   askWindow,
@@ -2838,6 +2838,8 @@ export class LiveAgentLoop {
         canNavigate,
         canMutate,
         barePersiContext,
+        // A PC names Persi's zoom and font shortcuts with Ctrl.
+        ...(this.#platform === "windows" ? { isMac: false } : {}),
         ...(this.#share
           ? {
               readFrontApp: async () => {
@@ -3132,6 +3134,7 @@ export class LiveAgentLoop {
             pointer: null,
             frame: preflightFrame,
             nowMs: this.#deps.now(),
+            ...(this.#platform === "windows" ? { platform: this.#platform } : {}),
           }),
         );
       // A named launch needs only the app list. Other opens can build it alongside the look.
@@ -3282,6 +3285,8 @@ export class LiveAgentLoop {
           : {}),
         ...(this.#lastWindowAt === undefined ? {} : { lastWindowAtMs: this.#lastWindowAt }),
         nowMs: this.#deps.now(),
+        // A PC reads the browser by Windows app id and presses Ctrl and Alt chords, never Cmd.
+        ...(this.#platform === "windows" ? { platform: this.#platform } : {}),
       });
       let match = testWords ? null : matchInstant(task.text, instantContext(first));
       const visitOnly = (m: typeof match) =>
@@ -4990,15 +4995,13 @@ export class LiveAgentLoop {
       (line) => line.kind === "reject" && line.reason.startsWith("this Mac cannot "),
     );
     if (unable && unable.kind === "reject") {
-      // A spoken window place on a helper without `place`: said plainly, nothing moves.
+      // A spoken window place on a helper without `place`: said plainly, nothing moves. A PC
+      // says "This PC cannot ...".
       for (const line of results) this.#parsed(task, line);
       this.#history(task, unable, "refused", unable.reason);
       task.steps.push("refused");
-      await this.#say(
-        "exact",
-        `${unable.reason[0]!.toUpperCase()}${unable.reason.slice(1)}.`,
-        gen,
-      ).catch(() => null);
+      const said = onThisMachine(unable.reason, this.#platform);
+      await this.#say("exact", `${said[0]!.toUpperCase()}${said.slice(1)}.`, gen).catch(() => null);
       if (!this.#stale(gen) && !task.finished) this.#finish(task, "refused");
       return;
     }
@@ -6237,7 +6240,10 @@ export class LiveAgentLoop {
       this.#halt(
         task,
         turn,
-        "This Mac cannot open folders by name yet. Say so in one line and write done.",
+        onThisMachine(
+          "This Mac cannot open folders by name yet. Say so in one line and write done.",
+          this.#platform,
+        ),
         "refused",
       );
       return null;

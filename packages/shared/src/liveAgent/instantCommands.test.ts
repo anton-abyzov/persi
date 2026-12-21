@@ -537,3 +537,90 @@ describe("instant grammar: Persi GitHub destinations (M3-09)", () => {
     }
   });
 });
+
+describe("instant grammar on a PC (increment 1954)", () => {
+  const edge = { name: "Microsoft Edge", bundleId: "msedge.exe" };
+  const onPc = (app = edge): InstantContext => ({ ...base, app, platform: "windows" });
+  const pcLines = (text: string, ctx = onPc()) => matchInstant(text, ctx)?.lines;
+  /** No PC line ever holds a key a PC keyboard lacks, and each one parses. */
+  const pcKeysOnly = (list: readonly string[] | undefined) => {
+    for (const line of list ?? []) {
+      expect(line, line).not.toMatch(/\b(?:cmd|fn)\b/);
+      expect(parseCommandLine(line, frame).kind, line).toBe("command");
+    }
+  };
+
+  it("zooms with Ctrl on a PC and with Cmd on a Mac", () => {
+    expect(pcLines("zoom in")).toEqual(["press ctrl+="]);
+    expect(pcLines("zoom out")).toEqual(["press ctrl+-"]);
+    expect(lines("zoom in")).toEqual(["press cmd+="]);
+    expect(lines("zoom out")).toEqual(["press cmd+-"]);
+  });
+
+  it("runs browser shortcuts in a Windows browser with the PC chords", () => {
+    const cases: Record<string, string[]> = {
+      "new tab": ["press ctrl+t"],
+      "close this tab": ["press ctrl+w"],
+      "reopen the last closed tab": ["press ctrl+shift+t"],
+      "go back": ["press alt+left"],
+      "go forward": ["press alt+right"],
+      "please refresh the page": ["press ctrl+r"],
+      "next tab": ["press ctrl+tab"],
+    };
+    for (const id of ["msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "vivaldi.exe"]) {
+      const ctx = onPc({ name: id, bundleId: id });
+      for (const [text, want] of Object.entries(cases)) {
+        expect(pcLines(text, ctx), `${id} ${text}`).toEqual(want);
+        pcKeysOnly(pcLines(text, ctx));
+      }
+    }
+    expect(browserShortcut("go back", "windows")).toEqual(["press alt+left"]);
+    expect(browserShortcut("go back")).toEqual(["press cmd+["]);
+  });
+
+  it("searches the web from a new tab opened with Ctrl+T, also after 'new tab and'", () => {
+    const search = ["press ctrl+t", "wait 120", 'type "cats"', "press return"];
+    expect(pcLines("search the web for cats")).toEqual(search);
+    expect(pcLines("open a new tab and search for cats")).toEqual(search);
+    expect(pcLines("go back and scroll down")).toEqual(["press alt+left", "scroll 100 200 0 360"]);
+    pcKeysOnly(pcLines("open a new tab and search for cats"));
+    // The Mac lines are as they were.
+    expect(lines("search the web for cats")).toEqual([
+      "press cmd+t",
+      "wait 120",
+      'type "cats"',
+      "press return",
+    ]);
+  });
+
+  it("reads the browser in front by platform: a Windows id on a PC, a bundle id on a Mac", () => {
+    expect(pcLines("new tab", onPc({ name: "Notepad", bundleId: "notepad.exe" }))).toBeUndefined();
+    expect(pcLines("new tab", onPc(chrome))).toBeUndefined();
+    expect(lines("new tab", { ...base, app: edge })).toBeUndefined();
+  });
+
+  it("sends a chord a PC lacks to the planner, which writes the PC's keys", () => {
+    for (const text of ["press command c", "press cmd shift 4", "press fn f1"])
+      expect(matchInstant(text, onPc()), text).toBeNull();
+    expect(pcLines("press control c")).toEqual(["press ctrl+c"]);
+    // The Mac grammar still presses Cmd.
+    expect(lines("press command c")).toEqual(["press cmd+c"]);
+  });
+
+  it("keeps the PC's confirmation on a close the request did not ask for", () => {
+    const ctx: SafetyContext = {
+      task: "close this tab",
+      app: edge,
+      target: null,
+      focused: null,
+      typedSinceFocus: false,
+      speculative: false,
+    };
+    const command = parseCommandLine(pcLines("close this tab")![0]!, frame);
+    if (command.kind !== "command") throw new Error("not a command");
+    expect(assessCommand(command.command, ctx, "windows").verdict).toBe("allow");
+    expect(
+      assessCommand(command.command, { ...ctx, task: "check the weather" }, "windows").verdict,
+    ).toBe("confirm");
+  });
+});

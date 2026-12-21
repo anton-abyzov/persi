@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { matchApp, nameReply, type AppEntry } from "./appNames.ts";
 import fixtures from "./fixtures.json" with { type: "json" };
+import { WINDOWS_TERMINAL_APP_IDS } from "./protectedApps.ts";
 import {
   LIVE_AGENT_LIVE_AUDIO_RECIPIENT,
   LIVE_AGENT_PLAN_VOICE_AUDIO_RECIPIENT,
@@ -8,14 +9,19 @@ import {
   LIVE_AGENT_START_REFUSALS,
   parseSessionRequest,
   parseTurnRequest,
+  sharedAppLabel,
   speechAudioRecipients,
+  windowsAppId,
   type AgentCommand,
 } from "./protocol.ts";
 import {
+  WINDOWS_CONFIRM_KIND_IDS,
+  WINDOWS_PENDING_TERMINAL_APP_IDS,
   WINDOWS_TERMINAL_HOST_APP_IDS,
   assessCommand,
   describeAction,
   isDeniedWindowsAppName,
+  isWindowsShellApp,
   type SafetyContext,
 } from "./safetyRules.ts";
 
@@ -216,5 +222,153 @@ describe("Persi Jarvis on Windows: the shared safety rules", () => {
     }
     expect(isDeniedWindowsAppName("code.exe")).toBe(false);
     expect(isDeniedWindowsAppName("")).toBe(false);
+  });
+
+  it("refuses the shells and terminals the shared Windows list does not hold yet", () => {
+    // Waiting ids are app ids in the helper's form, none already shared, none of a known kind.
+    for (const id of WINDOWS_PENDING_TERMINAL_APP_IDS) {
+      expect(windowsAppId(id), id).toBe(id);
+      expect(WINDOWS_TERMINAL_APP_IDS.has(id), id).toBe(false);
+      expect(Object.hasOwn(WINDOWS_CONFIRM_KIND_IDS, id), id).toBe(false);
+      expect(WINDOWS_TERMINAL_HOST_APP_IDS.has(id), id).toBe(false);
+      expect(isWindowsShellApp(id), id).toBe(true);
+    }
+    const open = (name: string): AgentCommand => ({ verb: "open", name });
+    for (const name of [
+      "git-bash.exe",
+      "C:\\Program Files\\Git\\git-bash.exe",
+      "Git Bash",
+      "mintty.exe",
+      "powershell_ise.exe",
+      "Windows PowerShell ISE",
+      "Windows PowerShell (x86)",
+      "Developer Command Prompt for VS 2022",
+      "Developer PowerShell for VS 2022",
+      "alacritty.exe",
+      "wezterm-gui.exe",
+      "kitty.exe",
+      "warp.exe",
+      "hyper.exe",
+      "ghostty.exe",
+      "Alacritty",
+      "WezTerm",
+      "Terminal",
+    ])
+      expect(onPc(open(name)), name).toMatchObject({
+        verdict: "deny",
+        reason: "never opens this app",
+      });
+    // Ordinary apps whose names hold no shell word still open.
+    for (const name of ["Notepad", "Visual Studio Code", "msedge.exe", "Windows Media Player"])
+      expect(onPc(open(name)).verdict, name).toBe("allow");
+    // Inside a waiting terminal nothing is typed, pressed or clicked, and no folder opens in it.
+    const focused = field("Command line");
+    for (const id of ["mintty.exe", "wezterm-gui.exe", "powershell-ise.exe", "git-bash.exe"]) {
+      expect(onPc({ verb: "type", text: "ls" }, { ...inApp(id), focused }), id).toMatchObject({
+        verdict: "deny",
+        reason: "never types or presses keys in a terminal",
+      });
+      expect(
+        onPc({ verb: "click", x: 1, y: 1, button: "left", count: 1 }, inApp(id)).reason,
+        id,
+      ).toBe("never clicks or scrolls in a terminal");
+      expect(onPc({ verb: "openFolder", path: "C:\\Users\\Ada\\code", app: id }).verdict, id).toBe(
+        "deny",
+      );
+      expect(
+        onPc({ verb: "openFile", path: "C:\\Users\\Ada\\code\\main.py", app: id }).verdict,
+        id,
+      ).toBe("deny");
+    }
+  });
+
+  it("refuses versioned WSL launchers, other shells and SSH clients by id and Start name", () => {
+    const focused = field("Command line");
+    // Store launchers carry their release in the id; the next release keeps the shape.
+    for (const id of [
+      "ubuntu2204.exe",
+      "ubuntu2404.exe",
+      "ubuntu2604.exe",
+      "opensuse-leap-15.5.exe",
+      "opensuse-tumbleweed.exe",
+      "sles-12.exe",
+      "oraclelinux-8-7.exe",
+      "almalinux8.exe",
+      "alpine.exe",
+      "arch.exe",
+      "fedoraremix.exe",
+      "xshell.exe",
+      "securecrt.exe",
+      "fluentterminal.app.exe",
+    ]) {
+      expect(isWindowsShellApp(id), id).toBe(true);
+      expect(onPc({ verb: "type", text: "ls" }, { ...inApp(id), focused }), id).toMatchObject({
+        verdict: "deny",
+        reason: "never types or presses keys in a terminal",
+      });
+      expect(onPc({ verb: "press", keys: ["return"] }, { ...inApp(id), focused }).verdict, id).toBe(
+        "deny",
+      );
+      expect(onPc({ verb: "open", name: id }).verdict, id).toBe("deny");
+    }
+    for (const name of [
+      "Ubuntu",
+      "Ubuntu 22.04 LTS",
+      "Ubuntu 24.04",
+      "Debian",
+      "Kali Linux",
+      "openSUSE Leap 15.6",
+      "SUSE Linux Enterprise 15 SP6",
+      "Oracle Linux 9.1",
+      "AlmaLinux 9",
+      "Fedora Remix for WSL",
+      "Arch WSL",
+      "Cygwin Terminal",
+      "Cygwin64 Terminal",
+      "MSYS2 UCRT64",
+      "MinGW64",
+    ])
+      expect(onPc({ verb: "open", name }), name).toMatchObject({
+        verdict: "deny",
+        reason: "never opens this app",
+      });
+    // Names that only hold one of those words later on, and similar ids, still open.
+    for (const name of ["Notepad", "Archive Utility", "Ubuntero", "Kalimba", "Alpine Notes"])
+      expect(onPc({ verb: "open", name }).verdict, name).toBe("allow");
+    for (const id of ["ubuntunotes.exe", "archive.exe", "opensuse.exe"])
+      expect(isWindowsShellApp(id), id).toBe(false);
+  });
+
+  it("keeps a Windows path in a shared app's name out of provider requests", () => {
+    const app = (name: string) =>
+      ({
+        kind: "app",
+        name,
+        bundleId: "app.exe",
+        path: "C:\\Tools\\app.exe",
+      }) as const;
+    for (const name of [
+      "C:\\Users\\alice\\Tools\\app.exe",
+      "Tools\\app",
+      "C:app.exe",
+      "d:/tools/app",
+      "/Applications/Example.app",
+    ])
+      expect(sharedAppLabel(app(name)), name).toBe("the selected app");
+    // An ordinary name, a colon after more than a drive letter, and a one-letter title followed by
+    // a colon and a space are kept.
+    for (const name of ["Notepad", "Visual Studio Code", "Mail: Inbox", "X: Social", "C: Drive"])
+      expect(sharedAppLabel(app(name)), name).toBe(name);
+    // A macOS app's name is read as before increment 1954: only a slash hides it.
+    const mac = (name: string) =>
+      ({
+        kind: "app",
+        name,
+        bundleId: "com.example.app",
+        path: "/Applications/Example.app",
+      }) as const;
+    for (const name of ["X: Social", "X:Social", "Back\\Slash", "Notepad"])
+      expect(sharedAppLabel(mac(name)), name).toBe(name);
+    expect(sharedAppLabel(mac("/Applications/Example.app"))).toBe("the selected app");
   });
 });

@@ -5,12 +5,17 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { HostProcessArchitecture } from "@specweave-studio/shared/hostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
+import {
+  LiveAgentHostPlatform,
+  LiveAgentWindowsBuild,
+} from "../liveAgent/LiveAgentHostPlatform.ts";
 import { LiveAgentLocalSpeech } from "../liveAgent/LiveAgentLocalSpeech.ts";
 import * as SpeechModelService from "./SpeechModelService.ts";
 import { SPEECH_MODEL_LOAD_FAILED_MARKER, type SpeechModelAsset } from "./speechModelDownload.ts";
@@ -28,19 +33,40 @@ const SERVED: Record<string, Buffer> = { "https://m/e": DATA, "https://m/t": TOK
 let root = "";
 let runtime: ManagedRuntime.ManagedRuntime<SpeechModelService.SpeechModelService, never>;
 
-/** Local speech is on and the host can run it, unless a test says otherwise. */
+/**
+ * Local speech is on and the host can run it, unless a test says otherwise. `pc` runs it as the
+ * server of a PC: its host platform and the Windows build switch, with the host check left to the
+ * service unless `supportedHost` is given.
+ */
 const start = (
   fetch: typeof globalThis.fetch,
-  offer: { readonly localSpeech?: boolean; readonly supportedHost?: boolean } = {},
+  offer: {
+    readonly localSpeech?: boolean;
+    readonly supportedHost?: boolean;
+    readonly pc?: {
+      readonly host: string;
+      readonly windows: boolean;
+      readonly arch?: NodeJS.Architecture;
+    };
+    readonly removeModel?: SpeechModelService.SpeechModelServiceOptions["removeModel"];
+  } = {},
 ) => {
+  const pc = offer.pc;
+  const supportedHost = offer.supportedHost ?? (pc ? undefined : true);
   runtime = ManagedRuntime.make(
     SpeechModelService.layerWith({
       assets: ASSETS,
       fetch,
       freeBytes: async () => 2 ** 40,
-      supportedHost: offer.supportedHost ?? true,
+      ...(supportedHost === undefined ? {} : { supportedHost }),
+      ...(offer.removeModel ? { removeModel: offer.removeModel } : {}),
     }).pipe(
+      Layer.provideMerge(
+        pc?.arch === undefined ? Layer.empty : Layer.succeed(HostProcessArchitecture, pc.arch),
+      ),
       Layer.provideMerge(Layer.succeed(LiveAgentLocalSpeech, offer.localSpeech ?? true)),
+      Layer.provideMerge(Layer.succeed(LiveAgentHostPlatform, pc?.host ?? "darwin")),
+      Layer.provideMerge(Layer.succeed(LiveAgentWindowsBuild, pc?.windows ?? false)),
       Layer.provideMerge(ServerConfig.layerTest(root, root)),
       Layer.provideMerge(NodeServices.layer),
     ),
@@ -86,6 +112,48 @@ describe("SpeechModelService", () => {
       expect((await status()).receivedBytes).toBe(1);
       expect(await call((s) => s.remove)).toMatchObject(unavailable);
       await expect(NodeFSP.stat(directory)).rejects.toThrow();
+      await runtime.dispose();
+    }
+  });
+
+  it("offers the model on a PC only with the Windows build switch on, whatever the Mac switch says", async () => {
+    const unavailable = { state: "failed", error: { code: "unavailable" } };
+    // A PC with the switch on: the local model is its on-device default, so the Mac's local speech
+    // switch (off in production) does not hold it back. The same files and hashes are fetched.
+    const fetch = served();
+    start(fetch as unknown as typeof globalThis.fetch, {
+      localSpeech: false,
+      supportedHost: true,
+      pc: { host: "win32", windows: true },
+    });
+    expect(await status()).toMatchObject({ state: "absent", error: null });
+    await call((s) => s.download);
+    await vi.waitFor(async () => expect((await status()).state).toBe("ready"));
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://m/e", "https://m/t"]);
+    expect(await call((s) => s.verify)).toMatchObject({ state: "ready", error: null });
+    await runtime.dispose();
+
+    // The switch off on a PC is the Mac rule, and the Mac switch is off: nothing is fetched.
+    for (const pc of [
+      { host: "win32", windows: false },
+      { host: "darwin", windows: true },
+    ]) {
+      const none = served();
+      start(none as unknown as typeof globalThis.fetch, { localSpeech: false, pc });
+      expect(await call((s) => s.download), JSON.stringify(pc)).toMatchObject(unavailable);
+      expect(none).not.toHaveBeenCalled();
+      await runtime.dispose();
+    }
+
+    // The PC's own host check: a CPU the Windows helper is not built for, or a home that is no
+    // drive path (this test's folder is a macOS one), is never offered a download.
+    for (const arch of ["ia32", "x64"] as const) {
+      const none = served();
+      start(none as unknown as typeof globalThis.fetch, {
+        pc: { host: "win32", windows: true, arch },
+      });
+      expect(await call((s) => s.download), arch).toMatchObject(unavailable);
+      expect(none).not.toHaveBeenCalled();
       await runtime.dispose();
     }
   });
@@ -186,6 +254,55 @@ describe("SpeechModelService", () => {
     await expect(NodeFSP.stat(directory)).rejects.toThrow();
   });
 
+  it("retries a file held open on a PC and names one still in use; a Mac removes as before", async () => {
+    const busy = Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+    const failing = vi.fn(async () => {
+      throw busy;
+    });
+    start(served() as unknown as typeof globalThis.fetch, {
+      supportedHost: true,
+      pc: { host: "win32", windows: true },
+      removeModel: failing,
+    });
+    const { directory } = await status();
+    expect(await call((s) => s.remove)).toMatchObject({
+      state: "failed",
+      error: {
+        code: "failed",
+        message:
+          "Part of the speech model is still in use, so it was not removed. Stop Persi Jarvis, then remove it again.",
+      },
+    });
+    expect(failing).toHaveBeenCalledWith(directory, { retries: 5 });
+    await runtime.dispose();
+
+    // Any other failure on a PC is the plain one.
+    const other = vi.fn(async () => {
+      throw Object.assign(new Error("EIO"), { code: "EIO" });
+    });
+    start(served() as unknown as typeof globalThis.fetch, {
+      supportedHost: true,
+      pc: { host: "win32", windows: true },
+      removeModel: other,
+    });
+    expect((await call((s) => s.remove)).error).toMatchObject({
+      code: "failed",
+      message: "The download did not finish. Try again to continue where it stopped.",
+    });
+    await runtime.dispose();
+
+    // A Mac deletes with no retries, and a busy file is the plain failure there too.
+    const mac = vi.fn(async () => {
+      throw busy;
+    });
+    start(served() as unknown as typeof globalThis.fetch, { removeModel: mac });
+    expect((await call((s) => s.remove)).error).toMatchObject({
+      code: "failed",
+      message: "The download did not finish. Try again to continue where it stopped.",
+    });
+    expect(mac).toHaveBeenCalledWith((await status()).directory, {});
+  });
+
   it("closing the service stops a running download and keeps the partial file", async () => {
     const signals: Array<AbortSignal> = [];
     start(hanging(signals));
@@ -195,5 +312,22 @@ describe("SpeechModelService", () => {
     await runtime.dispose();
     expect(signals[0]?.aborted).toBe(true);
     expect((await NodeFSP.stat(NodePath.join(directory, "encoder.onnx.partial"))).size).toBe(CHUNK);
+  });
+});
+
+describe("pcRunsSpeechModel", () => {
+  const folder = "C:\\Users\\alice\\.specwithcode\\voice\\parakeet-tdt-0.6b-v3-int8";
+
+  it("takes a CPU the Windows helper is built for and a drive-path folder the helper accepts", () => {
+    expect(SpeechModelService.pcRunsSpeechModel("x64", folder)).toBe(true);
+    expect(SpeechModelService.pcRunsSpeechModel("arm64", folder)).toBe(true);
+    expect(SpeechModelService.pcRunsSpeechModel("ia32", folder)).toBe(false);
+    for (const directory of [
+      "\\\\server\\share\\voice\\parakeet-tdt-0.6b-v3-int8",
+      "\\\\?\\C:\\voice\\parakeet-tdt-0.6b-v3-int8",
+      "C:\\Users\\alice\\..\\voice",
+      "/Users/alice/voice/parakeet-tdt-0.6b-v3-int8",
+    ])
+      expect(SpeechModelService.pcRunsSpeechModel("x64", directory), directory).toBe(false);
   });
 });

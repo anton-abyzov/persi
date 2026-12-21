@@ -2152,6 +2152,49 @@ describe("LiveAgentSettings on Windows", () => {
     expect(windows).toContain("goes to OpenAI for speech to text");
   });
 
+  it("fills a shared PC app's own name into the consent text as it is, even with the word Mac", async () => {
+    const share = {
+      kind: "app",
+      name: "Mac Mouse Fix",
+      bundleId: "macmousefix.exe",
+      path: "C:\\Tools\\Mac Mouse Fix\\macmousefix.exe",
+    } as const;
+    const consentFor = async (platform?: "windows") => {
+      await act(async () => {
+        renderer = create(
+          <ConsentRow
+            recipients={["OpenAI"]}
+            consented={false}
+            changed={false}
+            speech="openai-realtime"
+            audio={["OpenAI"]}
+            speechKeyNote="The key stays in this Mac’s keychain."
+            share={share}
+            statusRead
+            disabled={false}
+            onRetry={() => {}}
+            onAgree={() => {}}
+            {...(platform ? { platform } : {})}
+          />,
+        );
+      });
+      return textIn(
+        hosts(
+          (node) => node.type === "section" && textIn(node).includes("Who receives your screen"),
+        )[0]!,
+      );
+    };
+    const mac = await consentFor();
+    expect(mac).toContain("The model sees Mac Mouse Fix’s windows");
+    act(() => renderer.unmount());
+    const windows = await consentFor("windows");
+    // The app keeps its name; every sentence around it says PC.
+    expect(windows).toContain("The model sees Mac Mouse Fix’s windows");
+    expect(windows).toContain("this PC’s keychain");
+    expect(windows.replaceAll("Mac Mouse Fix", "")).not.toMatch(/\bMac\b/);
+    expect(windows).toBe(mac.replace(/\bMac\b/g, "PC").replaceAll("PC Mouse Fix", "Mac Mouse Fix"));
+  });
+
   it("names no GPT-Live or ChatGPT voice on Windows, where this pass does not offer them", async () => {
     const saved = {
       ...configured,

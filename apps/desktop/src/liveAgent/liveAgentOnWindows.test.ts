@@ -52,6 +52,7 @@ const {
   voiceHelperText,
 } = await import("./LiveAgentSession.ts");
 const { makeLiveAgentSettingsBridge } = await import("./liveAgentSettingsBridge.ts");
+const { localSpeechModelFolder, localSpeechModelFolderOn } = await import("./localSpeechModel.ts");
 const { liveAgentMenuItemShown } = await import("../window/DesktopApplicationMenu.ts");
 
 const PC_MODEL_FOLDER =
@@ -395,6 +396,81 @@ describe("the loop plans and checks for the helper's platform", () => {
     ]);
     // The control: macOS has no known-folder rule and no drive path, so nothing opens.
     expect((await run(undefined)).acts()).toEqual([]);
+  });
+
+  const EDGE = { name: "Microsoft Edge", bundleId: "msedge.exe" };
+
+  it("runs a PC's instant commands with Ctrl and Alt chords in a Windows browser, never Cmd", async () => {
+    const run = async (platform: LiveAgentPlatform | undefined, text: string) => {
+      const r = rig({
+        ...(platform === undefined ? {} : { platform }),
+        observe: () => look(EDGE),
+      });
+      r.typed(text);
+      await r.done();
+      return r;
+    };
+    for (const [text, keys] of [
+      ["go back", ["alt", "left"]],
+      ["go forward", ["alt", "right"]],
+      ["refresh the page", ["ctrl", "r"]],
+      ["open a new tab", ["ctrl", "t"]],
+    ] as const) {
+      const pc = await run("windows", text);
+      expect(pc.acts(), text).toMatchObject([{ verb: "press", keys }]);
+      expect(pc.server.turn, text).not.toHaveBeenCalled();
+    }
+    // The control: the Mac loop reads no Windows browser id as a browser, so the planner plans.
+    expect((await run(undefined, "go back")).server.turn).toHaveBeenCalled();
+  });
+
+  it("names Persi's zoom shortcuts with Ctrl on a PC", async () => {
+    const run = async (platform: LiveAgentPlatform | undefined) => {
+      const r = rig(platform === undefined ? {} : { platform });
+      r.typed("zoom in");
+      await r.done();
+      return r.says().join(" ");
+    };
+    const pc = await run("windows");
+    expect(pc).toContain("View > Zoom In (Ctrl+=)");
+    expect(pc).not.toMatch(/\bCmd\b|\bMac\b/);
+    // The Mac words are as they were.
+    expect(await run(undefined)).toContain("View > Zoom In (Cmd+=)");
+  });
+
+  it("sends a chord a PC lacks to the planner instead of the helper", async () => {
+    const r = rig({
+      platform: "windows",
+      observe: () => look(EDGE),
+      turns: [reply("press ctrl+c", "done")],
+    });
+    r.typed("press command c");
+    await r.done();
+    expect(r.server.turn).toHaveBeenCalledOnce();
+    expect(r.acts()).toMatchObject([{ verb: "press", keys: ["ctrl", "c"] }]);
+    expect(
+      r.acts().some((command) => command.verb === "press" && command.keys.includes("cmd")),
+    ).toBe(false);
+  });
+
+  it("says a spoken place a PC helper cannot run in PC words", async () => {
+    const pc = rig({ platform: "windows", capabilities: ["apps"] });
+    pc.typed("put Chrome on the left third");
+    await pc.done();
+    expect(pc.acts()).toEqual([]);
+    expect(pc.says()).toEqual(["This PC cannot place windows yet."]);
+    expect(pc.server.turn).not.toHaveBeenCalled();
+  });
+
+  it("hands a PC helper the model folder under the server home as a drive path", () => {
+    const home = "C:\\Users\\alice\\AppData\\Roaming\\Persi";
+    expect(localSpeechModelFolderOn(home, "windows")).toBe(PC_MODEL_FOLDER);
+    // A home that is no drive path has no folder the Windows hello may carry.
+    expect(localSpeechModelFolderOn("\\\\server\\share\\Persi", "windows")).toBeNull();
+    // The Mac folder is the one it always was.
+    expect(localSpeechModelFolderOn("/Users/alice/.specwithcode")).toBe(
+      localSpeechModelFolder("/Users/alice/.specwithcode"),
+    );
   });
 
   it("words a PC's speech fallback without a backup recognizer", () => {

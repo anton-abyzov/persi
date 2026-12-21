@@ -284,6 +284,57 @@ describe("a sharing choice from a PC (1954)", () => {
     );
   });
 
+  effectIt.effect("keeps a PC's consent over a save that names no platform", () => {
+    const pcStore = Layer.fresh(configLayer).pipe(
+      Layer.provide(Layer.succeed(LiveAgentPlanVoice, false)),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(LiveAgentWindowsBuild, true),
+          Layer.succeed(LiveAgentHostPlatform, "win32"),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const configs = yield* LiveAgentConfigStore;
+      yield* configs.save({ share: pcApp }, { platform: "windows" });
+      const consent = { ...agreedScreen, share: pcApp };
+      yield* configs.save({ consent }, { platform: "windows" });
+      // An internal save (a model picked again, a spoken-replies switch) names no platform: it
+      // is this store's PC, so the same app share is no new choice and the consent stays.
+      expect(yield* configs.save({ speak: true })).toMatchObject({
+        speak: true,
+        share: pcApp,
+        consent,
+      });
+    }).pipe(
+      Effect.provide(
+        pcStore.pipe(
+          Layer.provideMerge(ServerSecretStore.layer),
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "persi-pc-save-" })),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    );
+  });
+
+  it("reads an absent speech choice as the PC's on-device default when naming it", () => {
+    const local = { speechBackend: "parakeet-v3" } as const;
+    // A PC hears with the local model when nothing is chosen: naming it moves no recipient.
+    expect(applyPatch(saved, local, null, false, false, "windows")).toMatchObject({
+      speechBackend: "parakeet-v3",
+      consent: agreedScreen,
+    });
+    // The Mac control: there an absent choice is Apple's recognizer, so the local model is a
+    // new choice and the consent is asked again, as before increment 1954.
+    expect(applyPatch(saved, local)?.consent).toBeNull();
+    // OpenAI transcription is a new recipient on both.
+    for (const platform of ["macos", "windows"] as const)
+      expect(
+        applyPatch(saved, { speechBackend: "openai-realtime" }, null, false, false, platform)
+          ?.consent,
+      ).toBeNull();
+  });
+
   it("refuses a Mac app share from a PC and keeps the Mac form for a Mac", () => {
     expect(applyPatch(saved, { share: macApp }, null, false, false, "windows")).toBeNull();
     expect(applyPatch(saved, { share: macApp })).toMatchObject({ share: macApp, consent: null });

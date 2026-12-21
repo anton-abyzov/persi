@@ -1203,9 +1203,14 @@ Mac appears. See [Stop](#stop).
 
 The same steps ask as on a Mac, with the PC's keys and words. Alt+F4 asks
 where Cmd+Q does, Ctrl+W and Ctrl+F4 where Cmd+W does, and Ctrl+V outside a
-text field where Cmd+V does. Alt+S in Outlook or Windows Mail asks where
-Cmd+Shift+D in Mail does, because it sends the draft. A request that asks
-to close or quit still runs without a pill. Enter in Slack, Microsoft Teams, Outlook, WhatsApp,
+text field where Cmd+V does, also with Shift or Alt added. Alt+S in Outlook
+or Windows Mail asks where Cmd+Shift+D in Mail does, because it sends the
+draft. A request that asks to close or quit still runs without a pill.
+Alt with a letter or a digit asks too ("Press alt+y in Notepad"), because on
+a PC it can press a menu item or a dialog button; AltGr typing is unchanged.
+Alt alone and F10 ask, because they open the menu bar, and so does a letter
+while a menu or a dialog's button has focus.
+Enter in Slack, Microsoft Teams, Outlook, WhatsApp,
 Telegram, Signal or Discord asks, as in those apps on a Mac, and the pill
 says Enter where a Mac one says Return. A drag in File Explorer asks, and a
 drag to the Recycle Bin asks as a drag to the Trash does.

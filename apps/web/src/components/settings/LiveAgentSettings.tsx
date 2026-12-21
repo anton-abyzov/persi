@@ -2399,6 +2399,10 @@ export function ConsentRow(props: {
 }) {
   const tx = useTx();
   const platform = props.platform ?? "macos";
+  // PC words for the sentences only: a shared app's own name is filled in as it is, even when it
+  // holds the word "Mac". On macOS `pc` is `tx` and `keyNote` the note as given.
+  const pc = platformTx(tx, platform);
+  const keyNote = props.speechKeyNote && forPlatform(props.speechKeyNote, platform);
   return (
     <SettingsRow
       id="live-agent-consent"
@@ -2410,43 +2414,42 @@ export function ConsentRow(props: {
             : tx("Who receives your screen")
       }
       literal
-      description={forPlatform(
+      description={
         // The same list the setup summary shows (`HandsWelcome.tsx`): consent covers all of it.
-        modelShareText(props.share, tx) +
-          (props.checks
-            ? " " + tx("Checks get the request, action, target and app as text only.")
-            : "") +
-          " " +
-          (props.speech === "openai-live"
-            ? [
-                liveVoiceConsent(tx),
-                tx("Persi's own windows and password fields are never sent."),
-                liveVoiceBilling(tx),
-                props.speechKeyNote,
-              ]
-                .filter(Boolean)
-                .join(" ")
-            : props.speech === "chatgpt-voice"
-              ? // Paid by the ChatGPT plan through Codex: no key, so no key note.
-                [
-                  planVoiceConsent(tx),
-                  tx("Persi's own windows and password fields are never sent."),
-                  planVoiceBilling(tx),
-                ].join(" ")
-              : props.speech === "openai-realtime"
-                ? [
-                    tx(
-                      "The microphone audio of each spoken request goes to OpenAI for speech to text. Persi's own windows and password fields are never sent.",
-                    ),
-                    speechBilling(tx),
-                    tx("Your ChatGPT subscription does not cover transcription."),
-                    props.speechKeyNote,
-                  ]
-                    .filter(Boolean)
-                    .join(" ")
-                : tx("Audio, Persi's own windows and password fields are never sent.")),
-        platform,
-      )}
+        modelShareText(props.share, pc) +
+        (props.checks
+          ? " " + pc("Checks get the request, action, target and app as text only.")
+          : "") +
+        " " +
+        (props.speech === "openai-live"
+          ? [
+              liveVoiceConsent(pc),
+              pc("Persi's own windows and password fields are never sent."),
+              liveVoiceBilling(pc),
+              keyNote,
+            ]
+              .filter(Boolean)
+              .join(" ")
+          : props.speech === "chatgpt-voice"
+            ? // Paid by the ChatGPT plan through Codex: no key, so no key note.
+              [
+                planVoiceConsent(pc),
+                pc("Persi's own windows and password fields are never sent."),
+                planVoiceBilling(pc),
+              ].join(" ")
+            : props.speech === "openai-realtime"
+              ? [
+                  pc(
+                    "The microphone audio of each spoken request goes to OpenAI for speech to text. Persi's own windows and password fields are never sent.",
+                  ),
+                  speechBilling(pc),
+                  pc("Your ChatGPT subscription does not cover transcription."),
+                  keyNote,
+                ]
+                  .filter(Boolean)
+                  .join(" ")
+              : pc("Audio, Persi's own windows and password fields are never sent."))
+      }
     >
       <div className="grid gap-2 pb-2">
         {!props.statusRead ? (

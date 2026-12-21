@@ -670,6 +670,9 @@ function PcModelPanel(props: { readonly model: LocalSpeechModel; readonly inUse:
     </Button>
   );
   const remove = () => void confirmPcRemove(model, pc);
+  // `unavailable`: the host's service does not offer the model on this PC (a CPU the Windows
+  // helper is not built for, or a home that is no drive path). A PC it serves offers Download.
+  const unavailable = state === "failed" && status?.error?.code === "unavailable";
   let body: ReactNode = null;
   if (status === null) {
     body = (
@@ -712,14 +715,13 @@ function PcModelPanel(props: { readonly model: LocalSpeechModel; readonly inUse:
   } else if (state === "verifying") {
     body = <p className="text-muted-foreground">{tx("Checking the download")}</p>;
   } else if (state === "failed") {
-    // `unavailable`: this build's service does not offer the model on this PC, so a retry cannot
-    // help and the row says so instead of the service's sentence.
-    const unavailable = status.error?.code === "unavailable";
+    // A retry cannot help where the model is not offered: the row says so instead of the
+    // service's sentence.
     body = (
       <div className="grid gap-2">
         <p className="text-error-foreground">
           {unavailable
-            ? tx("This version of the Persi app cannot download the local speech model on this PC.")
+            ? tx("This PC cannot use the local speech model. You can still type your requests.")
             : forPlatform(status.error?.message ?? "", "windows")}
         </p>
         {model.canChange ? (
@@ -765,8 +767,9 @@ function PcModelPanel(props: { readonly model: LocalSpeechModel; readonly inUse:
       </div>
     );
   }
-  // Chosen but not on this PC yet: the helper cannot hear until it is, and typing still works.
-  const waiting = props.inUse && (state === "absent" || state === "failed");
+  // Chosen but not on this PC yet: the helper cannot hear until it is, and typing still works. A
+  // model this PC cannot use is never "downloaded" later, so that note is not shown.
+  const waiting = props.inUse && (state === "absent" || (state === "failed" && !unavailable));
   if (!waiting && body === null && model.failure === null) return null;
   return (
     <div data-local-speech={state ?? "unknown"} className="grid gap-2 text-xs">

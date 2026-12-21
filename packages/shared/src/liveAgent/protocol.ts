@@ -769,9 +769,16 @@ function isWindowsAppShare(value: Rec): boolean {
   return parts.every(windowsPathPart) && windowsAppId(parts[parts.length - 1]!) === value.bundleId;
 }
 
-/** Bundle display names are untrusted text. Keep local paths out of provider requests. */
+/**
+ * Bundle display names are untrusted text. Keep local paths out of provider requests: a name that
+ * holds a slash may be a path. A Windows app's name (its share has a drive path) is also a path
+ * when it holds a backslash or starts with a drive prefix (`C:app.exe`, `d:/tools`); a letter, a
+ * colon and a space (`X: Social`) is a title, not a drive. A macOS name is read as before.
+ */
 export function sharedAppLabel(share: Extract<LiveAgentShare, { kind: "app" }>): string {
-  return share.name.includes("/") ? "the selected app" : share.name;
+  const windowsPath =
+    WINDOWS_DRIVE_PATH.test(share.path) && /\\|^\s*[A-Za-z]:(?!\s)/.test(share.name);
+  return share.name.includes("/") || windowsPath ? "the selected app" : share.name;
 }
 
 /**
@@ -3833,6 +3840,17 @@ const windowsModelFolder = (v: unknown) =>
     .slice(3)
     .split("\\")
     .every((part) => part !== "" && part !== "." && part !== "..");
+
+/**
+ * Whether `hello` may carry this folder as `speechModel` for the helper's platform: an absolute
+ * macOS folder, or a Windows drive path with no `.` or `..` part. A folder this refuses is never
+ * sent, and the helper answers `model_missing`.
+ */
+export const isSpeechModelFolder = (
+  value: unknown,
+  platform: LiveAgentPlatform = "macos",
+): value is string =>
+  platform === "windows" ? windowsModelFolder(value) : speechModelFolder(value);
 
 const fieldCheck = (
   field: string,

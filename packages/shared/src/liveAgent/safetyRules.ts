@@ -35,7 +35,9 @@
  *
  * On Windows (`assessCommand` with `platform: "windows"`, increment 1954) the deny rules also know
  * the Windows protected apps, terminals, terminal hosts and code editors by app id and name; every
- * macOS rule still applies there.
+ * macOS rule still applies there. Alt with one letter or digit is a menu or dialog accelerator
+ * there, not a character, so it asks; so do Alt alone and F10, which open the menu bar, and a
+ * letter while focus is on a menu or a dialog's button (`windowsAccelerator`).
  */
 import {
   DENYLIST_BUNDLE_IDS,
@@ -339,19 +341,122 @@ export const WINDOWS_TERMINAL_HOST_APP_IDS: ReadonlySet<string> = new Set([
 export const WINDOWS_DENIED_APP_NAMES: ReadonlySet<string> = new Set([
   "command prompt",
   "windows powershell",
+  "windows powershell (x86)",
+  "windows powershell ise",
+  "windows powershell ise (x86)",
+  "powershell ise",
   "powershell 7",
   "windows terminal",
+  "windows terminal preview",
   "git bash",
+  "git cmd",
   "credential manager",
   "settings",
   "windows settings",
 ]);
 
 /**
+ * Any name Windows shows for a command shell: every Command Prompt and PowerShell shortcut
+ * ("Developer Command Prompt for VS 2022", "Developer PowerShell for VS", "PowerShell 7 (x64)"),
+ * a WSL distribution's Start entry ("Ubuntu 22.04 LTS", "openSUSE Leap 15.6", "Kali Linux") and
+ * the Cygwin, MSYS2 and MinGW shells.
+ */
+const WINDOWS_SHELL_NAME =
+  /\b(?:command prompt|powershell)\b|^(?:ubuntu|debian|kali linux|opensuse|suse linux enterprise|sles|oracle ?linux|almalinux|fedora ?remix|pengwin|alpine wsl|arch ?wsl|cygwin(?:64)?|msys2|mingw(?:32|64)?|ucrt64|clang64)\b/;
+
+/**
+ * Terminals and shells by Windows app id that the shared list (`WINDOWS_TERMINAL_APP_IDS`) does not
+ * hold yet. That list is pinned equal to the Windows helper's and to fixtures.json, so these ids
+ * wait here, read by every rule `isWindowsShellApp` serves, until all three gain them; then this
+ * list empties. Each id is `windowsAppId` of the executable (`powershell_ise.exe` reads as
+ * `powershell-ise.exe`).
+ */
+export const WINDOWS_PENDING_TERMINAL_APP_IDS: ReadonlySet<string> = new Set([
+  "git-bash.exe",
+  "git-cmd.exe",
+  "mintty.exe",
+  "sh.exe",
+  "zsh.exe",
+  "fish.exe",
+  "nu.exe",
+  "powershell-ise.exe",
+  "alacritty.exe",
+  "wezterm.exe",
+  "wezterm-gui.exe",
+  "kitty.exe",
+  "warp.exe",
+  "hyper.exe",
+  "ghostty.exe",
+  "tabby.exe",
+  "rio.exe",
+  "cmder.exe",
+  "conemu.exe",
+  "conemu64.exe",
+  "mobaxterm.exe",
+  "putty.exe",
+  "termius.exe",
+  "msys2.exe",
+  "mingw32.exe",
+  "mingw64.exe",
+  "ucrt64.exe",
+  "clang64.exe",
+  "ubuntu.exe",
+  "ubuntu1804.exe",
+  "ubuntu2004.exe",
+  "ubuntu2204.exe",
+  "ubuntu2404.exe",
+  "debian.exe",
+  "kali.exe",
+  "opensuse-tumbleweed.exe",
+  "opensuse-leap-15.6.exe",
+  "sles-15-sp6.exe",
+  "alpine.exe",
+  "arch.exe",
+  "fedoraremix.exe",
+  "pengwin.exe",
+  "oraclelinux-9-1.exe",
+  "almalinux9.exe",
+  "xonsh.exe",
+  "elvish.exe",
+  "tcsh.exe",
+  "ksh.exe",
+  "dash.exe",
+  "busybox.exe",
+  "xshell.exe",
+  "securecrt.exe",
+  "fluentterminal.app.exe",
+  "mremoteng.exe",
+  "bvterm.exe",
+  "kitty-portable.exe",
+]);
+
+/**
+ * WSL launchers the Store names by version, by app id: `ubuntu2204.exe`, `opensuse-leap-15.6.exe`,
+ * `sles-15-sp6.exe`, `oraclelinux-9-1.exe`, `almalinux9.exe`. A new release keeps its family's
+ * shape, so these match where the list above names one release of each.
+ */
+const WINDOWS_WSL_LAUNCHER_ID =
+  /^(?:ubuntu\d*(?:-?lts)?|opensuse-[a-z0-9.-]+|sles-[a-z0-9.-]+|oraclelinux[a-z0-9.-]*|almalinux[a-z0-9.-]*)\.exe$/;
+
+/**
+ * A terminal or shell on Windows by app id: the shared list, the ids waiting to join it and the
+ * versioned WSL launchers.
+ */
+export function isWindowsShellApp(appId: string): boolean {
+  const id = lower(appId);
+  return (
+    isWindowsTerminalApp(id) ||
+    WINDOWS_PENDING_TERMINAL_APP_IDS.has(id) ||
+    WINDOWS_WSL_LAUNCHER_ID.test(id)
+  );
+}
+
+/**
  * Whether `open`, `openFolder`, `openFile` or `visit` names an app Persi Jarvis never opens on
  * Windows: a protected app, Persi or a terminal, by app id (`cmd.exe`), by executable name with or
- * without `.exe` or a folder path (`PowerShell`, `C:\Windows\System32\cmd.exe`), or by the name
- * Windows shows (`Windows Terminal`).
+ * without `.exe` or a folder path (`PowerShell`, `C:\Windows\System32\cmd.exe`), by the name
+ * Windows shows (`Windows Terminal`), or by a name the macOS rules deny once `.exe` is dropped
+ * (`alacritty.exe`).
  */
 export function isDeniedWindowsAppName(raw: string): boolean {
   const name = raw
@@ -364,10 +469,11 @@ export function isDeniedWindowsAppName(raw: string): boolean {
     .trim()
     .toLowerCase();
   if (name === "") return false;
-  if (WINDOWS_DENIED_APP_NAMES.has(name)) return true;
+  if (WINDOWS_DENIED_APP_NAMES.has(name) || WINDOWS_SHELL_NAME.test(name)) return true;
   const bare = name.replace(/\.exe$/, "");
+  if (bare !== "" && isDeniedAppName(bare)) return true;
   return [windowsAppId(`${bare}.exe`), `${compactName(bare)}.exe`].some(
-    (id) => id !== null && (isDeniedWindowsApp(id) || isWindowsTerminalApp(id)),
+    (id) => id !== null && (isDeniedWindowsApp(id) || isWindowsShellApp(id)),
   );
 }
 
@@ -399,20 +505,20 @@ const MAC_APP_RULES: AppRules = {
 // Windows keeps every Mac check (deny only adds) and adds the Windows ids and names.
 const WINDOWS_APP_RULES: AppRules = {
   denied: (id) => isDeniedApp(id) || isDeniedWindowsApp(id),
-  terminal: (id) => isTerminalApp(id) || isWindowsTerminalApp(id),
+  terminal: (id) => isTerminalApp(id) || isWindowsShellApp(id),
   terminalHost: (id) =>
     TERMINAL_HOST_BUNDLE_IDS.has(lower(id)) || WINDOWS_TERMINAL_HOST_APP_IDS.has(lower(id)),
   deniedName: (name) => isDeniedAppName(name) || isDeniedWindowsAppName(name),
   deniedFolderApp: (id) =>
     MAC_APP_RULES.deniedFolderApp(id) ||
     isDeniedWindowsApp(id) ||
-    isWindowsTerminalApp(id) ||
+    isWindowsShellApp(id) ||
     isDeniedWindowsAppName(id),
   fileEditor: (id) =>
     !isDeniedApp(id) &&
     !isTerminalApp(id) &&
     !isDeniedWindowsApp(id) &&
-    !isWindowsTerminalApp(id) &&
+    !isWindowsShellApp(id) &&
     !isDeniedWindowsAppName(id) &&
     isFolderEditorOn(id, "windows"),
 };
@@ -477,18 +583,30 @@ function onPlatform(ctx: SafetyContext, platform: LiveAgentPlatform): SafetyCont
  * Windows chords with the meaning of a macOS chord the confirm rules know, as that chord: Alt+F4
  * closes the window or quits the app (Cmd+Q), Ctrl+W and Ctrl+F4 close a window or tab (Cmd+W),
  * Ctrl+V pastes (Cmd+V), and Alt+S in a mail app or a message composer sends the draft (Mail's
- * Cmd+Shift+D; Outlook, new Outlook and Windows Mail send with Alt+S). `ctx` is the context
+ * Cmd+Shift+D; Outlook, new Outlook and Windows Mail send with Alt+S). As the Mac rules read any
+ * Cmd+V, Cmd+W or Cmd+Q, a paste or close chord with Shift or Alt added (Paste Special's
+ * Ctrl+Alt+V, Ctrl+Shift+F4) is read with those keys added to its twin. `ctx` is the context
  * `onPlatform` gives, so a Windows mail app already carries its Mac kind id. The pill still names
  * the chord pressed. Null for any other chord.
  */
 function windowsChordAsMac(keys: readonly string[], ctx: SafetyContext): readonly string[] | null {
   const only = (...wanted: string[]) =>
     keys.length === wanted.length && wanted.every((key) => keys.includes(key));
-  if (only("alt", "f4")) return ["cmd", "q"];
-  if (only("ctrl", "w") || only("ctrl", "f4")) return ["cmd", "w"];
-  if (only("ctrl", "shift", "w")) return ["cmd", "shift", "w"];
-  if (only("ctrl", "v")) return ["cmd", "v"];
-  if (only("ctrl", "shift", "v")) return ["cmd", "shift", "v"];
+  const main = keys.filter((key) => !MODIFIER_KEYS.has(key));
+  const mods = keys.filter((key) => MODIFIER_KEYS.has(key));
+  // Shift and Alt are the only extras a paste or close chord may carry; Cmd and Fn are no PC keys.
+  if (
+    main.length === 1 &&
+    mods.every((key) => key === "ctrl" || key === "shift" || key === "alt")
+  ) {
+    const key = main[0]!;
+    const ctrl = mods.includes("ctrl");
+    const extra = mods.filter((mod) => mod !== "ctrl");
+    if (ctrl && key === "v") return ["cmd", ...extra, "v"];
+    if (ctrl && (key === "w" || key === "f4")) return ["cmd", ...extra, "w"];
+    if (!ctrl && key === "f4" && mods.includes("alt"))
+      return ["cmd", ...extra.filter((mod) => mod !== "alt"), "q"];
+  }
   if (
     only("alt", "s") &&
     (MAIL_BUNDLE_IDS.has(lower(ctx.app.bundleId)) || composerFocused(ctx.focused))
@@ -496,6 +614,50 @@ function windowsChordAsMac(keys: readonly string[], ctx: SafetyContext): readonl
     return ["cmd", "shift", "d"];
   return null;
 }
+
+/**
+ * Controls a PC lets a bare letter or digit activate by its access key: while focus is on a
+ * dialog's button, check box, radio button, tab or slider, "y" answers "&Yes" as Alt+Y does, and
+ * in an open menu a letter runs the item with that key. Text fields, lists and pages take the
+ * letter as typing.
+ */
+const WINDOWS_ACCESS_KEY_ROLES: ReadonlySet<string> = new Set([
+  "AXButton",
+  "AXCheckBox",
+  "AXRadioButton",
+  "AXTab",
+  "AXSlider",
+  "AXMenu",
+  "AXMenuBar",
+  "AXMenuBarItem",
+  "AXMenuItem",
+  "AXMenuButton",
+]);
+
+/**
+ * A press on a PC whose effect is a control nobody named, so it asks: Alt with one letter or digit
+ * and Shift at most (a menu or dialog accelerator: "&Yes" in a delete dialog answers to Alt+Y),
+ * Alt alone or F10 (each opens the menu bar, where the next letter runs an item; Shift+F10 opens
+ * the context menu), and one letter or digit while focus is on a menu or on a control
+ * `WINDOWS_ACCESS_KEY_ROLES` holds. Ctrl+Alt (AltGr) types a character and stays as it was.
+ */
+const windowsAccelerator = (keys: readonly string[], ctx: SafetyContext) => {
+  const main = keys.filter((key) => !MODIFIER_KEYS.has(key));
+  const shiftAtMost = (...also: string[]) =>
+    keys.every((key) => key === main[0] || key === "shift" || also.includes(key));
+  if (main.length === 0) return keys.includes("alt") && shiftAtMost("alt");
+  if (main.length !== 1) return false;
+  if (main[0] === "f10") return shiftAtMost();
+  if (!/^[a-z0-9]$/.test(main[0]!)) return false;
+  if (keys.includes("alt")) return shiftAtMost("alt");
+  const focused = ctx.focused;
+  return (
+    shiftAtMost() &&
+    focused !== null &&
+    !focused.isTextField &&
+    WINDOWS_ACCESS_KEY_ROLES.has(focused.role)
+  );
+};
 
 /**
  * The confirm class on the helper's platform. On a PC a chord `windowsChordAsMac` knows is judged
@@ -510,9 +672,12 @@ function confirmOn(
   if (platform !== "windows") return confirmClass(command, ctx);
   const mac = command.verb === "press" ? windowsChordAsMac(command.keys, ctx) : null;
   const confirm =
-    command.verb === "press" && mac !== null
+    (command.verb === "press" && mac !== null
       ? confirmClass({ ...command, keys: mac }, ctx)
-      : confirmClass(command, ctx);
+      : confirmClass(command, ctx)) ??
+    (command.verb === "press" && mac === null && windowsAccelerator(command.keys, ctx)
+      ? { reason: "activates a control", text: `Press ${command.keys.join("+")}` }
+      : null);
   if (confirm === null) return null;
   let text = confirm.text;
   if (command.verb === "press" && mac !== null)

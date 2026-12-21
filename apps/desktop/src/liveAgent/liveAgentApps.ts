@@ -6,13 +6,11 @@ import {
   isFolderEditorOn,
   LIVE_AGENT_MAX_CHOICES,
   matchApp,
+  WINDOWS_BROWSER_APP_IDS,
   type AppEntry,
   type NameMatch,
 } from "@specweave-studio/shared/liveAgent/appNames";
-import {
-  isDeniedWindowsApp,
-  isWindowsTerminalApp,
-} from "@specweave-studio/shared/liveAgent/protectedApps";
+import { isDeniedWindowsApp } from "@specweave-studio/shared/liveAgent/protectedApps";
 import {
   isLiveAgentShare,
   isWindowsAppId,
@@ -25,6 +23,7 @@ import {
   isDeniedApp,
   isDeniedAppName,
   isDeniedWindowsAppName,
+  isWindowsShellApp,
 } from "@specweave-studio/shared/liveAgent/safetyRules";
 
 /** Whether the app opens a folder as a project; the shared rule, one copy for every platform. */
@@ -81,18 +80,8 @@ export async function shareableApps(
 // the Mac helper names it by bundle id. Each reader below takes the helper platform and keeps the
 // macOS answer unchanged when it is "macos", the default.
 
-/** Web browsers, by Windows app id. */
-export const WINDOWS_BROWSER_APP_IDS: ReadonlySet<string> = new Set([
-  "msedge.exe",
-  "chrome.exe",
-  "firefox.exe",
-  "brave.exe",
-  "opera.exe",
-  "vivaldi.exe",
-  "arc.exe",
-  "zen.exe",
-  "chromium.exe",
-]);
+/** Web browsers, by Windows app id: the shared list the instant browser shortcuts read too. */
+export { WINDOWS_BROWSER_APP_IDS };
 
 /**
  * The Mac bundle id of the same app, so the spoken names `APP_ALIASES` knows ("VS Code", "Edge",
@@ -161,7 +150,7 @@ export function isDeniedEntryOn(
   // The shared name rule: "PowerShell", "cmd", "Windows Terminal", "Git Bash", "Settings".
   return (
     isDeniedWindowsApp(entry.bundleId) ||
-    isWindowsTerminalApp(entry.bundleId) ||
+    isWindowsShellApp(entry.bundleId) ||
     entry.names.some((name) => isDeniedWindowsAppName(name))
   );
 }

@@ -177,10 +177,140 @@ describe("Persi Jarvis on Windows: confirmations", () => {
       verdict: "confirm",
       confirmText: "Press cmd+shift+d to send in com.apple.mail",
     });
-    // A message composer in any app asks too; elsewhere Alt+S is unchanged.
+    // A message composer in any app asks too; elsewhere Alt+S is a menu accelerator, which asks
+    // with its own words rather than the send wording.
     const reply = { role: "AXTextArea", name: "Reply", isTextField: true, isSecure: false };
-    expect(onPc(altS, inApp("notepad.exe", { focused: reply })).verdict).toBe("confirm");
-    expect(onPc(altS, inApp("notepad.exe", { focused: notes })).verdict).toBe("allow");
+    expect(onPc(altS, inApp("notepad.exe", { focused: reply }))).toMatchObject({
+      verdict: "confirm",
+      reason: "send shortcut",
+    });
+    expect(onPc(altS, inApp("notepad.exe", { focused: notes }))).toMatchObject({
+      verdict: "confirm",
+      reason: "activates a control",
+      confirmText: "Press alt+s in notepad.exe",
+    });
+  });
+
+  it("reads a paste or close chord with Shift or Alt added as its Mac twin, as the Mac rules do", () => {
+    const press = (...keys: string[]): AgentCommand => ({ verb: "press", keys });
+    for (const keys of [
+      ["ctrl", "alt", "v"],
+      ["ctrl", "shift", "alt", "v"],
+      ["ctrl", "alt", "w"],
+      ["ctrl", "shift", "f4"],
+      ["ctrl", "alt", "f4"],
+      ["alt", "shift", "f4"],
+    ]) {
+      const chord = keys.join("+");
+      const pc = onPc(press(...keys), base);
+      expect(pc.verdict, chord).toBe("confirm");
+      if (pc.verdict !== "confirm") continue;
+      // The pill names the keys pressed, never the Mac twin.
+      expect(pc.confirmText, chord).toBe(`Press ${chord} in Notepad`);
+      expect(pc.reason, chord).toBe(
+        keys.includes("v") ? "pastes outside a text field" : "can close a window or quit an app",
+      );
+      // A Mac reads no Ctrl chord as pasting, closing or quitting.
+      expect(onMac(press(...keys), base).verdict, `mac ${chord}`).toBe("allow");
+    }
+    // The Mac control: Paste and Match Style with Option asks there, as before increment 1954.
+    expect(onMac(press("cmd", "alt", "v"), base)).toMatchObject({
+      verdict: "confirm",
+      reason: "pastes outside a text field",
+    });
+    // Paste Special into a credential field is refused, as any paste is.
+    const pin = { role: "AXTextField", name: "PIN", isTextField: true, isSecure: false };
+    expect(onPc(press("ctrl", "alt", "v"), { ...base, focused: pin })).toMatchObject({
+      verdict: "deny",
+      reason: "never pastes into a credential field",
+    });
+    // A close the request asks for is still routine with Shift added; with Alt it always asks.
+    expect(onPc(press("ctrl", "shift", "f4"), { ...base, task: "close this window" }).verdict).toBe(
+      "allow",
+    );
+    expect(onPc(press("ctrl", "alt", "w"), { ...base, task: "close this window" }).verdict).toBe(
+      "confirm",
+    );
+  });
+
+  it("asks before Alt with a letter or digit on a PC: a menu or dialog accelerator", () => {
+    const press = (...keys: string[]): AgentCommand => ({ verb: "press", keys });
+    const dialog = inApp("explorer.exe", {
+      app: { name: "File Explorer", bundleId: "explorer.exe" },
+    });
+    for (const keys of [
+      ["alt", "y"],
+      ["alt", "n"],
+      ["alt", "shift", "y"],
+      ["shift", "alt", "d"],
+      ["alt", "1"],
+    ]) {
+      const chord = keys.join("+");
+      expect(onPc(press(...keys), dialog), chord).toMatchObject({
+        verdict: "confirm",
+        reason: "activates a control",
+        confirmText: `Press ${chord} in File Explorer`,
+      });
+      // A Mac reads Option with a letter as typing a character, as before increment 1954.
+      expect(onMac(press(...keys), dialog).verdict, `mac ${chord}`).toBe("allow");
+    }
+    // AltGr (Ctrl+Alt) types a character on a PC and stays as it was.
+    expect(onPc(press("ctrl", "alt", "e"), dialog).verdict).toBe("allow");
+    expect(onPc(press("ctrl", "alt", "shift", "q"), dialog).verdict).toBe("allow");
+    // Alt with a named key is no accelerator: browser back and forward run as before.
+    expect(onPc(press("alt", "left"), inApp("msedge.exe")).verdict).toBe("allow");
+    expect(onPc(press("alt", "right"), inApp("msedge.exe")).verdict).toBe("allow");
+    // A plain letter is typing.
+    expect(onPc(press("y"), { ...dialog, focused: notes }).verdict).toBe("allow");
+    // Alt+S in Outlook keeps its send wording.
+    expect(onPc(press("alt", "s"), inApp("outlook.exe"))).toMatchObject({
+      reason: "send shortcut",
+      confirmText: "Press alt+s to send in outlook.exe",
+    });
+  });
+
+  it("asks before Alt alone, F10 or a letter on a menu or a dialog's button on a PC", () => {
+    const press = (...keys: string[]): AgentCommand => ({ verb: "press", keys });
+    const explorer = inApp("explorer.exe", {
+      app: { name: "File Explorer", bundleId: "explorer.exe" },
+    });
+    // Alt alone and F10 open the menu bar, where the next letter runs an item.
+    for (const keys of [["alt"], ["shift", "alt"], ["f10"], ["shift", "f10"]]) {
+      const chord = keys.join("+");
+      expect(onPc(press(...keys), explorer), chord).toMatchObject({
+        verdict: "confirm",
+        reason: "activates a control",
+        confirmText: `Press ${chord} in File Explorer`,
+      });
+      expect(onMac(press(...keys), explorer).verdict, `mac ${chord}`).toBe("allow");
+    }
+    // In a delete dialog with Yes focused, or in an open menu, a letter alone picks a control.
+    for (const focused of [
+      button("Yes"),
+      { role: "AXCheckBox", name: "Do this for all", isTextField: false, isSecure: false },
+      { role: "AXMenuItem", name: "File", isTextField: false, isSecure: false },
+      { role: "AXMenuBar", name: "Application", isTextField: false, isSecure: false },
+    ]) {
+      for (const keys of [["y"], ["d"], ["shift", "n"], ["3"]]) {
+        const label = `${keys.join("+")} on ${focused.role}`;
+        expect(onPc(press(...keys), { ...explorer, focused }), label).toMatchObject({
+          verdict: "confirm",
+          reason: "activates a control",
+          confirmText: `Press ${keys.join("+")} in File Explorer`,
+        });
+        expect(onMac(press(...keys), { ...explorer, focused }).verdict, `mac ${label}`).toBe(
+          "allow",
+        );
+      }
+    }
+    // Typing a letter into a field, a list's type-ahead and a key with unknown focus run as before.
+    const row = { role: "AXRow", name: "notes.txt", isTextField: false, isSecure: false };
+    expect(onPc(press("y"), { ...explorer, focused: notes }).verdict).toBe("allow");
+    expect(onPc(press("n"), { ...explorer, focused: row }).verdict).toBe("allow");
+    expect(onPc(press("y"), explorer).verdict).toBe("allow");
+    // Other keys are no menu keys: F11, Ctrl+F10, Alt with Ctrl, Tab and Escape run as before.
+    for (const keys of [["f11"], ["ctrl", "f10"], ["ctrl", "alt"], ["tab"], ["escape"]])
+      expect(onPc(press(...keys), explorer).verdict, keys.join("+")).toBe("allow");
   });
 });
 

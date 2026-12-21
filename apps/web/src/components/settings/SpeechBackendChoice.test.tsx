@@ -776,7 +776,10 @@ describe("SpeechBackendChoice", () => {
       host.reads.length = 0;
       await renderPc({});
       expect(host.reads).toEqual([{ read: { environmentId: "env-pc", input: {} } }]);
+      // The PC's service offers the model: the row offers its download, with no refusal.
       expect(text()).toContain("672 MB download.");
+      expect(text()).toContain(WAITING_LINE);
+      expect(text()).not.toContain("cannot");
       await press("Download");
       expect(host.commands.download).toHaveBeenCalledExactlyOnceWith({
         environmentId: "env-pc",
@@ -802,7 +805,8 @@ describe("SpeechBackendChoice", () => {
       expect(host.commands.verify).toHaveBeenCalledOnce();
       expectPcCopy();
 
-      // A service that does not offer the model here: no retry, and the reason in PC words.
+      // A service that does not offer the model on this PC (a CPU the Windows helper is not built
+      // for): no retry, no promise of a later download, and the reason in PC words.
       host.status = modelStatus({
         state: "failed",
         error: {
@@ -812,11 +816,13 @@ describe("SpeechBackendChoice", () => {
       });
       await renderPc({});
       expect(text()).toContain(
-        "This version of the Persi app cannot download the local speech model on this PC.",
+        "This PC cannot use the local speech model. You can still type your requests.",
       );
+      expect(text()).not.toContain(WAITING_LINE);
       expect(
         hosts((node) => node.type === "button" && node.children.join("") === "Try again"),
       ).toHaveLength(0);
+      expectPcCopy();
 
       host.status = modelStatus({ state: "ready", receivedBytes: TOTAL });
       await renderPc({});

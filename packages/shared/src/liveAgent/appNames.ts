@@ -357,6 +357,22 @@ export const BROWSER_BUNDLE_IDS: ReadonlySet<string> = new Set([
   "app.zen-browser.zen",
 ]);
 
+/**
+ * Web browsers by Windows app id (increment 1954): the executable's file name in lower case, as
+ * the Windows helper names an app. The browser shortcuts and "the browser" on a PC read it.
+ */
+export const WINDOWS_BROWSER_APP_IDS: ReadonlySet<string> = new Set([
+  "msedge.exe",
+  "chrome.exe",
+  "firefox.exe",
+  "brave.exe",
+  "opera.exe",
+  "vivaldi.exe",
+  "arc.exe",
+  "zen.exe",
+  "chromium.exe",
+]);
+
 /** The generic kind a query names ("the browser", "my code editor"), or null. */
 export function genericKind(raw: string): "browser" | "editor" | null {
   return (

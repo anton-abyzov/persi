@@ -27,11 +27,12 @@ import {
 } from "@specweave-studio/shared/liveAgent/appNames";
 import { parseOpenRequest } from "@specweave-studio/shared/liveAgent/openRequests";
 import type { LiveAgentPlatform } from "@specweave-studio/shared/liveAgent/platform";
+import { isDeniedWindowsApp } from "@specweave-studio/shared/liveAgent/protectedApps";
 import {
-  isDeniedWindowsApp,
-  isWindowsTerminalApp,
-} from "@specweave-studio/shared/liveAgent/protectedApps";
-import { isDeniedApp, isTerminalApp } from "@specweave-studio/shared/liveAgent/safetyRules";
+  isDeniedApp,
+  isTerminalApp,
+  isWindowsShellApp,
+} from "@specweave-studio/shared/liveAgent/safetyRules";
 import {
   LIVE_AGENT_FOLLOW_UP_MAX,
   LIVE_AGENT_FOLLOW_UP_TTL_MS,
@@ -109,7 +110,7 @@ const oneLine = (text: string) =>
 const offLimits = (bundleId: string, platform: LiveAgentPlatform) =>
   isDeniedApp(bundleId) ||
   isTerminalApp(bundleId) ||
-  (platform === "windows" && (isDeniedWindowsApp(bundleId) || isWindowsTerminalApp(bundleId)));
+  (platform === "windows" && (isDeniedWindowsApp(bundleId) || isWindowsShellApp(bundleId)));
 
 /** An app whose window shows a workspace or folder, where "open X" can mean an item inside. */
 export function isWorkspaceApp(bundleId: string): boolean {

@@ -75,7 +75,7 @@ import { makePlanVoiceCheck, sayClip } from "./liveAgentPlanVoiceCheck.ts";
 import { makeLiveAgentSettingsBridge } from "./liveAgentSettingsBridge.ts";
 import { LiveAgentServer } from "./LiveAgentServer.ts";
 import { LiveAgentSessions, timingLog, type StartResult } from "./LiveAgentSession.ts";
-import { localSpeechModelFolder } from "./localSpeechModel.ts";
+import { localSpeechModelFolderOn } from "./localSpeechModel.ts";
 import { suppressionOwnerOf } from "../snapShot/shortcutSuppression.ts";
 import {
   LIVE_AGENT_SHORTCUT_OWNER,
@@ -474,11 +474,13 @@ export const make = Effect.gen(function* () {
           ? Electron.systemPreferences.getMediaAccessStatus("screen") === "granted"
           : Electron.systemPreferences.isTrustedAccessibilityClient(false),
     server,
-    // The home of the server this app talks to: an attached service's own, else this app's.
+    // The home of the server this app talks to: an attached service's own, else this app's. A PC
+    // gets the folder the server downloads to there, as a drive path (`localSpeechModelFolderOn`).
     speechModelFolder: () =>
       run(localService.attached).then((attached) =>
-        localSpeechModelFolder(
+        localSpeechModelFolderOn(
           Option.isSome(attached) ? attached.value.baseDir : environment.baseDir,
+          liveAgentPlatformOf(environment.platform) === "windows" ? "windows" : "macos",
         ),
       ),
     notify,
