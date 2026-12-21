@@ -290,6 +290,38 @@ it("an option sent from the card is not a chat reply and leaves the draft alone"
   expect(composer.getSnapshot().prompt).toBe("draft");
 });
 
+it("/recommended presses the recommended option on each question, as the card does", async () => {
+  const recommendedLayout: UserInputQuestion = {
+    ...layout,
+    options: [layout.options[0]!, { ...layout.options[1]!, recommended: true }],
+  };
+  const recommendedPages: UserInputQuestion = {
+    ...pages,
+    options: [{ label: "Settings (Recommended)", description: "Settings" }],
+  };
+  await render(projection([recommendedLayout, recommendedPages]));
+  const first = await act(() => current!.answerFromDraft("/recommended", undefined));
+  expect(first).toEqual({ keepUploads: false });
+  expect(commands.respond).not.toHaveBeenCalled();
+  expect(current?.questionIndex).toBe(1);
+  const last = await act(() => current!.answerFromDraft("$recommended", undefined));
+  expect(last).toEqual({ keepUploads: false });
+  const [{ input }] = commands.respond.mock.calls[0]!;
+  expect(input.answers).toEqual({ q1: "Tall", q2: "Settings (Recommended)" });
+  expect(input.answeredInChat).toBeUndefined();
+});
+
+it("/recommended without one recommended option, or /resolve, sends nothing", async () => {
+  await render(projection([layout]));
+  await expect(act(() => current!.answerFromDraft("/recommended", undefined))).rejects.toThrow(
+    "This question has no single recommended option. Choose one above.",
+  );
+  await expect(act(() => current!.answerFromDraft("/resolve", undefined))).rejects.toThrow(
+    "Answer or dismiss the open question before you resolve this thread.",
+  );
+  expect(commands.respond).not.toHaveBeenCalled();
+});
+
 it("tells a screen reader the answer was sent, and not that it settled elsewhere", async () => {
   await render(projection([layout]));
   await act(() => current!.answerFromDraft("Tall", undefined));
