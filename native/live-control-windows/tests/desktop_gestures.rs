@@ -1455,7 +1455,12 @@ fn an_injected_primary_click_on_approve_is_refused_whichever_button_is_primary()
         let refused_before_send = panels::refused_presses();
         // SAFETY: sending messages to this process's own panel window on the panel thread.
         unsafe {
-            SendMessageW(panel_hwnd, WM_LBUTTONDOWN, Some(WPARAM(0)), Some(sent_lparam));
+            SendMessageW(
+                panel_hwnd,
+                WM_LBUTTONDOWN,
+                Some(WPARAM(0)),
+                Some(sent_lparam),
+            );
             SendMessageW(panel_hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(sent_lparam));
         }
         assert!(

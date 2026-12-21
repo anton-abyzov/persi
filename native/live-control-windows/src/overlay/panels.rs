@@ -947,9 +947,10 @@ mod win {
         SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TranslateMessage,
         UnhookWindowsHookEx, WA_INACTIVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_STYLE, WM_ACTIVATE,
         WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFONT,
-        WM_SYSKEYDOWN, WM_TIMER, WM_USER, WNDCLASSW, WS_BORDER, WS_CHILD, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+        WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+        WM_SETFONT, WM_SYSKEYDOWN, WM_TIMER, WM_USER, WNDCLASSW, WS_BORDER, WS_CHILD,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
+        WS_VSCROLL,
     };
     use windows::core::{PCWSTR, w};
 
@@ -1877,9 +1878,8 @@ mod win {
         let mut drained = 0usize;
         while drained < MAX_DRAIN {
             // SAFETY: a window of this thread and a local MSG struct that outlives each call.
-            let got = unsafe {
-                PeekMessageW(&mut msg, target, WM_RBUTTONDOWN, WM_RBUTTONUP, PM_REMOVE)
-            };
+            let got =
+                unsafe { PeekMessageW(&mut msg, target, WM_RBUTTONDOWN, WM_RBUTTONUP, PM_REMOVE) };
             if !got.as_bool() {
                 break;
             }
@@ -2197,7 +2197,7 @@ mod win {
                     })
                 }
                 WM_LBUTTONDOWN if inside(&c.approve, x, y) => {
-                    let Some((sampled_hwnd, (s, taken))) = primary else {
+                    let Some((sampled_hwnd, (mut s, taken))) = primary else {
                         return None;
                     };
                     if sampled_hwnd != c.hwnd {
@@ -2205,8 +2205,9 @@ mod win {
                     }
                     if taken {
                         dropped = c.machine.taken(now);
+                        s.hardware = false;
                     }
-                    if !taken && c.machine.press(s, now) {
+                    if c.machine.press(s, now) {
                         held = Some(c.hwnd);
                     } else {
                         c.hint = APPROVE_AGAIN;
