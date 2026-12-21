@@ -1501,7 +1501,7 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
   });
 
   // Design section 1, "switch off": every layer the desktop owns, for `win32`. The web row (no
-  // Windows rows, copy or sidebar entry) is pinned with all of these in one test further down.
+  // Windows rows, copy or sidebar entry) is pinned by the web's own tests.
   const switchOff: readonly (readonly [string, (windows: false | undefined) => Promise<void>])[] = [
     [
       "packaging: no helper is found or run",
@@ -1865,9 +1865,10 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
       }),
   );
 
-  // Design section 1 as one table: every row with the switch injected off on win32, the web row
-  // included, and the build's own switch read the same way.
-  it("pins every row of the switch-off table on win32, the web row included", async () => {
+  // Design section 1 as one table: every desktop row with the switch injected off on win32, and
+  // the build's own switch read the same way. The web row is pinned by the web's own tests
+  // (`LiveAgentSettings.test.tsx`, `jarvisWindowsCopy.test.ts`).
+  it("pins every desktop row of the switch-off table on win32", async () => {
     const packaging = await import("../../../../scripts/lib/windows-live-control.ts");
     // Packaging: the installer stages no helper; only a CI test build that asks for it does.
     expect(packaging.windowsLiveControlStaged({ platform: "win", liveAgentWindows: false })).toBe(
@@ -1885,40 +1886,6 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
     ).toBe(true);
     // Packaging, preload, IPC, session and overlay gates: the desktop rows.
     for (const [, check] of switchOff) await check(false);
-
-    // Web: a bridge a PC exposed is not read, so no setup rows, Windows copy or sidebar entry
-    // appear (each surface opens only through `readLiveAgentBridge`, the settings page also
-    // through `liveAgentSettingsOpenHere`); the refusal a PC gets keeps its Mac sentence.
-    const web: ServerModule = await import(
-      /* @vite-ignore */ NodeURL.fileURLToPath(
-        new URL("../../../web/src/components/settings/liveAgentBridge.ts", import.meta.url),
-      )
-    );
-    const bridge = Object.fromEntries(
-      ["getConfig", "saveConfig", "status", "permissions", "start"].map((name) => [name, vi.fn()]),
-    );
-    vi.stubGlobal("window", {
-      desktopBridge: {
-        liveAgent: { ...bridge, platform: "windows" },
-        getClientPlatform: () => "win32",
-      },
-    });
-    try {
-      expect(web.readLiveAgentBridge(false)).toBeNull();
-      expect(web.readLiveAgentBridge()).toBeNull();
-      expect(web.liveAgentSettingsOpenHere(false)).toBe(false);
-      expect(web.liveAgentSettingsOpenHere()).toBe(false);
-      expect(web.liveAgentPlatform(null)).toBe("windows");
-      const tx = (phrase: string, values?: Record<string, string>) =>
-        phrase.replace(/\{(\w+)\}/g, (_, key: string) => values?.[key] ?? "");
-      expect(web.liveAgentErrorText("not_macos", tx)).toBe("Persi Jarvis works only on a Mac.");
-      // The control: the same bridge opens with the switch on.
-      expect(web.readLiveAgentBridge(true)).toMatchObject({ platform: "windows" });
-      expect(web.liveAgentSettingsOpenHere(true)).toBe(true);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-    expect(Object.values(bridge).every((method) => method.mock.calls.length === 0)).toBe(true);
   });
 
   /** The desktop's client on a PC where Persi Jarvis opens: it reads Windows shares. */
