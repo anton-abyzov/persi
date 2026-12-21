@@ -137,6 +137,17 @@ pub fn same_path(a: &str, b: &str) -> bool {
     fold(a) == fold(b)
 }
 
+/// Whether a process's image is the share's file: the image as the process reports it
+/// (`image`), or as it really is when that can be read (`image_real`, every link followed),
+/// against the path the share names (`path`) or the file as it really is (`real`). Any of the
+/// four matching is a match, so a link to Persi's own file is Persi's file too. Pure.
+pub fn runs_shared_file(image: &str, image_real: Option<&str>, path: &str, real: &str) -> bool {
+    [Some(image), image_real]
+        .into_iter()
+        .flatten()
+        .any(|i| same_path(i, path) || same_path(i, real))
+}
+
 /// Whether `path` lies inside `folder`, folded broadly: this rule refuses, so it may match more
 /// than Windows does but never less.
 pub fn under(path: &str, folder: &str) -> bool {
@@ -1203,21 +1214,27 @@ mod win {
         // The file as it really is, every link and junction followed, is held to the path rule
         // too (`real_path_allowed`): a share that is a link into the Windows folder or onto a
         // protected app is refused. A file that cannot be read so is refused as missing.
-        let real = std::fs::canonicalize(&app.path)
-            .ok()
-            .and_then(|p| p.to_str().map(str::to_owned));
-        if !real.is_some_and(|p| super::real_path_allowed(&p, windows_dir.as_deref()))
-            || !std::path::Path::new(&app.path).is_file()
-        {
+        let canonical = |path: &str| {
+            std::fs::canonicalize(path)
+                .ok()
+                .and_then(|p| p.to_str().map(str::to_owned))
+        };
+        let Some(real) =
+            canonical(&app.path).filter(|p| super::real_path_allowed(p, windows_dir.as_deref()))
+        else {
+            return refuse("bad_request");
+        };
+        if !std::path::Path::new(&app.path).is_file() {
             return refuse("bad_request");
         }
         let policy = session.policy();
-        // Persi itself is never the shared app (the Mac's host check).
-        if policy
-            .pids
-            .iter()
-            .any(|&pid| image_path(pid).is_some_and(|p| same_path(&p, &app.path)))
-        {
+        // Persi itself is never the shared app (the Mac's host check), by the path the share
+        // names or by the file as it really is, so no link reaches Persi's own file.
+        if policy.pids.iter().any(|&pid| {
+            image_path(pid).is_some_and(|image| {
+                super::runs_shared_file(&image, canonical(&image).as_deref(), &app.path, &real)
+            })
+        }) {
             return refuse("bad_request");
         }
         let scope = match AppScope::new(app, policy) {
@@ -1371,6 +1388,26 @@ mod tests {
         assert!(under(r"C:\Windows\x.exe", r"C:\Windows\"));
         assert!(!under(r"C:\Windows", r"C:\Windows"));
         assert!(!under(r"C:\x.exe", ""));
+    }
+
+    #[test]
+    fn persi_is_never_shared_by_the_named_path_or_the_real_one() {
+        let persi = r"C:\Users\Ada\AppData\Local\Programs\Persi\Persi.exe";
+        let link = r"C:\Users\Ada\Tools\notes.exe";
+        let real = format!(r"\\?\{persi}");
+        // The share names Persi's file itself.
+        assert!(runs_shared_file(persi, None, persi, &real));
+        assert!(runs_shared_file(&persi.to_uppercase(), None, persi, &real));
+        // The share names a link whose real file is Persi's: the named path differs, the real
+        // one matches the image.
+        assert!(runs_shared_file(persi, None, link, &real));
+        // The process reports a short or linked name whose real file is the share's.
+        let short = r"C:\Users\Ada\AppData\Local\Programs\PERSI~1\Persi.exe";
+        assert!(!runs_shared_file(short, None, link, &real));
+        assert!(runs_shared_file(short, Some(&real), link, &real));
+        // Another file by every name: no match.
+        assert!(!runs_shared_file(CODE, Some(CODE), link, link));
+        assert!(!runs_shared_file(CODE, None, persi, &real));
     }
 
     #[test]

@@ -10,6 +10,11 @@
 //!   Only a physical click on Approve approves:
 //!   the panel's own low level mouse hook refuses a click whose record carries `LLMHF_INJECTED`
 //!   or `LLMHF_LOWER_IL_INJECTED`, or this helper's tag, and a click without a matching record.
+//!   The panel's own message is logical; the hook's record is matched by the left button, or by
+//!   either button while the buttons are swapped ([`proves_primary`]). The mapping is read once
+//!   when the panel opens: a press or release made, or a record taken, under another mapping is
+//!   refused. A secondary press or release on the panel marks every record it may own as used,
+//!   and drops the click in progress when a primary message took one first ([`read_secondary`]).
 //!   Approve arms 0.5 s after the panel shows; the press and the release must both be fresh,
 //!   single, within 1.25 s and 8 px of each other (`LocalClick` on the Mac). Esc, Cancel, a
 //!   `cancel` and the stop answer `cancel`; the countdown answers `timeout`, and a click after
@@ -109,6 +114,25 @@ pub fn physical(flags: u32, extra: usize) -> bool {
     flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED) == 0 && crate::hooks::tagged(extra).is_none()
 }
 
+/// The button a low level mouse record names: `WM_LBUTTONDOWN` and `WM_LBUTTONUP`, or
+/// `WM_RBUTTONDOWN` and `WM_RBUTTONUP`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HookButton {
+    Left,
+    Right,
+}
+
+/// Whether a hook record of `button` may prove a primary press or release a panel received.
+/// The panel's own message is logical: the primary click arrives as `WM_LBUTTONDOWN` whatever
+/// the mapping. Microsoft's documentation does not say whether `WH_MOUSE_LL` names the physical
+/// or the logical button while the buttons are swapped (`SM_SWAPBUTTON`), so then a record of
+/// either button may prove it; with the buttons as they come, only the left one. Whether the
+/// record is the person's, never injected and never tagged, is [`physical`]'s question, asked of
+/// every record a message matches either way. Pure.
+pub fn proves_primary(button: HookButton, swapped: bool) -> bool {
+    button == HookButton::Left || swapped
+}
+
 /// One press or release on a panel button, as the panel read it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample {
@@ -121,17 +145,21 @@ pub struct Sample {
     pub hardware: bool,
     /// 1, or 2 and more for the later presses of a double click.
     pub clicks: u32,
-    /// For a release read against the hook's records: when the hook saw the last left press
-    /// before it (`-inf` when its records hold none). A release whose last press is not the one
-    /// the click began with ends a different press (one made off the panel), never this click.
-    /// `None` for a press.
+    /// For a release read against the hook's records: when the hook saw the last press before
+    /// it that bears on a primary one ([`read_sample`]; `-inf` when its records hold none).
+    /// A release whose last press is not the one the click began with ends a different press
+    /// (one made off the panel), never this click. `None` for a press.
     pub down_before: Option<f64>,
 }
 
-/// One left button press or release the panel's own low level mouse hook saw.
+/// One left or right button press or release the panel's own low level mouse hook saw.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Record {
     pub down: bool,
+    /// The button the hook's message named.
+    pub button: HookButton,
+    /// Whether the buttons were swapped (`SM_SWAPBUTTON`) when the hook saw it.
+    pub swapped: bool,
     /// `MSLLHOOKSTRUCT.time`, on the message clock.
     pub time: u32,
     /// Screen pixels.
@@ -150,6 +178,8 @@ pub struct Record {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Message {
     pub down: bool,
+    /// Whether the buttons are swapped (`SM_SWAPBUTTON`) as the panel handles it.
+    pub swapped: bool,
     /// `GetMessageTime`, `GetMessagePos` and `GetMessageExtraInfo`: what Windows recorded with
     /// the message.
     pub time: u32,
@@ -163,37 +193,53 @@ fn near(a: (i32, i32), b: (i32, i32), px: i64) -> bool {
     (i64::from(a.0) - i64::from(b.0)).abs() <= px && (i64::from(a.1) - i64::from(b.1)).abs() <= px
 }
 
+/// Whether a record is the same press or release as a message: the same direction, within 50 ms
+/// on the message clock and 2 px.
+fn beside(r: &Record, m: &Message) -> bool {
+    r.down == m.down
+        && (m.time.wrapping_sub(r.time) as i32).unsigned_abs() <= 50
+        && near((r.x, r.y), m.pos, 2)
+}
+
 /// The press or release a panel handles, read against its hook's records. It is `hardware` only
 /// when the message's own point is where Windows says the cursor was (a message posted with a
 /// point of its own is not), it carries no tag of this helper's, and the unused records within
-/// 50 ms and 2 px of it are there and all physical. The records it matched are marked used, so
-/// one physical press or release proves at most one message. A press after another press nearby
-/// within `double_ms` is part of a double click.
+/// 50 ms and 2 px of it are there and all physical. `swapped` is whether the buttons were swapped
+/// when the panel opened, read once then: a message handled under another mapping is never
+/// hardware. A record bears on the panel's primary press or release when its button may prove it
+/// under that mapping ([`proves_primary`]) or the hook saw it under another one; every unused
+/// record that bears and is beside the message matches it, one taken under another mapping
+/// refuses it, and only records that bear count for the double click and the last press. The
+/// records it matched are marked used, so one physical press or release proves at most one
+/// message. A press after another press nearby within `double_ms` is part of a double click.
 pub fn read_sample(
     records: &mut std::collections::VecDeque<Record>,
     m: Message,
     double_ms: f64,
+    swapped: bool,
 ) -> Sample {
+    let bears = |r: &Record| proves_primary(r.button, swapped) || r.swapped != swapped;
     let matched: Vec<usize> = records
         .iter()
         .enumerate()
-        .filter(|(_, r)| {
-            !r.used
-                && r.down == m.down
-                && (m.time.wrapping_sub(r.time) as i32).unsigned_abs() <= 50
-                && near((r.x, r.y), m.pos, 2)
-        })
+        .filter(|(_, r)| !r.used && bears(r) && beside(r, &m))
         .map(|(i, _)| i)
         .collect();
     let hardware = !matched.is_empty()
-        && matched
-            .iter()
-            .all(|&i| physical(records[i].flags, records[i].extra))
+        && matched.iter().all(|&i| {
+            let r = &records[i];
+            physical(r.flags, r.extra) && r.swapped == swapped
+        })
+        && m.swapped == swapped
         && crate::hooks::tagged(m.extra).is_none()
         && m.point.is_some_and(|p| near(p, m.pos, 2));
     let t = matched.last().map_or(f64::NEG_INFINITY, |&i| records[i].at);
     let clicks = if m.down {
-        match records.iter().rev().find(|r| r.down && r.at < t) {
+        match records
+            .iter()
+            .rev()
+            .find(|r| r.down && bears(r) && r.at < t)
+        {
             Some(e) if t - e.at <= double_ms && near((e.x, e.y), m.pos, 4) => 2,
             _ => 1,
         }
@@ -204,7 +250,7 @@ pub fn read_sample(
         records
             .iter()
             .rev()
-            .find(|r| r.down && r.at <= t)
+            .find(|r| r.down && bears(r) && r.at <= t)
             .map_or(f64::NEG_INFINITY, |r| r.at)
     });
     for &i in &matched {
@@ -218,6 +264,23 @@ pub fn read_sample(
         clicks,
         down_before,
     }
+}
+
+/// A secondary press or release a panel handles (`WM_RBUTTONDOWN` or `WM_RBUTTONUP`, logical
+/// like every panel message), read against its hook's records. Its own record names the right
+/// button, or the left one when the hook names physical buttons and they are swapped; either way
+/// it is no primary press. Every record of either button beside it is marked used, so no primary
+/// message, posted or not, can borrow one later. True when one of them was already used: a
+/// message took a record this press may own before the panel read it, and the click in progress
+/// must be dropped. A posted secondary message only marks records used and drops a click, so it
+/// can refuse a click but never approve one. Pure.
+pub fn read_secondary(records: &mut std::collections::VecDeque<Record>, m: &Message) -> bool {
+    let mut taken = false;
+    for r in records.iter_mut().filter(|r| beside(r, m)) {
+        taken |= r.used;
+        r.used = true;
+    }
+    taken
 }
 
 /// A click must begin after the panel shows: events queued behind a slow call, drag-ins,
@@ -368,6 +431,18 @@ impl Confirm {
         if self.click.tracking() {
             self.click.arm(now, ARM_MS);
         }
+    }
+
+    /// A secondary press or release on the panel found a record it may own already taken
+    /// ([`read_secondary`]): the press that took it is dropped and the hint asks again. True
+    /// when a press was dropped.
+    pub fn taken(&mut self, now: f64) -> bool {
+        if self.answered || !self.click.tracking() {
+            return false;
+        }
+        self.click.arm(now, ARM_MS);
+        self.rejected = true;
+        true
     }
 
     /// Esc: anyone's but this helper's own cancels. A cancel never approves.
@@ -855,17 +930,18 @@ mod win {
         BringWindowToTop, CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
         DispatchMessageW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN,
         GetClassNameW, GetClientRect, GetForegroundWindow, GetMessageExtraInfo, GetMessagePos,
-        GetMessageTime, GetMessageW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-        GetWindowThreadProcessId, HHOOK, HWND_TOPMOST, IDC_ARROW, IsHungAppWindow, IsWindow,
-        KBDLLHOOKSTRUCT, KillTimer, LoadCursorW, MA_NOACTIVATE, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
-        PeekMessageW, PostThreadMessageW, RegisterClassW, SMTO_ABORTIFHUNG, SW_SHOW,
-        SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SendMessageTimeoutW, SendMessageW, SetForegroundWindow,
-        SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TranslateMessage,
-        UnhookWindowsHookEx, WA_INACTIVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_STYLE, WM_ACTIVATE,
-        WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_SETFONT, WM_SYSKEYDOWN, WM_TIMER,
-        WM_USER, WNDCLASSW, WS_BORDER, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        WS_POPUP, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+        GetMessageTime, GetMessageW, GetSystemMetrics, GetWindowRect, GetWindowTextLengthW,
+        GetWindowTextW, GetWindowThreadProcessId, HHOOK, HWND_TOPMOST, IDC_ARROW, IsHungAppWindow,
+        IsWindow, KBDLLHOOKSTRUCT, KillTimer, LoadCursorW, MA_NOACTIVATE, MSG, MSLLHOOKSTRUCT,
+        PM_NOREMOVE, PeekMessageW, PostThreadMessageW, RegisterClassW, SM_SWAPBUTTON,
+        SMTO_ABORTIFHUNG, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SendMessageTimeoutW,
+        SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow,
+        TranslateMessage, UnhookWindowsHookEx, WA_INACTIVE, WH_KEYBOARD_LL, WH_MOUSE_LL,
+        WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_KEYDOWN,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_PAINT,
+        WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFONT, WM_SYSKEYDOWN, WM_TIMER, WM_USER, WNDCLASSW,
+        WS_BORDER, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
     };
     use windows::core::{PCWSTR, w};
 
@@ -1365,6 +1441,8 @@ mod win {
         approve: RECT,
         cancel: RECT,
         cancel_down: bool,
+        /// Whether the buttons were swapped when the panel opened ([`read_sample`]).
+        swapped: bool,
         note_h: i32,
         detail_h: i32,
         scale: f64,
@@ -1382,6 +1460,8 @@ mod win {
         send: RECT,
         cancel: RECT,
         cancel_down: bool,
+        /// Whether the buttons were swapped when the panel opened ([`read_sample`]).
+        swapped: bool,
         previous: isize,
         scale: f64,
         fonts: Fonts,
@@ -1660,19 +1740,32 @@ mod win {
         hooks(open);
     }
 
+    /// Whether the primary and secondary buttons are swapped now (`SM_SWAPBUTTON`).
+    fn buttons_swapped() -> bool {
+        // SAFETY: a plain metric read.
+        unsafe { GetSystemMetrics(SM_SWAPBUTTON) != 0 }
+    }
+
     unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code >= 0 {
-            let down = match wparam.0 as u32 {
-                WM_LBUTTONDOWN => Some(true),
-                WM_LBUTTONUP => Some(false),
+            // Both buttons: with the buttons swapped, either may be the one the hook names for
+            // the panel's primary press (`proves_primary` decides when it is read), and a
+            // secondary press marks its own record used (`read_secondary`).
+            let seen = match wparam.0 as u32 {
+                WM_LBUTTONDOWN => Some((true, HookButton::Left)),
+                WM_LBUTTONUP => Some((false, HookButton::Left)),
+                WM_RBUTTONDOWN => Some((true, HookButton::Right)),
+                WM_RBUTTONUP => Some((false, HookButton::Right)),
                 _ => None,
             };
             // SAFETY: Windows passes an MSLLHOOKSTRUCT to a low level mouse hook.
-            if let (Some(down), Some(m)) = (down, unsafe {
+            if let (Some((down, button)), Some(m)) = (seen, unsafe {
                 (lparam.0 as *const MSLLHOOKSTRUCT).as_ref()
             }) {
                 let record = Record {
                     down,
+                    button,
+                    swapped: buttons_swapped(),
                     time: m.time,
                     x: m.pt.x,
                     y: m.pt.y,
@@ -1712,9 +1805,9 @@ mod win {
         unsafe { CallNextHookEx(None, code, wparam, lparam) }
     }
 
-    /// The press or release `hwnd` is handling now at its client point `client`, read against
-    /// the hook's records ([`read_sample`]).
-    fn sample(down: bool, hwnd: isize, client: (i32, i32)) -> Sample {
+    /// The press or release `hwnd` is handling now at its client point `client`, as Windows
+    /// recorded it.
+    fn message_now(down: bool, hwnd: isize, client: (i32, i32)) -> Message {
         // SAFETY: reads of the message being handled.
         let (time, pos, extra) = unsafe {
             (
@@ -1733,25 +1826,45 @@ mod win {
         let point = unsafe { ClientToScreen(HWND(hwnd as *mut _), &mut p) }
             .as_bool()
             .then_some((p.x, p.y));
-        // SAFETY: no arguments.
-        let double = f64::from(unsafe { GetDoubleClickTime() });
-        let message = Message {
+        Message {
             down,
+            swapped: buttons_swapped(),
             time,
             pos: (x, y),
             extra,
             point,
-        };
+        }
+    }
+
+    /// The primary press or release `hwnd` is handling now at its client point `client`, read
+    /// against the hook's records under the mapping the panel opened with, `swapped`
+    /// ([`read_sample`]).
+    fn sample(down: bool, hwnd: isize, client: (i32, i32), swapped: bool) -> Sample {
+        let message = message_now(down, hwnd, client);
+        // SAFETY: no arguments.
+        let double = f64::from(unsafe { GetDoubleClickTime() });
         RECORDS.with(|cell| match cell.try_borrow_mut() {
-            Ok(mut records) => read_sample(&mut records, message, double),
+            Ok(mut records) => read_sample(&mut records, message, double, swapped),
             Err(_) => Sample {
                 t: f64::NEG_INFINITY,
-                x: f64::from(x),
-                y: f64::from(y),
+                x: f64::from(message.pos.0),
+                y: f64::from(message.pos.1),
                 hardware: false,
                 clicks: 1,
                 down_before: (!down).then_some(f64::NEG_INFINITY),
             },
+        })
+    }
+
+    /// The secondary press or release `hwnd` is handling now at its client point `client`:
+    /// marks every record it may own used, and is true when a message took one first
+    /// ([`read_secondary`]). True too when the records cannot be read, so the click in progress
+    /// is dropped.
+    fn secondary(down: bool, hwnd: isize, client: (i32, i32)) -> bool {
+        let message = message_now(down, hwnd, client);
+        RECORDS.with(|cell| match cell.try_borrow_mut() {
+            Ok(mut records) => read_secondary(&mut records, &message),
+            Err(_) => true,
         })
     }
 
@@ -1851,6 +1964,8 @@ mod win {
             approve,
             cancel,
             cancel_down: false,
+            // Read once, as Approve arms: a press under another mapping is refused.
+            swapped: buttons_swapped(),
             note_h,
             detail_h,
             scale: s,
@@ -1972,11 +2087,24 @@ mod win {
         let (x, y) = client_point(lparam);
         let now = helper_time();
         let mut held = None;
+        let mut dropped = false;
         let outcome = ui(|u| {
             let c = u.confirm.as_mut()?;
             match msg {
+                // A secondary press or release anywhere on the panel never approves, and leaves
+                // no record a primary message may borrow; when a message took one first, the
+                // press it began is dropped (`read_secondary`).
+                WM_RBUTTONDOWN | WM_RBUTTONUP => {
+                    let taken = secondary(msg == WM_RBUTTONDOWN, c.hwnd, (x, y));
+                    dropped = taken && c.machine.taken(now);
+                    dropped.then(|| {
+                        c.hint = APPROVE_AGAIN;
+                        refused_one();
+                        (None, c.hwnd)
+                    })
+                }
                 WM_LBUTTONDOWN if inside(&c.approve, x, y) => {
-                    let s = sample(true, c.hwnd, (x, y));
+                    let s = sample(true, c.hwnd, (x, y), c.swapped);
                     if c.machine.press(s, now) {
                         held = Some(c.hwnd);
                     } else {
@@ -1995,7 +2123,7 @@ mod win {
                     None
                 }
                 WM_LBUTTONUP if inside(&c.approve, x, y) => {
-                    let s = sample(false, c.hwnd, (x, y));
+                    let s = sample(false, c.hwnd, (x, y), c.swapped);
                     let tracked = !c.machine.answered() && c.machine.tracking();
                     let a = c.machine.release(s, now);
                     if a.is_none() && c.machine.rejected {
@@ -2024,7 +2152,7 @@ mod win {
         // `WM_CAPTURECHANGED` at once.
         if held.is_some() {
             capture(held);
-        } else if msg == WM_LBUTTONUP {
+        } else if msg == WM_LBUTTONUP || dropped {
             capture(None);
         }
         match outcome {
@@ -2269,6 +2397,8 @@ mod win {
             send,
             cancel,
             cancel_down: false,
+            // Read once, as Send arms: a press under another mapping is refused.
+            swapped: buttons_swapped(),
             previous: 0,
             scale: s,
             fonts,
@@ -2334,11 +2464,25 @@ mod win {
             Cancel,
         }
         let mut held = None;
+        let mut dropped = false;
         let next = ui(|u| {
             let h = u.handoff.as_mut()?;
             match msg {
+                // A secondary press or release anywhere on the panel never sends, and leaves no
+                // record a primary message may borrow; when a message took one first, the press
+                // it began is dropped (`read_secondary`).
+                WM_RBUTTONDOWN | WM_RBUTTONUP => {
+                    let taken = secondary(msg == WM_RBUTTONDOWN, h.hwnd, (x, y));
+                    dropped = taken && h.click.tracking();
+                    dropped.then(|| {
+                        h.click.arm(now, ARM_MS);
+                        h.note = SEND_AGAIN;
+                        refused_one();
+                        Next::Repaint(h.hwnd)
+                    })
+                }
                 WM_LBUTTONDOWN if inside(&h.send, x, y) => {
-                    if !h.click.begin(sample(true, h.hwnd, (x, y)), now) {
+                    if !h.click.begin(sample(true, h.hwnd, (x, y), h.swapped), now) {
                         h.click.arm(now, ARM_MS);
                         h.note = SEND_AGAIN;
                         refused_one();
@@ -2361,7 +2505,7 @@ mod win {
                     None
                 }
                 WM_LBUTTONUP if inside(&h.send, x, y) && h.click.tracking() => {
-                    if !h.click.end(sample(false, h.hwnd, (x, y)), now) {
+                    if !h.click.end(sample(false, h.hwnd, (x, y), h.swapped), now) {
                         h.click.arm(now, ARM_MS);
                         h.note = SEND_AGAIN;
                         refused_one();
@@ -2396,7 +2540,7 @@ mod win {
         .flatten();
         if held.is_some() {
             capture(held);
-        } else if msg == WM_LBUTTONUP {
+        } else if msg == WM_LBUTTONUP || dropped {
             capture(None);
         }
         match next {
@@ -2714,11 +2858,19 @@ mod win {
                 confirm_tick();
                 LRESULT(0)
             }
-            (WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_CAPTURECHANGED, 1) => {
+            (
+                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MOUSEMOVE
+                | WM_CAPTURECHANGED,
+                1,
+            ) => {
                 confirm_mouse(msg, lparam);
                 LRESULT(0)
             }
-            (WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_CAPTURECHANGED, 2) => {
+            (
+                WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MOUSEMOVE
+                | WM_CAPTURECHANGED,
+                2,
+            ) => {
                 handoff_mouse(msg, lparam);
                 LRESULT(0)
             }
@@ -2808,6 +2960,8 @@ mod tests {
     fn record(down: bool, time: u32, at: f64, flags: u32, extra: usize) -> Record {
         Record {
             down,
+            button: HookButton::Left,
+            swapped: false,
             time,
             x: 100,
             y: 200,
@@ -2821,6 +2975,7 @@ mod tests {
     fn message(down: bool, time: u32) -> Message {
         Message {
             down,
+            swapped: false,
             time,
             pos: (100, 200),
             extra: 0,
@@ -2832,11 +2987,11 @@ mod tests {
     fn one_physical_press_proves_one_message_whose_point_is_its_own() {
         use std::collections::VecDeque;
         let mut records = VecDeque::from([record(true, 5000, 1000.0, 0, 0)]);
-        let first = read_sample(&mut records, message(true, 5001), 500.0);
+        let first = read_sample(&mut records, message(true, 5001), 500.0, false);
         assert!(first.hardware);
         assert_eq!((first.t, first.clicks), (1000.0, 1));
         // A message posted beside it borrows nothing: the record is used.
-        let again = read_sample(&mut records, message(true, 5002), 500.0);
+        let again = read_sample(&mut records, message(true, 5002), 500.0, false);
         assert!(!again.hardware);
         assert_eq!(again.t, f64::NEG_INFINITY);
 
@@ -2846,13 +3001,13 @@ mod tests {
             point: Some((140, 230)),
             ..message(true, 5001)
         };
-        assert!(!read_sample(&mut records, posted, 500.0).hardware);
+        assert!(!read_sample(&mut records, posted, 500.0, false).hardware);
         let unmapped = Message {
             point: None,
             ..message(true, 5001)
         };
         let mut records = VecDeque::from([record(true, 5000, 1000.0, 0, 0)]);
-        assert!(!read_sample(&mut records, unmapped, 500.0).hardware);
+        assert!(!read_sample(&mut records, unmapped, 500.0, false).hardware);
 
         // An injected or tagged record, a tagged message, or an injected record beside a
         // physical one: never hardware.
@@ -2872,7 +3027,7 @@ mod tests {
                 ..message(true, 5001)
             };
             assert!(
-                !read_sample(&mut records, m, 500.0).hardware,
+                !read_sample(&mut records, m, 500.0, false).hardware,
                 "{flags} {extra}"
             );
         }
@@ -2880,18 +3035,18 @@ mod tests {
             record(true, 5000, 1000.0, 0, 0),
             record(true, 5001, 1001.0, LLMHF_INJECTED, 0),
         ]);
-        assert!(!read_sample(&mut records, message(true, 5002), 500.0).hardware);
+        assert!(!read_sample(&mut records, message(true, 5002), 500.0, false).hardware);
 
         // Too late on the message clock, the wrong button direction, or too far away.
         let mut records = VecDeque::from([record(true, 5000, 1000.0, 0, 0)]);
-        assert!(!read_sample(&mut records, message(true, 5100), 500.0).hardware);
-        assert!(!read_sample(&mut records, message(false, 5001), 500.0).hardware);
+        assert!(!read_sample(&mut records, message(true, 5100), 500.0, false).hardware);
+        assert!(!read_sample(&mut records, message(false, 5001), 500.0, false).hardware);
         let far = Message {
             pos: (110, 200),
             point: Some((110, 200)),
             ..message(true, 5001)
         };
-        assert!(!read_sample(&mut records, far, 500.0).hardware);
+        assert!(!read_sample(&mut records, far, 500.0, false).hardware);
 
         // A release reads the last press before it: its own, or another made off the panel in
         // between.
@@ -2900,10 +3055,10 @@ mod tests {
             record(false, 6100, 3100.0, 0, 0),
         ]);
         assert_eq!(
-            read_sample(&mut records, message(true, 6000), 500.0).down_before,
+            read_sample(&mut records, message(true, 6000), 500.0, false).down_before,
             None
         );
-        let up = read_sample(&mut records, message(false, 6100), 500.0);
+        let up = read_sample(&mut records, message(false, 6100), 500.0, false);
         assert_eq!((up.t, up.down_before), (3100.0, Some(3000.0)));
         let mut records = VecDeque::from([
             record(true, 6000, 3000.0, 0, 0),
@@ -2914,8 +3069,8 @@ mod tests {
             },
             record(false, 6100, 3100.0, 0, 0),
         ]);
-        let down = read_sample(&mut records, message(true, 6000), 500.0);
-        let up = read_sample(&mut records, message(false, 6100), 500.0);
+        let down = read_sample(&mut records, message(true, 6000), 500.0, false);
+        let up = read_sample(&mut records, message(false, 6100), 500.0, false);
         assert_eq!(up.down_before, Some(3050.0));
         assert_ne!(up.down_before, Some(down.t));
 
@@ -2925,9 +3080,9 @@ mod tests {
             record(false, 5060, 1060.0, 0, 0),
             record(true, 5200, 1200.0, 0, 0),
         ]);
-        let _ = read_sample(&mut records, message(true, 5000), 500.0);
-        let _ = read_sample(&mut records, message(false, 5060), 500.0);
-        let second = read_sample(&mut records, message(true, 5200), 500.0);
+        let _ = read_sample(&mut records, message(true, 5000), 500.0, false);
+        let _ = read_sample(&mut records, message(false, 5060), 500.0, false);
+        let second = read_sample(&mut records, message(true, 5200), 500.0, false);
         assert!(second.hardware);
         assert_eq!(second.clicks, 2);
         // Past the double click time it is a fresh press.
@@ -2935,11 +3090,377 @@ mod tests {
             record(true, 5000, 1000.0, 0, 0),
             record(true, 5900, 1900.0, 0, 0),
         ]);
-        let _ = read_sample(&mut records, message(true, 5000), 500.0);
+        let _ = read_sample(&mut records, message(true, 5000), 500.0, false);
         assert_eq!(
-            read_sample(&mut records, message(true, 5900), 500.0).clicks,
+            read_sample(&mut records, message(true, 5900), 500.0, false).clicks,
             1
         );
+    }
+
+    #[test]
+    fn the_primary_press_is_proved_by_the_left_record_or_by_either_with_the_buttons_swapped() {
+        use HookButton::{Left, Right};
+        use std::collections::VecDeque;
+        // The rule itself: the left record always may, the right one only while swapped.
+        assert!(proves_primary(Left, false));
+        assert!(!proves_primary(Right, false));
+        assert!(proves_primary(Left, true));
+        assert!(proves_primary(Right, true));
+        // In this test the mapping holds from the panel's opening on: every record and message
+        // is made under the mapping the panel reads with.
+        let on = |button: HookButton, swapped: bool, r: Record| Record {
+            button,
+            swapped,
+            ..r
+        };
+        let at = |swapped: bool, down: bool, time: u32| Message {
+            swapped,
+            ..message(down, time)
+        };
+
+        // A physical record of the button the rule takes proves the press and its release,
+        // whichever of the two the hook names while the buttons are swapped.
+        for (button, swapped, proves) in [
+            (Left, false, true),
+            (Right, false, false),
+            (Left, true, true),
+            (Right, true, true),
+        ] {
+            let mut records = VecDeque::from([
+                on(button, swapped, record(true, 6000, 3000.0, 0, 0)),
+                on(button, swapped, record(false, 6100, 3100.0, 0, 0)),
+            ]);
+            let down = read_sample(&mut records, at(swapped, true, 6000), 500.0, swapped);
+            let up = read_sample(&mut records, at(swapped, false, 6100), 500.0, swapped);
+            assert_eq!(
+                (down.hardware, up.hardware),
+                (proves, proves),
+                "{button:?} swapped {swapped}"
+            );
+            if proves {
+                assert_eq!((down.t, up.down_before), (3000.0, Some(3000.0)));
+                let mut c = LocalClick::armed(0.0, ARM_MS);
+                assert!(c.begin(down, down.t + 5.0) && c.end(up, up.t + 5.0));
+            } else {
+                // No record proves it: the press reads as never seen.
+                assert_eq!(
+                    (down.t, up.down_before),
+                    (f64::NEG_INFINITY, Some(f64::NEG_INFINITY))
+                );
+            }
+        }
+
+        // Injected or tagged, by either button and under either mapping: never hardware, and a
+        // tagged message never is either.
+        for swapped in [false, true] {
+            for button in [Left, Right] {
+                for (flags, extra) in [
+                    (LLMHF_INJECTED, 0),
+                    (LLMHF_LOWER_IL_INJECTED, 0),
+                    (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED, 0),
+                    (0, crate::hooks::tag(3)),
+                ] {
+                    for down in [true, false] {
+                        let mut records = VecDeque::from([on(
+                            button,
+                            swapped,
+                            record(down, 5000, 1000.0, flags, extra),
+                        )]);
+                        let s = read_sample(&mut records, at(swapped, down, 5001), 500.0, swapped);
+                        assert!(!s.hardware, "{button:?} swapped {swapped} {flags} {extra}");
+                    }
+                }
+                let mut records =
+                    VecDeque::from([on(button, swapped, record(true, 5000, 1000.0, 0, 0))]);
+                let tagged = Message {
+                    extra: crate::hooks::tag(4),
+                    ..at(swapped, true, 5001)
+                };
+                assert!(!read_sample(&mut records, tagged, 500.0, swapped).hardware);
+            }
+        }
+
+        // Swapped, an injected record of one button beside a physical one of the other: both
+        // match, so the press is never hardware.
+        for (physical_button, injected_button) in [(Left, Right), (Right, Left)] {
+            let mut records = VecDeque::from([
+                on(physical_button, true, record(true, 5000, 1000.0, 0, 0)),
+                on(
+                    injected_button,
+                    true,
+                    record(true, 5001, 1001.0, LLMHF_INJECTED, 0),
+                ),
+            ]);
+            assert!(!read_sample(&mut records, at(true, true, 5002), 500.0, true).hardware);
+        }
+        // As they come, a physical right record never stands in for an injected left one.
+        let mut records = VecDeque::from([
+            on(Right, false, record(true, 5000, 1000.0, 0, 0)),
+            on(Left, false, record(true, 5001, 1001.0, LLMHF_INJECTED, 0)),
+        ]);
+        assert!(!read_sample(&mut records, at(false, true, 5002), 500.0, false).hardware);
+
+        // One physical record proves one message, whichever button it names.
+        let mut records = VecDeque::from([on(Right, true, record(true, 5000, 1000.0, 0, 0))]);
+        assert!(read_sample(&mut records, at(true, true, 5001), 500.0, true).hardware);
+        assert!(!read_sample(&mut records, at(true, true, 5002), 500.0, true).hardware);
+
+        // Swapped, a secondary press just before counts toward a double click and as the last
+        // press before a release: both refuse, never approve.
+        let mut records = VecDeque::from([
+            on(Right, true, record(true, 5000, 1000.0, 0, 0)),
+            on(Left, true, record(true, 5200, 1200.0, 0, 0)),
+        ]);
+        let second = read_sample(&mut records, at(true, true, 5200), 500.0, true);
+        assert!(second.hardware);
+        assert_eq!(second.clicks, 2);
+        let mut records = VecDeque::from([
+            on(Right, true, record(true, 6000, 3000.0, 0, 0)),
+            Record {
+                x: 600,
+                y: 600,
+                ..on(Left, true, record(true, 6050, 3050.0, 0, 0))
+            },
+            on(Right, true, record(false, 6100, 3100.0, 0, 0)),
+        ]);
+        let down = read_sample(&mut records, at(true, true, 6000), 500.0, true);
+        let up = read_sample(&mut records, at(true, false, 6100), 500.0, true);
+        assert_eq!(up.down_before, Some(3050.0));
+        let mut c = LocalClick::armed(0.0, ARM_MS);
+        assert!(c.begin(down, down.t + 5.0));
+        assert!(!c.end(up, up.t + 5.0));
+        // As they come, the same right press is not the person's primary one: it changes neither.
+        let mut records = VecDeque::from([
+            on(Right, false, record(true, 5000, 1000.0, 0, 0)),
+            on(Left, false, record(true, 5200, 1200.0, 0, 0)),
+        ]);
+        assert_eq!(
+            read_sample(&mut records, at(false, true, 5200), 500.0, false).clicks,
+            1
+        );
+    }
+
+    #[test]
+    fn a_press_under_a_mapping_other_than_the_one_the_panel_opened_with_is_refused() {
+        use HookButton::{Left, Right};
+        use std::collections::VecDeque;
+        let on = |button: HookButton, swapped: bool, r: Record| Record {
+            button,
+            swapped,
+            ..r
+        };
+        let at = |swapped: bool, down: bool, time: u32| Message {
+            swapped,
+            ..message(down, time)
+        };
+
+        // The review's case (b): the panel opened with the buttons as they come and the hook
+        // names physical buttons. Another program swaps them while the panel shows; the person
+        // right-clicks Approve out of habit. Windows delivers it as the primary press and the
+        // hook names the right button. Refused, and so is every other mix of a record or a
+        // message under a mapping the panel did not open with, by either button, also when the
+        // mapping went back before the panel read the message.
+        for opened in [false, true] {
+            for button in [Left, Right] {
+                for (record_swapped, message_swapped) in
+                    [(!opened, !opened), (opened, !opened), (!opened, opened)]
+                {
+                    let mut records = VecDeque::from([
+                        on(button, record_swapped, record(true, 6000, 3000.0, 0, 0)),
+                        on(button, record_swapped, record(false, 6100, 3100.0, 0, 0)),
+                    ]);
+                    let down =
+                        read_sample(&mut records, at(message_swapped, true, 6000), 500.0, opened);
+                    let up = read_sample(
+                        &mut records,
+                        at(message_swapped, false, 6100),
+                        500.0,
+                        opened,
+                    );
+                    let what = format!(
+                        "{button:?} opened {opened} record {record_swapped} \
+                         message {message_swapped}"
+                    );
+                    assert!(!down.hardware && !up.hardware, "{what}");
+                    let mut c = LocalClick::armed(0.0, ARM_MS);
+                    assert!(!(c.begin(down, 3005.0) && c.end(up, 3105.0)), "{what}");
+                }
+            }
+        }
+        // A record taken under the other mapping beside one taken under the panel's refuses the
+        // message, whichever button either names.
+        for opened in [false, true] {
+            for other in [Left, Right] {
+                let mut records = VecDeque::from([
+                    on(Left, opened, record(true, 5000, 1000.0, 0, 0)),
+                    on(other, !opened, record(true, 5001, 1001.0, 0, 0)),
+                ]);
+                let s = read_sample(&mut records, at(opened, true, 5002), 500.0, opened);
+                assert!(!s.hardware, "{other:?} opened {opened}");
+            }
+        }
+        // A press under the other mapping just before is the last press before a release, so
+        // the release never ends the click; and it makes the next press a double click.
+        let mut records = VecDeque::from([
+            on(Left, false, record(true, 6000, 3000.0, 0, 0)),
+            Record {
+                x: 600,
+                y: 600,
+                ..on(Right, true, record(true, 6050, 3050.0, 0, 0))
+            },
+            on(Left, false, record(false, 6100, 3100.0, 0, 0)),
+        ]);
+        let down = read_sample(&mut records, at(false, true, 6000), 500.0, false);
+        let up = read_sample(&mut records, at(false, false, 6100), 500.0, false);
+        assert!(down.hardware && up.hardware);
+        assert_eq!(up.down_before, Some(3050.0));
+        let mut c = LocalClick::armed(0.0, ARM_MS);
+        assert!(c.begin(down, 3005.0));
+        assert!(!c.end(up, 3105.0));
+        let mut records = VecDeque::from([
+            on(Right, true, record(true, 5000, 1000.0, 0, 0)),
+            on(Left, false, record(true, 5200, 1200.0, 0, 0)),
+        ]);
+        assert_eq!(
+            read_sample(&mut records, at(false, true, 5200), 500.0, false).clicks,
+            2
+        );
+        // The mapping the panel opened with, held throughout: the person's press proves it.
+        for opened in [false, true] {
+            let mut records = VecDeque::from([
+                on(Left, opened, record(true, 6000, 3000.0, 0, 0)),
+                on(Left, opened, record(false, 6100, 3100.0, 0, 0)),
+            ]);
+            let down = read_sample(&mut records, at(opened, true, 6000), 500.0, opened);
+            let up = read_sample(&mut records, at(opened, false, 6100), 500.0, opened);
+            let mut c = LocalClick::armed(0.0, ARM_MS);
+            assert!(
+                c.begin(down, 3005.0) && c.end(up, 3105.0),
+                "opened {opened}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_secondary_press_on_the_panel_leaves_no_record_a_primary_message_may_borrow() {
+        use HookButton::{Left, Right};
+        use std::collections::VecDeque;
+        // Swapped throughout, so the mapping check is not what refuses.
+        let on = |button: HookButton, r: Record| Record {
+            button,
+            swapped: true,
+            ..r
+        };
+        let at = |down: bool, time: u32| Message {
+            swapped: true,
+            ..message(down, time)
+        };
+
+        // The review's case (a): the buttons are swapped and the person secondary-clicks
+        // Approve. Its record names the right button when the hook names logical buttons, the
+        // left one when it names physical ones. The panel's own secondary messages mark them
+        // used, so a primary press and release posted at the cursor right after borrow nothing.
+        for button in [Right, Left] {
+            let mut records = VecDeque::from([on(button, record(true, 6000, 3000.0, 0, 0))]);
+            assert!(!read_secondary(&mut records, &at(true, 6000)));
+            records.push_back(on(button, record(false, 6100, 3100.0, 0, 0)));
+            assert!(!read_secondary(&mut records, &at(false, 6100)));
+            let down = read_sample(&mut records, at(true, 6010), 500.0, true);
+            let up = read_sample(&mut records, at(false, 6110), 500.0, true);
+            assert!(!down.hardware && !up.hardware, "{button:?}");
+            let mut m = Confirm::new(0.0, 8);
+            assert!(!m.press(down, 3015.0));
+            assert_eq!(m.release(up, 3115.0), None);
+            assert!(!m.answered());
+        }
+
+        // The same, with the posted press read first (posted messages come before input in
+        // the queue): it takes the record and begins a click, then the panel's secondary press
+        // finds that record taken and the click is dropped, so the posted release approves
+        // nothing.
+        for button in [Right, Left] {
+            let mut records = VecDeque::from([on(button, record(true, 6000, 3000.0, 0, 0))]);
+            let posted_down = read_sample(&mut records, at(true, 6001), 500.0, true);
+            let mut m = Confirm::new(0.0, 8);
+            assert!(
+                posted_down.hardware && m.press(posted_down, 3005.0),
+                "{button:?}"
+            );
+            assert!(read_secondary(&mut records, &at(true, 6000)), "{button:?}");
+            assert!(m.taken(3006.0));
+            assert!(!m.tracking());
+            // Nothing is tracked any more: a second drop drops nothing.
+            assert!(!m.taken(3007.0));
+            records.push_back(on(button, record(false, 6100, 3100.0, 0, 0)));
+            let posted_up = read_sample(&mut records, at(false, 6101), 500.0, true);
+            assert_eq!(m.release(posted_up, 3105.0), None, "{button:?}");
+            assert!(!m.answered());
+            assert!(m.rejected);
+        }
+
+        // It marks records of either button, in its own direction, within 50 ms and 2 px; a
+        // record elsewhere, later or of the other direction is left for its own message.
+        let mut records = VecDeque::from([
+            on(Left, record(true, 5000, 1000.0, 0, 0)),
+            on(Right, record(true, 5040, 1040.0, 0, 0)),
+            on(Left, record(false, 5000, 1000.0, 0, 0)),
+            on(Left, record(true, 5100, 1100.0, 0, 0)),
+            Record {
+                x: 110,
+                ..on(Right, record(true, 5000, 1000.0, 0, 0))
+            },
+        ]);
+        assert!(!read_secondary(&mut records, &at(true, 5000)));
+        let used: Vec<bool> = records.iter().map(|r| r.used).collect();
+        assert_eq!(used, [true, true, false, false, false]);
+        // A second secondary message beside the same records finds them taken.
+        assert!(read_secondary(&mut records, &at(true, 5000)));
+
+        // As they come, a secondary press marks its right record and any left one beside it
+        // (a press of both buttons at once), so neither proves a primary message after it.
+        let as_they_come = |button: HookButton, r: Record| Record { button, ..r };
+        let mut records = VecDeque::from([
+            as_they_come(Right, record(true, 5000, 1000.0, 0, 0)),
+            as_they_come(Left, record(true, 5001, 1001.0, 0, 0)),
+        ]);
+        assert!(!read_secondary(&mut records, &message(true, 5000)));
+        assert!(!read_sample(&mut records, message(true, 5001), 500.0, false).hardware);
+
+        // The person's own primary click with no secondary press on the panel is untouched:
+        // it still approves under either mapping.
+        for swapped in [false, true] {
+            let mut records = VecDeque::from([
+                Record {
+                    swapped,
+                    ..record(true, 6000, 3000.0, 0, 0)
+                },
+                Record {
+                    swapped,
+                    ..record(false, 6100, 3100.0, 0, 0)
+                },
+            ]);
+            let down = read_sample(
+                &mut records,
+                Message {
+                    swapped,
+                    ..message(true, 6000)
+                },
+                500.0,
+                swapped,
+            );
+            let up = read_sample(
+                &mut records,
+                Message {
+                    swapped,
+                    ..message(false, 6100)
+                },
+                500.0,
+                swapped,
+            );
+            let mut m = Confirm::new(0.0, 8);
+            assert!(m.press(down, 3005.0));
+            assert_eq!(m.release(up, 3105.0), Some("approve"), "swapped {swapped}");
+        }
     }
 
     #[test]

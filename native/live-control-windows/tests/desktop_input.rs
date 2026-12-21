@@ -92,7 +92,7 @@ fn require_desktop() {
     }
 }
 
-#[derive(Clone, Copy)]
+/// Closed when dropped, so a failing test never leaves a topmost window over the next one.
 struct Scratch {
     window: HWND,
     edit: HWND,
@@ -266,6 +266,12 @@ impl Scratch {
         unsafe {
             let _ = PostMessageW(Some(self.window), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
@@ -756,7 +762,7 @@ fn acts_in_a_scratch_window_with_the_takeover_rule() {
     }
     assert_eq!(hooks::tagged(hooks::tag(1)), Some(1));
     drop(input);
-    s.close();
+    drop(s);
 }
 
 /// F24: a real key no app on the runner listens to.

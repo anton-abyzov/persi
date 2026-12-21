@@ -1375,9 +1375,29 @@ fn op_end(done: bool, failed: bool, closing: bool, broken: bool) -> Option<OpEnd
     }
 }
 
+/// Whether WinHTTP is done reading the upgrade's `Authorization` header, so its copy may be
+/// wiped in place: `sent` its send completed, `closing` the request's last callback came. An
+/// error or a timed out wait says neither, since a send may still be reading it then; the
+/// context's own drop wipes it after the last callback instead. Pure.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn header_read(sent: bool, closing: bool) -> bool {
+    sent || closing
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_header_is_wiped_only_once_winhttp_is_done_reading_it() {
+        // A send in flight (a wait that timed out, or an error that ends no send by itself):
+        // WinHTTP may still read the header, so it is left for the last callback.
+        assert!(!header_read(false, false));
+        // Its send completed, or the request's last callback came: nothing reads it any more.
+        assert!(header_read(true, false));
+        assert!(header_read(false, true));
+        assert!(header_read(true, true));
+    }
 
     #[test]
     fn an_error_that_names_no_operation_never_frees_a_pending_buffer() {
@@ -1411,7 +1431,7 @@ mod win {
     //! buffers its operations use. An error on the socket that names no operation ends no wait
     //! by itself: the waiter closes the socket and waits for that last callback ([`op_end`]).
 
-    use super::{ConnectFailure, Connector, Endpoint, OpEnd, Socket, op_end, wipe};
+    use super::{ConnectFailure, Connector, Endpoint, OpEnd, Socket, header_read, op_end, wipe};
     use std::ffi::c_void;
     use std::sync::{Arc, Condvar, Mutex, MutexGuard};
     use std::time::{Duration, Instant};
@@ -1542,10 +1562,24 @@ mod win {
             }
         }
 
-        /// The secret is sent or will never be: its copy is wiped in place. The memory stays
-        /// WinHTTP's to read until the handle's last callback, so it is never freed early.
+        /// The secret is sent: its copy is wiped in place. The memory stays WinHTTP's to read
+        /// until the handle's last callback, so it is never freed early.
         fn wipe_header(&self) {
             wipe(&mut lock(&self.header));
+        }
+
+        /// Wipes the header only once WinHTTP is done reading it ([`header_read`]); otherwise
+        /// leaves it for the context's drop, which runs after the request's last callback. A
+        /// send still in flight after a timed out wait is never written under. The flags only
+        /// ever turn on, so what this reads stays true while it wipes.
+        fn wipe_header_once_read(&self) {
+            let read = {
+                let p = lock(&self.progress);
+                header_read(p.sent, p.closing)
+            };
+            if read {
+                self.wipe_header();
+            }
         }
 
         /// A count on this context for WinHTTP, given back by the handle's last callback.
@@ -1746,7 +1780,10 @@ mod win {
                     _session: session,
                 })
             };
-            request_signal.wipe_header();
+            // On success the header is already wiped (`upgrade`). On a failure WinHTTP may still
+            // be reading it, the send having timed out: then it is left for the context's drop,
+            // after the request's last callback.
+            request_signal.wipe_header_once_read();
             opened.map(|s| Box::new(s) as Box<dyn Socket>)
         }
     }

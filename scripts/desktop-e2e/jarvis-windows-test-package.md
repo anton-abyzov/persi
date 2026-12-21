@@ -1,0 +1,68 @@
+# Persi Jarvis on Windows: test package
+
+The package for the parity run (increment 1954, T-20). The `jarvis-windows` workflow builds it from one commit: the desktop app for Windows x64 with Persi Jarvis turned on in that run's checkout only. The repository keeps the switch off.
+
+It is a zipped app folder, not an installer. It runs from its folder, never installs, has no update feed and cannot replace or update an installed Persi. It is unsigned, never released or published, and kept as a workflow artifact for 7 days.
+
+## Start the job
+
+```sh
+gh workflow run jarvis-windows.yml -R anton-abyzov/persi --ref <branch> -f test_package=true
+gh run list -R anton-abyzov/persi --workflow jarvis-windows.yml --event workflow_dispatch --branch <branch> --limit 1
+gh run watch <run-id> -R anton-abyzov/persi
+```
+
+The `Test package` job starts after the x64 helper job passes on the same commit. If that job fails, no package is built. The run summary shows the artifact name, the commit, the SHA-256 of `SHA256SUMS.txt` and the SHA-256 of the checker `jarvis-windows-test-package.ps1`.
+
+## Download and verify
+
+In PowerShell on the PC. Keep the folder path short: the app has deep paths.
+
+```powershell
+$run = <run-id>
+$commit = "<full commit id from the run summary>"
+$sumsHash = "<SHA-256 of SHA256SUMS.txt from the run summary>"
+$checkerHash = "<SHA-256 of jarvis-windows-test-package.ps1 from the run summary>"
+$dir = "C:\PersiJarvisTest\$run"
+$checker = "$dir\jarvis-windows-test-package.ps1"
+gh run download $run -R anton-abyzov/persi -n "persi-jarvis-windows-test-x64-$commit" -D $dir
+$known = ((Get-FileHash -Algorithm SHA256 "$dir\SHA256SUMS.txt").Hash -eq $sumsHash) -and ((Get-FileHash -Algorithm SHA256 $checker).Hash -eq $checkerHash)
+if ($known) { powershell -NoProfile -ExecutionPolicy Bypass -File $checker -Package $dir } else { "FAILED: SHA256SUMS.txt or the checker does not match the run summary" }
+```
+
+The checker runs only when `SHA256SUMS.txt` and the checker itself match the run summary, which comes from GitHub, not from the download. It checks the zip against `SHA256SUMS.txt`, unpacks it to `$dir\app`, checks every file, prints `commit.txt` and ends with `OK`. On `FAILED`, delete the folder and do not run it. `-ExecutionPolicy Bypass` applies to that one command only. The same checker is at `scripts/desktop-e2e/jarvis-windows-test-package.ps1` in the commit, and the workflow runs it on every package it uploads.
+
+## Run it with a private test home
+
+In a new PowerShell window: set `<run-id>` again. The variables apply only to this window and what it starts, so the installed Persi, its data and its sessions stay untouched, and it can keep running. Nothing changes unless the checked app is there.
+
+```powershell
+$dir = "C:\PersiJarvisTest\<run-id>"
+if (Test-Path -LiteralPath "$dir\app\SpecWithCode.exe") {
+  Get-ChildItem Env:STUDIO_* | Remove-Item
+  $data = "$dir\data"
+  $env:STUDIO_HOME = "$data\home"
+  $env:APPDATA = "$data\AppData\Roaming"
+  $env:LOCALAPPDATA = "$data\AppData\Local"
+  $env:SPECWITHCODE_DISABLE_AUTO_UPDATE = "true"
+  $env:STUDIO_PORT = "18319"
+  New-Item -ItemType Directory -Force $env:STUDIO_HOME, $env:APPDATA, $env:LOCALAPPDATA | Out-Null
+  & "$dir\app\SpecWithCode.exe"
+} else { "Download and check the package first: $dir\app\SpecWithCode.exe is missing" }
+```
+
+- `STUDIO_HOME` is the Persi home: projects, threads, settings, keys, logs and the speech model. With an explicit home the app never attaches to the installed Persi or its service.
+- `APPDATA` holds the app's Electron profile (`%APPDATA%\SpecWithCode`).
+- `LOCALAPPDATA` holds the update cache, the `specwithcode` command folder and the Jarvis text window state.
+- `STUDIO_PORT` keeps the test app off 8319, the installed app's usual port, even while the installed app is closed. Pick another port if something already listens on 18319.
+- Leave `USERPROFILE` as it is, so provider sign-ins work.
+
+The test home starts empty: add a model key or sign in, and download the speech model again (671,607,391 bytes). Settings > App > General shows the version `<x.y.z>-pr.jarvis-windows.<run>.g<commit>`. Apps Persi Jarvis starts from this window inherit the test `APPDATA`, so start an app yourself first when the test needs its real profile.
+
+## Defender and Smart App Control
+
+Defender stays on: add no exclusions and keep real-time protection on. Files from `gh run download` carry no download mark, so SmartScreen usually does not ask; if it does, choose More info > Run anyway. The whole package is unsigned, the app and everything in it, not only the helper. If Smart App Control is On (Windows Security > App & browser control), Windows blocks the app itself, so it does not start at all; that is not a Persi Jarvis gap. Do not turn it off for this test: stop and report it.
+
+## Clean up
+
+Quit the test app from its tray icon, then delete `C:\PersiJarvisTest\<run-id>`. That removes the package, its home and its profile. Windows keeps small records of its own, such as the test exe in the microphone privacy list, and provider CLIs keep any sessions the test started in their own folders.

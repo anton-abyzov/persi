@@ -78,7 +78,7 @@ fn require_desktop() {
     }
 }
 
-#[derive(Clone, Copy)]
+/// Closed when dropped, so a failing test never leaves its window over the next one.
 struct Scratch {
     window: HWND,
     count: HWND,
@@ -90,6 +90,15 @@ struct Scratch {
 
 // SAFETY: window handles are plain identifiers, usable from any thread for these calls.
 unsafe impl Send for Scratch {}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // SAFETY: asks the scratch thread to close its window, which ends its loop.
+        unsafe {
+            let _ = PostMessageW(Some(self.window), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
 
 thread_local! {
     static PRESSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -422,8 +431,5 @@ fn reads_and_uses_one_element_of_a_scratch_window() {
 
     drop(table);
     drop(again);
-    // SAFETY: asks the scratch thread to close its window, which ends its loop.
-    unsafe {
-        let _ = PostMessageW(Some(s.window), WM_CLOSE, WPARAM(0), LPARAM(0));
-    }
+    drop(s);
 }

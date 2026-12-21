@@ -7,6 +7,11 @@ name: Persi Jarvis helper on Windows
 # runs the host-neutral speech tests and checks the manifest; live arm64 behaviour stays unproven
 # (increment 1954, D-13). The build switch LIVE_AGENT_WINDOWS stays off, so nothing here ships
 # the helper.
+#
+# Only a manual run with test_package set also builds the test package for the parity run on a PC
+# (T-20): the desktop app for Windows x64 with Persi Jarvis turned on in that job's checkout only,
+# unsigned, with no update feed, kept 7 days as a workflow artifact and never released or
+# published. How to start it and run the package: scripts/desktop-e2e/jarvis-windows-test-package.md.
 
 on:
   pull_request:
@@ -24,12 +29,20 @@ on:
       - "scripts/build-desktop-artifact.ts"
       - ".github/workflows/jarvis-windows.yml"
   workflow_dispatch:
+    inputs:
+      test_package:
+        description: Also build the unsigned Windows x64 test package with Persi Jarvis on (never released)
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
+# A test package run gets a group of its own, so a later run on the same ref never cancels its
+# long build and it cancels no other run.
 concurrency:
-  group: jarvis-windows-${{ github.event.pull_request.number || github.ref }}
+  group: jarvis-windows-${{ github.event.pull_request.number || github.ref }}${{ inputs.test_package && format('-package-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
@@ -318,3 +331,242 @@ jobs:
           $ignored = [int]$result.Matches[0].Groups[3].Value
           "speech (host): $passed passed, $ignored ignored"
           if ($passed -lt 1 -or $ignored -ne 0) { Write-Error 'speech did not run every host test'; exit 1 }
+
+  # The package the parity run (T-20) uses on a PC, built from this run's commit and only after the
+  # x64 job passed on it. Persi Jarvis is turned on in this job's checkout only; the repository keeps
+  # the switch off. Unsigned and without secrets: no signing, no publish step, nothing attached to
+  # a release, and a pull request style version, so the build writes no update feed. No caches:
+  # every binary is built here. The artifact (the zipped app folder, SHA256SUMS.txt, commit.txt and
+  # the checker the PC runs) is kept 7 days. See scripts/desktop-e2e/jarvis-windows-test-package.md.
+  test-package:
+    name: Test package (windows-2025, x64, Persi Jarvis on)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_package == true }}
+    needs: x64
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      STUDIO_DESKTOP_SIGNED: "false"
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      HELPER_EXE: native/live-control-windows/target/x86_64-pc-windows-msvc/release/persi-live-control.exe
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      # The package names the commit it came from, so the checkout must be exactly that commit.
+      # A pull request style version (-pr.) makes the build leave out every update feed
+      # (isDesktopPreviewVersion in scripts/build-desktop-artifact.ts).
+      - name: Plan
+        id: plan
+        shell: pwsh
+        run: |
+          $head = (git rev-parse HEAD).Trim()
+          if ($head -ne $env:GITHUB_SHA) { Write-Error "Checked out $head, expected $env:GITHUB_SHA"; exit 1 }
+          $base = (Get-Content -Raw apps/server/package.json | ConvertFrom-Json).version
+          if ($base -notmatch '^\d+\.\d+\.\d+$') { Write-Error "apps/server/package.json has version '$base'"; exit 1 }
+          $version = "${base}-pr.jarvis-windows.${env:GITHUB_RUN_NUMBER}.g$($env:GITHUB_SHA.Substring(0, 7))"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "Building $version from $head"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Toolchain versions
+        shell: pwsh
+        run: |
+          rustc -vV
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          & $vswhere -latest -products * -property catalog_productDisplayVersion
+
+      # The resource monitor links the Spectre-mitigated MSVC runtime (as in desktop-windows-unsigned.yml).
+      - name: Install Spectre-mitigated MSVC libs
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $installPath = & $vswhere -products * -latest -property installationPath
+          $setupExe = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe"
+          $proc = Start-Process -FilePath $setupExe `
+            -ArgumentList "modify", "--installPath", "`"$installPath`"", "--add", `
+            "Microsoft.VisualStudio.Component.VC.Runtimes.x86.x64.Spectre", "--quiet", "--norestart" `
+            -Wait -PassThru -NoNewWindow
+          if ($null -eq $proc -or $proc.ExitCode -ne 0) {
+            $code = if ($null -ne $proc) { $proc.ExitCode } else { 1 }
+            Write-Error "Visual Studio Installer failed with exit code $code"
+            exit $code
+          }
+
+      - name: Setup Vite+
+        env:
+          npm_config_global_pnpmfile: ${{ github.workspace }}/scripts/studio-toolchain/bootstrap-pnpmfile.cjs
+        uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Install desktop dependencies
+        run: vp install --filter=@specweave-studio/desktop... --filter=specweave-studio... --filter=@specweave-studio/web... --filter=@specweave-studio/scripts...
+
+      # The script fails unless platform.ts declares the switch once, as the off line, and this
+      # step fails unless that one line is then the only change to a tracked file.
+      # STUDIO_JARVIS_WINDOWS_HELPER stays unset, so the helper reaches the package only because the
+      # build read the switch as on, from the same tree it builds the app from.
+      - name: Turn the build switch on (this checkout only)
+        shell: pwsh
+        run: |
+          if ($env:STUDIO_JARVIS_WINDOWS_HELPER) { Write-Error 'STUDIO_JARVIS_WINDOWS_HELPER must be unset'; exit 1 }
+          $before = @(git status --porcelain --untracked-files=no)
+          if ($before.Count -ne 0) { Write-Error "Tracked files changed before the switch: $($before -join '; ')"; exit 1 }
+          node scripts/desktop-e2e/jarvis-windows-test-package.mjs switch-on
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $after = @(git status --porcelain --untracked-files=no)
+          $numstat = @(git diff --numstat)
+          $file = 'packages/shared/src/liveAgent/platform.ts'
+          if ($after.Count -ne 1 -or $after[0] -ne " M $file" -or $numstat.Count -ne 1 -or $numstat[0] -ne "1`t1`t$file") {
+            Write-Error "Expected one changed line in $file, got: $($after -join '; ') | $($numstat -join '; ')"
+            exit 1
+          }
+          git diff
+
+      - name: Build the helper (release)
+        shell: pwsh
+        run: |
+          cargo build --locked --release --manifest-path native/live-control-windows/Cargo.toml --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "persi-live-control.exe sha256 $((Get-FileHash -Algorithm SHA256 -LiteralPath $env:HELPER_EXE).Hash.ToLowerInvariant())"
+
+      # The build of desktop-windows-unsigned.yml with --target zip: the app folder electron-builder
+      # packs, zipped, and no installer, so the package runs from a folder and cannot replace or
+      # update an installed Persi. The build stages the helper built above (REUSE) with the pinned
+      # sherpa-onnx libraries, and fails unless resources/jarvis holds exactly those three files.
+      - name: Build the package
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          STUDIO_DESKTOP_REUSE_LIVE_CONTROL_WINDOWS: "true"
+        run: |
+          node scripts/build-desktop-artifact.ts --platform win --target zip --arch x64 --build-version $env:VERSION --output-dir "$env:RUNNER_TEMP\jarvis-build"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem -LiteralPath "$env:RUNNER_TEMP\jarvis-build" | Format-Table Name, Length
+
+      # Unpacked as the PC unpacks it. The manifest step fails unless the packaged helper is the exe
+      # built above, each library has its pinned SHA-256 and there is no resources/app-update.yml,
+      # then writes commit.txt and SHA256SUMS.txt (every file of the folder and of the app).
+      - name: Unpack and list the package
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "jarvis-build\Persi-$env:VERSION-x64.zip"
+          if (-not (Test-Path -LiteralPath $zip -PathType Leaf)) { Write-Error "The build made no $zip"; exit 1 }
+          $package = Join-Path $env:RUNNER_TEMP 'persi-jarvis-test'
+          $app = Join-Path $env:RUNNER_TEMP 'persi-jarvis-app'
+          New-Item -ItemType Directory -Path $package | Out-Null
+          Copy-Item -LiteralPath $zip -Destination $package
+          Copy-Item -LiteralPath scripts/desktop-e2e/jarvis-windows-test-package.ps1, scripts/desktop-e2e/jarvis-windows-test-package.md -Destination $package
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $app)
+          $run = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID (attempt $env:GITHUB_RUN_ATTEMPT)"
+          node scripts/desktop-e2e/jarvis-windows-test-package.mjs manifest --app $app --helper $env:HELPER_EXE --package $package --commit $env:GITHUB_SHA --ref $env:GITHUB_REF --version $env:VERSION --run $run | Tee-Object -FilePath "$env:RUNNER_TEMP\jarvis-package.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # build.rs embeds app.manifest: the helper runs as the person (no elevation, no uiAccess)
+      # and is aware of each monitor's scale.
+      - name: Embedded manifest of the packaged helper
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'persi-jarvis-app\resources\jarvis\persi-live-control.exe'
+          $text = [System.Text.Encoding]::Latin1.GetString([System.IO.File]::ReadAllBytes($exe))
+          foreach ($want in @('level=.asInvoker.', 'uiAccess=.false.', '>PerMonitorV2<', '8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a')) {
+            if ($text -notmatch $want) { Write-Error "The manifest lacks $want"; exit 1 }
+          }
+          if ($text -match 'requireAdministrator|highestAvailable') { Write-Error 'The manifest asks to elevate'; exit 1 }
+          'The manifest is embedded.'
+
+      # The unpacked app starts against a throwaway home, its backend answers and its window opens
+      # (apps/desktop/scripts/smoke-test.mjs). It runs after the list was written, so nothing the
+      # app writes can enter the package.
+      - name: Smoke test the package
+        shell: pwsh
+        run: |
+          $env:STUDIO_SMOKE_EXECUTABLE = Join-Path $env:RUNNER_TEMP 'persi-jarvis-app\SpecWithCode.exe'
+          $env:STUDIO_SMOKE_RESULT = Join-Path $env:RUNNER_TEMP 'jarvis-package-smoke\result.json'
+          node apps/desktop/scripts/smoke-test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # The check the PC runs, under Windows PowerShell 5.1, on copies of the artifact folder: the
+      # package passes, and a changed zip, a changed app file hash and an unlisted app file each fail.
+      - name: Check the package as the PC will
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP 'persi-jarvis-test'
+          function Invoke-Check([string] $Name, [scriptblock] $Change) {
+            $copy = Join-Path $env:RUNNER_TEMP "persi-jarvis-check-$Name"
+            Copy-Item -LiteralPath $package -Destination $copy -Recurse | Out-Null
+            if ($Change) { $null = & $Change $copy }
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $copy 'jarvis-windows-test-package.ps1') -Package $copy | Out-Host
+            $code = $LASTEXITCODE
+            Remove-Item -LiteralPath $copy -Recurse -Force
+            return $code
+          }
+          if ((Invoke-Check 'as-uploaded' $null) -ne 0) { Write-Error 'The package failed its own check'; exit 1 }
+          $changes = [ordered]@{
+            'changed-zip' = { param($copy) [System.IO.File]::AppendAllText((Get-ChildItem -LiteralPath $copy -Filter 'Persi-*.zip').FullName, 'x') }
+            'changed-hash' = { param($copy) $sums = Join-Path $copy 'SHA256SUMS.txt'; $lines = Get-Content -LiteralPath $sums | ForEach-Object { if ($_.EndsWith('  app/SpecWithCode.exe')) { ('0' * 64) + '  app/SpecWithCode.exe' } else { $_ } }; Set-Content -LiteralPath $sums -Value $lines }
+            'unlisted-file' = { param($copy) $sums = Join-Path $copy 'SHA256SUMS.txt'; $lines = Get-Content -LiteralPath $sums | Where-Object { -not $_.EndsWith('  app/resources/jarvis/onnxruntime.dll') }; Set-Content -LiteralPath $sums -Value $lines }
+          }
+          foreach ($name in $changes.Keys) {
+            if ((Invoke-Check $name $changes[$name]) -eq 0) { Write-Error "The check passed a package with a $name"; exit 1 }
+            "The check refused the package with a $name."
+          }
+          $global:LASTEXITCODE = 0
+
+      - name: Summary
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          $summary = Get-Content -Raw -LiteralPath (Join-Path $env:RUNNER_TEMP 'jarvis-package.json') | ConvertFrom-Json
+          @(
+            '### Persi Jarvis on Windows test package'
+            ''
+            'Unsigned Windows x64 build with Persi Jarvis on, for the parity run. Never released or published; kept 7 days.'
+            'Run it as scripts/desktop-e2e/jarvis-windows-test-package.md says.'
+            ''
+            '| | |'
+            '| --- | --- |'
+            "| Artifact | ``persi-jarvis-windows-test-x64-$env:GITHUB_SHA`` |"
+            "| Commit | ``$env:GITHUB_SHA`` |"
+            "| Version | ``$env:VERSION`` |"
+            "| SHA-256 of SHA256SUMS.txt | ``$($summary.sumsSha256)`` |"
+            "| SHA-256 of jarvis-windows-test-package.ps1 | ``$($summary.checkerSha256)`` |"
+            "| SHA-256 of $($summary.zip) | ``$($summary.zipSha256)`` |"
+            "| SHA-256 of the helper | ``$($summary.helperSha256)`` |"
+            "| Files in the app | $($summary.appFiles) ($($summary.appBytes) bytes) |"
+          ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the test package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: persi-jarvis-windows-test-x64-${{ github.sha }}
+          path: ${{ runner.temp }}/persi-jarvis-test
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Upload the failed smoke test
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: persi-jarvis-windows-test-x64-${{ github.sha }}-smoke-failed
+          path: ${{ runner.temp }}/jarvis-package-smoke
+          if-no-files-found: ignore
+          retention-days: 7
