@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { IPHONE_PROVEN_EXAMPLES, IPHONE_STOP_SENTENCE } from "../../onboarding/iphoneExamples";
 import { iphoneRowState, openIphoneMirroring } from "./IPhoneRow";
 
 describe("iphoneRowState", () => {
@@ -32,5 +33,23 @@ describe("openIphoneMirroring", () => {
       desktopBridge: { openIphoneMirroring: () => Promise.reject(new Error("no")) },
     });
     await expect(openIphoneMirroring()).resolves.toBe(false);
+  });
+});
+
+describe("what the row claims", () => {
+  it("lists only the example that was run on a phone (1395 D-05)", () => {
+    expect(IPHONE_PROVEN_EXAMPLES).toEqual([
+      "Walk through the App Store app on the phone and screenshot each screen.",
+    ]);
+  });
+
+  it("gives a stop to say and never claims the app asks before posting (D-01, D-07)", () => {
+    expect(IPHONE_STOP_SENTENCE).toBe(
+      'Tell the agent where to stop, for example "stop before Share and ask me".',
+    );
+    for (const line of [IPHONE_STOP_SENTENCE, ...IPHONE_PROVEN_EXAMPLES]) {
+      expect(line).not.toMatch(/\b(Persi|the app|we)\b.*\b(asks?|stops?)\b/i);
+      expect(line).not.toMatch(/These examples do/);
+    }
   });
 });

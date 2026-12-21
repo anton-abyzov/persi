@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Your iPhone in setup.** On a Mac with iPhone Mirroring, the Access step of first-run setup now shows **Your iPhone**: how agents work in apps on your iPhone through iPhone Mirroring, the example that was tried on a real phone, and the limits. It has no permission of its own and is ready once Mac apps are allowed. Tell the agent where to stop; that is an instruction to the agent, not something Persi enforces. [Your iPhone](docs/user/computer-use.md#your-iphone).
+
+- **Fixed: typing through iPhone Mirroring on macOS 27.3.** After the Mac showed a spelling suggestion over the phone, typing and taps could stop reaching the phone, and single key presses were sometimes lost. Persi now closes the suggestion before the next action, refuses a click aimed at the suggestion instead of tapping the phone under it, and holds each key press long enough for the phone to take it.
+
 - **See failed threads right below Needs you.** In the Threads pane, the **Failed** group now comes directly after **Needs you**, above **Working** and **Waiting**. A failure still never counts toward **Needs you**. Failures older than 7 days sit behind one **N older** line under the recent ones. The line starts folded in every new window and opens in place. The **Failed** count includes every failed thread, and a search or the unplanned-only list shows all of them as rows. Nothing is resolved, archived or hidden by age. [Failures older than 7 days](docs/studio/thread-status.md#failures-older-than-7-days).
 
 - **Coordinator chats on iPhone and Android hide routine steps in Results only.** With **Show** set to **Results only**, project and personal coordinator chats now hide file edits, tool calls, task lists and waiting worker rows. You still see your messages, replies, questions, approval requests and errors, including a worker that failed. Hidden rows no longer count toward the rows on screen, so more of the conversation shows before you need to load earlier messages. Other threads filter as before, and **Everything** still shows every step.

@@ -182,9 +182,11 @@ export function samePicture(a, b) {
  * removed a list of results. A picture replaces `known` only while it shows
  * the same screen, so the known picture follows a widget that redraws and
  * never jumps to another screen. The search with results can so be taken only
- * as the first picture; it then matches no later screen, and the picture
- * decides nothing in that run. Returns the picture to keep; undefined while
- * none is known.
+ * as the first picture. A later search with a similar results list could then
+ * match it. What stops that from hiding a failure is the confirming home key
+ * (cmd+1) on the retry branch: the picture must still match after it, and a
+ * search closes on that key, so a search cannot match twice.
+ * Returns the picture to keep; undefined while none is known.
  */
 export function provenHomePicture(known, home, opened) {
   if (pictureDifference(home, opened) === undefined || samePicture(home, opened)) return known;

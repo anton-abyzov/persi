@@ -1173,6 +1173,10 @@ To set it up:
 3. Ask an agent, and approve the access card for iPhone Mirroring the first
    time.
 
+What was tried: on a real iPhone, an agent was asked to "Walk through the App
+Store app on the phone and screenshot each screen," and did it with only these
+tools. Setup lists this example under **Tried with**.
+
 Tell the agent where to stop, for example "show me before you save" or "stop
 before Share and ask me". That is an instruction to the agent, not a stop the
 app enforces: nothing in the app keeps an agent from pressing Share or Save.
@@ -1188,6 +1192,14 @@ How it differs from other apps:
   and US punctuation, with no accents. Other text is refused before anything
   is typed. One call types at most 1,000 characters; longer text goes in
   parts.
+- After typed text, macOS can show its own spelling suggestion over the
+  phone. Persi closes it by itself before the next action. A click aimed at
+  the suggestion is refused instead of tapping the phone under it.
+- Text with spaces can be changed by the Mac's autocorrect on its way to the
+  phone; single words arrive as typed. Have the agent read back what it
+  typed.
+- Agents read the phone more reliably when the iPhone Mirroring window is
+  larger: in iPhone Mirroring, choose **View > Zoom In**.
 - One scroll notch moves a phone list only about 2.5 points, so agents pass a
   scroll amount of 20 to 40. Dragging does not scroll there.
 - A window that lies over iPhone Mirroring, such as a dictation app's
@@ -1201,8 +1213,8 @@ do not work while mirrored. It pauses after a while with no activity, and
 ends when you unlock or start using the iPhone.
 
 It last passed its check (20 taps, typing and scrolling on a real phone,
-`scripts/computer-use/iphone-mirroring-check.mjs`) on macOS 27.2 with iOS
-27.2.1.
+`scripts/computer-use/iphone-mirroring-check.mjs`) on macOS 27.3 with iOS
+27.3.
 
 ## What agents do and do not do
 
