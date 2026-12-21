@@ -1,19 +1,20 @@
 //! persi-live-control.exe, the Persi Jarvis helper for Windows. It speaks protocol version 7 of
-//! packages/shared/src/liveAgent/protocol.ts over the agent pipe (see `pipe.rs`); `dispatch.rs`
-//! answers each request and `protocol.rs` reads it.
+//! packages/shared/src/liveAgent/protocol.ts over the agent pipe (see `pipe.rs`); `runtime.rs`
+//! runs the session behind `dispatch.rs` and `protocol.rs` reads each request.
 //!
-//! It stops on the end of stdin, of the pipe or of its parent.
+//! It stops on the end of stdin, of the pipe or of its parent, and on every stop reason of the
+//! session, all through `runtime::Stopper::stop`: one release through the ledger, one `stop`
+//! event with `released` from it, then exit, within 2 s.
 //!
 //! Exit codes: 0 after a stop, 2 when the pipe is missing or the arguments are wrong.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use persi_live_control::{access, dispatch::Dispatch, pipe, protocol};
+use persi_live_control::runtime::{Options as Session, Runtime};
+use persi_live_control::{access, pipe, protocol};
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
-
-static STOPPING: AtomicBool = AtomicBool::new(false);
 
 struct Options {
     parent_pid: Option<u32>,
@@ -40,23 +41,6 @@ fn options() -> Option<Options> {
     agent.then_some(options)
 }
 
-/// A helper message as one record. Events the helper makes itself always pass their reader.
-fn event(value: serde_json::Value) -> Vec<u8> {
-    protocol::encode(&value, protocol::Platform::Windows)
-        .expect("the helper's own events are valid")
-}
-
-/// Stops once: says why on the pipe if it can, waits briefly for the write, then exits.
-fn stop(reason: &str, writer: &pipe::PipeWriter) -> ! {
-    if !STOPPING.swap(true, Ordering::SeqCst) {
-        writer.send(event(
-            json!({"event": "stop", "reason": reason, "released": true}),
-        ));
-        writer.flush(Duration::from_millis(300));
-    }
-    std::process::exit(0)
-}
-
 fn main() {
     let Some(options) = options() else {
         std::process::exit(2)
@@ -69,30 +53,39 @@ fn main() {
         use std::io::Write;
         let _ = writeln!(std::io::stderr(), "slot3: {}", transport.name());
     }
+    let mut runtime = Runtime::new(
+        Arc::new(writer.clone()),
+        Box::new(|| std::process::exit(0)),
+        Session {
+            parent_pid: options.parent_pid,
+            own_windows_ordinary: false,
+        },
+    );
+    let stopper = runtime.stopper();
     {
-        let writer = writer.clone();
-        pipe::watch_liveness(move || stop("pipe_closed", &writer));
+        let stopper = stopper.clone();
+        pipe::watch_liveness(move || stopper.stop("pipe_closed"));
     }
     if let Some(pid) = options.parent_pid {
-        let writer = writer.clone();
-        pipe::watch_parent(pid, move || stop("quit", &writer));
+        let stopper = stopper.clone();
+        pipe::watch_parent(pid, move || stopper.stop("quit"));
     }
 
-    let mut dispatch = Dispatch::new();
     while let Some(line) = reader.next_line() {
-        let greeted = dispatch.greeted();
-        for record in dispatch.receive(&line) {
-            writer.send(record);
-        }
-        if options.pipe_probe && !greeted && dispatch.greeted() {
+        let greeted = runtime.greeted();
+        runtime.receive(&line);
+        if options.pipe_probe && !greeted && runtime.greeted() {
             let writer = writer.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(300));
-                writer.send(event(
-                    json!({"event": "permissions", "permissions": access::report()}),
-                ));
+                let event = json!({"event": "permissions", "permissions": access::report()});
+                if let Some(record) = protocol::encode(&event, protocol::Platform::Windows) {
+                    writer.send(record);
+                }
             });
         }
     }
-    stop("pipe_closed", &writer);
+    stopper.stop("pipe_closed");
+    // The stop exits the process; this is reached only if it returned.
+    std::process::exit(0)
 }

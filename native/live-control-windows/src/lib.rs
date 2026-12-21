@@ -1,10 +1,11 @@
 //! The Persi Jarvis helper for Windows as a library, so `tests/fixtures.rs` reads the same
-//! protocol code the executable runs. `main.rs` holds only the process: arguments, the pipe and
-//! the stop.
+//! protocol code the executable runs and the desktop tests drive the same session. `main.rs`
+//! holds only the process: arguments and the pipe; `runtime.rs` holds the session and the stop.
 
 pub mod dispatch;
 pub mod pipe;
 pub mod protocol;
+pub mod runtime;
 
 pub mod access;
 pub mod apps;

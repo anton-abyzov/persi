@@ -27,8 +27,10 @@
 //! (or Raw Input through `ExtraInformation`, the same value in 32 bits). That sighting is the
 //! only proof Windows gives that an injected event was delivered.
 
-/// The hello capabilities this module serves. dispatch.rs lists only what a module names here.
-pub const CAPABILITIES: &[&str] = &[];
+/// The hello capabilities this module serves on Windows: takeover, idle and the double Escape
+/// stop through runtime.rs. Not `talkShortcut`: the hooks have no chord filter yet. dispatch.rs
+/// lists only what a module names here.
+pub const CAPABILITIES: &[&str] = &["takeover"];
 
 /// A pointer move counts as the person's once it leaves this many pixels around the anchor.
 pub const TOLERANCE_PX: f64 = 12.0;

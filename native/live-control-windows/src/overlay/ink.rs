@@ -12,8 +12,11 @@ use super::{Canvas, TextFn, TextMask};
 use crate::displays::{FrameMap, Rect};
 use serde_json::Value;
 
-/// The hello capabilities this module serves. dispatch.rs lists only what a module names here.
-pub const CAPABILITIES: &[&str] = &[];
+/// The hello capabilities this module serves on Windows: every `ink` shape, text and paths,
+/// through runtime.rs. Not `inkStay`: a `cancel` clears every mark through the overlay's
+/// `ClearInk`, where the Mac keeps marks that stay, so the desktop must not send `stay` yet.
+/// dispatch.rs lists only what a module names here.
+pub const CAPABILITIES: &[&str] = &["ink", "inkText", "inkPath"];
 
 /// A mark without `stay` starts to fade after this long.
 pub const FADE_AFTER: std::time::Duration = std::time::Duration::from_secs(6);

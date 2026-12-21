@@ -24,8 +24,10 @@
 
 use serde_json::{Map, Value, json};
 
-/// The hello capabilities this module serves. dispatch.rs lists only what a module names here.
-pub const CAPABILITIES: &[&str] = &[];
+/// The hello capabilities this module serves on Windows: `act` move, click, scroll, type, press
+/// and wait, and `cancel`, through runtime.rs. Not `chords`. dispatch.rs lists only what a
+/// module names here.
+pub const CAPABILITIES: &[&str] = &["input"];
 
 /// How long a step waits for the hook to see its events.
 pub const ACK_MS: u64 = 400;
@@ -863,6 +865,19 @@ mod windows_input {
         /// Whether Windows reads this key or button as down now.
         pub fn reads_down(held: Held) -> bool {
             reads_down(held)
+        }
+
+        /// Ends typing at its next run and a wait at once, without waiting and without
+        /// releasing: the runtime's `cancel` repeats it while an earlier act runs, so an act
+        /// that read the cancel count just after one call still sees the next.
+        pub fn interrupt(&self) {
+            self.cancels.fetch_add(1, Ordering::SeqCst);
+        }
+
+        /// Releases every held key and button as `cancel` does, without ending input in flight
+        /// (the runtime ends it first, and lets no later act begin before this release).
+        pub fn release_held(&self) -> Released {
+            self.release(false)
         }
     }
 
