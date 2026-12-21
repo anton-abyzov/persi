@@ -16,6 +16,9 @@ import type {
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
+// Through the workspace link as a relative path: the bundler inlines it, because a sandboxed
+// preload cannot load a package at run time, and TypeScript reads it as the package's own file.
+import { liveAgentAvailableOn } from "../node_modules/@specweave-studio/shared/src/liveAgent/platform.ts";
 import { coalescedRead } from "./coalescedRead.ts";
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
@@ -93,6 +96,8 @@ try {
 
 // oxlint-disable-next-line studio/no-global-process-runtime -- Electron exposes the client platform in its sandboxed preload process.
 const clientPlatform = process.platform;
+// Persi Jarvis: always on macOS, on Windows only while `LIVE_AGENT_WINDOWS` is on.
+const liveAgentHere = liveAgentAvailableOn(clientPlatform);
 // Set by the shell when it creates the window (DESKTOP_WINDOW_ROLE_ARGUMENT).
 const windowRole = process.argv.includes("--studio-window-role=quick-ask")
   ? "quick-ask"
@@ -258,8 +263,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     keysToMachine: (on) => ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_KEYS_TO_MACHINE_CHANNEL, on),
   },
   commandLineTool: (action) => ipcRenderer.invoke(IpcChannels.COMMAND_LINE_TOOL_CHANNEL, action),
-  // Ask Persi settings: the main process asks this Mac's server; no key reaches this page.
-  ...(clientPlatform === "darwin"
+  // Ask Persi settings: the main process asks this computer's server; no key reaches this page.
+  ...(liveAgentHere
     ? {
         liveAgent: {
           testShortcut: (listener) => {

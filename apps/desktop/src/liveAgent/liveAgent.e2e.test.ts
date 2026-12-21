@@ -1323,3 +1323,491 @@ describe("ChatGPT voice end to end on this Mac (1953, route B)", () => {
     }),
   );
 });
+
+// Persi Jarvis on Windows (1954) ---------------------------------------------------------------
+//
+// Every Windows path opens only with the build switch, injected per host (`liveAgentWindows`) or,
+// for the sandboxed preload, by mocking the platform module's reader. `LIVE_AGENT_WINDOWS` itself
+// is never changed.
+
+/**
+ * Until `LiveAgentPipe` reads lines with the platform its session passes (`options.platform`),
+ * Windows sessions here read the helper's lines with the Windows readers through this switch. It
+ * changes only calls that name no platform, and only while a Windows test turns it on.
+ */
+const windowsLines = vi.hoisted(() => ({ on: false }));
+vi.mock("@specweave-studio/shared/liveAgent/protocol", async (original) => {
+  const actual = await original<typeof import("@specweave-studio/shared/liveAgent/protocol")>();
+  const platform = (named: "macos" | "windows" | undefined) =>
+    named ?? (windowsLines.on ? "windows" : "macos");
+  return {
+    ...actual,
+    parseHelperMessage: (line: string, named?: "macos" | "windows") =>
+      actual.parseHelperMessage(line, platform(named)),
+    encodeRequest: (request: HelperRequest, named?: "macos" | "windows") =>
+      actual.encodeRequest(request, platform(named)),
+  };
+});
+
+const { LIVE_AGENT_WINDOWS } = await import("@specweave-studio/shared/liveAgent/protocol");
+const { liveAgentIpcRegistered, startRefusalMessage } = await import("./liveAgentIpc.ts");
+const { liveControlHelperPath, openAgentOverlay, windowsHelperPath } =
+  await import("../window/LiveControl.ts");
+
+/** A packaged Windows build; `liveAgentWindows` is the injected build switch. */
+const pcWith = (liveAgentWindows: boolean | undefined) =>
+  ({
+    platform: "win32",
+    isPackaged: true,
+    resourcesPath: "C:\\Program Files\\Persi\\resources",
+    rootDir: "C:\\src\\persi",
+    ...(liveAgentWindows === undefined ? {} : { liveAgentWindows }),
+  }) as const;
+
+/** What Windows reports without any prompt (design 7.1): no macOS-only grant. */
+const windowsGranted: LiveAgentPermissions = {
+  microphone: "granted",
+  speech: "notRequired",
+  screen: "granted",
+  accessibility: "granted",
+  inputMonitoring: "granted",
+};
+
+/**
+ * The sandboxed preload as Electron runs it on `platform`, with the switch injected (`windows`) or
+ * the build's own (`undefined`). Answers what it exposed as `desktopBridge`.
+ */
+async function loadPreload(
+  platform: NodeJS.Platform,
+  windows: boolean | undefined,
+): Promise<Record<string, unknown>> {
+  const exposed: Record<string, Record<string, unknown>> = {};
+  const platformModule = "../../../../packages/shared/src/liveAgent/platform.ts";
+  const descriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
+  vi.resetModules();
+  vi.doMock("electron", () => ({
+    contextBridge: {
+      exposeInMainWorld: (key: string, api: Record<string, unknown>) => {
+        exposed[key] = api;
+      },
+    },
+    ipcRenderer: {
+      sendSync: () => null,
+      invoke: () => Promise.resolve(null),
+      on: () => undefined,
+      removeListener: () => undefined,
+    },
+    webFrame: { getZoomFactor: () => 1 },
+    webUtils: { getPathForFile: () => "" },
+  }));
+  vi.doMock("@clerk/electron/preload", () => ({ exposeClerkBridge: () => undefined }));
+  if (windows !== undefined)
+    vi.doMock(platformModule, async (original) => {
+      const actual = await original<{
+        liveAgentAvailableOn: (platform: string, windows?: boolean) => boolean;
+      }>();
+      return {
+        ...actual,
+        liveAgentAvailableOn: (named: string) => actual.liveAgentAvailableOn(named, windows),
+      };
+    });
+  vi.stubGlobal("window", { addEventListener: () => undefined, localStorage: {} });
+  Object.defineProperty(process, "platform", { ...descriptor, value: platform });
+  try {
+    await import("../preload.ts");
+  } finally {
+    Object.defineProperty(process, "platform", descriptor);
+    vi.unstubAllGlobals();
+    vi.doUnmock(platformModule);
+    vi.doUnmock("@clerk/electron/preload");
+    vi.doMock("electron", () => ({ app, powerMonitor: power }));
+    vi.resetModules();
+  }
+  const bridge = exposed.desktopBridge;
+  if (!bridge) throw new Error("The preload exposed no desktopBridge.");
+  return bridge;
+}
+
+/**
+ * Builds the desktop's Persi Jarvis service (`make`) on `platform` with the build's own switch and
+ * answers every IPC channel it registered. Services it does not reach at build time are empty.
+ */
+async function jarvisChannelsOn(
+  platform: NodeJS.Platform,
+): Promise<{ readonly channels: readonly string[]; readonly built: boolean }> {
+  const [ipcModule, DesktopEnvironment, DesktopConfig, DesktopIpc, Window, ElectronWindow, Pool] =
+    await Promise.all([
+      import("./liveAgentIpc.ts"),
+      import("../app/DesktopEnvironment.ts"),
+      import("../app/DesktopConfig.ts"),
+      import("../ipc/DesktopIpc.ts"),
+      import("../window/DesktopWindow.ts"),
+      import("../electron/ElectronWindow.ts"),
+      import("../backend/DesktopBackendPool.ts"),
+    ]);
+  const [LocalService, SafeStorage, LocalAuth, Permissions] = await Promise.all([
+    import("../backend/DesktopLocalService.ts"),
+    import("../electron/ElectronSafeStorage.ts"),
+    import("../backend/DesktopLocalEnvironmentAuth.ts"),
+    import("../permissions/MacPermissions.ts"),
+  ]);
+  const handled: string[] = [];
+  const environment = DesktopEnvironment.layer({
+    dirname: "C:\\Program Files\\Persi\\resources\\app.asar\\dist-electron",
+    homeDirectory: "C:\\Users\\alice",
+    platform,
+    processArch: "x64",
+    appVersion: "1.2.3",
+    appPath: "C:\\Program Files\\Persi\\resources\\app.asar",
+    isPackaged: true,
+    resourcesPath: "C:\\Program Files\\Persi\\resources",
+    runningUnderArm64Translation: false,
+  }).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({}))));
+  const services = Layer.mergeAll(
+    environment,
+    Layer.succeed(DesktopIpc.DesktopIpc, {
+      handle: (method: { readonly channel: string }) => {
+        handled.push(method.channel);
+        return Effect.void;
+      },
+    } as never),
+    Layer.succeed(Window.DesktopWindow, {} as never),
+    Layer.succeed(ElectronWindow.ElectronWindow, { appWindows: Effect.succeed([]) } as never),
+    Layer.succeed(Pool.DesktopBackendPool, {} as never),
+    Layer.succeed(LocalService.DesktopLocalService, {} as never),
+    Layer.succeed(SafeStorage.ElectronSafeStorage, {} as never),
+    Layer.succeed(LocalAuth.DesktopLocalEnvironmentAuth, {} as never),
+    Layer.succeed(Permissions.MacPermissions, {} as never),
+  );
+  // Where channels are registered, the build goes on to wait for an Electron app this file does
+  // not model and stops there: only what was registered by then matters. Where none are, the
+  // build completes (`built`), so an empty list is not an early failure.
+  const exit = await Effect.runPromiseExit(
+    Effect.scoped(ipcModule.make.pipe(Effect.provide(services))),
+  );
+  return { channels: handled, built: exit._tag === "Success" };
+}
+
+/** A session on `host` whose server is never reached: the platform gate answers first. */
+function gateSession(host: ReturnType<typeof pcWith>) {
+  spawn.mockReset();
+  return new LiveAgentSessions({
+    host,
+    server: {} as never,
+    notify: () => undefined,
+    record: () => undefined,
+    after: () => () => undefined,
+  });
+}
+
+describe("Persi Jarvis on Windows behind the build switch", () => {
+  afterEach(() => {
+    windowsLines.on = false;
+    liveControlGate.end();
+  });
+
+  // Design section 1, "switch off": every layer the desktop owns, for `win32`. The web row (no
+  // Windows rows, copy or sidebar entry) belongs to the web app's own tests.
+  const switchOff: readonly (readonly [string, (windows: false | undefined) => Promise<void>])[] = [
+    [
+      "packaging: no helper is found or run",
+      async (windows) => {
+        expect(windowsHelperPath(pcWith(windows))).toBeNull();
+        await expect(
+          liveControlHelperPath(pcWith(windows), new AbortController().signal),
+        ).rejects.toThrow();
+      },
+    ],
+    [
+      "preload: no liveAgent bridge",
+      async (windows) => {
+        expect(await loadPreload("win32", windows)).not.toHaveProperty("liveAgent");
+      },
+    ],
+    [
+      "IPC: no Jarvis channel is registered",
+      async (windows) => {
+        expect(liveAgentIpcRegistered("win32", ...(windows === undefined ? [] : [windows]))).toBe(
+          false,
+        );
+        // The service itself, as main builds it on win32 with the build's switch: no channel.
+        expect(LIVE_AGENT_WINDOWS).toBe(false);
+        expect(await jarvisChannelsOn("win32")).toEqual({ channels: [], built: true });
+      },
+    ],
+    [
+      "overlay gate: not_macos, nothing spawned",
+      async (windows) => {
+        spawn.mockReset();
+        const refused = vi.fn();
+        await openAgentOverlay(pcWith(windows), {
+          signal: new AbortController().signal,
+          attach: vi.fn(),
+          release: async () => undefined,
+          refused,
+          closed: vi.fn(),
+          notify: vi.fn(),
+        });
+        expect(refused).toHaveBeenCalledExactlyOnceWith("not_macos");
+        expect(spawn).not.toHaveBeenCalled();
+        expect(liveControlGate.active).toBe(false);
+      },
+    ],
+    [
+      "session gates: start and permissions answer not_macos",
+      async (windows) => {
+        const sessions = gateSession(pcWith(windows));
+        expect(await sessions.start()).toEqual({ ok: false, error: "not_macos" });
+        expect(await sessions.permissions()).toEqual({ ok: false, error: "not_macos" });
+        expect(await sessions.permissionAction("microphone", "request")).toEqual({
+          ok: false,
+          error: "not_macos",
+        });
+        expect(spawn).not.toHaveBeenCalled();
+        expect(sessions.running).toBe(false);
+      },
+    ],
+  ];
+
+  it.each(switchOff)("switch injected off, %s", async (_row, check) => check(false));
+
+  // The build's own switch: off today, so Windows must answer exactly as above. Skipped once the
+  // parity run turns it on.
+  it.skipIf(LIVE_AGENT_WINDOWS).each(switchOff)("build switch (off), %s", async (_row, check) =>
+    check(undefined),
+  );
+
+  it.each([
+    ["darwin", undefined, true],
+    ["win32", true, true],
+    ["win32", false, false],
+    ["linux", true, false],
+  ] as const)(
+    "the preload bridge and the IPC on %s with the switch %s: %s",
+    async (platform, windows, on) => {
+      const bridge = await loadPreload(platform, windows);
+      expect("liveAgent" in bridge).toBe(on);
+      expect(liveAgentIpcRegistered(platform, windows ?? false)).toBe(on);
+    },
+  );
+
+  it("names a PC in refusals on Windows and leaves the Mac words as they were", () => {
+    expect(startRefusalMessage("locked", "PC")).toBe("Unlock this PC and try again.");
+    expect(startRefusalMessage("locked")).toBe("Unlock this Mac and try again.");
+    expect(startRefusalMessage("unavailable", "PC")).toBe(
+      "Couldn’t reach this PC’s Persi service. Try again.",
+    );
+    // A PC is named only behind the switch: there a refusal means not ready yet, not macOS only.
+    expect(startRefusalMessage("not_macos", "PC")).toBe(
+      "Persi Jarvis isn’t ready on this PC yet. Update Persi, then try again.",
+    );
+    expect(startRefusalMessage("not_macos")).toBe("Persi Jarvis works on macOS only.");
+  });
+
+  it("registers the Jarvis channels when main builds the service on macOS", async () => {
+    // The control for the switch-off rows above: the same harness does see channels.
+    expect((await jarvisChannelsOn("darwin")).channels).not.toEqual([]);
+  });
+
+  /**
+   * Answers like the Windows helper: a hello with `platform: "windows"` and only the capabilities
+   * given. Lines are read and written with the Windows readers.
+   */
+  function windowsHelper(socket: NodeNet.Socket, capabilities: readonly string[]) {
+    const received: HelperRequest[] = [];
+    const waiters: { op: string; resolve: (request: HelperRequest) => void }[] = [];
+    let buffer = "";
+    const write = (message: HelperReply | HelperEvent) => {
+      const line = encodeHelperMessage(message, "windows");
+      if (line === null)
+        throw new Error(`The fake helper wrote an invalid ${JSON.stringify(message)}`);
+      socket.write(line);
+    };
+    const answer = (request: HelperRequest): HelperReply | null => {
+      const id = request.id;
+      switch (request.op) {
+        case "hello":
+          return {
+            id,
+            op: "hello",
+            version: LIVE_AGENT_PROTOCOL_VERSION,
+            capabilities,
+            permissions: windowsGranted,
+            platform: "windows",
+          } as unknown as HelperReply;
+        case "permissions":
+          return { id, op: "permissions", permissions: windowsGranted };
+        case "start":
+          return { id, op: "start", started: true };
+        case "cancel":
+          return { id, op: "cancel", stopped: true, released: true };
+        case "state":
+          return null;
+        default:
+          return { id, op: request.op, error: "unsupported" } as HelperReply;
+      }
+    };
+    socket.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString("utf8");
+      let nl: number;
+      while ((nl = buffer.indexOf("\n")) !== -1) {
+        const request = parseHelperRequest(buffer.slice(0, nl), "windows");
+        buffer = buffer.slice(nl + 1);
+        if (request === null) throw new Error("The desktop wrote a request the helper refuses.");
+        received.push(request);
+        for (const waiter of waiters.filter((item) => item.op === request.op)) {
+          waiters.splice(waiters.indexOf(waiter), 1);
+          waiter.resolve(request);
+        }
+        const reply = answer(request);
+        if (reply) write(reply);
+      }
+    });
+    return {
+      received,
+      ops: () => received.flatMap((request) => (request.op === "state" ? [] : [request.op])),
+      next: (op: HelperRequest["op"]) =>
+        new Promise<HelperRequest>((resolve) => waiters.push({ op, resolve })),
+    };
+  }
+
+  /** The Windows helper process: stdin's end is its stop, so it exits without being killed. */
+  async function windowsSession(
+    server: InstanceType<typeof LiveAgentServer>,
+    capabilities: readonly string[],
+  ) {
+    const [desktop, helperSocket] = await socketPair();
+    const helper = windowsHelper(helperSocket, capabilities);
+    const exited = Promise.withResolvers<void>();
+    const exit = () => {
+      helperSocket.destroy();
+      setImmediate(() => {
+        child.emit("close", 0);
+        exited.resolve();
+      });
+    };
+    const stdin = Object.assign(new NodeEvents.EventEmitter(), { end: vi.fn(exit) });
+    const child = Object.assign(new NodeEvents.EventEmitter(), {
+      pid: 4343,
+      exitCode: null as number | null,
+      signalCode: null as string | null,
+      stdin,
+      stdio: [stdin, null, null, desktop],
+      kill: vi.fn(exit),
+    });
+    spawn.mockReset().mockImplementation(() => child);
+    const notices: string[] = [];
+    const sessions = new LiveAgentSessions({
+      host: pcWith(true),
+      server,
+      notify: (message) => notices.push(message),
+      record: () => undefined,
+      after: () => () => undefined,
+    });
+    return { sessions, helper, child, notices, exited: exited.promise };
+  }
+
+  const desktopClient = (owner: Owner) =>
+    Effect.gen(function* () {
+      const address = (yield* HttpServer.HttpServer).address;
+      if (!("port" in address)) throw new Error("TCP fixture unavailable");
+      const clock = yield* Clock.Clock;
+      return new LiveAgentServer({
+        place: async () => ({
+          httpBaseUrl: new URL(`http://127.0.0.1:${address.port}`),
+          proof: currentScreenShareHostProof(secret, clock.currentTimeMillisUnsafe()),
+        }),
+        token: async () => owner.token,
+      });
+    });
+
+  const ready = {
+    enabled: true,
+    provider: "openai",
+    model: "gpt-test",
+    apiKey: "sk-e2e-fixture-key",
+    prices: { inputPerM: 1, outputPerM: 1 },
+    decider: "planner",
+    speak: false,
+    mode: "act",
+    consent: {
+      recipients: ["OpenAI"],
+      version: LIVE_AGENT_CONSENT_VERSION,
+      share: LIVE_AGENT_SHARE_SCREEN,
+    },
+  } as const;
+
+  const withServer = (run: (server: InstanceType<typeof LiveAgentServer>) => Promise<void>) => {
+    const provider = fakeProvider();
+    const owner: Owner = { token: "" };
+    return Effect.flatMap(desktopClient(owner), (server) =>
+      Effect.promise(async () => {
+        windowsLines.on = true;
+        expect(await server.saveConfig(ready)).toMatchObject({ ok: true });
+        await run(server);
+      }),
+    ).pipe(Effect.provide(serverLayer(provider, owner)));
+  };
+
+  it.live.each([
+    ["capture", ["input", "takeover"]],
+    ["input", ["capture", "takeover"]],
+    ["takeover", ["capture", "input"]],
+  ] as const)("refuses to start a Windows helper without %s", ([_missing, capabilities]) =>
+    withServer(async (server) => {
+      const { sessions, helper, child, exited } = await windowsSession(server, capabilities);
+      expect(await sessions.start()).toEqual({ ok: false, error: "not_macos" });
+      await exited;
+      // Hello only, then the stop: the helper never started, captured or listened.
+      expect(helper.ops()).toEqual(["hello", "cancel"]);
+      expect(child.stdin.end).toHaveBeenCalledTimes(1);
+      expect(child.kill).not.toHaveBeenCalled();
+      expect(liveControlGate.active).toBe(false);
+      expect(liveControlGate.releasePending).toBeNull();
+      expect(sessions.running).toBe(false);
+    }),
+  );
+
+  it.live(
+    "starts a Windows helper with capture, input and takeover, on-device speech, and stops it without a kill",
+    () =>
+      withServer(async (server) => {
+        const { sessions, helper, child, exited } = await windowsSession(server, [
+          "capture",
+          "input",
+          "takeover",
+        ]);
+        const hello = helper.next("hello");
+        const started = helper.next("start");
+        expect(await sessions.start()).toEqual({ ok: true, value: { state: "started" } });
+        // Windows has no recognizer of its own for Persi: the local model is its on-device choice.
+        expect(await hello).toMatchObject({
+          op: "hello",
+          mode: "act",
+          speechBackend: "parakeet-v3",
+        });
+        expect((await started) as unknown).toMatchObject({
+          mode: "act",
+          recipients: ["OpenAI"],
+          share: { kind: "screen" },
+        });
+        expect(spawn).toHaveBeenCalledExactlyOnceWith(
+          "C:\\Program Files\\Persi\\resources\\jarvis\\persi-live-control.exe",
+          ["--agent", "--parent-pid", String(process.pid)],
+          expect.objectContaining({ stdio: ["pipe", "ignore", "ignore", "pipe"] }),
+        );
+        expect(liveControlGate.agentRunning).toBe(true);
+        expect(await sessions.permissions()).toMatchObject({
+          ok: true,
+          value: { permissions: windowsGranted, ready: true },
+        });
+        sessions.stop();
+        await exited;
+        expect(helper.ops().slice(-1)).toEqual(["cancel"]);
+        expect(child.stdin.end).toHaveBeenCalledTimes(1);
+        expect(child.kill).not.toHaveBeenCalled();
+        expect(liveControlGate.active).toBe(false);
+        expect(liveControlGate.releasePending).toBeNull();
+      }),
+  );
+});
