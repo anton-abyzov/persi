@@ -356,7 +356,10 @@ export const routeLayer = HttpRouter.use((router) =>
         Effect.gen(function* () {
           const read = yield* body(BODY_CAP.config);
           if ("error" in read) return refuse(read.error);
-          const patch = parseConfigPatch(read.value);
+          // The desktop's platform picks the share form: only a PC saves a Windows app share.
+          const platform = yield* models.desktopPlatform;
+          const pc = platform === "windows";
+          const patch = parseConfigPatch(read.value, platform);
           if (patch === null) return refuse("bad_request");
           // The plan planner ships off until the installed client is shown isolated and to keep
           // frames off disk (H-02): it cannot be chosen, not only refused at start.
@@ -365,14 +368,13 @@ export const routeLayer = HttpRouter.use((router) =>
           // Only a speech choice this build offers can be saved: OpenAI speech needs the cloud
           // route on, so no consent given while it is off covers a choice that only works later.
           // The local model runs on this Mac and sends no audio anywhere. A PC offers neither
-          // GPT-Live nor ChatGPT voice, as its settings page shows.
-          const platform = yield* models.desktopPlatform;
-          const pc = platform === "windows";
+          // GPT-Live nor ChatGPT voice, as its settings page shows, and the local model is its
+          // on-device choice whatever the Mac switch says (design 10).
           if (
             patch.speechBackend !== undefined &&
             !speechChoiceOffered(patch.speechBackend, {
               cloud: cloudSpeech,
-              local: localSpeech,
+              local: localSpeech || pc,
               live: liveVoice && !pc,
               plan: planVoice && !pc,
             })

@@ -3,7 +3,7 @@ import {
   BROWSER_BUNDLE_IDS,
   compactName,
   genericKind,
-  isFolderEditor,
+  isFolderEditorOn,
   LIVE_AGENT_MAX_CHOICES,
   matchApp,
   type AppEntry,
@@ -21,7 +21,14 @@ import {
   type LiveAgentPlatform,
   type LiveAgentShareableApp,
 } from "@specweave-studio/shared/liveAgent/protocol";
-import { isDeniedApp, isDeniedAppName } from "@specweave-studio/shared/liveAgent/safetyRules";
+import {
+  isDeniedApp,
+  isDeniedAppName,
+  isDeniedWindowsAppName,
+} from "@specweave-studio/shared/liveAgent/safetyRules";
+
+/** Whether the app opens a folder as a project; the shared rule, one copy for every platform. */
+export { isFolderEditorOn };
 
 /**
  * Read only the helper's one-line allowlist. No renderer-supplied path reaches the icon reader.
@@ -74,20 +81,6 @@ export async function shareableApps(
 // the Mac helper names it by bundle id. Each reader below takes the helper platform and keeps the
 // macOS answer unchanged when it is "macos", the default.
 
-/** Code editors that open a folder as a project, by Windows app id. JetBrains IDEs by prefix. */
-export const WINDOWS_FOLDER_EDITOR_APP_IDS: ReadonlySet<string> = new Set([
-  "code.exe",
-  "code---insiders.exe",
-  "vscodium.exe",
-  "cursor.exe",
-  "windsurf.exe",
-  "zed.exe",
-  "sublime-text.exe",
-  "studio64.exe",
-]);
-const WINDOWS_JETBRAINS =
-  /^(?:idea|pycharm|webstorm|goland|rider|clion|phpstorm|rubymine|rustrover|datagrip)(?:64)?\.exe$/;
-
 /** Web browsers, by Windows app id. */
 export const WINDOWS_BROWSER_APP_IDS: ReadonlySet<string> = new Set([
   "msedge.exe",
@@ -139,26 +132,11 @@ const WINDOWS_ALIAS_BUNDLE_IDS: Readonly<Record<string, string>> = {
   "1password.exe": "com.1password.1password",
 };
 
-/** Windows display names of protected apps whose name is not their executable's. */
-const WINDOWS_DENIED_NAMES: ReadonlySet<string> = new Set([
-  "command prompt",
-  "windows powershell",
-  "windows terminal",
-  "credential manager",
-]);
-
 const lowerId = (id: string) => id.toLowerCase();
 
 /** Two app ids name the same app: case-sensitive on macOS as before, without case on Windows. */
 export function sameAppId(a: string, b: string, platform: LiveAgentPlatform = "macos"): boolean {
   return platform === "windows" ? lowerId(a) === lowerId(b) : a === b;
-}
-
-/** Whether the app opens a folder as a project ("open X" with it in front opens X there). */
-export function isFolderEditorOn(id: string, platform: LiveAgentPlatform = "macos"): boolean {
-  if (platform !== "windows") return isFolderEditor(id);
-  const app = lowerId(id);
-  return WINDOWS_FOLDER_EDITOR_APP_IDS.has(app) || WINDOWS_JETBRAINS.test(app);
 }
 
 /** Whether the app is a web browser. */
@@ -180,18 +158,12 @@ export function isDeniedEntryOn(
 ): boolean {
   if (isDeniedApp(entry.bundleId) || entry.names.some((name) => isDeniedAppName(name))) return true;
   if (platform !== "windows") return false;
-  return isDeniedWindowsId(entry.bundleId) || entry.names.some(isDeniedWindowsName);
-}
-
-const isDeniedWindowsId = (id: string) => isDeniedWindowsApp(id) || isWindowsTerminalApp(id);
-
-/** A Windows display name that is a protected app's: "PowerShell", "cmd", "Windows Terminal". */
-function isDeniedWindowsName(name: string): boolean {
-  const spoken = name.trim().replace(/\s+/g, " ").toLowerCase();
-  if (WINDOWS_DENIED_NAMES.has(spoken)) return true;
-  const asFile = spoken.endsWith(".exe") ? spoken : `${spoken}.exe`;
-  const compact = `${compactName(spoken.replace(/\.exe$/, ""))}.exe`;
-  return [windowsAppId(asFile), compact].some((id) => id !== null && isDeniedWindowsId(id));
+  // The shared name rule: "PowerShell", "cmd", "Windows Terminal", "Git Bash", "Settings".
+  return (
+    isDeniedWindowsApp(entry.bundleId) ||
+    isWindowsTerminalApp(entry.bundleId) ||
+    entry.names.some((name) => isDeniedWindowsAppName(name))
+  );
 }
 
 /**

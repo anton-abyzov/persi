@@ -17,6 +17,12 @@ import {
 } from "../../../../scripts/lib/mac-live-control.ts";
 import { readStagedMacLocalSpeech } from "../../../../scripts/lib/mac-local-speech.ts";
 import {
+  isWindowsLiveControlArch,
+  WINDOWS_LIVE_CONTROL_NAME,
+  WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY,
+  WINDOWS_LIVE_CONTROL_TARGETS,
+} from "../../../../scripts/lib/windows-live-control.ts";
+import {
   LIVE_AGENT_LOCAL_SPEECH,
   LIVE_AGENT_WINDOWS,
   liveAgentAvailableOn,
@@ -51,19 +57,17 @@ export function liveAgentOpensOn(host: {
   return liveAgentAvailableOn(host.platform, host.liveAgentWindows ?? LIVE_AGENT_WINDOWS);
 }
 
-/** The Windows helper's file name, in `resources/jarvis/` of a packaged app. */
-export const WINDOWS_LIVE_CONTROL_NAME = "persi-live-control.exe";
+/**
+ * The Windows helper's file name, in `resources/jarvis/` of a packaged app. One copy, with the
+ * folder and the cargo targets, in scripts/lib/windows-live-control.ts, which stages it.
+ */
+export { WINDOWS_LIVE_CONTROL_NAME };
 
 /**
  * Names a built Windows helper for tests and development, in an unpackaged app only. A release
  * runs the helper it ships and never reads this.
  */
 export const WINDOWS_LIVE_CONTROL_ENV = "PERSI_JARVIS_WINDOWS_HELPER";
-
-const WINDOWS_CARGO_TARGETS: Partial<Record<string, string>> = {
-  x64: "x86_64-pc-windows-msvc",
-  arm64: "aarch64-pc-windows-msvc",
-};
 
 /**
  * The Windows helper, found only while the switch is on: the packaged one, else the override,
@@ -78,12 +82,16 @@ export function windowsHelperPath(
 ): string | null {
   if (host.platform !== "win32" || !liveAgentOpensOn(host)) return null;
   if (host.isPackaged)
-    return NodePath.win32.join(host.resourcesPath, "jarvis", WINDOWS_LIVE_CONTROL_NAME);
+    return NodePath.win32.join(
+      host.resourcesPath,
+      WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY,
+      WINDOWS_LIVE_CONTROL_NAME,
+    );
   const override = env[WINDOWS_LIVE_CONTROL_ENV];
   if (override !== undefined)
     return NodePath.win32.isAbsolute(override) && /\.exe$/i.test(override) ? override : null;
-  const target = WINDOWS_CARGO_TARGETS[arch];
-  if (target === undefined) return null;
+  if (!isWindowsLiveControlArch(arch)) return null;
+  const target = WINDOWS_LIVE_CONTROL_TARGETS[arch];
   return NodePath.win32.join(
     host.rootDir,
     "native",

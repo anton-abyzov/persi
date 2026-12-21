@@ -106,7 +106,8 @@ export function makeLiveAgentSettingsBridge(
         return withAltGr(result);
       }),
     saveConfig: (input: unknown): Promise<Result> => {
-      const patch = parseConfigPatch(input);
+      // A PC may save a Windows app share; this bridge exists there only with the switch on.
+      const patch = parseConfigPatch(input, platform === "win32" ? "windows" : "macos");
       if (!patch) return Promise.resolve({ ok: false, error: "bad_request" });
       saving++;
       const work = platform === "win32" ? () => save(patch).then(withAltGr) : () => save(patch);

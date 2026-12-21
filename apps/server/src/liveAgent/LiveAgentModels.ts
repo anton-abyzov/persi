@@ -55,7 +55,6 @@ import {
   LIVE_AGENT_MAX_TURN_TEXT,
   LIVE_AGENT_VISION_MODELS,
   LIVE_AGENT_WINDOWS,
-  liveAgentPlatformOf,
   type LiveAgentPlatform,
   narrowerMode,
   reviewedVisionPreset,
@@ -134,6 +133,11 @@ import { openaiModelIds, openaiResponses } from "./adapters/openaiResponses.ts";
 import { PLANNER_DEADLINE_MS, type PlannerAdapter, type PlannerEvent } from "./adapters/stream.ts";
 import * as LiveAgentConfigLayer from "./LiveAgentConfig.ts";
 import {
+  hostPlatform,
+  LiveAgentHostPlatform,
+  LiveAgentWindowsBuild,
+} from "./LiveAgentHostPlatform.ts";
+import {
   PLAN_CHECK_FRESH_MS,
   PLAN_STATUS_MS,
   planStatusOf,
@@ -201,35 +205,9 @@ export class LiveAgentCodexOpen extends Context.Reference<CodexOpen | null>(
   { defaultValue: () => null },
 ) {}
 
-/**
- * The Windows build switch the turn route reads. It is LIVE_AGENT_WINDOWS everywhere; tests set it
- * on to drive a PC turn through the route without changing the constant.
- */
-export class LiveAgentWindowsBuild extends Context.Reference<boolean>(
-  "specweave-studio/liveAgent/LiveAgentWindowsBuild",
-  { defaultValue: () => LIVE_AGENT_WINDOWS },
-) {}
-
-/**
- * The Node platform name of the machine this server runs on. Every Persi Jarvis route answers only
- * the desktop main process of this same machine (its owner proof), so this is also the desktop's
- * platform for a request that names none: a settings save or a status read. Tests inject `win32`.
- */
-export class LiveAgentHostPlatform extends Context.Reference<string>(
-  "specweave-studio/liveAgent/LiveAgentHostPlatform",
-  { defaultValue: () => process.platform },
-) {}
-
-/**
- * The desktop platform for a request that names none: this machine's, and Windows only while the
- * build switch is on. Anything else, Linux included, is the Mac, as before increment 1954.
- */
-export function hostPlatform(
-  host: string,
-  windows: boolean = LIVE_AGENT_WINDOWS,
-): LiveAgentPlatform {
-  return windows && liveAgentPlatformOf(host) === "windows" ? "windows" : "macos";
-}
+// Where the desktop runs and the Windows build switch, read by this module, the routes and the
+// settings store (which this module imports, so they live in their own module).
+export { hostPlatform, LiveAgentHostPlatform, LiveAgentWindowsBuild };
 
 /** Starts the installed Codex app-server for the plan. Tests see which binary it is given. */
 export class LiveAgentCodexSpawn extends Context.Reference<typeof spawnCodex>(
@@ -958,6 +936,7 @@ const make = Effect.gen(function* () {
           config,
           recipients,
           speechAudioRecipients(config, cloudSpeech, liveVoice, planVoice, platform),
+          platform,
         )
       )
         return false;
@@ -1635,10 +1614,10 @@ const make = Effect.gen(function* () {
       if (!checked.ok) return checked;
       const state = grants.get(request.session)!;
       const platform = turnPlatform(request, yield* LiveAgentWindowsBuild);
-      // A PC grant plans only for a PC: a turn that does not say windows (a retry or a desktop
-      // bug) would get the Mac text and context, and the PC helper would refuse what it names.
-      if (state.platform === "windows" && platform !== "windows")
-        return { ok: false, error: "bad_request" };
+      // A grant plans only for its own platform. A turn on a PC grant that does not say windows (a
+      // retry or a desktop bug) would get the Mac text and context, and the PC helper would refuse
+      // what it names; a Windows turn on a Mac grant would plan with rules the grant never checked.
+      if (platform !== state.platform) return { ok: false, error: "bad_request" };
       // On the plan: the session's warm thread, the saved tier and the frame lines parse on.
       const onPlan = checked.config.provider === "codex-plan";
       // The saved speed is the ceiling: a spoken speed cue or boost may pick a tier up to it,

@@ -23,6 +23,7 @@ import {
   planVoiceChoice,
   planVoiceHomeState,
 } from "./LiveAgentConfig.ts";
+import { LiveAgentHostPlatform, LiveAgentWindowsBuild } from "./LiveAgentHostPlatform.ts";
 import { LiveAgentPlanVoice } from "./LiveAgentPlanVoice.ts";
 
 const SPEECH_KEY = "sk-test-SYNTHETIC-gpt-live-speech";
@@ -229,6 +230,58 @@ describe("a sharing choice from a PC (1954)", () => {
         "windows",
       )?.consent,
     ).toBeNull();
+  });
+
+  effectIt.effect("reads a PC's saved app share back on a PC, and never on a Mac", () => {
+    /** A new store over the same state folder, on the given machine. */
+    const storeOn = (host: string, windows: boolean) =>
+      Layer.fresh(configLayer).pipe(
+        Layer.provide(Layer.succeed(LiveAgentPlanVoice, false)),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(LiveAgentWindowsBuild, windows),
+            Layer.succeed(LiveAgentHostPlatform, host),
+          ),
+        ),
+      );
+    const read = (host: string, windows: boolean) =>
+      Effect.flatMap(LiveAgentConfigStore, (configs) => configs.read).pipe(
+        Effect.provide(storeOn(host, windows)),
+      );
+    return Effect.gen(function* () {
+      const saved = yield* Effect.gen(function* () {
+        const configs = yield* LiveAgentConfigStore;
+        yield* configs.save({ share: pcApp }, { platform: "windows" });
+        return yield* configs.save(
+          { consent: { ...agreedScreen, share: pcApp } },
+          { platform: "windows" },
+        );
+      }).pipe(Effect.provide(storeOn("win32", true)));
+      expect(saved).toMatchObject({ share: pcApp, consent: { share: pcApp } });
+      // A restart on the PC reads the same choice and consent.
+      expect(yield* read("win32", true)).toMatchObject({
+        share: pcApp,
+        consent: { share: pcApp },
+      });
+      // The Mac form never reads a Windows share: the file reads as the defaults, as a damaged
+      // file always has. The switch off on a PC is the Mac form too.
+      for (const [host, windows] of [
+        ["darwin", true],
+        ["win32", false],
+      ] as const)
+        expect(yield* read(host, windows)).toMatchObject({
+          share: LIVE_AGENT_SHARE_SCREEN,
+          consent: null,
+          enabled: false,
+        });
+    }).pipe(
+      Effect.provide(
+        ServerSecretStore.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "persi-pc-share-" })),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    );
   });
 
   it("refuses a Mac app share from a PC and keeps the Mac form for a Mac", () => {

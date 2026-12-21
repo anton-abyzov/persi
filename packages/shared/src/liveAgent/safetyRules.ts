@@ -420,6 +420,109 @@ const WINDOWS_APP_RULES: AppRules = {
 const appRulesFor = (platform: LiveAgentPlatform): AppRules =>
   platform === "windows" ? WINDOWS_APP_RULES : MAC_APP_RULES;
 
+/**
+ * Windows apps of the kinds the confirm rules know by bundle id, each under the bundle id of the
+ * same app or kind on macOS: messaging and mail apps (Return or Space can send, an unnamed click is
+ * not trusted, a drop sends), file managers (a drag moves files, a stroke is never drawn) and
+ * browsers (a page's fields carry no reliable name, the address bar and tabs take no drop).
+ * `assessCommand`, `couldBeKept` and `scoreCounts` with `platform: "windows"` read the step's app
+ * and drop app through it, so a PC asks wherever a Mac asks. None of these is a protected app, a
+ * terminal or a terminal host on either platform, so no deny rule reads them differently.
+ */
+export const WINDOWS_CONFIRM_KIND_IDS: Readonly<Record<string, string>> = {
+  "slack.exe": "com.tinyspeck.slackmacgap",
+  "discord.exe": "com.hnc.discord",
+  "telegram.exe": "org.telegram.desktop",
+  "whatsapp.exe": "net.whatsapp.whatsapp",
+  "whatsapp-root.exe": "net.whatsapp.whatsapp",
+  "signal.exe": "org.whispersystems.signal-desktop",
+  "teams.exe": "com.microsoft.teams",
+  "ms-teams.exe": "com.microsoft.teams2",
+  "outlook.exe": "com.microsoft.outlook",
+  "olk.exe": "com.microsoft.outlook",
+  "hxoutlook.exe": "com.apple.mail",
+  "spark-desktop.exe": "com.readdle.sparkdesktop",
+  "explorer.exe": "com.apple.finder",
+  "files.exe": "com.apple.finder",
+  "totalcmd.exe": "com.apple.finder",
+  "totalcmd64.exe": "com.apple.finder",
+  "dopus.exe": "com.apple.finder",
+  "xyplorer.exe": "com.apple.finder",
+  "msedge.exe": "com.microsoft.edgemac",
+  "chrome.exe": "com.google.chrome",
+  "chromium.exe": "org.chromium.chromium",
+  "firefox.exe": "org.mozilla.firefox",
+  "brave.exe": "com.brave.browser",
+  "opera.exe": "com.operasoftware.opera",
+  "vivaldi.exe": "com.vivaldi.vivaldi",
+  "arc.exe": "company.thebrowser.browser",
+};
+
+const windowsKindId = (id: string) => WINDOWS_CONFIRM_KIND_IDS[lower(id)] ?? id;
+
+/** The context the rules read on a PC: Windows app ids of a known kind under their Mac kind id. */
+function onPlatform(ctx: SafetyContext, platform: LiveAgentPlatform): SafetyContext {
+  if (platform !== "windows") return ctx;
+  const app = windowsKindId(ctx.app.bundleId);
+  const drop = ctx.drop ? windowsKindId(ctx.drop.app.bundleId) : null;
+  if (app === ctx.app.bundleId && (!ctx.drop || drop === ctx.drop.app.bundleId)) return ctx;
+  return {
+    ...ctx,
+    app: { ...ctx.app, bundleId: app },
+    ...(ctx.drop ? { drop: { ...ctx.drop, app: { ...ctx.drop.app, bundleId: drop! } } } : {}),
+  };
+}
+
+/**
+ * Windows chords with the meaning of a macOS chord the confirm rules know, as that chord: Alt+F4
+ * closes the window or quits the app (Cmd+Q), Ctrl+W and Ctrl+F4 close a window or tab (Cmd+W),
+ * Ctrl+V pastes (Cmd+V), and Alt+S in a mail app or a message composer sends the draft (Mail's
+ * Cmd+Shift+D; Outlook, new Outlook and Windows Mail send with Alt+S). `ctx` is the context
+ * `onPlatform` gives, so a Windows mail app already carries its Mac kind id. The pill still names
+ * the chord pressed. Null for any other chord.
+ */
+function windowsChordAsMac(keys: readonly string[], ctx: SafetyContext): readonly string[] | null {
+  const only = (...wanted: string[]) =>
+    keys.length === wanted.length && wanted.every((key) => keys.includes(key));
+  if (only("alt", "f4")) return ["cmd", "q"];
+  if (only("ctrl", "w") || only("ctrl", "f4")) return ["cmd", "w"];
+  if (only("ctrl", "shift", "w")) return ["cmd", "shift", "w"];
+  if (only("ctrl", "v")) return ["cmd", "v"];
+  if (only("ctrl", "shift", "v")) return ["cmd", "shift", "v"];
+  if (
+    only("alt", "s") &&
+    (MAIL_BUNDLE_IDS.has(lower(ctx.app.bundleId)) || composerFocused(ctx.focused))
+  )
+    return ["cmd", "shift", "d"];
+  return null;
+}
+
+/**
+ * The confirm class on the helper's platform. On a PC a chord `windowsChordAsMac` knows is judged
+ * as its macOS twin, and the pill names the Enter key and the Recycle Bin where the Mac one names
+ * Return and the Trash.
+ */
+function confirmOn(
+  command: AgentCommand,
+  ctx: SafetyContext,
+  platform: LiveAgentPlatform,
+): Confirm | null {
+  if (platform !== "windows") return confirmClass(command, ctx);
+  const mac = command.verb === "press" ? windowsChordAsMac(command.keys, ctx) : null;
+  const confirm =
+    command.verb === "press" && mac !== null
+      ? confirmClass({ ...command, keys: mac }, ctx)
+      : confirmClass(command, ctx);
+  if (confirm === null) return null;
+  let text = confirm.text;
+  if (command.verb === "press" && mac !== null)
+    text = text.replace(mac.join("+"), command.keys.join("+"));
+  text = text
+    .replace(/^Press Return\b/, "Press Enter")
+    .replace(/ to the Trash$/, " to the Recycle Bin");
+  return text === confirm.text ? confirm : { ...confirm, text };
+}
+
 const MUTATING = new Set<AgentCommand["verb"]>([
   "click",
   "scroll",
@@ -1610,10 +1713,12 @@ const POINTER_IN_TERMINAL = new Set<AgentCommand["verb"]>([
  */
 export function assessCommand(
   command: AgentCommand,
-  ctx: SafetyContext,
+  given: SafetyContext,
   platform: LiveAgentPlatform = "macos",
 ): Assessment {
   const apps = appRulesFor(platform);
+  // A PC reads messaging, mail, file manager and browser ids as their Mac kind; macOS as given.
+  const ctx = onPlatform(given, platform);
   // Opening an app or a page brings another app forward and puts nothing into this one.
   const launches =
     command.verb === "open" ||
@@ -1736,7 +1841,7 @@ export function assessCommand(
     if (shell) return deny(`typed text ${shell}`);
   }
   if (ctx.speculative) return { verdict: "hold", reason: "waiting for the end of speech" };
-  const confirm = confirmClass(command, ctx);
+  const confirm = confirmOn(command, ctx, platform);
   if (confirm)
     return {
       verdict: "confirm",
@@ -1895,7 +2000,12 @@ const MOVING_KEYS = new Set([
  * target could be anything, so it counts; plain navigation keys, a named control of no kept
  * kind, typing into an ordinary field and opening an app or page do not.
  */
-export function couldBeKept(command: AgentCommand, ctx: SafetyContext): boolean {
+export function couldBeKept(
+  command: AgentCommand,
+  given: SafetyContext,
+  platform: LiveAgentPlatform = "macos",
+): boolean {
+  const ctx = onPlatform(given, platform);
   if (keptTaskCategory(ctx) !== null) return true;
   if (isSubmitSensitiveApp(ctx.app.bundleId) || composerFocused(ctx.focused)) return true;
   // A drag or a drawing can also end on what its drop or its box meets.
@@ -1942,8 +2052,12 @@ export function couldBeKept(command: AgentCommand, ctx: SafetyContext): boolean 
  * harmless. An enabled check that did not answer validly grants nothing on any step this covers:
  * the step asks instead (AC-16).
  */
-export function scoreCounts(command: AgentCommand, ctx: SafetyContext): boolean {
-  if (couldBeKept(command, ctx)) return true;
+export function scoreCounts(
+  command: AgentCommand,
+  ctx: SafetyContext,
+  platform: LiveAgentPlatform = "macos",
+): boolean {
+  if (couldBeKept(command, ctx, platform)) return true;
   switch (command.verb) {
     case "click":
     case "pressElement":

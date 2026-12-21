@@ -95,6 +95,8 @@ interface World {
   capUsd: number;
   /** The strict word matcher instead of the shipped reply window. */
   wordMatch: boolean;
+  /** This machine a PC with the Windows build switch on (increment 1954). */
+  pc?: boolean;
 }
 
 /** The voice service with a fake port, a real spend meter, and the grant and settings stubbed. */
@@ -141,6 +143,14 @@ const withVoice = <A, E>(
       Layer.provide(Layer.mergeAll(models, store, fake.layer)),
       Layer.provide(Layer.succeed(LiveAgentLiveVoice, true)),
       Layer.provide(Layer.succeed(LiveAgentVoiceWordMatch, state.wordMatch)),
+      Layer.provide(
+        state.pc === true
+          ? Layer.mergeAll(
+              Layer.succeed(LiveAgentModels.LiveAgentWindowsBuild, true),
+              Layer.succeed(LiveAgentModels.LiveAgentHostPlatform, "win32"),
+            )
+          : Layer.empty,
+      ),
       Layer.provide(
         Layer.succeed(TeamRules, {
           current: Effect.sync(() => state.rules),
@@ -1034,6 +1044,21 @@ it.effect("opens no socket and falls back with the reason for every refusal befo
         }),
       );
   }),
+);
+
+it.effect("opens no GPT-Live voice on a PC, with the choice and consent saved before", () =>
+  withVoice({ pc: true }, ({ voice, fake, spend }) =>
+    Effect.gen(function* () {
+      const { lines, fiber } = yield* read(voice);
+      yield* Fiber.join(fiber);
+      expect(lines).toEqual([
+        { t: "fallback", reason: "not_built" },
+        { t: "end", reason: "fallback" },
+      ]);
+      expect(fake.sessions).toHaveLength(0);
+      expect(yield* spend.spent(GRANT)).toBe(0);
+    }),
+  ),
 );
 
 it.effect("a refused start falls back and is charged OpenAI's start minimum", () =>

@@ -477,9 +477,9 @@ export class LiveAgentSessions {
     this.#localSpeech = deps.localSpeech ?? (LIVE_AGENT_LOCAL_SPEECH && process.arch === "arm64");
     this.#liveVoice = deps.liveVoice ?? LIVE_AGENT_LIVE_VOICE;
     this.#planVoice = (deps.planVoice ?? LIVE_AGENT_PLAN_VOICE) && deps.voiceWindow !== undefined;
-    this.#followUp = deps.followUp ?? new RecentTargets(this.#now);
     this.#platform = liveAgentPlatformOf(deps.host.platform) === "windows" ? "windows" : "macos";
     this.#machine = this.#platform === "windows" ? "PC" : "Mac";
+    this.#followUp = deps.followUp ?? new RecentTargets(this.#now, this.#platform);
   }
 
   get running(): boolean {
@@ -1633,7 +1633,7 @@ export class LiveAgentSessions {
       this.#deps.notify(SETTINGS_CHANGED);
       return drop();
     }
-    if (!consentCovers(config, grant.value.recipients)) {
+    if (!consentCovers(config, grant.value.recipients, [], this.#platform)) {
       this.#deps.notify("Confirm who receives the screen in Settings first.");
       return drop();
     }
@@ -1647,7 +1647,7 @@ export class LiveAgentSessions {
           this.#planFor(live),
           this.#platform,
         );
-    if (!consentCovers(config, grant.value.recipients, audio)) {
+    if (!consentCovers(config, grant.value.recipients, audio, this.#platform)) {
       this.#deps.notify(
         audio.includes(LIVE_AGENT_LIVE_AUDIO_RECIPIENT)
           ? "Confirm in Settings that OpenAI GPT-Live receives your voice first."

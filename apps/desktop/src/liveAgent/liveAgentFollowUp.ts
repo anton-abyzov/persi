@@ -26,6 +26,11 @@ import {
   spokenName,
 } from "@specweave-studio/shared/liveAgent/appNames";
 import { parseOpenRequest } from "@specweave-studio/shared/liveAgent/openRequests";
+import type { LiveAgentPlatform } from "@specweave-studio/shared/liveAgent/platform";
+import {
+  isDeniedWindowsApp,
+  isWindowsTerminalApp,
+} from "@specweave-studio/shared/liveAgent/protectedApps";
 import { isDeniedApp, isTerminalApp } from "@specweave-studio/shared/liveAgent/safetyRules";
 import {
   LIVE_AGENT_FOLLOW_UP_MAX,
@@ -97,8 +102,14 @@ const oneLine = (text: string) =>
     .replace(/[\ud800-\udbff]$/, "")
     .trim();
 
-/** Persi never acts in a terminal or a denied app, so neither is ever a follow-up window. */
-const offLimits = (bundleId: string) => isDeniedApp(bundleId) || isTerminalApp(bundleId);
+/**
+ * Persi never acts in a terminal or a denied app, so neither is ever a follow-up window. On a PC
+ * the Windows protected apps, Persi and the terminals count too, by app id (increment 1954).
+ */
+const offLimits = (bundleId: string, platform: LiveAgentPlatform) =>
+  isDeniedApp(bundleId) ||
+  isTerminalApp(bundleId) ||
+  (platform === "windows" && (isDeniedWindowsApp(bundleId) || isWindowsTerminalApp(bundleId)));
 
 /** An app whose window shows a workspace or folder, where "open X" can mean an item inside. */
 export function isWorkspaceApp(bundleId: string): boolean {
@@ -189,10 +200,13 @@ function question(front: FollowUpTarget, recent: FollowUpTarget): string | null 
 /** The kept requests of this session, newest last. One per session object, memory only. */
 export class RecentTargets {
   readonly #now: () => number;
+  /** The helper's platform: which app ids are off limits. macOS when left out. */
+  readonly #platform: LiveAgentPlatform;
   #entries: Entry[] = [];
 
-  constructor(now: () => number) {
+  constructor(now: () => number, platform: LiveAgentPlatform = "macos") {
     this.#now = now;
+    this.#platform = platform;
   }
 
   #live(): Entry[] {
@@ -210,7 +224,10 @@ export class RecentTargets {
 
   /** A request ended with this window proven in front. A terminal or denied app is no target. */
   confirm(target: FollowUpTarget): void {
-    this.#push({ at: this.#now(), target: offLimits(target.bundleId) ? null : target });
+    this.#push({
+      at: this.#now(),
+      target: offLimits(target.bundleId, this.#platform) ? null : target,
+    });
   }
 
   /**
@@ -253,7 +270,7 @@ export class RecentTargets {
   resolve(front: FollowUpFront): FollowUpResolution {
     // A terminal or a denied app in front is never a target, never an option, and nothing is
     // switched away from it on a guess.
-    if (offLimits(front.app.bundleId)) return { kind: "none" };
+    if (offLimits(front.app.bundleId, this.#platform)) return { kind: "none" };
     const recent = this.latest();
     const shown = targetOf(front.app, front.window);
     // The picture shows a window of the front app: not when it has none here, or its focus is on

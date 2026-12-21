@@ -196,6 +196,7 @@ function serverLayer(
   provider: ReturnType<typeof fakeProvider>,
   owner: Owner,
   plan: PlanVoiceWorld = { on: false, codex: null, logs: [] },
+  pc = false,
 ): Layer.Layer<HttpServer.HttpServer> {
   const rules: TeamRulesState = { status: "none" } as TeamRulesState;
   const port = {
@@ -278,6 +279,18 @@ function serverLayer(
       NodeHttpServer.layer(() => NodeHttp.createServer(), { host: "127.0.0.1", port: 0 }),
     ),
   );
+  // A PC (`pc`): this machine reports win32 and the Windows build switch is on, both injected, so
+  // the routes and the services built here read the PC's rules. The constant stays as it is.
+  const host = pc
+    ? stack.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(LiveAgentModels.LiveAgentWindowsBuild, true),
+            Layer.succeed(LiveAgentModels.LiveAgentHostPlatform, "win32"),
+          ),
+        ),
+      )
+    : stack;
   // The voice check passed for the Codex this test runs: its binary, release and home.
   const checked = Layer.effectDiscard(
     Effect.gen(function* () {
@@ -307,7 +320,7 @@ function serverLayer(
   // Built from untyped server modules; the routes' own test checks these types.
   const layer: ServerModule[string] = issue.pipe(
     Layer.provideMerge(checked),
-    Layer.provideMerge(stack),
+    Layer.provideMerge(host),
   );
   return layer;
 }
@@ -1488,7 +1501,7 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
   });
 
   // Design section 1, "switch off": every layer the desktop owns, for `win32`. The web row (no
-  // Windows rows, copy or sidebar entry) belongs to the web app's own tests.
+  // Windows rows, copy or sidebar entry) is pinned with all of these in one test further down.
   const switchOff: readonly (readonly [string, (windows: false | undefined) => Promise<void>])[] = [
     [
       "packaging: no helper is found or run",
@@ -1606,6 +1619,7 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
     const received: HelperRequest[] = [];
     const waiters: { op: string; resolve: (request: HelperRequest) => void }[] = [];
     let buffer = "";
+    let t = 2_000;
     const write = (message: HelperReply | HelperEvent) => {
       const line = encodeHelperMessage(message, "windows");
       if (line === null)
@@ -1632,6 +1646,34 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
           return { id, op: "cancel", stopped: true, released: true };
         case "state":
           return null;
+        // A look at the one app this PC shares: its id is the lowercased program file name. The
+        // editor hosts a terminal, so focus is told: in its search field, not the terminal.
+        case "observe":
+          return {
+            id,
+            op: "observe",
+            obs: `w${id}`,
+            frame: { jpeg: "AAAA", width: 1280, height: 800 },
+            t: (t += 10),
+            cursor: { x: 10, y: 10 },
+            app: { name: "Visual Studio Code", bundleId: "code.exe", pid: 4343 },
+            window: { id: 9, title: "persi - Visual Studio Code" },
+            focused: { role: "AXTextField", name: "Search", isTextField: true, isSecure: false },
+            elements: [
+              { n: 1, role: "AXTextField", name: "Search", x: 100, y: 100, w: 300, h: 30 },
+            ],
+          };
+        case "fly":
+          return { id, op: "fly", landed: true };
+        // The Windows helper refuses any chord with cmd in it (no_cmd_key), as the Rust one does.
+        case "act":
+          return request.command.verb === "press" && request.command.keys.includes("cmd")
+            ? { id, op: "act", outcome: "refused", reason: "no_cmd_key", t: (t += 10) }
+            : { id, op: "act", outcome: "done", t: (t += 10) };
+        case "waitChange":
+          return { id, op: "waitChange", changed: true, atTarget: true, t: (t += 10) };
+        case "say":
+          return { id, op: "say", spoken: false, t: 1 };
         default:
           return { id, op: request.op, error: "unsupported" } as HelperReply;
       }
@@ -1655,8 +1697,13 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
     return {
       received,
       ops: () => received.flatMap((request) => (request.op === "state" ? [] : [request.op])),
+      acts: () =>
+        received.flatMap((request) =>
+          request.op === "act" ? [request.command] : [],
+        ) as AgentCommand[],
       next: (op: HelperRequest["op"]) =>
         new Promise<HelperRequest>((resolve) => waiters.push({ op, resolve })),
+      emit: (event: HelperEvent) => write(event),
     };
   }
 
@@ -1690,15 +1737,18 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
     });
     spawn.mockReset().mockImplementation(() => child);
     const notices: string[] = [];
+    const rows: TimingRow[] = [];
     const sessions = new LiveAgentSessions({
       host: pcWith(true),
       server,
       notify: (message) => notices.push(message),
-      record: () => undefined,
+      record: (row) => {
+        if (row.scope === "request") rows.push(row);
+      },
       after: () => () => undefined,
       speechModelFolder: async () => PC_MODEL_FOLDER,
     });
-    return { sessions, helper, child, notices, exited: exited.promise };
+    return { sessions, helper, child, notices, rows, exited: exited.promise };
   }
 
   const desktopClient = (owner: Owner) =>
@@ -1814,4 +1864,173 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
         expect(liveControlGate.releasePending).toBeNull();
       }),
   );
+
+  // Design section 1 as one table: every row with the switch injected off on win32, the web row
+  // included, and the build's own switch read the same way.
+  it("pins every row of the switch-off table on win32, the web row included", async () => {
+    const packaging = await import("../../../../scripts/lib/windows-live-control.ts");
+    // Packaging: the installer stages no helper; only a CI test build that asks for it does.
+    expect(packaging.windowsLiveControlStaged({ platform: "win", liveAgentWindows: false })).toBe(
+      false,
+    );
+    expect(
+      packaging.windowsLiveControlStaged({ platform: "win", liveAgentWindows: LIVE_AGENT_WINDOWS }),
+    ).toBe(false);
+    expect(
+      packaging.windowsLiveControlStaged({
+        platform: "win",
+        liveAgentWindows: false,
+        env: { [packaging.WINDOWS_LIVE_CONTROL_HELPER_ENV]: "1" },
+      }),
+    ).toBe(true);
+    // Packaging, preload, IPC, session and overlay gates: the desktop rows.
+    for (const [, check] of switchOff) await check(false);
+
+    // Web: a bridge a PC exposed is not read, so no setup rows, Windows copy or sidebar entry
+    // appear (each surface opens only through `readLiveAgentBridge`, the settings page also
+    // through `liveAgentSettingsOpenHere`); the refusal a PC gets keeps its Mac sentence.
+    const web: ServerModule = await import(
+      /* @vite-ignore */ NodeURL.fileURLToPath(
+        new URL("../../../web/src/components/settings/liveAgentBridge.ts", import.meta.url),
+      )
+    );
+    const bridge = Object.fromEntries(
+      ["getConfig", "saveConfig", "status", "permissions", "start"].map((name) => [name, vi.fn()]),
+    );
+    vi.stubGlobal("window", {
+      desktopBridge: {
+        liveAgent: { ...bridge, platform: "windows" },
+        getClientPlatform: () => "win32",
+      },
+    });
+    try {
+      expect(web.readLiveAgentBridge(false)).toBeNull();
+      expect(web.readLiveAgentBridge()).toBeNull();
+      expect(web.liveAgentSettingsOpenHere(false)).toBe(false);
+      expect(web.liveAgentSettingsOpenHere()).toBe(false);
+      expect(web.liveAgentPlatform(null)).toBe("windows");
+      const tx = (phrase: string, values?: Record<string, string>) =>
+        phrase.replace(/\{(\w+)\}/g, (_, key: string) => values?.[key] ?? "");
+      expect(web.liveAgentErrorText("not_macos", tx)).toBe("Persi Jarvis works only on a Mac.");
+      // The control: the same bridge opens with the switch on.
+      expect(web.readLiveAgentBridge(true)).toMatchObject({ platform: "windows" });
+      expect(web.liveAgentSettingsOpenHere(true)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(Object.values(bridge).every((method) => method.mock.calls.length === 0)).toBe(true);
+  });
+
+  /** The desktop's client on a PC where Persi Jarvis opens: it reads Windows shares. */
+  const pcClient = (owner: Owner) =>
+    Effect.gen(function* () {
+      const address = (yield* HttpServer.HttpServer).address;
+      if (!("port" in address)) throw new Error("TCP fixture unavailable");
+      const clock = yield* Clock.Clock;
+      return new LiveAgentServer({
+        place: async () => ({
+          httpBaseUrl: new URL(`http://127.0.0.1:${address.port}`),
+          proof: currentScreenShareHostProof(secret, clock.currentTimeMillisUnsafe()),
+        }),
+        token: async () => owner.token,
+        platform: "windows",
+      });
+    });
+
+  it.live(
+    "walks one PC session through the real pipe: one app shared, one observe and act, a cmd chord refused, and a stop without a kill",
+    () => {
+      const provider = fakeProvider();
+      const owner: Owner = { token: "" };
+      return Effect.flatMap(pcClient(owner), (server) =>
+        Effect.promise(() => pcSession(server, provider)),
+      ).pipe(Effect.provide(serverLayer(provider, owner, undefined, true)));
+    },
+  );
+
+  async function pcSession(
+    server: InstanceType<typeof LiveAgentServer>,
+    provider: ReturnType<typeof fakeProvider>,
+  ) {
+    const share = {
+      kind: "app",
+      name: "Visual Studio Code",
+      bundleId: "code.exe",
+      path: "C:\\Users\\alice\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+    } as const;
+    // The PC's server takes the one-app share and the consent given for it.
+    const saved = await server.saveConfig({
+      ...ready,
+      share,
+      consent: { ...ready.consent, share },
+    });
+    expect(saved).toMatchObject({ ok: true, value: { share, consent: { share } } });
+
+    const { sessions, helper, child, rows, notices, exited } = await windowsSession(server, [
+      "capture",
+      "elements",
+      "input",
+      "takeover",
+    ]);
+    const startSession = vi.spyOn(server, "startSession");
+    const started = helper.next("start");
+    expect(await sessions.start()).toEqual({ ok: true, value: { state: "started" } });
+    expect((await started) as unknown).toMatchObject({
+      mode: "act",
+      recipients: ["OpenAI"],
+      share,
+    });
+    expect(startSession).toHaveBeenCalledExactlyOnceWith(
+      "act",
+      expect.any(AbortSignal),
+      undefined,
+      "windows",
+    );
+    expect(liveControlGate.agentRunning).toBe(true);
+
+    // One request: the turn plans with the PC's words and the one-app rule, and the turn route
+    // accepts it only because it says windows on a windows grant.
+    const turn = provider.nextTurn();
+    helper.emit({ event: "typed", text: "search for persi, then save it" });
+    const stream = await turn;
+    expect(helper.ops()).toEqual(["hello", "start", "observe"]);
+    const body = provider.bodies.at(-1)!;
+    const inBody = (text: string) => JSON.stringify(text).slice(1, -1);
+    expect(body).toContain(inBody("You see one screenshot of the person's PC"));
+    expect(body).toContain(inBody("This PC has no cmd key"));
+    expect(body).toContain(inBody('Only "Visual Studio Code" is shared.'));
+    expect(body).not.toContain("the person's Mac");
+    expect(body).not.toContain("AppData");
+
+    // The first step runs on the frame it was planned on; the cmd chord leaves the shared app on
+    // a PC, so it is refused before the helper hears of it and the request ends there.
+    const firstAct = helper.next("act");
+    const said = helper.next("say");
+    stream.push('type #1 "persi"\npress cmd+s\n');
+    stream.finish();
+    expect(((await firstAct) as { command: AgentCommand }).command).toEqual({
+      verb: "typeElement",
+      n: 1,
+      text: "persi",
+    });
+    expect(await said).toMatchObject({ op: "say", text: "I'm only using Visual Studio Code." });
+    await until(() => rows.length === 1);
+    expect(rows[0]).toMatchObject({ kind: "act", outcome: "refused", turns: 1 });
+    expect(helper.acts()).toEqual([{ verb: "typeElement", n: 1, text: "persi" }]);
+    const observed = `w${helper.received.find((request) => request.op === "observe")!.id}`;
+    const effects = helper.received.filter((r) => r.op === "act" || r.op === "fly");
+    expect(effects.every((request) => "obs" in request && request.obs === observed)).toBe(true);
+    expect(JSON.stringify([provider.bodies, rows, notices])).not.toContain("AppData");
+    expect(notices).toEqual([]);
+
+    // Stop: stdin's end is the helper's stop, so it exits without a kill and the gate is free.
+    sessions.stop();
+    await exited;
+    expect(helper.ops().at(-1)).toBe("cancel");
+    expect(child.stdin.end).toHaveBeenCalledTimes(1);
+    expect(child.kill).not.toHaveBeenCalled();
+    expect(liveControlGate.active).toBe(false);
+    expect(liveControlGate.releasePending).toBeNull();
+    expect(sessions.running).toBe(false);
+  }
 });

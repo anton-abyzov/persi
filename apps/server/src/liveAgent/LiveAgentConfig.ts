@@ -99,6 +99,11 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import {
+  hostPlatform,
+  LiveAgentHostPlatform,
+  LiveAgentWindowsBuild,
+} from "./LiveAgentHostPlatform.ts";
 import { LiveAgentLiveVoice } from "./LiveAgentLiveVoice.ts";
 import { LiveAgentPlanVoice } from "./LiveAgentPlanVoice.ts";
 
@@ -282,16 +287,20 @@ const parseRef = (value: unknown): KeyRef | null => {
 
 /**
  * The published config and its key references in a file's text, or null when the file is missing
- * or damaged. Missing or damaged references name no key.
+ * or damaged. Missing or damaged references name no key. `platform` is the desktop's (`hostPlatform`):
+ * a PC's file may hold a Windows app share, which a Mac never reads as valid.
  */
-function parsePublished(text: string): Published | null {
+function parsePublished(text: string, platform: LiveAgentPlatform = "macos"): Published | null {
   try {
     const { keyRefs, speechDefault, deciderChosen, ...fields } = JSON.parse(text) as Record<
       string,
       unknown
     >;
     // Only older files may omit the share. A malformed choice must never become whole screen.
-    const parsed = parseConfig({ share: LIVE_AGENT_SHARE_SCREEN, ...fields, hasKey: false });
+    const parsed = parseConfig(
+      { share: LIVE_AGENT_SHARE_SCREEN, ...fields, hasKey: false },
+      platform,
+    );
     if (parsed === null) return null;
     const {
       hasKey: _hasKey,
@@ -571,6 +580,9 @@ const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
   const liveVoice = yield* LiveAgentLiveVoice;
   const planVoice = yield* LiveAgentPlanVoice;
+  // The desktop this store serves runs here: a PC (with the build switch on) saves its app share in
+  // the Windows form, and the file is read back in that form.
+  const platform = hostPlatform(yield* LiveAgentHostPlatform, yield* LiveAgentWindowsBuild);
   const homeFile = path.join(stateDir, LIVE_AGENT_PLAN_VOICE_CONSENT_FILE);
   let cached: Published | null = null;
   // Setup holds one unsaved choice per route, so probing a second route keeps the first.
@@ -580,7 +592,7 @@ const make = Effect.gen(function* () {
     if (cached !== null) return cached;
     const text = yield* fs.readFileString(file).pipe(Effect.option);
     // A missing or damaged file reads as the default: off, and no key.
-    const read = (Option.isSome(text) ? parsePublished(text.value) : null) ?? {
+    const read = (Option.isSome(text) ? parsePublished(text.value, platform) : null) ?? {
       stored: LIVE_AGENT_DEFAULT_CONFIG,
       refs: NO_KEYS,
       deciderChosen: false,

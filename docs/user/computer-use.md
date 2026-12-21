@@ -1082,14 +1082,17 @@ states under **Permissions**.
 
 ## Persi Jarvis on Windows
 
-Persi Jarvis on Windows appears only in builds that offer it. Where it
-does, it works as [on a Mac](#persi-jarvis-on-mac): it listens while you
-talk or reads what you type, looks at your screen and acts on it. This
-section says what is different on a PC. Everything else, such as the
-models, the action risk check, the text window and what is sent to whom,
-works as described for the Mac, with "this PC" where the Mac says "this
-Mac". Some confirmations differ, as [Limits on a PC](#limits-on-a-pc)
-says.
+Persi Jarvis on a PC arrives in a coming release. It appears only in
+builds that offer it, and the Persi app for Windows does not offer it yet.
+This section describes how it will work.
+
+On a PC, Persi Jarvis works as [on a Mac](#persi-jarvis-on-mac): it
+listens while you talk or reads what you type, looks at your screen and
+acts on it. This section says what is different on a PC. Everything else,
+such as the models, the action risk check, confirmations, the text window
+and what is sent to whom, works as described for the Mac, with "this PC"
+where the Mac says "this Mac", except what [Limits on a
+PC](#limits-on-a-pc) lists.
 
 ### What it needs on a PC
 
@@ -1196,6 +1199,17 @@ Mac appears. See [Stop](#stop).
   picture before it is made. To change a Windows setting, open Windows
   Settings yourself.
 
+### Confirmations on a PC
+
+The same steps ask as on a Mac, with the PC's keys and words. Alt+F4 asks
+where Cmd+Q does, Ctrl+W and Ctrl+F4 where Cmd+W does, and Ctrl+V outside a
+text field where Cmd+V does. Alt+S in Outlook or Windows Mail asks where
+Cmd+Shift+D in Mail does, because it sends the draft. A request that asks
+to close or quit still runs without a pill. Enter in Slack, Microsoft Teams, Outlook, WhatsApp,
+Telegram, Signal or Discord asks, as in those apps on a Mac, and the pill
+says Enter where a Mac one says Return. A drag in File Explorer asks, and a
+drag to the Recycle Bin asks as a drag to the Trash does.
+
 ### Share one app on a PC
 
 Choose **Whole screen** or one running app under **What leaves this PC**
@@ -1208,8 +1222,10 @@ screen](#share-one-app-or-the-whole-screen). If you close or minimize the
 app, there is no picture. If another app is in front, Persi Jarvis declines
 the request. It refuses to launch apps, open files or folders, visit sites
 by command, place several windows, bring forward another app's window or
-send a task to another agent. It also refuses shortcuts that switch to
-another app or leave this one.
+send a task to another agent. It also refuses paste and shortcuts that
+switch apps, close the app or reach Windows itself: Alt+Tab, Alt+Esc,
+Alt+F4, Alt+Space, Ctrl+Esc, Ctrl+Alt+Delete, Ctrl+Alt+Tab, Ctrl+V, any
+shortcut with the Windows key and the Fn key.
 
 ### Screen recordings on a PC
 
@@ -1232,11 +1248,9 @@ Persi never hides or replaces the Windows pointer.
 - Voice needs the on-device model download or the OpenAI choice.
 - It cannot see or use windows that run as administrator or the Windows
   permission prompt screen.
-- Confirmations that depend on which app is in front do not ask yet on a
-  PC. Return, Space or a click on an unnamed target in a mail, messages or
-  payment app, and a drag that moves files or goes to the Recycle Bin, run
-  without a pill. When the action risk check is on, it still scores those
-  steps.
+- [Follow-ups](#follow-ups) do not look inside an editor's or File
+  Explorer's window yet. After "Open Visual Studio Code", "Open Chapter 3"
+  does not look for Chapter 3 in that window.
 - A model can be wrong. Check the result before you rely on it.
 
 ## Turn it on

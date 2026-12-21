@@ -6155,7 +6155,9 @@ describe("the planner on a PC (1954)", () => {
       expect(text).toContain("keep the taskbar");
       expect(text).toContain('like press ctrl+l, type "weather in Miami", press enter.');
       expect(text).toContain("never use the Start menu, the search box or the taskbar for it");
-      expect(text).toContain("with no app named it opens in the editor in front, else in File Explorer");
+      expect(text).toContain(
+        "with no app named it opens in the editor in front, else in File Explorer",
+      );
       expect(text).toContain("press ctrl+w closes the current tab, press alt+left goes back");
       expect(text).toContain("close, minimize or maximize buttons");
       expect(text).toContain('else open "Paint"; else visit a web drawing page');
@@ -6216,9 +6218,13 @@ describe("the planner on a PC (1954)", () => {
       expect(LiveAgentModels.turnPlatform({ ...body, platform } as never, true)).toBe("macos");
   });
 
-  it.effect("sends the PC text through the turn route only with the switch on", () => {
-    const h = harness();
-    return Effect.gen(function* () {
+  /** One turn that says windows, on a grant started with `start`, planned to the end. */
+  const windowsTurn = (
+    h: ReturnType<typeof harness>,
+    windowsBuild: boolean,
+    start: Record<string, unknown>,
+  ) =>
+    Effect.gen(function* () {
       const { json } = yield* h.client;
       yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
       const models = yield* LiveAgentModels.LiveAgentModels;
@@ -6226,45 +6232,80 @@ describe("the planner on a PC (1954)", () => {
         upstream.push(completed(1, 1));
         upstream.close();
       });
-      // parseTurnRequest does not carry the field yet (protocol.ts, another lane): add it here.
-      const sent = (windowsBuild: boolean) =>
-        Effect.gen(function* () {
-          const session = yield* startGrant(json, "guide");
-          const request = { ...parseTurnRequest(turnBody(session))!, platform: "windows" };
-          const result = yield* models
-            .turn(request as never)
-            .pipe(Effect.provideService(LiveAgentModels.LiveAgentWindowsBuild, windowsBuild));
-          if (!result.ok) throw new Error(result.error);
-          yield* Stream.runDrain(result.lines);
-          const body = h.provider.calls.at(-1)!.body;
-          return { body, system: JSON.parse(body).input[0].content[0].text as string };
-        });
-      const pc = yield* sent(true);
+      const started = yield* json("POST", LIVE_AGENT_ROUTES.session, {
+        action: "start",
+        mode: "guide",
+        ...start,
+      });
+      // parseTurnRequest does not carry the field: add it here, as the PC desktop sends it.
+      const request = {
+        ...parseTurnRequest(turnBody(started.body.session as string))!,
+        platform: "windows",
+      };
+      const result = yield* models
+        .turn(request as never)
+        .pipe(Effect.provideService(LiveAgentModels.LiveAgentWindowsBuild, windowsBuild));
+      if (!result.ok) throw new Error(result.error);
+      yield* Stream.runDrain(result.lines);
+      expect(h.provider.calls).toHaveLength(1);
+      const body = h.provider.calls[0]!.body;
+      return { body, system: JSON.parse(body).input[0].content[0].text as string };
+    });
+
+  it.effect("sends the PC text through the turn route only with the switch on", () => {
+    const h = harness();
+    return Effect.gen(function* () {
+      // A PC grant (this machine a PC, the switch on) plans with the PC text.
+      const pc = yield* windowsTurn(h, true, { platform: "windows" });
       expect(pc.system).toBe(LiveAgentModels.systemText(false, "windows"));
       expect(pc.body).toContain("Extra commands this PC can run: none.");
       expect(pc.body).not.toContain("this Mac");
-      // The switch off: the same body plans as a Mac, as before increment 1954.
-      const mac = yield* sent(false);
+    }).pipe(Effect.provide(onPcSocket(h.socket)));
+  });
+
+  it.effect("plans a Windows turn body as a Mac with the switch off", () => {
+    const h = harness();
+    return Effect.gen(function* () {
+      // As before increment 1954: the switch off, the grant and the turn are the Mac.
+      const mac = yield* windowsTurn(h, false, {});
       expect(mac.system).toBe(LiveAgentModels.systemText());
       expect(mac.body).toContain("Extra commands this Mac can run: none.");
-      expect(h.provider.calls).toHaveLength(2);
+    }).pipe(Effect.provide(h.socket));
+  });
+
+  it.effect("refuses a Windows turn on a Mac grant", () => {
+    const h = harness();
+    return Effect.gen(function* () {
+      const { json } = yield* h.client;
+      yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+      // A Mac machine, the switch on: the grant is a Mac one, and the Windows turn is refused.
+      const session = yield* startGrant(json, "guide");
+      const models = yield* LiveAgentModels.LiveAgentModels;
+      const request = { ...parseTurnRequest(turnBody(session))!, platform: "windows" };
+      const result = yield* models
+        .turn(request as never)
+        .pipe(Effect.provideService(LiveAgentModels.LiveAgentWindowsBuild, true));
+      expect(result).toEqual({ ok: false, error: "bad_request" });
+      expect(h.provider.calls).toHaveLength(0);
     }).pipe(Effect.provide(h.socket));
   });
 });
 
+/** The build switch on, and this machine a PC, for every route of the socket. */
+const onPcSocket = <A, E, R>(socket: Layer.Layer<A, E, R>) =>
+  socket.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(LiveAgentModels.LiveAgentWindowsBuild, true),
+        Layer.succeed(LiveAgentModels.LiveAgentHostPlatform, "win32"),
+      ),
+    ),
+  );
+
 // Persi Jarvis on Windows (1954): the server glue ------------------------------------------
 
 describe("the requesting desktop's platform on the server (1954)", () => {
-  /** The build switch on, and this machine a PC, for every route of the socket. */
-  const onPc = <A, E, R>(socket: Layer.Layer<A, E, R>) =>
-    socket.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(LiveAgentModels.LiveAgentWindowsBuild, true),
-          Layer.succeed(LiveAgentModels.LiveAgentHostPlatform, "win32"),
-        ),
-      ),
-    );
+  const onPc = onPcSocket;
 
   it("counts Windows only for a Windows request or machine, and only with the switch", () => {
     expect(LiveAgentModels.requestPlatform({ platform: "windows" }, true)).toBe("windows");
@@ -6422,6 +6463,49 @@ describe("the requesting desktop's platform on the server (1954)", () => {
       // Nothing reached the planner.
       expect(h.provider.calls).toHaveLength(0);
     }).pipe(Effect.provide(onPc(h.socket)));
+  });
+
+  it.effect("saves one PC app to share, and grants a PC session that shares only it", () => {
+    const pc = harness();
+    const mac = harness();
+    const pcApp = {
+      kind: "app",
+      name: "Visual Studio Code",
+      bundleId: "code.exe",
+      path: "C:\\Users\\Example\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+    } as const;
+    const share = (h: typeof pc) =>
+      Effect.gen(function* () {
+        const { json } = yield* h.client;
+        yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+        return yield* json("PUT", LIVE_AGENT_ROUTES.config, {
+          share: pcApp,
+          consent: { ...READY.consent, share: pcApp },
+        });
+      });
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const saved = yield* share(pc);
+        expect(saved.status).toBe(200);
+        const { json } = yield* pc.client;
+        expect((yield* json("GET", LIVE_AGENT_ROUTES.config)).body).toMatchObject({
+          share: pcApp,
+          consent: { share: pcApp },
+        });
+        const started = yield* json("POST", LIVE_AGENT_ROUTES.session, {
+          action: "start",
+          mode: "act",
+          platform: "windows",
+        });
+        expect(started.status).toBe(200);
+        expect(started.body.share).toEqual(pcApp);
+        const models = yield* LiveAgentModels.LiveAgentModels;
+        expect((yield* models.check(started.body.session as string)).ok).toBe(true);
+      }).pipe(Effect.provide(onPc(pc.socket)));
+      // A Mac refuses the Windows form, as before increment 1954.
+      const refused = yield* share(mac).pipe(Effect.provide(mac.socket));
+      expect(refused).toMatchObject({ status: 400, body: { error: "bad_request" } });
+    });
   });
 
   it.effect("refuses to save GPT-Live voice on a PC", () => {

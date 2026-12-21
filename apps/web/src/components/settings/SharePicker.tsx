@@ -62,7 +62,12 @@ export function SharePicker({
       })),
     [apps],
   );
-  const current = rows.find((row) => sameLiveAgentShare(row.value, share));
+  // A PC app share is an app id and an .exe path: compare it in its own form.
+  const same = useCallback(
+    (a: LiveAgentShare, b: LiveAgentShare) => sameLiveAgentShare(a, b, platform),
+    [platform],
+  );
+  const current = rows.find((row) => same(row.value, share));
   const choice = share.kind === "app" ? tx("Only {app}", { app: share.name }) : tx("Whole screen");
   const missing = share.kind === "app" && !current;
   const badge = (icon?: string | null) =>
@@ -76,18 +81,18 @@ export function SharePicker({
       <Select<LiveAgentShare>
         disabled={busy}
         value={share}
-        isItemEqualToValue={sameLiveAgentShare}
+        isItemEqualToValue={same}
         itemToStringValue={(value) =>
           value.kind === "screen"
             ? "screen"
-            : String(rows.findIndex((row) => sameLiveAgentShare(row.value, value)))
+            : String(rows.findIndex((row) => same(row.value, value)))
         }
         itemToStringLabel={(value) => (value.kind === "app" ? value.name : tx("Whole screen"))}
         onOpenChange={(open) => {
           if (open) void refresh();
         }}
         onValueChange={(value) => {
-          if (value && !sameLiveAgentShare(value, share)) choose(value);
+          if (value && !same(value, share)) choose(value);
         }}
       >
         <SelectTrigger

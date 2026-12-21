@@ -215,6 +215,7 @@ import {
   needsRiskScore,
   typedAfterPress,
   reachableElements,
+  WINDOWS_CONFIRM_KIND_IDS,
   type Assessment,
   type SafetyContext,
   type SafetyDrop,
@@ -6920,7 +6921,11 @@ export class LiveAgentLoop {
     });
     const frame = obs.window?.frame ?? null;
     const inside = frame ? within(end, frame) : null;
-    const files = FILE_MANAGERS.has(obs.app.bundleId.toLowerCase());
+    const appId = obs.app.bundleId.toLowerCase();
+    // A PC's file managers (File Explorer and the like) by the Mac kind the safety rules read.
+    const files = FILE_MANAGERS.has(
+      this.#platform === "windows" ? (WINDOWS_CONFIRM_KIND_IDS[appId] ?? appId) : appId,
+    );
     if (inside === true && !files) return { drop: fromTable() };
     if (!this.#can("hitTest")) {
       // Without a hit test the helper keeps a drag inside the observed window (`drag_other_app`).
@@ -6929,7 +6934,7 @@ export class LiveAgentLoop {
       this.#halt(
         task,
         turn,
-        "This Mac cannot check a drop outside the front window yet. Drag inside the window.",
+        `This ${this.#platform === "windows" ? "PC" : "Mac"} cannot check a drop outside the front window yet. Drag inside the window.`,
         "refused",
       );
       return null;
@@ -7186,7 +7191,7 @@ export class LiveAgentLoop {
     // A high score adds a pill to any step that is not plainly harmless, named or not, and a
     // missing score adds one to the same steps: an enabled check that did not answer grants
     // nothing (AC-16).
-    const counts = scoreCounts(command, context);
+    const counts = scoreCounts(command, context, this.#platform);
     // Only a model turn is scored: an instant command never calls a model (H4, AC-16).
     // A pointer step that reached here with no score started (a retry on a new look, a part of
     // handwriting) is scored now, exactly as a first attempt is: no path skips the check.

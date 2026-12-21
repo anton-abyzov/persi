@@ -3730,15 +3730,19 @@ const prices = (value: unknown): value is LiveAgentPrices | null =>
     num(value.inputPerM, 0, 1000) &&
     num(value.outputPerM, 0, 1000));
 
-const consent = (value: unknown): value is LiveAgentConsent | null =>
-  value === null ||
-  (isRecord(value) &&
-    keys(value, ["recipients", "version"], ["audio", "share"]) &&
-    recipientList(value.recipients) &&
-    (value.recipients as unknown[]).length > 0 &&
-    int(value.version, 1, MAX_ID) &&
-    optional(value.audio, recipientList) &&
-    optional(value.share, isLiveAgentShare));
+/** A consent on file; the share it names is in the form of `platform` (`isLiveAgentShare`). */
+const consentOn =
+  (platform: LiveAgentPlatform) =>
+  (value: unknown): value is LiveAgentConsent | null =>
+    value === null ||
+    (isRecord(value) &&
+      keys(value, ["recipients", "version"], ["audio", "share"]) &&
+      recipientList(value.recipients) &&
+      (value.recipients as unknown[]).length > 0 &&
+      int(value.version, 1, MAX_ID) &&
+      optional(value.audio, recipientList) &&
+      optional(value.share, (share) => isLiveAgentShare(share, platform)));
+const consent = consentOn("macos");
 
 export const isVisionCheck = (value: unknown): value is LiveAgentVisionCheck =>
   isRecord(value) &&
@@ -3769,6 +3773,25 @@ const CONFIG_CHECKS = {
 } as const satisfies Record<string, (value: unknown) => boolean>;
 
 const CONFIG_FIELDS = Object.keys(CONFIG_CHECKS) as (keyof typeof CONFIG_CHECKS)[];
+
+/**
+ * The PC form of the two checks that hold a share (increment 1954): a Windows app share (an app
+ * id and an `.exe` path) is valid only for a desktop whose helper is Windows. Every other check is
+ * the same on both.
+ */
+const WINDOWS_CONFIG_CHECKS = {
+  share: (v: unknown) => isLiveAgentShare(v, "windows"),
+  consent: consentOn("windows"),
+} as const satisfies Partial<Record<keyof typeof CONFIG_CHECKS, (value: unknown) => boolean>>;
+
+/** `CONFIG_CHECKS[field]` for the desktop's platform; macOS reads exactly `CONFIG_CHECKS`. */
+const configCheck = (
+  field: keyof typeof CONFIG_CHECKS,
+  platform: LiveAgentPlatform,
+): ((value: unknown) => boolean) =>
+  platform === "windows" && Object.hasOwn(WINDOWS_CONFIG_CHECKS, field)
+    ? WINDOWS_CONFIG_CHECKS[field as keyof typeof WINDOWS_CONFIG_CHECKS]
+    : CONFIG_CHECKS[field];
 
 /**
  * Settings that change only how the overlays look to others, never what is sent, to whom, or what
@@ -3811,9 +3834,12 @@ const windowsModelFolder = (v: unknown) =>
     .split("\\")
     .every((part) => part !== "" && part !== "." && part !== "..");
 
-const fieldCheck = (field: string): ((value: unknown) => boolean) | undefined =>
+const fieldCheck = (
+  field: string,
+  platform: LiveAgentPlatform,
+): ((value: unknown) => boolean) | undefined =>
   Object.hasOwn(CONFIG_CHECKS, field)
-    ? CONFIG_CHECKS[field as keyof typeof CONFIG_CHECKS]
+    ? configCheck(field as keyof typeof CONFIG_CHECKS, platform)
     : Object.hasOwn(DISPLAY_CHECKS, field)
       ? DISPLAY_CHECKS[field as keyof typeof DISPLAY_CHECKS]
       : undefined;
@@ -3835,7 +3861,14 @@ export function withoutKeySources(config: LiveAgentConfig): LiveAgentConfig {
   return rest;
 }
 
-export function parseConfig(value: unknown): LiveAgentConfig | null {
+/**
+ * A saved config. `platform` is the desktop's: a PC reads its share and consent in the Windows
+ * form (`isLiveAgentShare`), and a Mac exactly as before.
+ */
+export function parseConfig(
+  value: unknown,
+  platform: LiveAgentPlatform = "macos",
+): LiveAgentConfig | null {
   if (
     !isRecord(value) ||
     !keys(
@@ -3870,13 +3903,19 @@ export function parseConfig(value: unknown): LiveAgentConfig | null {
   if (value.hasDecisionsKey !== undefined && !bool(value.hasDecisionsKey)) return null;
   if (value.modeChanged !== undefined && !bool(value.modeChanged)) return null;
   if (!DISPLAY_FIELDS.every((field) => optional(value[field], DISPLAY_CHECKS[field]))) return null;
-  return CONFIG_FIELDS.every((field) => CONFIG_CHECKS[field](value[field]))
+  return CONFIG_FIELDS.every((field) => configCheck(field, platform)(value[field]))
     ? (value as unknown as LiveAgentConfig)
     : null;
 }
 
-/** A PUT body: at least one known field; `version` and `hasKey` are the server's to set. */
-export function parseConfigPatch(value: unknown): LiveAgentConfigPatch | null {
+/**
+ * A PUT body: at least one known field; `version` and `hasKey` are the server's to set. `platform`
+ * as in `parseConfig`: only a PC may save a Windows app share.
+ */
+export function parseConfigPatch(
+  value: unknown,
+  platform: LiveAgentPlatform = "macos",
+): LiveAgentConfigPatch | null {
   if (!isRecord(value) || Object.keys(value).length === 0) return null;
   if (
     !keys(
@@ -3910,7 +3949,7 @@ export function parseConfigPatch(value: unknown): LiveAgentConfigPatch | null {
       if (!speechBackend(item)) return null;
     } else if (field === "liveModel") {
       if (!oneOf(LIVE_AGENT_LIVE_MODELS, item)) return null;
-    } else if (!fieldCheck(field)?.(item)) return null;
+    } else if (!fieldCheck(field, platform)?.(item)) return null;
   }
   return value as LiveAgentConfigPatch;
 }
@@ -4070,19 +4109,21 @@ export function textWindowOf(config: LiveAgentConfig | null): {
 
 /**
  * The consent on file names every current recipient, every company in `audio` that receives
- * microphone audio, the current sharing choice, and is for the current text.
+ * microphone audio, the current sharing choice, and is for the current text. `platform` is the
+ * desktop's: a PC compares its shares in the Windows form (`sameLiveAgentShare`).
  */
 export function consentCovers(
   config: LiveAgentConfig,
   recipients: readonly string[],
   audio: readonly string[] = [],
+  platform: LiveAgentPlatform = "macos",
 ): boolean {
   const given = config.consent;
   return (
     given !== null &&
     given.version === LIVE_AGENT_CONSENT_VERSION &&
     given.share !== undefined &&
-    sameLiveAgentShare(given.share, config.share) &&
+    sameLiveAgentShare(given.share, config.share, platform) &&
     recipients.length > 0 &&
     recipients.every((name) => given.recipients.includes(name)) &&
     audio.every((name) => (given.audio ?? []).includes(name))
@@ -4195,7 +4236,11 @@ export interface LiveAgentGrant {
   readonly capUsd: number;
 }
 
-export function parseGrant(value: unknown): LiveAgentGrant | null {
+/** A grant from this machine's service; `platform` is the desktop's, for the form of its share. */
+export function parseGrant(
+  value: unknown,
+  platform: LiveAgentPlatform = "macos",
+): LiveAgentGrant | null {
   return isRecord(value) &&
     keys(value, [
       "session",
@@ -4213,7 +4258,7 @@ export function parseGrant(value: unknown): LiveAgentGrant | null {
     typeof value.session === "string" &&
     SESSION_ID.test(value.session) &&
     int(value.expiresAtMs, 0, MAX_T) &&
-    isLiveAgentShare(value.share) &&
+    isLiveAgentShare(value.share, platform) &&
     int(value.configVersion, 0, MAX_T) &&
     oneOf(LIVE_AGENT_PROVIDERS, value.provider) &&
     typeof value.model === "string" &&

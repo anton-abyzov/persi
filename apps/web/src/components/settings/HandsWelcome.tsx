@@ -55,6 +55,7 @@ import { canStart, mergeVoiceGrants, setupReadiness } from "./askPersiReadiness"
 import { modelShareText, setupSummary } from "./askPersiSummary";
 import { liveVoiceConsent, planVoiceConsent } from "./jarvisSpeech";
 import { SharePicker } from "./SharePicker";
+import { SpeechBackendChoice } from "./SpeechBackendChoice";
 import { LIVE_AGENT_STARTED, nothingConnected, planWalk } from "./liveAgentGuide";
 import {
   PlanChoicePanel,
@@ -641,7 +642,7 @@ export function HandsSteps({
   // gate the speech choices offered, until the speech choice itself takes the platform.
   const liveHere = live && !onWindows;
   const planVoiceHere = planVoice && !onWindows;
-  const consent = !!setup && consentCovers(setup.config, setup.status.recipients, audio);
+  const consent = !!setup && consentCovers(setup.config, setup.status.recipients, audio, platform);
   // The ChatGPT plan is offered once this Mac can check it; a saved plan the server still lets
   // run is shown too. A build without the check never names it.
   const planWorks = config?.provider === "codex-plan" && status?.reason !== "codex_unavailable";
@@ -1622,7 +1623,7 @@ export function HandsSteps({
     if (!current.ok) return fail(current.error);
     if (
       current.value.version !== setup.config.version ||
-      !sameLiveAgentShare(current.value.share, setup.config.share)
+      !sameLiveAgentShare(current.value.share, setup.config.share, platform)
     ) {
       setListed(null);
       // Everything is read again from the first page, so nothing earlier is offered as Back.
@@ -1659,7 +1660,7 @@ export function HandsSteps({
         else if (saved) fail("unavailable");
         return;
       }
-      if (!sameLiveAgentShare(saved.config.share, setup.config.share)) {
+      if (!sameLiveAgentShare(saved.config.share, setup.config.share, platform)) {
         setError(tx("Setup changed. Review the new choices before starting."));
         return;
       }
@@ -2844,18 +2845,35 @@ export function HandsSteps({
         <h3 id="ask-persi-speech" className="text-sm font-medium">
           {tx("Speech to text")}
         </h3>
-        <WithLocalSpeech environmentId={environmentId}>
-          {(local) => (
-            <JarvisSpeechSetup
-              config={config}
-              local={local}
-              busy={busy}
-              live={liveHere}
-              planVoice={planVoiceHere}
-              save={(patch) => void run(() => read(patch))}
-            />
-          )}
-        </WithLocalSpeech>
+        {onWindows ? (
+          // A PC has no Apple recognizer: the local model, run by the helper, is its on-device
+          // default, and OpenAI transcription the only other choice (design 10).
+          <SpeechBackendChoice
+            config={config}
+            busy={busy}
+            platform="windows"
+            save={async (patch) => {
+              let saved = false;
+              await run(async () => {
+                saved = !!(await read(patch));
+              });
+              return saved;
+            }}
+          />
+        ) : (
+          <WithLocalSpeech environmentId={environmentId}>
+            {(local) => (
+              <JarvisSpeechSetup
+                config={config}
+                local={local}
+                busy={busy}
+                live={liveHere}
+                planVoice={planVoiceHere}
+                save={(patch) => void run(() => read(patch))}
+              />
+            )}
+          </WithLocalSpeech>
+        )}
         {access.read && !hearAllowed && (
           <p role="alert" className="flex flex-wrap items-center gap-x-2 text-sm">
             <span className="text-warning-foreground">

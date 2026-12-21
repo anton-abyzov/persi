@@ -45,7 +45,12 @@ vi.mock("../../state/environments", () => ({
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("../studio/VoiceSettings", () => ({ VoiceSettings: () => null }));
-vi.mock("./LiveAgentSettings", () => ({ statusReasonText: () => "check setup" }));
+// The PC's speech rows (SpeechBackendChoice) draw these two rows from the settings page.
+vi.mock("./LiveAgentSettings", () => ({
+  statusReasonText: () => "check setup",
+  ChoiceRow: "choice-row",
+  KeyRow: "key-row",
+}));
 vi.mock("../ui/dialog", () => ({
   Dialog: "dialog",
   DialogPopup: "div",
@@ -3473,6 +3478,24 @@ it("says PC where the Mac copy says Mac and keeps the summary naming the share c
   expect(tree.root.findAll((el) => String(el.type) === "share-picker")).toHaveLength(1);
   await changeVoice();
   expect(text()).toContain("Off by default. Replies are read aloud with the Windows voice.");
+});
+
+it("offers a PC its own speech choices in setup: the local model first, never Apple's recognizer", async () => {
+  const { bridge, toReview } = await mountWindows();
+  await toReview();
+  await changeVoice();
+  const row = tree.root.find(
+    (el) => String(el.type) === "choice-row" && el.props.id === "live-agent-speech",
+  );
+  expect(row.props.value).toBe("parakeet-v3");
+  expect(
+    (row.props.options as readonly { value: string; label: string }[]).map((o) => o.value),
+  ).toEqual(["parakeet-v3", "openai-realtime"]);
+  expect(row.props.options[0].label).toBe("On this PC (local model)");
+  expect(text()).not.toContain("Apple");
+  bridge.saveConfig.mockClear();
+  await act(async () => row.props.onChange("openai-realtime"));
+  expect(bridge.saveConfig.mock.calls).toEqual([[{ speechBackend: "openai-realtime" }]]);
 });
 
 it("warns about an AltGr clash wherever a taken shortcut is warned, only on Windows", async () => {

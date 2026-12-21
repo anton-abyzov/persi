@@ -362,12 +362,14 @@ export function SidebarHands({ windows }: { readonly windows?: boolean } = {}) {
           open={hint && !opening && !coaching}
           onDismiss={dismissHint}
           shortcut={shortcut}
+          platform={platform}
         />
       )}
       <FirstCallCoach
         anchor={button}
         open={coaching}
         shortcut={shortcut}
+        platform={platform}
         onShowBar={showBar}
         onDone={() => {
           setCoaching(false);

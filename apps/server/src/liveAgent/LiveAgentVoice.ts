@@ -75,6 +75,11 @@ import {
   type UplinkState,
 } from "../voice/live/liveRelay.ts";
 import * as LiveAgentConfigLayer from "./LiveAgentConfig.ts";
+import {
+  hostPlatform,
+  LiveAgentHostPlatform,
+  LiveAgentWindowsBuild,
+} from "./LiveAgentHostPlatform.ts";
 import { LiveAgentLiveVoice, LiveAgentVoiceWordMatch } from "./LiveAgentLiveVoice.ts";
 import * as LiveAgentModelsLayer from "./LiveAgentModels.ts";
 import * as LiveAgentSpend from "./LiveAgentSpend.ts";
@@ -313,6 +318,9 @@ export class LiveAgentVoice extends Context.Service<
 
 const make = Effect.gen(function* () {
   const models = yield* LiveAgentModelsLayer.LiveAgentModels;
+  // The desktop this server serves runs here (`hostPlatform`): a PC has no such voice.
+  const onPc =
+    hostPlatform(yield* LiveAgentHostPlatform, yield* LiveAgentWindowsBuild) === "windows";
   const store = yield* LiveAgentConfigLayer.LiveAgentConfigStore;
   const spend = yield* LiveAgentSpend.LiveAgentSpend;
   const gptLive = yield* GptLive;
@@ -575,6 +583,9 @@ const make = Effect.gen(function* () {
       );
       if (choice === null) return yield* refuse("not_built");
       if ("fallback" in choice) return yield* refuse(choice.fallback);
+      // A PC has no GPT-Live voice (increment 1954): a choice saved before, or consent that names
+      // it, opens nothing there.
+      if (onPc) return yield* refuse("not_built");
       const refused = yield* models.speechRefusal(config);
       if (refused !== null) return yield* refuse(refused === "rules_hold" ? "team_rules" : refused);
       // GPT-Live gets the audio and Persi's replies as text: consent names it for both.

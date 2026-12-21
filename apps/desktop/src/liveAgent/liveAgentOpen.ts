@@ -325,7 +325,7 @@ function missing(
 ): Ask {
   return {
     kind: "ask",
-    text: onThisMachine(nameReply(what, name, match), platform),
+    text: nameReply(what, name, match, platform),
     resolved: { kind: "none" },
     end: "not_found",
     choice: null,

@@ -1,10 +1,11 @@
 import { LIVE_AGENT_NAME } from "@specweave-studio/shared/liveAgent/names";
-import type { InputCard } from "@specweave-studio/shared/liveAgent/protocol";
+import type { InputCard, LiveAgentPlatform } from "@specweave-studio/shared/liveAgent/protocol";
 import { XIcon } from "lucide-react";
 import { useId, useRef, useState, type RefObject } from "react";
 
 import { useTx } from "../../i18n";
 import { macShortcut } from "../settings/HandsArtwork";
+import { platformShortcut } from "../settings/liveAgentBridge";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup } from "../ui/popover";
 
@@ -25,13 +26,22 @@ export type ShowBarResult = "shown" | "open" | "failed";
  * bar never takes the keyboard by itself, so the window in front keeps it), and the talk shortcut
  * opens one listening turn. Never "Type" without where: words typed anywhere else land in Persi.
  */
-function useHowToAsk(shortcut: string | null | undefined) {
+function useHowToAsk(shortcut: string | null | undefined, platform: LiveAgentPlatform) {
   const tx = useTx();
-  const type = tx("Click in the {name} bar, type it and press Return.", { name: LIVE_AGENT_NAME });
+  // A PC keyboard says Enter, and its shortcut reads Ctrl, Alt and Win; the Mac text is unchanged.
+  const type =
+    platform === "windows"
+      ? tx("Click in the {name} bar, type it and press Enter.", { name: LIVE_AGENT_NAME })
+      : tx("Click in the {name} bar, type it and press Return.", { name: LIVE_AGENT_NAME });
   const speak = shortcut
-    ? tx("Or press {keys} and say it.", { keys: macShortcut(shortcut) })
+    ? tx("Or press {keys} and say it.", { keys: keysOn(shortcut, platform) })
     : tx("Or click the microphone in the bar and say it.");
   return `${type} ${speak}`;
+}
+
+/** The talk shortcut as each keyboard writes it: Mac glyphs, or Ctrl, Alt and Win on a PC. */
+function keysOn(shortcut: string, platform: LiveAgentPlatform): string {
+  return platform === "windows" ? platformShortcut(shortcut, platform) : macShortcut(shortcut);
 }
 
 /**
@@ -43,12 +53,15 @@ export function FirstCallHint({
   open,
   onDismiss,
   shortcut,
+  platform = "macos",
 }: {
   anchor: Anchor;
   open: boolean;
   onDismiss: () => void;
   /** The talk shortcut as an accelerator, when known; null while it does nothing. */
   shortcut?: string | null | undefined;
+  /** The helper's platform: a PC says "PC" and writes its own keys. Absent: the Mac. */
+  platform?: LiveAgentPlatform;
 }) {
   const tx = useTx();
   const title = useId();
@@ -56,7 +69,7 @@ export function FirstCallHint({
   const how = shortcut
     ? tx(
         "Click this button and the {name} bar appears. Click in it to type, or press {keys} and speak.",
-        { name: LIVE_AGENT_NAME, keys: macShortcut(shortcut) },
+        { name: LIVE_AGENT_NAME, keys: keysOn(shortcut, platform) },
       )
     : tx(
         "Click this button and the {name} bar appears. Click in it to type, or click its microphone and speak.",
@@ -77,7 +90,7 @@ export function FirstCallHint({
       >
         <div className="grid gap-1.5">
           <p id={title} className="text-sm font-semibold">
-            {tx("Talk to your Mac")}
+            {platform === "windows" ? tx("Talk to your PC") : tx("Talk to your Mac")}
           </p>
           <p className="text-sm text-muted-foreground">
             {how}{" "}
@@ -108,6 +121,7 @@ export function FirstCallCoach({
   shortcut,
   onShowBar,
   initialStep = 0,
+  platform = "macos",
 }: {
   anchor: Anchor;
   open: boolean;
@@ -121,6 +135,8 @@ export function FirstCallCoach({
    */
   onShowBar?: ((card?: InputCard) => Promise<ShowBarResult>) | undefined;
   initialStep?: number;
+  /** The helper's platform: a PC writes Enter and its own keys. Absent: the Mac. */
+  platform?: LiveAgentPlatform;
 }) {
   const tx = useTx();
   const title = useId();
@@ -129,7 +145,7 @@ export function FirstCallCoach({
   const [step, setStep] = useState(initialStep);
   // Only the latest press speaks, and only when the keyboard did not reach the bar.
   const [shown, setShown] = useState<"idle" | "busy" | "open" | "failed">("idle");
-  const how = useHowToAsk(shortcut);
+  const how = useHowToAsk(shortcut, platform);
   const steps = [
     {
       heading: tx("Open the release notes"),

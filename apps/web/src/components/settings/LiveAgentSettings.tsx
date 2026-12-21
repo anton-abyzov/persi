@@ -14,6 +14,7 @@ import {
   LIVE_AGENT_REVEAL_PERMISSIONS,
   consentCovers,
   isAllowedBaseUrl,
+  liveAgentAvailableOn,
   parseConfigPatch,
   showsInRecordings,
   showsHeard,
@@ -248,7 +249,10 @@ export function LiveAgentSettings(props: {
 }) {
   const tx = useTx();
   const bridge = props.onThisMac ? readLiveAgentBridge(props.windows) : null;
-  const platform = props.platform ?? liveAgentPlatform(bridge);
+  // With the Windows switch off a PC sees this page as before increment 1954: no Windows words.
+  const platform =
+    props.platform ??
+    (liveAgentAvailableOn("win32", props.windows) ? liveAgentPlatform(bridge) : "macos");
   return (
     <SettingsSection
       id="live-agent"
@@ -467,7 +471,8 @@ function LiveAgentControls({
 
   const save = useCallback(
     async (patch: LiveAgentConfigPatch): Promise<boolean> => {
-      if (parseConfigPatch(patch) === null) {
+      // A PC saves its app share in the Windows form (an app id and an .exe path).
+      if (parseConfigPatch(patch, platform) === null) {
         setError(txRef.current("That value is not valid. Check it and try again."));
         return false;
       }
@@ -512,7 +517,7 @@ function LiveAgentControls({
         if (alive.current) setBusy(false);
       }
     },
-    [bridge, errorText, refreshStatus, refreshPermissions],
+    [bridge, errorText, refreshStatus, refreshPermissions, platform],
   );
 
   // No voice session starts on mount, permission grant, focus, or model selection.
@@ -722,7 +727,7 @@ function LiveAgentControls({
   const consented =
     recipients.length > 0 &&
     status?.reason !== "consent_required" &&
-    consentCovers(config, recipients, audio);
+    consentCovers(config, recipients, audio, platform);
   // Replacing the model key can change the API account that pays for speech. Changing only the
   // GPT-Live model keeps the recipient and the price, so it is not a speech change.
   const saveSpeechChoice = async (patch: LiveAgentConfigPatch) => {
@@ -930,6 +935,8 @@ function LiveAgentControls({
               planCheck={planVoiceCheck}
               save={saveSpeechChoice}
               extra={local ? [localSpeechOption(local, config, tx)] : []}
+              // A PC renders its own row: the local model is its on-device default.
+              {...(onWindows ? { platform } : {})}
             />
           </>
         )}
@@ -1522,6 +1529,7 @@ function LiveAgentControls({
                 },
                 recipients,
                 audio,
+                platform,
               )
             }
             checks={config.decider !== "off"}
@@ -2340,7 +2348,7 @@ function WindowsPermissionsRow(props: {
               }
             >
               {microphone === "restricted"
-                ? tx("Blocked by this PC's management")
+                ? tx("Blocked by this PC’s administrator")
                 : tx(PERMISSION_STATES[microphone ?? "missing"])}
               {" · " + tx("Optional for voice")}
             </span>

@@ -105,6 +105,11 @@ import {
   type CodexTransport,
 } from "./adapters/codexPlan.ts";
 import * as LiveAgentConfigLayer from "./LiveAgentConfig.ts";
+import {
+  hostPlatform,
+  LiveAgentHostPlatform,
+  LiveAgentWindowsBuild,
+} from "./LiveAgentHostPlatform.ts";
 import * as LiveAgentModelsLayer from "./LiveAgentModels.ts";
 import { LiveAgentPlanVoice } from "./LiveAgentPlanVoice.ts";
 
@@ -627,6 +632,9 @@ export class LiveAgentCodexVoice extends Context.Service<
 
 const make = Effect.gen(function* () {
   const models = yield* LiveAgentModelsLayer.LiveAgentModels;
+  // The desktop this server serves runs here (`hostPlatform`): a PC has no such voice.
+  const onPc =
+    hostPlatform(yield* LiveAgentHostPlatform, yield* LiveAgentWindowsBuild) === "windows";
   const store = yield* LiveAgentConfigLayer.LiveAgentConfigStore;
   const teamRules = yield* TeamRules;
   const planVoice = yield* LiveAgentPlanVoice;
@@ -1139,6 +1147,9 @@ const make = Effect.gen(function* () {
 
       // Everything that can refuse runs before Codex starts.
       if (config.speechBackend !== "chatgpt-voice") return yield* refuse("not_built");
+      // A PC has no ChatGPT voice (increment 1954): a choice saved before, or consent that names
+      // it, opens nothing there.
+      if (onPc) return yield* refuse("not_built");
       const choice = LiveAgentConfigLayer.planVoiceChoice(
         config,
         planVoice,

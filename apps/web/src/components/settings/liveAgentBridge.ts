@@ -214,9 +214,11 @@ export async function listShareableApps(
       result.value.length > LIVE_AGENT_SHAREABLE_APPS_MAX
     )
       return [];
+    // A PC lists app ids and .exe paths: each row is checked in the form of the bridge's helper.
+    const platform = liveAgentPlatform(bridge);
     return result.value.filter(
       ({ bundleId, name, path, icon }) =>
-        isLiveAgentShare({ kind: "app", bundleId, name, path }) &&
+        isLiveAgentShare({ kind: "app", bundleId, name, path }, platform) &&
         (icon === null ||
           (typeof icon === "string" && /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(icon))),
     );

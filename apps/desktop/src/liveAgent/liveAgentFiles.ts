@@ -356,8 +356,7 @@ async function editorFor(request: FileRequest, lookup: FileLookup): Promise<AppE
     );
   }
   const match = matchAppOn(request.app, apps, lookup.front.bundleId, platform);
-  if (match.kind !== "one")
-    return ask(onThisMachine(nameReply("app", request.app, match), platform), "not_found");
+  if (match.kind !== "one") return ask(nameReply("app", request.app, match, platform), "not_found");
   return isFolderEditorOn(match.entry.bundleId, platform) ? match.entry : ask(EDITOR_ONLY_TEXT);
 }
 

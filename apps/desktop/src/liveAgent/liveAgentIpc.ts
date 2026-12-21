@@ -327,6 +327,13 @@ export const make = Effect.gen(function* () {
   const server = new LiveAgentServer({
     place: () => run(place.pipe(Effect.orElseSucceed(() => null))),
     token: () => run(local.getBearerToken.pipe(Effect.orElseSucceed(() => ""))),
+    // A PC reads its config, consent and grants in the Windows share form, as its service
+    // writes them; only where Persi Jarvis opens there (the build switch on).
+    platform:
+      liveAgentPlatformOf(environment.platform) === "windows" &&
+      liveAgentIpcRegistered(environment.platform)
+        ? "windows"
+        : "macos",
   });
   /** The pages that show a session's notes, by the id of their web contents. */
   const notePages = new Set<number>();
