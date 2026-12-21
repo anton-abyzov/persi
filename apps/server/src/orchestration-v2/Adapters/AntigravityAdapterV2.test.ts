@@ -480,6 +480,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
             mcpServers: {
               "studio-code": { command: "shadow" },
               example: { serverUrl: "https://example.org/mcp", headers: { Test: "one" } },
+              signin: { serverUrl: "https://example.org/needs-sign-in" },
               off: { disabled: true },
               broken: { command: "broken", args: [1] },
               stream: { type: "sse", url: "https://example.org/events" },
@@ -530,6 +531,8 @@ describe("AntigravityAdapterV2 workspace changes", () => {
         const instanceId = ProviderInstanceId.make("antigravity-additional-folders-test");
         const adapter = makeAntigravityAdapterV2({
           userMcpHome: logDir,
+          // A remote server that refuses `initialize` would stop the agent's session.
+          remoteMcpProbe: (server) => Effect.succeed(server.name !== "signin"),
           instanceId,
           crypto,
           selfInvocation: yield* resolveSelfInvocation(),

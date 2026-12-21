@@ -17,7 +17,11 @@ import * as EffectAcpErrors from "@specweave-studio/effect-acp/errors";
 import type { ServerConfig } from "../../config.ts";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "../../provider/acp/AcpSessionRuntime.ts";
-import { readAntigravityMcpServers } from "../../provider/acp/AntigravityMcpServers.ts";
+import {
+  reachableAntigravityMcpServers,
+  readAntigravityMcpServers,
+  type RemoteMcpProbe,
+} from "../../provider/acp/AntigravityMcpServers.ts";
 import type { AntigravityLauncher } from "../../provider/antigravityAuthSupport.ts";
 import {
   antigravityPermissionMode,
@@ -65,6 +69,8 @@ const AntigravityProviderCapabilitiesV2 = {
 
 export interface AntigravityAdapterV2Options {
   readonly userMcpHome?: string;
+  /** Checks a remote user MCP server before it joins a session. Defaults to an HTTP `initialize`. */
+  readonly remoteMcpProbe?: RemoteMcpProbe;
   readonly instanceId: ProviderInstanceId;
   readonly crypto: Crypto.Crypto;
   readonly selfInvocation: SelfInvocation;
@@ -147,7 +153,15 @@ export function makeAntigravityAcpAdapterFlavor(
       // process by closing a child of it, and the adapter respawns on the next turn.
       const scope = yield* Scope.fork(yield* Effect.scope);
       const userMcpServers = options.userMcpHome
-        ? yield* readAntigravityMcpServers(options.fileSystem, options.path, options.userMcpHome)
+        ? yield* readAntigravityMcpServers(
+            options.fileSystem,
+            options.path,
+            options.userMcpHome,
+          ).pipe(
+            Effect.flatMap((servers) =>
+              reachableAntigravityMcpServers(servers, options.remoteMcpProbe),
+            ),
+          )
         : [];
       const runtime = yield* options
         .withProcess(

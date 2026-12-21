@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Antigravity threads start when one of your MCP servers needs a sign-in.** With **Load my Antigravity MCP servers** on, Persi now checks each remote server before a session starts and leaves out any that refuses a connection, such as a server that needs a sign-in Persi's Antigravity profile does not have. Before, the Antigravity agent stopped the whole thread with "failed to initialize: Unauthorized". Your other servers and Persi's own tools still load.
+
 - **Your iPhone in setup.** On a Mac with iPhone Mirroring, the Access step of first-run setup now shows **Your iPhone**: how agents work in apps on your iPhone through iPhone Mirroring, the example that was tried on a real phone, and the limits. It has no permission of its own and is ready once Mac apps are allowed. Tell the agent where to stop; that is an instruction to the agent, not something Persi enforces. [Your iPhone](docs/user/computer-use.md#your-iphone).
 
 - **Fixed: typing through iPhone Mirroring on macOS 27.3.** After the Mac showed a spelling suggestion over the phone, typing and taps could stop reaching the phone, and single key presses were sometimes lost. Persi now closes the suggestion before the next action, refuses a click aimed at the suggestion instead of tapping the phone under it, and holds each key press long enough for the phone to take it.
