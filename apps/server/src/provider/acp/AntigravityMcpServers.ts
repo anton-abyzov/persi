@@ -1,7 +1,9 @@
 import type { McpServer } from "@specweave-studio/effect-acp/compat";
 import * as Clock from "effect/Clock";
+import * as Crypto from "effect/Crypto";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
@@ -83,11 +85,16 @@ interface RemoteMcpServer {
 }
 
 /** True when the remote server answers an MCP `initialize` with a 2xx status. */
-export type RemoteMcpProbe = (server: RemoteMcpServer) => Effect.Effect<boolean>;
+export type RemoteMcpProbe = (
+  server: RemoteMcpServer,
+) => Effect.Effect<boolean, never, Crypto.Crypto>;
 
 const PROBE_TIMEOUT = Duration.seconds(4);
 const PROBE_CACHE_MS = 2 * 60 * 1000;
+/** Keyed by a SHA-256 of the URL and headers, so no header value is kept. */
 const probeCache = new Map<string, { readonly ok: boolean; readonly at: number }>();
+/** A redirect is a refusal: following one would turn the POST into a GET and could carry headers to another host. */
+const NO_REDIRECTS: RequestInit = { redirect: "manual" };
 
 const initializeRequest = JSON.stringify({
   jsonrpc: "2.0",
@@ -100,53 +107,72 @@ const initializeRequest = JSON.stringify({
   },
 });
 
+const probeCacheKey = (server: RemoteMcpServer) =>
+  Effect.gen(function* () {
+    const crypto = yield* Crypto.Crypto;
+    const material = [server.url, ...server.headers.flatMap(({ name, value }) => [name, value])];
+    const digest = yield* crypto.digest(
+      "SHA-256",
+      new TextEncoder().encode(material.join("\u0000")),
+    );
+    return Hex.encode(digest);
+  }).pipe(Effect.orElseSucceed(() => undefined));
+
 /**
  * Sends the `initialize` request the Antigravity agent would send first.
  * The agent stops the whole session when one configured server fails to
  * start, so a server that refuses it (no sign-in, wrong URL, offline) is
  * left out rather than breaking every thread. Results are cached briefly so
- * respawns do not repeat the request.
+ * respawns do not repeat the request. Requests are not traced, because the
+ * URL and headers can carry credentials.
  */
 export const checkRemoteMcpServer = (server: RemoteMcpServer) =>
   Effect.gen(function* () {
-    const key = [server.url, ...server.headers.map(({ name, value }) => `${name}\n${value}`)].join(
-      "\u0000",
-    );
-    const cached = probeCache.get(key);
+    const key = yield* probeCacheKey(server);
     const now = yield* Clock.currentTimeMillis;
-    if (cached && now - cached.at < PROBE_CACHE_MS) return cached.ok;
-    const http = yield* HttpClient.HttpClient;
+    for (const [entry, value] of probeCache)
+      if (now < value.at || now - value.at >= PROBE_CACHE_MS) probeCache.delete(entry);
+    const cached = key === undefined ? undefined : probeCache.get(key);
+    if (cached) return cached.ok;
+    const http = HttpClient.withScope(yield* HttpClient.HttpClient);
     const headers: Record<string, string> = { accept: "application/json, text/event-stream" };
     for (const header of server.headers) headers[header.name] = header.value;
-    const ok = yield* Effect.gen(function* () {
-      const response = yield* http.execute(
+    const { ok, session } = yield* http
+      .execute(
         HttpClientRequest.post(server.url).pipe(
           HttpClientRequest.setHeaders(headers),
           HttpClientRequest.bodyText(initializeRequest, "application/json"),
         ),
+      )
+      .pipe(
+        Effect.map((response) => {
+          const accepted = response.status >= 200 && response.status < 300;
+          return {
+            ok: accepted,
+            session: accepted ? response.headers["mcp-session-id"] : undefined,
+          };
+        }),
+        Effect.scoped,
+        Effect.timeout(PROBE_TIMEOUT),
+        // Any failure, including a crashed transport, means the agent would fail too.
+        Effect.catchCause(() => Effect.succeed({ ok: false, session: undefined })),
       );
-      const accepted = response.status >= 200 && response.status < 300;
-      const session = response.headers["mcp-session-id"];
-      if (accepted && session) {
-        // Close the probe's session; failures here do not matter.
-        yield* http
-          .execute(
-            HttpClientRequest.delete(server.url).pipe(
-              HttpClientRequest.setHeaders({ ...headers, "mcp-session-id": session }),
-            ),
-          )
-          .pipe(Effect.timeout(Duration.seconds(1)), Effect.ignore);
-      }
-      return accepted;
-    }).pipe(
-      Effect.scoped,
-      Effect.timeout(PROBE_TIMEOUT),
-      // Any failure, including a crashed transport, means the agent would fail too.
-      Effect.catchCause(() => Effect.succeed(false)),
-    );
-    probeCache.set(key, { ok, at: now });
+    if (session) {
+      // Close the probe's session on its own short budget; failures here do not matter.
+      yield* http
+        .execute(
+          HttpClientRequest.delete(server.url).pipe(
+            HttpClientRequest.setHeaders({ ...headers, "mcp-session-id": session }),
+          ),
+        )
+        .pipe(Effect.scoped, Effect.timeout(Duration.seconds(1)), Effect.ignore);
+    }
+    if (key !== undefined) probeCache.set(key, { ok, at: now });
     return ok;
-  });
+  }).pipe(
+    Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+    Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECTS),
+  );
 
 export const probeRemoteMcpServer: RemoteMcpProbe = (server) =>
   checkRemoteMcpServer(server).pipe(Effect.provide(FetchHttpClient.layer));
@@ -181,7 +207,7 @@ export const reachableAntigravityMcpServers = Effect.fnUntraced(function* (
           ok
             ? Effect.void
             : Effect.logWarning(
-                `Left out Antigravity MCP server "${target.name}": it did not accept a connection without a sign-in.`,
+                `Left out Antigravity MCP server "${target.name}": it did not accept an MCP connection (no sign-in, offline, redirected or too slow).`,
               ),
         ),
         Effect.map((ok) => (ok ? server : undefined)),
