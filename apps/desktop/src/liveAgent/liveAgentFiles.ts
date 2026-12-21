@@ -13,10 +13,7 @@
  */
 
 import {
-  BROWSER_BUNDLE_IDS,
   genericKind,
-  isFolderEditor,
-  matchApp,
   nameReply,
   spokenName,
   type AppEntry,
@@ -43,10 +40,18 @@ import {
   isFilePath,
   isFolderPath,
   type AgentCommand,
+  type LiveAgentPlatform,
   type LiveAgentProject,
 } from "@specweave-studio/shared/liveAgent/protocol";
 
-import type { FileChoice, OpenResolved } from "./liveAgentOpen.ts";
+import {
+  isBrowserOn,
+  isFolderEditorOn,
+  matchAppOn,
+  onThisMachine,
+  sameAppId,
+} from "./liveAgentApps.ts";
+import { helperPath, type FileChoice, type OpenResolved } from "./liveAgentOpen.ts";
 
 /** How far up from the editor's document a project folder is looked for. */
 const DOCUMENT_MAX_LEVELS = 8;
@@ -76,6 +81,11 @@ export interface FileLookup {
   apps(): Promise<readonly AppEntry[] | null>;
   projects(): Promise<readonly LiveAgentProject[]>;
   readonly fs: FileReader;
+  /**
+   * The helper's platform: macOS when absent. On Windows paths are drive paths with backslashes,
+   * compared without case, and apps are named by app id (`code.exe`).
+   */
+  readonly platform?: LiveAgentPlatform;
 }
 
 interface FileStepPlan {
@@ -106,9 +116,44 @@ type ProjectInFront =
   | { readonly kind: "two"; readonly names: readonly string[] }
   | { readonly kind: "none" };
 
-const parentOf = (path: string) => path.slice(0, path.lastIndexOf("/"));
-const join = (root: string, relative: string) => `${root}/${relative}`;
-const inside = (path: string, root: string) => path === root || path.startsWith(`${root}/`);
+/**
+ * Paths in the helper's form. macOS: `/` and exact case, as before. Windows: backslashes, and one
+ * path holds another without regard to case, as NTFS names compare. A relative path inside a
+ * project is always written with `/` (`src/main.py`) and joined with the platform's separator.
+ */
+interface PathForm {
+  readonly platform: LiveAgentPlatform;
+  readonly parentOf: (path: string) => string;
+  readonly join: (root: string, relative: string) => string;
+  readonly inside: (path: string, root: string) => boolean;
+  readonly same: (a: string, b: string) => boolean;
+  readonly lastPart: (path: string) => string;
+}
+
+const MAC_PATHS: PathForm = {
+  platform: "macos",
+  parentOf: (path) => path.slice(0, path.lastIndexOf("/")),
+  join: (root, relative) => `${root}/${relative}`,
+  inside: (path, root) => path === root || path.startsWith(`${root}/`),
+  same: (a, b) => a === b,
+  lastPart: baseName,
+};
+
+const WINDOWS_PATHS: PathForm = {
+  platform: "windows",
+  parentOf: (path) => path.slice(0, path.lastIndexOf("\\")),
+  join: (root, relative) => `${root}\\${relative.replace(/\//g, "\\")}`,
+  inside: (path, root) => {
+    const p = path.toLowerCase();
+    const r = root.toLowerCase();
+    return p === r || p.startsWith(`${r}\\`);
+  },
+  same: (a, b) => a.toLowerCase() === b.toLowerCase(),
+  lastPart: (path) => path.slice(path.lastIndexOf("\\") + 1),
+};
+
+const pathsOf = (lookup: Pick<FileLookup, "platform">): PathForm =>
+  lookup.platform === "windows" ? WINDOWS_PATHS : MAC_PATHS;
 
 type Settled = Exclude<FilePlan, { kind: "pass" }>;
 
@@ -131,22 +176,28 @@ async function documentRoot(
   document: string,
   home: string,
   fs: FileReader,
+  paths: PathForm,
 ): Promise<string | null> {
-  if (!isFolderPath(document) || !document.startsWith(`${home}/`)) return null;
+  if (
+    !isFolderPath(document, paths.platform) ||
+    !paths.inside(document, home) ||
+    paths.same(document, home)
+  )
+    return null;
   let git: string | null = null;
   let marked: string | null = null;
-  let dir = parentOf(document);
+  let dir = paths.parentOf(document);
   for (let level = 0; level < DOCUMENT_MAX_LEVELS && dir.length > home.length; level++) {
-    if (!isFolderPath(dir) || !inside(dir, home)) break;
+    if (!isFolderPath(dir, paths.platform) || !paths.inside(dir, home)) break;
     for (const marker of PROJECT_MARKERS) {
-      const kind = await fs.kind(join(dir, marker));
+      const kind = await fs.kind(paths.join(dir, marker));
       // A worktree's `.git` is a file; a manifest must be a plain file.
       if (marker === ".git" && (kind === "directory" || kind === "file")) git = dir;
       else if (marker !== ".git" && kind === "file") marked ??= dir;
       if (git) break;
     }
     if (git) break;
-    dir = parentOf(dir);
+    dir = paths.parentOf(dir);
   }
   return git ?? marked;
 }
@@ -157,27 +208,33 @@ async function documentRoot(
  * different projects are two projects, and nothing opens.
  */
 async function projectInFront(lookup: FileLookup): Promise<ProjectInFront> {
+  const paths = pathsOf(lookup);
   const parts = new Set(titleParts(lookup.title ?? "").map((part) => part.toLowerCase()));
   const projects = parts.size === 0 ? [] : await lookup.projects();
   const named = new Map<string, string>();
-  for (const project of projects) {
-    if (!isFolderPath(project.path)) continue;
-    if (parts.has(project.name.toLowerCase()) || parts.has(baseName(project.path).toLowerCase()))
-      named.set(project.path, project.name);
+  for (const listed of projects) {
+    const path = helperPath(listed.path, paths.platform);
+    if (!isFolderPath(path, paths.platform)) continue;
+    // On Windows one folder listed twice in different case is one project.
+    const key = [...named.keys()].find((known) => paths.same(known, path)) ?? path;
+    if (parts.has(listed.name.toLowerCase()) || parts.has(paths.lastPart(path).toLowerCase()))
+      named.set(key, listed.name);
   }
   const document =
-    lookup.document !== null && isFolderPath(lookup.document) ? lookup.document : null;
-  const root = document ? await documentRoot(document, lookup.home, lookup.fs) : null;
+    lookup.document !== null && isFolderPath(lookup.document, paths.platform)
+      ? lookup.document
+      : null;
+  const root = document ? await documentRoot(document, lookup.home, lookup.fs, paths) : null;
   if (document) {
     // The title's project must hold the document; another project is a second one.
-    const holding = [...named].filter(([path]) => inside(document, path));
+    const holding = [...named].filter(([path]) => paths.inside(document, path));
     if (holding.length === 1) return { kind: "one", root: holding[0]![0], name: holding[0]![1] };
     if (holding.length > 1 || named.size > 0)
       return {
         kind: "two",
-        names: [...new Set([...named.values(), ...(root ? [baseName(root)] : [])])],
+        names: [...new Set([...named.values(), ...(root ? [paths.lastPart(root)] : [])])],
       };
-    return root ? { kind: "one", root, name: baseName(root) } : { kind: "none" };
+    return root ? { kind: "one", root, name: paths.lastPart(root) } : { kind: "none" };
   }
   if (named.size === 1) {
     const [path, name] = [...named][0]!;
@@ -195,20 +252,21 @@ async function existing(
   root: string,
   paths: readonly string[],
   fs: FileReader,
+  form: PathForm = MAC_PATHS,
 ): Promise<ReadonlySet<string>> {
   const found = new Set<string>();
   const folders = new Map<string, Promise<boolean>>();
   const isFolder = (relative: string) => {
     let known = folders.get(relative);
     if (!known) {
-      known = fs.kind(join(root, relative)).then((kind) => kind === "directory");
+      known = fs.kind(form.join(root, relative)).then((kind) => kind === "directory");
       folders.set(relative, known);
     }
     return known;
   };
   for (const path of paths) {
-    const full = join(root, path);
-    if (!isFilePath(full)) continue;
+    const full = form.join(root, path);
+    if (!isFilePath(full, form.platform)) continue;
     const parts = path.split("/");
     let inside = true;
     for (let i = 1; i < parts.length && inside; i++)
@@ -221,10 +279,11 @@ async function existing(
 async function manifests(
   root: string,
   fs: FileReader,
+  form: PathForm = MAC_PATHS,
 ): Promise<Partial<Record<ManifestName, string>>> {
   const read: Partial<Record<ManifestName, string>> = {};
   for (const name of MANIFEST_FILES) {
-    const full = join(root, name);
+    const full = form.join(root, name);
     if ((await fs.kind(full)) !== "file") continue;
     const text = await fs.read(full, MANIFEST_MAX_BYTES);
     if (text !== null) read[name] = text;
@@ -232,8 +291,13 @@ async function manifests(
   return read;
 }
 
-function fileStep(root: string, relative: string, app: AppEntry): FileStepPlan {
-  const path = join(root, relative);
+function fileStep(
+  root: string,
+  relative: string,
+  app: AppEntry,
+  form: PathForm = MAC_PATHS,
+): FileStepPlan {
+  const path = form.join(root, relative);
   const appName = spokenName(app.names[0] ?? app.bundleId);
   return {
     command: { verb: "openFile", path, app: app.bundleId },
@@ -250,9 +314,14 @@ function picked(
   project: string,
   app: AppEntry,
   missing: string,
+  form: PathForm = MAC_PATHS,
 ): Settled {
   if (pick.kind === "one")
-    return { kind: "run", step: fileStep(root, pick.path, app), resolved: { kind: "file" } };
+    return {
+      kind: "run",
+      step: fileStep(root, pick.path, app, form),
+      resolved: { kind: "file" },
+    };
   if (pick.kind === "none") return ask(missing);
   const paths = pick.paths.slice(0, 4);
   const names = choiceNames(paths);
@@ -275,19 +344,21 @@ function picked(
 
 /** The editor the file opens in: the one the person named, else the editor in front. */
 async function editorFor(request: FileRequest, lookup: FileLookup): Promise<AppEntry | Settled> {
+  const platform = lookup.platform ?? "macos";
   const apps = (await lookup.apps()) ?? [];
   if (request.app === null) {
     return (
-      apps.find((app) => app.bundleId === lookup.front.bundleId) ?? {
+      apps.find((app) => sameAppId(app.bundleId, lookup.front.bundleId, platform)) ?? {
         bundleId: lookup.front.bundleId,
         names: [lookup.front.name],
         running: true,
       }
     );
   }
-  const match = matchApp(request.app, apps, lookup.front.bundleId);
-  if (match.kind !== "one") return ask(nameReply("app", request.app, match), "not_found");
-  return isFolderEditor(match.entry.bundleId) ? match.entry : ask(EDITOR_ONLY_TEXT);
+  const match = matchAppOn(request.app, apps, lookup.front.bundleId, platform);
+  if (match.kind !== "one")
+    return ask(onThisMachine(nameReply("app", request.app, match), platform), "not_found");
+  return isFolderEditorOn(match.entry.bundleId, platform) ? match.entry : ask(EDITOR_ONLY_TEXT);
 }
 
 /**
@@ -300,16 +371,16 @@ function namedKind(
   app: string,
   apps: readonly AppEntry[],
   front: string,
+  platform: LiveAgentPlatform = "macos",
 ): "editor" | "browser" | null {
   const generic = genericKind(app);
   if (generic !== null) return generic;
-  const match = matchApp(app, apps, front);
+  const match = matchAppOn(app, apps, front, platform);
   const entries =
     match.kind === "one" ? [match.entry] : match.kind === "choose" ? match.entries : [];
   if (entries.length === 0) return null;
-  if (entries.every((entry) => isFolderEditor(entry.bundleId))) return "editor";
-  if (entries.every((entry) => BROWSER_BUNDLE_IDS.has(entry.bundleId.toLowerCase())))
-    return "browser";
+  if (entries.every((entry) => isFolderEditorOn(entry.bundleId, platform))) return "editor";
+  if (entries.every((entry) => isBrowserOn(entry.bundleId, platform))) return "browser";
   return null;
 }
 
@@ -317,8 +388,12 @@ function namedKind(
  * Whether the app the words name is a code editor ("open utils.py in Cursor", "in the editor"):
  * such words are a file request, never a site, whatever the file's name.
  */
-export function namesEditor(app: string | null, apps: readonly AppEntry[] | null): boolean {
-  return app !== null && namedKind(app, apps ?? [], "") === "editor";
+export function namesEditor(
+  app: string | null,
+  apps: readonly AppEntry[] | null,
+  platform: LiveAgentPlatform = "macos",
+): boolean {
+  return app !== null && namedKind(app, apps ?? [], "", platform) === "editor";
 }
 
 /**
@@ -333,19 +408,25 @@ export async function resolveFileOpen(request: FileRequest, lookup: FileLookup):
     // "Open docs.rs in Vivaldi", "in the browser": a browser the words name is the usual
     // grammar's, whatever is in front. A code editor they name makes them a file.
     if (request.app !== null) {
-      const kind = namedKind(request.app, (await lookup.apps()) ?? [], lookup.front.bundleId);
+      const kind = namedKind(
+        request.app,
+        (await lookup.apps()) ?? [],
+        lookup.front.bundleId,
+        lookup.platform,
+      );
       if (kind === "browser") return { kind: "pass" };
       if (kind === "editor") return settleFileOpen(request, lookup);
     }
-    if (!isFolderEditor(lookup.front.bundleId)) return { kind: "pass" };
+    if (!isFolderEditorOn(lookup.front.bundleId, lookup.platform)) return { kind: "pass" };
   }
   return settleFileOpen(request, lookup);
 }
 
 async function settleFileOpen(request: FileRequest, lookup: FileLookup): Promise<Settled> {
-  const editorInFront = isFolderEditor(lookup.front.bundleId);
+  const form = pathsOf(lookup);
+  const editorInFront = isFolderEditorOn(lookup.front.bundleId, lookup.platform);
   if (!editorInFront) return ask(NO_PROJECT_TEXT);
-  if (!lookup.fileOpen) return ask(FILES_UNAVAILABLE_TEXT);
+  if (!lookup.fileOpen) return ask(onThisMachine(FILES_UNAVAILABLE_TEXT, lookup.platform));
   const app = await editorFor(request, lookup);
   if ("kind" in app) return app;
   const project = await projectInFront(lookup);
@@ -368,7 +449,7 @@ async function settleFileOpen(request: FileRequest, lookup: FileLookup): Promise
   const name = spokenName(project.name);
   if (request.kind === "named") {
     const paths = namedPaths(request.name);
-    const found = await existing(project.root, paths, lookup.fs);
+    const found = await existing(project.root, paths, lookup.fs, form);
     const pick: FilePick =
       found.size === 0
         ? { kind: "none" }
@@ -381,16 +462,18 @@ async function settleFileOpen(request: FileRequest, lookup: FileLookup): Promise
       name,
       app,
       `I didn't find ${spokenName(request.name)} in ${name}.`,
+      form,
     );
   }
-  const hints = manifestHints(await manifests(project.root, lookup.fs));
-  const found = await existing(project.root, entryPaths(hints), lookup.fs);
+  const hints = manifestHints(await manifests(project.root, lookup.fs, form));
+  const found = await existing(project.root, entryPaths(hints), lookup.fs, form);
   return picked(
     pickEntry(hints, (path) => found.has(path)),
     project.root,
     name,
     app,
     `I didn't find an entry file in ${name}.`,
+    form,
   );
 }
 
@@ -403,24 +486,29 @@ export async function resolveFileAnswer(
   answer: FolderEntry,
   lookup: FileLookup,
 ): Promise<Settled> {
-  if (!lookup.fileOpen) return ask(FILES_UNAVAILABLE_TEXT);
-  if (!isFolderEditor(lookup.front.bundleId)) return ask(NO_PROJECT_TEXT);
+  const form = pathsOf(lookup);
+  if (!lookup.fileOpen) return ask(onThisMachine(FILES_UNAVAILABLE_TEXT, lookup.platform));
+  if (!isFolderEditorOn(lookup.front.bundleId, lookup.platform)) return ask(NO_PROJECT_TEXT);
   const project = await projectInFront(lookup);
-  if (project.kind !== "one" || project.root !== choice.file.root) return ask(NO_PROJECT_TEXT);
-  const found = await existing(project.root, [answer.id], lookup.fs);
+  if (project.kind !== "one" || !form.same(project.root, choice.file.root))
+    return ask(NO_PROJECT_TEXT);
+  const found = await existing(project.root, [answer.id], lookup.fs, form);
   if (!found.has(answer.id))
     return ask(`I didn't find ${spokenName(baseName(answer.id))} in ${choice.file.project}.`);
   return {
     kind: "run",
-    step: fileStep(project.root, answer.id, choice.file.app),
+    step: fileStep(project.root, answer.id, choice.file.app, form),
     resolved: { kind: "file" },
   };
 }
 
-/** The disk through Node, for Electron main: `lstat` only, and a bounded read of plain files. */
+/**
+ * The disk through Node, for Electron main: `lstat` only, and a bounded read of plain files.
+ * Windows has no `O_NOFOLLOW`: there `lstat` alone refuses a link or junction (`other`).
+ */
 export function nodeFileReader(
   fs: typeof import("node:fs/promises"),
-  noFollow: number = fs.constants.O_NOFOLLOW,
+  noFollow: number = fs.constants.O_NOFOLLOW ?? 0,
 ): FileReader {
   return {
     async kind(path) {
