@@ -4,6 +4,7 @@
 //! held to the same answers as protocol.ts and the Swift helper.
 
 use persi_live_control::protocol::{self, MessageType, Platform};
+use persi_live_control::{apps, winlist};
 use serde_json::Value;
 
 fn fixtures() -> Value {
@@ -205,6 +206,59 @@ fn protected_windows_apps() {
             "{id}"
         );
     }
+    // The shown names the desktop denies on Windows are the helper's.
+    assert_eq!(list("appNames"), apps::WINDOWS_DENIED_APP_NAMES);
+}
+
+#[test]
+fn windows_names_and_launcher_shapes() {
+    let f = fixtures();
+    let patterns = &f["denylistWindows"]["patterns"];
+    let list = |key: &str| -> Vec<String> {
+        patterns[key]
+            .as_array()
+            .unwrap_or_else(|| panic!("patterns.{key}"))
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect()
+    };
+    let mut failures = Vec::new();
+    let mut count = 0;
+    // By id, in any case or spelling the app id form reads the same: a versioned WSL launcher no
+    // list names is a terminal by its family's shape, outside the exact-id equality above.
+    for id in list("terminalIds") {
+        count += 1;
+        if !protocol::is_windows_terminal_app(&id) || !apps::is_denied_app_name(&id) {
+            failures.push(format!("terminal id {id:?} not refused"));
+        }
+    }
+    for id in list("otherIds") {
+        count += 1;
+        if protocol::is_windows_terminal_app(&id) {
+            failures.push(format!("id {id:?} read as a terminal"));
+        }
+    }
+    // By the name Windows shows: `open`, the app picker and the window list refuse the same.
+    let names = f["denylistWindows"]["appNames"].as_array().unwrap();
+    for name in names
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .chain(list("shellNames"))
+    {
+        count += 1;
+        for said in [name.clone(), name.to_uppercase()] {
+            if !apps::is_denied_app_name(&said) || !winlist::names_denied_app(&said) {
+                failures.push(format!("name {said:?} not refused"));
+            }
+        }
+    }
+    for name in list("otherNames") {
+        count += 1;
+        if apps::is_denied_app_name(&name) || winlist::names_denied_app(&name) {
+            failures.push(format!("name {name:?} refused"));
+        }
+    }
+    check(failures, count);
 }
 
 #[test]

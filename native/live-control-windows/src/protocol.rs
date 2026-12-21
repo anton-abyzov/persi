@@ -23,7 +23,8 @@ const MAX_OPEN_NAME: usize = 200;
 const MAX_INK_LABEL: usize = 60;
 const MAX_HANDOFF_TEXT: usize = 2000;
 const MAX_TEXT: usize = 2000;
-const MAX_WAIT_MS: f64 = 5000.0;
+/// The longest `wait` step the desktop may ask for (protocol.ts).
+pub const MAX_WAIT_MS: f64 = 5000.0;
 const MAX_SCROLL_PX: f64 = 6000.0;
 const MAX_INK_RADIUS: f64 = MAX_FRAME_EDGE / 2.0;
 const MAX_RECIPIENTS: usize = 8;
@@ -328,6 +329,9 @@ pub const WINDOWS_PERSI_APP_IDS: &[&str] = &[
     "specwithcode--nightly-.exe",
     "persi-live-control.exe",
 ];
+/// Terminals, shells, WSL launchers and SSH clients by app id (protectedApps.ts
+/// `WINDOWS_TERMINAL_APP_IDS`, the `denylistWindows.terminalAppIds` fixture). The versioned WSL
+/// launchers no list can name are [`is_wsl_launcher`].
 pub const WINDOWS_TERMINAL_APP_IDS: &[&str] = &[
     "windowsterminal.exe",
     "wt.exe",
@@ -338,6 +342,62 @@ pub const WINDOWS_TERMINAL_APP_IDS: &[&str] = &[
     "pwsh.exe",
     "wsl.exe",
     "bash.exe",
+    "git-bash.exe",
+    "git-cmd.exe",
+    "mintty.exe",
+    "sh.exe",
+    "zsh.exe",
+    "fish.exe",
+    "nu.exe",
+    "powershell-ise.exe",
+    "alacritty.exe",
+    "wezterm.exe",
+    "wezterm-gui.exe",
+    "kitty.exe",
+    "warp.exe",
+    "hyper.exe",
+    "ghostty.exe",
+    "tabby.exe",
+    "rio.exe",
+    "cmder.exe",
+    "conemu.exe",
+    "conemu64.exe",
+    "mobaxterm.exe",
+    "putty.exe",
+    "termius.exe",
+    "msys2.exe",
+    "mingw32.exe",
+    "mingw64.exe",
+    "ucrt64.exe",
+    "clang64.exe",
+    "ubuntu.exe",
+    "ubuntu1804.exe",
+    "ubuntu2004.exe",
+    "ubuntu2204.exe",
+    "ubuntu2404.exe",
+    "debian.exe",
+    "kali.exe",
+    "opensuse-tumbleweed.exe",
+    "opensuse-leap-15.6.exe",
+    "sles-15-sp6.exe",
+    "alpine.exe",
+    "arch.exe",
+    "fedoraremix.exe",
+    "pengwin.exe",
+    "oraclelinux-9-1.exe",
+    "almalinux9.exe",
+    "xonsh.exe",
+    "elvish.exe",
+    "tcsh.exe",
+    "ksh.exe",
+    "dash.exe",
+    "busybox.exe",
+    "xshell.exe",
+    "securecrt.exe",
+    "fluentterminal.app.exe",
+    "mremoteng.exe",
+    "bvterm.exe",
+    "kitty-portable.exe",
 ];
 /// macOS protected bundle ids, for the macOS share reader (protectedApps.ts).
 const MAC_DENIED_BUNDLE_IDS: &[&str] = &[
@@ -461,7 +521,8 @@ fn is_null(v: Option<&Value>) -> bool {
     matches!(v, Some(Value::Null))
 }
 
-/// General categories Cc, Cf, Zl and Zp (`LABEL_CONTROL`), Unicode 15.1.
+/// General categories Cc, Cf, Zl and Zp (`LABEL_CONTROL`), Unicode 15.1: what the desktop's
+/// label reader refuses, and so what [`line`] takes out of words from outside.
 fn is_label_control(c: char) -> bool {
     let u = c as u32;
     c.is_control()
@@ -491,6 +552,114 @@ fn is_label_control(c: char) -> bool {
                 | 0x2028
                 | 0x2029
         )
+}
+
+/// General category Co (private use). The Mac's `AgentText` breaks words at it too.
+fn is_private_use(c: char) -> bool {
+    matches!(c as u32, 0xE000..=0xF8FF | 0xF_0000..=0xF_FFFD | 0x10_0000..=0x10_FFFD)
+}
+
+/// A character that is no part of a word on one display line: whitespace, the label controls
+/// and private use (the Mac's `AgentText.line`, which also breaks at unassigned code points).
+fn breaks_line(c: char) -> bool {
+    c.is_whitespace() || is_label_control(c) || is_private_use(c)
+}
+
+/// One display line of at most `max` UTF-16 units (the Mac's `AgentText.line`): whitespace,
+/// control, format, separator and private-use characters become single spaces between words,
+/// and the ends are trimmed. What it returns always passes the desktop's label reader, so words
+/// from a recognizer are never refused for a zero-width space, a soft hyphen or a byte order
+/// mark.
+pub fn line(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut units = 0;
+    for word in text.split(breaks_line).filter(|w| !w.is_empty()) {
+        let space = usize::from(!out.is_empty());
+        let len: usize = word.encode_utf16().count();
+        if units + space + len > max {
+            if units + space < max {
+                if space == 1 {
+                    out.push(' ');
+                    units += 1;
+                }
+                for c in word.chars() {
+                    let n = c.len_utf16();
+                    if units + n > max {
+                        break;
+                    }
+                    out.push(c);
+                    units += n;
+                }
+            }
+            break;
+        }
+        if space == 1 {
+            out.push(' ');
+        }
+        out.push_str(word);
+        units += space + len;
+    }
+    out.trim_end().to_string()
+}
+
+/// A typed request as one label (the Mac's `AgentText.typed`): every character [`line`] breaks
+/// at becomes one space, the person's own runs of spaces stay, the ends are trimmed and it is
+/// cut to `max` UTF-16 units.
+fn typed_line(text: &str, max: usize) -> String {
+    let spaced: String = text
+        .chars()
+        .map(|c| if breaks_line(c) { ' ' } else { c })
+        .collect();
+    let mut out = String::new();
+    let mut units = 0;
+    for c in spaced.trim().chars() {
+        let n = c.len_utf16();
+        if units + n > max {
+            break;
+        }
+        out.push(c);
+        units += n;
+    }
+    out.trim_end().to_string()
+}
+
+/// An event carrying words from outside the helper (a recognizer's `partial` and `final`, the
+/// voice check's `said:`, the person's `typed` text) whose words the reader would refuse for a
+/// character or a length, with those words cleaned the way the Mac's `AgentText` cleans them.
+/// `None` when the event needs nothing. The reader still decides: this only keeps the words
+/// from being dropped on their way out.
+fn clean_words(message: &Value) -> Option<Value> {
+    let v = record(Some(message))?;
+    if v.contains_key("id") {
+        return None;
+    }
+    let (key, cleaned) = match string(v.get("event"))? {
+        "partial" | "final" => {
+            let text = string(v.get("text"))?;
+            if label_str(text, MAX_TEXT, true) {
+                return None;
+            }
+            ("text", line(text, MAX_TEXT))
+        }
+        "practice" => {
+            let words = string(v.get("signal"))?.strip_prefix("said:")?;
+            if label_str(words, PRACTICE_SAID_MAX, true) {
+                return None;
+            }
+            ("signal", format!("said:{}", line(words, PRACTICE_SAID_MAX)))
+        }
+        "typed" => {
+            let text = string(v.get("text"))?;
+            if label_str(text, MAX_TEXT, false) {
+                return None;
+            }
+            ("text", typed_line(text, MAX_TEXT))
+        }
+        _ => return None,
+    };
+    let mut fixed = v.clone();
+    fixed.insert(key.into(), Value::String(cleaned));
+    Some(Value::Object(fixed))
 }
 
 /// JavaScript's `String.prototype.trim` set: WhiteSpace and LineTerminator.
@@ -602,17 +771,18 @@ fn mac_model_folder(v: Option<&Value>) -> bool {
     })
 }
 
-/// A drive path, no control characters, no `.` or `..` part.
+/// A drive path (`C:\`, so never a UNC, device or drive-relative path) with no control
+/// characters, whose every part is a real name ([`windows_path_part`]): no `/`, which Windows
+/// reads as a separator too, no `.` or `..` part, no empty part, so no trailing or doubled `\`,
+/// and no part Windows would trim to another name or open as a device (protocol.ts
+/// `windowsModelFolder`).
 fn windows_model_folder(v: Option<&Value>) -> bool {
     string(v).is_some_and(|s| {
         units(s) <= 1024
             && drive_prefix(s)
             && s.len() > 3
             && !s.chars().any(|c| (c as u32) < 0x20 || c == '\x7f')
-            && !s.ends_with('\\')
-            && s[3..]
-                .split('\\')
-                .all(|p| !p.is_empty() && p != "." && p != "..")
+            && s[3..].split('\\').all(windows_path_part)
     })
 }
 
@@ -897,16 +1067,22 @@ pub fn is_file_path(path: &str, platform: Platform) -> bool {
 /// The app id of a Windows executable: its file name in lower case, `-` for any character
 /// outside `[a-z0-9.-]`. `None` when that is not an id.
 pub fn windows_app_id(file_name: &str) -> Option<String> {
+    let id = app_id_form(file_name);
+    is_windows_app_id(&id).then_some(id)
+}
+
+/// A name in the app id form, whether or not it is an id: lower case, `-` for any UTF-16 unit
+/// outside `[a-z0-9.-]`. The Windows lists compare in this form, as protectedApps.ts does, so
+/// `PowerShell_ISE.exe` is `powershell-ise.exe` to every check.
+pub fn app_id_form(name: &str) -> String {
     // Per UTF-16 unit, as the desktop's `replace` reads it: a character outside the BMP is `--`.
-    let id: String = file_name
-        .to_lowercase()
+    name.to_lowercase()
         .encode_utf16()
         .map(|u| match char::from_u32(u32::from(u)) {
             Some(c) if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-' => c,
             _ => '-',
         })
-        .collect();
-    is_windows_app_id(&id).then_some(id)
+        .collect()
 }
 
 pub fn is_windows_app_id(s: &str) -> bool {
@@ -919,13 +1095,46 @@ pub fn is_windows_app_id(s: &str) -> bool {
         })
 }
 
+/// A protected app or Persi by app id, compared in [`app_id_form`].
 pub fn is_denied_windows_app(id: &str) -> bool {
-    let id = id.to_lowercase();
+    let id = app_id_form(id);
     WINDOWS_DENIED_APP_IDS.contains(&id.as_str()) || WINDOWS_PERSI_APP_IDS.contains(&id.as_str())
 }
 
+/// A terminal or shell by app id, compared in [`app_id_form`]: [`WINDOWS_TERMINAL_APP_IDS`] or a
+/// versioned WSL launcher ([`is_wsl_launcher`]). safetyRules.ts `isWindowsShellApp`.
 pub fn is_windows_terminal_app(id: &str) -> bool {
-    WINDOWS_TERMINAL_APP_IDS.contains(&id.to_lowercase().as_str())
+    let id = app_id_form(id);
+    WINDOWS_TERMINAL_APP_IDS.contains(&id.as_str()) || is_wsl_launcher(&id)
+}
+
+/// A WSL launcher the Store names by version (`ubuntu2204.exe`, `opensuse-leap-15.6.exe`,
+/// `sles-15-sp6.exe`, `oraclelinux-9-1.exe`, `almalinux9.exe`), by an id in [`app_id_form`]. A new
+/// release keeps its family's shape. The hand-written form of protectedApps.ts
+/// `WINDOWS_WSL_LAUNCHER_ID`:
+/// `^(?:ubuntu\d*(?:-?lts)?|opensuse-[a-z0-9.-]+|sles-[a-z0-9.-]+|oraclelinux[a-z0-9.-]*|almalinux[a-z0-9.-]*)\.exe$`.
+pub fn is_wsl_launcher(id: &str) -> bool {
+    let Some(stem) = id.strip_suffix(".exe") else {
+        return false;
+    };
+    let tail = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+    };
+    if let Some(rest) = stem.strip_prefix("ubuntu") {
+        let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        return matches!(rest, "" | "lts" | "-lts");
+    }
+    // `opensuse-` and `sles-` need one character more; `oraclelinux` and `almalinux` none.
+    let release = ["opensuse-", "sles-"]
+        .iter()
+        .filter_map(|p| stem.strip_prefix(p))
+        .any(|r| !r.is_empty() && tail(r));
+    let family = ["oraclelinux", "almalinux"]
+        .iter()
+        .filter_map(|p| stem.strip_prefix(p))
+        .any(tail);
+    release || family
 }
 
 fn is_denied_mac_app(id: &str) -> bool {
@@ -2421,8 +2630,13 @@ pub fn read_message(value: &Value, platform: Platform) -> Option<MessageType> {
 }
 
 /// A newline-terminated record, or `None` when the message fails its own reader or the cap.
-/// The helper writes nothing it would not read back.
+/// The helper writes nothing it would not read back. Words from outside the helper are cleaned
+/// first ([`clean_words`]), so a transcript is never dropped for a character a recognizer or
+/// the person put in it (a spoken stop in a `partial` still reaches the desktop); only a message
+/// the helper itself built wrong is refused.
 pub fn encode(message: &Value, platform: Platform) -> Option<Vec<u8>> {
+    let cleaned = clean_words(message);
+    let message = cleaned.as_ref().unwrap_or(message);
     read_message(message, platform)?;
     let mut bytes = serde_json::to_vec(message).ok()?;
     if bytes.len() >= MAX_RECORD_BYTES {
@@ -2435,6 +2649,48 @@ pub fn encode(message: &Value, platform: Platform) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    /// Words from outside with characters the reader refuses are cleaned on the way out, never
+    /// dropped: a spoken stop with a zero-width space in it still reaches the desktop. What the
+    /// helper itself built wrong is still refused.
+    #[test]
+    fn words_from_outside_are_cleaned_not_dropped() {
+        let read = |record: Vec<u8>| -> Value { serde_json::from_slice(&record).unwrap() };
+        let final_event = json!({"event": "final", "utterance": 1, "revision": 1,
+            "text": "\u{FEFF}stop\u{200B}now\u{00AD}\u{2028}please\u{E000}"});
+        assert!(read_message(&final_event, Platform::Windows).is_none());
+        let sent = read(encode(&final_event, Platform::Windows).expect("cleaned, not dropped"));
+        assert_eq!(sent["text"], "stop now please");
+        assert_eq!(
+            message_type(&sent.to_string(), Platform::Windows),
+            Some(MessageType::Event)
+        );
+        let long = json!({"event": "partial", "utterance": 1, "revision": 2,
+            "text": "go ".repeat(1000)});
+        let sent = read(encode(&long, Platform::Windows).expect("cut to the cap"));
+        assert_eq!(units(sent["text"].as_str().unwrap()), MAX_TEXT);
+        let said = json!({"event": "practice", "signal": "said:make it\u{200E} sunset"});
+        assert_eq!(
+            read(encode(&said, Platform::Windows).unwrap())["signal"],
+            "said:make it sunset"
+        );
+        let typed = json!({"event": "typed", "text": "open  notepad\n"});
+        assert_eq!(
+            read(encode(&typed, Platform::Windows).unwrap())["text"],
+            "open  notepad",
+            "the person's own spaces stay"
+        );
+        assert!(
+            encode(
+                &json!({"event": "typed", "text": "\u{200B}"}),
+                Platform::Windows
+            )
+            .is_none()
+        );
+        let wrong = json!({"event": "final", "utterance": 0, "revision": 1, "text": "a\u{200B}"});
+        assert!(encode(&wrong, Platform::Windows).is_none());
+    }
 
     #[test]
     fn primitives_match_the_desktop_reader() {
@@ -2468,5 +2724,68 @@ mod tests {
             windows_app_id("Persi (Nightly).exe").as_deref(),
             Some("persi--nightly-.exe")
         );
+    }
+
+    #[test]
+    fn app_lists_compare_in_the_app_id_form() {
+        // The checks read a name the way `windowsAppId` writes it, whatever case or spelling.
+        assert_eq!(app_id_form("powershell_ise.exe"), "powershell-ise.exe");
+        assert_eq!(app_id_form("OracleLinux_9_1.exe"), "oraclelinux-9-1.exe");
+        assert_eq!(
+            app_id_form("_tool.exe"),
+            "-tool.exe",
+            "the form, valid or not"
+        );
+        for id in [
+            "powershell_ise.exe",
+            "PowerShell_ISE.EXE",
+            "OracleLinux_9_1.exe",
+            "Git-Bash.exe",
+        ] {
+            assert!(is_windows_terminal_app(id), "{id}");
+            assert!(!is_denied_windows_app(id), "{id}");
+        }
+        assert!(is_denied_windows_app("Persi (Nightly).exe"));
+        assert!(is_denied_windows_app("KeePassXC.EXE"));
+        assert!(!is_windows_terminal_app("notepad.exe"));
+    }
+
+    #[test]
+    fn versioned_wsl_launchers_match_the_desktop_pattern() {
+        for id in [
+            "ubuntu.exe",
+            "ubuntu2604.exe",
+            "ubuntults.exe",
+            "ubuntu-lts.exe",
+            "ubuntu2404-lts.exe",
+            "opensuse-leap-16.0.exe",
+            "opensuse-..exe",
+            "sles-12.exe",
+            "oraclelinux.exe",
+            "oraclelinux-8-7.exe",
+            "almalinux.exe",
+            "almalinux-10.exe",
+        ] {
+            assert!(is_wsl_launcher(id), "{id}");
+            assert!(is_windows_terminal_app(id), "{id}");
+        }
+        for id in [
+            "ubuntunotes.exe",
+            "ubuntu-notes.exe",
+            "ubuntu24-lts2.exe",
+            "opensuse.exe",
+            "opensuse-.exe",
+            "sles.exe",
+            "sles-.exe",
+            "oracle.exe",
+            "almalinu.exe",
+            "ubuntu2204",
+            "ubuntu2204.exe.lnk",
+            "xubuntu.exe",
+        ] {
+            assert!(!is_wsl_launcher(id), "{id}");
+        }
+        // Only the WSL check reads the shape: the exact list stays the fixture's.
+        assert!(!WINDOWS_TERMINAL_APP_IDS.contains(&"ubuntu2604.exe"));
     }
 }

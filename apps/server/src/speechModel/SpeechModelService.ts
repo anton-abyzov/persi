@@ -20,7 +20,7 @@ import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 
 import { HostProcessArchitecture } from "@specweave-studio/shared/hostProcess";
-import { isSpeechModelFolder } from "@specweave-studio/shared/liveAgent/protocol";
+import { windowsSpeechModelFolderUnder } from "@specweave-studio/shared/liveAgent/protocol";
 
 import { ServerConfig } from "../config.ts";
 import {
@@ -86,11 +86,16 @@ const isSupportedHost = () => process.platform === "darwin" && process.arch === 
 const WINDOWS_MODEL_ARCHS: ReadonlySet<string> = new Set(["x64", "arm64"]);
 
 /**
- * Whether a PC can use the model in this folder: a CPU the Windows helper is built for, and a
- * folder the desktop may hand the helper in `hello` (a drive path, never a UNC or device path).
+ * Whether a PC can use the model the server keeps in `directory` under its home `baseDir`: a CPU
+ * the Windows helper is built for, and exactly the folder the desktop hands the helper in `hello`
+ * for that home (`windowsSpeechModelFolderUnder`: a drive path, never a UNC or device path, read
+ * from the home as given). `directory` comes from joining, which collapses a `.` or `..` part of
+ * the home, so a home the desktop refuses is not offered here either, and nothing downloads to a
+ * folder the helper is never sent.
  */
-export const pcRunsSpeechModel = (arch: string, directory: string): boolean =>
-  WINDOWS_MODEL_ARCHS.has(arch) && isSpeechModelFolder(directory, "windows");
+export const pcRunsSpeechModel = (arch: string, baseDir: string, directory: string): boolean =>
+  WINDOWS_MODEL_ARCHS.has(arch) &&
+  windowsSpeechModelFolderUnder(baseDir, PARAKEET_V3_FOLDER) === directory;
 
 interface Running {
   readonly abort: AbortController;
@@ -146,13 +151,14 @@ const make = (options: SpeechModelServiceOptions) =>
       hostPlatform(yield* LiveAgentHostPlatform, yield* LiveAgentWindowsBuild) === "windows";
     /**
      * Local speech is offered only when the host can run the model: on a Mac with the shared
-     * switch on, on a PC with the Windows build switch on and a model folder the desktop can hand
-     * the helper (a drive path; `isSpeechModelFolder`). Otherwise download and verify are refused,
+     * switch on, on a PC with the Windows build switch on and the model folder the desktop hands
+     * the helper (a drive path; `pcRunsSpeechModel`). Otherwise download and verify are refused,
      * so no client can make this host fetch 672 MB; cancel and remove stay, so a folder left
      * behind can be cleaned up.
      */
     const offered = onPc
-      ? (options.supportedHost ?? pcRunsSpeechModel(yield* HostProcessArchitecture, directory))
+      ? (options.supportedHost ??
+        pcRunsSpeechModel(yield* HostProcessArchitecture, config.baseDir, directory))
       : (yield* LiveAgentLocalSpeech) && (options.supportedHost ?? isSupportedHost());
     const running = yield* Ref.make<Running | null>(null);
     /** Kept until the next download, verify or remove, so a polled `failed` stays. */

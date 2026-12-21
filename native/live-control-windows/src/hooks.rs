@@ -27,8 +27,10 @@
 //! (or Raw Input through `ExtraInformation`, the same value in 32 bits). That sighting is the
 //! only proof Windows gives that an injected event was delivered.
 
-/// The hello capabilities this module serves. dispatch.rs lists only what a module names here.
-pub const CAPABILITIES: &[&str] = &[];
+/// The hello capabilities this module serves on Windows: takeover, idle and the double Escape
+/// stop through runtime.rs. Not `talkShortcut`: the hooks have no chord filter yet. dispatch.rs
+/// lists only what a module names here.
+pub const CAPABILITIES: &[&str] = &["takeover"];
 
 /// A pointer move counts as the person's once it leaves this many pixels around the anchor.
 pub const TOLERANCE_PX: f64 = 12.0;
@@ -80,6 +82,9 @@ pub struct Takeover {
     /// Every input of the person, pointer moves included. An act is refused when this moved
     /// since the frame it was planned on.
     pub inputs: u64,
+    /// The same without pointer moves: keys, clicks, scrolls and gaps. An approved step
+    /// compares this, since the person moves the pointer to the panel and away again (Mac).
+    pub presses: u64,
 }
 
 impl Default for Takeover {
@@ -97,6 +102,7 @@ impl Takeover {
             anchor: None,
             last_input: f64::NEG_INFINITY,
             inputs: 0,
+            presses: 0,
         }
     }
 
@@ -121,12 +127,23 @@ impl Takeover {
 
     /// The hook missed events (it was removed or timed out): count it as the person's input.
     pub fn gap(&mut self, t: f64) -> Vec<Output> {
-        self.person(t)
+        self.person(t, true)
     }
 
-    fn person(&mut self, t: f64) -> Vec<Output> {
+    /// The person's input so far was the click on this helper's confirmation panel: it starts
+    /// no quiet interval. Counts are kept, and a pause is never lifted here (Mac `forgive`).
+    pub fn forgive(&mut self) {
+        if !self.paused {
+            self.last_input = f64::NEG_INFINITY;
+        }
+    }
+
+    fn person(&mut self, t: f64, press: bool) -> Vec<Output> {
         self.last_input = t;
         self.inputs = self.inputs.wrapping_add(1);
+        if press {
+            self.presses = self.presses.wrapping_add(1);
+        }
         if !self.working || self.paused {
             return Vec::new();
         }
@@ -151,10 +168,10 @@ impl Takeover {
                 }
                 self.escape_at = Some(t);
                 let mut out = vec![Output::Escape];
-                out.extend(self.person(t));
+                out.extend(self.person(t, true));
                 out
             }
-            Input::Key { escape: false } | Input::Click | Input::Scroll => self.person(t),
+            Input::Key { escape: false } | Input::Click | Input::Scroll => self.person(t, true),
             Input::Move { x, y } => {
                 let Some((ax, ay)) = self.anchor else {
                     self.anchor = Some((x, y));
@@ -165,7 +182,7 @@ impl Takeover {
                 };
                 if (x - ax).hypot(y - ay) > TOLERANCE_PX {
                     self.anchor = Some((x, y));
-                    return self.person(t);
+                    return self.person(t, false);
                 }
                 if self.paused {
                     self.last_input = t;
@@ -664,6 +681,22 @@ mod windows_hooks {
             self.shared.machine.lock().map(|m| m.inputs).unwrap_or(0)
         }
 
+        /// Keys, clicks, scrolls and gaps of the person so far: [`Takeover::presses`].
+        pub fn presses(&self) -> u64 {
+            self.shared
+                .machine
+                .lock()
+                .map(|m| m.presses)
+                .unwrap_or(u64::MAX)
+        }
+
+        /// The person's input so far was on this helper's own panel: [`Takeover::forgive`].
+        pub fn forgive(&self) {
+            if let Ok(mut machine) = self.shared.machine.lock() {
+                machine.forgive();
+            }
+        }
+
         /// The hook missed what it should have seen: count it as the person's input.
         pub fn gap(&self) {
             let t = self.now();
@@ -865,6 +898,31 @@ mod tests {
         let mut g = Takeover::new();
         g.set_working(true, None);
         assert_eq!(g.gap(1.0), [Output::Takeover]);
+    }
+
+    #[test]
+    fn presses_leave_out_moves_and_forgive_never_lifts_a_pause() {
+        let mut m = Takeover::new();
+        m.set_working(false, Some((0.0, 0.0)));
+        m.feed(Input::Move { x: 100.0, y: 0.0 }, 10.0);
+        assert_eq!(
+            (m.inputs, m.presses),
+            (1, 0),
+            "a move is input, not a press"
+        );
+        m.feed(Input::Click, 20.0);
+        m.feed(Input::Scroll, 30.0);
+        m.feed(Input::Key { escape: false }, 40.0);
+        assert_eq!((m.inputs, m.presses), (4, 3));
+        // The click on the panel starts no quiet interval once forgiven.
+        assert!(!m.quiet(100.0));
+        m.forgive();
+        assert!(m.quiet(100.0));
+        // Paused: forgiving changes nothing.
+        m.set_working(true, Some((0.0, 0.0)));
+        assert_eq!(m.feed(Input::Click, 200.0), [Output::Takeover]);
+        m.forgive();
+        assert!(m.paused() && !m.quiet(5000.0));
     }
 
     #[test]

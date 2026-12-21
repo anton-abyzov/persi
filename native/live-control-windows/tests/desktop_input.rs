@@ -34,17 +34,20 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput, VIRTUAL_KEY,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+    KEYEVENTF_KEYUP, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
+    MOUSEEVENTF_RIGHTUP, MOUSEINPUT, SendInput, SwapMouseButton, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, ES_AUTOVSCROLL,
     ES_MULTILINE, GUITHREADINFO, GetClientRect, GetForegroundWindow, GetGUIThreadInfo, GetMessageW,
-    GetWindowRect, MSG, PM_NOREMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
-    PostThreadMessageW, RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowsHookExW,
-    TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE,
-    WM_DESTROY, WM_GETTEXT, WM_GETTEXTLENGTH, WM_QUIT, WM_SETTEXT, WNDCLASSW, WS_CHILD,
-    WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL, WindowFromPoint,
+    GetSystemMetrics, GetWindowRect, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW, PostMessageW,
+    PostQuitMessage, PostThreadMessageW, RegisterClassW, SM_SWAPBUTTON, SendMessageW,
+    SetForegroundWindow, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_DESTROY, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYUP,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_QUIT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_SETTEXT,
+    WM_SYSKEYUP, WNDCLASSW, WS_CHILD, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
+    WindowFromPoint,
 };
 use windows::core::{PCWSTR, w};
 
@@ -684,7 +687,7 @@ fn acts_in_a_scratch_window_with_the_takeover_rule() {
         vk: keys::VK_SHIFT,
         extended: false,
     };
-    let left = Held::Button(Button::Left);
+    let left = Held::button(Button::Left, swapped());
     assert!(
         Input::reads_down(shift) && Input::reads_down(left),
         "the holds did not take"
@@ -754,4 +757,354 @@ fn acts_in_a_scratch_window_with_the_takeover_rule() {
     assert_eq!(hooks::tagged(hooks::tag(1)), Some(1));
     drop(input);
     s.close();
+}
+
+/// F24: a real key no app on the runner listens to.
+const VK_F24: u16 = 0x87;
+
+static SWALLOWED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Swallows the helper's own (tagged) F24 releases, so Windows goes on reading F24 down after
+/// the helper let it go: a key the helper cannot release.
+unsafe extern "system" fn swallow_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if code >= 0 && matches!(w.0 as u32, WM_KEYUP | WM_SYSKEYUP) {
+        // SAFETY: Windows passes a KBDLLHOOKSTRUCT to a low level keyboard hook.
+        if let Some(k) = unsafe { (l.0 as *const KBDLLHOOKSTRUCT).as_ref() }
+            && k.vkCode == u32::from(VK_F24)
+            && hooks::tagged(k.dwExtraInfo).is_some()
+        {
+            SWALLOWED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return LRESULT(1);
+        }
+    }
+    // SAFETY: passes the event on.
+    unsafe { CallNextHookEx(None, code, w, l) }
+}
+
+/// The swallowing hook on its own thread, removed when dropped.
+struct Swallow {
+    thread: u32,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Swallow {
+    fn install() -> Swallow {
+        let (send, recv) = mpsc::channel();
+        let join = std::thread::spawn(move || {
+            // SAFETY: one hook and its message loop on this thread; removed before it ends.
+            unsafe {
+                let mut msg = MSG::default();
+                let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+                let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(swallow_proc), None, 0);
+                send.send((GetCurrentThreadId(), hook.is_ok())).unwrap();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    DispatchMessageW(&msg);
+                }
+                if let Ok(hook) = hook {
+                    let _ = UnhookWindowsHookEx(hook);
+                }
+            }
+        });
+        let (thread, installed) = recv.recv().unwrap();
+        assert!(installed, "the swallowing keyboard hook must install");
+        Swallow {
+            thread,
+            join: Some(join),
+        }
+    }
+}
+
+impl Drop for Swallow {
+    fn drop(&mut self) {
+        // SAFETY: ends the hook thread's loop; it removes its hook before it returns.
+        unsafe {
+            let _ = PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+/// Lets F24 up as a person would if the test ends with it still down, after the swallowing
+/// hook is gone (it is declared before the hook, so it drops after it).
+struct F24Up;
+
+impl Drop for F24Up {
+    fn drop(&mut self) {
+        let f24 = Held::Key {
+            vk: VK_F24,
+            extended: false,
+        };
+        if Input::reads_down(f24) {
+            let up = INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(VK_F24),
+                        dwFlags: KEYEVENTF_KEYUP,
+                        ..Default::default()
+                    },
+                },
+            };
+            // SAFETY: a fully built INPUT record.
+            let _ = unsafe { SendInput(&[up], std::mem::size_of::<INPUT>() as i32) };
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs an interactive desktop: set PERSI_JARVIS_DESKTOP_E2E=1 and run with --ignored"]
+fn a_key_windows_still_reads_down_is_never_reported_released() {
+    require_desktop();
+    let (hooks, _events) = Hooks::install().expect("both low level hooks install");
+    let input = Input::new(Arc::new(hooks));
+    let _up = F24Up;
+    let f24 = Held::Key {
+        vk: VK_F24,
+        extended: false,
+    };
+    let swallow = Swallow::install();
+    assert!(input.hold_key(keys::Key {
+        vk: VK_F24,
+        extended: false
+    }));
+    wait_until("F24 reads down", || Input::reads_down(f24));
+    assert_eq!(input.held(), ["key:135"]);
+
+    // The release went in and Windows dropped it: the key still reads down, so it is reported
+    // held and stays in the ledger, never `released`.
+    let cancelled = input.cancel();
+    println!("release: {cancelled:?}");
+    assert!(
+        SWALLOWED.load(std::sync::atomic::Ordering::SeqCst) > 0,
+        "the helper's release never reached the hook"
+    );
+    assert!(Input::reads_down(f24), "the swallowed release took");
+    assert!(!cancelled.released, "{cancelled:?}");
+    assert_eq!(cancelled.held, ["key:135"], "{cancelled:?}");
+    assert!(encode(&cancelled.json(3), Platform::Windows).is_some());
+    assert_eq!(input.held(), ["key:135"]);
+
+    // The next release (the stop's, after a failed gesture) finds it again.
+    let again = input.release_held();
+    assert!(!again.released && again.held == ["key:135"], "{again:?}");
+    assert!(encode(&again.stop_event("error"), Platform::Windows).is_some());
+
+    // Once Windows takes the release, nothing is held and the stop says released.
+    drop(swallow);
+    let stop = input.stop();
+    assert!(stop.released && stop.held.is_empty(), "{stop:?}");
+    assert!(!Input::reads_down(f24));
+    assert!(input.held().is_empty());
+}
+
+/// Whether the person's primary and secondary buttons are swapped now.
+fn swapped() -> bool {
+    // SAFETY: a plain metric read.
+    (unsafe { GetSystemMetrics(SM_SWAPBUTTON) }) != 0
+}
+
+/// Whether Windows reads this physical button's key (`VK_LBUTTON` 1, `VK_RBUTTON` 2) down.
+fn physical_down(vk: u16) -> bool {
+    // SAFETY: a plain state read.
+    (unsafe { GetAsyncKeyState(i32::from(vk)) } as u16 & 0x8000) != 0
+}
+
+/// Swaps the primary and secondary buttons for this test, and puts them back as they were when
+/// dropped, also when the test fails.
+struct Unswap(bool);
+
+impl Unswap {
+    fn swap() -> Unswap {
+        // SAFETY: changes the session's button setting; `drop` restores it.
+        let before = unsafe { SwapMouseButton(true) }.as_bool();
+        Unswap(before)
+    }
+}
+
+impl Drop for Unswap {
+    fn drop(&mut self) {
+        // SAFETY: restores the setting read when the test swapped it.
+        let _ = unsafe { SwapMouseButton(self.0) };
+    }
+}
+
+/// Lets every physical button up as a person would if the test ends with one still down. It is
+/// declared after [`Unswap`], so it drops first. SendInput's buttons are physical, so the swap
+/// does not change which button each up lets go of.
+struct ButtonsUp;
+
+impl Drop for ButtonsUp {
+    fn drop(&mut self) {
+        for (vk, flags) in [
+            (0x01, MOUSEEVENTF_LEFTUP),
+            (0x02, MOUSEEVENTF_RIGHTUP),
+            (0x04, MOUSEEVENTF_MIDDLEUP),
+        ] {
+            if physical_down(vk) {
+                let up = INPUT {
+                    r#type: INPUT_MOUSE,
+                    Anonymous: INPUT_0 {
+                        mi: MOUSEINPUT {
+                            dwFlags: flags,
+                            ..Default::default()
+                        },
+                    },
+                };
+                // SAFETY: a fully built INPUT record.
+                let _ = unsafe { SendInput(&[up], std::mem::size_of::<INPUT>() as i32) };
+            }
+        }
+    }
+}
+
+/// Primary (`WM_LBUTTONDOWN`) and secondary (`WM_RBUTTONDOWN`) presses the pad received: window
+/// messages carry logical buttons, after the swap.
+static PAD_PRIMARY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PAD_SECONDARY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+unsafe extern "system" fn pad_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match msg {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            PAD_PRIMARY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => {
+            PAD_SECONDARY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        WM_DESTROY => {
+            // SAFETY: ends this thread's message loop.
+            unsafe { PostQuitMessage(0) };
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    // SAFETY: default handling; a plain window has no menu for a secondary click.
+    unsafe { DefWindowProcW(hwnd, msg, w, l) }
+}
+
+/// A plain topmost window that counts the presses it receives, on its own thread with a message
+/// loop; closed when dropped.
+struct Pad(HWND);
+
+// SAFETY: a window handle is a plain identifier, usable from any thread for these calls.
+unsafe impl Send for Pad {}
+
+impl Pad {
+    fn open() -> Pad {
+        let (send, recv) = mpsc::channel();
+        std::thread::spawn(move || {
+            // SAFETY: window creation and the message loop on this thread.
+            unsafe {
+                let module = GetModuleHandleW(None).unwrap();
+                let class = WNDCLASSW {
+                    lpfnWndProc: Some(pad_proc),
+                    hInstance: module.into(),
+                    lpszClassName: w!("PersiJarvisInputPad"),
+                    ..Default::default()
+                };
+                RegisterClassW(&class);
+                let window = CreateWindowExW(
+                    WS_EX_TOPMOST,
+                    w!("PersiJarvisInputPad"),
+                    w!("Persi Jarvis button test"),
+                    WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                    160,
+                    160,
+                    480,
+                    320,
+                    None,
+                    None,
+                    Some(module.into()),
+                    None,
+                )
+                .unwrap();
+                send.send(window.0 as isize).unwrap();
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+        });
+        let window = recv.recv_timeout(Duration::from_secs(10)).unwrap();
+        Pad(HWND(window as *mut _))
+    }
+
+    /// The middle of its client area, in physical screen pixels, which must be the pad's.
+    fn center(&self) -> (i32, i32) {
+        let mut client = RECT::default();
+        let mut origin = POINT::default();
+        // SAFETY: plain geometry reads.
+        unsafe {
+            GetClientRect(self.0, &mut client).unwrap();
+            let _ = ClientToScreen(self.0, &mut origin);
+        }
+        let p = (origin.x + client.right / 2, origin.y + client.bottom / 2);
+        // SAFETY: a plain read.
+        let at = unsafe { WindowFromPoint(POINT { x: p.0, y: p.1 }) };
+        assert_eq!(at, self.0, "{p:?} is not in the pad");
+        p
+    }
+}
+
+impl Drop for Pad {
+    fn drop(&mut self) {
+        // SAFETY: asks the pad's thread to close its window, which ends its loop.
+        unsafe {
+            let _ = PostMessageW(Some(self.0), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs an interactive desktop: set PERSI_JARVIS_DESKTOP_E2E=1 and run with --ignored"]
+fn left_stays_the_primary_button_when_the_buttons_are_swapped() {
+    require_desktop();
+    let pad = Pad::open();
+    let (hooks, _events) = Hooks::install().expect("both low level hooks install");
+    let input = Input::new(Arc::new(hooks));
+    let _unswap = Unswap::swap();
+    let _up = ButtonsUp;
+    assert!(swapped(), "SwapMouseButton did not swap the buttons");
+    let primary = || PAD_PRIMARY.load(std::sync::atomic::Ordering::SeqCst);
+    let secondary = || PAD_SECONDARY.load(std::sync::atomic::Ordering::SeqCst);
+
+    // A left click is the primary click: SendInput's buttons are physical, so the helper presses
+    // the physical right one, and the pad receives WM_LBUTTONDOWN, never the secondary click.
+    let p = pad.center();
+    let (x, y) = at(p);
+    let reply = act(
+        &input,
+        json!({"verb":"click","x":x,"y":y,"button":"left","count":1}),
+        None,
+    );
+    assert_eq!(reply["outcome"], "done", "{reply}");
+    wait_until("the primary click reached the pad", || primary() == 1);
+    assert_eq!(secondary(), 0, "a left click was the secondary click");
+
+    // A held left button is the physical right one, and the ledger reads it by that one: it
+    // reads down while held and up once released, so `released` is never reported for a
+    // button that still reads down.
+    pad.center();
+    assert!(input.hold_button(Button::Left));
+    let left = Held::button(Button::Left, true);
+    wait_until("the held left button reads down", || {
+        Input::reads_down(left)
+    });
+    assert!(
+        physical_down(0x02) && !physical_down(0x01),
+        "the held primary button must be the physical right one"
+    );
+    assert_eq!(input.held(), ["button:left"]);
+    wait_until("the held press reached the pad", || primary() == 2);
+    assert_eq!(secondary(), 0, "a held left button was the secondary one");
+    let released = input.cancel();
+    assert!(
+        released.released && released.held.is_empty(),
+        "{released:?}"
+    );
+    assert!(!Input::reads_down(left));
+    assert!(!physical_down(0x01) && !physical_down(0x02));
+    assert!(input.held().is_empty());
 }

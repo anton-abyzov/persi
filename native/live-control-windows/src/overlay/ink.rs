@@ -4,16 +4,17 @@
 //!
 //! As on the Mac: ten colours, each with a thin contrasting halo; no colour means Persi's own
 //! stroke; a highlighted box gets a gold ring 5 px outside it; a mark fades after 6 s over
-//! 0.4 s, or with `stay` lasts until `clear`, Stop or 5 minutes; at most 32 at once.
-//!
-//! Not routed by dispatch yet, so it serves no capability.
+//! 0.4 s, or with `stay` lasts until `clear`, Stop or 5 minutes; at most 32 at once. A `cancel`
+//! clears the marks that fade and keeps the ones that stay (`clear_fading`).
 
 use super::{Canvas, TextFn, TextMask};
 use crate::displays::{FrameMap, Rect};
 use serde_json::Value;
 
-/// The hello capabilities this module serves. dispatch.rs lists only what a module names here.
-pub const CAPABILITIES: &[&str] = &[];
+/// The hello capabilities this module serves on Windows: every `ink` shape, text, paths and
+/// marks that stay through a `cancel` (the runtime's `cancel` calls `clear_fading`, as the Mac's
+/// does), through runtime.rs. dispatch.rs lists only what a module names here.
+pub const CAPABILITIES: &[&str] = &["ink", "inkText", "inkPath", "inkStay"];
 
 /// A mark without `stay` starts to fade after this long.
 pub const FADE_AFTER: std::time::Duration = std::time::Duration::from_secs(6);

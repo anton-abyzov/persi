@@ -7,11 +7,10 @@
 //! each frame arrives and before and after each copy. [`Capturer::grab`] retries while the list
 //! read before and after differ, then masks every place a window held while the frame was
 //! composed (`mask::covering`).
-//!
-//! Not routed by dispatch yet, so it serves no capability: hello must list only what is served.
 
-/// The hello capabilities this module serves. dispatch.rs lists only what a module names here.
-pub const CAPABILITIES: &[&str] = &[];
+/// The hello capabilities this module serves on Windows: `observe` and frame-level `waitChange`
+/// through runtime.rs. dispatch.rs lists only what a module names here.
+pub const CAPABILITIES: &[&str] = &["capture"];
 
 /// Standard base64 with padding, for the `frame.jpeg` field.
 pub fn base64(bytes: &[u8]) -> String {

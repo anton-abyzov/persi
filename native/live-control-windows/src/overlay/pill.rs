@@ -1,13 +1,13 @@
 //! The status pill that follows `state`: what Persi Jarvis is doing, a microphone button and a
 //! Stop button. It sits at the bottom centre of the display's work area, takes clicks on its own
-//! shape only and never takes focus.
-//!
-//! Not routed by dispatch yet, so it serves no capability.
+//! shape only and never takes focus. Its clicks reach the runtime's events thread through a
+//! forwarding thread of their own, so Stop is never held up by a flight or a pill redraw.
 
 use super::{Canvas, TextFn};
 
-/// The hello capabilities this module serves. dispatch.rs lists only what a module names here.
-pub const CAPABILITIES: &[&str] = &[];
+/// The hello capabilities this module serves on Windows: the pill that follows `state`, with its
+/// Stop button, through runtime.rs. dispatch.rs lists only what a module names here.
+pub const CAPABILITIES: &[&str] = &["companion"];
 
 /// Sizes at 96 DPI, in pixels. Text is `--text-sm` (14 px); pills are fully round.
 pub const HEIGHT: f64 = 40.0;
@@ -93,17 +93,60 @@ pub fn layout(scale: f64, text_width: u32, stop_width: u32) -> Layout {
     }
 }
 
-/// Draws the pill. `label` replaces the state's words.
-pub fn render(state: &str, label: Option<&str>, scale: f64, text: TextFn) -> (Canvas, Layout) {
+/// The widest a pill may be on a work area `work_width` pixels wide: the same margin at each
+/// side as below it.
+pub fn room(work_width: i32, scale: f64) -> u32 {
+    let margin = (MARGIN * scale).round() as i32;
+    work_width.saturating_sub(margin.saturating_mul(2)).max(0) as u32
+}
+
+/// `words` drawn at `px`, shortened with an ellipsis to the longest start that fits `room`
+/// pixels; `None` when not even the ellipsis fits.
+fn fitted(words: &str, px: u32, room: u32, text: TextFn) -> Option<super::TextMask> {
+    let whole = text(words, px, false)?;
+    if whole.width <= room {
+        return Some(whole);
+    }
+    let cuts: Vec<usize> = words.char_indices().map(|(i, _)| i).collect();
+    let short = |n: usize| {
+        text(
+            &format!("{}\u{2026}", words[..cuts[n]].trim_end()),
+            px,
+            false,
+        )
+    };
+    // The longest start of `n` characters whose shortened line fits, by halves.
+    let (mut lo, mut hi) = (0usize, cuts.len());
+    let mut best = None;
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        match short(mid) {
+            Some(m) if m.width <= room => {
+                lo = mid;
+                best = Some(m);
+            }
+            _ => hi = mid - 1,
+        }
+    }
+    best.or_else(|| short(0).filter(|m| m.width <= room))
+}
+
+/// Draws the pill, at most `max_width` pixels wide where the buttons leave room: `label`
+/// replaces the state's words, and words too long for the display end in an ellipsis.
+pub fn render(
+    state: &str,
+    label: Option<&str>,
+    scale: f64,
+    max_width: u32,
+    text: TextFn,
+) -> (Canvas, Layout) {
     let words = label.unwrap_or(words(state));
     let px = (TEXT * scale).round() as u32;
-    let line = text(words, px, false);
     let stop = text("Stop", px, true);
-    let l = layout(
-        scale,
-        line.as_ref().map_or(0, |m| m.width),
-        stop.as_ref().map_or((28.0 * scale) as u32, |m| m.width),
-    );
+    let stop_width = stop.as_ref().map_or((28.0 * scale) as u32, |m| m.width);
+    let room = max_width.saturating_sub(layout(scale, 0, stop_width).width);
+    let line = fitted(words, px, room, text);
+    let l = layout(scale, line.as_ref().map_or(0, |m| m.width), stop_width);
     let mut c = Canvas::new(l.width, l.height);
     let (w, h) = (l.width as f32, l.height as f32);
     c.round_rect(0.0, 0.0, w, h, h / 2.0, EDGE, EDGE_ALPHA);
@@ -199,7 +242,7 @@ mod tests {
 
     #[test]
     fn clicks_hit_the_buttons_and_the_body() {
-        let (c, l) = render("working", None, 1.0, &block);
+        let (c, l) = render("working", None, 1.0, 10_000, &block);
         assert_eq!((c.width, c.height), (l.width, l.height));
         assert_eq!(l.height, 40);
         let (mx, my, _) = l.mic;
@@ -211,10 +254,56 @@ mod tests {
         assert_eq!(c.at(l.width / 2, l.height / 2)[3], 255);
         assert_eq!(c.at(0, 0)[3], 0);
         // A label replaces the words and widens the pill.
-        let (_, wide) = render("working", Some("Opening the Settings app"), 1.0, &block);
+        let (_, wide) = render(
+            "working",
+            Some("Opening the Settings app"),
+            1.0,
+            10_000,
+            &block,
+        );
         assert!(wide.width > l.width);
         // At 150 percent everything grows.
-        let (_, big) = render("working", None, 1.5, &block);
+        let (_, big) = render("working", None, 1.5, 10_000, &block);
         assert_eq!(big.height, 60);
+    }
+
+    #[test]
+    fn a_long_label_stays_inside_the_display() {
+        let long = "Opening the Settings app and then every window behind it, one by one";
+        // Wide enough: the whole label.
+        let (_, whole) = render("working", Some(long), 1.0, 10_000, &block);
+        // A display narrower than the label: the pill fits it, and the words are cut, not the
+        // buttons.
+        for max in [400u32, 260, 120] {
+            let (c, l) = render("working", Some(long), 1.0, max, &block);
+            assert!(l.width <= max, "{} > {max}", l.width);
+            assert!(l.width < whole.width);
+            assert_eq!(c.width, l.width);
+            let (sl, _, sw, _) = l.stop;
+            assert!(sl + sw <= f64::from(l.width));
+            assert_eq!(l.hit(sl + sw / 2.0, f64::from(l.height) / 2.0), Hit::Stop);
+        }
+        // The cut keeps as much as fits: within a word gap (a trimmed space and a letter) of
+        // the room.
+        let space = 400 - layout(1.0, 0, block("Stop", 14, true).unwrap().width).width;
+        let m = fitted(long, 14, space, &block).unwrap();
+        assert!(
+            m.width <= space && m.width + 14 > space,
+            "{} of {space}",
+            m.width
+        );
+        // No room at all: no words, still the buttons.
+        let (_, bare) = render("working", Some(long), 1.0, 0, &block);
+        assert_eq!(
+            bare.width,
+            layout(1.0, 0, block("Stop", 14, true).unwrap().width).width
+        );
+        // The room is the work area less a margin at each side, never below zero.
+        assert_eq!(room(1024, 1.0), 976);
+        assert_eq!(room(1024, 2.0), 928);
+        assert_eq!(room(30, 1.0), 0);
+        // Multi-byte text is cut on a character boundary.
+        let (_, wide) = render("working", Some(&"\u{00e9}".repeat(200)), 1.0, 300, &block);
+        assert!(wide.width <= 300);
     }
 }

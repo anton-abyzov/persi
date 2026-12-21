@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import { matchApp, nameReply, type AppEntry } from "./appNames.ts";
 import fixtures from "./fixtures.json" with { type: "json" };
-import { WINDOWS_TERMINAL_APP_IDS } from "./protectedApps.ts";
+import {
+  WINDOWS_TERMINAL_APP_IDS,
+  isDeniedWindowsApp,
+  isWindowsTerminalApp,
+  isWindowsWslLauncher,
+} from "./protectedApps.ts";
 import {
   LIVE_AGENT_LIVE_AUDIO_RECIPIENT,
   LIVE_AGENT_PLAN_VOICE_AUDIO_RECIPIENT,
@@ -16,7 +21,7 @@ import {
 } from "./protocol.ts";
 import {
   WINDOWS_CONFIRM_KIND_IDS,
-  WINDOWS_PENDING_TERMINAL_APP_IDS,
+  WINDOWS_DENIED_APP_NAMES,
   WINDOWS_TERMINAL_HOST_APP_IDS,
   assessCommand,
   describeAction,
@@ -224,11 +229,10 @@ describe("Persi Jarvis on Windows: the shared safety rules", () => {
     expect(isDeniedWindowsAppName("")).toBe(false);
   });
 
-  it("refuses the shells and terminals the shared Windows list does not hold yet", () => {
-    // Waiting ids are app ids in the helper's form, none already shared, none of a known kind.
-    for (const id of WINDOWS_PENDING_TERMINAL_APP_IDS) {
+  it("refuses every shell and terminal of the shared Windows list", () => {
+    // Every id is an app id in the helper's form, of no known kind and no terminal host.
+    for (const id of WINDOWS_TERMINAL_APP_IDS) {
       expect(windowsAppId(id), id).toBe(id);
-      expect(WINDOWS_TERMINAL_APP_IDS.has(id), id).toBe(false);
       expect(Object.hasOwn(WINDOWS_CONFIRM_KIND_IDS, id), id).toBe(false);
       expect(WINDOWS_TERMINAL_HOST_APP_IDS.has(id), id).toBe(false);
       expect(isWindowsShellApp(id), id).toBe(true);
@@ -261,7 +265,7 @@ describe("Persi Jarvis on Windows: the shared safety rules", () => {
     // Ordinary apps whose names hold no shell word still open.
     for (const name of ["Notepad", "Visual Studio Code", "msedge.exe", "Windows Media Player"])
       expect(onPc(open(name)).verdict, name).toBe("allow");
-    // Inside a waiting terminal nothing is typed, pressed or clicked, and no folder opens in it.
+    // Inside one nothing is typed, pressed or clicked, and no folder opens in it.
     const focused = field("Command line");
     for (const id of ["mintty.exe", "wezterm-gui.exe", "powershell-ise.exe", "git-bash.exe"]) {
       expect(onPc({ verb: "type", text: "ls" }, { ...inApp(id), focused }), id).toMatchObject({
@@ -337,6 +341,38 @@ describe("Persi Jarvis on Windows: the shared safety rules", () => {
       expect(onPc({ verb: "open", name }).verdict, name).toBe("allow");
     for (const id of ["ubuntunotes.exe", "archive.exe", "opensuse.exe"])
       expect(isWindowsShellApp(id), id).toBe(false);
+  });
+
+  it("reads the Windows names and launcher shapes the helper reads, from one fixture", () => {
+    const { appNames, patterns } = fixtures.denylistWindows;
+    expect([...WINDOWS_DENIED_APP_NAMES]).toEqual(appNames);
+    const open = (name: string): AgentCommand => ({ verb: "open", name });
+    for (const name of [...appNames, ...patterns.shellNames]) {
+      for (const said of [name, name.toUpperCase()])
+        expect(isDeniedWindowsAppName(said), said).toBe(true);
+      expect(onPc(open(name)), name).toMatchObject({
+        verdict: "deny",
+        reason: "never opens this app",
+      });
+    }
+    for (const name of patterns.otherNames) {
+      expect(isDeniedWindowsAppName(name), name).toBe(false);
+      expect(onPc(open(name)).verdict, name).toBe("allow");
+    }
+    // Ids compare in windowsAppId form: `powershell_ise.exe` is `powershell-ise.exe`, and a
+    // versioned launcher no list names is a terminal by its family's shape.
+    for (const id of patterns.terminalIds) {
+      expect(isWindowsShellApp(id), id).toBe(true);
+      expect(isDeniedWindowsAppName(id), id).toBe(true);
+      expect(
+        onPc({ verb: "type", text: "ls" }, { ...inApp(id), focused: field("Shell") }),
+        id,
+      ).toMatchObject({ verdict: "deny", reason: "never types or presses keys in a terminal" });
+    }
+    for (const id of patterns.otherIds) expect(isWindowsShellApp(id), id).toBe(false);
+    expect(isWindowsTerminalApp("PowerShell_ISE.exe")).toBe(true);
+    expect(isDeniedWindowsApp("Persi (Nightly).exe")).toBe(true);
+    expect(isWindowsWslLauncher("OracleLinux_9_1.exe")).toBe(true);
   });
 
   it("keeps a Windows path in a shared app's name out of provider requests", () => {

@@ -299,12 +299,27 @@ fn cross(a: (f32, f32), b: (f32, f32), p: (f32, f32)) -> f32 {
     (b.0 - a.0) * (p.1 - a.1) - (p.0 - a.0) * (b.1 - a.1)
 }
 
+/// The largest side a 32 bit bitmap made here may have: far past any display, well inside `i32`.
+pub const MAX_SIDE: u32 = 16_384;
+
+/// The bytes of a top-down 32 bit bitmap `width` by `height`, or `None` when a side is 0 or past
+/// [`MAX_SIDE`]: the GDI helpers make no bitmap they cannot size without overflow.
+pub fn dib_bytes(width: u32, height: u32) -> Option<usize> {
+    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
+        return None;
+    }
+    (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)
+}
+
 #[cfg(windows)]
 mod win {
-    use super::{Canvas, EXCLUDE_FROM_CAPTURE, TextMask, ink, mark, pill};
+    use super::{Canvas, EXCLUDE_FROM_CAPTURE, TextMask, dib_bytes, ink, mark, pill};
     use crate::displays::{Display, FrameMap, Rect};
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
+    use std::sync::Mutex;
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::time::{Duration, Instant};
     use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
@@ -346,8 +361,14 @@ mod win {
         // bits are read only while it is alive.
         unsafe {
             let screen = GetDC(None);
+            if screen.is_invalid() {
+                return None;
+            }
             let dc = CreateCompatibleDC(Some(screen));
             ReleaseDC(None, screen);
+            if dc.is_invalid() {
+                return None;
+            }
             let weight = if bold { FW_SEMIBOLD } else { FW_NORMAL };
             let font = CreateFontW(
                 -(px as i32),
@@ -368,7 +389,17 @@ mod win {
             let old_font = SelectObject(dc, font.into());
             let mut size = SIZE::default();
             let _ = GetTextExtentPoint32W(dc, &wide, &mut size);
-            let (w, h) = (size.cx.max(1) as u32 + 2, size.cy.max(1) as u32);
+            let (w, h) = (
+                (size.cx.max(1) as u32).saturating_add(2),
+                size.cy.max(1) as u32,
+            );
+            // Text too large for one bitmap draws nothing rather than overflowing its size.
+            let Some(bytes) = dib_bytes(w, h) else {
+                SelectObject(dc, old_font);
+                let _ = DeleteObject(font.into());
+                let _ = DeleteDC(dc);
+                return None;
+            };
             let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -383,13 +414,13 @@ mod win {
             };
             let mut bits = std::ptr::null_mut();
             let out = match CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
-                Ok(dib) => {
+                Ok(dib) if !bits.is_null() => {
                     let old = SelectObject(dc, dib.into());
                     SetBkMode(dc, TRANSPARENT);
                     SetTextColor(dc, COLORREF(0x00FF_FFFF));
                     let _ = TextOutW(dc, 1, 0, &wide);
                     let _ = GdiFlush();
-                    let px = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
+                    let px = std::slice::from_raw_parts(bits as *const u8, bytes);
                     let coverage = px.chunks_exact(4).map(|p| p[1]).collect();
                     SelectObject(dc, old);
                     let _ = DeleteObject(dib.into());
@@ -398,6 +429,10 @@ mod win {
                         height: h,
                         coverage,
                     })
+                }
+                Ok(dib) => {
+                    let _ = DeleteObject(dib.into());
+                    None
                 }
                 Err(_) => None,
             };
@@ -486,6 +521,12 @@ mod win {
         HidePill,
         HideMark,
         ClearInk,
+        /// Clears the marks that fade and keeps the `stay` ones, as a `cancel` does on the Mac.
+        ClearFading,
+        /// Ends a flight where the mark is now; its `fly` answers `landed: false`.
+        AbortFlight,
+        /// Answers once every command sent before it ran.
+        Sync(Sender<()>),
         Windows(Sender<Vec<WindowInfo>>),
     }
 
@@ -554,6 +595,14 @@ mod win {
         a
     }
 
+    /// Sets `WDA_EXCLUDEFROMCAPTURE` on a window another overlay thread made (a panel, the text
+    /// window) and reads it back. False when it does not hold: then the window must not show.
+    pub fn exclude_from_capture(hwnd: isize) -> bool {
+        // SAFETY: a plain window attribute call; a stale handle fails and reads back 0.
+        let set = unsafe { SetWindowDisplayAffinity(HWND(hwnd as *mut _), WDA_EXCLUDEFROMCAPTURE) };
+        set.is_ok() && affinity(hwnd) == EXCLUDE_FROM_CAPTURE
+    }
+
     /// A hidden overlay window, excluded from capture before it is ever shown.
     fn create(click_through: bool) -> Result<HWND, String> {
         let mut ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
@@ -593,9 +642,21 @@ mod win {
     fn present(hwnd: HWND, canvas: &Canvas, x: i32, y: i32, alpha: u8) -> Result<(), String> {
         // SAFETY: GDI objects made here are released before return; the DIB is filled before
         // UpdateLayeredWindow reads it.
+        // A canvas whose size does not match its pixels, or is past what a bitmap here may be,
+        // is never copied.
+        if dib_bytes(canvas.width, canvas.height) != Some(canvas.px.len()) {
+            return Err("could not draw an overlay: bad size".into());
+        }
         unsafe {
             let screen: HDC = GetDC(None);
+            if screen.is_invalid() {
+                return Err("could not draw an overlay: no screen".into());
+            }
             let dc = CreateCompatibleDC(Some(screen));
+            if dc.is_invalid() {
+                ReleaseDC(None, screen);
+                return Err("could not draw an overlay: no device context".into());
+            }
             let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -611,6 +672,10 @@ mod win {
             let mut bits = std::ptr::null_mut();
             let result = match CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
             {
+                Ok(dib) if bits.is_null() => {
+                    let _ = DeleteObject(dib.into());
+                    Err("could not draw an overlay: no bitmap".into())
+                }
                 Ok(dib) => {
                     std::ptr::copy_nonoverlapping(
                         canvas.px.as_ptr(),
@@ -780,6 +845,24 @@ mod win {
                         destroy(i.hwnd);
                     }
                 }
+                Cmd::ClearFading => {
+                    let (keep, fading): (VecDeque<InkWindow>, VecDeque<InkWindow>) =
+                        self.inks.drain(..).partition(|i| i.stay);
+                    for i in fading {
+                        destroy(i.hwnd);
+                    }
+                    self.inks = keep;
+                }
+                Cmd::AbortFlight => {
+                    if let Some(m) = self.mark.as_mut()
+                        && let Some(f) = m.flying.take()
+                    {
+                        let _ = f.reply.send(Ok(Self::flight(m, &f, false)));
+                    }
+                }
+                Cmd::Sync(reply) => {
+                    let _ = reply.send(());
+                }
                 Cmd::Windows(reply) => {
                     let _ = reply.send(self.windows());
                 }
@@ -922,8 +1005,10 @@ mod win {
             asked: Instant,
         ) -> Result<Shown, String> {
             let scale = display.scale();
-            let (canvas, layout) = pill::render(state, label, scale, &gdi_text);
             let work = display.work;
+            // Never wider than the work area, with the same margin at each side as below it.
+            let room = pill::room(work.width(), scale);
+            let (canvas, layout) = pill::render(state, label, scale, room, &gdi_text);
             let x = work.left + (work.width() - canvas.width as i32) / 2;
             let y = work.bottom - canvas.height as i32 - (pill::MARGIN * scale).round() as i32;
             let hwnd = match self.pill {
@@ -1040,12 +1125,15 @@ mod win {
         }
     }
 
-    /// The overlays: their own thread, windows and message loop.
+    /// The overlays: their own thread, windows and message loop. Every method takes `&self`
+    /// and the type is `Sync`, so callers share it without a lock: a caller waiting for a flight
+    /// never holds up a cancel or the pill. The pill's clicks go to whoever takes
+    /// [`Overlay::take_events`] (the runtime's own forwarding thread).
     pub struct Overlay {
         tx: Sender<Cmd>,
         thread_id: u32,
         thread: Option<std::thread::JoinHandle<()>>,
-        events: Receiver<OverlayEvent>,
+        events: Mutex<Option<Receiver<OverlayEvent>>>,
     }
 
     impl Overlay {
@@ -1102,7 +1190,7 @@ mod win {
                 tx,
                 thread_id,
                 thread: Some(thread),
-                events,
+                events: Mutex::new(Some(events)),
             })
         }
 
@@ -1179,6 +1267,25 @@ mod win {
             self.send(Cmd::ClearInk);
         }
 
+        /// Clears only the marks that fade: `stay` marks remain until their own end, an ink
+        /// `clear` or the session's end (the Mac's `clear` beside `clearAll`).
+        pub fn clear_fading(&self) {
+            self.send(Cmd::ClearFading);
+        }
+
+        /// Ends a flight where the mark is now: the waiting `fly` answers `landed: false`.
+        pub fn abort_flight(&self) {
+            self.send(Cmd::AbortFlight);
+        }
+
+        /// Waits at most `limit` for every command sent before this one to run. False when the
+        /// overlay thread did not answer in time.
+        pub fn sync(&self, limit: Duration) -> bool {
+            let (reply, rx) = mpsc::channel();
+            self.send(Cmd::Sync(reply));
+            rx.recv_timeout(limit).is_ok()
+        }
+
         /// Every overlay window now.
         pub fn windows(&self) -> Vec<WindowInfo> {
             let (reply, rx) = mpsc::channel();
@@ -1186,9 +1293,9 @@ mod win {
             rx.recv_timeout(Duration::from_secs(3)).unwrap_or_default()
         }
 
-        /// Clicks on the pill's buttons.
-        pub fn events(&self) -> &Receiver<OverlayEvent> {
-            &self.events
+        /// Clicks on the pill's buttons, once: the first caller owns them.
+        pub fn take_events(&self) -> Option<Receiver<OverlayEvent>> {
+            self.events.lock().ok()?.take()
         }
     }
 
@@ -1208,6 +1315,27 @@ pub use self::win::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bitmap_is_sized_without_overflow_or_not_made() {
+        assert_eq!(dib_bytes(1, 1), Some(4));
+        assert_eq!(dib_bytes(3840, 2160), Some(3840 * 2160 * 4));
+        assert_eq!(dib_bytes(MAX_SIDE, MAX_SIDE), Some(16_384 * 16_384 * 4));
+        // A side of 0, or one so large that `w * h * 4` in u32 (as before) could wrap: refused.
+        for (w, h) in [
+            (0, 10),
+            (10, 0),
+            (MAX_SIDE + 1, 1),
+            (1, MAX_SIDE + 1),
+            (40_000, 30_000),
+            (u32::MAX, 2),
+        ] {
+            assert_eq!(dib_bytes(w, h), None, "{w} by {h}");
+        }
+        // Every canvas the overlays make has exactly the bytes its size says.
+        let c = Canvas::new(0, 7);
+        assert_eq!(dib_bytes(c.width, c.height), Some(c.px.len()));
+    }
 
     #[test]
     fn shapes_paint_inside_and_leave_the_rest_clear() {
