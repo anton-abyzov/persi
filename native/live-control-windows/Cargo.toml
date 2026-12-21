@@ -67,10 +67,13 @@ windows = { version = "0.101.0", features = [
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",
   "Win32_UI_Shell_PropertiesSystem",
-  # speech/: the microphone, SAPI voices
+  # speech/: the microphone, SAPI voices, the OpenAI WebSocket, the display language
   "Win32_Devices_FunctionDiscovery",
+  "Win32_Globalization",
   "Win32_Media_Audio",
   "Win32_Media_Speech",
+  "Win32_Networking_WinHttp",
+  "Win32_System_Com_StructuredStorage",
 ] }
 
 [profile.release]

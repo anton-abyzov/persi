@@ -28,37 +28,108 @@
 //! - **Session watcher** (session.rs, from `start`): a hidden window for `WM_WTSSESSION_CHANGE`,
 //!   `WM_POWERBROADCAST`, `WM_DISPLAYCHANGE` and `WM_DPICHANGED`.
 //! - **Overlay** (overlay/, from `start`): the mark, the ink and the pill on their own thread.
+//! - **Companion** (`persi-session-companion`, only once speech, voice, panels or the text
+//!   window serves something): runs the requests of [`Lane::Companion`] with a `Session` of its
+//!   own, beside the worker (see "Where a handler runs").
+//! - **Notices** (`persi-session-notices`, from the first notice): calls the modules' hooks in
+//!   order ([`Notice`]).
 //! - **Pipe writer** (pipe.rs): every record goes through one [`Sink`], the `PipeWriter`.
 //!
-//! # The seam for modules not built yet
+//! # The seam for the modules
 //!
 //! `apps`, `layout`, `winlist`, `gestures`, `share`, `overlay/panels`, `overlay/text_window`,
-//! `speech` and `speech/voice` still declare no capability, so dispatch.rs answers their ops
-//! `unsupported` through `module_of`. Each one plugs in the same way:
+//! `speech` and `speech/voice` each have one handler, already registered here:
 //!
 //! ```text
 //! pub type Handler = fn(&mut Session, &Request) -> Reply;   // Reply = Option<serde_json::Value>
+//! pub fn handle(session: &mut runtime::Session, request: &Request) -> runtime::Reply
 //! ```
 //!
-//! 1. Write `pub fn handle(session: &mut runtime::Session, request: &Request) -> runtime::Reply`
-//!    in the module. Return `Some(reply)` with the whole reply (`id`, `op` and the body), or an
-//!    error from [`error`]; the runtime writes it unless a `cancel` already answered the request.
-//!    Return `None` only when the handler wrote its reply itself.
-//! 2. Register it with one arm in `handler` (an op) or in `Session::act` (an act verb), for
-//!    example `"apps" => crate::apps::handle,`.
-//! 3. Name the capabilities it serves in its `CAPABILITIES`; dispatch.rs then routes its ops to
-//!    the session and lists them in `hello`.
+//! | Module | Ops | Act verbs |
+//! | --- | --- | --- |
+//! | apps | `apps`, `folders`, `facts` with `openBundle` | `open`, `openFolder`, `openFile`, `visit` |
+//! | layout | | `arrange`, `window`, `place` |
+//! | winlist | `windowTargets`, `selectWindow` | |
+//! | gestures | `hitTest`; `waitChange` with `region` or `element` | `drag`, `draw` |
+//! | overlay/panels | `confirm`, `handoff`, `showInput` | |
+//! | overlay/text_window | `textWindow` | |
+//! | speech | `listen`, `speechKey`; `permissions` `voiceCheck` and `request` `microphone` | |
+//! | speech/voice | `say` (the start's `speak` flag is `session.speak()`) | |
+//! | share | `start` whose share is an app (see "One-app share") | |
 //!
-//! What a handler may use, all on the worker thread:
+//! The runtime serves only the whole-frame `waitChange`; its `region` and `element` forms need
+//! `waitTarget`, which gestures.rs names once it serves them. The speech `permissions` actions go
+//! to speech.rs only once `speech::CAPABILITIES` is not empty; until then the permissions thread
+//! answers them `unsupported` as before. `labels` stays `unsupported` (not routed here).
+//!
+//! While a module's `CAPABILITIES` is empty its handler answers `unsupported`, and dispatch.rs
+//! keeps its requests from the session anyway (`module_of`), so nothing changes until the module
+//! names what it serves end to end. Then dispatch.rs routes it and `hello` lists it, with no
+//! edit here.
+//!
+//! A handler returns `Some(reply)` with the whole reply (`id`, `op` and the body) or an
+//! [`error`]; the runtime writes it unless a `cancel` or the stop already answered the request.
+//! It returns `None` only after taking a [`Later`] (its module answers from its own thread) or
+//! after writing the reply itself. An act verb's handler owns every check of its verb, in this
+//! order: `guide_mode` (`session.mode()`), the look (`session.look`), the person, the safety
+//! rules, then the posting gate. Acts and starts never defer: they answer on the worker.
+//!
+//! ## Where a handler runs
+//!
+//! - The **worker** runs every request that needs capture, UI Automation, the observations or
+//!   a one-app share's scope, one at a time in arrival order: `start`, `observe`, `act`,
+//!   `waitChange`, `fly`, `ink`, `facts`, `confirm`, `handoff`, `hitTest`, `apps`, `folders`,
+//!   `windowTargets`, `selectWindow`. A long wait there (a panel's answer, a folder search)
+//!   takes a [`Later`] and runs on the module's own thread, so the worker moves on.
+//! - The **companion** runs `listen`, `speechKey`, `say`, `textWindow`, `showInput` and the
+//!   speech `permissions` actions ([`lane_of`]), so a talk key, a spoken reply or the typing
+//!   field never waits behind an act, a `waitChange` (up to 10 s) or a start. Its `Session` has
+//!   no capture, no UI Automation, no observations and no scope: `look` answers
+//!   `unknown_observation`, `grab` fails and `scene` fails closed (`secure_input`), and a share
+//!   never refuses these ops. State a module shares between the two threads lives in the
+//!   module, behind a lock. Its thread starts only once speech, voice, panels or the text window
+//!   serves something, so this build runs no companion thread.
+//!
+//! ## What a handler may use
 //!
 //! - **Events**: `session.emit(json!({"event": ...}))` writes one event through the pipe writer.
-//!   It must pass the protocol's event reader; one that does not is dropped.
+//!   It must pass the protocol's event reader; one that does not is dropped. Nothing is written
+//!   after the `stop` event. For a module's own threads, `session.events()` gives an [`Events`]:
+//!   cloneable and `Send`, with the same `emit`.
+//! - **Later replies**: `session.later()` gives a [`Later`] for the running request; return
+//!   `None` and answer it from your thread with `later.answer(reply)` (a `say` when the voice
+//!   ends, a `confirm` on the person's click). It stays owed until then; `later.owed()` turns
+//!   false once a cancel or the stop answered it. Dropped unanswered, it is answered `internal`.
+//!   `session.later_exclusive()` is the same for a voice check, which runs alone: every other
+//!   request but `cancel` is `busy` until it is answered, as on the Mac.
+//! - **Notices**: `events.on(name, hook)` registers one hook per module name (a second call
+//!   replaces it; `events.off(name)` removes it). It hears every [`Notice`] on the notices thread
+//!   and must return quickly. `Cancel`: end in-flight work on your threads (a listen, speech
+//!   output, a drag's pacing, an open panel) within [`NOTICE_WITHIN`], and answer a [`Later`]
+//!   that has a cancel answer (`confirm` `cancel`) before returning; every one still owed after
+//!   the hooks is answered `stopped`, as the Mac's `abortPending`. `Stop`: the one stop path
+//!   runs, once; end your threads (the microphone, panel windows) beside the release, within
+//!   [`RELEASE_WITHIN`]. `Microphone`: the pill's microphone button. `State`: each `state`
+//!   while the session runs (`state`, `label`, `transcript`, `recipient`). Work on the worker
+//!   itself ends through `session.cancelled()` instead.
 //! - **The observation and its frame map**: `session.look(id, op, obs)` gives the [`Look`] an
 //!   `obs` id names, or the `unknown_observation` / `stale_observation` error to return. A look
 //!   holds `display`, `map` (a `displays::FrameMap`: `map.to_physical(x, y)` turns frame pixels
 //!   into physical pixels, `map.to_frame(x, y)` back), `table` (the UI Automation elements by
 //!   their `n`), `front` (the window in front when it was taken) and `facts_only` (a `facts`
-//!   look, which never authorizes an effect).
+//!   look, which never authorizes a pointer or key step). `session.keep_facts_look(display,
+//!   front)` keeps a frameless look and returns its `obs` (a launch's app identity).
+//! - **Frames**: `session.display()` is the display a look covers now (the share's, else the one
+//!   `displays::current` picks); `session.grab()` and `session.grab_after(seq, timeout)` give
+//!   its newest masked frame from the share or the display capturer; `session.capturer()` is the
+//!   display capturer (none in a one-app share); `session.policy()` is the exclusion mask.
+//! - **The overlay**: `session.overlay()` locks the overlay handle (`fly`, `ink`, `pill`,
+//!   `hide_mark`, `windows`). Never hold it across a wait: the cancel and the events thread only
+//!   try it. Its thread runs only overlay/mod.rs's commands, so a panel or the text window
+//!   makes its windows on a thread of its own, with the overlay styles (layered, topmost, tool
+//!   window, no activate) and `WDA_EXCLUDEFROMCAPTURE` set and read back (`overlay::affinity`)
+//!   before it shows, and ends that thread on `Notice::Stop`. This process's windows are masked
+//!   from frames by pid as well (`mask::Policy::helper`).
 //! - **Tagged input through the ledger**: `session.live()` gives the running [`Live`]: `input`
 //!   posts tagged SendInput steps, records every down in the held ledger and waits for the hook
 //!   acknowledgement (`Input::act`, `hold_button`, `hold_key`); a stop or cancel releases exactly
@@ -68,11 +139,41 @@
 //!   across a call that can hang. A step that posts no input (a UI Automation call) checks
 //!   `session.cancelled()` instead and holds no gate.
 //! - **Safety before acting**: `session.scene()` reads the input desktop, the front window's
-//!   integrity level, protected and Persi apps, terminals and a focused password field (an
-//!   unreadable focus counts as one); [`act_refusal`] turns it into the refusal to answer, given
-//!   the kind of [`Step`] and the window under a pointer step (`session.target_at(point)`). The
+//!   integrity level, protected and Persi apps, terminals, a focused password field (an
+//!   unreadable focus counts as one) and, in a one-app share, whether the shared app is away or
+//!   another app is in front; [`act_refusal`] turns it into the refusal to answer, given the
+//!   kind of [`Step`] and the window under a pointer step (`session.target_at(point)`). The
 //!   person comes first: refuse `paused` while `live.hooks.paused()` and `person_input` until
 //!   `live.hooks.quiet()`, before any safety read. Looks use [`withheld`].
+//! - **The session**: `session.mode()` (`guide`, `act` or `dry-run`) and `session.speak()`.
+//!
+//! ## One-app share
+//!
+//! dispatch.rs lets a `start` whose share is an app reach the session once share.rs names
+//! `dispatch::ONE_APP_SHARE` in its `CAPABILITIES` (never listed in `hello`). Then:
+//!
+//! 1. **Start.** Before hooks, overlays or capture start, `Session::start` calls
+//!    `share::handle(session, request)` with the start request. It checks the share (the app
+//!    runs, its image path matches, it has a visible window) and installs its [`Scope`] with
+//!    `session.set_scope(..)`, then returns `None` so the start goes on; or it returns
+//!    `Some(error)` to refuse the start, which the runtime writes after putting the phase back.
+//!    `None` with no scope fails the start `internal`. In a one-app share the runtime makes no
+//!    display capture at all: the scope's first frame proves capture works, and a start that
+//!    does not open drops the scope and its captures. A new grant while running must name the
+//!    same share, otherwise `bad_request`, as on the Mac.
+//! 2. **Frames.** `observe`, `facts`, the whole-frame `waitChange` and the grid sampled before
+//!    input read `Scope::display` and `Scope::grab` / `Scope::grab_after` instead of the
+//!    display capturer: the shared app's windows on black at their screen positions, the
+//!    display's size and bounds, with Persi's and protected windows over them masked. Encoding,
+//!    the frame map, staleness and the luma grid are the display's code, unchanged.
+//! 3. **Seeing and acting.** `Scope::away` feeds the scene: `shared_app_away` and `other_app`
+//!    are withheld in the Mac's order, and an act is refused `other_app`; `Scope::admits` marks a
+//!    pointer step over another app's window `other_app` too.
+//! 4. **Leaving the app.** Before any module runs a worker request (every op but `start`), the
+//!    runtime asks `Scope::refuse`: launch, files, folders, visit, place, a pair `arrange`,
+//!    `handoff` and chords that leave the app are refused there with the reply the scope gives
+//!    (an act `refused` `other_app`, `apps` and `folders` empty, `facts` with `openBundle`
+//!    withheld `other_app`), as the Mac's `AgentShare.permits`. Every other request goes on.
 //!
 //! # Stopping
 //!
@@ -84,7 +185,8 @@
 //! writes `{event: "stop", reason, released}` with `released` from those releases (`false` when
 //! they could not be proven in time); flushes the pipe for at most 0.3 s and exits. Later callers
 //! wait for it. The whole path ends within 2 s. No session reply or event follows the stop event;
-//! only dispatch's own `stopped` answers to requests read after it do, as on the Mac.
+//! only dispatch's own `stopped` answers to requests read after it do, as on the Mac. The
+//! modules hear [`Notice::Stop`] beside the release, within the same 1.5 s.
 //!
 //! Decision logic (admission, abort bookkeeping, replies, safety, the luma grid, staleness) is
 //! pure and tested on every OS; Windows calls stay in the `win` part.
@@ -96,11 +198,13 @@ use crate::protocol::Request;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 /// The longest the stop path waits for the release before it reports `released: false`.
 pub const RELEASE_WITHIN: Duration = Duration::from_millis(1500);
+/// The longest a `cancel` waits for the modules' hooks to hear [`Notice::Cancel`].
+pub const NOTICE_WITHIN: Duration = Duration::from_millis(250);
 /// The longest the stop path waits for the pipe writer before it exits.
 pub const FLUSH_WITHIN: Duration = Duration::from_millis(300);
 /// The longest a `cancel` waits for an act that was running to answer, so the cancel itself
@@ -217,19 +321,83 @@ pub fn merge_released(first: &Released, second: &Released) -> Released {
 // ---------------------------------------------------------------------------------------------
 // Requests in flight
 
-/// The requests the worker has not answered, and the one it runs. Whoever takes an entry out
-/// answers it: the worker with its result, or a `cancel` with `stopped`.
+/// The requests the session has not answered, and the act the worker runs. Whoever takes an
+/// entry out answers it: the session with its result, a module with its [`Later`], or a
+/// `cancel` or the stop with `stopped`.
 #[derive(Debug, Default)]
 pub struct Pending {
     entries: BTreeMap<i64, String>,
+    /// The act the worker runs: it answers itself after a cancel. Only acts, so the companion
+    /// never takes the place of a running act here.
     running: Option<i64>,
     /// Cancels read but not answered yet: no later request begins before they release.
     cancels: BTreeSet<i64>,
+    /// Requests a module answers later from its own thread.
+    deferred: BTreeSet<i64>,
+    /// A deferred request that runs alone (a voice check): every other request is `busy`.
+    exclusive: Option<i64>,
 }
 
 impl Pending {
     pub fn add(&mut self, id: i64, op: &str) {
         self.entries.insert(id, op.to_string());
+    }
+
+    /// Takes one entry out, with its deferral.
+    fn take(&mut self, id: i64) -> Option<String> {
+        self.deferred.remove(&id);
+        if self.exclusive == Some(id) {
+            self.exclusive = None;
+        }
+        self.entries.remove(&id)
+    }
+
+    /// The running request stays owed after its handler returns, for its module to answer.
+    /// False for an act or a start (they answer on the worker), twice, or once answered.
+    pub fn defer(&mut self, id: i64, exclusive: bool) -> bool {
+        let deferrable = self
+            .entries
+            .get(&id)
+            .is_some_and(|op| op != "act" && op != "start");
+        if !deferrable || !self.deferred.insert(id) {
+            return false;
+        }
+        if exclusive {
+            self.exclusive = Some(id);
+        }
+        true
+    }
+
+    /// Whether a voice check runs: every other request is `busy`.
+    pub fn exclusive_owed(&self) -> bool {
+        self.exclusive
+            .is_some_and(|id| self.entries.contains_key(&id))
+    }
+
+    /// The session's handler returned `id` without a reply: it is no longer owed, unless its
+    /// module answers it later.
+    pub fn done(&mut self, id: i64) {
+        if self.running == Some(id) {
+            self.running = None;
+        }
+        if !self.deferred.contains(&id) {
+            self.take(id);
+        }
+    }
+
+    /// After a cancel `before` reached the modules: answers `stopped` every deferred request
+    /// before it (and a voice check whatever its id) that its module did not answer, as the
+    /// Mac's `abortPending` ends an abort that did not answer.
+    pub fn settle_deferred(&mut self, before: i64) -> Vec<Value> {
+        let ids: Vec<i64> = self
+            .deferred
+            .iter()
+            .copied()
+            .filter(|id| *id < before || self.exclusive == Some(*id))
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| self.take(id).map(|op| error(id, &op, "stopped")))
+            .collect()
     }
 
     /// Whether a request of this op waits or runs (a second `act` or `observe` is `busy`).
@@ -261,35 +429,40 @@ impl Pending {
         self.cancels.range(..id).next().is_some()
     }
 
-    /// The worker starts `id`. False when a cancel already answered it.
+    /// The session starts `id`. False when a cancel already answered it.
     pub fn begin(&mut self, id: i64) -> bool {
-        let here = self.entries.contains_key(&id);
-        if here {
-            self.running = Some(id);
+        match self.entries.get(&id) {
+            Some(op) => {
+                if op == "act" {
+                    self.running = Some(id);
+                }
+                true
+            }
+            None => false,
         }
-        here
     }
 
-    /// The worker is done with `id`. True when its reply is still owed.
+    /// The session (or a module's [`Later`]) answers `id`. True when its reply is still owed.
     pub fn finish(&mut self, id: i64) -> bool {
         if self.running == Some(id) {
             self.running = None;
         }
-        self.entries.remove(&id).is_some()
+        self.take(id).is_some()
     }
 
     /// A `cancel` with id `before`: answers every earlier request the worker has not finished,
     /// as the Mac helper's `abortPending` does. An act that is running answers itself once its
-    /// input ends, with its real outcome. A start is answered `cancelled`.
+    /// input ends, with its real outcome. A start is answered `cancelled`. A deferred request
+    /// waits for its module's cancel hook ([`Pending::settle_deferred`]).
     pub fn abort_before(&mut self, before: i64, t: f64) -> Vec<Value> {
         let ids: Vec<i64> = self.entries.range(..before).map(|(id, _)| *id).collect();
         let mut out = Vec::new();
         for id in ids {
             let op = self.entries[&id].clone();
-            if op == "act" && self.running == Some(id) {
+            if (op == "act" && self.running == Some(id)) || self.deferred.contains(&id) {
                 continue;
             }
-            self.entries.remove(&id);
+            self.take(id);
             out.push(match op.as_str() {
                 "act" => act_reply(id, "stopped", None, t),
                 "start" => error(id, &op, "cancelled"),
@@ -307,7 +480,7 @@ impl Pending {
         let ids: Vec<i64> = self.entries.range(..before).map(|(id, _)| *id).collect();
         let mut out = Vec::new();
         for id in ids {
-            let Some(op) = self.entries.remove(&id) else {
+            let Some(op) = self.take(id) else {
                 continue;
             };
             out.push(match op.as_str() {
@@ -324,6 +497,8 @@ impl Pending {
     pub fn abort_all(&mut self, t: f64) -> Vec<Value> {
         self.running = None;
         self.cancels.clear();
+        self.deferred.clear();
+        self.exclusive = None;
         std::mem::take(&mut self.entries)
             .into_iter()
             .map(|(id, op)| match op.as_str() {
@@ -359,6 +534,19 @@ pub struct Scene {
     pub denied_front: bool,
     /// A terminal or shell is in front.
     pub terminal_front: bool,
+    /// One app shared: it has no visible window now ([`Away::Gone`]).
+    pub shared_away: bool,
+    /// One app shared: another app is in front ([`Away::OtherApp`]).
+    pub other_app: bool,
+}
+
+/// Why the shared app of a one-app share cannot be seen or used now ([`Scope`]'s `away`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Away {
+    /// It has no visible window: `shared_app_away`.
+    Gone,
+    /// Another app is in front, a protected one too: `other_app`.
+    OtherApp,
 }
 
 /// Whether the focus counts as secure input: a password field, or a focus UI Automation could
@@ -382,8 +570,15 @@ pub fn withheld(s: &Scene) -> Option<&'static str> {
     if s.secure_input {
         return Some("secure_input");
     }
+    if s.shared_away {
+        return Some("shared_app_away");
+    }
     if s.persi_front {
         return Some("persi_front");
+    }
+    // With one app shared, any other app in front is just that, a protected one too (Mac rule).
+    if s.other_app {
+        return Some("other_app");
     }
     if s.denied_front {
         return Some("denied_app");
@@ -428,6 +623,8 @@ pub struct Target {
     pub persi: bool,
     pub denied: bool,
     pub terminal: bool,
+    /// One app shared: the window belongs to another app.
+    pub other_app: bool,
 }
 
 /// What an act is answered instead of posting.
@@ -468,6 +665,11 @@ pub fn act_refusal(
     }
     if s.front_elevated || target.is_some_and(|t| t.elevated) {
         return Some(Refusal::Refused("elevated_target"));
+    }
+    // One app shared: the app gone, another app in front, or a pointer step over another app's
+    // window, before Persi and protected apps as the Mac's share check.
+    if s.shared_away || s.other_app || target.is_some_and(|t| t.other_app) {
+        return Some(Refusal::Refused("other_app"));
     }
     if s.persi_front {
         return Some(Refusal::Refused("persi_front"));
@@ -637,6 +839,202 @@ impl LumaGrid {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Lanes, module notices and later replies
+
+/// The session thread a request runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lane {
+    /// One at a time in arrival order, with capture, UI Automation and the observations.
+    Worker,
+    /// Beside the worker, so a talk key, a spoken reply or a panel never waits behind an act, a
+    /// `waitChange` or a start. No capture, UI Automation or observations.
+    Companion,
+}
+
+/// Where a request of `op` runs. `permissions` reaches the session's lanes only for its speech
+/// actions ([`speech_permission`]).
+pub fn lane_of(op: &str) -> Lane {
+    match op {
+        "listen" | "speechKey" | "say" | "textWindow" | "showInput" | "permissions" => {
+            Lane::Companion
+        }
+        _ => Lane::Worker,
+    }
+}
+
+/// Whether a module serves anything: then its requests reach it.
+pub fn serves(capabilities: &[&str]) -> bool {
+    !capabilities.is_empty()
+}
+
+/// Whether a `permissions` request goes to speech.rs: `voiceCheck`, and `request` for the
+/// microphone, once speech serves something. Every other action, and these before then, stays
+/// on the permissions thread.
+pub fn speech_permission(request: &Request, speech_served: bool) -> bool {
+    let action = request.get("action").and_then(Value::as_str);
+    let name = request.get("name").and_then(Value::as_str);
+    speech_served
+        && (action == Some("voiceCheck")
+            || (action == Some("request") && name == Some("microphone")))
+}
+
+/// What the runtime tells the modules that registered with [`Events::on`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Notice {
+    /// A `cancel` was read: end in-flight work on your own threads within [`NOTICE_WITHIN`], and
+    /// answer a [`Later`] that has a cancel answer before returning. Every one still owed after
+    /// the hooks is answered `stopped`.
+    Cancel,
+    /// The one stop path runs, once: end your threads beside the release, within
+    /// [`RELEASE_WITHIN`]. Every request still owed is answered `stopped` after it.
+    Stop,
+    /// The pill's microphone button was clicked.
+    Microphone,
+    /// A `state` while the session runs: its `state`, `label`, `transcript` and `recipient`.
+    State(Value),
+}
+
+type Hook = Arc<dyn Fn(&Notice) + Send + Sync>;
+type Delivery = (Notice, mpsc::Sender<()>);
+
+/// The modules' hooks and the one thread that calls them, in order.
+#[derive(Default)]
+pub(crate) struct Notices {
+    hooks: Arc<Mutex<Vec<(&'static str, Hook)>>>,
+    tx: Mutex<Option<mpsc::Sender<Delivery>>>,
+}
+
+impl Notices {
+    fn on(&self, name: &'static str, hook: Hook) {
+        let mut hooks = lock(&self.hooks);
+        match hooks.iter_mut().find(|(n, _)| *n == name) {
+            Some(slot) => slot.1 = hook,
+            None => hooks.push((name, hook)),
+        }
+    }
+
+    fn off(&self, name: &'static str) {
+        lock(&self.hooks).retain(|(n, _)| *n != name);
+    }
+
+    /// Hands `notice` to every hook on the notices thread. The receiver hears once they all
+    /// returned, and is closed at once when the thread cannot run. `None`: no hook to wait for.
+    fn send(&self, notice: Notice) -> Option<mpsc::Receiver<()>> {
+        if lock(&self.hooks).is_empty() {
+            return None;
+        }
+        let (ack, done) = mpsc::channel();
+        let mut tx = lock(&self.tx);
+        if tx.is_none() {
+            let (sender, deliveries) = mpsc::channel::<Delivery>();
+            let hooks = self.hooks.clone();
+            let thread = std::thread::Builder::new()
+                .name("persi-session-notices".into())
+                .spawn(move || {
+                    for (notice, ack) in deliveries {
+                        let now: Vec<Hook> = lock(&hooks).iter().map(|(_, h)| h.clone()).collect();
+                        for hook in now {
+                            hook(&notice);
+                        }
+                        let _ = ack.send(());
+                    }
+                });
+            if thread.is_ok() {
+                *tx = Some(sender);
+            }
+        }
+        let sent = tx.as_ref().is_some_and(|t| t.send((notice, ack)).is_ok());
+        if !sent {
+            // The thread is gone (a hook panicked): the next notice starts another.
+            *tx = None;
+        }
+        Some(done)
+    }
+
+    /// No more notices: the thread ends and the hooks, and what they hold, are let go.
+    fn close(&self) {
+        lock(&self.tx).take();
+        lock(&self.hooks).clear();
+    }
+}
+
+/// Waits until `deadline` for a notice's hooks; true when they all returned in time.
+fn heard(done: Option<mpsc::Receiver<()>>, deadline: Instant) -> bool {
+    done.is_none_or(|rx| {
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .is_ok()
+    })
+}
+
+/// A module's handle on the session for its own threads: cloneable and `Send`.
+#[derive(Clone)]
+pub struct Events {
+    shared: Arc<Shared>,
+}
+
+impl Events {
+    /// Writes one event through the pipe writer. It must pass the protocol's event reader (one
+    /// that does not is dropped); nothing is written after the `stop` event.
+    pub fn emit(&self, event: Value) {
+        self.shared.send(&event);
+    }
+
+    /// Registers `hook` under `name` for every [`Notice`], replacing an earlier hook of that
+    /// name. Hooks run on the notices thread in registration order and must return quickly.
+    pub fn on(&self, name: &'static str, hook: impl Fn(&Notice) + Send + Sync + 'static) {
+        self.shared.notices.on(name, Arc::new(hook));
+    }
+
+    /// Removes the hook registered under `name`.
+    pub fn off(&self, name: &'static str) {
+        self.shared.notices.off(name);
+    }
+
+    /// Whether the stop has begun: end your loops.
+    pub fn stopping(&self) -> bool {
+        self.shared.latch.tripped()
+    }
+}
+
+/// A request its module answers later, from its own thread (`Session::later`). It stays owed
+/// until then: a cancel tells the modules ([`Notice::Cancel`]) and then answers it `stopped`, the
+/// stop answers it `stopped`, and a reply after either is dropped. Dropped unanswered, it is
+/// answered `internal`, so the desktop never waits forever.
+pub struct Later {
+    shared: Arc<Shared>,
+    id: i64,
+    op: String,
+    answered: bool,
+}
+
+impl Later {
+    pub fn id(&self) -> i64 {
+        self.id
+    }
+
+    /// False once a cancel or the stop answered it: end the work.
+    pub fn owed(&self) -> bool {
+        lock(&self.shared.pending).contains(self.id)
+    }
+
+    /// Answers it with the whole reply (`id`, `op` and the body), unless a cancel or the stop
+    /// already did.
+    pub fn answer(mut self, reply: Value) {
+        self.answered = true;
+        self.shared.finish(self.id, &reply);
+    }
+}
+
+impl Drop for Later {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.shared
+                .finish(self.id, &error(self.id, &self.op, "internal"));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The stop latch
 
 /// Lets one caller run the stop and the others wait for it.
@@ -695,6 +1093,8 @@ pub(crate) struct Shared {
     answered: Condvar,
     /// The stop event was written: no session reply or event may follow it.
     stop_sent: Mutex<bool>,
+    /// The modules' hooks.
+    notices: Notices,
     #[cfg(windows)]
     hub: win::Hub,
 }
@@ -728,11 +1128,15 @@ impl Shared {
         *sent = true;
     }
 
-    /// One request for the worker: `busy` for a second act or observe; otherwise owed from now
-    /// on, and a start moves the phase from ready to starting.
+    /// One request for the session: `busy` while a voice check runs and for a second act or
+    /// observe; otherwise owed from now on, and a start moves the phase from ready to starting.
     #[cfg_attr(not(windows), allow(dead_code))]
     fn admit(&self, id: i64, op: &str) -> Result<(), Value> {
         let mut pending = lock(&self.pending);
+        // A voice check runs alone, as on the Mac: every other request waits for its end.
+        if pending.exclusive_owed() {
+            return Err(error(id, op, "busy"));
+        }
         if (op == "act" || op == "observe") && pending.has(op) {
             return Err(error(id, op, "busy"));
         }
@@ -826,11 +1230,39 @@ impl Shared {
     }
 
     /// Answers `id` with `reply` unless a cancel already did.
-    #[cfg_attr(not(windows), allow(dead_code))]
     fn finish(&self, id: i64, reply: &Value) {
         let mut pending = lock(&self.pending);
         if pending.finish(id) {
             self.send(reply);
+        }
+        drop(pending);
+        self.answered.notify_all();
+    }
+
+    /// Keeps the running request `id` owed after its handler returns, for its module to answer
+    /// from its own thread. `None` for an act or a start, twice, or once answered.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn defer(self: &Arc<Self>, id: i64, op: &str, exclusive: bool) -> Option<Later> {
+        lock(&self.pending).defer(id, exclusive).then(|| Later {
+            shared: self.clone(),
+            id,
+            op: op.to_string(),
+            answered: false,
+        })
+    }
+
+    /// The part of a `cancel` `id` that reaches the modules: their hooks hear
+    /// [`Notice::Cancel`] (until `deadline`, at most [`NOTICE_WITHIN`]), then every deferred
+    /// request before it they did not answer is answered `stopped`.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn cancel_modules(&self, id: i64, deadline: Instant) {
+        heard(
+            self.notices.send(Notice::Cancel),
+            (Instant::now() + NOTICE_WITHIN).min(deadline),
+        );
+        let mut pending = lock(&self.pending);
+        for reply in pending.settle_deferred(id) {
+            self.send(&reply);
         }
         drop(pending);
         self.answered.notify_all();
@@ -860,7 +1292,13 @@ impl Shared {
             return;
         }
         *lock(&self.phase) = Phase::Stopped;
+        // The modules end their threads (the microphone, panels) beside the release, within
+        // the same bound, so the path still ends within 2 s.
+        let began = Instant::now();
+        let notified = self.notices.send(Notice::Stop);
         let release = self.release_for_stop();
+        heard(notified, began + RELEASE_WITHIN);
+        self.notices.close();
         {
             let mut pending = lock(&self.pending);
             for reply in pending.abort_all(crate::hooks::helper_time()) {
@@ -933,6 +1371,7 @@ impl Runtime {
             pending: Mutex::new(Pending::default()),
             answered: Condvar::new(),
             stop_sent: Mutex::new(false),
+            notices: Notices::default(),
             #[cfg(windows)]
             hub: win::Hub::default(),
         });
@@ -943,6 +1382,13 @@ impl Runtime {
 
     pub fn stopper(&self) -> Stopper {
         Stopper {
+            shared: self.shared.clone(),
+        }
+    }
+
+    /// The modules' handle on this session, as `Session::events` gives it.
+    pub fn events(&self) -> Events {
+        Events {
             shared: self.shared.clone(),
         }
     }
@@ -991,7 +1437,7 @@ impl Runtime {
 }
 
 #[cfg(windows)]
-pub use self::win::{Handler, Live, Look, Reply, Session};
+pub use self::win::{Front, Handler, Live, Look, Reply, Scope, Session};
 
 #[cfg(windows)]
 mod win {
@@ -1005,7 +1451,7 @@ mod win {
     use crate::uia::{Table, Uia};
     use crate::{access, integrity, protocol, session};
     use std::sync::atomic::{AtomicI64, AtomicU64};
-    use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
     use std::thread::JoinHandle;
     use windows::Win32::Foundation::{HWND, POINT};
     use windows::Win32::Graphics::Gdi::HMONITOR;
@@ -1018,18 +1464,68 @@ mod win {
     /// The one signature every module of the session implements.
     pub type Handler = fn(&mut Session, &Request) -> Reply;
 
-    /// Every op the session serves, by its handler. A later module adds one arm here.
+    /// Every op the session serves, by its handler, as dispatch.rs `module_of` names the module.
+    /// A module's arm is here before it serves anything; dispatch.rs keeps its requests away
+    /// until it names its capabilities.
     fn handler(request: &Request) -> Option<Handler> {
+        let targeted = request.get("region").is_some() || request.get("element").is_some();
         Some(match request.op.as_str() {
             "start" => Session::start,
             "observe" => Session::observe,
             "act" => Session::act,
+            // The region and element forms are gestures.rs's (`waitTarget`).
+            "waitChange" if targeted => crate::gestures::handle,
             "waitChange" => Session::wait_change,
             "fly" => Session::fly,
             "ink" => Session::ink,
+            // A launch's app identity is apps.rs's (`openBundle` needs `apps`).
+            "facts" if request.get("openBundle").is_some() => crate::apps::handle,
             "facts" => Session::facts,
+            "apps" | "folders" => crate::apps::handle,
+            "hitTest" => crate::gestures::handle,
+            "windowTargets" | "selectWindow" => crate::winlist::handle,
+            "confirm" | "handoff" | "showInput" => crate::overlay::panels::handle,
+            "textWindow" => crate::overlay::text_window::handle,
+            // `permissions` arrives here only for its speech actions (`speech_permission`).
+            "listen" | "speechKey" | "permissions" => crate::speech::handle,
+            "say" => crate::speech::voice::handle,
             _ => return None,
         })
+    }
+
+    /// The module of an act verb the runtime does not serve itself. Its handler owns every
+    /// check of the verb (see the seam above).
+    fn act_handler(verb: &str) -> Option<Handler> {
+        Some(match verb {
+            "open" | "openFolder" | "openFile" | "visit" => crate::apps::handle,
+            "arrange" | "window" | "place" => crate::layout::handle,
+            "drag" | "draw" => crate::gestures::handle,
+            _ => return None,
+        })
+    }
+
+    /// A one-app share, built by share.rs and installed at `start` with `Session::set_scope`.
+    /// The runtime asks it at the points the seam above names; everything else is the same as
+    /// a screen share. It lives in the worker's `Session` and every method runs on the worker,
+    /// so it needs no `Send`.
+    pub trait Scope {
+        /// Refuses a request that would leave the shared app, before its module runs, with the
+        /// whole reply (an act `refused` `other_app`, `apps` and `folders` empty, `facts` with
+        /// `openBundle` withheld `other_app`, a `handoff`). `None` lets it run. Asked for every
+        /// worker op but `start`; the companion's ops are never refused.
+        fn refuse(&self, request: &Request) -> Option<Value>;
+        /// Why the shared app cannot be seen or used with `front` in front, or `None`.
+        fn away(&self, front: Option<&Front>) -> Option<Away>;
+        /// Whether a window of process `pid` is the shared app's (a pointer step's target).
+        fn admits(&self, pid: u32) -> bool;
+        /// The display the shared frame covers.
+        fn display(&mut self) -> Option<Display>;
+        /// The shared app's windows on black at their screen positions: the display's size and
+        /// bounds, with Persi's and protected windows over them masked, numbered like a display
+        /// capture's frames (`seq` from 1).
+        fn grab(&mut self) -> Result<Frame, CaptureError>;
+        /// A frame newer than `seq` within `timeout`, for `waitChange`.
+        fn grab_after(&mut self, seq: u64, timeout: Duration) -> Result<Frame, CaptureError>;
     }
 
     pub(crate) enum Signal {
@@ -1049,6 +1545,8 @@ mod win {
     #[derive(Default)]
     pub(crate) struct Hub {
         jobs: Mutex<Option<Sender<Request>>>,
+        /// The companion's requests ([`Lane::Companion`]).
+        quick: Mutex<Option<Sender<Request>>>,
         control: Mutex<Option<Sender<Request>>>,
         signals: Mutex<Option<Sender<Signal>>>,
         signal_rx: Mutex<Option<Receiver<Signal>>>,
@@ -1061,6 +1559,9 @@ mod win {
         /// Held while SendInput posts (bounded), so the stop can wait for an act admitted before
         /// it and release once more after it.
         gate: Mutex<()>,
+        /// The running session's mode and `speak` flag, for both lanes (empty before a start).
+        mode: Mutex<String>,
+        speak: AtomicBool,
         threads: Mutex<Vec<JoinHandle<()>>>,
     }
 
@@ -1080,7 +1581,21 @@ mod win {
         std::thread::Builder::new().name(name.into()).spawn(f).ok()
     }
 
-    /// Starts the worker and the control thread; the events thread starts at `hello`.
+    /// Whether a module of the companion's lane serves anything: only then does its thread run,
+    /// and only then does dispatch hand it a request.
+    fn companion_served() -> bool {
+        [
+            crate::speech::CAPABILITIES,
+            crate::speech::voice::CAPABILITIES,
+            crate::overlay::panels::CAPABILITIES,
+            crate::overlay::text_window::CAPABILITIES,
+        ]
+        .into_iter()
+        .any(serves)
+    }
+
+    /// Starts the worker, the companion (once its lane serves something) and the control
+    /// thread; the events thread starts at `hello`.
     pub(super) fn spawn(shared: &Arc<Shared>) {
         let (jobs, job_rx) = mpsc::channel::<Request>();
         let (control, control_rx) = mpsc::channel::<Request>();
@@ -1094,6 +1609,14 @@ mod win {
         threads.extend(named("persi-session-worker", move || {
             Session::new(s).run(job_rx)
         }));
+        if companion_served() {
+            let (quick, quick_rx) = mpsc::channel::<Request>();
+            *lock(&shared.hub.quick) = Some(quick);
+            let s = shared.clone();
+            threads.extend(named("persi-session-companion", move || {
+                Session::new(s).run(quick_rx)
+            }));
+        }
         let s = shared.clone();
         threads.extend(named("persi-session-control", move || {
             for request in control_rx {
@@ -1120,7 +1643,11 @@ mod win {
         let (id, op) = (request.id, request.op.clone());
         match op.as_str() {
             "state" => return state(shared, &request),
-            "permissions" => {
+            "permissions" if !speech_permission(&request, serves(crate::speech::CAPABILITIES)) => {
+                if lock(&shared.pending).exclusive_owed() {
+                    // A voice check runs alone.
+                    return shared.send(&error(id, "permissions", "busy"));
+                }
                 let s = shared.clone();
                 let _ = named("persi-session-permissions", move || {
                     let reply = permissions(&request);
@@ -1150,7 +1677,11 @@ mod win {
         if let Err(busy) = shared.admit(id, &op) {
             return shared.send(&busy);
         }
-        let sent = lock(&shared.hub.jobs)
+        let lane = match lane_of(&op) {
+            Lane::Worker => &shared.hub.jobs,
+            Lane::Companion => &shared.hub.quick,
+        };
+        let sent = lock(lane)
             .as_ref()
             .is_some_and(|tx| tx.send(request).is_ok());
         if !sent {
@@ -1176,6 +1707,10 @@ mod win {
             live.hooks.set_working(state == "working", pointer());
         }
         shared.hub.signal(Signal::State(state, label));
+        // The text window shows the transcript; nothing waits for the modules here.
+        let _ = shared
+            .notices
+            .send(Notice::State(Value::Object(request.value.clone())));
     }
 
     fn pointer() -> Option<(f64, f64)> {
@@ -1183,7 +1718,7 @@ mod win {
     }
 
     /// `permissions`: `check` reads the report; `openPane` opens the microphone's Settings page;
-    /// `request`, `reveal` and `voiceCheck` are not served (speech is not built).
+    /// `reveal` is not served, nor `request` and `voiceCheck` until speech.rs takes them.
     fn permissions(request: &Request) -> Value {
         let id = request.id;
         let report = || json!({"id": id, "op": "permissions", "permissions": access::report()});
@@ -1218,6 +1753,9 @@ mod win {
             }
         }
         let deadline = Instant::now() + CANCEL_WAIT;
+        // The modules end their own work (a listen, speech output, an open panel) and answer
+        // what they can; their deferred requests still owed are answered `stopped`.
+        shared.cancel_modules(id, deadline);
         let mut pending = lock(&shared.pending);
         while pending.owed_before(id) {
             // Again and again: an act that read Input's cancel count just after the reader's
@@ -1302,7 +1840,9 @@ mod win {
     /// Ends the session's threads once the stop ran and the exit returned (tests only).
     pub(super) fn teardown(shared: &Arc<Shared>) {
         lock(&shared.hub.jobs).take();
+        lock(&shared.hub.quick).take();
         lock(&shared.hub.control).take();
+        shared.notices.close();
         lock(&shared.hub.signals).take();
         lock(&shared.hub.signal_rx).take();
         let threads: Vec<JoinHandle<()>> = lock(&shared.hub.threads).drain(..).collect();
@@ -1367,8 +1907,12 @@ mod win {
                 && let Ok(overlay) = live.overlay.try_lock()
             {
                 while let Ok(event) = overlay.events().try_recv() {
-                    if event == OverlayEvent::Stop {
-                        stop = Some("stop_button");
+                    match event {
+                        OverlayEvent::Stop => stop = Some("stop_button"),
+                        // For speech.rs; nothing waits for it here.
+                        OverlayEvent::Microphone => {
+                            let _ = shared.notices.send(Notice::Microphone);
+                        }
                     }
                 }
             }
@@ -1499,7 +2043,8 @@ mod win {
         ((helper_time() - ms).max(0.0) * 10.0).round() / 10.0
     }
 
-    /// The worker: everything that runs one request at a time on one thread.
+    /// One lane of the session: the worker's runs one request at a time on one thread and owns
+    /// capture, UI Automation and the observations; the companion's has none of them.
     pub struct Session {
         shared: Arc<Shared>,
         uia: Option<Uia>,
@@ -1511,6 +2056,10 @@ mod win {
         /// The id of the request running now.
         request: i64,
         capture_ok: bool,
+        /// A one-app share's scope, from `start`.
+        scope: Option<Box<dyn Scope>>,
+        /// The running session's share, so a new grant cannot change it.
+        share: Option<Value>,
     }
 
     impl Session {
@@ -1525,6 +2074,8 @@ mod win {
                 mode: "guide".into(),
                 request: 0,
                 capture_ok: false,
+                scope: None,
+                share: None,
             }
         }
 
@@ -1537,15 +2088,24 @@ mod win {
                 if !self.shared.begin(id, &request.op) {
                     continue;
                 }
-                let reply = match handler(&request) {
-                    Some(handle) => handle(&mut self, &request),
-                    None => Some(error(id, &request.op, "unsupported")),
+                // The companion sees the session the worker started.
+                self.live = self.shared.hub.live();
+                // A one-app share refuses what would leave the app before any module runs.
+                let refused = match (&self.scope, request.op.as_str()) {
+                    (Some(scope), op) if op != "start" => scope.refuse(&request),
+                    _ => None,
+                };
+                let reply = match (refused, handler(&request)) {
+                    (Some(refused), _) => Some(refused),
+                    (None, Some(handle)) => handle(&mut self, &request),
+                    (None, None) => Some(error(id, &request.op, "unsupported")),
                 };
                 match reply {
                     Some(reply) => self.shared.finish(id, &reply),
                     None => {
-                        // The handler answered, or a cancel did: make sure nothing stays owed.
-                        lock(&self.shared.pending).finish(id);
+                        // The handler answered, a cancel did, or its module answers later: make
+                        // sure nothing else stays owed.
+                        lock(&self.shared.pending).done(id);
                         self.shared.answered.notify_all();
                     }
                 }
@@ -1559,9 +2119,125 @@ mod win {
             self.shared.send(&event);
         }
 
+        /// The handle a module keeps for its own threads: events and notices.
+        pub fn events(&self) -> Events {
+            Events {
+                shared: self.shared.clone(),
+            }
+        }
+
+        /// The running request stays owed after the handler returns `None`; its module answers
+        /// it with the [`Later`]. `None` for an act or a start, or when already taken.
+        pub fn later(&self) -> Option<Later> {
+            self.defer(false)
+        }
+
+        /// As `later`, for a voice check: every other request but `cancel` is `busy` until it is
+        /// answered.
+        pub fn later_exclusive(&self) -> Option<Later> {
+            self.defer(true)
+        }
+
+        fn defer(&self, exclusive: bool) -> Option<Later> {
+            let op = lock(&self.shared.pending)
+                .entries
+                .get(&self.request)
+                .cloned()?;
+            self.shared.defer(self.request, &op, exclusive)
+        }
+
         /// The running session's input, hooks and overlay.
         pub fn live(&self) -> Option<&Live> {
             self.live.as_deref()
+        }
+
+        /// The overlay handle of the running session. Never hold it across a wait.
+        pub fn overlay(&self) -> Option<MutexGuard<'_, Overlay>> {
+            self.live.as_ref().map(|l| lock(&l.overlay))
+        }
+
+        /// `guide`, `act` or `dry-run`: the running session's mode (`guide` before a start).
+        pub fn mode(&self) -> String {
+            let mode = lock(&self.shared.hub.mode).clone();
+            if mode.is_empty() {
+                "guide".into()
+            } else {
+                mode
+            }
+        }
+
+        /// The start's `speak` flag: spoken replies are on for this session.
+        pub fn speak(&self) -> bool {
+            self.shared.hub.speak.load(Ordering::SeqCst)
+        }
+
+        fn set_mode(&mut self, mode: &str, speak: bool) {
+            self.mode = mode.to_string();
+            *lock(&self.shared.hub.mode) = mode.to_string();
+            self.shared.hub.speak.store(speak, Ordering::SeqCst);
+        }
+
+        /// Installs a one-app share's scope: only from `share::handle` during a start, before
+        /// the session opens. False otherwise, and the scope is dropped.
+        pub fn set_scope(&mut self, scope: Box<dyn Scope>) -> bool {
+            let opening = self.live.is_none() && lock(&self.shared.pending).has("start");
+            if opening {
+                self.scope = Some(scope);
+            }
+            opening
+        }
+
+        /// The one-app share's scope, or `None` for a screen share.
+        pub fn scope(&self) -> Option<&dyn Scope> {
+            self.scope.as_deref()
+        }
+
+        /// The display a look covers now: the share's, else the one `displays::current` picks.
+        pub fn display(&mut self) -> Option<Display> {
+            match self.scope.as_mut() {
+                Some(scope) => scope.display(),
+                None => displays::current(),
+            }
+        }
+
+        /// The display capturer: `None` before a start, on the companion and in a one-app share.
+        pub fn capturer(&mut self) -> Option<&mut Capturer> {
+            self.capturer.as_mut()
+        }
+
+        /// The newest masked frame: the share's, else the display capturer's.
+        pub fn grab(&mut self) -> Result<Frame, CaptureError> {
+            match (self.scope.as_mut(), self.capturer.as_mut()) {
+                (Some(scope), _) => scope.grab(),
+                (None, Some(capturer)) => capturer.grab(),
+                (None, None) => Err(CaptureError::Api("no capture".into())),
+            }
+        }
+
+        /// A frame newer than `seq` within `timeout`, from the same source as `grab`.
+        pub fn grab_after(&mut self, seq: u64, timeout: Duration) -> Result<Frame, CaptureError> {
+            match (self.scope.as_mut(), self.capturer.as_mut()) {
+                (Some(scope), _) => scope.grab_after(seq, timeout),
+                (None, Some(capturer)) => capturer.grab_after(seq, timeout),
+                (None, None) => Err(CaptureError::Api("no capture".into())),
+            }
+        }
+
+        /// Keeps a frameless look of `display` with `front` in front, and returns its `obs`. It
+        /// never authorizes a pointer or key step (`facts_only`).
+        pub fn keep_facts_look(&mut self, display: Display, front: Front) -> String {
+            let map = display.frame_map();
+            let inputs = self.live.as_ref().map(|l| l.hooks.inputs()).unwrap_or(0);
+            self.looks.add(Look {
+                display,
+                map,
+                table: None,
+                front,
+                inputs,
+                created: Instant::now(),
+                displays: self.shared.hub.displays.load(Ordering::SeqCst),
+                facts_only: true,
+            })
         }
 
         /// The posting gate, or `None` when a cancel or the stop came after this request.
@@ -1627,6 +2303,7 @@ mod win {
                 }
                 None => (false, false, false),
             };
+            let away = self.scope.as_ref().and_then(|s| s.away(front.as_ref()));
             let scene = Scene {
                 capture: self.capture_ok,
                 default_desktop,
@@ -1635,6 +2312,8 @@ mod win {
                 persi_front,
                 denied_front,
                 terminal_front,
+                shared_away: away == Some(Away::Gone),
+                other_app: away == Some(Away::OtherApp),
             };
             (scene, front)
         }
@@ -1667,12 +2346,14 @@ mod win {
                 persi,
                 denied: !persi && protocol::is_denied_windows_app(&app),
                 terminal: protocol::is_windows_terminal_app(&app),
+                other_app: self.scope.as_ref().is_some_and(|s| !s.admits(pid)),
             }
         }
 
         // --- Capture --------------------------------------------------------------------
 
-        fn policy(&self) -> Policy {
+        /// What frames mask: this helper's and Persi's windows and every protected app.
+        pub fn policy(&self) -> Policy {
             let parent = self.shared.options.parent_pid;
             if self.shared.options.own_windows_ordinary {
                 Policy {
@@ -1685,8 +2366,15 @@ mod win {
             }
         }
 
-        /// The newest masked frame of `display`, starting its capture when needed.
+        /// The newest masked frame of `display`, starting its capture when needed; in a one-app
+        /// share the scope's frame of its own display.
         fn frame(&mut self, display: &Display) -> Result<Frame, &'static str> {
+            if let Some(scope) = self.scope.as_mut() {
+                return scope.grab().map_err(|e| match e {
+                    CaptureError::Unsupported => "no_permission",
+                    _ => "no_frame",
+                });
+            }
             if self.capturer.as_ref().map(Capturer::display) != Some(display) {
                 self.capturer = None;
                 match Capturer::new(display.clone(), self.policy()) {
@@ -1725,8 +2413,7 @@ mod win {
 
         /// A grid of the screen just before input posts, for the change wait after it.
         fn sample_before_input(&mut self) {
-            let frame = self.capturer.as_mut().map(Capturer::grab);
-            if let Some(Ok(frame)) = frame {
+            if let Ok(frame) = self.grab() {
                 self.remember(&frame);
             }
         }
@@ -1734,19 +2421,32 @@ mod win {
         // --- Handlers -------------------------------------------------------------------
 
         fn start(&mut self, request: &Request) -> Reply {
+            let reply = self.open(request);
+            if self.live.is_none() {
+                // A start that did not open the session keeps no share and no window capture.
+                self.scope = None;
+            }
+            reply
+        }
+
+        fn open(&mut self, request: &Request) -> Reply {
             let id = request.id;
             let mode = request
                 .get("mode")
                 .and_then(Value::as_str)
                 .unwrap_or("guide")
                 .to_string();
+            let speak = request.get("speak") == Some(&Value::Bool(true));
             let report = access::report();
             if self.live.is_some() {
                 // A new grant while running: the same share, a mode the permissions allow.
+                if request.get("share") != self.share.as_ref() {
+                    return Some(error(id, "start", "bad_request"));
+                }
                 if !ready(&mode, &report) {
                     return Some(error(id, "start", "no_permission"));
                 }
-                self.mode = mode;
+                self.set_mode(&mode, speak);
                 return Some(json!({"id": id, "op": "start", "started": true}));
             }
             let shared = self.shared.clone();
@@ -1756,6 +2456,22 @@ mod win {
             };
             if !ready(&mode, &report) {
                 return fail("no_permission");
+            }
+            self.scope = None;
+            let app = request
+                .get("share")
+                .and_then(|s| s.get("kind"))
+                .and_then(Value::as_str)
+                == Some("app");
+            if app {
+                // share.rs checks the shared app and installs its scope before anything starts.
+                if let Some(refusal) = crate::share::handle(self, request) {
+                    shared.abandon_start(id);
+                    return Some(refusal);
+                }
+                if self.scope.is_none() {
+                    return fail("internal");
+                }
             }
             let Ok((hooks, hook_events)) = Hooks::install() else {
                 return fail("no_permission");
@@ -1777,17 +2493,21 @@ mod win {
                 return fail("internal");
             };
             self.capturer = None;
-            let capturer = match Capturer::new(display, self.policy()) {
-                Ok(c) => c,
-                Err(CaptureError::Unsupported) => return fail("no_permission"),
-                Err(_) => return fail("internal"),
+            // The first frame, masked: capture and the exclusion mask work. A one-app share
+            // makes no display capture: the scope's own first frame proves it.
+            let first = if let Some(scope) = self.scope.as_mut() {
+                scope.grab()
+            } else {
+                let capturer = match Capturer::new(display, self.policy()) {
+                    Ok(c) => c,
+                    Err(CaptureError::Unsupported) => return fail("no_permission"),
+                    Err(_) => return fail("internal"),
+                };
+                self.capturer.insert(capturer).grab()
             };
-            self.capturer = Some(capturer);
-            // The first frame, masked: capture and the exclusion mask work.
-            let first = self.capturer.as_mut().map(Capturer::grab);
             match first {
-                Some(Ok(frame)) => self.remember(&frame),
-                _ => {
+                Ok(frame) => self.remember(&frame),
+                Err(_) => {
                     self.capturer = None;
                     return fail("internal");
                 }
@@ -1823,7 +2543,10 @@ mod win {
             }
             *lock(&self.shared.hub.live) = Some(live.clone());
             self.live = Some(live);
+            *lock(&self.shared.hub.mode) = mode.clone();
+            self.shared.hub.speak.store(speak, Ordering::SeqCst);
             self.mode = mode;
+            self.share = request.get("share").cloned();
             self.shared.set_phase(Phase::Started);
             let shared = self.shared.clone();
             let thread = named("persi-session-hooks", move || {
@@ -1855,7 +2578,7 @@ mod win {
             if let Some(reason) = withheld(&scene) {
                 return withheld_reply(reason);
             }
-            let Some(display) = displays::current() else {
+            let Some(display) = self.display() else {
                 return withheld_reply("no_display");
             };
             let frame = match self.frame(&display) {
@@ -1920,7 +2643,7 @@ mod win {
             if let Some(reason) = withheld(&scene) {
                 return Some(json!({"id": id, "op": "facts", "withheld": reason}));
             }
-            let Some(display) = displays::current() else {
+            let Some(display) = self.display() else {
                 return Some(json!({"id": id, "op": "facts", "withheld": "no_display"}));
             };
             let map = display.frame_map();
@@ -1930,18 +2653,8 @@ mod win {
                 .and_then(Uia::focused)
                 .map(|f| f.json())
                 .unwrap_or(Value::Null);
-            let inputs = self.live.as_ref().map(|l| l.hooks.inputs()).unwrap_or(0);
             let reply_front = front.clone();
-            let obs = self.looks.add(Look {
-                display,
-                map,
-                table: None,
-                front: front.unwrap_or_default(),
-                inputs,
-                created: Instant::now(),
-                displays: self.shared.hub.displays.load(Ordering::SeqCst),
-                facts_only: true,
-            });
+            let obs = self.keep_facts_look(display, front.unwrap_or_default());
             Some(json!({
                 "id": id,
                 "op": "facts",
@@ -1959,6 +2672,10 @@ mod win {
             let null = Value::Null;
             let command = request.get("command").unwrap_or(&null);
             let verb = command.get("verb").and_then(Value::as_str).unwrap_or("");
+            if let Some(handle) = act_handler(verb) {
+                // A module's verb: its handler owns every check, `guide_mode` first.
+                return handle(self, request);
+            }
             let obs = request.get("obs").and_then(Value::as_str).unwrap_or("");
             let dry = request
                 .get("dryRun")
@@ -1969,7 +2686,6 @@ mod win {
             }
             let simulate = dry || self.mode == "dry-run";
             let Some(step) = step_of(verb) else {
-                // A later module's verb registers here, e.g. `"open" => crate::apps::act(..)`.
                 return Some(error(id, "act", "unsupported"));
             };
             let (map, front_pid, inputs, facts_only) = match self.look(id, "act", obs) {
@@ -2127,13 +2843,14 @@ mod win {
                     // A cancel or the stop answered it.
                     return None;
                 }
-                let Some(capturer) = self.capturer.as_mut() else {
+                if self.scope.is_none() && self.capturer.is_none() {
                     return lost();
-                };
+                }
                 let left = deadline.saturating_duration_since(Instant::now());
+                // The share's frames in a one-app share, else the display capturer's.
                 let got = match seq {
-                    None => capturer.grab(),
-                    Some(s) => capturer.grab_after(s, left.min(Duration::from_millis(100))),
+                    None => self.grab(),
+                    Some(s) => self.grab_after(s, left.min(Duration::from_millis(100))),
                 };
                 match got {
                     Ok(frame) => {
@@ -2912,5 +3629,257 @@ mod tests {
         assert_eq!(records[0]["op"], "hello");
         assert_eq!(records[1]["event"], "stop");
         assert_eq!(records[2], error(2, "observe", "stopped"));
+    }
+
+    /// A request whose handler returned and left its module to answer it.
+    fn deferred(shared: &Arc<Shared>, id: i64, op: &str, exclusive: bool) -> Later {
+        assert!(shared.admit(id, op).is_ok());
+        assert!(shared.begin(id, op));
+        let later = shared.defer(id, op, exclusive).expect("deferred");
+        lock(&shared.pending).done(id);
+        later
+    }
+
+    #[test]
+    fn a_module_answers_later_from_its_own_thread() {
+        let (runtime, rx) = host_runtime();
+        let shared = runtime.shared.clone();
+        let later = deferred(&shared, 2, "listen", false);
+        assert!(later.owed(), "still owed after its handler returned");
+        assert!(shared.defer(2, "listen", false).is_none(), "once");
+        let listening = json!({"id": 2, "op": "listen", "listening": true});
+        let reply = listening.clone();
+        std::thread::spawn(move || later.answer(reply))
+            .join()
+            .unwrap();
+        assert_eq!(records(&rx), [listening]);
+        // Dropped unanswered: `internal`, so the desktop never waits forever.
+        drop(deferred(&shared, 3, "textWindow", false));
+        assert_eq!(records(&rx), [error(3, "textWindow", "internal")]);
+        // An act and a start answer on the worker.
+        assert!(shared.admit(4, "act").is_ok());
+        assert!(shared.defer(4, "act", false).is_none());
+        // A handler that returned nothing and deferred nothing owes nothing more.
+        assert!(shared.admit(5, "hitTest").is_ok());
+        lock(&shared.pending).done(5);
+        assert!(!lock(&shared.pending).contains(5));
+    }
+
+    #[test]
+    fn a_cancel_tells_the_modules_then_answers_what_they_left_stopped() {
+        let (runtime, rx) = host_runtime();
+        let shared = runtime.shared.clone();
+        let panel = Arc::new(Mutex::new(Some(deferred(&shared, 3, "confirm", false))));
+        let listen = deferred(&shared, 4, "listen", false);
+        let held = panel.clone();
+        runtime.events().on("panels", move |notice| {
+            if *notice == Notice::Cancel
+                && let Some(later) = lock(&held).take()
+            {
+                later.answer(json!({"id": 3, "op": "confirm", "answer": "cancel"}));
+            }
+        });
+        shared.cancel_modules(6, Instant::now() + Duration::from_secs(1));
+        assert_eq!(
+            records(&rx),
+            [
+                json!({"id": 3, "op": "confirm", "answer": "cancel"}),
+                error(4, "listen", "stopped")
+            ],
+            "the module's own answer first, as the Mac's dismissConfirm"
+        );
+        assert!(!listen.owed());
+        listen.answer(json!({"id": 4, "op": "listen", "listening": false}));
+        assert!(
+            records(&rx).is_empty(),
+            "a reply after the cancel is dropped"
+        );
+        // A voice check runs alone until it ends, and a cancel ends it.
+        let check = deferred(&shared, 10, "permissions", true);
+        assert_eq!(shared.admit(11, "listen"), Err(error(11, "listen", "busy")));
+        assert_eq!(
+            shared.admit(12, "observe"),
+            Err(error(12, "observe", "busy"))
+        );
+        shared.cancel_modules(13, Instant::now() + Duration::from_secs(1));
+        assert_eq!(records(&rx), [error(10, "permissions", "stopped")]);
+        assert!(shared.admit(14, "listen").is_ok());
+        drop(check);
+        assert!(records(&rx).is_empty(), "answered once");
+    }
+
+    #[test]
+    fn hooks_hear_notices_in_order_and_the_stop_before_its_event() {
+        let (runtime, rx) = host_runtime();
+        let shared = runtime.shared.clone();
+        let events = runtime.events();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        for (name, tag) in [("speech", "old"), ("panels", "panels"), ("speech", "new")] {
+            let log = log.clone();
+            events.on(name, move |notice| {
+                lock(&log).push(format!("{tag} {notice:?}"))
+            });
+        }
+        let state = Notice::State(json!({"state": "listening"}));
+        let soon = || Instant::now() + Duration::from_secs(1);
+        assert!(heard(shared.notices.send(state.clone()), soon()));
+        assert_eq!(
+            *lock(&log),
+            [format!("new {state:?}"), format!("panels {state:?}")],
+            "a name replaces its hook in place"
+        );
+        events.off("panels");
+        events.off("speech");
+        assert!(shared.notices.send(Notice::Microphone).is_none());
+        // The stop: the hooks hear it while it runs, before the owed requests and the event.
+        let emitter = events.clone();
+        events.on("speech", move |notice| {
+            if *notice == Notice::Stop && emitter.stopping() {
+                emitter.emit(json!({"event": "takeover"}));
+            }
+        });
+        let later = deferred(&shared, 2, "listen", false);
+        runtime.stopper().stop("escape");
+        let all = records(&rx);
+        assert_eq!(all.len(), 3, "{all:?}");
+        assert_eq!(all[0], json!({"event": "takeover"}));
+        assert_eq!(all[1], error(2, "listen", "stopped"));
+        assert_eq!(all[2]["event"], "stop");
+        drop(later);
+        assert!(records(&rx).is_empty());
+        assert!(
+            shared.notices.send(Notice::Stop).is_none(),
+            "the stop let go of the hooks"
+        );
+    }
+
+    #[test]
+    fn a_stuck_module_cannot_hold_the_stop_past_two_seconds() {
+        // Waits out the release bound (1.5 s) on purpose: that bound is what this proves.
+        let (runtime, rx) = host_runtime();
+        let shared = runtime.shared.clone();
+        let (unstick, stuck) = mpsc::channel::<()>();
+        let stuck = Mutex::new(stuck);
+        runtime.events().on("speech", move |notice| {
+            if *notice == Notice::Stop {
+                let _ = lock(&stuck).recv();
+            }
+        });
+        let later = deferred(&shared, 2, "listen", false);
+        let begun = Instant::now();
+        runtime.stopper().stop("escape");
+        assert!(begun.elapsed() < Duration::from_secs(2));
+        let all = records(&rx);
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert_eq!(all[0], error(2, "listen", "stopped"));
+        assert_eq!(all[1]["event"], "stop");
+        later.answer(json!({"id": 2, "op": "listen", "listening": false}));
+        assert!(records(&rx).is_empty());
+        drop(unstick);
+    }
+
+    #[test]
+    fn a_one_app_share_withholds_and_refuses_in_the_mac_order() {
+        let all = Scene {
+            capture: true,
+            default_desktop: true,
+            ..Scene::default()
+        };
+        let away = Scene {
+            shared_away: true,
+            persi_front: true,
+            other_app: true,
+            denied_front: true,
+            ..all.clone()
+        };
+        assert_eq!(withheld(&away), Some("shared_app_away"));
+        let typing = Scene {
+            secure_input: true,
+            ..away.clone()
+        };
+        assert_eq!(withheld(&typing), Some("secure_input"));
+        let other = Scene {
+            shared_away: false,
+            ..away.clone()
+        };
+        assert_eq!(withheld(&other), Some("persi_front"));
+        let protected = Scene {
+            persi_front: false,
+            ..other.clone()
+        };
+        assert_eq!(
+            withheld(&protected),
+            Some("other_app"),
+            "a protected app too"
+        );
+        // Acts: after an administrator window, before Persi and the protected apps.
+        let refused = |s: &Scene, t: Option<&Target>| act_refusal(s, Step::Pointer, t, false);
+        assert_eq!(refused(&away, None), Some(Refusal::Refused("other_app")));
+        let admin = Scene {
+            front_elevated: true,
+            ..away.clone()
+        };
+        assert_eq!(
+            refused(&admin, None),
+            Some(Refusal::Refused("elevated_target"))
+        );
+        let elsewhere = Target {
+            other_app: true,
+            persi: true,
+            denied: true,
+            ..Target::default()
+        };
+        assert_eq!(
+            refused(&all, Some(&elsewhere)),
+            Some(Refusal::Refused("other_app"))
+        );
+        assert_eq!(act_refusal(&away, Step::Wait, None, false), None);
+        for v in [
+            json!({"id": 1, "op": "observe", "withheld": "shared_app_away"}),
+            json!({"id": 2, "op": "observe", "withheld": "other_app"}),
+            act_reply(3, "refused", Some("other_app"), 1.0),
+        ] {
+            assert!(encodes(&v), "{v}");
+        }
+    }
+
+    #[test]
+    fn speech_and_the_input_panel_run_beside_the_worker() {
+        for op in [
+            "listen",
+            "speechKey",
+            "say",
+            "textWindow",
+            "showInput",
+            "permissions",
+        ] {
+            assert_eq!(lane_of(op), Lane::Companion, "{op}");
+        }
+        // A share refuses these, and only the worker's session knows the share.
+        for op in [
+            "start",
+            "observe",
+            "act",
+            "waitChange",
+            "confirm",
+            "handoff",
+            "apps",
+            "hitTest",
+        ] {
+            assert_eq!(lane_of(op), Lane::Worker, "{op}");
+        }
+        let request = |line: &str| {
+            crate::protocol::parse_request(line, crate::protocol::Platform::Windows).unwrap()
+        };
+        let check =
+            request(r#"{"id":1,"op":"permissions","action":"voiceCheck","name":"microphone"}"#);
+        let mic = request(r#"{"id":2,"op":"permissions","action":"request","name":"microphone"}"#);
+        let screen = request(r#"{"id":3,"op":"permissions","action":"request","name":"screen"}"#);
+        assert!(speech_permission(&check, true) && speech_permission(&mic, true));
+        assert!(!speech_permission(&screen, true));
+        assert!(
+            !speech_permission(&check, serves(crate::speech::CAPABILITIES)),
+            "the permissions thread keeps it until speech.rs serves"
+        );
     }
 }

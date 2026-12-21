@@ -13,9 +13,10 @@ use crate::displays::{FrameMap, Rect};
 use serde_json::Value;
 
 /// The hello capabilities this module serves on Windows: every `ink` shape, text and paths,
-/// through runtime.rs. Not `inkStay`: a `cancel` clears every mark through the overlay's
-/// `ClearInk`, where the Mac keeps marks that stay, so the desktop must not send `stay` yet.
-/// dispatch.rs lists only what a module names here.
+/// through runtime.rs. Not `inkStay` yet: the overlay's `ClearFading` keeps the marks that stay,
+/// as the Mac's `cancel` does, but the runtime's `cancel` still sends `ClearInk`, which clears
+/// them all. `inkStay` goes here in the same change that makes that cancel call
+/// `clear_fading`. dispatch.rs lists only what a module names here.
 pub const CAPABILITIES: &[&str] = &["ink", "inkText", "inkPath"];
 
 /// A mark without `stay` starts to fade after this long.

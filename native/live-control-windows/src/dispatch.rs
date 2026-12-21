@@ -13,10 +13,12 @@
 //!   `text`, `path` and `stay` beside `ink`.
 //!   `recordable` is always `unsupported`: Windows keeps overlays out of capture itself.
 //! - `start` is `unsupported` until capture, input and takeover are all served, and for a
-//!   one-app share until share.rs is built. While a start runs, another is `already_started`.
+//!   one-app share until share.rs names [`ONE_APP_SHARE`]. While a start runs, another is
+//!   `already_started`.
 //! - After `hello` and before `start`, a session op is `not_started`; while the start runs it is
 //!   `busy`; after a stop every op is `stopped`. `permissions` and `cancel` work in every phase
-//!   between `hello` and the stop.
+//!   between `hello` and the stop, and so do `speechKey` and `textWindow` once served, as on the
+//!   Mac ([`ANY_PHASE`]).
 //!
 //! The capability list is what the modules declare for Windows. Off Windows the helper serves
 //! nothing, so `hello` lists nothing and every session op is `unsupported` there. Tests reach the
@@ -26,12 +28,23 @@
 //! would refuse.
 
 use crate::protocol::{self, Platform, Request};
-use crate::{access, apps, capture, gestures, hooks, input, layout, overlay, speech, uia, winlist};
+use crate::{
+    access, apps, capture, gestures, hooks, input, layout, overlay, share, speech, uia, winlist,
+};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
 /// The capabilities a session needs before `start` can succeed (`missingBaseCapabilities`).
 pub const BASE_CAPABILITIES: &[&str] = &["capture", "input", "takeover"];
+
+/// Not a protocol capability: share.rs names it in its `CAPABILITIES` once a one-app share is
+/// served end to end. It lets a `start` whose share is an app reach the session. `hello` never
+/// lists it, because only protocol capabilities are listed.
+pub const ONE_APP_SHARE: &str = "oneAppShare";
+
+/// Ops a served module answers in every phase between `hello` and the stop, before `start` too,
+/// as the Mac helper does: a speech key for the next connection, the text window's settings.
+pub const ANY_PHASE: &[&str] = &["speechKey", "textWindow"];
 
 /// Where the session is, as the session tells dispatch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +71,8 @@ pub struct Dispatch {
     greeted: bool,
     seen: HashSet<i64>,
     served: Vec<&'static str>,
+    /// share.rs named [`ONE_APP_SHARE`].
+    one_app: bool,
 }
 
 impl Default for Dispatch {
@@ -128,12 +143,9 @@ fn verb(request: &Request) -> &str {
         .unwrap_or("")
 }
 
-/// Every capability the modules declare for Windows, in the order of the protocol's lists.
-/// Off Windows nothing is served, so nothing is listed.
-pub fn capabilities() -> Vec<&'static str> {
-    if !cfg!(windows) {
-        return Vec::new();
-    }
+/// Every name the modules declare, on any OS: the protocol capabilities they serve on Windows
+/// and [`ONE_APP_SHARE`]. Tests read the Windows routing of this build through it.
+pub fn declared() -> Vec<&'static str> {
     let modules: &[&[&str]] = &[
         access::CAPABILITIES,
         apps::CAPABILITIES,
@@ -147,12 +159,22 @@ pub fn capabilities() -> Vec<&'static str> {
         overlay::panels::CAPABILITIES,
         overlay::pill::CAPABILITIES,
         overlay::text_window::CAPABILITIES,
+        share::CAPABILITIES,
         speech::CAPABILITIES,
         speech::voice::CAPABILITIES,
         uia::CAPABILITIES,
         winlist::CAPABILITIES,
     ];
-    ordered(modules.iter().flat_map(|m| m.iter().copied()).collect())
+    modules.iter().flat_map(|m| m.iter().copied()).collect()
+}
+
+/// Every capability the modules declare for Windows, in the order of the protocol's lists.
+/// Off Windows nothing is served, so nothing is listed.
+pub fn capabilities() -> Vec<&'static str> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    ordered(declared().into_iter().collect())
 }
 
 /// The protocol capabilities among `served`, in the protocol's order, never `recordable`.
@@ -182,14 +204,20 @@ pub fn encode(reply: &Value) -> Option<Vec<u8>> {
 impl Dispatch {
     /// Dispatch for what this build serves.
     pub fn new() -> Self {
-        Self::with_capabilities(capabilities())
+        Self::with_capabilities(if cfg!(windows) {
+            declared()
+        } else {
+            Vec::new()
+        })
     }
 
     /// Dispatch as if `served` were what the modules serve: the Windows routing on any OS.
+    /// [`ONE_APP_SHARE`] among them opens the one-app share; `hello` lists only the rest.
     pub fn with_capabilities(served: Vec<&'static str>) -> Self {
         Self {
             greeted: false,
             seen: HashSet::new(),
+            one_app: served.contains(&ONE_APP_SHARE),
             served: ordered(served.into_iter().collect()),
         }
     }
@@ -265,13 +293,13 @@ impl Dispatch {
             "permissions" if self.base_served() => return Some(Route::Session(request)),
             "permissions" => return reply("unsupported"),
             "start" => {
-                let screen = request
+                let kind = request
                     .get("share")
                     .and_then(|s| s.get("kind"))
-                    .and_then(Value::as_str)
-                    == Some("screen");
-                if !self.base_served() || !screen {
-                    // One-app sharing needs share.rs (T-15).
+                    .and_then(Value::as_str);
+                // One-app sharing needs share.rs (T-15) to name ONE_APP_SHARE.
+                let shared = kind == Some("screen") || (kind == Some("app") && self.one_app);
+                if !self.base_served() || !shared {
                     return reply("unsupported");
                 }
                 return match phase {
@@ -284,7 +312,7 @@ impl Dispatch {
         if !self.serves(&request) {
             return reply("unsupported");
         }
-        if op == "cancel" {
+        if op == "cancel" || ANY_PHASE.contains(&op) {
             return Some(Route::Session(request));
         }
         match phase {
@@ -545,5 +573,92 @@ mod tests {
         ] {
             assert!(route(&mut d, line, Phase::Started).is_err(), "{line}");
         }
+    }
+
+    /// One valid line for every op and act verb whose module is still a stub: runtime.rs has
+    /// their arms, and dispatch.rs must keep them away from it until the module flips.
+    fn stubbed(id: i64) -> Vec<String> {
+        let act = |command: &str| {
+            format!(r#"{{"id":{{}},"op":"act","obs":"o1","command":{command},"dryRun":false}}"#)
+        };
+        [
+            r#"{"id":{},"op":"apps"}"#.to_string(),
+            r#"{"id":{},"op":"folders","query":"Docs","limit":5}"#.into(),
+            r#"{"id":{},"op":"facts","openBundle":"notepad.exe"}"#.into(),
+            act(r#"{"verb":"open","name":"Notepad"}"#),
+            act(r#"{"verb":"openFolder","path":"C:\\Users\\Ada\\code\\persi","app":null}"#),
+            act(
+                r#"{"verb":"openFile","path":"C:\\Users\\Ada\\code\\persi\\src\\main.ts","app":"code.exe"}"#,
+            ),
+            act(r#"{"verb":"visit","url":"https://www.linkedin.com/","app":null}"#),
+            act(r#"{"verb":"arrange","layout":"left","apps":[]}"#),
+            act(r#"{"verb":"window","action":"full"}"#),
+            act(
+                r#"{"verb":"place","targets":[{"bundleId":"notepad.exe","title":null,"slot":"same","display":"other"}]}"#,
+            ),
+            act(
+                r#"{"verb":"drag","x1":100,"y1":100,"x2":600,"y2":400,"via":[],"button":"left","holdMs":120,"ms":null,"mods":[]}"#,
+            ),
+            act(
+                r#"{"verb":"draw","strokes":[[{"x":100,"y":100},{"x":300,"y":100}]],"speed":700,"source":"path"}"#,
+            ),
+            r#"{"id":{},"op":"hitTest","obs":"o1","x":10,"y":20}"#.into(),
+            r#"{"id":{},"op":"waitChange","after":10,"timeoutMs":1500,"obs":"o1","region":{"x":10,"y":20,"w":100,"h":30}}"#.into(),
+            r#"{"id":{},"op":"waitChange","after":10,"timeoutMs":1500,"obs":"o1","element":4}"#.into(),
+            r#"{"id":{},"op":"windowTargets"}"#.into(),
+            r#"{"id":{},"op":"selectWindow","ticket":9,"target":123}"#.into(),
+            r#"{"id":{},"op":"confirm","obs":"o1","text":"Press Send","seconds":8,"x":10,"y":20}"#.into(),
+            r#"{"id":{},"op":"handoff","text":"Find my tax documents","destination":"Persi assistant"}"#.into(),
+            r#"{"id":{},"op":"showInput","hold":true}"#.into(),
+            r#"{"id":{},"op":"textWindow","visible":true,"font":"serif","size":48,"reset":0}"#.into(),
+            r#"{"id":{},"op":"listen","on":true}"#.into(),
+            r#"{"id":{},"op":"speechKey","secret":"ek_test_SYNTHETIC","model":"gpt-live-transcribe"}"#.into(),
+            r#"{"id":{},"op":"say","text":"Opening Notepad","speak":true}"#.into(),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(n, line)| line.replacen("{}", &(id + n as i64).to_string(), 1))
+        .collect()
+    }
+
+    const APP_SHARE: &str = r#"{"id":2,"op":"start","mode":"act","speak":false,"recipients":["OpenAI"],"share":{"kind":"app","bundleId":"code.exe","name":"Visual Studio Code","path":"C:\\Users\\Ada\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe"}}"#;
+
+    #[test]
+    fn every_stubbed_op_still_answers_unsupported() {
+        // The Windows routing as this build's modules declare it, on any OS.
+        let served = declared();
+        assert!(share::CAPABILITIES.is_empty() && !served.contains(&ONE_APP_SHARE));
+        let mut d = Dispatch::with_capabilities(served);
+        route(&mut d, HELLO, Phase::Ready).unwrap();
+        let mut id = 100;
+        for phase in [Phase::Ready, Phase::Starting, Phase::Started] {
+            for line in stubbed(id) {
+                let v = route(&mut d, &line, phase).expect(&line);
+                assert_eq!(v["error"], "unsupported", "{phase:?} {line}");
+                assert!(encode(&v).is_some());
+            }
+            id += 100;
+        }
+        assert_eq!(
+            route(&mut d, APP_SHARE, Phase::Ready),
+            Ok(error(2, "start", "unsupported")),
+            "one-app sharing waits for share.rs"
+        );
+    }
+
+    #[test]
+    fn a_one_app_share_reaches_the_session_once_share_names_it() {
+        // hello still lists only protocol capabilities.
+        let mut base = WINDOWS.to_vec();
+        base.push(ONE_APP_SHARE);
+        let mut d = Dispatch::with_capabilities(base);
+        let hello = route(&mut d, HELLO, Phase::Ready).unwrap();
+        assert!(!hello["capabilities"].to_string().contains(ONE_APP_SHARE));
+        assert_eq!(route(&mut d, APP_SHARE, Phase::Ready), Err("start".into()));
+        let again = APP_SHARE.replacen(r#""id":2"#, r#""id":3"#, 1);
+        assert_eq!(
+            route(&mut d, &again, Phase::Starting),
+            Ok(error(3, "start", "already_started"))
+        );
     }
 }
