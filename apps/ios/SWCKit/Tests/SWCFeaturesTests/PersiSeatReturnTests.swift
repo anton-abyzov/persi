@@ -156,12 +156,14 @@ struct PersiSeatReturnTests {
     #expect(router.root == .aide(bravo))
 
     // Through: it still holds for a moment, so the reply can start.
-    router.sendSettle = .milliseconds(40)
+    router.sendSettle = .milliseconds(20)
     router.endSend(.aide(bravo))
     #expect(router.aideReturnIsHeld(in: model))
     let session = model.session(for: .aide(bravo))
     session.isRunning = true
-    try await Task.sleep(for: .milliseconds(200))
+    // The send's own hold ends; the running reply holds on.
+    for _ in 0..<1000 where router.sendsInFlight[.aide(bravo)] != nil { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(router.sendsInFlight[.aide(bravo)] == nil)
     #expect(router.aideReturnIsHeld(in: model))
     session.isRunning = false
     #expect(!router.aideReturnIsHeld(in: model))
