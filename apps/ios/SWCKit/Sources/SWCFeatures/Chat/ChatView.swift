@@ -1130,7 +1130,7 @@ private struct ChatScreen: View {
     if session.isStale {
       return ConnectionNotice(message: "Showing saved messages. Live updates resume when \(label) reconnects.", kind: .info, action: nil)
     }
-    return nil
+    return router.aideStandInLine(for: target, in: model).map { ConnectionNotice(message: $0, kind: .info, action: nil) }
   }
 
   private var memoAction: (() -> Void)? {

@@ -38,6 +38,27 @@ public struct RootView: View {
   }
 }
 
+/// Settles a linked Persi's seat on the two changes its rows do not carry:
+/// the app coming back to the front, and the end of a hold (a draft sent or
+/// cleared, a reply finished) that kept the chat on a stand-in seat. Its own
+/// view, so typing does not redraw the screens.
+private struct AideSeatWatcher: View {
+  let model: AppModel
+  @Environment(AppRouter.self) private var router
+  @Environment(\.scenePhase) private var scenePhase
+
+  var body: some View {
+    Color.clear
+      .onChange(of: scenePhase, initial: true) {
+        router.isAppActive = scenePhase == .active
+        router.settleAideSeat(in: model)
+      }
+      .onChange(of: router.aideReturnIsHeld(in: model)) { _, held in
+        if !held { router.settleAideSeat(in: model) }
+      }
+  }
+}
+
 /// Drawer, main navigation stack, sheets and toasts for one model.
 private struct AppScreens: View {
   let model: AppModel
@@ -69,6 +90,7 @@ private struct AppScreens: View {
     // A sheet covers this overlay, so while one is up the sheet shows the toast.
     .weaveToast(Binding(get: { router.sheet == nil ? router.toast : nil }, set: { router.toast = $0 }))
     .linkedMachinesPrompt()
+    .background(AideSeatWatcher(model: model))
     .environment(model)
     .environment(router)
     .environment(router.main)
@@ -78,8 +100,9 @@ private struct AppScreens: View {
       router.applyRestore(in: model)
       router.settleAideSeat(in: model)
     }
-    // A linked Persi's open chat stays on the seat it shows (see `settleAideSeat`).
+    // A linked Persi's open chat follows its machines (see `settleAideSeat`).
     .onChange(of: model.aideSeats) { router.settleAideSeat(in: model) }
+    .onChange(of: model.aideSeatPicks) { router.settleAideSeat(in: model) }
     .onChange(of: router.main.path) { router.pinAideSeatBesideThread(in: model) }
     .onChange(of: router.root) { router.pinAideSeatBesideThread(in: model) }
   }

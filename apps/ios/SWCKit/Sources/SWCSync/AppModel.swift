@@ -150,6 +150,11 @@ public struct ProjectSummary: Identifiable, Hashable, Sendable {
   public var machineOnline: Bool
   /// The machine is still on its first attempt; see `MachineSummary.isSettling`.
   public var machineSettling: Bool = false
+  /// Persi's seat only: its machine is not connected and the attempt that
+  /// would say whether it is reachable has not ended. True through the
+  /// connecting grace and after it, and all the time the app is in the
+  /// background. The seat is kept until then (1989).
+  public var machineAwaiting: Bool = false
   public var isPinned: Bool
   public var paused: Bool
   public var archived: Bool
@@ -215,6 +220,8 @@ public struct ProjectMember: Identifiable, Hashable, Sendable {
   public var machineOnline: Bool
   /// The machine is still on its first attempt; see `MachineSummary.isSettling`.
   public var machineSettling: Bool = false
+  /// A seat of Persi only; see `ProjectSummary.machineAwaiting`.
+  public var machineAwaiting: Bool = false
   /// When the phone last had the machine connected.
   public var lastSeenAt: Date?
   /// This copy's coordinator is the project's active coordinator.
@@ -1074,7 +1081,7 @@ public final class AppModel {
   }
 
   /// A watch send can target a closed chat. Leave unseen chats unallocated.
-  func cachedSession(for target: ChatTarget) -> ChatSession? { sessions[target] }
+  public func cachedSession(for target: ChatTarget) -> ChatSession? { sessions[target] }
 
   /// The shared session for a target; views call `openSession` on appear.
   public func session(for target: ChatTarget) -> ChatSession {

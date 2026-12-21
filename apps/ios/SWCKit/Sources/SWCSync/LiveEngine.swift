@@ -41,6 +41,10 @@ public final class LiveEngine: AppEngine {
     /// the app opens or comes back to the front, before it says offline. It
     /// covers the first attempt; a failed attempt shows at once.
     public var connectingGrace: Duration
+    /// The longest a machine's first attempt may hold a linked Persi's seat
+    /// (see `MachineEntry.isAwaiting`). An attempt normally ends sooner, as a
+    /// connection or a failure; this bounds one that never reports either.
+    public var verdictLimit: Duration
     /// The engine's clock, for the connecting grace.
     public var now: @Sendable () -> ContinuousClock.Instant
 
@@ -60,6 +64,7 @@ public final class LiveEngine: AppEngine {
       staleThreadGrace: Duration = .seconds(3),
       resyncInterval: Duration = .seconds(10),
       connectingGrace: Duration = .seconds(3),
+      verdictLimit: Duration = .seconds(30),
       now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) {
       self.clientLabel = clientLabel
@@ -77,6 +82,7 @@ public final class LiveEngine: AppEngine {
       self.staleThreadGrace = staleThreadGrace
       self.resyncInterval = resyncInterval
       self.connectingGrace = connectingGrace
+      self.verdictLimit = verdictLimit
       self.now = now
     }
   }
@@ -239,7 +245,13 @@ public final class LiveEngine: AppEngine {
       for entry in machines.values { startConnectingGrace(entry) }
       scheduleGraceExpiry()
     } else if !value {
-      for entry in machines.values { entry.settlingUntil = nil }
+      // In the background every socket closes. That says nothing about the
+      // machines, so each one keeps "no verdict yet" until it is tried again.
+      for entry in machines.values {
+        entry.settlingUntil = nil
+        entry.awaitsVerdict = true
+        entry.verdictDeadline = nil
+      }
       scheduleGraceExpiry()
     }
     for entry in machines.values {
@@ -317,6 +329,9 @@ public final class LiveEngine: AppEngine {
   /// the background, so the window starts anyway; connecting ends it.
   func startConnectingGrace(_ entry: MachineEntry) {
     entry.settlingUntil = entry.record.enabled ? options.now() + options.connectingGrace : nil
+    // The attempt may outlast the grace: its verdict is still out.
+    entry.awaitsVerdict = entry.record.enabled
+    entry.verdictDeadline = entry.record.enabled ? options.now() + options.verdictLimit : nil
   }
 
   /// Publishes when the earliest running grace ends, so a machine that never
@@ -325,7 +340,9 @@ public final class LiveEngine: AppEngine {
     graceTask?.cancel()
     graceTask = nil
     let now = options.now()
-    guard let deadline = machines.values.filter({ $0.isSettling(at: now) }).compactMap(\.settlingUntil).min() else { return }
+    let graces = machines.values.filter { $0.isSettling(at: now) }.compactMap(\.settlingUntil)
+    let verdicts = machines.values.filter { $0.isAwaiting(at: now) }.compactMap(\.verdictDeadline)
+    guard let deadline = (graces + verdicts).min() else { return }
     let delay = deadline - now
     graceTask = Task { [weak self] in
       try? await Task.sleep(for: delay)
@@ -358,6 +375,8 @@ public final class LiveEngine: AppEngine {
     // Connected, or the attempt really failed: the grace is over for good.
     if status.state == .connected || MachineEntry.isFailure(status) {
       entry.settlingUntil = nil
+      // A socket closed for the background is not a verdict on the machine.
+      if active { entry.awaitsVerdict = false }
     } else if dropped, active {
       // A dropped connection that is reconnecting reads "Connecting" through
       // the grace, as at launch, so a short Wi-Fi blip never says offline.
@@ -594,7 +613,7 @@ public final class LiveEngine: AppEngine {
     let statusNow = Date()
     let output = ShellSummaries.build(entries.map { entry in
       // A live list replaces the saved one wholesale, so a reconnect never doubles rows.
-      ShellSummaries.Machine(environmentId: entry.environmentId, label: entry.label, online: entry.isOnline, canOperate: entry.canOperate, settling: entry.isSettling(at: now), snapshot: entry.snapshot ?? entry.cachedSnapshot, projectOrder: entry.settings?.sidebarProjectOrder, scratchWorkspaceRoot: entry.config?.scratchWorkspaceRoot, lastSeenAt: entry.lastSeenAt, providers: entry.config?.providers ?? [])
+      ShellSummaries.Machine(environmentId: entry.environmentId, label: entry.label, online: entry.isOnline, canOperate: entry.canOperate, settling: entry.isSettling(at: now), awaiting: entry.isAwaiting(at: now), snapshot: entry.snapshot ?? entry.cachedSnapshot, projectOrder: entry.settings?.sidebarProjectOrder, scratchWorkspaceRoot: entry.config?.scratchWorkspaceRoot, lastSeenAt: entry.lastSeenAt, providers: entry.config?.providers ?? [])
     }, names: fleetNames, nicknames: nicknames, colors: colors, home: fleetHome, includeAide: aideEnabled, aideChoice: aideSeats.choice, cache: summaryCache, now: statusNow)
     // Automatic keeps the seat it talks to: remember it once its machine is online.
     var choice = aideSeats.choice
@@ -767,6 +786,11 @@ final class MachineEntry {
   /// Until then the machine, not connected yet, reads "Connecting" while its
   /// first attempt runs. Cleared once it connects or an attempt fails.
   var settlingUntil: ContinuousClock.Instant?
+  /// The attempt that started when the app opened, came back to the front or
+  /// lost this machine has neither connected nor failed. In the background it
+  /// stays set, with no deadline, until the next attempt.
+  var awaitsVerdict = false
+  var verdictDeadline: ContinuousClock.Instant?
   var socket: RpcSocket?
   var permissions: [String]?
   var tokenDaysLeft: Int?
@@ -816,6 +840,14 @@ final class MachineEntry {
   func isSettling(at now: ContinuousClock.Instant) -> Bool {
     guard let settlingUntil, record.enabled, status.state != .connected, approvalCode == nil, !Self.isFailure(status) else { return false }
     return now < settlingUntil
+  }
+
+  /// Whether this machine is reachable is not known yet: its attempt is still
+  /// out, also past the connecting grace. A linked Persi keeps its seat until
+  /// then (1989). A machine turned off or waiting for its code never holds.
+  func isAwaiting(at now: ContinuousClock.Instant) -> Bool {
+    guard awaitsVerdict, record.enabled, status.state != .connected, approvalCode == nil, !Self.isFailure(status) else { return false }
+    return verdictDeadline.map { now < $0 } ?? true
   }
 
   /// An attempt finished with an error, or the pairing needs the person.

@@ -12,7 +12,11 @@ enum CoordinatorDestination {
     guard let row = model.project(current) else { return }
     switch self {
     case let .view(ref):
-      if row.contains(ref) { router.viewCoordinator(ref, besideThread: beside) }
+      guard row.contains(ref) else { return }
+      // A machine tapped for a linked Persi is this phone's choice (1989); a
+      // project's coordinator is only viewed.
+      if row.isLinkedAide { router.chooseCoordinator(ref, besideThread: beside, in: model) }
+      else { router.viewCoordinator(ref, besideThread: beside) }
     case let .makeDefault(ref):
       if row.contains(ref) { router.chooseCoordinator(ref, besideThread: beside, in: model) }
     case .automatic:

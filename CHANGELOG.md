@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Persi on iPhone returns to the machine you chose.** In Persi's machine list, tapping a machine now chooses it for this phone. If that machine is offline, Persi answers from another one and the chat says so, for example "Laptop is offline, Persi is answering from Studio". When your machine is connected again the open chat goes back to it by itself, after any text in the message field is sent or cleared and any running reply has finished. Before, the chat stayed on the other machine until you opened Persi again. After the app comes back from the background, Persi no longer changes machines before your machine has been tried, and it never changes machines while the app is in the background.
+
 - **Antigravity threads start when one of your MCP servers needs a sign-in.** With **Load my Antigravity MCP servers** on, Persi now checks each remote server before a session starts and leaves out any that refuses a connection, such as a server that needs a sign-in Persi's Antigravity profile does not have. Before, the Antigravity agent stopped the whole thread with "failed to initialize: Unauthorized". Your other servers and Persi's own tools still load.
 
 - **Your iPhone in setup.** On a Mac with iPhone Mirroring, the Access step of first-run setup now shows **Your iPhone**: how agents work in apps on your iPhone through iPhone Mirroring, the example that was tried on a real phone, and the limits. It has no permission of its own and is ready once Mac apps are allowed. Tell the agent where to stop; that is an instruction to the agent, not something Persi enforces. [Your iPhone](docs/user/computer-use.md#your-iphone).
