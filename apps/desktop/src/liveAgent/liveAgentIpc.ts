@@ -16,6 +16,8 @@ import { computeFontSizeTransition } from "@specweave-studio/shared/liveAgent/ja
 import {
   isInputCard,
   LIVE_AGENT_SAMPLE_LIMIT,
+  LIVE_AGENT_WINDOWS,
+  liveAgentAvailableOn,
   parseVoiceSample,
 } from "@specweave-studio/shared/liveAgent/protocol";
 import * as Context from "effect/Context";
@@ -82,10 +84,27 @@ import {
 
 /** The local timing log, beside the app's other logs. Numbers and verbs only. */
 export const LIVE_AGENT_TIMING_FILE = "live-agent-timings.jsonl";
+
+/**
+ * Whether this app registers Persi Jarvis's IPC: on macOS, and on Windows only with the build
+ * switch (`windows` defaults to `LIVE_AGENT_WINDOWS`). Anywhere else no Jarvis channel exists.
+ */
+export function liveAgentIpcRegistered(
+  platform: string,
+  windows: boolean = LIVE_AGENT_WINDOWS,
+): boolean {
+  return liveAgentAvailableOn(platform, windows);
+}
 export { LIVE_AGENT_SHORTCUT_OWNER };
 
-/** What the menu, the shortcut and the settings page say when start is refused. */
-export function startRefusalMessage(error: LiveAgentStartRefusal | LiveAgentBridgeError): string {
+/**
+ * What the menu, the shortcut and the settings page say when start is refused. `machine` names
+ * this computer: "PC" on Windows.
+ */
+export function startRefusalMessage(
+  error: LiveAgentStartRefusal | LiveAgentBridgeError,
+  machine: "Mac" | "PC" = "Mac",
+): string {
   switch (error) {
     case "disabled":
       return `Turn on ${LIVE_AGENT_NAME} in Settings first.`;
@@ -97,13 +116,13 @@ export function startRefusalMessage(error: LiveAgentStartRefusal | LiveAgentBrid
     case "permissions":
       return "Allow the permissions Persi asks for, then try again.";
     case "locked":
-      return "Unlock this Mac and try again.";
+      return `Unlock this ${machine} and try again.`;
     case "remote_control":
-      return "Another of your devices controls this Mac. End that first.";
+      return `Another of your devices controls this ${machine}. End that first.`;
     case "remote_view":
-      return "Another of your devices is viewing this Mac. End that view first.";
+      return `Another of your devices is viewing this ${machine}. End that view first.`;
     case "showing_remote":
-      return "This Mac shows another machine's screen. Close that view first.";
+      return `This ${machine} shows another machine's screen. Close that view first.`;
     case "voice_check_open":
       return `Click Stop to finish the voice check, then start ${LIVE_AGENT_NAME}.`;
     case "live_control_on":
@@ -116,7 +135,11 @@ export function startRefusalMessage(error: LiveAgentStartRefusal | LiveAgentBrid
     case "gate_busy":
       return `Wait for the current ${LIVE_AGENT_NAME} check or session to finish.`;
     case "not_macos":
-      return `${LIVE_AGENT_NAME} works on macOS only.`;
+      // "PC" is named only where Windows opens behind the build switch, so a refusal there means
+      // this PC's Persi service or helper cannot run a session yet, not that Windows is unsupported.
+      return machine === "PC"
+        ? `${LIVE_AGENT_NAME} isn’t ready on this PC yet. Update Persi, then try again.`
+        : `${LIVE_AGENT_NAME} works on macOS only.`;
     case "rules_hold":
       return "Your team rules hold this right now.";
     case "budget":
@@ -124,7 +147,7 @@ export function startRefusalMessage(error: LiveAgentStartRefusal | LiveAgentBrid
     case "shortcut_taken":
       return "That shortcut is already used by another feature or app. Choose another.";
     default:
-      return "Couldn’t reach this Mac’s Persi service. Try again.";
+      return `Couldn’t reach this ${machine}’s Persi service. Try again.`;
   }
 }
 
@@ -431,10 +454,13 @@ export const make = Effect.gen(function* () {
     ...(rehearsal ? { rehearsal } : {}),
     host: environment,
     voiceWindow,
+    // macOS grants only: Windows has no Screen Recording or Accessibility grant to relaunch for.
     hostGranted: (name) =>
-      name === "screen"
-        ? Electron.systemPreferences.getMediaAccessStatus("screen") === "granted"
-        : Electron.systemPreferences.isTrustedAccessibilityClient(false),
+      environment.platform !== "darwin"
+        ? false
+        : name === "screen"
+          ? Electron.systemPreferences.getMediaAccessStatus("screen") === "granted"
+          : Electron.systemPreferences.isTrustedAccessibilityClient(false),
     server,
     // The home of the server this app talks to: an attached service's own, else this app's.
     speechModelFolder: () =>
@@ -478,7 +504,13 @@ export const make = Effect.gen(function* () {
       if (!focused && Electron.Notification.isSupported())
         new Electron.Notification({
           title: LIVE_AGENT_NAME,
-          body: startRefusalMessage(error),
+          // With the switch off, Windows answers exactly as before: the Mac words.
+          body: startRefusalMessage(
+            error,
+            environment.platform === "win32" && liveAgentIpcRegistered(environment.platform)
+              ? "PC"
+              : "Mac",
+          ),
           silent: true,
         }).show();
     });
@@ -504,7 +536,7 @@ export const make = Effect.gen(function* () {
     sessions.configSaved(config),
   );
 
-  if (environment.platform === "darwin") {
+  if (liveAgentIpcRegistered(environment.platform)) {
     const macPermissions = yield* MacPermissions;
     /** Only the app's own windows: an installed page or a screen viewer gets nothing. */
     const fromAppWindow = (event: DesktopIpc.DesktopIpcInvokeEvent | undefined) =>
@@ -680,6 +712,7 @@ export const make = Effect.gen(function* () {
       // dragged from the companion card. Never accept a renderer-supplied path.
       if (
         result.ok &&
+        environment.platform === "darwin" &&
         ask.action === "openPane" &&
         !owner.isDestroyed() &&
         (name === "screen" || name === "accessibility") &&
