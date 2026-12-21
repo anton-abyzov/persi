@@ -42,7 +42,7 @@ struct PersiSeatReturnTests {
   }
 
   /// The phone's machines, their seats and what the phone remembers.
-  final class Fleet {
+  @MainActor final class Fleet {
     let model: AppModel
     let router: AppRouter
     var choice = AideLink.Choice()
