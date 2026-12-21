@@ -22,7 +22,7 @@ import { useEnvironment } from "../../state/environments";
 import { machineStatus } from "../../lib/machineStatus";
 import { Button } from "../ui/button";
 import { ConnectionMatrix, toolLabels } from "./ConnectionMatrix";
-import { ChangePreview, ConnectionEditor } from "./ConnectionEditor";
+import { ChangePreview, ConnectionEditor, revealConnectionChange } from "./ConnectionEditor";
 import { ComputerUseConnectionNote } from "../computerUse/ComputerUsePermissions";
 import { AccountConnectors, useAccountConnectors } from "./AccountConnectors";
 import { AddServerFlow } from "./AddServerFlow";
@@ -318,7 +318,11 @@ export function NativeConnectionsPanel({
         ) : snapshot ? (
           <>
             {applyError ? (
-              <p role="alert" className="text-sm text-destructive-foreground">
+              <p
+                ref={revealConnectionChange}
+                role="alert"
+                className="text-sm text-destructive-foreground"
+              >
                 {applyError}
               </p>
             ) : null}

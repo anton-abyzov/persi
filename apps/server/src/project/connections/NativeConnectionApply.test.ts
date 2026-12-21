@@ -293,6 +293,58 @@ describe("managing declarations across tools", () => {
         expect((yield* readJson(legacy)).mcpServers.remote.command).toBe("old");
       }),
   );
+  it.effect("toggles a legacy server beside the empty config Antigravity creates", () =>
+    Effect.gen(function* () {
+      const current = ".gemini/config/mcp_config.json";
+      const legacy = ".gemini/antigravity/mcp_config.json";
+      yield* write(current, "");
+      yield* write(legacy, { mcpServers: { remote: { serverUrl: "https://example.org/mcp" } } });
+      const inventory = (yield* managed((d) => d.read())).moreTools![0]!;
+      const connectionId = inventory.connections[0]!.id;
+      const disable = { action: "disable", connectionId } as const;
+      const preview = yield* managed((d) => d.apply({ ...disable, preview: true }));
+      const off = yield* managed((d) => d.apply({ ...disable, review: preview.change!.review! }));
+      expect(off.moreTools![0]!.connections[0]!.state).toBe("disabled");
+      expect((yield* readJson(legacy)).mcpServers.remote.disabled).toBe(true);
+      yield* managed((d) => d.apply({ action: "enable", connectionId }));
+      expect((yield* readJson(legacy)).mcpServers.remote.disabled).toBe(false);
+      expect(yield* readText(current)).toBe("");
+      expect(inventory.status).toBe("read");
+
+      // An incomplete write could hide a newer declaration of the same name.
+      yield* write(current, "{");
+      expect((yield* Effect.flip(managed((d) => d.apply(disable)))).code).toBe("write_failed");
+      expect((yield* readJson(legacy)).mcpServers.remote.disabled).toBe(false);
+    }),
+  );
+  it.effect("accepts blank Antigravity files without relaxing other tools' JSON checks", () =>
+    Effect.gen(function* () {
+      const current = ".gemini/config/mcp_config.json";
+      const legacy = ".gemini/antigravity/mcp_config.json";
+      yield* write(current, { mcpServers: { remote: { command: "local" } } });
+      yield* write(legacy, "  \n");
+      const inventory = (yield* managed((d) => d.read())).moreTools![0]!;
+      expect(inventory.status).toBe("read");
+      const connectionId = inventory.connections[0]!.id;
+      yield* managed((d) => d.apply({ action: "disable", connectionId }));
+      expect((yield* readJson(current)).mcpServers.remote.disabled).toBe(true);
+      expect(yield* readText(legacy)).toBe("  \n");
+
+      yield* write("cursor/mcp.json", "");
+      const add = yield* Effect.flip(
+        managed((d) =>
+          d.apply({
+            action: "add",
+            name: "remote",
+            tools: ["cursor"],
+            server: { url: "https://example.org/mcp" },
+            preview: true,
+          }),
+        ),
+      );
+      expect(add.code).toBe("write_failed");
+    }),
+  );
   it.effect("refuses to re-disable or distribute a disabled Antigravity declaration", () =>
     Effect.gen(function* () {
       yield* write("cursor/mcp.json", { mcpServers: {} });
