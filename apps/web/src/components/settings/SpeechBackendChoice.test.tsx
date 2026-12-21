@@ -57,11 +57,58 @@ vi.mock("../ui/radio-group", () => ({
   Radio: ({ value }: { value: string }) => <span data-radio={value} />,
 }));
 
+vi.mock("../../confirmDialog", () => ({ requestConfirmDialog: async () => true }));
+
+// The PC form reads the local model from the host's speech model service: what the signed-in
+// person may do there, and what the status reads. Mac rows never read it.
+const host = vi.hoisted(() => ({
+  scopes: new Set<string>(),
+  status: null as SpeechModelStatus | null,
+  commands: {} as Record<string, ReturnType<typeof vi.fn>>,
+  reads: [] as unknown[],
+  refresh: vi.fn(),
+}));
+vi.mock("../../state/environments", () => ({ usePrimaryEnvironmentId: () => "env-pc" }));
+vi.mock("../../state/entities", () => ({ useServerConfigs: () => new Map() }));
+vi.mock("../../state/session", () => ({
+  useEnvironmentScope: (_id: string, scope: string) => host.scopes.has(scope),
+}));
+vi.mock("../../state/query", () => ({
+  useEnvironmentQuery: (atom: unknown) => {
+    if (atom !== null) host.reads.push(atom);
+    return {
+      data: atom === null ? null : host.status,
+      dataUpdatedAt: 0,
+      error: null,
+      refresh: host.refresh,
+    };
+  },
+}));
+vi.mock("../../state/server", () => ({
+  serverEnvironment: {
+    speechModelStatus: (input: unknown) => ({ read: input }),
+    downloadSpeechModel: "download",
+    cancelSpeechModel: "cancel",
+    verifySpeechModel: "verify",
+    removeSpeechModel: "remove",
+  },
+}));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (command: string) => host.commands[command],
+}));
+
+import {
+  AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
+  type SpeechModelStatus,
+} from "@specweave-studio/contracts";
+import type { LiveAgentPlatform } from "@specweave-studio/shared/liveAgent/protocol";
 import type { LiveAgentPlanVoiceCheck } from "@specweave-studio/shared/liveAgent/voiceSession";
 
 import * as jarvisSpeech from "./jarvisSpeech";
 import { OPENAI_KEYS_URL, OPENAI_PLAN_LIMITS_URL } from "./jarvisSpeech";
 import type { HandsBridge } from "./liveAgentBridge";
+import { LocalSpeechSeam, type LocalSpeechModel } from "./LocalSpeechModel";
 import { planVoiceCheckNote, SpeechBackendChoice, usePlanVoiceCheck } from "./SpeechBackendChoice";
 
 const SECRET = "sk-test-SYNTHETIC-0000";
@@ -119,6 +166,89 @@ async function render(
   }
   await act(async () => {
     renderer = create(<Harness />);
+  });
+  return save;
+}
+
+const TOTAL = 671_607_391;
+const modelStatus = (patch: Partial<SpeechModelStatus> = {}): SpeechModelStatus => ({
+  model: "parakeet-v3",
+  state: "absent",
+  receivedBytes: 0,
+  totalBytes: TOTAL,
+  directory: "C:\\Users\\Ada\\AppData\\Roaming\\Persi\\speech\\parakeet-v3",
+  error: null,
+  ...patch,
+});
+
+/** A model as the seam gives it: no host read, every change recorded. */
+const seamModel = (status: SpeechModelStatus | null, patch: Partial<LocalSpeechModel> = {}) =>
+  ({
+    status,
+    canRead: true,
+    canChange: true,
+    pending: false,
+    failure: null,
+    download: vi.fn(),
+    cancel: vi.fn(),
+    verify: vi.fn(),
+    remove: vi.fn(),
+    ...patch,
+  }) satisfies LocalSpeechModel;
+
+/**
+ * The PC form over an in-memory config. `model` goes through `LocalSpeechSeam`; without it the
+ * row reads the host's speech model service (mocked above).
+ */
+async function renderPc(
+  initial: Partial<LiveAgentConfig>,
+  options: {
+    readonly cloud?: boolean;
+    readonly model?: LocalSpeechModel;
+    readonly live?: boolean;
+    readonly plan?: boolean;
+    readonly platform?: LiveAgentPlatform;
+  } = {},
+) {
+  for (const name of ["download", "cancel", "verify", "remove"])
+    host.commands[name] = vi.fn(async () => ({ _tag: "Success", value: host.status }));
+  const save = vi.fn(async (_patch: LiveAgentConfigPatch) => true);
+  function Harness() {
+    const [config, setConfig] = useState<LiveAgentConfig>({
+      ...LIVE_AGENT_DEFAULT_CONFIG,
+      ...initial,
+    });
+    return (
+      <SpeechBackendChoice
+        config={config}
+        busy={false}
+        cloud={options.cloud ?? true}
+        live={options.live ?? false}
+        plan={options.plan ?? false}
+        platform={options.platform ?? "windows"}
+        save={async (patch) => {
+          await save(patch);
+          const { speechApiKey, ...rest } = patch;
+          setConfig((current) => ({
+            ...current,
+            ...rest,
+            ...(speechApiKey === undefined ? {} : { hasSpeechKey: speechApiKey !== "" }),
+          }));
+          return true;
+        }}
+      />
+    );
+  }
+  await act(async () => {
+    renderer = create(
+      options.model ? (
+        <LocalSpeechSeam.Provider value={{ model: options.model }}>
+          <Harness />
+        </LocalSpeechSeam.Provider>
+      ) : (
+        <Harness />
+      ),
+    );
   });
   return save;
 }
@@ -583,6 +713,163 @@ describe("SpeechBackendChoice", () => {
       expect(jarvisSpeech.planVoiceConsent(tx)).toBe(
         "Microphone audio streams to OpenAI ChatGPT voice for the whole open session, not only during requests. Persi uses whichever ChatGPT account Codex is signed in to.",
       );
+    });
+  });
+
+  describe("on a PC", () => {
+    const PC_NO_KEY_LINE =
+      "Add an OpenAI API key for speech. Until then, the local speech model runs on this PC.";
+    const PC_FALLBACK_LINE =
+      "When OpenAI cannot transcribe a request, Persi Jarvis shows a note. Say it again or type it.";
+    const WAITING_LINE =
+      "Persi Jarvis hears you on this PC once the local speech model is downloaded. Until then, type your requests.";
+    /** A button by its label; the Download button also holds an icon. */
+    const press = (label: string) =>
+      act(async () =>
+        hosts(
+          (node) => node.type === "button" && node.children.some((child) => child === label),
+        )[0]!.props.onClick(),
+      );
+    /** PC copy never names the Mac, Apple's recognizer, Studio or an em dash. */
+    const expectPcCopy = () => {
+      expect(text()).not.toMatch(/\bMac\b|Apple|studio|specwithcode|\u2014/i);
+    };
+
+    it("leaves the Mac row exactly as it was when the platform is macos or absent", async () => {
+      for (const config of [
+        {},
+        { speechBackend: "openai-realtime" as const, hasSpeechKey: true },
+      ]) {
+        await render(config, true);
+        const before = text();
+        await renderPc(config, { platform: "macos" });
+        expect(text()).toBe(before);
+      }
+      // The Mac row never reads the host's model.
+      expect(host.reads).toEqual([]);
+    });
+
+    it("makes the local model the default and offers only it and OpenAI", async () => {
+      const model = seamModel(modelStatus());
+      for (const speechBackend of [undefined, "apple", "openai-live", "chatgpt-voice"] as const) {
+        await renderPc(speechBackend ? { speechBackend } : {}, { model, live: true, plan: true });
+        expect(group().props["data-value"]).toBe("parakeet-v3");
+        expect(radios("Speech to text")).toEqual(["parakeet-v3", "openai-realtime"]);
+      }
+      expect(text()).toContain("On this PC (local model)");
+      expect(text()).toContain(
+        "NVIDIA Parakeet, run by the app. Your audio never leaves this PC. Needs a one-time 672 MB download.",
+      );
+      expect(text()).not.toContain("GPT-Live voice");
+      expect(text()).not.toContain("ChatGPT voice");
+      expect(text()).toContain(PRICE_LINE);
+      // Chosen but not downloaded: the row says the helper cannot hear yet, and Download is there.
+      expect(text()).toContain(WAITING_LINE);
+      await press("Download");
+      expect(model.download).toHaveBeenCalledOnce();
+      expectPcCopy();
+    });
+
+    it("shows the download state the host's speech model service reports", async () => {
+      host.scopes.add(AuthFilesystemReadScope).add(AuthEnvironmentMaintainScope);
+      host.status = modelStatus();
+      host.reads.length = 0;
+      await renderPc({});
+      expect(host.reads).toEqual([{ read: { environmentId: "env-pc", input: {} } }]);
+      expect(text()).toContain("672 MB download.");
+      await press("Download");
+      expect(host.commands.download).toHaveBeenCalledExactlyOnceWith({
+        environmentId: "env-pc",
+        input: {},
+      });
+
+      host.status = modelStatus({ state: "downloading", receivedBytes: TOTAL / 4 });
+      await renderPc({});
+      const bar = hosts((node) => node.props.role === "progressbar")[0]!;
+      expect(bar.props["aria-valuenow"]).toBe(25);
+      expect(text()).toContain("25% of 672 MB");
+      await press("Cancel");
+      expect(host.commands.cancel).toHaveBeenCalledOnce();
+
+      host.status = modelStatus({
+        state: "failed",
+        receivedBytes: TOTAL,
+        error: { code: "corrupt", message: "The model on this Mac is damaged. Download it again." },
+      });
+      await renderPc({});
+      expect(text()).toContain("The model on this PC is damaged. Download it again.");
+      await press("Try again");
+      expect(host.commands.verify).toHaveBeenCalledOnce();
+      expectPcCopy();
+
+      // A service that does not offer the model here: no retry, and the reason in PC words.
+      host.status = modelStatus({
+        state: "failed",
+        error: {
+          code: "unavailable",
+          message: "The local speech model is not available on this computer.",
+        },
+      });
+      await renderPc({});
+      expect(text()).toContain(
+        "This version of the Persi app cannot download the local speech model on this PC.",
+      );
+      expect(
+        hosts((node) => node.type === "button" && node.children.join("") === "Try again"),
+      ).toHaveLength(0);
+
+      host.status = modelStatus({ state: "ready", receivedBytes: TOTAL });
+      await renderPc({});
+      expect(text()).toContain("Your audio never leaves this PC. Uses 672 MB.");
+      expect(text()).not.toContain(WAITING_LINE);
+      expectPcCopy();
+
+      // Without filesystem:read nothing is read, and the row says why.
+      host.scopes.clear();
+      host.reads.length = 0;
+      await renderPc({});
+      expect(host.reads).toEqual([]);
+      expect(text()).toContain("Your access to this PC does not include the local speech model.");
+      host.status = null;
+    });
+
+    it("switches to OpenAI only by its option, with the key and notes in PC words", async () => {
+      const model = seamModel(modelStatus({ state: "ready", receivedBytes: TOTAL }));
+      const save = await renderPc({ provider: "codex-plan" }, { model });
+      expect(text()).not.toContain("OpenAI API key for speech");
+      await choose("openai-realtime");
+      expect(save).toHaveBeenCalledExactlyOnceWith({ speechBackend: "openai-realtime" });
+      expect(group().props["data-value"]).toBe("openai-realtime");
+      expect(text()).toContain("OpenAI API key for speech");
+      expect(text()).toContain(
+        "Kept in this PC's secret store and sent only to OpenAI for speech. It is never shown again.",
+      );
+      expect(text()).toContain(PC_NO_KEY_LINE);
+      expect(text()).toContain(PC_FALLBACK_LINE);
+      expect(text()).not.toContain(FALLBACK_LINE);
+      expectPcCopy();
+      // Back to the local model with a key saved: the key stays removable and is named unused.
+      await renderPc({ speechBackend: "parakeet-v3", hasSpeechKey: true }, { model });
+      expect(group().props["data-value"]).toBe("parakeet-v3");
+      expect(text()).toContain("Not used now: speech runs on this PC.");
+      expectPcCopy();
+    });
+
+    it("states the local model with its download when cloud speech is off", async () => {
+      const model = seamModel(modelStatus({ receivedBytes: TOTAL / 2 }));
+      await renderPc({ speechBackend: "openai-realtime" }, { cloud: false, model });
+      expect(hosts((node) => node.props.role === "radiogroup")).toHaveLength(0);
+      expect(text()).toContain("On this PC (local model)");
+      expect(text()).not.toContain("OpenAI");
+      expect(text()).toContain("Stopped at 336 MB of 672 MB. Download continues from there.");
+      expect(text()).toContain(WAITING_LINE);
+      expectPcCopy();
+      // A model that is ready and not in use can be removed, after the confirmation.
+      const ready = seamModel(modelStatus({ state: "ready", receivedBytes: TOTAL }));
+      await renderPc({ speechBackend: "openai-realtime" }, { model: ready });
+      expect(text()).toContain("Downloaded to this PC.");
+      await press("Remove");
+      expect(ready.remove).toHaveBeenCalledOnce();
     });
   });
 });

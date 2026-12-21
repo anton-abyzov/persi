@@ -6,6 +6,7 @@ import {
   LIVE_AGENT_LIVE_AUDIO_RECIPIENT,
   LIVE_AGENT_PLAN_VOICE_AUDIO_RECIPIENT,
   LIVE_AGENT_SHARE_SCREEN,
+  isLiveAgentShare,
 } from "@specweave-studio/shared/liveAgent/protocol";
 import { TEAM_RULES_NONE, type TeamRulesState } from "@specweave-studio/shared/teamRules";
 import * as Effect from "effect/Effect";
@@ -178,4 +179,66 @@ describe("ChatGPT voice in the Persi Jarvis settings (1953, route B)", () => {
       expect(yield* configs.planVoiceConsent("/scratch/a")).toBe(false);
     }).pipe(Effect.provide(store)),
   );
+});
+
+describe("a sharing choice from a PC (1954)", () => {
+  const pcApp = {
+    kind: "app",
+    name: "Visual Studio Code",
+    bundleId: "code.exe",
+    path: "C:\\Users\\Example\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+  } as const;
+  const macApp = {
+    kind: "app",
+    name: "Notes",
+    bundleId: "org.example.notes",
+    path: "/Applications/Notes.app",
+  } as const;
+  const agreedScreen = {
+    recipients: ["OpenAI"],
+    version: LIVE_AGENT_CONSENT_VERSION,
+    share: LIVE_AGENT_SHARE_SCREEN,
+  };
+  const saved = { ...base, consent: agreedScreen };
+
+  it("accepts a Windows app share only for a PC, and asks for consent again", () => {
+    expect(isLiveAgentShare(pcApp, "windows")).toBe(true);
+    // The Mac form refuses it, as before increment 1954.
+    expect(applyPatch(saved, { share: pcApp })).toBeNull();
+    expect(applyPatch(saved, { share: pcApp }, null, false, false, "macos")).toBeNull();
+    const chosen = applyPatch(saved, { share: pcApp }, null, false, false, "windows");
+    expect(chosen).toMatchObject({ share: pcApp, consent: null });
+    // The same choice again keeps a consent given for it; whole screen is a new choice.
+    const agreedApp = { ...agreedScreen, share: pcApp };
+    const kept = applyPatch(
+      { ...chosen!, consent: agreedApp },
+      { share: pcApp },
+      null,
+      false,
+      false,
+      "windows",
+    );
+    expect(kept?.consent).toEqual(agreedApp);
+    expect(
+      applyPatch(
+        { ...chosen!, consent: agreedApp },
+        { share: LIVE_AGENT_SHARE_SCREEN },
+        null,
+        false,
+        false,
+        "windows",
+      )?.consent,
+    ).toBeNull();
+  });
+
+  it("refuses a Mac app share from a PC and keeps the Mac form for a Mac", () => {
+    expect(applyPatch(saved, { share: macApp }, null, false, false, "windows")).toBeNull();
+    expect(applyPatch(saved, { share: macApp })).toMatchObject({ share: macApp, consent: null });
+    // Whole screen is the same choice on both.
+    for (const platform of ["macos", "windows"] as const)
+      expect(
+        applyPatch(saved, { share: LIVE_AGENT_SHARE_SCREEN }, null, false, false, platform)
+          ?.consent,
+      ).toEqual(agreedScreen);
+  });
 });

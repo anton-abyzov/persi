@@ -24,6 +24,7 @@ import {
   LIVE_AGENT_SHARE_SCREEN,
   LIVE_AGENT_PROTOCOL_VERSION,
   encodeHelperMessage,
+  encodeRequest,
   parseHelperRequest,
   type AgentCommand,
   type ConfirmAnswer,
@@ -1330,25 +1331,6 @@ describe("ChatGPT voice end to end on this Mac (1953, route B)", () => {
 // for the sandboxed preload, by mocking the platform module's reader. `LIVE_AGENT_WINDOWS` itself
 // is never changed.
 
-/**
- * Until `LiveAgentPipe` reads lines with the platform its session passes (`options.platform`),
- * Windows sessions here read the helper's lines with the Windows readers through this switch. It
- * changes only calls that name no platform, and only while a Windows test turns it on.
- */
-const windowsLines = vi.hoisted(() => ({ on: false }));
-vi.mock("@specweave-studio/shared/liveAgent/protocol", async (original) => {
-  const actual = await original<typeof import("@specweave-studio/shared/liveAgent/protocol")>();
-  const platform = (named: "macos" | "windows" | undefined) =>
-    named ?? (windowsLines.on ? "windows" : "macos");
-  return {
-    ...actual,
-    parseHelperMessage: (line: string, named?: "macos" | "windows") =>
-      actual.parseHelperMessage(line, platform(named)),
-    encodeRequest: (request: HelperRequest, named?: "macos" | "windows") =>
-      actual.encodeRequest(request, platform(named)),
-  };
-});
-
 const { LIVE_AGENT_WINDOWS } = await import("@specweave-studio/shared/liveAgent/protocol");
 const { liveAgentIpcRegistered, startRefusalMessage } = await import("./liveAgentIpc.ts");
 const { liveControlHelperPath, openAgentOverlay, windowsHelperPath } =
@@ -1502,7 +1484,6 @@ function gateSession(host: ReturnType<typeof pcWith>) {
 
 describe("Persi Jarvis on Windows behind the build switch", () => {
   afterEach(() => {
-    windowsLines.on = false;
     liveControlGate.end();
   });
 
@@ -1602,6 +1583,13 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
       "Persi Jarvis isn’t ready on this PC yet. Update Persi, then try again.",
     );
     expect(startRefusalMessage("not_macos")).toBe("Persi Jarvis works on macOS only.");
+    // A PC that cannot run a session yet has its own code, and its words always name the PC.
+    expect(startRefusalMessage("not_windows_ready", "PC")).toBe(
+      "Persi Jarvis isn’t ready on this PC yet. Update Persi, then try again.",
+    );
+    expect(startRefusalMessage("not_windows_ready")).toBe(
+      "Persi Jarvis isn’t ready on this PC yet. Update Persi, then try again.",
+    );
   });
 
   it("registers the Jarvis channels when main builds the service on macOS", async () => {
@@ -1611,7 +1599,8 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
 
   /**
    * Answers like the Windows helper: a hello with `platform: "windows"` and only the capabilities
-   * given. Lines are read and written with the Windows readers.
+   * given. It reads and writes its own lines with the Windows readers; the desktop reads them
+   * with the real `LiveAgentPipe`, so a Mac reader anywhere on the path refuses the hello.
    */
   function windowsHelper(socket: NodeNet.Socket, capabilities: readonly string[]) {
     const received: HelperRequest[] = [];
@@ -1671,6 +1660,10 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
     };
   }
 
+  /** Where main finds the downloaded local model on a PC: a drive path the Mac reader refuses. */
+  const PC_MODEL_FOLDER =
+    "C:\\Users\\alice\\AppData\\Roaming\\Persi\\voice\\parakeet-tdt-0.6b-v3-int8";
+
   /** The Windows helper process: stdin's end is its stop, so it exits without being killed. */
   async function windowsSession(
     server: InstanceType<typeof LiveAgentServer>,
@@ -1703,6 +1696,7 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
       notify: (message) => notices.push(message),
       record: () => undefined,
       after: () => () => undefined,
+      speechModelFolder: async () => PC_MODEL_FOLDER,
     });
     return { sessions, helper, child, notices, exited: exited.promise };
   }
@@ -1742,7 +1736,6 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
     const owner: Owner = { token: "" };
     return Effect.flatMap(desktopClient(owner), (server) =>
       Effect.promise(async () => {
-        windowsLines.on = true;
         expect(await server.saveConfig(ready)).toMatchObject({ ok: true });
         await run(server);
       }),
@@ -1756,7 +1749,7 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
   ] as const)("refuses to start a Windows helper without %s", ([_missing, capabilities]) =>
     withServer(async (server) => {
       const { sessions, helper, child, exited } = await windowsSession(server, capabilities);
-      expect(await sessions.start()).toEqual({ ok: false, error: "not_macos" });
+      expect(await sessions.start()).toEqual({ ok: false, error: "not_windows_ready" });
       await exited;
       // Hello only, then the stop: the helper never started, captured or listened.
       expect(helper.ops()).toEqual(["hello", "cancel"]);
@@ -1777,20 +1770,31 @@ describe("Persi Jarvis on Windows behind the build switch", () => {
           "input",
           "takeover",
         ]);
+        const startSession = vi.spyOn(server, "startSession");
         const hello = helper.next("hello");
         const started = helper.next("start");
         expect(await sessions.start()).toEqual({ ok: true, value: { state: "started" } });
-        // Windows has no recognizer of its own for Persi: the local model is its on-device choice.
+        // Windows has no recognizer of its own for Persi: the local model is its on-device choice,
+        // sent with its drive-path folder, which only the Windows request reader accepts.
         expect(await hello).toMatchObject({
           op: "hello",
           mode: "act",
           speechBackend: "parakeet-v3",
+          speechModel: PC_MODEL_FOLDER,
         });
+        expect(encodeRequest((await hello) as HelperRequest)).toBeNull();
         expect((await started) as unknown).toMatchObject({
           mode: "act",
           recipients: ["OpenAI"],
           share: { kind: "screen" },
         });
+        // The grant is asked for the PC, after the helper's hello said windows.
+        expect(startSession).toHaveBeenCalledExactlyOnceWith(
+          "act",
+          expect.any(AbortSignal),
+          undefined,
+          "windows",
+        );
         expect(spawn).toHaveBeenCalledExactlyOnceWith(
           "C:\\Program Files\\Persi\\resources\\jarvis\\persi-live-control.exe",
           ["--agent", "--parent-pid", String(process.pid)],

@@ -121,16 +121,48 @@ export function forPlatform(text: string, platform: LiveAgentPlatform): string {
   return platform === "windows" ? text.replace(/\bMac\b/g, "PC") : text;
 }
 
+/**
+ * A translator whose sentences say "PC" where the Mac ones say "Mac", on Windows only. The values
+ * filled in (an app's or a server's name) are never rewritten. On macOS it is `tx` itself.
+ */
+export function platformTx<V extends Readonly<Record<string, string | number>>>(
+  tx: (phrase: string, values?: V) => string,
+  platform: LiveAgentPlatform,
+): (phrase: string, values?: V) => string {
+  if (platform !== "windows") return tx;
+  return (phrase, values) => {
+    if (!values) return forPlatform(tx(phrase), platform);
+    const names = Object.keys(values).filter((name) => typeof values[name] === "string");
+    const marked = { ...values } as Record<string, string | number>;
+    names.forEach((name, i) => (marked[name] = `\u0000${i}\u0000`));
+    return names.reduce(
+      (text, name, i) => text.split(`\u0000${i}\u0000`).join(String(values[name])),
+      forPlatform(tx(phrase, marked as V), platform),
+    );
+  };
+}
+
 /** A talk shortcut as the platform writes it: Option and Command on a Mac, Ctrl and Alt on a PC. */
 export function platformShortcut(shortcut: string, platform: LiveAgentPlatform): string {
   if (platform !== "windows") return macStyleShortcut(shortcut);
   return shortcut
     .split("+")
-    .map((part) =>
-      part === "Control" || part === "CmdOrCtrl" || part === "CommandOrControl" ? "Ctrl" : part,
-    )
+    .map((part) => WINDOWS_KEY_NAMES[part] ?? part)
     .join(" + ");
 }
+
+/** PC key names, the same as the key caps `talkKeyParts` draws in TalkShortcut. */
+const WINDOWS_KEY_NAMES: Readonly<Record<string, string>> = {
+  Control: "Ctrl",
+  CmdOrCtrl: "Ctrl",
+  CommandOrControl: "Ctrl",
+  Option: "Alt",
+  Command: "Win",
+  Cmd: "Win",
+  Super: "Win",
+  Meta: "Win",
+  Return: "Enter",
+};
 
 /** The same mapping as `macShortcut` in HandsArtwork, kept here so this module imports no art. */
 function macStyleShortcut(shortcut: string): string {
@@ -337,14 +369,38 @@ export const CLAUDE_CONNECTION_PROBLEMS: Record<
   not_compatible: "Couldn’t read Anthropic’s model list. Update Persi and try again.",
 };
 
-/** Every bridge, route and start refusal as one plain sentence. Unknown codes get a generic one. */
-export function liveAgentErrorText(error: string, tx: ReturnType<typeof useTx>): string {
+/**
+ * Whether Persi Jarvis settings may read this desktop's bridge: on a Windows client only with the
+ * build switch (`windows`, `LIVE_AGENT_WINDOWS` unless a test injects it). Everywhere else this
+ * is true, so macOS opens as before; a browser or Linux has no bridge and shows the setup note.
+ */
+export function liveAgentSettingsOpenHere(windows: boolean = LIVE_AGENT_WINDOWS): boolean {
+  return clientPlatform() !== "win32" || liveAgentAvailableOn("win32", windows);
+}
+
+/**
+ * Every bridge, route and start refusal as one plain sentence. Unknown codes get a generic one.
+ * On Windows (`platform`) the sentences say "PC" where the Mac ones say "Mac"; the macOS text is
+ * unchanged.
+ */
+export function liveAgentErrorText(
+  error: string,
+  tx: ReturnType<typeof useTx>,
+  platform: LiveAgentPlatform = "macos",
+): string {
   const name = LIVE_AGENT_NAME;
+  // A Windows build with the switch off answers `not_macos`; that sentence stays as it is.
+  if (error === "not_macos") return tx("{name} works only on a Mac.", { name });
+  return forPlatform(errorSentence(error, tx, name), platform);
+}
+
+function errorSentence(error: string, tx: ReturnType<typeof useTx>, name: string): string {
   switch (error) {
     case "unavailable":
       return tx("The Persi app could not reach {name}. Try again.", { name });
-    case "not_macos":
-      return tx("{name} works only on a Mac.", { name });
+    case "not_windows_ready":
+      // A Windows desktop whose helper is missing or too old for this Persi.
+      return tx("{name} isn’t ready on this PC yet. Update Persi, then try again.", { name });
     case "timeout":
       return tx("The Persi app did not answer in time. Try again.");
     case "unauthorized":

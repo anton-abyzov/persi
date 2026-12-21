@@ -6251,3 +6251,219 @@ describe("the planner on a PC (1954)", () => {
     }).pipe(Effect.provide(h.socket));
   });
 });
+
+// Persi Jarvis on Windows (1954): the server glue ------------------------------------------
+
+describe("the requesting desktop's platform on the server (1954)", () => {
+  /** The build switch on, and this machine a PC, for every route of the socket. */
+  const onPc = <A, E, R>(socket: Layer.Layer<A, E, R>) =>
+    socket.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(LiveAgentModels.LiveAgentWindowsBuild, true),
+          Layer.succeed(LiveAgentModels.LiveAgentHostPlatform, "win32"),
+        ),
+      ),
+    );
+
+  it("counts Windows only for a Windows request or machine, and only with the switch", () => {
+    expect(LiveAgentModels.requestPlatform({ platform: "windows" }, true)).toBe("windows");
+    expect(LiveAgentModels.requestPlatform({ platform: "windows" }, false)).toBe("macos");
+    expect(LiveAgentModels.requestPlatform({}, true)).toBe("macos");
+    expect(LiveAgentModels.hostPlatform("win32", true)).toBe("windows");
+    expect(LiveAgentModels.hostPlatform("win32", false)).toBe("macos");
+    for (const host of ["darwin", "linux", ""])
+      expect(LiveAgentModels.hostPlatform(host, true)).toBe("macos");
+  });
+
+  it("grants a start only for this machine's platform", () => {
+    // A PC start must say windows; elsewhere a Windows request is the Mac.
+    expect(LiveAgentModels.startPlatform("windows", "windows")).toBe("windows");
+    expect(LiveAgentModels.startPlatform(undefined, "windows")).toBeNull();
+    expect(LiveAgentModels.startPlatform("windows", "macos")).toBe("macos");
+    expect(LiveAgentModels.startPlatform(undefined, "macos")).toBe("macos");
+  });
+
+  it("names no GPT-Live or ChatGPT voice recipient for a PC", () => {
+    const config = {
+      ...LIVE_AGENT_DEFAULT_CONFIG,
+      provider: "openai",
+      decider: "planner",
+    } as const;
+    for (const speechBackend of ["openai-live", "chatgpt-voice"]) {
+      const chosen = { ...config, speechBackend };
+      const mac = LiveAgentModels.recipientsOf(chosen, null, true, true, true);
+      expect(mac).toHaveLength(2);
+      expect(LiveAgentModels.recipientsOf(chosen, null, true, true, true, "windows")).toEqual([
+        "OpenAI",
+      ]);
+    }
+    // OpenAI transcription sends audio from a PC too.
+    const transcribing = { ...config, provider: "anthropic", speechBackend: "openai-realtime" };
+    expect(
+      LiveAgentModels.recipientsOf(transcribing as never, null, true, true, true, "windows"),
+    ).toEqual(["Anthropic", "OpenAI"]);
+  });
+
+  it.effect("starts a PC session without GPT-Live consent", () => {
+    const h = harness({ liveVoice: true });
+    return Effect.gen(function* () {
+      const { json } = yield* h.client;
+      // GPT-Live saved before (a PC cannot choose it now), and consent that names only what a
+      // PC sends.
+      yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+      const store = yield* LiveAgentConfig.LiveAgentConfigStore;
+      yield* store.save({ speechBackend: "openai-live", consent: READY.consent });
+      // The Mac rule for the same choice is checked below: no Mac grant runs on a PC.
+      const pc = yield* json("POST", LIVE_AGENT_ROUTES.session, {
+        action: "start",
+        mode: "act",
+        platform: "windows",
+      });
+      expect(pc.status).toBe(200);
+      expect(pc.body.recipients).toEqual(["OpenAI"]);
+      const session = pc.body.session as string;
+      // The grant keeps its platform: every check, status read and turn on it passes.
+      expect((yield* json("GET", LIVE_AGENT_ROUTES.status)).body).toMatchObject({
+        ready: true,
+        session,
+      });
+      const models = yield* LiveAgentModels.LiveAgentModels;
+      expect((yield* models.check(session)).ok).toBe(true);
+    }).pipe(Effect.provide(onPc(h.socket)));
+  });
+
+  it.effect("refuses a PC start that does not say windows, and re-grants a PC one", () => {
+    const h = harness();
+    return Effect.gen(function* () {
+      const { json } = yield* h.client;
+      yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+      const start = (body: Record<string, unknown>) =>
+        json("POST", LIVE_AGENT_ROUTES.session, { action: "start", mode: "guide", ...body });
+      const pc = yield* start({ platform: "windows" });
+      expect(pc.status).toBe(200);
+      // No Mac grant on a PC, not even a re-grant of a PC one.
+      expect(yield* start({})).toMatchObject({ status: 400, body: { error: "bad_request" } });
+      const mac = yield* start({ previous: pc.body.session });
+      expect(mac).toMatchObject({ status: 400, body: { error: "bad_request" } });
+      const narrowed = yield* start({ platform: "windows", previous: pc.body.session });
+      expect(narrowed.status).toBe(200);
+    }).pipe(Effect.provide(onPc(h.socket)));
+  });
+
+  /** GPT-Live saved, and a start that says windows: the Mac rule asks consent for GPT-Live. */
+  const windowsStartOnMacRule = (h: ReturnType<typeof harness>) =>
+    Effect.gen(function* () {
+      const { json } = yield* h.client;
+      yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+      const store = yield* LiveAgentConfig.LiveAgentConfigStore;
+      yield* store.save({ speechBackend: "openai-live", consent: READY.consent });
+      return yield* json("POST", LIVE_AGENT_ROUTES.session, {
+        action: "start",
+        mode: "act",
+        platform: "windows",
+      });
+    });
+
+  it.effect("keeps the Mac rule on a PC while the switch is off", () => {
+    const h = harness({ liveVoice: true });
+    return Effect.gen(function* () {
+      const started = yield* windowsStartOnMacRule(h);
+      expect(started).toMatchObject({ status: 409, body: { error: "consent_required" } });
+    }).pipe(
+      Effect.provide(
+        h.socket.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(LiveAgentModels.LiveAgentWindowsBuild, false),
+              Layer.succeed(LiveAgentModels.LiveAgentHostPlatform, "win32"),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+
+  it.effect("keeps the Mac rule for a Windows request from a Mac with the switch on", () => {
+    const h = harness({ liveVoice: true });
+    return Effect.gen(function* () {
+      const started = yield* windowsStartOnMacRule(h);
+      expect(started).toMatchObject({ status: 409, body: { error: "consent_required" } });
+      const models = yield* LiveAgentModels.LiveAgentModels;
+      expect(yield* models.desktopPlatform).toBe("macos");
+    }).pipe(
+      Effect.provide(
+        h.socket.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(LiveAgentModels.LiveAgentWindowsBuild, true),
+              Layer.succeed(LiveAgentModels.LiveAgentHostPlatform, "darwin"),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+
+  it.effect("refuses a turn on a PC grant that does not say windows", () => {
+    const h = harness();
+    return Effect.gen(function* () {
+      const { json } = yield* h.client;
+      yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+      const started = yield* json("POST", LIVE_AGENT_ROUTES.session, {
+        action: "start",
+        mode: "guide",
+        platform: "windows",
+      });
+      const session = started.body.session as string;
+      const models = yield* LiveAgentModels.LiveAgentModels;
+      const result = yield* models.turn(parseTurnRequest(turnBody(session))!);
+      expect(result).toEqual({ ok: false, error: "bad_request" });
+      // Nothing reached the planner.
+      expect(h.provider.calls).toHaveLength(0);
+    }).pipe(Effect.provide(onPc(h.socket)));
+  });
+
+  it.effect("refuses to save GPT-Live voice on a PC", () => {
+    const pc = harness({ liveVoice: true });
+    const mac = harness({ liveVoice: true });
+    const save = (h: typeof pc) =>
+      Effect.gen(function* () {
+        const { json } = yield* h.client;
+        yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+        return (yield* json("PUT", LIVE_AGENT_ROUTES.config, { speechBackend: "openai-live" }))
+          .status;
+      });
+    return Effect.gen(function* () {
+      expect(yield* save(pc).pipe(Effect.provide(onPc(pc.socket)))).toBe(400);
+      expect(yield* save(mac).pipe(Effect.provide(mac.socket))).toBe(200);
+    });
+  });
+
+  it.effect("warms the plan thread with the PC text for a PC start", () => {
+    const stub = planStub();
+    const h = harness({ codex: stub.open });
+    return Effect.gen(function* () {
+      const { call, json, main } = yield* h.client;
+      yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+      yield* json("PUT", LIVE_AGENT_ROUTES.config, {
+        provider: "codex-plan",
+        consent: READY.consent,
+      });
+      const started = yield* json("POST", LIVE_AGENT_ROUTES.session, {
+        action: "start",
+        mode: "guide",
+        platform: "windows",
+      });
+      const session = started.body.session as string;
+      const response = yield* Effect.promise(() =>
+        call("POST", LIVE_AGENT_ROUTES.turn, { ...turnBody(session), platform: "windows" }, main),
+      );
+      expect(yield* Effect.promise(() => response.text())).toContain('"reason":"stop"');
+      const threads = stub.seen.filter((rpc) => rpc.method === "thread/start");
+      expect(threads.length).toBeGreaterThan(0);
+      for (const thread of threads)
+        expect(thread.params!.baseInstructions).toBe(LiveAgentModels.systemText(false, "windows"));
+    }).pipe(Effect.provide(onPc(h.socket)));
+  });
+});

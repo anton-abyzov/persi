@@ -3,6 +3,7 @@ import {
   LIVE_AGENT_VISION_MODELS,
   STEP_TIME_PHRASE,
   stepSeconds,
+  type LiveAgentPlatform,
 } from "@specweave-studio/shared/liveAgent/protocol";
 import {
   LIVE_AGENT_PLAN_COVERAGE,
@@ -38,7 +39,7 @@ import { renderRich } from "../../i18n/rich";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { InfoTip } from "./AskPersiInfoTip";
-import { liveAgentErrorText, type HandsBridge } from "./liveAgentBridge";
+import { liveAgentErrorText, platformTx, type HandsBridge } from "./liveAgentBridge";
 
 type Tx = ReturnType<typeof useTx>;
 
@@ -482,11 +483,22 @@ type PlanText = {
   readonly command?: string;
 };
 
-/** What each state means for the reader, and what to do next. */
-export function planText(status: LiveAgentPlanStatus, tx: Tx): PlanText {
+/**
+ * What each state means for the reader, and what to do next. On Windows (`platform`) it says "PC"
+ * where the Mac text says "Mac", and the sign-in command runs in PowerShell, not Terminal.
+ */
+export function planText(
+  status: LiveAgentPlanStatus,
+  macTx: Tx,
+  platform: LiveAgentPlatform = "macos",
+): PlanText {
+  const tx = platformTx(macTx, platform);
   const name = LIVE_AGENT_NAME;
   const state: LiveAgentPlanState = status.state;
-  const signIn = tx("Run {command} in Terminal and choose Sign in with ChatGPT. Then check again.");
+  const signIn =
+    platform === "windows"
+      ? tx("Run {command} in PowerShell and choose Sign in with ChatGPT. Then check again.")
+      : tx("Run {command} in Terminal and choose Sign in with ChatGPT. Then check again.");
   switch (state) {
     case "ready":
       return {
@@ -589,8 +601,12 @@ export function planText(status: LiveAgentPlanStatus, tx: Tx): PlanText {
 }
 
 /** The short label beside the plan's name, once a check has answered. */
-export function planBadge(check: PlanCheck, tx: Tx): PlanText | null {
-  if (check.kind === "read") return planText(check.status, tx);
+export function planBadge(
+  check: PlanCheck,
+  tx: Tx,
+  platform: LiveAgentPlatform = "macos",
+): PlanText | null {
+  if (check.kind === "read") return planText(check.status, tx, platform);
   return null;
 }
 
@@ -639,6 +655,7 @@ export function PlanStatusPanel({
   choice,
   hideNext = false,
   children,
+  platform = "macos",
 }: {
   check: PlanCheck;
   onRecheck: () => void;
@@ -650,12 +667,14 @@ export function PlanStatusPanel({
   children?: ReactNode;
   /** The plan's model and speed as chosen now, with a way to change them. */
   choice?: { readonly label: string; readonly summary: string; readonly onOpen: () => void };
+  /** The helper's platform: Windows says "PC" where the Mac text says "Mac". */
+  platform?: LiveAgentPlatform;
 }) {
   const tx = useTx();
   const checking = check.kind === "checking" || check.kind === "idle";
   const shown =
     check.kind === "read" ? check.status : check.kind === "checking" ? check.last : null;
-  const text = shown ? planText(shown, tx) : null;
+  const text = shown ? planText(shown, tx, platform) : null;
   const failed = check.kind === "failed";
   const tone = checking ? "checking" : failed ? "problem" : (text?.tone ?? "problem");
   const Icon =
@@ -688,7 +707,7 @@ export function PlanStatusPanel({
                 {tx("Persi could not check your ChatGPT plan.")}
               </p>
               <p role="alert" className="text-sm text-muted-foreground">
-                {liveAgentErrorText(check.error, tx)}
+                {liveAgentErrorText(check.error, tx, platform)}
               </p>
             </>
           ) : (

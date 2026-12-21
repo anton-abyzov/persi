@@ -18,6 +18,7 @@ import {
   LIVE_AGENT_SAMPLE_LIMIT,
   LIVE_AGENT_WINDOWS,
   liveAgentAvailableOn,
+  liveAgentPlatformOf,
   parseVoiceSample,
 } from "@specweave-studio/shared/liveAgent/protocol";
 import * as Context from "effect/Context";
@@ -140,6 +141,10 @@ export function startRefusalMessage(
       return machine === "PC"
         ? `${LIVE_AGENT_NAME} isn’t ready on this PC yet. Update Persi, then try again.`
         : `${LIVE_AGENT_NAME} works on macOS only.`;
+    case "not_windows_ready":
+      // Only a PC behind the build switch answers this: its service or helper cannot run a
+      // session yet. It always names the PC.
+      return `${LIVE_AGENT_NAME} isn’t ready on this PC yet. Update Persi, then try again.`;
     case "rules_hold":
       return "Your team rules hold this right now.";
     case "budget":
@@ -532,8 +537,11 @@ export const make = Effect.gen(function* () {
     environment.platform,
     () => sessions.syncShortcut(),
   );
-  const settings = makeLiveAgentSettingsBridge(server, shortcut, (config) =>
-    sessions.configSaved(config),
+  const settings = makeLiveAgentSettingsBridge(
+    server,
+    shortcut,
+    (config) => sessions.configSaved(config),
+    environment.platform,
   );
 
   if (liveAgentIpcRegistered(environment.platform)) {
@@ -601,6 +609,7 @@ export const make = Effect.gen(function* () {
         async (signal) => liveControlHelperPath(environment, signal),
         async (path) => snapShotIconDataUrl(await appFileIcon(path, environment.platform)) ?? null,
         listAgentApps,
+        liveAgentPlatformOf(environment.platform) === "windows" ? "windows" : "macos",
       ),
     }));
     yield* method(LIVE_AGENT_SAVE_CONFIG_CHANNEL, settings.saveConfig);

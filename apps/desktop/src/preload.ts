@@ -16,9 +16,9 @@ import type {
 import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
-// Through the workspace link as a relative path: the bundler inlines it, because a sandboxed
-// preload cannot load a package at run time, and TypeScript reads it as the package's own file.
-import { liveAgentAvailableOn } from "../node_modules/@specweave-studio/shared/src/liveAgent/platform.ts";
+// The preload's bundle rule (vite.config.ts) inlines every `@specweave-studio/shared/` import,
+// because a sandboxed preload cannot load a package at run time.
+import { liveAgentAvailableOn } from "@specweave-studio/shared/liveAgent/platform";
 import { coalescedRead } from "./coalescedRead.ts";
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";

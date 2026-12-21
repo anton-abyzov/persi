@@ -10,6 +10,7 @@ import {
   speechBackendOf,
   stepSeconds,
   type LiveAgentConfig,
+  type LiveAgentPlatform,
   type LiveAgentProvider,
   type LiveAgentSpeechBackend,
 } from "@specweave-studio/shared/liveAgent/protocol";
@@ -117,10 +118,24 @@ const HEARS: {
 };
 
 /**
+ * What changes on Windows (design 10): the local speech model is the on-device default there, and
+ * spoken replies use the Windows voice. Every other backend reads as on the Mac.
+ */
+const HEARS_ON_WINDOWS: Partial<Record<LiveAgentSpeechBackend, (typeof HEARS)["apple"]>> = {
+  "parakeet-v3": {
+    value: "Local speech model on this PC",
+    payer: "this-mac",
+    mark: "default",
+    why: "Free, and your audio never leaves this PC.",
+  },
+};
+
+/**
  * The three jobs as they are set in this config. `planner` is the planning model's text as
  * Settings shows it ("GPT-6.1 Terra on your ChatGPT plan"). `cloud` and `local` are the same
  * flags `speechBackendOf` takes in Settings, so the hearing row names what really runs: OpenAI
- * speech without a usable key runs on this Mac.
+ * speech without a usable key runs on this Mac. `platform` is the helper's: on Windows the
+ * on-device choice is the local speech model and replies use the Windows voice.
  */
 export function jarvisModelRoles(
   config: Pick<
@@ -141,9 +156,12 @@ export function jarvisModelRoles(
     readonly local?: boolean;
     readonly live?: boolean;
     readonly plan?: boolean;
+    readonly platform?: LiveAgentPlatform;
   },
   tx: Tx,
 ): readonly JarvisJobRow[] {
+  const platform = options.platform ?? "macos";
+  const onWindows = platform === "windows";
   const recommendedModel = config.model === LIVE_AGENT_RECOMMENDED_MODEL;
   // Marked only on the routes Persi tested it on; on a server of your own it is not the preset.
   const recommended =
@@ -160,12 +178,17 @@ export function jarvisModelRoles(
     options.local,
     options.live ?? LIVE_AGENT_LIVE_VOICE,
     options.plan ?? LIVE_AGENT_PLAN_VOICE,
+    platform,
   );
-  const backend =
+  // OpenAI speech without a usable key hears on the machine itself: Apple speech on a Mac, the
+  // local speech model on a PC.
+  const backend: LiveAgentSpeechBackend =
     (chosen === "openai-realtime" || chosen === "openai-live") && !hasSpeechKey(config)
-      ? "apple"
+      ? onWindows
+        ? "parakeet-v3"
+        : "apple"
       : chosen;
-  const hears = HEARS[backend];
+  const hears = (onWindows ? HEARS_ON_WINDOWS[backend] : undefined) ?? HEARS[backend];
   const job = (id: JarvisJob) => ({
     job: id,
     label: tx(JOB_TEXT[id].label),
@@ -206,13 +229,21 @@ export function jarvisModelRoles(
             mark: null,
             why: tx("Included in your GPT-Live voice session, with your Mac voice as backup."),
           }
-        : {
-            ...job("speaks"),
-            value: tx("Your Mac voice"),
-            payer: "this-mac",
-            mark: null,
-            why: tx("Free, and it runs on this Mac."),
-          }
+        : onWindows
+          ? {
+              ...job("speaks"),
+              value: tx("The Windows voice"),
+              payer: "this-mac",
+              mark: null,
+              why: tx("Free, and it runs on this PC."),
+            }
+          : {
+              ...job("speaks"),
+              value: tx("Your Mac voice"),
+              payer: "this-mac",
+              mark: null,
+              why: tx("Free, and it runs on this Mac."),
+            }
       : {
           ...job("speaks"),
           value: tx("Off"),

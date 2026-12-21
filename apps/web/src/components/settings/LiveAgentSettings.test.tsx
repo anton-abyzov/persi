@@ -2234,3 +2234,100 @@ describe("LiveAgentSettings on Windows", () => {
     expect(liveAgentPlatform(readLiveAgentBridge(true))).toBe("windows");
   });
 });
+
+describe("LiveAgentSettings on Windows, glue", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** A Windows desktop's bridge with a report that needs no macOS grant. */
+  function pcBridge(initial: LiveAgentConfig) {
+    const base = fakeBridge(initial);
+    base.permissions.mockImplementation(async () => ({
+      ok: true as const,
+      value: {
+        permissions: {
+          microphone: "granted",
+          speech: "notRequired",
+          screen: "granted",
+          accessibility: "granted",
+          inputMonitoring: "granted",
+        } as const,
+        required: ["accessibility", "screen", "inputMonitoring"] as const,
+        ready: true,
+        modes: ["act"] as const,
+      },
+    }));
+    return { ...base, platform: "windows" as const };
+  }
+
+  it("says who hears and speaks on a PC: the local speech model and the Windows voice", async () => {
+    // GPT-Live saved and offered by the build: a PC still hears on the local model.
+    const saved = { ...configured, speak: true, speechBackend: "openai-live" as const };
+    setBridge(pcBridge(saved));
+    await act(async () => {
+      renderer = create(<LiveAgentSettings onThisMac windows live plan />);
+    });
+    expect(glanceText("hears")).toContain("Local speech model on this PC");
+    expect(glanceText("hears")).not.toContain("GPT-Live");
+    expect(glanceText("speaks")).toContain("The Windows voice");
+    expect(glanceText("speaks")).toContain("Free, and it runs on this PC.");
+
+    setBridge(fakeBridge({ ...configured, speak: true }));
+    await render();
+    expect(glanceText("hears")).toContain("Apple speech on this Mac");
+    expect(glanceText("speaks")).toContain("Your Mac voice");
+  });
+
+  it("checks the ChatGPT plan in PC words on Windows", async () => {
+    const planStatus = vi.fn(async (_recheck: boolean) => ({
+      ok: true as const,
+      value: {
+        state: "signed_out",
+        sentence: "The Codex CLI is not signed in.",
+        next: "Run codex login.",
+        action: "sign_in",
+        model: "gpt-6.1-terra",
+        effort: null,
+        version: "0.177.3",
+        resetsAtMs: null,
+        checkedAtMs: 1,
+        tier: "standard",
+        models: [],
+      },
+    }));
+    setBridge({ ...pcBridge({ ...configured, provider: "codex-plan" }), planStatus });
+    await act(async () => {
+      renderer = create(<LiveAgentSettings onThisMac windows />);
+    });
+    expect(planStatus).toHaveBeenCalled();
+    const panel = hosts((node) => node.props["data-plan-state"] === "signed_out")[0]!;
+    expect(panel).toBeDefined();
+    expect(text()).toContain("Codex is installed on this PC but not signed in.");
+    expect(text()).toContain("PowerShell");
+    expect(text()).not.toContain("in Terminal");
+    expect(text()).not.toContain("on this Mac but not signed in");
+  });
+
+  it("names the PC in the row shown when the bridge is elsewhere", async () => {
+    vi.stubGlobal("window", { desktopBridge: { getClientPlatform: () => "win32" } });
+    await act(async () => {
+      renderer = create(<LiveAgentSettings onThisMac={false} windows />);
+    });
+    expect(text()).toContain("Persi Jarvis is set up in the Persi app on your PC.");
+  });
+
+  it("shows a refused start in PC words on Windows", async () => {
+    const bridge = pcBridge(configured);
+    bridge.start.mockResolvedValue({ ok: false, error: "not_windows_ready" } as never);
+    setBridge(bridge);
+    await act(async () => {
+      renderer = create(<LiveAgentSettings onThisMac windows />);
+    });
+    await click("Start");
+    expect(bridge.start).toHaveBeenCalledOnce();
+    expect(text()).toContain(
+      "Persi Jarvis isn’t ready on this PC yet. Update Persi, then try again.",
+    );
+  });
+});

@@ -141,11 +141,18 @@ export type StartResult = LiveAgentBridgeResult<
 
 type Host = Parameters<typeof openAgentOverlay>[0];
 
-export type SessionServer = Pick<
-  LiveAgentServer,
-  "getConfig" | "status" | "startSession" | "endSession"
-> &
-  LoopServer &
+export type SessionServer = Pick<LiveAgentServer, "getConfig" | "status" | "endSession"> & {
+  /**
+   * `platform`: `"windows"` only for a session whose helper's hello said windows, so the server
+   * grants it with the PC's share, recipient and consent rules. A Mac session passes nothing.
+   */
+  startSession(
+    mode: LiveAgentMode,
+    signal?: AbortSignal,
+    previous?: string,
+    platform?: "windows",
+  ): ReturnType<LiveAgentServer["startSession"]>;
+} & LoopServer &
   Partial<
     Pick<
       LiveAgentServer,
@@ -201,6 +208,9 @@ export interface LiveAgentSessionDeps {
 /** Shown when the helper refuses start although the permission checklist looked complete. */
 export const START_NO_PERMISSION = `${LIVE_AGENT_NAME} could not start. Check Screen Recording and the control permissions in ${LIVE_AGENT_SETTINGS_LABEL}. Allow Input Monitoring only if listed for double Esc, then try again.`;
 
+/** The same on a PC: Windows has no Screen Recording or Input Monitoring setting for Persi. */
+export const START_NO_PERMISSION_PC = `${LIVE_AGENT_NAME} could not start. Check the access rows in ${LIVE_AGENT_SETTINGS_LABEL}, then try again.`;
+
 /** Shown when the helper could not release a key or mouse button it pressed. */
 export const RELEASE_FAILED = `${LIVE_AGENT_NAME} stopped, but a key or mouse button it pressed may still be held. Press and release it once.`;
 
@@ -222,6 +232,8 @@ export const SPEECH_KEY_FORCED_EVERY_MS = 60_000;
 const ON_THIS_MAC = "Using speech recognition on this Mac.";
 /** OpenAI cannot hear and its backup, Speech Recognition, is not allowed. */
 const NO_BACKUP = "Speech Recognition is off, so voice is off. Allow it or type.";
+/** A PC has no recognizer for Persi to fall back on when OpenAI cannot hear (design 10). */
+const NO_BACKUP_PC = "Voice is off for now, so type your request.";
 
 const SPEECH_REFUSALS: Partial<Record<LiveAgentBridgeError, string>> = {
   no_speech_key: "To use OpenAI speech, add an OpenAI API key in Settings.",
@@ -233,10 +245,17 @@ const SPEECH_REFUSALS: Partial<Record<LiveAgentBridgeError, string>> = {
   consent_required: "Review screen and audio sharing in Settings first.",
   grant_revoked: "Permission for this session ended.",
 };
-/** Startup speech note: mentions on-Mac backup only when Speech Recognition allows it. */
-export function speechUnavailableText(error: LiveAgentBridgeError | "helper", appleSpeech = true) {
-  const after = appleSpeech ? ON_THIS_MAC : NO_BACKUP;
-  if (error === "helper") return `OpenAI speech needs a newer Persi on this Mac. ${after}`;
+/**
+ * Startup speech note: mentions on-Mac backup only when Speech Recognition allows it. A PC has no
+ * backup recognizer, so its note never offers one.
+ */
+export function speechUnavailableText(
+  error: LiveAgentBridgeError | "helper",
+  appleSpeech = true,
+  machine: "Mac" | "PC" = "Mac",
+) {
+  const after = machine === "PC" ? NO_BACKUP_PC : appleSpeech ? ON_THIS_MAC : NO_BACKUP;
+  if (error === "helper") return `OpenAI speech needs a newer Persi on this ${machine}. ${after}`;
   return `${SPEECH_REFUSALS[error] ?? "OpenAI speech is not available right now."} ${after}`;
 }
 
@@ -246,12 +265,23 @@ export const LIVE_VOICE_HELPER_TEXT = `GPT-Live needs a newer Persi on this Mac.
 /** Shown when ChatGPT voice was chosen but the helper cannot stream audio. */
 export const PLAN_VOICE_HELPER_TEXT = `ChatGPT voice needs a newer Persi on this Mac. ${ON_THIS_MAC}`;
 
+/** The voice notes above for this computer: a PC names itself and offers no backup recognizer. */
+export function voiceHelperText(voice: "GPT-Live" | "ChatGPT voice", machine: "Mac" | "PC") {
+  if (machine === "Mac")
+    return voice === "GPT-Live" ? LIVE_VOICE_HELPER_TEXT : PLAN_VOICE_HELPER_TEXT;
+  return `${voice} needs a newer Persi on this PC. ${NO_BACKUP_PC}`;
+}
+
 /** Speech Recognition as the helper last reported it lets the recognizer on this Mac hear. */
 const appleSpeechAllowed = (speech: LiveAgentPermissionState | undefined) =>
   speech === undefined || speech === "granted" || speech === "notRequired";
 
-function speechRefusalStopText(reason: string, appleSpeechGranted: boolean): string {
-  return appleSpeechGranted
+function speechRefusalStopText(
+  reason: string,
+  appleSpeechGranted: boolean,
+  machine: "Mac" | "PC" = "Mac",
+): string {
+  return appleSpeechGranted && machine === "Mac"
     ? `OpenAI speech stopped. ${reason} Turning the mic on again uses this Mac's speech.`
     : `OpenAI speech stopped. ${reason} Voice is off until Settings change.`;
 }
@@ -273,10 +303,15 @@ const timer = (ms: number, run: () => void) => {
   return () => clearTimeout(handle);
 };
 
-function refusalFor(reason: LiveAgentStatusReason | undefined): LiveAgentStartRefusal {
+function refusalFor(
+  reason: LiveAgentStatusReason | undefined,
+  platform: LiveAgentPlatform = "macos",
+): LiveAgentStartRefusal {
   if (reason === "disabled") return "disabled";
   if (reason === "consent_required") return "consent_required";
-  if (reason === "unsupported_os") return "not_macos";
+  // Behind the switch a PC that answers so is not ready yet; it never means macOS only.
+  if (reason === "unsupported_os")
+    return platform === "windows" ? "not_windows_ready" : "not_macos";
   // A team rule, not missing setup: the person is told the real cause (finding 34).
   if (reason === "rules_hold") return "rules_hold";
   return "not_configured";
@@ -703,7 +738,7 @@ export class LiveAgentSessions {
     const status = await this.#deps.server.status(live.controller.signal);
     if (live.halted) return refuse("unavailable");
     if (!status.ok) return refuse(status.error);
-    if (!status.value.ready) return refuse(refusalFor(status.value.reason));
+    if (!status.value.ready) return refuse(refusalFor(status.value.reason, this.#platform));
     live.config = config.value;
     live.recordable = showsInRecordings(config.value);
     live.text = textWindowOf(config.value);
@@ -719,11 +754,10 @@ export class LiveAgentSessions {
     }
     // A session needs the helper to see, act and notice the person take over. The Swift helper
     // always lists all three; a Windows helper lists them only once its modules serve them, so
-    // one without them never starts. Until shared has `not_windows_ready`, Windows answers
-    // `not_macos` here, which the desktop words for a PC as "not ready on this PC yet".
+    // one without them never starts, and the PC is not ready for Persi Jarvis yet.
     if (this.#platform === "windows" && missingBaseCapabilities(live.capabilities).length > 0) {
       this.#stop(live);
-      return { ok: false, error: "not_macos" };
+      return { ok: false, error: "not_windows_ready" };
     }
     void this.#continue(live).catch(() => {
       if (!live.halted)
@@ -1042,10 +1076,9 @@ export class LiveAgentSessions {
       void open(this.#deps.host, {
         signal: live.controller.signal,
         attach: (socket: NodeStream.Duplex) => {
-          // The platform is for the pipe's readers: a Windows hello carries `platform: "windows"`,
-          // which the macOS reader refuses. `LiveAgentPipe` does not read this option yet, so a
-          // real Windows session needs that change before its hello is accepted.
-          const options: LiveAgentPipeOptions & { readonly platform: LiveAgentPlatform } = {
+          // The platform picks the pipe's readers: a Windows hello carries `platform: "windows"`,
+          // which the macOS reader refuses.
+          const options: LiveAgentPipeOptions = {
             platform: this.#platform,
             onEvent: (event) => this.#event(live, event),
             onReleaseFailure: (held) => {
@@ -1185,11 +1218,11 @@ export class LiveAgentSessions {
     // GPT-Live needs the helper to stream and play audio: without it no audio leaves this Mac.
     if (live.speech === "openai-live" && !reply.capabilities.includes("liveVoice")) {
       live.speech = "apple";
-      this.#deps.notify(LIVE_VOICE_HELPER_TEXT);
+      this.#deps.notify(voiceHelperText("GPT-Live", this.#machine));
     }
     if (live.speech === "chatgpt-voice" && !reply.capabilities.includes("liveVoice")) {
       live.speech = "apple";
-      this.#deps.notify(PLAN_VOICE_HELPER_TEXT);
+      this.#deps.notify(voiceHelperText("ChatGPT voice", this.#machine));
     }
     // Before anything shows: the helper's overlays start hidden from recordings.
     await this.#share(live);
@@ -1203,7 +1236,7 @@ export class LiveAgentSessions {
     if (live.capabilities.includes("cloudSpeech")) return this.#speechKey(live, true);
     live.speechMint = "refused";
     this.#deps.notify(
-      speechUnavailableText("helper", appleSpeechAllowed(live.permissions?.speech)),
+      speechUnavailableText("helper", appleSpeechAllowed(live.permissions?.speech), this.#machine),
     );
     return Promise.resolve(false);
   }
@@ -1232,7 +1265,9 @@ export class LiveAgentSessions {
       error !== "busy" &&
       error !== "internal";
     if (first && error !== null) {
-      this.#deps.notify(speechUnavailableText(error, appleSpeechAllowed(live.permissions?.speech)));
+      this.#deps.notify(
+        speechUnavailableText(error, appleSpeechAllowed(live.permissions?.speech), this.#machine),
+      );
       if (live.capabilities.includes("speechBackup"))
         void live.pipe?.request({ op: "speechKey", unavailable: true }).catch(() => null);
     }
@@ -1254,7 +1289,11 @@ export class LiveAgentSessions {
         // A mic that stays on never moves to Apple speech quietly: it forgets the refused secret,
         // turns off and says why. A helper that never took a secret stayed on this Mac all along.
         if (live.speechDelivered) {
-          void this.#micStop(live, speechRefusalStopText(reason, appleGranted), true);
+          void this.#micStop(
+            live,
+            speechRefusalStopText(reason, appleGranted, this.#machine),
+            true,
+          );
         }
       }
       return false;
@@ -1286,11 +1325,11 @@ export class LiveAgentSessions {
         live.pipe.notify({
           op: "state",
           state: "idle",
-          label: speechUnavailableText(error).slice(0, 120),
+          label: speechUnavailableText(error, true, this.#machine).slice(0, 120),
         });
       }
     } else {
-      void this.#micStop(live, speechRefusalStopText(reason, false), true);
+      void this.#micStop(live, speechRefusalStopText(reason, false, this.#machine), true);
     }
   }
 
@@ -1524,7 +1563,12 @@ export class LiveAgentSessions {
 
   async #newGrant(live: Live, mode: LiveAgentMode): Promise<LiveAgentGrant | null> {
     const previous = live.grants.grant?.session;
-    const grant = await this.#deps.server.startSession(mode, live.controller.signal, previous);
+    // A PC grant must say windows: the server checks it for its whole life with the PC's rules
+    // (a one-app PC share read as a Mac share is revoked at the first check).
+    const grant =
+      this.#platform === "windows"
+        ? await this.#deps.server.startSession(mode, live.controller.signal, previous, "windows")
+        : await this.#deps.server.startSession(mode, live.controller.signal, previous);
     // A grant issued but never kept is ended at once, so no live session is left behind (M-07).
     const drop = () => {
       if (grant.ok) void this.#deps.server.endSession(grant.value.session).catch(() => undefined);
@@ -1596,7 +1640,13 @@ export class LiveAgentSessions {
     // OpenAI speech sends the microphone too: the consent on file must name who hears it.
     const audio = live.probe
       ? []
-      : speechAudioRecipients(config, this.#cloudSpeech, this.#liveFor(live), this.#planFor(live));
+      : speechAudioRecipients(
+          config,
+          this.#cloudSpeech,
+          this.#liveFor(live),
+          this.#planFor(live),
+          this.#platform,
+        );
     if (!consentCovers(config, grant.value.recipients, audio)) {
       this.#deps.notify(
         audio.includes(LIVE_AGENT_LIVE_AUDIO_RECIPIENT)
@@ -1770,6 +1820,9 @@ export class LiveAgentSessions {
           this.stop();
         },
         installedApp: installedMacApp,
+        // The helper's platform, checked at hello: the PC's safety rules, chords, names and paths.
+        // A Mac loop gets none, so every Mac reading stays as it was.
+        ...(this.#platform === "windows" ? { platform: this.#platform } : {}),
         capabilities: live.capabilities,
         server: this.#deps.server,
         grants: live.grants,
@@ -1864,7 +1917,9 @@ export class LiveAgentSessions {
     if (!live.probe && error !== "stopped" && error !== "cancelled")
       this.#deps.notify(
         error === "no_permission"
-          ? START_NO_PERMISSION
+          ? this.#platform === "windows"
+            ? START_NO_PERMISSION_PC
+            : START_NO_PERMISSION
           : `Jarvis couldn't start the ${this.#machine} helper. Try again.`,
       );
     return false;

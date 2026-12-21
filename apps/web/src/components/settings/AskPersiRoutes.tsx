@@ -16,6 +16,7 @@ import {
   parseConfigPatch,
   type LiveAgentConfig,
   type LiveAgentConfigPatch,
+  type LiveAgentPlatform,
 } from "@specweave-studio/shared/liveAgent/protocol";
 import {
   AlertCircleIcon,
@@ -35,7 +36,7 @@ import {
 } from "../ui/autocomplete";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { liveAgentErrorText, type HandsBridge } from "./liveAgentBridge";
+import { liveAgentErrorText, platformTx, type HandsBridge } from "./liveAgentBridge";
 
 export const SERVER_ROUTES = ["openrouter", "ollama", "custom"] as const;
 type Route = (typeof SERVER_ROUTES)[number];
@@ -244,6 +245,7 @@ export function RoutePanel({
   update,
   run,
   refresh,
+  platform = "macos",
 }: {
   draft: Draft;
   config: LiveAgentConfig;
@@ -252,8 +254,13 @@ export function RoutePanel({
   update: (draft: Draft) => void;
   run: (task: () => Promise<void>) => Promise<void>;
   refresh: () => Promise<unknown>;
+  /** The helper's platform: Windows says "PC" where the Mac text says "Mac". */
+  platform?: LiveAgentPlatform;
 }) {
-  const tx = useTx();
+  // Refusal text gets the plain translator: `liveAgentErrorText` adds the PC words itself and
+  // keeps the `not_macos` sentence word for word.
+  const macTx = useTx();
+  const tx = platformTx(macTx, platform);
   const modelId = useId();
   const [picking, setPicking] = useState(false);
   const { id, baseUrl, model, key, connection, checking, vision } = draft;
@@ -318,7 +325,7 @@ export function RoutePanel({
       if (!result.ok || result.value.check !== kind) {
         update({
           ...next,
-          error: liveAgentErrorText(result.ok ? "unavailable" : result.error, tx),
+          error: liveAgentErrorText(result.ok ? "unavailable" : result.error, macTx, platform),
         });
         return;
       }
@@ -335,7 +342,7 @@ export function RoutePanel({
           await refresh();
       }
     } catch {
-      update({ ...next, error: liveAgentErrorText("unavailable", tx) });
+      update({ ...next, error: liveAgentErrorText("unavailable", macTx, platform) });
     }
   }
 
