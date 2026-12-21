@@ -11,8 +11,9 @@
 use super::Canvas;
 use crate::displays::Rect;
 
-/// The hello capabilities this module serves. dispatch.rs lists only what a module names here.
-pub const CAPABILITIES: &[&str] = &[];
+/// The hello capabilities this module serves on Windows: the mark beside the pointer, `fly`,
+/// through runtime.rs. dispatch.rs lists only what a module names here.
+pub const CAPABILITIES: &[&str] = &["companion"];
 
 pub const BUBBLE: &[&[f32]] = &[&[
     8.46, 19.91, 10.89, 20.77, 13.46, 20.99, 16.0, 20.53, 18.34, 19.45, 20.32, 17.8, 21.82, 15.7,

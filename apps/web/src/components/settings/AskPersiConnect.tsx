@@ -1,3 +1,4 @@
+import type { LiveAgentPlatform } from "@specweave-studio/shared/liveAgent/protocol";
 import { CheckIcon } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 
@@ -109,7 +110,14 @@ function Steps({
  * The ChatGPT plan's steps: install Codex, sign in, come back. Each step ticks as the plan check
  * sees it done, so the list moves on by itself.
  */
-export function PlanConnectSteps({ check }: { check: PlanCheck }) {
+export function PlanConnectSteps({
+  check,
+  platform = "macos",
+}: {
+  check: PlanCheck;
+  /** Windows runs the sign-in command in PowerShell, not Terminal. */
+  platform?: LiveAgentPlatform;
+}) {
   const tx = useTx();
   const shown =
     check.kind === "read" ? check.status : check.kind === "checking" ? check.last : null;
@@ -140,9 +148,12 @@ export function PlanConnectSteps({ check }: { check: PlanCheck }) {
           },
           {
             title: tx("Sign in"),
-            detail: renderRich(tx("with ChatGPT: run {command} in Terminal."), {
-              command: <CopyCommand command="codex login" />,
-            }),
+            detail: renderRich(
+              platform === "windows"
+                ? tx("with ChatGPT: run {command} in PowerShell.")
+                : tx("with ChatGPT: run {command} in Terminal."),
+              { command: <CopyCommand command="codex login" /> },
+            ),
             done: done > 1,
           },
         ]}
@@ -153,7 +164,16 @@ export function PlanConnectSteps({ check }: { check: PlanCheck }) {
 }
 
 /** The OpenAI key's steps, with how it is billed and the spending limit. */
-export function KeyConnectSteps({ cap, keysLink }: { cap: string; keysLink: ReactNode }) {
+export function KeyConnectSteps({
+  cap,
+  keysLink,
+  platform = "macos",
+}: {
+  cap: string;
+  keysLink: ReactNode;
+  /** Windows names this PC's secret store. */
+  platform?: LiveAgentPlatform;
+}) {
   const tx = useTx();
   return (
     <Steps
@@ -171,9 +191,15 @@ export function KeyConnectSteps({ cap, keysLink }: { cap: string; keysLink: Reac
           }),
         },
       ]}
-      note={tx(
-        "Persi saves the key in this Mac’s secret store. The model list check sends no picture.",
-      )}
+      note={
+        platform === "windows"
+          ? tx(
+              "Persi saves the key in this PC’s secret store. The model list check sends no picture.",
+            )
+          : tx(
+              "Persi saves the key in this Mac’s secret store. The model list check sends no picture.",
+            )
+      }
     />
   );
 }

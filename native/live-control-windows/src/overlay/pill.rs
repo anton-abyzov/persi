@@ -6,8 +6,9 @@
 
 use super::{Canvas, TextFn};
 
-/// The hello capabilities this module serves. dispatch.rs lists only what a module names here.
-pub const CAPABILITIES: &[&str] = &[];
+/// The hello capabilities this module serves on Windows: the pill that follows `state`, with its
+/// Stop button, through runtime.rs. dispatch.rs lists only what a module names here.
+pub const CAPABILITIES: &[&str] = &["companion"];
 
 /// Sizes at 96 DPI, in pixels. Text is `--text-sm` (14 px); pills are fully round.
 pub const HEIGHT: f64 = 40.0;

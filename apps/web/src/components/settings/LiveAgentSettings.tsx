@@ -28,6 +28,7 @@ import {
   type LiveAgentPermissionName,
   type LiveAgentPermissionReport,
   type LiveAgentPermissionState,
+  type LiveAgentPlatform,
   type LiveAgentProvider,
   type LiveAgentSpeechBackend,
   type LiveAgentStatus,
@@ -57,10 +58,17 @@ import {
 import type { LiveAgentPlanChoice } from "@specweave-studio/shared/liveAgent/planStatus";
 import {
   type HandsBridge,
+  type HandsConfig,
+  WINDOWS_ACCESS_ROWS,
+  forPlatform,
   keyRejected,
   liveAgentErrorText,
+  liveAgentPlatform,
+  platformShortcut,
+  platformTx,
   readLiveAgentBridge,
   rememberLiveAgentShortcut,
+  shortcutClashesWithAltGr,
   showHandsWelcome,
   useVoicePractice,
 } from "./liveAgentBridge";
@@ -161,12 +169,20 @@ const PERMISSION_STATES: Readonly<Record<LiveAgentPermissionState, string>> = {
   notRequired: "Not needed",
 };
 
+/**
+ * Why Start is off, in one sentence. On Windows (`platform`) the lines say "PC" where the Mac ones
+ * say "Mac", and an old system names the Windows version the helper needs.
+ */
 export function statusReasonText(
   reason: LiveAgentStatusReason,
   decider: LiveAgentDecider,
-  tx: Tx,
+  macTx: Tx,
   provider?: LiveAgentProvider,
+  platform: LiveAgentPlatform = "macos",
 ): string {
+  const tx = platformTx(macTx, platform);
+  if (reason === "unsupported_os" && platform === "windows")
+    return tx("{name} needs Windows 10 version 2004 or later.", { name: LIVE_AGENT_NAME });
   if (provider === "anthropic") {
     if (reason === "no_key") return tx("Enter your Anthropic API key to list models.");
     if (reason === "no_model" || reason === "no_price")
@@ -225,9 +241,14 @@ export function LiveAgentSettings(props: {
   readonly live?: boolean;
   /** Whether this build offers ChatGPT voice; tests set it so they do not depend on the build. */
   readonly plan?: boolean;
+  /** The Windows build switch; tests inject it so they do not depend on the build. */
+  readonly windows?: boolean;
+  /** The helper's platform; tests set it so they do not depend on the machine. */
+  readonly platform?: LiveAgentPlatform;
 }) {
   const tx = useTx();
-  const bridge = props.onThisMac ? readLiveAgentBridge() : null;
+  const bridge = props.onThisMac ? readLiveAgentBridge(props.windows) : null;
+  const platform = props.platform ?? liveAgentPlatform(bridge);
   return (
     <SettingsSection
       id="live-agent"
@@ -240,7 +261,7 @@ export function LiveAgentSettings(props: {
         <SettingsRow
           title={LIVE_AGENT_NAME}
           literal
-          description={tx("{name} is set up in the Persi app on your Mac.", {
+          description={platformTx(tx, platform)("{name} is set up in the Persi app on your Mac.", {
             name: LIVE_AGENT_NAME,
           })}
         />
@@ -250,6 +271,7 @@ export function LiveAgentSettings(props: {
           cloud={props.cloud ?? LIVE_AGENT_CLOUD_SPEECH}
           live={props.live ?? LIVE_AGENT_LIVE_VOICE}
           planVoice={props.plan ?? LIVE_AGENT_PLAN_VOICE}
+          platform={platform}
         />
       )}
     </SettingsSection>
@@ -261,20 +283,33 @@ function LiveAgentControls({
   cloud,
   live,
   planVoice,
+  platform,
 }: {
   readonly bridge: HandsBridge;
   readonly cloud: boolean;
   readonly live: boolean;
   readonly planVoice: boolean;
+  readonly platform: LiveAgentPlatform;
 }) {
   const tx = useTx();
+  const onWindows = platform === "windows";
+  /** Windows copy for a Mac sentence; the macOS text is unchanged. */
+  const pc = (text: string) => forPlatform(text, platform);
+  // Windows offers neither GPT-Live nor ChatGPT voice in this pass (design 10). The shared
+  // readers take the platform for speech and its recipients; these two only gate the choices
+  // offered, until the speech choice itself takes the platform.
+  const offerLive = live && !onWindows;
+  const offerPlanVoice = planVoice && !onWindows;
   // Callbacks read the translator through a ref, so a language change never reloads the bridge.
   const txRef = useRef(tx);
   useEffect(() => {
     txRef.current = tx;
   }, [tx]);
-  const errorText = useCallback((error: string) => liveAgentErrorText(error, txRef.current), []);
-  const [config, setConfig] = useState<(LiveAgentConfig & { shortcutTaken?: true }) | null>(null);
+  const errorText = useCallback(
+    (error: string) => liveAgentErrorText(error, txRef.current, platform),
+    [platform],
+  );
+  const [config, setConfig] = useState<HandsConfig | null>(null);
   const [status, setStatus] = useState<LiveAgentStatus | null>(null);
   const [permissions, setPermissions] = useState<LiveAgentPermissionReport | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -302,7 +337,7 @@ function LiveAgentControls({
   const voicePractice = useVoicePractice(bridge);
   const plan = usePlanStatus(bridge, config?.provider === "codex-plan");
   // Only reads the last ChatGPT voice check; a new one runs only from its button.
-  const planVoiceCheck = usePlanVoiceCheck(bridge, planVoice);
+  const planVoiceCheck = usePlanVoiceCheck(bridge, offerPlanVoice);
   // Jev's provider, key and model live in the generic settings on this Mac. A change there (the
   // Decision model section on this page) changes the recipients, the consent and whether Start
   // can work, so this page reads its status again.
@@ -681,8 +716,8 @@ function LiveAgentControls({
   }
 
   const recipients = status?.recipients ?? [];
-  const speech = speechBackendOf(config, cloud, false, live, planVoice);
-  const audio = speechAudioRecipients(config, cloud, live, planVoice);
+  const speech = speechBackendOf(config, cloud, false, live, planVoice, platform);
+  const audio = speechAudioRecipients(config, cloud, live, planVoice, platform);
   // OpenAI speech and GPT-Live also need consent that named them for the microphone audio.
   const consented =
     recipients.length > 0 &&
@@ -750,7 +785,7 @@ function LiveAgentControls({
                               : tx("Review screen sharing"),
                           ] as const)
                         : !permissions?.ready
-                          ? (["permissions", tx("Review Mac permissions")] as const)
+                          ? (["permissions", pc(tx("Review Mac permissions"))] as const)
                           : (["start", tx("Go to Start")] as const);
   // The model now, as the run will use it: a plan speed the model lacks says what runs instead.
   const planRead = plan.check.kind === "read" ? plan.check.status : null;
@@ -777,7 +812,7 @@ function LiveAgentControls({
   const buildGlanceRows = (local: boolean): readonly JarvisGlanceRow[] => {
     const [plansJob, hearsJob, speaksJob] = jarvisModelRoles(
       config,
-      { planner: modelNow, cloud, local, live, plan: planVoice },
+      { planner: modelNow, cloud, local, live, plan: planVoice, platform },
       tx,
     );
     return [
@@ -795,7 +830,9 @@ function LiveAgentControls({
         role: tx(SAFETY_CHECK_ROLE_SHORT),
         value: deciderTitle(config.decider, tx),
         ...(blockingReason === "no_decision_key"
-          ? { alert: statusReasonText(blockingReason, config.decider, tx) }
+          ? {
+              alert: statusReasonText(blockingReason, config.decider, tx, undefined, platform),
+            }
           : {}),
         onChange: () => goToStep("decider"),
       },
@@ -829,6 +866,7 @@ function LiveAgentControls({
           }
           onTry={() => void tryVoice()}
           onPermission={(name, action) => void runPermissionAction(name, action)}
+          {...(onWindows ? { platform } : {})}
         />
       ) : null}
       {error && (
@@ -887,8 +925,8 @@ function LiveAgentControls({
               config={config}
               busy={busy}
               cloud={cloud}
-              live={live}
-              plan={planVoice}
+              live={offerLive}
+              plan={offerPlanVoice}
               planCheck={planVoiceCheck}
               save={saveSpeechChoice}
               extra={local ? [localSpeechOption(local, config, tx)] : []}
@@ -904,9 +942,13 @@ function LiveAgentControls({
             ? tx(
                 "Off by default. GPT-Live reads short replies aloud. Listening pauses while it speaks.",
               )
-            : tx(
-                "Off by default. Reads short replies aloud with your Mac voice. Listening pauses while it speaks.",
-              )
+            : onWindows
+              ? tx(
+                  "Off by default. Reads short replies aloud with the Windows voice. Listening pauses while it speaks.",
+                )
+              : tx(
+                  "Off by default. Reads short replies aloud with your Mac voice. Listening pauses while it speaks.",
+                )
         }
         control={
           <Switch
@@ -929,7 +971,7 @@ function LiveAgentControls({
           options={providerOptions(config.provider, plan.supported).map((option) => ({
             ...option,
             label: tx(option.label),
-            hint: tx(option.hint),
+            hint: pc(tx(option.hint)),
           }))}
           disabled={busy}
           onChange={(provider) => {
@@ -1007,8 +1049,8 @@ function LiveAgentControls({
             id="live-agent-plan"
             title={tx("ChatGPT plan")}
             literal
-            description={tx(
-              "Checked with the Codex app on this Mac. No screen is sent by a check.",
+            description={pc(
+              tx("Checked with the Codex app on this Mac. No screen is sent by a check."),
             )}
           >
             <PlanStatusPanel
@@ -1016,6 +1058,7 @@ function LiveAgentControls({
               check={plan.check}
               disabled={busy}
               onRecheck={() => void plan.recheck()}
+              platform={platform}
             />
             {plan.check.kind === "read" && bridge.planChoose && planChoosable(plan.check) ? (
               <PlanChoicePanel
@@ -1149,7 +1192,7 @@ function LiveAgentControls({
           <TextRow
             id="live-agent-endpoint"
             title={tx("Server address")}
-            description={tx("Use https, or http only for a server on this Mac.")}
+            description={pc(tx("Use https, or http only for a server on this Mac."))}
             key={config.baseUrl}
             saved={config.baseUrl}
             placeholder="https://api.example.com/v1"
@@ -1163,8 +1206,10 @@ function LiveAgentControls({
           <KeyRow
             id="live-agent-key"
             title={tx("API key")}
-            description={tx(
-              "Kept in this Mac's secret store and sent only to the model's company. It is never shown again.",
+            description={pc(
+              tx(
+                "Kept in this Mac's secret store and sent only to the model's company. It is never shown again.",
+              ),
             )}
             hasKey={config.hasKey}
             disabled={busy}
@@ -1250,11 +1295,15 @@ function LiveAgentControls({
                 : ""
             }${
               usesSpeechKey(speech) && speechKeyFrom(config) === "decisions"
-                ? tx(
-                    "OpenAI Decisions needs an OpenAI API key. Kept in this Mac's secret store and sent only to OpenAI, for checks and for OpenAI speech. It is never shown again.",
+                ? pc(
+                    tx(
+                      "OpenAI Decisions needs an OpenAI API key. Kept in this Mac's secret store and sent only to OpenAI, for checks and for OpenAI speech. It is never shown again.",
+                    ),
                   )
-                : tx(
-                    "OpenAI Decisions needs an OpenAI API key. Kept in this Mac's secret store and sent only to OpenAI for checks. It is never shown again.",
+                : pc(
+                    tx(
+                      "OpenAI Decisions needs an OpenAI API key. Kept in this Mac's secret store and sent only to OpenAI for checks. It is never shown again.",
+                    ),
                   )
             } ${decisionsKeySource(
               config,
@@ -1275,11 +1324,15 @@ function LiveAgentControls({
             title={tx("OpenAI API key from an earlier model")}
             description={
               usesSpeechKey(speech) && speechKeyFrom(config) === "model"
-                ? tx(
-                    "Saved while the model was OpenAI and kept in this Mac's secret store. OpenAI speech uses it now, and it is sent only to OpenAI. Removing it asks you to agree again before speech uses another key.",
+                ? pc(
+                    tx(
+                      "Saved while the model was OpenAI and kept in this Mac's secret store. OpenAI speech uses it now, and it is sent only to OpenAI. Removing it asks you to agree again before speech uses another key.",
+                    ),
                   )
-                : tx(
-                    "Saved while the model was OpenAI and kept in this Mac's secret store. It is not used now, but OpenAI speech would use it if no other OpenAI key is saved. Remove it if you no longer need it.",
+                : pc(
+                    tx(
+                      "Saved while the model was OpenAI and kept in this Mac's secret store. It is not used now, but OpenAI speech would use it if no other OpenAI key is saved. Remove it if you no longer need it.",
+                    ),
                   )
             }
             hasKey
@@ -1328,6 +1381,17 @@ function LiveAgentControls({
               <span role="alert" className="text-error-foreground">
                 {errorText("shortcut_taken")}
               </span>
+            ) : shortcutClashesWithAltGr(config, platform) ? (
+              <span role="alert" data-altgr-clash="" className="text-warning-foreground">
+                {tx(
+                  "{shortcut} types a character with AltGr on this keyboard layout. Choose Change to pick another.",
+                  { shortcut: platformShortcut(config.shortcut, platform) },
+                )}
+              </span>
+            ) : onWindows ? (
+              tx("Starts {name} from any app. The default is Control+Alt+H.", {
+                name: LIVE_AGENT_NAME,
+              })
             ) : (
               tx("Starts {name} from any app. The default is Control+Option+H.", {
                 name: LIVE_AGENT_NAME,
@@ -1361,9 +1425,11 @@ function LiveAgentControls({
         <SettingsRow
           id="live-agent-heard"
           title={tx("Show what {name} heard", { name: LIVE_AGENT_NAME })}
-          description={tx(
-            "On by default. When off, the bar, the bubble and the practice check show only {name}'s replies, not your words. It changes only what shows on this Mac, for every speech choice.",
-            { name: LIVE_AGENT_NAME },
+          description={pc(
+            tx(
+              "On by default. When off, the bar, the bubble and the practice check show only {name}'s replies, not your words. It changes only what shows on this Mac, for every speech choice.",
+              { name: LIVE_AGENT_NAME },
+            ),
           )}
           control={
             <Switch
@@ -1374,32 +1440,46 @@ function LiveAgentControls({
             />
           }
         />
-        <SettingsRow
-          id="live-agent-recordings"
-          title={tx("Show {name} in screen recordings", { name: LIVE_AGENT_NAME })}
-          description={tx(
-            "Off by default. When on, the pill, labels and your request text are visible to screen recordings and screen sharing.",
-          )}
-          control={
-            <Switch
-              checked={showsInRecordings(config)}
-              disabled={busy}
-              aria-label={tx("Show {name} in screen recordings", { name: LIVE_AGENT_NAME })}
-              onCheckedChange={(showInRecordings) => void save({ showInRecordings })}
-            />
-          }
-        />
+        {/* Windows has one flag for recordings and the model's frames, so it is not offered there
+            (design 8): turning it on would put the overlays into what the model sees. */}
+        {onWindows ? null : (
+          <SettingsRow
+            id="live-agent-recordings"
+            title={tx("Show {name} in screen recordings", { name: LIVE_AGENT_NAME })}
+            description={tx(
+              "Off by default. When on, the pill, labels and your request text are visible to screen recordings and screen sharing.",
+            )}
+            control={
+              <Switch
+                checked={showsInRecordings(config)}
+                disabled={busy}
+                aria-label={tx("Show {name} in screen recordings", { name: LIVE_AGENT_NAME })}
+                onCheckedChange={(showInRecordings) => void save({ showInRecordings })}
+              />
+            }
+          />
+        )}
         <LiveAgentTextWindowRows config={config} busy={busy} save={save} />
       </details>
       {config.enabled ? (
         <>
-          <PermissionsRow
-            report={permissions}
-            busy={busy || checkingVoice}
-            canAct={bridge.permissionAction !== undefined}
-            onCheck={() => void refreshPermissions()}
-            onAction={(name, action) => void runPermissionAction(name, action)}
-          />
+          {onWindows ? (
+            <WindowsPermissionsRow
+              report={permissions}
+              busy={busy || checkingVoice}
+              canAct={bridge.permissionAction !== undefined}
+              onCheck={() => void refreshPermissions()}
+              onMicrophone={(action) => void runPermissionAction("microphone", action)}
+            />
+          ) : (
+            <PermissionsRow
+              report={permissions}
+              busy={busy || checkingVoice}
+              canAct={bridge.permissionAction !== undefined}
+              onCheck={() => void refreshPermissions()}
+              onAction={(name, action) => void runPermissionAction(name, action)}
+            />
+          )}
 
           {bridge.shareableApps ? (
             <SettingsRow
@@ -1416,6 +1496,7 @@ function LiveAgentControls({
                   busy={busy || choosingClaude || !!claude}
                   // The same save as setup: the server ends the old agreement for a new choice.
                   choose={(share) => void save({ share, expectedVersion: config.version })}
+                  platform={platform}
                 />
               }
             />
@@ -1448,10 +1529,11 @@ function LiveAgentControls({
             speechChanged={speechChanged && !consented}
             speech={speech}
             audio={audio}
-            speechKeyNote={speechKeySource(config, tx)}
+            speechKeyNote={speechKeySource(config, tx, platform)}
             statusRead={status !== null}
             disabled={busy || choosingClaude || !!claude}
             onRetry={() => void refreshStatus()}
+            {...(onWindows ? { platform } : {})}
             onAgree={(audio) => {
               setSpeechChanged(false);
               // The agreement names what this page shows as shared; a save in between refuses it.
@@ -1483,6 +1565,7 @@ function LiveAgentControls({
                       status?.decider ?? config.decider,
                       tx,
                       config.provider,
+                      platform,
                     )}
                   </span>
                 ) : null}
@@ -1553,8 +1636,11 @@ function VoiceIntroduction(props: {
   readonly speechBackup?: boolean;
   readonly onTry: () => void;
   readonly onPermission: (name: LiveAgentPermissionName, action: "request" | "openPane") => void;
+  /** Absent on macOS. On Windows a refused microphone opens Windows Settings. */
+  readonly platform?: LiveAgentPlatform;
 }) {
   const tx = useTx();
+  const onWindows = props.platform === "windows";
   const [example, setExample] = useState(0);
   const lessons = [
     [tx("Can you hear me?"), tx("Listen for a spoken reply and check the words in the bar.")],
@@ -1610,7 +1696,11 @@ function VoiceIntroduction(props: {
       </div>
       {missing.length ? (
         <div className="mx-auto mt-4 grid max-w-sm gap-2 text-left text-sm">
-          <p>{tx("Allow both to practice. You can also skip voice and type.")}</p>
+          <p>
+            {onWindows
+              ? tx("Allow the microphone to practice. You can also skip voice and type.")
+              : tx("Allow both to practice. You can also skip voice and type.")}
+          </p>
           {props.speechBackup && missing.includes("speech") && (
             <p data-speech-backup="" className="text-muted-foreground">
               {tx(
@@ -1620,6 +1710,8 @@ function VoiceIntroduction(props: {
           )}
           {missing.map((name) => {
             const state = props.report!.permissions[name];
+            // A microphone never tried is requested; on Windows the helper opens and closes one
+            // capture and answers granted or denied (design 5.1). Denied opens Windows Settings.
             const request = state === "missing";
             return (
               <div key={name} className="flex flex-wrap items-center justify-between gap-1">
@@ -1634,8 +1726,12 @@ function VoiceIntroduction(props: {
                     onClick={() => props.onPermission(name, request ? "request" : "openPane")}
                   >
                     {request
-                      ? tx("Allow {name}", { name: tx(PERMISSION_LABELS[name]) })
-                      : tx("Open System Settings")}
+                      ? onWindows
+                        ? tx("Check microphone")
+                        : tx("Allow {name}", { name: tx(PERMISSION_LABELS[name]) })
+                      : onWindows
+                        ? tx("Open Windows Settings")
+                        : tx("Open System Settings")}
                   </Button>
                 )}
               </div>
@@ -1657,14 +1753,19 @@ function VoiceIntroduction(props: {
           ? tx(
               "Click the mic on the floating bar and say the phrase. Click Stop to finish. You can change settings below while you practice.",
             )
-          : tx(
-              "Practice runs on this Mac with sample answers. It cannot see your screen, control apps or test an OpenAI key.",
+          : forPlatform(
+              tx(
+                "Practice runs on this Mac with sample answers. It cannot see your screen, control apps or test an OpenAI key.",
+              ),
+              props.platform ?? "macos",
             )}
       </p>
       {props.enabled ? (
         <p className="mt-4 border-t border-border/50 pt-3 text-sm">
           {tx("After setup, press {shortcut} to type or, with voice access, say one request.", {
-            shortcut: props.shortcut.replace("Alt", "Option"),
+            shortcut: onWindows
+              ? platformShortcut(props.shortcut, "windows")
+              : props.shortcut.replace("Alt", "Option"),
           })}{" "}
           <span className="font-medium">{tx("Try “{sample}”", { sample })}</span>
         </p>
@@ -2174,6 +2275,94 @@ function PermissionsRow(props: {
   );
 }
 
+/**
+ * Windows (design 5.1 and 7.1): screen capture, reading apps and the stop keys need no Windows
+ * setting, so their rows only say so. The microphone reads `missing` until its first try, so its
+ * button checks it (`request`: the helper opens and closes one capture). Once refused, one switch
+ * for every desktop app in Windows Settings turns it on; the helper opens that page for `openPane`.
+ */
+function WindowsPermissionsRow(props: {
+  readonly report: LiveAgentPermissionReport | null;
+  readonly busy: boolean;
+  readonly canAct: boolean;
+  readonly onCheck: () => void;
+  readonly onMicrophone: (action: "request" | "openPane") => void;
+}) {
+  const tx = useTx();
+  const { report } = props;
+  const microphone = report?.permissions.microphone;
+  const microphoneMet = microphone === "granted" || microphone === "notRequired";
+  return (
+    <SettingsRow
+      id="live-agent-permissions"
+      title={tx("Permissions")}
+      literal
+      description={tx(
+        "Windows needs no setting for {name} to see and act. Microphone is only needed for voice.",
+        { name: LIVE_AGENT_NAME },
+      )}
+      control={
+        <Button size="sm" variant="outline" disabled={props.busy} onClick={props.onCheck}>
+          {tx("Check again")}
+        </Button>
+      }
+    >
+      {report === null ? (
+        <p className="pb-2 text-xs text-muted-foreground">{tx("Could not read permissions.")}</p>
+      ) : (
+        <ul className="grid gap-1.5 pb-2" aria-label={tx("Permissions")}>
+          {WINDOWS_ACCESS_ROWS.map(({ name, text }) => {
+            const state = report.permissions[name];
+            const met = state === "granted" || state === "notRequired";
+            return (
+              <li
+                key={name}
+                data-windows-access={name}
+                className="flex flex-wrap items-center gap-2 text-sm"
+              >
+                <span>{tx(text, { name: LIVE_AGENT_NAME })}</span>
+                {met ? null : (
+                  <span className="text-xs text-warning-foreground">
+                    {tx("Not available right now")}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+          <li
+            data-windows-access="microphone"
+            className="flex flex-wrap items-center gap-2 text-sm"
+          >
+            <span className="min-w-40 font-medium">{tx(PERMISSION_LABELS.microphone)}</span>
+            <span
+              className={
+                microphoneMet ? "text-xs text-success-foreground" : "text-xs text-muted-foreground"
+              }
+            >
+              {microphone === "restricted"
+                ? tx("Blocked by this PC's management")
+                : tx(PERMISSION_STATES[microphone ?? "missing"])}
+              {" · " + tx("Optional for voice")}
+            </span>
+            {props.canAct && !microphoneMet && microphone !== "restricted" ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={props.busy}
+                onClick={() =>
+                  props.onMicrophone(microphone === "missing" ? "request" : "openPane")
+                }
+              >
+                {microphone === "missing" ? tx("Check microphone") : tx("Open Windows Settings")}
+              </Button>
+            ) : null}
+          </li>
+        </ul>
+      )}
+    </SettingsRow>
+  );
+}
+
 export function ConsentRow(props: {
   readonly share?: LiveAgentConfig["share"];
   readonly recipients: readonly string[];
@@ -2197,8 +2386,11 @@ export function ConsentRow(props: {
   readonly onRetry: () => void;
   /** `audio`: who receives microphone audio, as the text shown here named them. */
   readonly onAgree: (audio: readonly string[]) => void;
+  /** Absent on macOS. Windows copy says "PC" where the Mac copy says "Mac", word for word. */
+  readonly platform?: LiveAgentPlatform;
 }) {
   const tx = useTx();
+  const platform = props.platform ?? "macos";
   return (
     <SettingsRow
       id="live-agent-consent"
@@ -2210,42 +2402,43 @@ export function ConsentRow(props: {
             : tx("Who receives your screen")
       }
       literal
-      description={
+      description={forPlatform(
         // The same list the setup summary shows (`HandsWelcome.tsx`): consent covers all of it.
         modelShareText(props.share, tx) +
-        (props.checks
-          ? " " + tx("Checks get the request, action, target and app as text only.")
-          : "") +
-        " " +
-        (props.speech === "openai-live"
-          ? [
-              liveVoiceConsent(tx),
-              tx("Persi's own windows and password fields are never sent."),
-              liveVoiceBilling(tx),
-              props.speechKeyNote,
-            ]
-              .filter(Boolean)
-              .join(" ")
-          : props.speech === "chatgpt-voice"
-            ? // Paid by the ChatGPT plan through Codex: no key, so no key note.
-              [
-                planVoiceConsent(tx),
+          (props.checks
+            ? " " + tx("Checks get the request, action, target and app as text only.")
+            : "") +
+          " " +
+          (props.speech === "openai-live"
+            ? [
+                liveVoiceConsent(tx),
                 tx("Persi's own windows and password fields are never sent."),
-                planVoiceBilling(tx),
-              ].join(" ")
-            : props.speech === "openai-realtime"
-              ? [
-                  tx(
-                    "The microphone audio of each spoken request goes to OpenAI for speech to text. Persi's own windows and password fields are never sent.",
-                  ),
-                  speechBilling(tx),
-                  tx("Your ChatGPT subscription does not cover transcription."),
-                  props.speechKeyNote,
-                ]
-                  .filter(Boolean)
-                  .join(" ")
-              : tx("Audio, Persi's own windows and password fields are never sent."))
-      }
+                liveVoiceBilling(tx),
+                props.speechKeyNote,
+              ]
+                .filter(Boolean)
+                .join(" ")
+            : props.speech === "chatgpt-voice"
+              ? // Paid by the ChatGPT plan through Codex: no key, so no key note.
+                [
+                  planVoiceConsent(tx),
+                  tx("Persi's own windows and password fields are never sent."),
+                  planVoiceBilling(tx),
+                ].join(" ")
+              : props.speech === "openai-realtime"
+                ? [
+                    tx(
+                      "The microphone audio of each spoken request goes to OpenAI for speech to text. Persi's own windows and password fields are never sent.",
+                    ),
+                    speechBilling(tx),
+                    tx("Your ChatGPT subscription does not cover transcription."),
+                    props.speechKeyNote,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")
+                : tx("Audio, Persi's own windows and password fields are never sent.")),
+        platform,
+      )}
     >
       <div className="grid gap-2 pb-2">
         {!props.statusRead ? (

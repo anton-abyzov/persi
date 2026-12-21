@@ -97,13 +97,26 @@ describe.skipIf(!windows && helper === undefined)("Persi Jarvis helper pipe", ()
       pipe.send(HELLO);
       const hello = await pipe.next(5000);
       expect(hello).toMatchObject({ id: 1, op: "hello", version: 7, platform: "windows" });
-      expect(hello.capabilities).toEqual([]);
+      // The Windows build serves a session; elsewhere the helper builds none of it.
+      if (windows) {
+        expect(hello.capabilities).toEqual(
+          expect.arrayContaining(["capture", "input", "takeover"]),
+        );
+        expect(hello.capabilities).not.toContain("talkShortcut");
+      } else {
+        expect(hello.capabilities).toEqual([]);
+      }
 
       // Nothing is asked now, so the helper's reader is waiting in a read while it writes.
       expect(await pipe.next(3000)).toMatchObject({ event: "permissions" });
 
+      // Before start, a served op is not started yet; an unserved one is unsupported.
       pipe.send({ id: 2, op: "observe", elements: false });
-      expect(await pipe.next(3000)).toEqual({ id: 2, op: "observe", error: "unsupported" });
+      expect(await pipe.next(3000)).toEqual({
+        id: 2,
+        op: "observe",
+        error: windows ? "not_started" : "unsupported",
+      });
 
       child.stdin!.end();
       expect(await pipe.next(2000)).toEqual({
@@ -114,6 +127,37 @@ describe.skipIf(!windows && helper === undefined)("Persi Jarvis helper pipe", ()
       expect(await within(exited, 2000, "exit after stdin ended")).toEqual([0, null]);
     });
   });
+
+  it.skipIf(!windows)(
+    "releases and exits within 2 s when stdin ends in a started session",
+    async () => {
+      const { child, exited } = spawnHelper("overlapped", []);
+      const pipe = pipeOf(child);
+      pipe.send(HELLO);
+      expect(await pipe.next(5000)).toMatchObject({ id: 1, op: "hello" });
+      pipe.send({
+        id: 2,
+        op: "start",
+        mode: "act",
+        speak: false,
+        recipients: ["Persi"],
+        share: { kind: "screen" },
+      });
+      // Events (a permission change) may come first; the start's own reply must say started.
+      let started = await pipe.next(10000);
+      while (started.id !== 2) started = await pipe.next(10000);
+      expect(started).toEqual({ id: 2, op: "start", started: true });
+
+      const ended = Date.now();
+      const left = () => Math.max(1, 2000 - (Date.now() - ended));
+      child.stdin!.end();
+      let stop = await pipe.next(left());
+      while (stop.event !== "stop") stop = await pipe.next(left());
+      expect(stop).toEqual({ event: "stop", reason: "pipe_closed", released: true });
+      expect(await within(exited, left(), "exit after stdin ended")).toEqual([0, null]);
+    },
+    20_000,
+  );
 
   it.skipIf(!windows)("stops when the process named by --parent-pid exits", async () => {
     const parent = NodeChildProcess.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {

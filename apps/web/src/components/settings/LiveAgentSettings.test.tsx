@@ -128,8 +128,13 @@ vi.mock("../../hooks/useSettings", async (importOriginal) => ({
     select({ decisionModel: jevSettings.value }),
 }));
 
-import { LiveAgentSettings } from "./LiveAgentSettings";
-import { liveAgentErrorText, type HandsBridge } from "./liveAgentBridge";
+import { ConsentRow, LiveAgentSettings } from "./LiveAgentSettings";
+import {
+  liveAgentErrorText,
+  liveAgentPlatform,
+  readLiveAgentBridge,
+  type HandsBridge,
+} from "./liveAgentBridge";
 
 const SECRET = "sk-test-SYNTHETIC-0000";
 
@@ -1949,5 +1954,380 @@ describe("LiveAgentSettings", () => {
     // Picking what is already saved sends nothing.
     await pick("Astra");
     expect(planChoose).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("LiveAgentSettings on Windows", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** A Windows helper's report (design 7.1): no OS grant for the screen, apps or stop keys. */
+  const windowsReport = (microphone: "missing" | "granted" | "denied" = "missing") =>
+    ({
+      permissions: {
+        microphone,
+        speech: "notRequired",
+        screen: "granted",
+        accessibility: "granted",
+        inputMonitoring: "granted",
+      },
+      required: ["accessibility", "screen", "inputMonitoring"],
+      ready: true,
+      modes: ["act"],
+    }) satisfies LiveAgentPermissionReport;
+
+  /** The Windows desktop's bridge: it names its platform, as the Windows helper's hello does. */
+  function windowsBridge(initial: LiveAgentConfig = configured) {
+    const base = fakeBridge(initial);
+    base.permissions.mockImplementation(async () => ({ ok: true, value: windowsReport() }));
+    return {
+      ...base,
+      platform: "windows" as const,
+      shareableApps: vi.fn(async () => ({ ok: true as const, value: [] })),
+      permissionAction: vi.fn(async () => ({ ok: true as const, value: windowsReport() })),
+    };
+  }
+
+  async function renderOn(windows: boolean) {
+    await act(async () => {
+      renderer = create(<LiveAgentSettings onThisMac windows={windows} />);
+    });
+  }
+
+  it("shows the Windows access rows, checks a microphone never tried and asks for no macOS grant", async () => {
+    const bridge = windowsBridge();
+    // The helper opens and closes one capture for `request` and answers what Windows allowed.
+    bridge.permissionAction.mockImplementation(async () => ({
+      ok: true as const,
+      value: windowsReport("granted"),
+    }));
+    setBridge(bridge);
+    await renderOn(true);
+    expect(text()).toContain(
+      "Screen capture: no Windows setting needed. Windows shows a yellow border while Persi Jarvis looks.",
+    );
+    expect(text()).toContain("Reading apps: no Windows setting needed.");
+    expect(text()).toContain("Stop keys: no Windows setting needed.");
+    for (const macOnly of [
+      "Speech Recognition",
+      "Screen Recording",
+      "Accessibility",
+      "Input Monitoring",
+      "System Settings",
+      "Finder",
+    ])
+      expect(text()).not.toContain(macOnly);
+    expect(text()).not.toContain("Open Windows Settings");
+    await click("Check microphone");
+    expect(bridge.permissionAction).toHaveBeenCalledExactlyOnceWith("microphone", "request");
+    const microphone = hosts((node) => node.props["data-windows-access"] === "microphone")[0]!;
+    expect(textIn(microphone)).toContain("Allowed");
+    expect(text()).not.toContain("Check microphone");
+    expect(bridge.start).not.toHaveBeenCalled();
+  });
+
+  it("opens Windows Settings for the microphone once Windows has refused it", async () => {
+    const bridge = windowsBridge();
+    bridge.permissions.mockImplementation(async () => ({
+      ok: true,
+      value: windowsReport("denied"),
+    }));
+    bridge.permissionAction.mockImplementation(async () => ({
+      ok: true as const,
+      value: windowsReport("denied"),
+    }));
+    setBridge(bridge);
+    await renderOn(true);
+    expect(text()).not.toContain("Check microphone");
+    await click("Open Windows Settings");
+    expect(bridge.permissionAction).toHaveBeenCalledExactlyOnceWith("microphone", "openPane");
+  });
+
+  it("checks the microphone from the voice practice on Windows", async () => {
+    const bridge = windowsBridge();
+    setBridge(bridge);
+    await renderOn(true);
+    await click("Try voice");
+    expect(text()).toContain("Allow the microphone to practice. You can also skip voice and type.");
+    expect(text()).not.toContain("Allow both to practice");
+    // The practice row and the Permissions row both offer the same check.
+    const checks = hosts(
+      (node) => node.type === "button" && node.children.join("") === "Check microphone",
+    );
+    expect(checks).toHaveLength(2);
+    await act(async () => checks[0]!.props.onClick());
+    expect(bridge.permissionAction).toHaveBeenCalledExactlyOnceWith("microphone", "request");
+  });
+
+  it("drops the microphone button once Windows reports it allowed", async () => {
+    const bridge = windowsBridge();
+    bridge.permissions.mockImplementation(async () => ({
+      ok: true,
+      value: windowsReport("granted"),
+    }));
+    setBridge(bridge);
+    await renderOn(true);
+    const microphone = hosts((node) => node.props["data-windows-access"] === "microphone")[0]!;
+    expect(textIn(microphone)).toContain("Allowed");
+    expect(text()).not.toContain("Open Windows Settings");
+  });
+
+  it("hides the screen recordings setting on Windows and keeps it on macOS", async () => {
+    setBridge(windowsBridge());
+    await renderOn(true);
+    expect(text()).not.toContain("Show Persi Jarvis in screen recordings");
+    expect(text()).toContain("Show what Persi Jarvis heard");
+
+    setBridge(fakeBridge(configured));
+    await render();
+    expect(text()).toContain("Show Persi Jarvis in screen recordings");
+  });
+
+  it("keeps the consent word for word with PC for Mac, naming every recipient and the share choice", async () => {
+    const consentText = () =>
+      textIn(
+        hosts(
+          (node) => node.type === "section" && textIn(node).includes("Who receives your screen"),
+        )[0]!,
+      );
+    const local = {
+      ...configured,
+      provider: "openai-compatible" as const,
+      baseUrl: "http://127.0.0.1:11434/v1",
+      consent: null,
+    };
+    setBridge({
+      ...fakeBridge(local),
+      shareableApps: vi.fn(async () => ({ ok: true as const, value: [] })),
+    });
+    await render();
+    const mac = consentText();
+    setBridge(windowsBridge(local));
+    await renderOn(true);
+    const windows = consentText();
+    expect(windows).toBe(mac.replace(/\bMac\b/g, "PC"));
+    expect(windows).toContain("Local server");
+    expect(windows).toContain("Agree and allow");
+    expect(hosts((node) => node.props["data-share-picker"] === "screen")).toHaveLength(1);
+    // PC copy elsewhere on the page, and the Windows voice for spoken replies.
+    expect(text()).toContain("It changes only what shows on this PC");
+    expect(text()).toContain("Reads short replies aloud with the Windows voice.");
+    expect(text()).toContain("A server you choose, such as one that runs on this PC.");
+  });
+
+  it("swaps Mac for PC in the consent text itself and keeps every recipient", async () => {
+    const consentFor = async (platform?: "windows") => {
+      await act(async () => {
+        renderer = create(
+          <ConsentRow
+            recipients={["OpenAI"]}
+            consented={false}
+            changed={false}
+            speech="openai-realtime"
+            audio={["OpenAI"]}
+            speechKeyNote="The key stays in this Mac’s keychain."
+            statusRead
+            disabled={false}
+            onRetry={() => {}}
+            onAgree={() => {}}
+            {...(platform ? { platform } : {})}
+          />,
+        );
+      });
+      return textIn(
+        hosts(
+          (node) => node.type === "section" && textIn(node).includes("Who receives your screen"),
+        )[0]!,
+      );
+    };
+    const mac = await consentFor();
+    // The fixture puts "Mac" in the consent text, so the swap below is exercised.
+    expect(mac).toContain("this Mac’s keychain");
+    act(() => renderer.unmount());
+    const windows = await consentFor("windows");
+    expect(windows).toBe(mac.replace(/\bMac\b/g, "PC"));
+    expect(windows).toContain("this PC’s keychain");
+    expect(windows).not.toMatch(/\bMac\b/);
+    expect(windows).toContain("goes to OpenAI for speech to text");
+  });
+
+  it("names no GPT-Live or ChatGPT voice on Windows, where this pass does not offer them", async () => {
+    const saved = {
+      ...configured,
+      speechBackend: "openai-live" as const,
+      consent: null,
+    };
+    const streams = "Microphone audio streams to OpenAI GPT-Live for the whole open session";
+    setBridge(fakeBridge(saved));
+    await act(async () => {
+      renderer = create(<LiveAgentSettings onThisMac live plan />);
+    });
+    expect(text()).toContain(streams);
+    expect(text()).toContain("Who receives your screen, audio and replies");
+    act(() => renderer.unmount());
+
+    // The recipients list comes from the server's status, so only the page's own text is checked.
+    setBridge(windowsBridge(saved));
+    await act(async () => {
+      renderer = create(<LiveAgentSettings onThisMac windows live plan />);
+    });
+    expect(text()).not.toContain(streams);
+    expect(text()).not.toContain("Who receives your screen, audio and replies");
+    expect(text()).not.toContain("Microphone audio streams to OpenAI ChatGPT voice");
+    expect(text()).not.toContain("Checking ChatGPT voice");
+  });
+
+  it("warns about an AltGr clash with the Change action, only on Windows", async () => {
+    const clash = { ...configured, altGrClash: true };
+    setBridge(windowsBridge(clash));
+    await renderOn(true);
+    const warning = hosts((node) => node.props["data-altgr-clash"] === "")[0]!;
+    expect(textIn(warning)).toBe(
+      "Ctrl + Alt + H types a character with AltGr on this keyboard layout. Choose Change to pick another.",
+    );
+    expect(warning.props.role).toBe("alert");
+    // The existing Change action of the shortcut row, right under the warning.
+    const shortcutRow = hosts((node) => node.type === "details" && textIn(node).includes("AltGr"));
+    expect(shortcutRow).toHaveLength(1);
+    const change = shortcutRow[0]!.findAll(
+      (node) => node.type === "button" && node.children.join("") === "Change",
+    );
+    expect(change).toHaveLength(1);
+    expect(change[0]!.props.disabled).toBe(false);
+
+    setBridge(fakeBridge(clash));
+    await render();
+    expect(hosts((node) => node.props["data-altgr-clash"] === "")).toHaveLength(0);
+    expect(text()).toContain("The default is Control+Option+H.");
+  });
+
+  it("shows nothing new on Windows with the switch off", async () => {
+    const bridge = windowsBridge();
+    setBridge(bridge);
+    await renderOn(false);
+    expect(text()).toContain("Persi Jarvis is set up in the Persi app on your Mac.");
+    expect(hosts((node) => node.type === "button")).toHaveLength(0);
+    expect(bridge.getConfig).not.toHaveBeenCalled();
+  });
+
+  it("reads the platform from the bridge or the desktop and opens Windows only with the switch", () => {
+    const mac = fakeBridge(configured);
+    setBridge(mac);
+    expect(readLiveAgentBridge(false)).toBe(mac);
+    expect(liveAgentPlatform(readLiveAgentBridge(false))).toBe("macos");
+
+    const named = windowsBridge();
+    setBridge(named);
+    expect(readLiveAgentBridge(false)).toBeNull();
+    expect(readLiveAgentBridge()).toBeNull();
+    expect(readLiveAgentBridge(true)).toBe(named);
+
+    // A desktop that reports win32 without naming the helper's platform is still a PC.
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), {
+        desktopBridge: { liveAgent: mac, getClientPlatform: () => "win32" },
+      }),
+    );
+    expect(readLiveAgentBridge(false)).toBeNull();
+    expect(liveAgentPlatform(readLiveAgentBridge(true))).toBe("windows");
+  });
+});
+
+describe("LiveAgentSettings on Windows, glue", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** A Windows desktop's bridge with a report that needs no macOS grant. */
+  function pcBridge(initial: LiveAgentConfig) {
+    const base = fakeBridge(initial);
+    base.permissions.mockImplementation(async () => ({
+      ok: true as const,
+      value: {
+        permissions: {
+          microphone: "granted",
+          speech: "notRequired",
+          screen: "granted",
+          accessibility: "granted",
+          inputMonitoring: "granted",
+        } as const,
+        required: ["accessibility", "screen", "inputMonitoring"] as const,
+        ready: true,
+        modes: ["act"] as const,
+      },
+    }));
+    return { ...base, platform: "windows" as const };
+  }
+
+  it("says who hears and speaks on a PC: the local speech model and the Windows voice", async () => {
+    // GPT-Live saved and offered by the build: a PC still hears on the local model.
+    const saved = { ...configured, speak: true, speechBackend: "openai-live" as const };
+    setBridge(pcBridge(saved));
+    await act(async () => {
+      renderer = create(<LiveAgentSettings onThisMac windows live plan />);
+    });
+    expect(glanceText("hears")).toContain("Local speech model on this PC");
+    expect(glanceText("hears")).not.toContain("GPT-Live");
+    expect(glanceText("speaks")).toContain("The Windows voice");
+    expect(glanceText("speaks")).toContain("Free, and it runs on this PC.");
+
+    setBridge(fakeBridge({ ...configured, speak: true }));
+    await render();
+    expect(glanceText("hears")).toContain("Apple speech on this Mac");
+    expect(glanceText("speaks")).toContain("Your Mac voice");
+  });
+
+  it("checks the ChatGPT plan in PC words on Windows", async () => {
+    const planStatus = vi.fn(async (_recheck: boolean) => ({
+      ok: true as const,
+      value: {
+        state: "signed_out",
+        sentence: "The Codex CLI is not signed in.",
+        next: "Run codex login.",
+        action: "sign_in",
+        model: "gpt-6.1-terra",
+        effort: null,
+        version: "0.177.3",
+        resetsAtMs: null,
+        checkedAtMs: 1,
+        tier: "standard",
+        models: [],
+      },
+    }));
+    setBridge({ ...pcBridge({ ...configured, provider: "codex-plan" }), planStatus });
+    await act(async () => {
+      renderer = create(<LiveAgentSettings onThisMac windows />);
+    });
+    expect(planStatus).toHaveBeenCalled();
+    const panel = hosts((node) => node.props["data-plan-state"] === "signed_out")[0]!;
+    expect(panel).toBeDefined();
+    expect(text()).toContain("Codex is installed on this PC but not signed in.");
+    expect(text()).toContain("PowerShell");
+    expect(text()).not.toContain("in Terminal");
+    expect(text()).not.toContain("on this Mac but not signed in");
+  });
+
+  it("names the PC in the row shown when the bridge is elsewhere", async () => {
+    vi.stubGlobal("window", { desktopBridge: { getClientPlatform: () => "win32" } });
+    await act(async () => {
+      renderer = create(<LiveAgentSettings onThisMac={false} windows />);
+    });
+    expect(text()).toContain("Persi Jarvis is set up in the Persi app on your PC.");
+  });
+
+  it("shows a refused start in PC words on Windows", async () => {
+    const bridge = pcBridge(configured);
+    bridge.start.mockResolvedValue({ ok: false, error: "not_windows_ready" } as never);
+    setBridge(bridge);
+    await act(async () => {
+      renderer = create(<LiveAgentSettings onThisMac windows />);
+    });
+    await click("Start");
+    expect(bridge.start).toHaveBeenCalledOnce();
+    expect(text()).toContain(
+      "Persi Jarvis isn’t ready on this PC yet. Update Persi, then try again.",
+    );
   });
 });

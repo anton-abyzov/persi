@@ -364,14 +364,17 @@ export const routeLayer = HttpRouter.use((router) =>
             return refuse("codex_unavailable");
           // Only a speech choice this build offers can be saved: OpenAI speech needs the cloud
           // route on, so no consent given while it is off covers a choice that only works later.
-          // The local model runs on this Mac and sends no audio anywhere.
+          // The local model runs on this Mac and sends no audio anywhere. A PC offers neither
+          // GPT-Live nor ChatGPT voice, as its settings page shows.
+          const platform = yield* models.desktopPlatform;
+          const pc = platform === "windows";
           if (
             patch.speechBackend !== undefined &&
             !speechChoiceOffered(patch.speechBackend, {
               cloud: cloudSpeech,
               local: localSpeech,
-              live: liveVoice,
-              plan: planVoice,
+              live: liveVoice && !pc,
+              plan: planVoice && !pc,
             })
           )
             return refuse("bad_request");
@@ -381,7 +384,7 @@ export const routeLayer = HttpRouter.use((router) =>
           const codexHome = yield* models.codexHome;
           const keySources = yield* asksKeySources;
           const saved = yield* store
-            .save(patch, { decisionsAllowed, codexHome, keySources })
+            .save(patch, { decisionsAllowed, codexHome, keySources, platform })
             .pipe(Effect.result);
           if (Result.isFailure(saved)) {
             // A failed write was rolled back, but a key may have changed for a moment: end every
@@ -570,7 +573,8 @@ export const routeLayer = HttpRouter.use((router) =>
             yield* models.end(request.session);
             return json({ ended: true });
           }
-          const started = yield* models.start(request.mode, request.previous);
+          // The desktop names `platform: "windows"` only for a Windows helper; the switch decides.
+          const started = yield* models.start(request.mode, request.previous, request.platform);
           return started.ok ? json(started.grant) : refuse(started.error);
         }),
       ),

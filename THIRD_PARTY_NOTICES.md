@@ -67,6 +67,22 @@ With the user's consent, the app downloads this model when the user chooses loca
 
 - NVIDIA [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (`nvidia/parakeet-tdt-0.6b-v3`), by NVIDIA, under the [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/) (CC BY 4.0). The app uses a changed form: the ONNX int8 conversion published by the sherpa-onnx project, `huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`, at revision `47ae16ffe8296c615b38407145d645adf5f9e8c0`.
 
+## Persi Jarvis on Windows
+
+When the Windows app includes Persi Jarvis, its helper (`persi-live-control.exe`, for x64 and arm64) statically links these Rust crates, unchanged, at the versions pinned in `native/live-control-windows/Cargo.lock`:
+
+- [windows](https://github.com/microsoft/windows-rs) 0.101.0 and the `windows-*` crates of the same release that it uses (MIT License or Apache License 2.0, Copyright (c) Microsoft Corporation);
+- [serde_json](https://github.com/serde-rs/json) 1.0.157 (MIT License or Apache License 2.0), with the crates it uses: [serde_core](https://github.com/serde-rs/serde) 1.0.230 and [itoa](https://github.com/dtolnay/itoa) 1.0.19 (MIT License or Apache License 2.0), [memchr](https://github.com/BurntSushi/memchr) 2.8.4 (MIT License or the Unlicense, Copyright (c) 2015 Andrew Gallant) and [zmij](https://github.com/dtolnay/zmij) 1.0.23 (MIT License), copyright held by their authors as recorded in each repository.
+
+The helper loads these DLLs on Windows, shipped unchanged beside it from the sherpa-onnx release `v2.0.4` shared library archives for Windows (`sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts-lib.tar.bz2` and its `win-arm64` twin):
+
+- `sherpa-onnx-c-api.dll`, [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.4 (Apache License 2.0, Copyright (c) 2023 Xiaomi Corporation), built from the same tag as the macOS library above and including the same parts listed there;
+- `onnxruntime.dll` and any other `onnxruntime*.dll` from that archive, [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.28.2 (MIT License, Copyright (c) Microsoft Corporation) as built for that sherpa-onnx release, with the parts listed above for ONNX Runtime 1.28.2; its full third-party notices are in that repository's `ThirdPartyNotices.txt`.
+
+On Windows, the app downloads the Parakeet TDT 0.6B v3 model listed above, in the same form and on the same terms, when voice is set up. It is not distributed with Persi.
+
+Each license text is in its repository's `LICENSE`, `license-mit`, `license-apache-2.0`, `LICENSE-MIT`, `LICENSE-APACHE` or `COPYING` file; the MIT License and Apache License 2.0 texts for these parts, with their copyright lines, are also in Settings, under open source licenses.
+
 ## Whiteboards
 
 The whiteboard editor embeds [Excalidraw](https://github.com/excalidraw/excalidraw) `@excalidraw/excalidraw` 0.18.0-dabd83c (MIT License, Copyright (c) 2020 Excalidraw), with its bundled fonts served from the app, and the packages it depends on, among them the [Radix UI primitives](https://github.com/radix-ui/primitives) (MIT License, Copyright (c) 2022 WorkOS) and [CodeMirror](https://github.com/codemirror/dev) (MIT License, Copyright (C) 2018-2021 by Marijn Haverbeke and others). Each license text is in its repository's `LICENSE` file; the full list of bundled packages and their notices is in Settings, under open source licenses.

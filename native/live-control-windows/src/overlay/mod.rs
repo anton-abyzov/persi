@@ -486,6 +486,8 @@ mod win {
         HidePill,
         HideMark,
         ClearInk,
+        /// Clears the marks that fade and keeps the `stay` ones, as a `cancel` does on the Mac.
+        ClearFading,
         Windows(Sender<Vec<WindowInfo>>),
     }
 
@@ -552,6 +554,14 @@ mod win {
         // SAFETY: out pointer to a local.
         let _ = unsafe { GetWindowDisplayAffinity(HWND(hwnd as *mut _), &mut a) };
         a
+    }
+
+    /// Sets `WDA_EXCLUDEFROMCAPTURE` on a window another overlay thread made (a panel, the text
+    /// window) and reads it back. False when it does not hold: then the window must not show.
+    pub fn exclude_from_capture(hwnd: isize) -> bool {
+        // SAFETY: a plain window attribute call; a stale handle fails and reads back 0.
+        let set = unsafe { SetWindowDisplayAffinity(HWND(hwnd as *mut _), WDA_EXCLUDEFROMCAPTURE) };
+        set.is_ok() && affinity(hwnd) == EXCLUDE_FROM_CAPTURE
     }
 
     /// A hidden overlay window, excluded from capture before it is ever shown.
@@ -779,6 +789,14 @@ mod win {
                     for i in self.inks.drain(..) {
                         destroy(i.hwnd);
                     }
+                }
+                Cmd::ClearFading => {
+                    let (keep, fading): (VecDeque<InkWindow>, VecDeque<InkWindow>) =
+                        self.inks.drain(..).partition(|i| i.stay);
+                    for i in fading {
+                        destroy(i.hwnd);
+                    }
+                    self.inks = keep;
                 }
                 Cmd::Windows(reply) => {
                     let _ = reply.send(self.windows());
@@ -1177,6 +1195,12 @@ mod win {
 
         pub fn clear_ink(&self) {
             self.send(Cmd::ClearInk);
+        }
+
+        /// Clears only the marks that fade: `stay` marks remain until their own end, an ink
+        /// `clear` or the session's end (the Mac's `clear` beside `clearAll`).
+        pub fn clear_fading(&self) {
+            self.send(Cmd::ClearFading);
         }
 
         /// Every overlay window now.

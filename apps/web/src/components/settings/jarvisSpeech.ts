@@ -6,6 +6,7 @@ import {
   LIVE_AGENT_LIVE_USD_PER_MINUTE,
   type LiveAgentConfig,
   type LiveAgentLiveModel,
+  type LiveAgentPlatform,
 } from "@specweave-studio/shared/liveAgent/protocol";
 
 type Tx = (phrase: string, values?: Record<string, string>) => string;
@@ -65,11 +66,16 @@ export function liveVoiceConsent(tx: Tx) {
   ].join(" ");
 }
 
-export function liveVoiceFallback(tx: Tx) {
-  return tx(
-    "When GPT-Live cannot run, {name} uses speech recognition and the voice on this Mac for the rest of the session and shows a note.",
-    { name: LIVE_AGENT_NAME },
-  );
+export function liveVoiceFallback(tx: Tx, platform: LiveAgentPlatform = "macos") {
+  return platform === "windows"
+    ? tx(
+        "When GPT-Live cannot run, {name} uses speech recognition and the voice on this PC for the rest of the session and shows a note.",
+        { name: LIVE_AGENT_NAME },
+      )
+    : tx(
+        "When GPT-Live cannot run, {name} uses speech recognition and the voice on this Mac for the rest of the session and shows a note.",
+        { name: LIVE_AGENT_NAME },
+      );
 }
 
 /**
@@ -106,11 +112,16 @@ export function planVoiceConsent(tx: Tx) {
   ].join(" ");
 }
 
-export function planVoiceFallback(tx: Tx) {
-  return tx(
-    "When ChatGPT voice cannot serve a request, {name} uses speech recognition and the voice on this Mac for it and shows a note.",
-    { name: LIVE_AGENT_NAME },
-  );
+export function planVoiceFallback(tx: Tx, platform: LiveAgentPlatform = "macos") {
+  return platform === "windows"
+    ? tx(
+        "When ChatGPT voice cannot serve a request, {name} uses speech recognition and the voice on this PC for it and shows a note.",
+        { name: LIVE_AGENT_NAME },
+      )
+    : tx(
+        "When ChatGPT voice cannot serve a request, {name} uses speech recognition and the voice on this Mac for it and shows a note.",
+        { name: LIVE_AGENT_NAME },
+      );
 }
 
 /** The GPT-Live models in the order offered. The default, 1.2, is the one marked Recommended. */
@@ -157,7 +168,11 @@ function speechKeyAfterOwn(config: SpeechKeys) {
   return config.hasEarlierOpenAIKey === true ? "earlier" : null;
 }
 
-export function speechKeySource(config: SpeechKeys, tx: Tx) {
+/**
+ * Which key pays for speech, in one sentence. On Windows (`platform`) speech without a key runs on
+ * the local speech model, so the last sentence names that model and this PC.
+ */
+export function speechKeySource(config: SpeechKeys, tx: Tx, platform: LiveAgentPlatform = "macos") {
   if (config.hasSpeechKey === true) {
     const next = speechKeyAfterOwn(config);
     if (next === "model")
@@ -178,7 +193,9 @@ export function speechKeySource(config: SpeechKeys, tx: Tx) {
       ? tx("Uses the OpenAI API key saved for the model.")
       : tx("Uses the OpenAI API key saved earlier for an OpenAI model.");
   if (from === "decisions") return tx("Uses the OpenAI API key saved for action risk checks.");
-  return tx("Add an OpenAI API key for speech. Until then, speech recognition runs on this Mac.");
+  return platform === "windows"
+    ? tx("Add an OpenAI API key for speech. Until then, the local speech model runs on this PC.")
+    : tx("Add an OpenAI API key for speech. Until then, speech recognition runs on this Mac.");
 }
 
 export const OPENAI_KEYS_URL = "https://platform.openai.com/api-keys";

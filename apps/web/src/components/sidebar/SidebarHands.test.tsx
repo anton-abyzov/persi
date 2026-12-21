@@ -3,7 +3,7 @@ import { create, type ReactTestInstance, type ReactTestRenderer } from "react-te
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { deferredPromise } from "../../../test/deferredPromise";
-import { takeHandsResume } from "../settings/liveAgentBridge";
+import { rememberLiveAgentShortcut, takeHandsResume } from "../settings/liveAgentBridge";
 import { SidebarHands } from "./SidebarHands";
 
 const { navigate, notify, rememberOpener } = vi.hoisted(() => ({
@@ -472,4 +472,76 @@ it("tells a refusal that setup cannot fix once, from the button", async () => {
   expect(window.dispatchEvent).not.toHaveBeenCalledWith(
     expect.objectContaining({ type: "persi-hands-welcome" }),
   );
+});
+
+/** A Windows desktop's bridge, which names its platform as the Windows helper's hello does. */
+async function mountOnPc(windows: boolean) {
+  const bridge = {
+    getConfig: vi.fn().mockResolvedValue({
+      ok: true,
+      value: { enabled: true, shortcut: "Control+Alt+H" },
+    }),
+    status: vi.fn(),
+    permissions: vi.fn(),
+    saveConfig: vi.fn(),
+    permissionAction: vi.fn(),
+    start: vi.fn(),
+    activate: vi.fn(),
+    platform: "windows" as const,
+  };
+  vi.stubGlobal("window", {
+    dispatchEvent: vi.fn(),
+    desktopBridge: { liveAgent: bridge, getClientPlatform: () => "win32" },
+  });
+  await act(async () => {
+    tree = create(<SidebarHands windows={windows} />);
+  });
+  return bridge;
+}
+
+it("shows nothing on a PC with the Windows switch off, and reads nothing", async () => {
+  const bridge = await mountOnPc(false);
+  expect(tree.toJSON()).toBeNull();
+  expect(bridge.getConfig).not.toHaveBeenCalled();
+  expect(bridge.start).not.toHaveBeenCalled();
+});
+
+it("offers the button on a PC with the switch on, in PC words", async () => {
+  const bridge = await mountOnPc(true);
+  expect(tree.toJSON()).not.toBeNull();
+  const tip = text();
+  expect(tip).toContain("Talk to your PC and it acts on the screen.");
+  expect(tip).not.toMatch(/\bMac\b/);
+  // The shortcut is read only once the tooltip opens; the button itself asked nothing.
+  expect(bridge.getConfig).not.toHaveBeenCalled();
+  bridge.activate.mockResolvedValue({ ok: false, error: "not_windows_ready" });
+  await click();
+  expect(bridge.activate).toHaveBeenCalledOnce();
+  expect(notify).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      description: "Persi Jarvis isn’t ready on this PC yet. Update Persi, then try again.",
+    }),
+  );
+  notify.mockClear();
+  bridge.activate.mockResolvedValue({ ok: false, error: "locked" });
+  await click();
+  expect(notify).toHaveBeenCalledWith(
+    expect.objectContaining({ description: "Unlock this PC, then start again." }),
+  );
+});
+
+it("names the talk shortcut with PC keys in the tooltip on a PC with the switch on", async () => {
+  // The shortcut cache is shared by the whole module: start this case from a known PC shortcut.
+  rememberLiveAgentShortcut({ enabled: true, shortcut: "Control+Alt+Super+Return" });
+  await mountOnPc(true);
+  // The tooltip mock renders as a plain div that keeps its open-change handler.
+  const tooltip = tree.root.find(
+    (node) => node.type === "div" && typeof node.props.onOpenChange === "function",
+  );
+  await act(async () => {
+    tooltip.props.onOpenChange(true);
+  });
+  const tip = text();
+  expect(tip).toContain("Shortcut: Ctrl + Alt + Win + Enter");
+  expect(tip).not.toMatch(/[\u2303\u2325\u2318\u21e7]|Option|Command|Control|Super|Return/);
 });

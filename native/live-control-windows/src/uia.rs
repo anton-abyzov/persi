@@ -18,8 +18,10 @@
 
 use serde_json::{Value, json};
 
-/// The hello capabilities this module serves. dispatch.rs lists only what a module names here.
-pub const CAPABILITIES: &[&str] = &[];
+/// The hello capabilities this module serves on Windows: the elements of `observe`, the element
+/// verbs and `facts`, through runtime.rs. Not `labels`. dispatch.rs lists only what a module
+/// names here.
+pub const CAPABILITIES: &[&str] = &["elements", "facts"];
 
 /// LIVE_AGENT_MAX_ELEMENTS.
 pub const MAX_ELEMENTS: usize = 150;

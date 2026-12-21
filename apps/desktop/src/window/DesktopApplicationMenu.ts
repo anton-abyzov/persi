@@ -23,6 +23,10 @@ import { openLiveControl } from "./LiveControl.ts";
 import { DesktopLiveSelection } from "../app/DesktopLiveSelection.ts";
 import { DesktopLiveAgent } from "../liveAgent/liveAgentIpc.ts";
 import { LIVE_AGENT_MENU_LABEL } from "@specweave-studio/shared/liveAgent/names";
+import {
+  LIVE_AGENT_WINDOWS,
+  liveAgentAvailableOn,
+} from "@specweave-studio/shared/liveAgent/platform";
 import * as QuickEntry from "../quickEntry/QuickEntryWindow.ts";
 
 export class DesktopApplicationMenuActionError extends Schema.TaggedError<DesktopApplicationMenuActionError>()(
@@ -116,9 +120,30 @@ const handleCheckForUpdatesMenuClick = Effect.gen(function* () {
   yield* checkForUpdatesFromMenu;
 }).pipe(Effect.withSpan("desktop.menu.handleCheckForUpdatesClick"));
 
+/**
+ * Whether the File menu opens Persi Jarvis: on macOS, and on Windows only with the build switch
+ * (`windows`, `LIVE_AGENT_WINDOWS` by default). Elsewhere the item asks Persi about the project.
+ */
+export function liveAgentMenuItemShown(
+  platform: string,
+  windows: boolean = LIVE_AGENT_WINDOWS,
+): boolean {
+  return liveAgentAvailableOn(platform, windows);
+}
+
+/**
+ * The Windows build switch the menu reads. It is `LIVE_AGENT_WINDOWS` everywhere; tests set it on
+ * to build a PC menu without changing the constant.
+ */
+export class DesktopMenuLiveAgentWindows extends Context.Reference<boolean>(
+  "@specweave-studio/desktop/window/DesktopMenuLiveAgentWindows",
+  { defaultValue: () => LIVE_AGENT_WINDOWS },
+) {}
+
 /** @public Service construction is part of the canonical Effect module API. */
 export const make = Effect.gen(function* () {
   const electronMenu = yield* ElectronMenu.ElectronMenu;
+  const liveAgentWindows = yield* DesktopMenuLiveAgentWindows;
   const connectedSelection = Option.getOrUndefined(
     yield* Effect.serviceOption(DesktopLiveSelection),
   );
@@ -167,7 +192,7 @@ export const make = Effect.gen(function* () {
     };
     const askProjectClick = feedbackClick("ask-project-persi");
     const openLiveAgentClick =
-      environment.platform === "darwin" && liveAgent
+      liveAgentMenuItemShown(environment.platform, liveAgentWindows) && liveAgent
         ? () =>
             void liveAgent.open(() => {
               runMenuEffect(
@@ -285,16 +310,16 @@ export const make = Effect.gen(function* () {
                   accelerator: "Control+Command+L",
                   click: liveControlClick,
                 },
-                // No accelerator: its shortcut is global, from its settings, and a menu chord
-                // would keep the registry from taking it.
-                ...(openLiveAgentClick
-                  ? [
-                      {
-                        label: LIVE_AGENT_MENU_LABEL,
-                        click: openLiveAgentClick,
-                      },
-                    ]
-                  : []),
+              ]
+            : []),
+          // No accelerator: its shortcut is global, from its settings, and a menu chord would keep
+          // the registry from taking it. On macOS it follows Live Control, as before.
+          ...(openLiveAgentClick
+            ? [
+                {
+                  label: LIVE_AGENT_MENU_LABEL,
+                  click: openLiveAgentClick,
+                },
               ]
             : []),
           { type: "separator" as const },

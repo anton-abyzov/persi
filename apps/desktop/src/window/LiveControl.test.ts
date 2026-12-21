@@ -281,3 +281,232 @@ describe("Live Control in the main process", () => {
     expect(liveControlGate.active).toBe(false);
   });
 });
+
+// Persi Jarvis on Windows (1954): every Windows path opens only with the build switch. The switch
+// is injected per host (`liveAgentWindows`), never by changing `LIVE_AGENT_WINDOWS`.
+const { LIVE_AGENT_WINDOWS } = await import("@specweave-studio/shared/liveAgent/protocol");
+const {
+  AGENT_RELEASE_WAIT_MS,
+  WINDOWS_LIVE_CONTROL_ENV,
+  liveControlHelperPath,
+  windowsHelperPath,
+} = await import("./LiveControl.ts");
+
+const pc = {
+  platform: "win32",
+  isPackaged: true,
+  resourcesPath: "C:\\Program Files\\Persi\\resources",
+  rootDir: "C:\\src\\persi",
+  liveAgentWindows: true,
+} as const;
+const packagedHelper = "C:\\Program Files\\Persi\\resources\\jarvis\\persi-live-control.exe";
+
+describe("Persi Jarvis on Windows behind the build switch", () => {
+  let child: ReturnType<typeof helper>;
+  let channel: PassThrough;
+  let end: AbortController;
+  beforeEach(() => {
+    child = helper();
+    channel = new PassThrough();
+    Object.assign(child, { stdio: [child.stdin, null, null, channel] });
+    spawn.mockReset().mockReturnValue(child);
+    notify.mockClear();
+    power.getSystemIdleState.mockReturnValue("active");
+    end = new AbortController();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    child.emit("close", 0);
+    channel.destroy();
+    // A test that proved the release gate holds lifts it, as the person's answer would.
+    const held = liveControlGate.heldWarning();
+    if (held) liveControlGate.acknowledgeHeldWarning(held);
+    expect(liveControlGate.active).toBe(false);
+    expect(power.eventNames()).toEqual([]);
+    expect(app.eventNames()).toEqual([]);
+  });
+
+  const agent = (overrides: Partial<Parameters<typeof openAgentOverlay>[1]> = {}) => ({
+    signal: end.signal,
+    attach: vi.fn(),
+    release: vi.fn(async () => {}),
+    refused: vi.fn(),
+    closed: vi.fn(),
+    notify,
+    ...overrides,
+  });
+
+  // `undefined` is the build's own switch: off until the parity run passes, then skipped.
+  it.each([false, ...(LIVE_AGENT_WINDOWS ? [] : [undefined])])(
+    "with the switch %s, Windows refuses as before, finds no helper and launches nothing",
+    async (windows) => {
+      const { liveAgentWindows: _on, ...unswitched } = pc;
+      const off = windows === undefined ? unswitched : { ...unswitched, liveAgentWindows: windows };
+      const session = agent();
+      await openAgentOverlay(off, session);
+      expect(session.refused).toHaveBeenCalledExactlyOnceWith("not_macos");
+      expect(windowsHelperPath(off)).toBeNull();
+      await expect(liveControlHelperPath(off, end.signal)).rejects.toThrow();
+      expect(spawn).not.toHaveBeenCalled();
+      expect(liveControlGate.active).toBe(false);
+    },
+  );
+
+  it("keeps Live Control and project calls on macOS even with the switch on", async () => {
+    await openLiveControl(pc, notify);
+    expect(spawn).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+    expect(liveControlGate.active).toBe(false);
+  });
+
+  it("launches the packaged helper with only the Windows environment, its parent and fd 3", async () => {
+    vi.stubEnv("SystemRoot", "C:\\Windows");
+    vi.stubEnv("LOCALAPPDATA", "C:\\Users\\person\\AppData\\Local");
+    vi.stubEnv("LANG", "en_US.UTF-8");
+    vi.stubEnv("HOME", "/should/not/pass");
+    const session = agent();
+    await openAgentOverlay(pc, session);
+    expect(session.refused).not.toHaveBeenCalled();
+    expect(session.attach).toHaveBeenCalledWith(channel);
+    expect(spawn).toHaveBeenCalledExactlyOnceWith(
+      packagedHelper,
+      ["--agent", "--parent-pid", String(process.pid)],
+      {
+        stdio: ["pipe", "ignore", "ignore", "pipe"],
+        env: {
+          LANG: "en_US.UTF-8",
+          PERSI_AGENT_PIPE: "3",
+          SystemRoot: "C:\\Windows",
+          LOCALAPPDATA: "C:\\Users\\person\\AppData\\Local",
+        },
+      },
+    );
+    expect(liveControlGate.agentRunning).toBe(true);
+    child.emit("close", 0);
+    expect(session.closed).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the packaged helper", pc, {}, "x64", packagedHelper],
+    [
+      "a packaged app, never the override",
+      pc,
+      { [WINDOWS_LIVE_CONTROL_ENV]: "C:\\elsewhere\\helper.exe" },
+      "x64",
+      packagedHelper,
+    ],
+    [
+      "the cargo build for x64",
+      { ...pc, isPackaged: false },
+      {},
+      "x64",
+      "C:\\src\\persi\\native\\live-control-windows\\target\\x86_64-pc-windows-msvc\\release\\persi-live-control.exe",
+    ],
+    [
+      "the cargo build for arm64",
+      { ...pc, isPackaged: false },
+      {},
+      "arm64",
+      "C:\\src\\persi\\native\\live-control-windows\\target\\aarch64-pc-windows-msvc\\release\\persi-live-control.exe",
+    ],
+    ["no build for another CPU", { ...pc, isPackaged: false }, {}, "ia32", null],
+    [
+      "the override in development",
+      { ...pc, isPackaged: false },
+      { [WINDOWS_LIVE_CONTROL_ENV]: "D:\\build\\persi-live-control.exe" },
+      "x64",
+      "D:\\build\\persi-live-control.exe",
+    ],
+    [
+      "no relative override",
+      { ...pc, isPackaged: false },
+      { [WINDOWS_LIVE_CONTROL_ENV]: "persi-live-control.exe" },
+      "x64",
+      null,
+    ],
+    [
+      "no override that is not an executable",
+      { ...pc, isPackaged: false },
+      { [WINDOWS_LIVE_CONTROL_ENV]: "D:\\build\\persi-live-control.bat" },
+      "x64",
+      null,
+    ],
+    [
+      "nothing with the switch off",
+      { ...pc, isPackaged: false, liveAgentWindows: false },
+      { [WINDOWS_LIVE_CONTROL_ENV]: "D:\\build\\persi-live-control.exe" },
+      "x64",
+      null,
+    ],
+    ["nothing on macOS", { ...mac, liveAgentWindows: true }, {}, "arm64", null],
+  ] as const)("finds %s", (_name, host, env, arch, expected) => {
+    expect(windowsHelperPath(host, env, arch)).toBe(expected);
+  });
+
+  it("stops the Windows helper in order: cancel, end stdin, wait for the drain, then kill", async () => {
+    vi.useFakeTimers();
+    const order: string[] = [];
+    // A helper that never answers cancel and never exits.
+    const release = vi.fn(() => {
+      order.push("cancel");
+      return new Promise<void>(() => {});
+    });
+    child.stdin.end.mockImplementation(() => order.push("end stdin"));
+    child.kill.mockImplementation((signal: string) => order.push(`kill ${signal}`));
+    const session = agent({ release, mayBeHeld: () => [] });
+    await openAgentOverlay(pc, session);
+    end.abort();
+    expect(order).toEqual(["cancel"]);
+    await vi.advanceTimersByTimeAsync(AGENT_RELEASE_WAIT_MS - 1);
+    expect(order).toEqual(["cancel"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(order).toEqual(["cancel", "end stdin"]);
+    // No SIGTERM: on Windows it would be TerminateProcess and skip the helper's own release.
+    await vi.advanceTimersByTimeAsync(AGENT_EXIT_DRAIN_MS - 1);
+    expect(order).toEqual(["cancel", "end stdin"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(order).toEqual(["cancel", "end stdin", "kill SIGKILL"]);
+    expect(child.kill).not.toHaveBeenCalledWith("SIGTERM");
+    child.emit("close", null);
+    // The kill proved no release, so the held-input gate blocks the next start.
+    expect(liveControlGate.active).toBe(false);
+    expect(liveControlGate.releasePending).toEqual([]);
+    const next = agent({ signal: new AbortController().signal, probe: true });
+    await openAgentOverlay(pc, next);
+    expect(next.refused).toHaveBeenCalledWith("gate_busy");
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it("never kills a Windows helper that answers cancel and exits on stdin's end", async () => {
+    vi.useFakeTimers();
+    const release = vi.fn(async () => {});
+    const session = agent({ release, mayBeHeld: () => null });
+    await openAgentOverlay(pc, session);
+    end.abort();
+    expect(release).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(child.stdin.end).toHaveBeenCalledTimes(1);
+    expect(child.kill).not.toHaveBeenCalled();
+    child.emit("close", 0);
+    await vi.advanceTimersByTimeAsync(AGENT_RELEASE_WAIT_MS + AGENT_EXIT_DRAIN_MS);
+    expect(child.kill).not.toHaveBeenCalled();
+    expect(liveControlGate.releasePending).toBeNull();
+    expect(session.closed).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["lock-screen", "suspend"])("ends the Windows session on %s", async (event) => {
+    const release = vi.fn(async () => {});
+    const session = agent({ release });
+    await openAgentOverlay(pc, session);
+    power.emit(event);
+    expect(release).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(child.stdin.end).toHaveBeenCalledTimes(1));
+    expect(child.kill).not.toHaveBeenCalled();
+    expect(liveControlGate.active).toBe(true);
+    child.emit("close", 0);
+    expect(liveControlGate.active).toBe(false);
+    expect(session.closed).toHaveBeenCalledTimes(1);
+  });
+});

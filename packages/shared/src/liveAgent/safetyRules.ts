@@ -32,17 +32,33 @@
  * A decision score can only add a confirmation (`mergeRisk`), and only for a step that is not
  * plainly harmless (`scoreCounts`); it never removes a deny or confirm. A missing score adds one
  * only to a step that could plausibly be of a kept kind (`couldBeKept`).
+ *
+ * On Windows (`assessCommand` with `platform: "windows"`, increment 1954) the deny rules also know
+ * the Windows protected apps, terminals, terminal hosts and code editors by app id and name; every
+ * macOS rule still applies there.
  */
-import { DENYLIST_BUNDLE_IDS, PERSI_BUNDLE_PREFIXES, isDeniedApp } from "./protectedApps.ts";
+import {
+  DENYLIST_BUNDLE_IDS,
+  PERSI_BUNDLE_PREFIXES,
+  isDeniedApp,
+  isDeniedWindowsApp,
+  isWindowsTerminalApp,
+} from "./protectedApps.ts";
 export {
   DENYLIST_BUNDLE_IDS,
   PERSI_BUNDLE_PREFIXES,
   isDeniedApp,
   isPersiBundleId,
 } from "./protectedApps.ts";
-import { BROWSER_BUNDLE_IDS, isFolderEditor } from "./appNames.ts";
+import { BROWSER_BUNDLE_IDS, compactName, isFolderEditorOn } from "./appNames.ts";
 import { MODIFIER_KEYS as MODIFIER_LIST, type LineResult } from "./commandLines.ts";
-import { LIVE_AGENT_RISK_CONFIRM, type AgentCommand, type WindowAction } from "./protocol.ts";
+import type { LiveAgentPlatform } from "./platform.ts";
+import {
+  LIVE_AGENT_RISK_CONFIRM,
+  windowsAppId,
+  type AgentCommand,
+  type WindowAction,
+} from "./protocol.ts";
 import { strokesBox } from "./strokes.ts";
 
 export type Verdict = "allow" | "confirm" | "deny" | "hold";
@@ -302,6 +318,107 @@ export function isDeniedAppName(raw: string): boolean {
     PERSI_BUNDLE_PREFIXES.some((prefix) => name.startsWith(lower(prefix)))
   );
 }
+
+// Windows (increment 1954). The Windows helper names an app by `windowsAppId` (`cmd.exe`), where
+// the Mac helper names it by bundle id. The rules below add the Windows ids to the Mac ones when
+// `assessCommand` is given `platform: "windows"`; with the macOS default nothing changes.
+
+/**
+ * Editors with an integrated terminal on Windows, as `TERMINAL_HOST_BUNDLE_IDS` on macOS. The
+ * `terminalHostsWindows` section of fixtures.json holds the same list.
+ */
+export const WINDOWS_TERMINAL_HOST_APP_IDS: ReadonlySet<string> = new Set([
+  "code.exe",
+  "code---insiders.exe",
+  "vscodium.exe",
+  "cursor.exe",
+  "windsurf.exe",
+]);
+
+/** Windows display names of protected apps or terminals that are not their executable's name. */
+export const WINDOWS_DENIED_APP_NAMES: ReadonlySet<string> = new Set([
+  "command prompt",
+  "windows powershell",
+  "powershell 7",
+  "windows terminal",
+  "git bash",
+  "credential manager",
+  "settings",
+  "windows settings",
+]);
+
+/**
+ * Whether `open`, `openFolder`, `openFile` or `visit` names an app Persi Jarvis never opens on
+ * Windows: a protected app, Persi or a terminal, by app id (`cmd.exe`), by executable name with or
+ * without `.exe` or a folder path (`PowerShell`, `C:\Windows\System32\cmd.exe`), or by the name
+ * Windows shows (`Windows Terminal`).
+ */
+export function isDeniedWindowsAppName(raw: string): boolean {
+  const name = raw
+    .trim()
+    .replace(/^["'\u201c\u2018]+|["'\u201d\u2019]+$/g, "")
+    .replace(/[\\/]+$/, "")
+    .split(/[\\/]/)
+    .pop()!
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  if (name === "") return false;
+  if (WINDOWS_DENIED_APP_NAMES.has(name)) return true;
+  const bare = name.replace(/\.exe$/, "");
+  return [windowsAppId(`${bare}.exe`), `${compactName(bare)}.exe`].some(
+    (id) => id !== null && (isDeniedWindowsApp(id) || isWindowsTerminalApp(id)),
+  );
+}
+
+/** The app-id checks of `assessCommand` for one platform. macOS: exactly the Mac lists. */
+interface AppRules {
+  /** Never acts in it: a denylisted app or Persi. */
+  readonly denied: (id: string) => boolean;
+  /** A terminal or shell: never types, presses, clicks, scrolls, drags or draws in it. */
+  readonly terminal: (id: string) => boolean;
+  /** An editor with an integrated terminal. */
+  readonly terminalHost: (id: string) => boolean;
+  /** A name `open`, `arrange` or `visit` may never launch or arrange. */
+  readonly deniedName: (name: string) => boolean;
+  /** An app id `openFolder` may never open a folder in. */
+  readonly deniedFolderApp: (id: string) => boolean;
+  /** An app `openFile` may open a file in: a code editor that is neither denied nor a terminal. */
+  readonly fileEditor: (id: string) => boolean;
+}
+
+const MAC_APP_RULES: AppRules = {
+  denied: isDeniedApp,
+  terminal: (id) => isTerminalApp(id),
+  terminalHost: (id) => TERMINAL_HOST_BUNDLE_IDS.has(lower(id)),
+  deniedName: isDeniedAppName,
+  deniedFolderApp: (id) => isDeniedApp(id) || isDeniedAppName(id),
+  fileEditor: (id) => !isDeniedApp(id) && !isTerminalApp(id) && isFolderEditorOn(id),
+};
+
+// Windows keeps every Mac check (deny only adds) and adds the Windows ids and names.
+const WINDOWS_APP_RULES: AppRules = {
+  denied: (id) => isDeniedApp(id) || isDeniedWindowsApp(id),
+  terminal: (id) => isTerminalApp(id) || isWindowsTerminalApp(id),
+  terminalHost: (id) =>
+    TERMINAL_HOST_BUNDLE_IDS.has(lower(id)) || WINDOWS_TERMINAL_HOST_APP_IDS.has(lower(id)),
+  deniedName: (name) => isDeniedAppName(name) || isDeniedWindowsAppName(name),
+  deniedFolderApp: (id) =>
+    MAC_APP_RULES.deniedFolderApp(id) ||
+    isDeniedWindowsApp(id) ||
+    isWindowsTerminalApp(id) ||
+    isDeniedWindowsAppName(id),
+  fileEditor: (id) =>
+    !isDeniedApp(id) &&
+    !isTerminalApp(id) &&
+    !isDeniedWindowsApp(id) &&
+    !isWindowsTerminalApp(id) &&
+    !isDeniedWindowsAppName(id) &&
+    isFolderEditorOn(id, "windows"),
+};
+
+const appRulesFor = (platform: LiveAgentPlatform): AppRules =>
+  platform === "windows" ? WINDOWS_APP_RULES : MAC_APP_RULES;
 
 const MUTATING = new Set<AgentCommand["verb"]>([
   "click",
@@ -1324,15 +1441,14 @@ const pressable = (element: SafetyTarget | null) =>
   !!element && /button|link|menuitem|checkbox|radio|popup|disclosure|tab$/i.test(element.role);
 
 /** The deny reason of a drag, or null. */
-function dragDeny(ctx: SafetyContext): string | null {
+function dragDeny(ctx: SafetyContext, apps: AppRules): string | null {
   if (signatureField(ctx)) return "signature_field";
   const drop = ctx.drop ?? null;
   if (drop) {
-    if (isDeniedApp(drop.app.bundleId)) return "never drags into this app";
+    if (apps.denied(drop.app.bundleId)) return "never drags into this app";
     if (
-      isTerminalApp(drop.app.bundleId) ||
-      (TERMINAL_HOST_BUNDLE_IDS.has(lower(drop.app.bundleId)) &&
-        (isTerminalFocus(drop.target) || !drop.target))
+      apps.terminal(drop.app.bundleId) ||
+      (apps.terminalHost(drop.app.bundleId) && (isTerminalFocus(drop.target) || !drop.target))
     )
       return "never drops into a terminal";
     if (secureRole(drop.target) || (drop.reachable ?? []).some(secureRole))
@@ -1341,7 +1457,7 @@ function dragDeny(ctx: SafetyContext): string | null {
     if (drop.inWindow && sameControl(ctx.target, drop.target) && pressable(ctx.target))
       return "use click";
   }
-  if (isTerminalApp(ctx.app.bundleId) && (!drop || drop.inWindow))
+  if (apps.terminal(ctx.app.bundleId) && (!drop || drop.inWindow))
     return "never drops into a terminal";
   return null;
 }
@@ -1417,8 +1533,9 @@ function dragConfirm(
 function drawDeny(
   command: Extract<AgentCommand, { verb: "draw" }>,
   ctx: SafetyContext,
+  apps: AppRules,
 ): string | null {
-  if (isTerminalApp(ctx.app.bundleId) || TERMINAL_HOST_BUNDLE_IDS.has(lower(ctx.app.bundleId)))
+  if (apps.terminal(ctx.app.bundleId) || apps.terminalHost(ctx.app.bundleId))
     return "never draws in a terminal";
   if (isSubmitSensitiveApp(ctx.app.bundleId)) return "never draws in a messaging app";
   // A stroke in a file manager drags files: a drawing is never how files move.
@@ -1488,31 +1605,39 @@ const POINTER_IN_TERMINAL = new Set<AgentCommand["verb"]>([
 
 /**
  * Deny first, then the partial-speech hold, then the confirm class. A held command is assessed
- * again on the final transcript.
+ * again on the final transcript. `platform` is the helper's: on Windows the deny rules also know
+ * the Windows protected apps, terminals and editors by app id and name (`AppRules`).
  */
-export function assessCommand(command: AgentCommand, ctx: SafetyContext): Assessment {
+export function assessCommand(
+  command: AgentCommand,
+  ctx: SafetyContext,
+  platform: LiveAgentPlatform = "macos",
+): Assessment {
+  const apps = appRulesFor(platform);
   // Opening an app or a page brings another app forward and puts nothing into this one.
   const launches =
     command.verb === "open" ||
     command.verb === "visit" ||
     command.verb === "openFolder" ||
     command.verb === "openFile";
-  if (command.verb !== "wait" && !launches && isDeniedApp(ctx.app.bundleId))
+  if (command.verb !== "wait" && !launches && apps.denied(ctx.app.bundleId))
     return deny("never acts in this app");
   if (
     command.verb === "arrange" &&
-    (isTerminalApp(ctx.app.bundleId) || ctx.focused?.isSecure || command.apps.some(isDeniedAppName))
+    (apps.terminal(ctx.app.bundleId) ||
+      ctx.focused?.isSecure ||
+      command.apps.some((name) => apps.deniedName(name)))
   )
     return deny("cannot arrange these windows");
   // A window step posts no key, so a terminal host's unknown focus does not matter; a terminal
   // or a secure field still refuses it.
-  if (command.verb === "window" && (isTerminalApp(ctx.app.bundleId) || ctx.focused?.isSecure))
+  if (command.verb === "window" && (apps.terminal(ctx.app.bundleId) || ctx.focused?.isSecure))
     return deny("cannot change this window");
   if (
     command.verb === "place" &&
     (ctx.focused?.isSecure ||
       command.targets.some(
-        (target) => isDeniedApp(target.bundleId) || isTerminalApp(target.bundleId),
+        (target) => apps.denied(target.bundleId) || apps.terminal(target.bundleId),
       ))
   )
     return deny("cannot place these windows");
@@ -1522,48 +1647,36 @@ export function assessCommand(command: AgentCommand, ctx: SafetyContext): Assess
     if (check !== null) return deny("human_check");
   }
   if (command.verb === "drag") {
-    const why = dragDeny(ctx);
+    const why = dragDeny(ctx, apps);
     if (why) return deny(why);
   }
   if (command.verb === "draw") {
-    const why = drawDeny(command, ctx);
+    const why = drawDeny(command, ctx, apps);
     if (why) return deny(why);
   }
   // The helper refuses these at dispatch (`AgentRules.terminalRefusal`); refusing them here says
   // the rule before anything is sent. In a terminal a click selects or pastes (a middle click
   // pastes the selection) and a scroll moves its history; in an editor with an integrated
   // terminal a right or middle click can paste wherever the terminal's label is hidden.
-  if (POINTER_IN_TERMINAL.has(command.verb) && isTerminalApp(ctx.app.bundleId))
+  if (POINTER_IN_TERMINAL.has(command.verb) && apps.terminal(ctx.app.bundleId))
     return deny("never clicks or scrolls in a terminal");
-  if (
-    command.verb === "click" &&
-    command.button !== "left" &&
-    TERMINAL_HOST_BUNDLE_IDS.has(lower(ctx.app.bundleId))
-  )
+  if (command.verb === "click" && command.button !== "left" && apps.terminalHost(ctx.app.bundleId))
     return deny("never right or middle clicks in a terminal host");
-  if (command.verb === "open" && isDeniedAppName(command.name)) return deny("never opens this app");
+  if (command.verb === "open" && apps.deniedName(command.name)) return deny("never opens this app");
   // A folder opened in a terminal is a shell there; in a denied app it is that app.
-  if (
-    command.verb === "openFolder" &&
-    command.app !== null &&
-    (isDeniedApp(command.app) || isDeniedAppName(command.app))
-  )
+  if (command.verb === "openFolder" && command.app !== null && apps.deniedFolderApp(command.app))
     return deny("never opens this app");
-  if (command.verb === "visit" && command.app !== null && isDeniedAppName(command.app))
+  if (command.verb === "visit" && command.app !== null && apps.deniedName(command.app))
     return deny("never opens this app");
   // A file opens only in a code editor: a terminal, a launcher or a script runner could run it.
-  if (
-    command.verb === "openFile" &&
-    command.app !== null &&
-    (isDeniedApp(command.app) || isTerminalApp(command.app) || !isFolderEditor(command.app))
-  )
+  if (command.verb === "openFile" && command.app !== null && !apps.fileEditor(command.app))
     return deny("opens files only in a code editor");
   if (isMutating(command) && (secureRole(ctx.target) || (ctx.reachable ?? []).some(secureRole)))
     return deny("never acts on a secure field");
   if (TYPES_OR_PRESSES.has(command.verb)) {
     if (ctx.focused?.isSecure) return deny("never acts on a secure field");
-    if (isTerminalApp(ctx.app.bundleId)) return deny("never types or presses keys in a terminal");
-    if (TERMINAL_HOST_BUNDLE_IDS.has(lower(ctx.app.bundleId))) {
+    if (apps.terminal(ctx.app.bundleId)) return deny("never types or presses keys in a terminal");
+    if (apps.terminalHost(ctx.app.bundleId)) {
       // `type #N` aims at its target; `type` and `press` land where focus is, and the target is
       // where an earlier line of this turn moved it.
       if (isTerminalFocus(ctx.target) || isTerminalFocus(ctx.focused))
@@ -1644,6 +1757,15 @@ function preview(text: string, max: number): string {
   return chars.length <= max ? flat : `${chars.slice(0, max - 1).join("")}…`;
 }
 
+/**
+ * The last part of a folder or file path. A macOS path starts with `/` and may hold `\` in a name;
+ * a Windows drive path (`C:\Users\me\notes.md`, `isWindowsFolderPath`) is split at `\`.
+ */
+function lastPathPart(path: string): string {
+  const separator = /^[A-Za-z]:\\/.test(path) ? "\\" : "/";
+  return path.slice(path.lastIndexOf(separator) + 1);
+}
+
 /** The pill names the app the step happens in, so two apps never show the same prompt. */
 function inApp(text: string, ctx: SafetyContext): string {
   const app = preview(ctx.app.name, 40);
@@ -1694,15 +1816,11 @@ export function describeAction(command: AgentCommand, ctx: SafetyContext): strin
       return WINDOW_TEXT[command.action];
     case "open":
       return `Open ${quoteName(preview(command.name, 60))}`;
-    case "openFolder": {
-      const name = command.path.slice(command.path.lastIndexOf("/") + 1);
-      return `Open the folder ${quoteName(preview(name, 60))}`;
-    }
-    case "openFile": {
+    case "openFolder":
+      return `Open the folder ${quoteName(preview(lastPathPart(command.path), 60))}`;
+    case "openFile":
       // The file's own name only, never the rest of the path.
-      const name = command.path.slice(command.path.lastIndexOf("/") + 1);
-      return `Open the file ${quoteName(preview(name, 60))}`;
-    }
+      return `Open the file ${quoteName(preview(lastPathPart(command.path), 60))}`;
     case "visit": {
       const host = new URL(command.url).hostname.replace(/^www\./, "");
       return command.app === null
