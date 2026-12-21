@@ -2,8 +2,10 @@ import SwiftUI
 import SWCSync
 import Weave
 
-/// A view switch is temporary. Only the default picker changes what the
-/// project row opens. A separate project never appears as one of its members.
+/// A project's view switch is temporary: only the default picker changes
+/// what the project row opens. For a linked Persi a tap on a machine is the
+/// choice itself, kept on this phone (1989). A separate project never
+/// appears as one of its members.
 struct OrchestratorSwitcher: View {
   let current: ProjectRef
   let project: ProjectSummary
@@ -25,7 +27,7 @@ struct OrchestratorSwitcher: View {
           let status = Self.detail(member, approvalCode: model.machine(member.ref.environmentId)?.deviceApprovalCode, lead: persi ? Self.persiLead : "Coordinator")
           Button {
             if member.isUnreached { navigate(.connection(member.ref.environmentId)) }
-            else if member.ref != current { navigate(.view(member.ref)) }
+            else if Self.tapOpens(member.ref, current: current, persi: persi, preferred: preferred) { navigate(.view(member.ref)) }
           } label: {
             HStack {
               Image(systemName: "laptopcomputer").foregroundStyle(Color.weave.muted)
@@ -41,10 +43,10 @@ struct OrchestratorSwitcher: View {
             .frame(minHeight: WeaveSize.minTap)
             .contentShape(Rectangle())
           }
-          // An offline seat has no chat to open: Persi answers from another
-          // machine. A machine not reached yet still opens its connection.
-          .disabled(persi && !member.isUnreached && member.showsMachineOffline)
-          .accessibilityLabel(persi ? "Open Persi on \(name), \(status)" : "View \(name), \(status)")
+          // An offline seat can be chosen: Persi answers from another machine
+          // and goes back to this one when it is connected. A machine not
+          // reached yet opens its connection.
+          .accessibilityLabel(persi ? "Use Persi on \(name), \(status)" : "View \(name), \(status)")
           .accessibilityAddTraits(member.ref == current ? .isSelected : [])
           .accessibilityIdentifier("coordinator.view.\(member.ref.environmentId)")
         }
@@ -105,9 +107,16 @@ struct OrchestratorSwitcher: View {
     }
   }
 
+  /// Whether a tap on a machine's row does anything. The row already shown
+  /// has nowhere to go, except for a linked Persi whose shown machine is a
+  /// stand-in or automatic's: the tap still makes it the choice (1989).
+  static func tapOpens(_ ref: ProjectRef, current: ProjectRef, persi: Bool, preferred: ProjectRef?) -> Bool {
+    ref != current || (persi && preferred != ref)
+  }
+
   static let persiLead = "New chats start here"
   static let persiDefaultTitle = "New chats start on"
-  static let persiFooter = "Persi is the same on each machine. A chat stays on the machine it started on. New chats start on the machine chosen here. Automatic keeps one machine while it is reachable and accepts messages."
+  static let persiFooter = "Persi is the same on each machine. Tap a machine to use it from this phone. If it is offline, Persi answers from another machine and returns to yours when it is back. Automatic keeps one machine while it is reachable and accepts messages."
 
   /// One entry per folder on each machine: same-folder copies on one machine
   /// would otherwise list that machine twice, while separate checkouts of the

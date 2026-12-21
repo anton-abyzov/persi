@@ -33,7 +33,7 @@ final class PersiSwitcherUITests: SWCUITestCase {
       self.app.swipeUp()
       return false
     }, "Persi's sheet should list its machines and the default menu")
-    XCTAssertTrue(laptop.label.hasPrefix("Open Persi on Laptop"), "Unexpected row: \(laptop.label)")
+    XCTAssertTrue(laptop.label.hasPrefix("Use Persi on Laptop"), "Unexpected row: \(laptop.label)")
     XCTAssertEqual(menu.label, "New chats start on")
     XCTAssertTrue((menu.value as? String)?.hasPrefix("Automatic") == true, "Unexpected default: \(String(describing: menu.value))")
     waitFor(element(containing: "Persi is the same on each machine."))

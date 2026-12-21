@@ -29,6 +29,8 @@ public enum AideLink {
     var online: Bool { summary.machineOnline }
     /// Online, or still on its first attempt: its chats are listed.
     var reached: Bool { summary.machineOnline || summary.machineSettling }
+    /// Its machine's attempt has not ended, so nothing says it is offline yet.
+    var awaiting: Bool { !summary.machineOnline && summary.machineAwaiting }
     var routineOwner: Bool { project.workspaceSettings?.coordinatorBinding?.routineOwner == true }
   }
 
@@ -144,17 +146,18 @@ public enum AideLink {
   }
 
   /// The seat the phone talks to. The machine chosen on this phone leads
-  /// while it is reached; then the seat automatic used last, while it is
-  /// reached and accepts sends, so a machine that answers later never takes
-  /// Persi from it. Otherwise a fresh pick: a seat that accepts sends and is
-  /// online or still on its first attempt, the routine owner first, then
-  /// environment order. Counting a connecting seat makes the first pick the
-  /// same whichever machine answers first. Read-only and offline rows stay
-  /// browsable.
+  /// while it is reached, and until its attempt has ended, so a reconnect
+  /// slower than the connecting grace does not move Persi (1989). Then the
+  /// seat automatic used last, on the same terms and while it accepts sends,
+  /// so a machine that answers later never takes Persi from it. Otherwise a
+  /// fresh pick: a seat that accepts sends and is online or still on its
+  /// first attempt, the routine owner first, then environment order.
+  /// Counting a connecting seat makes the first pick the same whichever
+  /// machine answers first. Read-only and offline rows stay browsable.
   static func talkSeat(_ seats: [Seat], pick: ProjectRef? = nil, last: ProjectRef? = nil) -> Seat? {
     let ordered = seats.sorted { ($0.ref.environmentId, $0.ref.projectId) < ($1.ref.environmentId, $1.ref.projectId) }
-    if let pick, let seat = ordered.first(where: { $0.ref == pick }), seat.reached { return seat }
-    if let last, let seat = ordered.first(where: { $0.ref == last }), seat.reached, seat.canOperate { return seat }
+    if let pick, let seat = ordered.first(where: { $0.ref == pick }), seat.reached || seat.awaiting { return seat }
+    if let last, let seat = ordered.first(where: { $0.ref == last }), seat.reached || seat.awaiting, seat.canOperate { return seat }
     let online = ordered.filter(\.online)
     let ready = ordered.filter { $0.reached && $0.canOperate }
     let available = ready.isEmpty ? online : ready
@@ -175,6 +178,7 @@ public enum AideLink {
     var members = ([talk] + seats.filter { $0.ref != talk.ref }.sorted { $0.ref.environmentId < $1.ref.environmentId }).map { seat in
       var member = ProjectMember(ref: seat.ref, machineLabel: seat.summary.machineLabel, machineOnline: seat.online, lastSeenAt: seat.lastSeenAt, isCoordinator: seat.ref == talk.ref)
       member.machineSettling = seat.summary.machineSettling
+      member.machineAwaiting = seat.awaiting
       return member
     }
     // A seat the link names on a machine that has not sent its projects: it
@@ -185,6 +189,7 @@ public enum AideLink {
       var member = ProjectMember(ref: ProjectRef(environmentId: listed.environmentId, projectId: listed.projectId), machineLabel: machine.displayName, machineOnline: false, lastSeenAt: machine.lastSeenAt)
       member.isUnreached = true
       member.machineSettling = machine.settling
+      member.machineAwaiting = machine.awaiting
       members.append(member)
     }
 
@@ -229,11 +234,36 @@ extension ProjectSummary {
 
   /// The seat of this Persi a chat should be on, given the one it shows now:
   /// that seat while its machine is still reachable, so an open chat never
-  /// changes machines under someone typing; otherwise the seat the phone
-  /// talks to.
+  /// changes machines under someone typing, and until the machine's attempt
+  /// has ended, so nothing moves on a slow reconnect or in the background;
+  /// otherwise the seat the phone talks to, once that one is connected or
+  /// its attempt has ended. The move back to a chosen
+  /// machine is `aideReturnSeat`.
   public func aideSeat(showing shown: ProjectRef?) -> ProjectRef {
-    guard isLinkedAide, let shown, shown != ref, let member = members.first(where: { $0.ref == shown }), !member.showsMachineOffline else { return ref }
+    guard isLinkedAide, let shown, shown != ref, let member = members.first(where: { $0.ref == shown }) else { return ref }
+    // Its machine is gone, but the seat to move to is still being tried:
+    // wait for that, so the chat moves once, to a machine that answers.
+    let destinationPending = !machineOnline && machineAwaiting
+    guard !member.showsMachineOffline || member.machineAwaiting || destinationPending else { return ref }
     return shown
+  }
+
+  /// The machine chosen on this phone, when the chat should go back to it:
+  /// it is connected and the chat shows another seat, which stood in for it
+  /// while it was offline (1989). Nil with no choice, so automatic keeps the
+  /// seat it shows.
+  public func aideReturnSeat(showing shown: ProjectRef?, pick: ProjectRef?) -> ProjectRef? {
+    guard isLinkedAide, let pick, let shown, shown != pick, contains(shown),
+          let member = members.first(where: { $0.ref == pick }), !member.isUnreached, member.machineOnline else { return nil }
+    return pick
+  }
+
+  /// Said in the chat while another machine answers for the chosen one.
+  public func aideStandInLine(showing shown: ProjectRef?, pick: ProjectRef?) -> String? {
+    guard isLinkedAide, let pick, let shown, shown != pick,
+          let chosen = members.first(where: { $0.ref == pick }), let answering = members.first(where: { $0.ref == shown }),
+          chosen.showsMachineOffline, answering.machineOnline else { return nil }
+    return AideLink.standInLine(chosen: chosen.machineLabel, answering: answering.machineLabel)
   }
 }
 
@@ -243,6 +273,10 @@ extension AideLink {
 
   /// Point the person to the personal copy action from ordinary project handoff.
   public static let chatStaysOnItsMachine = "Use Continue on another machine to start a new topic with this history. The original stays here."
+
+  public static func standInLine(chosen: String, answering: String) -> String {
+    "\(chosen.isEmpty ? "Your machine" : chosen) is offline, Persi is answering from \(answering.isEmpty ? "another machine" : answering)"
+  }
 
   public static func offlineLine(machine: String) -> String {
     "\(machine.isEmpty ? "A machine" : machine) is offline: its chats appear when it is back"

@@ -196,6 +196,13 @@ final class AppRouter {
   /// The machine picked in the column's switcher. It changes only the column,
   /// so the thread beside it stays open.
   var chosenCoordinator: ProjectRef?
+  /// False while the app is not in front: a linked Persi's seat never settles
+  /// then, since every socket is closed and no machine has been tried.
+  @ObservationIgnored var isAppActive = true
+  /// Sends on their way out of each chat's composer; see `beginSend`.
+  private(set) var sendsInFlight: [ChatTarget: Int] = [:]
+  /// How long after a send is through its chat still counts as in use.
+  @ObservationIgnored var sendSettle: Duration = .seconds(3)
   /// The person went back to all projects. Opening a chat ends it, so the
   /// column and the screen beside it are always about the same project.
   var sidebarShowsAllProjects = false
@@ -317,8 +324,8 @@ final class AppRouter {
   /// one is in no list and would fall back to the landing.
   func viewCoordinator(_ ref: ProjectRef, besideThread: Bool) {
     let aide = model?.isAideSeat(ref) == true
-    // An offline seat has no chat to show. Store the seat that answers, so
-    // the chat does not jump to the first one when its machine is back.
+    // An offline seat has no chat to show: store the seat that answers. A
+    // linked Persi goes back to the chosen one by `settleAideSeat`.
     let ref = aide ? model?.project(ref)?.aideSeat(showing: ref) ?? ref : ref
     guard besideThread else { return openExact(aide ? .aide(ref) : .project(ref)) }
     chosenCoordinator = ref
@@ -650,23 +657,89 @@ final class AppRouter {
     chosenCoordinator = shown
   }
 
-  /// Makes the seat a linked Persi shows the root, so the chat stays on it
-  /// when the seat the phone talks to changes while its own machine is still
-  /// reachable. Called when Persi's rows change; never counts as navigating.
+  /// Makes the seat a linked Persi shows the root. The chat stays on its seat
+  /// while that machine is reachable; once it is offline the chat shows the
+  /// seat that answers, and it goes back to the machine chosen on this phone
+  /// when that one is connected again (1989). Called when Persi's rows
+  /// change and when a hold on the seat ends; never counts as navigating,
+  /// and never runs while the app is in the background.
   func settleAideSeat(in model: AppModel) {
+    guard isAppActive else { return }
     pinAideSeatBesideThread(in: model)
-    // A seat viewed beside a thread settles the same way: once its machine is
-    // offline the column shows the seat that answers, and stays on it when
-    // the first machine is back.
+    // A seat beside a thread settles the same way.
     if let chosen = chosenCoordinator, let row = model.project(chosen), row.isLinkedAide {
-      let seat = row.aideSeat(showing: chosen)
+      let seat = aideReturnSeat(of: row, showing: chosen, in: model) ?? row.aideSeat(showing: chosen)
       if seat != chosen { chosenCoordinator = seat }
     }
     guard pendingRestore == nil, !model.isLoading, case let .aide(shown)? = landing(in: model),
-          root != .aide(shown), model.project(shown)?.isLinkedAide == true else { return }
+          let row = model.project(shown), row.isLinkedAide else { return }
+    let back = aideReturnSeat(of: row, showing: shown, in: model)
+    let seat = back ?? shown
+    guard root != .aide(seat) else { return }
     isRestoring = true
-    root = .aide(shown)
+    root = .aide(seat)
     isRestoring = false
+    if let back, let machine = row.members.first(where: { $0.ref == back })?.machineLabel, !machine.isEmpty {
+      toast = WeaveToastMessage("Persi is back on \(machine)")
+    }
+  }
+
+  /// The chosen machine a chat on `shown` goes back to now: it is connected
+  /// again and nothing holds the chat on the seat that stood in for it.
+  private func aideReturnSeat(of row: ProjectSummary, showing shown: ProjectRef, in model: AppModel) -> ProjectRef? {
+    guard let link = row.logicalProjectId,
+          let pick = row.aideReturnSeat(showing: shown, pick: model.aideSeatPicks[link]),
+          !holdsAideSeat(shown, in: model) else { return nil }
+    return pick
+  }
+
+  /// Someone is in the middle of something on this seat: text or pictures
+  /// wait in its composer, or a reply is running or queued there.
+  func holdsAideSeat(_ seat: ProjectRef, in model: AppModel) -> Bool {
+    let target = ChatTarget.aide(seat)
+    if drafts[target]?.contains(where: { !$0.isWhitespace }) == true { return true }
+    if attachmentDrafts[target]?.isEmpty == false { return true }
+    // A message on its way out, or pictures still being read: the composer
+    // is already empty and the reply has not started.
+    if sendsInFlight[target, default: 0] > 0 || pendingPhotoBatches[target, default: 0] > 0 { return true }
+    guard let session = model.cachedSession(for: target) else { return false }
+    return session.showsRunning || session.queuedCount > 0
+  }
+
+  /// A send has left this chat's composer. Until it is through, and for a
+  /// moment after so its reply can start, the chat counts as in use.
+  func beginSend(_ target: ChatTarget) { sendsInFlight[target, default: 0] += 1 }
+
+  func endSend(_ target: ChatTarget) {
+    let finish = { [weak self] in
+      guard let self, let count = self.sendsInFlight[target] else { return }
+      self.sendsInFlight[target] = count > 1 ? count - 1 : nil
+    }
+    guard sendSettle > .zero else { return finish() }
+    Task { [sendSettle] in
+      try? await Task.sleep(for: sendSettle)
+      finish()
+    }
+  }
+
+  /// Whether a move back to the chosen machine is waiting on a hold. Its
+  /// change is what settles the seat again, since no machine changes then.
+  func aideReturnIsHeld(in model: AppModel) -> Bool {
+    var seats: [ProjectRef] = []
+    if case let .aide(shown)? = root { seats.append(shown) }
+    if let chosen = chosenCoordinator { seats.append(chosen) }
+    return seats.contains { shown in
+      guard let row = model.project(shown), let link = row.logicalProjectId,
+            row.aideReturnSeat(showing: shown, pick: model.aideSeatPicks[link]) != nil else { return false }
+      return holdsAideSeat(shown, in: model)
+    }
+  }
+
+  /// "Laptop is offline, Persi is answering from Studio", for the chat on the
+  /// seat that stands in for the chosen machine.
+  func aideStandInLine(for target: ChatTarget, in model: AppModel) -> String? {
+    guard case let .aide(shown) = target, let row = model.project(shown), let link = row.logicalProjectId else { return nil }
+    return row.aideStandInLine(showing: shown, pick: model.aideSeatPicks[link])
   }
 
   /// Persi when it exists, otherwise the first of the person's own projects.

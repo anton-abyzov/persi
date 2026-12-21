@@ -1130,7 +1130,7 @@ private struct ChatScreen: View {
     if session.isStale {
       return ConnectionNotice(message: "Showing saved messages. Live updates resume when \(label) reconnects.", kind: .info, action: nil)
     }
-    return nil
+    return router.aideStandInLine(for: target, in: model).map { ConnectionNotice(message: $0, kind: .info, action: nil) }
   }
 
   private var memoAction: (() -> Void)? {
@@ -1368,6 +1368,7 @@ private struct ChatScreen: View {
     let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
     let images = pendingImages
     guard !text.isEmpty || !images.isEmpty else { return }
+    router.beginSend(target)
     router.drafts[target] = ""
     router.attachmentDrafts[target] = nil
     let chosen = router.optionDrafts[target] ?? []
@@ -1395,6 +1396,7 @@ private struct ChatScreen: View {
     isNearBottom = TranscriptTail.followsSend(nearBottom: isNearBottom, composerFocused: composerFocused)
     let target = target
     Task {
+      defer { router.endSend(target) }
       do {
         try await model.engine.send(text, images: images, modelSelection: selection, to: target)
       } catch {

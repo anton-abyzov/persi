@@ -25,10 +25,11 @@ In the project coordinator chat, tap the button that shows the machine and model
 
 When Persi is linked across machines, the same button in Persi's chat lists them under **Persi on**.
 
-- Tap a machine to open Persi's chat there. This does not change where new chats start.
-- **New chats start on** sets the machine Persi opens on from this phone: its row, a restored chat and a new chat. Voice keeps choosing a machine that has live voice ready. If that machine is offline, Persi answers from another one and returns to your choice when it is back.
+- Tap a machine to use Persi there from this phone. The choice is kept on this phone and is where Persi opens: its row, a restored chat and a new chat. **New chats start on** shows the same choice. Voice keeps choosing a machine that has live voice ready.
+- If the chosen machine is offline, Persi answers from another one and the chat says so ("Laptop is offline, Persi is answering from Studio"). Each machine has its own conversation, so you see the other machine's chat meanwhile. When your machine is connected again the open chat goes back to it by itself. It waits while you have text or pictures in the message field, or while a reply is running.
+- After the app comes back from the background, Persi does not change machines until your machine has been tried: it connects, or the attempt fails. Nothing changes while the app is in the background.
 - **Automatic** keeps the machine Persi last used while it is reachable and accepts messages. It moves only when that machine goes offline or turns read-only, so a machine that connects a few seconds later never takes Persi over.
-- A chat that is open stays on its machine. An assistant that is not linked to other machines has no machine list.
+- An assistant that is not linked to other machines has no machine list.
 
 Persi's bell and sparkles icons draw as the Persi mark. `node scripts/brand/persi-glyph.mjs` writes its geometry to `SWCKit/Sources/Weave/Components/PersiMarkGeometry.swift`; `--check` fails when that file is out of step.
 

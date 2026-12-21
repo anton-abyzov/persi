@@ -112,7 +112,12 @@ extension LiveEngine {
     entry.isSynchronized = false
     // Turned back on, it reads "Connecting" through its first attempt; turned
     // off, it has no grace.
-    if active { startConnectingGrace(entry) } else { entry.settlingUntil = nil }
+    if active { startConnectingGrace(entry) } else {
+      entry.settlingUntil = nil
+      entry.awaitsVerdict = enabled
+      entry.verdictArmed = false
+      entry.verdictDeadline = nil
+    }
     scheduleGraceExpiry()
     publishNow()
     await entry.connection.update(entry.record)
