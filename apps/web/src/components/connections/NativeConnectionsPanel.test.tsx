@@ -296,6 +296,98 @@ it("edits directly without preview on a machine that predates managing servers",
     input: { action: "enable", connectionId: "codex:codex-user:a" },
   });
 });
+it.each([true, false])(
+  "only offers a Copilot enable preview with terminal access (%s)",
+  async (operate) => {
+    state.mayOperate = operate;
+    state.query.data = {
+      ...snapshot,
+      plugins: [],
+      otherTools: [
+        {
+          tool: "copilot",
+          status: "read",
+          connections: [
+            {
+              id: "copilot:abc",
+              name: "example",
+              transport: "http",
+              state: "disabled",
+              copilotDisabled: true,
+            },
+          ],
+        },
+      ],
+    };
+    await renderPanel();
+    if (!operate) {
+      expect(named("Enable")).toBeUndefined();
+      return;
+    }
+    const change = {
+      preview: true,
+      review: "receipt",
+      files: [
+        {
+          tool: "Copilot CLI",
+          path: "~/.copilot/settings.json",
+          lines: ["copilot mcp enable example"],
+        },
+      ],
+    };
+    state.apply
+      .mockResolvedValueOnce({ _tag: "Success", value: { ...snapshot, change } })
+      .mockResolvedValueOnce({
+        _tag: "Success",
+        value: { ...snapshot, change: { ...change, preview: false } },
+      });
+    await act(() => named("Enable").props.onClick());
+    expect(state.apply).toHaveBeenLastCalledWith({
+      environmentId: mac,
+      input: { action: "enable", connectionId: "copilot:abc", preview: true },
+    });
+    await act(() => named("Save").props.onClick());
+    expect(state.apply).toHaveBeenLastCalledWith({
+      environmentId: mac,
+      input: { action: "enable", connectionId: "copilot:abc", review: "receipt" },
+    });
+    expect(state.query.refresh).toHaveBeenCalled();
+  },
+);
+it("reveals a refused toggle and the next preview above a long server list", async () => {
+  const reveal = vi.fn();
+  state.query.data = {
+    ...snapshot,
+    plugins: [],
+    moreTools: [
+      {
+        tool: "antigravity",
+        status: "read",
+        connections: [
+          { id: "antigravity-legacy:abc", name: "docs", transport: "http", state: "configured" },
+        ],
+      },
+    ],
+  };
+  state.apply.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({
+    _tag: "Success",
+    value: { ...snapshot, change: { preview: true, files: [], review: "seen" } },
+  });
+  await act(() => {
+    renderer = create(<NativeConnectionsPanel environmentId={mac} projectId={projectId} />, {
+      createNodeMock: (element) => ({
+        scrollIntoView: () => reveal((element.props as { role?: string }).role),
+      }),
+    });
+  });
+  await compare();
+  await act(() => labelled("docs Antigravity details").props.onClick());
+  await act(() => labelled("Turn off: docs").props.onClick());
+  expect(reveal).toHaveBeenCalledWith("alert");
+  await act(() => labelled("Turn off: docs").props.onClick());
+  expect(reveal).toHaveBeenLastCalledWith("dialog");
+});
+
 it("previews a change, saves it after review, and offers Undo", async () => {
   const change = {
     preview: true,

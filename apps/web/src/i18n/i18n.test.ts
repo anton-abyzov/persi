@@ -18,6 +18,7 @@ import { COMPUTER_USE_PERMISSION_COPY } from "../components/computerUse/Computer
 import * as FirstFeatureLogic from "../components/studio/firstFeature/firstFeature.logic";
 import { DRIVER_OPTIONS } from "../components/settings/providerDriverMeta";
 import { IPHONE_PROVEN_EXAMPLES, IPHONE_STOP_SENTENCE } from "../onboarding/iphoneExamples";
+import { deriveProviderSettingsFields } from "../components/settings/ProviderSettingsForm";
 import { onboardingAgentUses } from "../onboarding/providerReadiness.logic";
 import { CHAT_OPTION_LABELS, DATE_BUCKETS, THREAD_TONE_LABELS } from "../studio/shellModel";
 import { MACHINE_LABEL_PHRASES } from "../studio/machineLabels";
@@ -53,6 +54,9 @@ import { ru as ruPhrases } from "./phrases/ru";
 import { zh as zhPhrases } from "./phrases/zh";
 
 const SRC_DIR = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
+
+// Settings translates the visible fields derived from each driver's contract at render time.
+const providerFields = DRIVER_OPTIONS.flatMap((option) => deriveProviderSettingsFields(option));
 
 const CATALOGS = { ru, es, "zh-CN": zh, ja, "pt-BR": pt, ko, de, fr } as const;
 const PHRASE_CATALOGS = {
@@ -216,6 +220,10 @@ describe("phrases", () => {
         : (atQuote.get(needle.slice(0, PREFIX)) ?? []).some((at) => sources.startsWith(needle, at));
     // The app shows these from the shared contracts package, which is not read here.
     const fromContracts = new Set<string>(Object.values(MODEL_TRACK_LABELS));
+    for (const field of providerFields) {
+      fromContracts.add(field.label);
+      if (field.description) fromContracts.add(field.description);
+    }
     const stale = reference.filter(
       (phrase) =>
         !occurs(JSON.stringify(phrase)) && !occurs(`'${phrase}'`) && !fromContracts.has(phrase),
@@ -295,6 +303,13 @@ const DRIVER_PHRASES = DRIVER_OPTIONS.flatMap((option) => [
 ]);
 
 describe.each(Object.entries(PHRASE_CATALOGS))("%s provider driver copy", (_locale, catalog) => {
+  it("translates the Antigravity MCP switch and its explanation", () => {
+    const field = providerFields.find((item) => item.key === "loadUserMcpServers");
+    expect(field?.description).toBeTruthy();
+    expect(Object.hasOwn(catalog, field!.label)).toBe(true);
+    expect(Object.hasOwn(catalog, field!.description!)).toBe(true);
+  });
+
   it.each(DRIVER_PHRASES)("translates %s", (english) => {
     expect(Object.hasOwn(catalog, english)).toBe(true);
   });
