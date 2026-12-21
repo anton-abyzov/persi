@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off globalFetch:off -- real loopback socket, fake provider fetch.
+import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -55,6 +56,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as References from "effect/References";
+import * as Stream from "effect/Stream";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as TestClock from "effect/testing/TestClock";
@@ -6106,4 +6108,146 @@ describe("GPT-Live voice from the helper to OpenAI and back (1953)", () => {
       expect(fake.sessions).toHaveLength(0);
     }),
   );
+});
+
+describe("the planner on a PC (1954)", () => {
+  const sha256 = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+  // Hashes of the Mac texts as they were before increment 1954, from the unchanged builder.
+  const MAC_PIXEL = {
+    length: 7197,
+    sha256: "133103108dbd6c15d634eff9637164a7bfc894069b3df92334717f63b03643eb",
+  };
+  const MAC_GRID = {
+    length: 7314,
+    sha256: "641c25de0c99ab7f607e431d6cdff59aa2f474084bdbae77b87a0c9c314ba26e",
+  };
+  const MAC_CONTEXT = {
+    length: 673,
+    sha256: "1a01a9eee2612b598dbc251874a57a24424bdf2315dd8d83ca361d17daffc9f3",
+  };
+  const drawingTurn = {
+    ...turnBody("session-0001"),
+    gestures: ["drag", "place"],
+    drawingApps: ["Freeform"],
+  };
+
+  it("keeps the Mac planner text and context byte for byte", () => {
+    for (const [text, pinned] of [
+      [LiveAgentModels.systemText(), MAC_PIXEL],
+      [LiveAgentModels.systemText(false, "macos"), MAC_PIXEL],
+      [LiveAgentModels.systemText(true), MAC_GRID],
+      [LiveAgentModels.systemText(true, "macos"), MAC_GRID],
+    ] as const)
+      expect({ length: text.length, sha256: sha256(text) }).toEqual(pinned);
+    for (const context of [
+      LiveAgentModels.contextText(drawingTurn as never),
+      LiveAgentModels.contextText(drawingTurn as never, false, LIVE_AGENT_SHARE_SCREEN, "macos"),
+    ])
+      expect({ length: context.length, sha256: sha256(context) }).toEqual(MAC_CONTEXT);
+    expect(LiveAgentModels.gestureFact([])).toBe("Extra commands this Mac can run: none.");
+  });
+
+  it("writes the PC form with Ctrl, the Start menu, the taskbar and File Explorer", () => {
+    for (const grid of [false, true]) {
+      const text = LiveAgentModels.systemText(grid, "windows");
+      expect(text).toContain("one screenshot of the person's PC");
+      expect(text).toContain("like press ctrl+t or press enter;");
+      expect(text).toContain("keep the taskbar");
+      expect(text).toContain('like press ctrl+l, type "weather in Miami", press enter.');
+      expect(text).toContain("never use the Start menu, the search box or the taskbar for it");
+      expect(text).toContain("with no app named it opens in the editor in front, else in File Explorer");
+      expect(text).toContain("press ctrl+w closes the current tab, press alt+left goes back");
+      expect(text).toContain("close, minimize or maximize buttons");
+      expect(text).toContain('else open "Paint"; else visit a web drawing page');
+      expect(text).toContain("only those the context lists as ones this PC can run:");
+      expect(text).toContain("How to drag, draw and place, when this PC can run them:");
+      // The Windows app id and path forms, named so the planner never writes them.
+      expect(text).toContain("like msedge.exe");
+      expect(text).toContain("C:\\Users\\name\\Documents");
+      // What the Windows helper refuses, so the planner does not retry it.
+      for (const reason of ["no_cmd_key", "elevated_front", "elevated_target", "secure_desktop"])
+        expect(text).toContain(reason);
+      expect(text).toContain("write it again once with ctrl, never with cmd");
+      expect(text).toContain("never try that step again or another way into that window");
+      // No Mac-only word, and no chord with cmd anywhere.
+      for (const word of [
+        "Cmd",
+        "Finder",
+        "Dock",
+        "Spotlight",
+        "Mac",
+        "menu bar",
+        "Freeform",
+        "Preview",
+      ])
+        expect(text, word).not.toContain(word);
+      expect(text).not.toMatch(/\bcmd\+/);
+      // The rest of the text is shared with the Mac form.
+      expect(text).toContain(grid ? "0-1000 grid" : "Coordinates are pixels of the screenshot");
+      expect(text).toContain('A captcha, "I\'m not a robot"');
+    }
+    const context = LiveAgentModels.contextText(
+      drawingTurn as never,
+      false,
+      LIVE_AGENT_SHARE_SCREEN,
+      "windows",
+    );
+    expect(context).toContain("Extra commands this PC can run: drag, place.");
+    // The block label is lower case on both platforms ("this mac" before).
+    expect(context).toContain("<<<untrusted drawing apps on this pc:");
+    expect(context).not.toMatch(/mac/i);
+    expect(LiveAgentModels.gestureFact([], "windows")).toBe(
+      "Extra commands this PC can run: none.",
+    );
+  });
+
+  it("plans for a PC only when the turn says windows and the build switch is on", () => {
+    const body = turnBody("session-0001");
+    // An absent platform is the Mac, with the switch on or off.
+    expect(LiveAgentModels.turnPlatform(body as never, true)).toBe("macos");
+    expect(LiveAgentModels.turnPlatform(body as never, false)).toBe("macos");
+    expect(LiveAgentModels.turnPlatform(body as never)).toBe("macos");
+    // Windows needs both.
+    const windows = { ...body, platform: "windows" };
+    expect(LiveAgentModels.turnPlatform(windows as never, true)).toBe("windows");
+    expect(LiveAgentModels.turnPlatform(windows as never, false)).toBe("macos");
+    // Any other value is the Mac.
+    for (const platform of ["macos", "win32", "Windows", "", null, 1])
+      expect(LiveAgentModels.turnPlatform({ ...body, platform } as never, true)).toBe("macos");
+  });
+
+  it.effect("sends the PC text through the turn route only with the switch on", () => {
+    const h = harness();
+    return Effect.gen(function* () {
+      const { json } = yield* h.client;
+      yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+      const models = yield* LiveAgentModels.LiveAgentModels;
+      h.provider.onCall((upstream) => {
+        upstream.push(completed(1, 1));
+        upstream.close();
+      });
+      // parseTurnRequest does not carry the field yet (protocol.ts, another lane): add it here.
+      const sent = (windowsBuild: boolean) =>
+        Effect.gen(function* () {
+          const session = yield* startGrant(json, "guide");
+          const request = { ...parseTurnRequest(turnBody(session))!, platform: "windows" };
+          const result = yield* models
+            .turn(request as never)
+            .pipe(Effect.provideService(LiveAgentModels.LiveAgentWindowsBuild, windowsBuild));
+          if (!result.ok) throw new Error(result.error);
+          yield* Stream.runDrain(result.lines);
+          const body = h.provider.calls.at(-1)!.body;
+          return { body, system: JSON.parse(body).input[0].content[0].text as string };
+        });
+      const pc = yield* sent(true);
+      expect(pc.system).toBe(LiveAgentModels.systemText(false, "windows"));
+      expect(pc.body).toContain("Extra commands this PC can run: none.");
+      expect(pc.body).not.toContain("this Mac");
+      // The switch off: the same body plans as a Mac, as before increment 1954.
+      const mac = yield* sent(false);
+      expect(mac.system).toBe(LiveAgentModels.systemText());
+      expect(mac.body).toContain("Extra commands this Mac can run: none.");
+      expect(h.provider.calls).toHaveLength(2);
+    }).pipe(Effect.provide(h.socket));
+  });
 });
