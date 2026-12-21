@@ -13317,6 +13317,7 @@ export default function ChatView(props: ChatViewProps) {
         draft: useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
         allowCustomAnswer: activePendingProgress.activeQuestion?.allowCustomAnswer,
         supportsQuestionAttachments,
+        question: activePendingProgress.activeQuestion,
       });
       if (reply.kind === "blocked") {
         if (activeThreadId)
@@ -13330,6 +13331,10 @@ export default function ChatView(props: ChatViewProps) {
       }
       if (reply.kind === "reply") {
         await onReplyToActivePendingUserInputInChat(reply);
+        return;
+      }
+      if (reply.kind === "recommended") {
+        onPickRecommendedPendingUserInputOption(reply.optionValue);
         return;
       }
       onAdvanceActivePendingUserInput();
@@ -15227,6 +15232,41 @@ export default function ChatView(props: ChatViewProps) {
     onRespondToUserInput,
     setActivePendingUserInputQuestionIndex,
   ]);
+
+  // `/recommended` presses the recommended option as a person would: the pick
+  // lands on the next render, and then the card advances as it does after a
+  // press, so the answer stays the person's (1988 AC-03).
+  const recommendedPickRef = useRef<{
+    readonly requestKey: string;
+    readonly questionId: string;
+    readonly optionValue: string;
+  } | null>(null);
+  const onPickRecommendedPendingUserInputOption = (optionValue: string) => {
+    const question = activePendingProgress?.activeQuestion;
+    if (!activePendingUserInput || !question) return;
+    if (activePendingUserInput.responseCapability === "not_resumable") return;
+    promptRef.current = "";
+    clearComposerDraftContent(composerDraftTarget);
+    composerRef.current?.resetCursorState({ cursor: 0 });
+    recommendedPickRef.current = {
+      requestKey: activePendingRequestKey,
+      questionId: question.id,
+      optionValue,
+    };
+    onSelectActivePendingUserInputOption(question.id, optionValue);
+  };
+  useEffect(() => {
+    const pick = recommendedPickRef.current;
+    if (!pick) return;
+    recommendedPickRef.current = null;
+    if (
+      pick.requestKey === activePendingRequestKey &&
+      activePendingProgress?.activeQuestion?.id === pick.questionId &&
+      activePendingProgress.selectedOptionValues.includes(pick.optionValue)
+    ) {
+      onAdvanceActivePendingUserInput();
+    }
+  }, [activePendingProgress, activePendingRequestKey, onAdvanceActivePendingUserInput]);
 
   /**
    * Answers the active question with the chat composer's text and files. The
