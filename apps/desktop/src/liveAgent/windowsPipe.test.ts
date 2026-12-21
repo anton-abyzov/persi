@@ -273,7 +273,7 @@ describe.skipIf(!windows && helper === undefined)("Persi Jarvis helper pipe", ()
   // `ver` prints, and that build must be one the helper serves, so no current PC is refused.
   it.skipIf(!windows)("reads this PC's real build for the status, as Windows reports it", () => {
     const build = windowsBuildOf(NodeOS.release());
-    const ver = /\[Version (\d+)\.(\d+)\.(\d+)/.exec(
+    const ver = /\[[^\]]*?(\d+)\.(\d+)\.(\d+)/.exec(
       NodeChildProcess.execFileSync("cmd.exe", ["/d", "/c", "ver"], {
         encoding: "utf8",
         windowsHide: true,

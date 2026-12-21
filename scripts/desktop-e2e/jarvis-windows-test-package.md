@@ -42,7 +42,9 @@ The checker runs only when `SHA256SUMS.txt` and the checker itself match the run
 
 ## Run it with a private test home
 
-In a new PowerShell window: set `<run-id>` again. The variables apply only to this window and what it starts, so the installed Persi, its data and its sessions stay untouched, and it can keep running. Nothing changes unless the checked app is there.
+In a new PowerShell window: set `<run-id>` again. The variables apply only to this window and what it starts, so the installed Persi's data and sessions stay untouched, and it can keep running. Nothing changes unless the checked app is there.
+
+One per-user Windows setting is shared: starting the test build re-registers the `studio://` protocol handler (`HKCU\Software\Classes\studio`) to `C:\PersiJarvisTest\<run-id>\app\SpecWithCode.exe`, which `STUDIO_HOME`, `APPDATA` and `LOCALAPPDATA` do not isolate. After clean-up, restart the installed Persi to restore it (or back up `HKCU\Software\Classes\studio` to a file outside `C:\PersiJarvisTest\<run-id>` before launching with `reg export HKCU\Software\Classes\studio "$env:TEMP\persi-studio-protocol.reg"`).
 
 ```powershell
 $dir = "C:\PersiJarvisTest\<run-id>"
@@ -73,4 +75,6 @@ Defender stays on: add no exclusions and keep real-time protection on. Files fro
 
 ## Clean up
 
-Quit the test app from its tray icon, then delete `C:\PersiJarvisTest\<run-id>`. That removes the package, its home and its profile. Windows keeps small records of its own, such as the test exe in the microphone privacy list, and provider CLIs keep any sessions the test started in their own folders.
+Quit the test app from its tray icon, then delete `C:\PersiJarvisTest\<run-id>`. That removes the package, its home and its profile.
+
+Because launching the test build re-registered `HKCU\Software\Classes\studio` to the deleted test executable, restart the installed Persi after deleting `C:\PersiJarvisTest\<run-id>` so `studio://` deep links and sign-in callbacks point back to the installed app (or restore your backup with `reg import "$env:TEMP\persi-studio-protocol.reg"` and delete the `.reg` file). Windows keeps small records of its own, such as the test exe in the microphone privacy list, and provider CLIs keep any sessions the test started in their own folders.

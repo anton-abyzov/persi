@@ -41,6 +41,7 @@ import {
   type FrontWindow,
   type LiveAgentFollowUpFact,
 } from "@specweave-studio/shared/liveAgent/protocol";
+import { windowsAliasBundleId } from "./liveAgentApps.js";
 
 /** What a request was proven to open or focus. Names are untrusted and stay on this Mac. */
 export interface FollowUpTarget {
@@ -158,10 +159,16 @@ export function workspaceLabel(
   platform: LiveAgentPlatform = "macos",
 ): string | null {
   const id = bundleId.toLowerCase();
+  if (platform === "windows" && id === FILE_EXPLORER) {
+    // Strip the suffix and take the folder's own name before bounding length, so a long full path
+    // in the File Explorer title bar does not truncate the folder name or its suffix.
+    const normalized = (title ?? "").replace(/\s+/g, " ").trim();
+    if (normalized === "") return null;
+    return oneLine(lastName(normalized.replace(EXPLORER_SUFFIX, ""), platform)) || null;
+  }
   const raw = oneLine(title ?? "");
   if (raw === "") return null;
   if (platform === "windows") {
-    if (id === FILE_EXPLORER) return lastName(raw.replace(EXPLORER_SUFFIX, ""), platform) || null;
     if (!WINDOWS_TITLED_EDITORS.has(id)) return null;
   } else {
     if (id === FINDER) return raw;
@@ -376,6 +383,7 @@ const ANSWER_FILLER = /^(?:in|the|use|window|one|please|on|to|it|there|that|yes|
 export function answerTarget(
   text: string,
   options: readonly FollowUpTarget[],
+  platform: LiveAgentPlatform = "macos",
 ): FollowUpTarget | null {
   if (options.length !== 2) return null;
   const words = nameWords(text.replace(/[?!.,]+/g, " "));
@@ -393,14 +401,21 @@ export function answerTarget(
   if (bare === "") return null;
   const names = (target: FollowUpTarget) =>
     [target.workspace, target.app].filter((name): name is string => name !== null);
+  const aliasIds = APP_ALIASES[bare];
+  const matchesAlias = (target: FollowUpTarget): boolean => {
+    if (!aliasIds) return false;
+    const id = target.bundleId.toLowerCase();
+    if (aliasIds.some((aliasId) => aliasId.toLowerCase() === id)) return true;
+    if (platform !== "windows") return false;
+    const mapped = windowsAliasBundleId(id)?.toLowerCase();
+    return mapped !== undefined && aliasIds.some((aliasId) => aliasId.toLowerCase() === mapped);
+  };
   const hits = options.filter(
     (target) =>
       names(target).some((name) => {
         const own = nameWords(name).filter((word) => !ANSWER_FILLER.test(word));
         return own.length > 0 && (own.join(" ") === spoken || own.join("") === bare);
-      }) ||
-      (APP_ALIASES[bare]?.some((id) => id.toLowerCase() === target.bundleId.toLowerCase()) ??
-        false),
+      }) || matchesAlias(target),
   );
   // Two windows of one app answer to the app name both: only a workspace tells them apart.
   return hits.length === 1 ? hits[0]! : null;

@@ -13,8 +13,12 @@
 //!   The panel's own message is logical; the hook's record is matched by the left button, or by
 //!   either button while the buttons are swapped ([`proves_primary`]). The mapping is read once
 //!   when the panel opens: a press or release made, or a record taken, under another mapping is
-//!   refused. A secondary press or release on the panel marks every record it may own as used,
-//!   and drops the click in progress when a primary message took one first ([`read_secondary`]).
+//!   refused. Inter-thread sent messages (`InSendMessageEx(None) != ISMEX_NOSEND`) are refused,
+//!   and while the buttons are swapped a primary press or release drains pending
+//!   `WM_RBUTTONDOWN..=WM_RBUTTONUP` messages on the panel first so a queued hardware secondary
+//!   click marks its records used before the primary message reads them ([`read_secondary`]). A
+//!   secondary press or release on the panel marks every record it may own as used, and drops the
+//!   click in progress when a primary message took one first.
 //!   Approve arms 0.5 s after the panel shows; the press and the release must both be fresh,
 //!   single, within 1.25 s and 8 px of each other (`LocalClick` on the Mac). Esc, Cancel, a
 //!   `cancel` and the stop answer `cancel`; the countdown answers `timeout`, and a click after
@@ -180,6 +184,9 @@ pub struct Message {
     pub down: bool,
     /// Whether the buttons are swapped (`SM_SWAPBUTTON`) as the panel handles it.
     pub swapped: bool,
+    /// Whether this message was sent from another thread (`InSendMessageEx(None) != ISMEX_NOSEND`).
+    /// Real hardware clicks arrive through the message queue, never as inter-thread sent messages.
+    pub sent: bool,
     /// `GetMessageTime`, `GetMessagePos` and `GetMessageExtraInfo`: what Windows recorded with
     /// the message.
     pub time: u32,
@@ -230,6 +237,7 @@ pub fn read_sample(
             let r = &records[i];
             physical(r.flags, r.extra) && r.swapped == swapped
         })
+        && !m.sent
         && m.swapped == swapped
         && crate::hooks::tagged(m.extra).is_none()
         && m.point.is_some_and(|p| near(p, m.pos, 2));
@@ -931,17 +939,17 @@ mod win {
         DispatchMessageW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN,
         GetClassNameW, GetClientRect, GetForegroundWindow, GetMessageExtraInfo, GetMessagePos,
         GetMessageTime, GetMessageW, GetSystemMetrics, GetWindowRect, GetWindowTextLengthW,
-        GetWindowTextW, GetWindowThreadProcessId, HHOOK, HWND_TOPMOST, IDC_ARROW, IsHungAppWindow,
-        IsWindow, KBDLLHOOKSTRUCT, KillTimer, LoadCursorW, MA_NOACTIVATE, MSG, MSLLHOOKSTRUCT,
-        PM_NOREMOVE, PeekMessageW, PostThreadMessageW, RegisterClassW, SM_SWAPBUTTON,
-        SMTO_ABORTIFHUNG, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SendMessageTimeoutW,
-        SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow,
-        TranslateMessage, UnhookWindowsHookEx, WA_INACTIVE, WH_KEYBOARD_LL, WH_MOUSE_LL,
-        WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_KEYDOWN,
-        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_PAINT,
-        WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFONT, WM_SYSKEYDOWN, WM_TIMER, WM_USER, WNDCLASSW,
-        WS_BORDER, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
-        WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+        GetWindowTextW, GetWindowThreadProcessId, HHOOK, HWND_TOPMOST, IDC_ARROW, ISMEX_NOSEND,
+        InSendMessageEx, IsHungAppWindow, IsWindow, KBDLLHOOKSTRUCT, KillTimer, LoadCursorW,
+        MA_NOACTIVATE, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
+        PostThreadMessageW, RegisterClassW, SM_SWAPBUTTON, SMTO_ABORTIFHUNG, SW_SHOW,
+        SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SendMessageTimeoutW, SendMessageW, SetForegroundWindow,
+        SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindow, TranslateMessage,
+        UnhookWindowsHookEx, WA_INACTIVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_STYLE, WM_ACTIVATE,
+        WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFONT,
+        WM_SYSKEYDOWN, WM_TIMER, WM_USER, WNDCLASSW, WS_BORDER, WS_CHILD, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
     };
     use windows::core::{PCWSTR, w};
 
@@ -1809,11 +1817,12 @@ mod win {
     /// recorded it.
     fn message_now(down: bool, hwnd: isize, client: (i32, i32)) -> Message {
         // SAFETY: reads of the message being handled.
-        let (time, pos, extra) = unsafe {
+        let (time, pos, extra, sent) = unsafe {
             (
                 GetMessageTime() as u32,
                 GetMessagePos(),
                 GetMessageExtraInfo().0 as usize,
+                InSendMessageEx(None) != ISMEX_NOSEND,
             )
         };
         let x = (pos & 0xFFFF) as u16 as i16 as i32;
@@ -1829,6 +1838,7 @@ mod win {
         Message {
             down,
             swapped: buttons_swapped(),
+            sent,
             time,
             pos: (x, y),
             extra,
@@ -1836,11 +1846,68 @@ mod win {
         }
     }
 
-    /// The primary press or release `hwnd` is handling now at its client point `client`, read
-    /// against the hook's records under the mapping the panel opened with, `swapped`
-    /// ([`read_sample`]).
-    fn sample(down: bool, hwnd: isize, client: (i32, i32), swapped: bool) -> Sample {
+    fn secondary_message(message: &Message) -> bool {
+        RECORDS.with(|cell| match cell.try_borrow_mut() {
+            Ok(mut records) => read_secondary(&mut records, message),
+            Err(_) => true,
+        })
+    }
+
+    /// The secondary press or release `hwnd` is handling now at its client point `client`:
+    /// marks every record it may own used, and is true when a message took one first
+    /// ([`read_secondary`]). True too when the records cannot be read, so the click in progress
+    /// is dropped.
+    fn secondary(down: bool, hwnd: isize, client: (i32, i32)) -> bool {
         let message = message_now(down, hwnd, client);
+        secondary_message(&message)
+    }
+
+    /// With the buttons swapped, posted primary messages can be dispatched ahead of queued
+    /// hardware `WM_RBUTTONDOWN`/`WM_RBUTTONUP` input (even behind posted `WM_NULL` messages).
+    /// Drain pending secondary mouse messages on `hwnd` with a range-filtered `PeekMessageW` and
+    /// run `read_secondary` on each before reading the primary sample. Called outside `ui(...)`
+    /// because `PeekMessageW` may dispatch pending inter-thread sent messages. Returns
+    /// `(taken, overflow)`: `taken` is true if any drained secondary message found a record
+    /// already used (or if the cap was hit with more secondary messages still queued).
+    fn drain_secondary(hwnd: isize) -> (bool, bool) {
+        const MAX_DRAIN: usize = 64;
+        let mut taken = false;
+        let mut msg = MSG::default();
+        let target = Some(HWND(hwnd as *mut _));
+        let mut drained = 0usize;
+        while drained < MAX_DRAIN {
+            // SAFETY: a window of this thread and a local MSG struct that outlives each call.
+            let got = unsafe {
+                PeekMessageW(&mut msg, target, WM_RBUTTONDOWN, WM_RBUTTONUP, PM_REMOVE)
+            };
+            if !got.as_bool() {
+                break;
+            }
+            drained += 1;
+            let sec = Message {
+                down: msg.message == WM_RBUTTONDOWN,
+                swapped: buttons_swapped(),
+                sent: false,
+                time: msg.time,
+                pos: (msg.pt.x, msg.pt.y),
+                extra: 0,
+                point: None,
+            };
+            taken |= secondary_message(&sec);
+        }
+        let overflow = if drained == MAX_DRAIN {
+            // SAFETY: same window and local MSG struct.
+            let got = unsafe {
+                PeekMessageW(&mut msg, target, WM_RBUTTONDOWN, WM_RBUTTONUP, PM_NOREMOVE)
+            };
+            got.as_bool()
+        } else {
+            false
+        };
+        (taken || overflow, overflow)
+    }
+
+    fn sample_message(message: Message, swapped: bool) -> Sample {
         // SAFETY: no arguments.
         let double = f64::from(unsafe { GetDoubleClickTime() });
         RECORDS.with(|cell| match cell.try_borrow_mut() {
@@ -1851,21 +1918,32 @@ mod win {
                 y: f64::from(message.pos.1),
                 hardware: false,
                 clicks: 1,
-                down_before: (!down).then_some(f64::NEG_INFINITY),
+                down_before: (!message.down).then_some(f64::NEG_INFINITY),
             },
         })
     }
 
-    /// The secondary press or release `hwnd` is handling now at its client point `client`:
-    /// marks every record it may own used, and is true when a message took one first
-    /// ([`read_secondary`]). True too when the records cannot be read, so the click in progress
-    /// is dropped.
-    fn secondary(down: bool, hwnd: isize, client: (i32, i32)) -> bool {
-        let message = message_now(down, hwnd, client);
-        RECORDS.with(|cell| match cell.try_borrow_mut() {
-            Ok(mut records) => read_secondary(&mut records, &message),
-            Err(_) => true,
-        })
+    /// Reads the current primary mouse message before any `PeekMessageW` call can update
+    /// `GetMessageTime`/`GetMessagePos`/`GetMessageExtraInfo`. When `swapped` is true and the
+    /// message is not an inter-thread sent message, drains pending `WM_RBUTTONDOWN..=WM_RBUTTONUP`
+    /// messages on `hwnd` through `read_secondary` before reading the primary sample. Called
+    /// outside `ui(...)`.
+    fn sample_primary(
+        down: bool,
+        hwnd: isize,
+        client: (i32, i32),
+        swapped: bool,
+    ) -> (Sample, bool) {
+        let mut message = message_now(down, hwnd, client);
+        let (taken, overflow) = if swapped && !message.sent {
+            drain_secondary(hwnd)
+        } else {
+            (false, false)
+        };
+        if overflow {
+            message.sent = true;
+        }
+        (sample_message(message, swapped), taken)
     }
 
     fn run(cmd: Cmd) {
@@ -2086,6 +2164,21 @@ mod win {
     fn confirm_mouse(msg: u32, lparam: LPARAM) {
         let (x, y) = client_point(lparam);
         let now = helper_time();
+        // Sample outside `ui(...)`: when buttons are swapped, `sample_primary` calls
+        // `PeekMessageW` to drain pending secondary clicks before reading the primary sample.
+        let approve = if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP) {
+            ui(|u| {
+                let c = u.confirm.as_ref()?;
+                inside(&c.approve, x, y).then_some((c.hwnd, c.swapped))
+            })
+            .flatten()
+        } else {
+            None
+        };
+        let primary = approve.map(|(hwnd, swapped)| {
+            let down = msg == WM_LBUTTONDOWN;
+            (hwnd, sample_primary(down, hwnd, (x, y), swapped))
+        });
         let mut held = None;
         let mut dropped = false;
         let outcome = ui(|u| {
@@ -2104,8 +2197,16 @@ mod win {
                     })
                 }
                 WM_LBUTTONDOWN if inside(&c.approve, x, y) => {
-                    let s = sample(true, c.hwnd, (x, y), c.swapped);
-                    if c.machine.press(s, now) {
+                    let Some((sampled_hwnd, (s, taken))) = primary else {
+                        return None;
+                    };
+                    if sampled_hwnd != c.hwnd {
+                        return None;
+                    }
+                    if taken {
+                        dropped = c.machine.taken(now);
+                    }
+                    if !taken && c.machine.press(s, now) {
                         held = Some(c.hwnd);
                     } else {
                         c.hint = APPROVE_AGAIN;
@@ -2123,13 +2224,25 @@ mod win {
                     None
                 }
                 WM_LBUTTONUP if inside(&c.approve, x, y) => {
-                    let s = sample(false, c.hwnd, (x, y), c.swapped);
+                    let Some((sampled_hwnd, (s, taken))) = primary else {
+                        return None;
+                    };
+                    if sampled_hwnd != c.hwnd {
+                        return None;
+                    }
                     let tracked = !c.machine.answered() && c.machine.tracking();
-                    let a = c.machine.release(s, now);
-                    if a.is_none() && c.machine.rejected {
+                    if taken {
+                        dropped = c.machine.taken(now);
+                    }
+                    let a = if taken {
+                        None
+                    } else {
+                        c.machine.release(s, now)
+                    };
+                    if a.is_none() && (taken || c.machine.rejected) {
                         c.hint = APPROVE_AGAIN;
                     }
-                    if a.is_none() && tracked {
+                    if a.is_none() && (tracked || dropped) {
                         refused_one();
                     }
                     Some((a, c.hwnd))
@@ -2463,6 +2576,22 @@ mod win {
             Send(String),
             Cancel,
         }
+        // Sample outside `ui(...)`: when buttons are swapped, `sample_primary` calls
+        // `PeekMessageW` to drain pending secondary clicks before reading the primary sample.
+        let send = if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP) {
+            ui(|u| {
+                let h = u.handoff.as_ref()?;
+                let active = msg == WM_LBUTTONDOWN || h.click.tracking();
+                (active && inside(&h.send, x, y)).then_some((h.hwnd, h.swapped))
+            })
+            .flatten()
+        } else {
+            None
+        };
+        let primary = send.map(|(hwnd, swapped)| {
+            let down = msg == WM_LBUTTONDOWN;
+            (hwnd, sample_primary(down, hwnd, (x, y), swapped))
+        });
         let mut held = None;
         let mut dropped = false;
         let next = ui(|u| {
@@ -2482,7 +2611,16 @@ mod win {
                     })
                 }
                 WM_LBUTTONDOWN if inside(&h.send, x, y) => {
-                    if !h.click.begin(sample(true, h.hwnd, (x, y), h.swapped), now) {
+                    let Some((sampled_hwnd, (s, taken))) = primary else {
+                        return None;
+                    };
+                    if sampled_hwnd != h.hwnd {
+                        return None;
+                    }
+                    if taken {
+                        dropped = h.click.tracking();
+                    }
+                    if taken || !h.click.begin(s, now) {
                         h.click.arm(now, ARM_MS);
                         h.note = SEND_AGAIN;
                         refused_one();
@@ -2505,7 +2643,14 @@ mod win {
                     None
                 }
                 WM_LBUTTONUP if inside(&h.send, x, y) && h.click.tracking() => {
-                    if !h.click.end(sample(false, h.hwnd, (x, y), h.swapped), now) {
+                    let Some((sampled_hwnd, (s, taken))) = primary else {
+                        return None;
+                    };
+                    if sampled_hwnd != h.hwnd {
+                        return None;
+                    }
+                    if taken || !h.click.end(s, now) {
+                        dropped = taken;
                         h.click.arm(now, ARM_MS);
                         h.note = SEND_AGAIN;
                         refused_one();
@@ -2976,6 +3121,7 @@ mod tests {
         Message {
             down,
             swapped: false,
+            sent: false,
             time,
             pos: (100, 200),
             extra: 0,
@@ -3008,6 +3154,24 @@ mod tests {
         };
         let mut records = VecDeque::from([record(true, 5000, 1000.0, 0, 0)]);
         assert!(!read_sample(&mut records, unmapped, 500.0, false).hardware);
+
+        // An inter-thread sent message (`InSendMessageEx(None) != ISMEX_NOSEND`) is never
+        // hardware, even beside a physical record, under either button mapping.
+        for swapped in [false, true] {
+            let mut records = VecDeque::from([Record {
+                swapped,
+                ..record(true, 5000, 1000.0, 0, 0)
+            }]);
+            let sent = Message {
+                swapped,
+                sent: true,
+                ..message(true, 5001)
+            };
+            assert!(
+                !read_sample(&mut records, sent, 500.0, swapped).hardware,
+                "swapped {swapped}"
+            );
+        }
 
         // An injected or tagged record, a tagged message, or an injected record beside a
         // physical one: never hardware.

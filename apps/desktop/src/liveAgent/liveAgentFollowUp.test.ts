@@ -314,6 +314,16 @@ describe("follow-up words and facts", () => {
     ["explorer.exe", "Chapter 3", "Chapter 3"],
     // The full path in the title bar: only the folder's own name, never the path.
     ["explorer.exe", "C:\\Users\\someone\\Documents\\Chapter 3", "Chapter 3"],
+    [
+      "explorer.exe",
+      `C:\\Users\\someone\\Documents\\${"nested-folder\\".repeat(12)}invoices - File Explorer`,
+      "invoices",
+    ],
+    [
+      "explorer.exe",
+      `C:\\Users\\someone\\Documents\\${"a".repeat(150)} - File Explorer`,
+      "a".repeat(120),
+    ],
     ["msedge.exe", "Python Test - Docs - Microsoft Edge", null],
     // A Mac id reads nothing on a PC.
     ["com.microsoft.VSCode", "main.py - Python Test - Visual Studio Code", null],
@@ -367,6 +377,42 @@ describe("follow-up words and facts", () => {
     const options = [targetOf(VSCODE, OTHER), targetOf(VSCODE, PYTHON)];
     expect(answerTarget("Visual Studio Code", options)).toBeNull();
     expect(answerTarget("Other Project", options)?.windowId).toBe(12);
+  });
+
+  it.each([
+    ["VS Code", "code.exe"],
+    ["in VS Code", "code.exe"],
+    ["Edge", "msedge.exe"],
+    ["in Edge, please", "msedge.exe"],
+    ["Python Test", "code.exe"],
+    ["the first one", "msedge.exe"],
+    ["second", "code.exe"],
+    ["quit Edge", null],
+  ])("answers a Windows follow-up question with %j", (text, bundleId) => {
+    const options = [
+      targetOf(PC_EDGE, null, null, "windows"),
+      targetOf(PC_VSCODE, PC_PYTHON, null, "windows"),
+    ];
+    expect(answerTarget(text, options, "windows")?.bundleId ?? null).toBe(bundleId);
+  });
+
+  it("matches Windows spoken aliases for Chrome and Word without changing macOS default", () => {
+    const chrome = { name: "Google Chrome", bundleId: "chrome.exe", pid: 40 };
+    const word = { name: "Microsoft Word", bundleId: "winword.exe", pid: 41 };
+    const options = [
+      targetOf(chrome, null, null, "windows"),
+      targetOf(word, null, null, "windows"),
+    ];
+    expect(answerTarget("Chrome", options, "windows")?.bundleId).toBe("chrome.exe");
+    expect(answerTarget("Word", options, "windows")?.bundleId).toBe("winword.exe");
+    // Default macOS lookup does not map Windows executable ids through WINDOWS_ALIAS_BUNDLE_IDS.
+    expect(answerTarget("Word", options)).toBeNull();
+    expect(
+      answerTarget("VS Code", [
+        targetOf(PC_EDGE, null, null, "windows"),
+        targetOf(PC_VSCODE, PC_PYTHON, null, "windows"),
+      ]),
+    ).toBeNull();
   });
 
   it.each([

@@ -63,7 +63,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GUITHREADINFO, GetAncestor,
     GetClientRect, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetSystemMetrics,
     GetWindowThreadProcessId, IsWindowVisible, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW,
-    PostMessageW, PostQuitMessage, PostThreadMessageW, RegisterClassW, SM_SWAPBUTTON,
+    PostMessageW, PostQuitMessage, PostThreadMessageW, RegisterClassW, SM_SWAPBUTTON, SendMessageW,
     SetForegroundWindow, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_MOUSE_LL,
     WINDOW_EX_STYLE, WINDOW_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW,
@@ -1444,6 +1444,28 @@ fn an_injected_primary_click_on_approve_is_refused_whichever_button_is_primary()
             h.find(Duration::from_millis(200), |v| v["id"] == id)
                 .is_none(),
             "a tagged primary click answered the confirmation"
+        );
+        // An inter-thread `SendMessageW` of `WM_LBUTTONDOWN`/`WM_LBUTTONUP` onto Approve is
+        // refused (`InSendMessageEx(None) != ISMEX_NOSEND`) and never answers.
+        past_the_arm(Instant::now());
+        let (panel_hwnd, panel_client) = panel();
+        let client_x = (approve.0 - panel_client.left) as u16 as isize;
+        let client_y = (approve.1 - panel_client.top) as u16 as isize;
+        let sent_lparam = LPARAM((client_y << 16) | (client_x & 0xFFFF));
+        let refused_before_send = panels::refused_presses();
+        // SAFETY: sending messages to this process's own panel window on the panel thread.
+        unsafe {
+            SendMessageW(panel_hwnd, WM_LBUTTONDOWN, Some(WPARAM(0)), Some(sent_lparam));
+            SendMessageW(panel_hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(sent_lparam));
+        }
+        assert!(
+            panels::refused_presses() > refused_before_send,
+            "a SendMessageW click on Approve was not refused"
+        );
+        assert!(
+            h.find(Duration::from_millis(200), |v| v["id"] == id)
+                .is_none(),
+            "a SendMessageW click answered the confirmation"
         );
         // A secondary click on Approve reaches the panel as the secondary press it is: it
         // marks its records used and never answers. No press was in progress, so it drops

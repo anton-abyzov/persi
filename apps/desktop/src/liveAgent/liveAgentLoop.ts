@@ -2177,7 +2177,11 @@ export class LiveAgentLoop {
    */
   #followUpWords(text: string, choice: TargetChoice | null): boolean {
     if (FORGET_WORDS.test(text.trim())) return true;
-    return this.#mode === "act" && choice !== null && answerTarget(text, choice.options) !== null;
+    return (
+      this.#mode === "act" &&
+      choice !== null &&
+      answerTarget(text, choice.options, this.#platform) !== null
+    );
   }
 
   #scheduleTick(): void {
@@ -2970,7 +2974,7 @@ export class LiveAgentLoop {
       // The answer to the question about two windows runs the request it was asked about.
       const picked =
         this.#mode === "act" && task.targetChoice
-          ? answerTarget(task.text, task.targetChoice.options)
+          ? answerTarget(task.text, task.targetChoice.options, this.#platform)
           : null;
       if (picked && task.targetChoice)
         return this.#followUpAnswer(task, task.targetChoice, picked, gen);

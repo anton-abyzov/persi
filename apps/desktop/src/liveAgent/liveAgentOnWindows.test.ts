@@ -706,6 +706,56 @@ describe("the loop keeps and hands on a PC's follow-up workspace", () => {
     r.loop.close();
   });
 
+  it("accepts spoken app aliases (VS Code, Edge) when answering a PC follow-up question", async () => {
+    const r = followRig(["apps", "folders", "facts", "waitTarget", "openContext"], {
+      visibleWindows: [PYTHON.id],
+      turns: [reply("click 600 400", "done")],
+    });
+    r.record.confirm({
+      app: EDITOR.name,
+      bundleId: EDITOR.bundleId,
+      pid: EDITOR.pid,
+      windowId: null,
+      workspace: null,
+    });
+    r.typed("Open Chapter 3");
+    await vi.waitFor(() =>
+      expect(r.says()).toEqual(["In Microsoft Edge or in Visual Studio Code?"]),
+    );
+    r.typed("VS Code");
+    await r.ended(2);
+    expect(r.acts()[0]).toEqual({ verb: "open", name: "code.exe" });
+    expect(r.turnRequests[0]).toMatchObject({
+      task: "Open Chapter 3",
+      followUp: { app: "Visual Studio Code", workspace: "Python Test", source: "recent" },
+    });
+    r.loop.close();
+
+    // Answering with the "Edge" alias picks the front browser without switching to VS Code.
+    const edgeRig = followRig(["apps", "folders", "facts", "waitTarget", "openContext"], {
+      turns: [reply("click 300 200", "done")],
+    });
+    edgeRig.record.confirm({
+      app: EDITOR.name,
+      bundleId: EDITOR.bundleId,
+      pid: EDITOR.pid,
+      windowId: null,
+      workspace: null,
+    });
+    edgeRig.typed("Open Chapter 3");
+    await vi.waitFor(() =>
+      expect(edgeRig.says()).toEqual(["In Microsoft Edge or in Visual Studio Code?"]),
+    );
+    edgeRig.typed("Edge");
+    await edgeRig.ended(2);
+    expect(edgeRig.acts()).toEqual([{ verb: "click", x: 300, y: 200, button: "left", count: 1 }]);
+    expect(edgeRig.turnRequests[0]).toMatchObject({
+      task: "Open Chapter 3",
+      followUp: { app: "Microsoft Edge", source: "focus" },
+    });
+    edgeRig.loop.close();
+  });
+
   it("knows the kept PC editor window by its workspace after the editor restarted", async () => {
     const r = followRig(["apps", "folders", "facts", "waitTarget", "openContext"]);
     // The kept window's process is gone: only the workspace in the title can match it.
