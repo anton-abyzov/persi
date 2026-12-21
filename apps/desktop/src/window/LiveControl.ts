@@ -17,7 +17,15 @@ import {
 } from "../../../../scripts/lib/mac-live-control.ts";
 import { readStagedMacLocalSpeech } from "../../../../scripts/lib/mac-local-speech.ts";
 import {
+  isWindowsLiveControlArch,
+  WINDOWS_LIVE_CONTROL_NAME,
+  WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY,
+  WINDOWS_LIVE_CONTROL_TARGETS,
+} from "../../../../scripts/lib/windows-live-control.ts";
+import {
   LIVE_AGENT_LOCAL_SPEECH,
+  LIVE_AGENT_WINDOWS,
+  liveAgentAvailableOn,
   type LiveAgentStartRefusal,
 } from "@specweave-studio/shared/liveAgent/protocol";
 import { LIVE_AGENT_NAME } from "@specweave-studio/shared/liveAgent/names";
@@ -33,13 +41,77 @@ import { attachSelectionPipe, type SelectControl } from "./LiveSelectionPipe.ts"
 type Host = Pick<
   DesktopEnvironment["Service"],
   "platform" | "isPackaged" | "resourcesPath" | "rootDir"
->;
+> & {
+  /**
+   * The Windows build switch, for tests only: left out, `LIVE_AGENT_WINDOWS` decides. The app
+   * never sets it, so a Windows build opens Persi Jarvis only when the constant is on.
+   */
+  readonly liveAgentWindows?: boolean;
+};
+
+/** Whether Persi Jarvis opens on this machine: always on macOS, on Windows only with the switch. */
+export function liveAgentOpensOn(host: {
+  readonly platform: string;
+  readonly liveAgentWindows?: boolean;
+}): boolean {
+  return liveAgentAvailableOn(host.platform, host.liveAgentWindows ?? LIVE_AGENT_WINDOWS);
+}
+
+/**
+ * The Windows helper's file name, in `resources/jarvis/` of a packaged app. One copy, with the
+ * folder and the cargo targets, in scripts/lib/windows-live-control.ts, which stages it.
+ */
+export { WINDOWS_LIVE_CONTROL_NAME };
+
+/**
+ * Names a built Windows helper for tests and development, in an unpackaged app only. A release
+ * runs the helper it ships and never reads this.
+ */
+export const WINDOWS_LIVE_CONTROL_ENV = "PERSI_JARVIS_WINDOWS_HELPER";
+
+/**
+ * The Windows helper, found only while the switch is on: the packaged one, else the override,
+ * else the release build of `native/live-control-windows` for this CPU. A development checkout
+ * builds it with cargo itself; nothing here compiles. Null when there is none.
+ */
+export function windowsHelperPath(
+  host: Pick<Host, "platform" | "isPackaged" | "resourcesPath" | "rootDir" | "liveAgentWindows">,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  // oxlint-disable-next-line studio/no-global-process-runtime -- Electron main outside Effect, as `developmentHelper`; tests pass the CPU.
+  arch: string = process.arch,
+): string | null {
+  if (host.platform !== "win32" || !liveAgentOpensOn(host)) return null;
+  if (host.isPackaged)
+    return NodePath.win32.join(
+      host.resourcesPath,
+      WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY,
+      WINDOWS_LIVE_CONTROL_NAME,
+    );
+  const override = env[WINDOWS_LIVE_CONTROL_ENV];
+  if (override !== undefined)
+    return NodePath.win32.isAbsolute(override) && /\.exe$/i.test(override) ? override : null;
+  if (!isWindowsLiveControlArch(arch)) return null;
+  const target = WINDOWS_LIVE_CONTROL_TARGETS[arch];
+  return NodePath.win32.join(
+    host.rootDir,
+    "native",
+    "live-control-windows",
+    "target",
+    target,
+    "release",
+    WINDOWS_LIVE_CONTROL_NAME,
+  );
+}
 
 /**
  * The session and the one-shot app picker must run the same signed helper. A release returns
  * the path synchronously so opening a session adds no await before spawn.
  */
 export function liveControlHelperPath(host: Host, signal: AbortSignal): string | Promise<string> {
+  if (host.platform === "win32") {
+    const helper = windowsHelperPath(host);
+    return helper ?? Promise.reject(new Error("No Persi Jarvis helper on this PC."));
+  }
   return host.isPackaged
     ? NodePath.join(host.resourcesPath, "voice", MAC_LIVE_CONTROL_NAME)
     : developmentHelper(host.rootDir, signal);
@@ -154,7 +226,7 @@ export const AGENT_RELEASE_WAIT_MS = 1_200;
 /**
  * Time from SIGTERM to SIGKILL in agent mode. The helper first stops its screen capture, which
  * takes up to 1.5 s (`CaptureExit.budget`). Killed before that, macOS can keep the capture
- * running without it.
+ * running without it. On Windows it is the time from stdin EOF to the kill.
  */
 export const AGENT_EXIT_DRAIN_MS = 2_000;
 
@@ -180,7 +252,10 @@ export function openCallDisplay(host: Host, display: CallDisplay) {
 
 /** Ask Persi: one helper in agent mode, its fd 3 a duplex socket for the versioned protocol. */
 export interface AgentOverlay {
-  /** Aborting it stops the helper: release first, then end stdin, SIGTERM and SIGKILL. */
+  /**
+   * Aborting it stops the helper: release first, then end stdin, SIGTERM and SIGKILL. On Windows
+   * there is no SIGTERM: after stdin ends the helper gets `AGENT_EXIT_DRAIN_MS` to exit.
+   */
   signal: AbortSignal;
   /** The fd 3 socket, once, right after spawn. */
   attach: (socket: NodeStream.Duplex) => void;
@@ -219,7 +294,8 @@ async function openOverlay(
   const owner = display ?? agent;
   const ask = mode.kind === "controls" ? mode.ask : undefined;
   if (agent) {
-    if (host.platform !== "darwin" || isDesktopOffscreenTest()) return agent.refused("not_macos");
+    // On Windows only with the build switch; with it off Windows answers as it always did.
+    if (!liveAgentOpensOn(host) || isDesktopOffscreenTest()) return agent.refused("not_macos");
     if (agent.signal.aborted) return agent.closed();
     const reason = agentUnavailable();
     if (reason) return agent.refused(reason);
@@ -266,11 +342,22 @@ async function openOverlay(
   let releaseWait: ReturnType<typeof setTimeout> | undefined;
   let child: NodeChildProcess.ChildProcess | undefined;
   let detach: (() => void) | undefined;
+  // Only the agent opens on Windows, and only past the switch above.
+  const windows = agent !== undefined && host.platform === "win32";
   const terminate = () => {
     clearTimeout(releaseWait);
     child?.stdin?.end();
     const process = child;
     if (!process?.pid || process.exitCode !== null || process.signalCode !== null) return;
+    if (windows) {
+      // Node's SIGTERM is TerminateProcess on Windows: it would skip the helper's own release,
+      // capture stop and exit. The cancel already ran; stdin EOF is the helper's stop, so wait
+      // for it to exit and kill only after the drain. A kill leaves `releasePending` as the guard.
+      forceExit = setTimeout(() => {
+        if (process.exitCode === null && process.signalCode === null) process.kill("SIGKILL");
+      }, AGENT_EXIT_DRAIN_MS);
+      return;
+    }
     // Cover a helper stuck during startup before the pipe reader exists.
     forceExit = setTimeout(
       () => {
@@ -335,18 +422,30 @@ async function openOverlay(
         return;
       }
     }
-    child = NodeChildProcess.spawn(path, display ? ["--project-call"] : agent ? ["--agent"] : [], {
-      stdio: display
-        ? ["pipe", "ignore", "ignore", "ignore", "pipe"]
-        : ["pipe", "ignore", "ignore", ask || agent ? "pipe" : "ignore"],
-      env: {
-        HOME: process.env.HOME,
-        TMPDIR: process.env.TMPDIR,
-        LANG: process.env.LANG,
-        ...(ask ? { PERSI_SELECTION_PIPE: "3" } : {}),
-        ...(agent ? { PERSI_AGENT_PIPE: "3" } : {}),
-      },
-    });
+    child = windows
+      ? // Windows: stdin stays the liveness pipe and the helper also watches this process, so a
+        // main process that dies without closing stdin still stops it. No HOME or TMPDIR there.
+        NodeChildProcess.spawn(path, ["--agent", "--parent-pid", String(process.pid)], {
+          stdio: ["pipe", "ignore", "ignore", "pipe"],
+          env: {
+            LANG: process.env.LANG,
+            PERSI_AGENT_PIPE: "3",
+            SystemRoot: process.env.SystemRoot,
+            LOCALAPPDATA: process.env.LOCALAPPDATA,
+          },
+        })
+      : NodeChildProcess.spawn(path, display ? ["--project-call"] : agent ? ["--agent"] : [], {
+          stdio: display
+            ? ["pipe", "ignore", "ignore", "ignore", "pipe"]
+            : ["pipe", "ignore", "ignore", ask || agent ? "pipe" : "ignore"],
+          env: {
+            HOME: process.env.HOME,
+            TMPDIR: process.env.TMPDIR,
+            LANG: process.env.LANG,
+            ...(ask ? { PERSI_SELECTION_PIPE: "3" } : {}),
+            ...(agent ? { PERSI_AGENT_PIPE: "3" } : {}),
+          },
+        });
     // Node can report a failed spawn with no stdin stream.
     child.stdin?.on("error", stop);
     child.on("error", () => {

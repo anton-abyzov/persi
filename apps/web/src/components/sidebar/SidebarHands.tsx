@@ -14,9 +14,12 @@ import { Spring, reducedMotion, springIn } from "../settings/askPersiMotion";
 import {
   HANDS_WELCOME,
   HANDS_WELCOME_CLOSED,
+  forPlatform,
   handsFlightPending,
   knownLiveAgentShortcut,
   liveAgentErrorText,
+  liveAgentPlatform,
+  platformShortcut,
   readLiveAgentBridge,
   rememberLiveAgentShortcut,
   showHandsWelcome,
@@ -87,9 +90,14 @@ function useLean() {
   };
 }
 
-export function SidebarHands() {
-  const bridge = readLiveAgentBridge();
-  const here = useHandsOnThisMac();
+/**
+ * The sidebar's Persi Jarvis button. `readLiveAgentBridge` opens it on Windows only with the
+ * build switch (`windows`, `LIVE_AGENT_WINDOWS` unless a test injects it), so with the switch off
+ * a PC shows nothing new.
+ */
+export function SidebarHands({ windows }: { readonly windows?: boolean } = {}) {
+  const bridge = readLiveAgentBridge(windows);
+  const here = useHandsOnThisMac(windows);
   const { isMobile, setOpenMobile } = useSidebar();
   const tx = useTx();
   const starting = useRef(false);
@@ -209,7 +217,7 @@ export function SidebarHands() {
       stackedThreadToast({
         type: "error",
         title: LIVE_AGENT_NAME,
-        description: liveAgentErrorText(error, tx),
+        description: liveAgentErrorText(error, tx, liveAgentPlatform(bridge)),
       }),
     );
   }
@@ -266,8 +274,13 @@ export function SidebarHands() {
   };
 
   const label = showProgress ? tx("Opening…") : tx("Open {name}", { name: LIVE_AGENT_NAME });
-  const what = tx("Talk to your Mac and it acts on the screen.");
-  const keys = shortcut ? tx("Shortcut: {keys}", { keys: macShortcut(shortcut) }) : null;
+  const platform = liveAgentPlatform(bridge);
+  const what = forPlatform(tx("Talk to your Mac and it acts on the screen."), platform);
+  const keys = shortcut
+    ? tx("Shortcut: {keys}", {
+        keys: platform === "windows" ? platformShortcut(shortcut, platform) : macShortcut(shortcut),
+      })
+    : null;
   const stop = tx("To stop, press Esc twice.");
   const more = tx("Right-click to change the model or the action risk check.");
   return (
@@ -349,12 +362,14 @@ export function SidebarHands() {
           open={hint && !opening && !coaching}
           onDismiss={dismissHint}
           shortcut={shortcut}
+          platform={platform}
         />
       )}
       <FirstCallCoach
         anchor={button}
         open={coaching}
         shortcut={shortcut}
+        platform={platform}
         onShowBar={showBar}
         onDone={() => {
           setCoaching(false);

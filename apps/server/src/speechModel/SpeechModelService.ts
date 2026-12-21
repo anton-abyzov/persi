@@ -19,7 +19,15 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 
+import { HostProcessArchitecture } from "@specweave-studio/shared/hostProcess";
+import { isSpeechModelFolder } from "@specweave-studio/shared/liveAgent/protocol";
+
 import { ServerConfig } from "../config.ts";
+import {
+  LiveAgentHostPlatform,
+  LiveAgentWindowsBuild,
+  hostPlatform,
+} from "../liveAgent/LiveAgentHostPlatform.ts";
 import { LiveAgentLocalSpeech } from "../liveAgent/LiveAgentLocalSpeech.ts";
 import { RpcInstrumentation } from "../observability/RpcInstrumentation.ts";
 import {
@@ -30,6 +38,7 @@ import {
   clearLoadFailedMarker,
   downloadSpeechModel,
   hasLoadFailedMarker,
+  isFileInUse,
   isSpeechModelReady,
   removeSpeechModel,
   speechModelBytesOnDisk,
@@ -63,11 +72,25 @@ export type SpeechModelServiceOptions = Pick<
   "fetch" | "freeBytes" | "stallMs" | "now"
 > & {
   readonly assets?: ReadonlyArray<SpeechModelAsset>;
-  /** Whether this host can run the model; production asks for a Mac with Apple silicon. */
+  /**
+   * Whether this host can run the model; production asks for a Mac with Apple silicon, or on a PC
+   * (the Windows build switch on) for a CPU the Windows helper is built for.
+   */
   readonly supportedHost?: boolean;
+  /** Deletes the model folder; production uses `removeSpeechModel`. */
+  readonly removeModel?: typeof removeSpeechModel;
 };
 
 const isSupportedHost = () => process.platform === "darwin" && process.arch === "arm64";
+/** The CPUs the Windows helper and its speech engine are built for (`jarvis-windows.yml`). */
+const WINDOWS_MODEL_ARCHS: ReadonlySet<string> = new Set(["x64", "arm64"]);
+
+/**
+ * Whether a PC can use the model in this folder: a CPU the Windows helper is built for, and a
+ * folder the desktop may hand the helper in `hello` (a drive path, never a UNC or device path).
+ */
+export const pcRunsSpeechModel = (arch: string, directory: string): boolean =>
+  WINDOWS_MODEL_ARCHS.has(arch) && isSpeechModelFolder(directory, "windows");
 
 interface Running {
   readonly abort: AbortController;
@@ -82,6 +105,19 @@ const LOAD_FAILED: SpeechModelStatusError = {
   message:
     "The speech model is on this Mac but could not be loaded. Update Persi, or remove the model and download it again.",
 };
+
+/**
+ * On a PC a file the helper or a virus scan still holds open survives the retries, and the rest of
+ * the folder is gone: the person stops the session that loaded it, then removes again.
+ */
+const IN_USE: SpeechModelStatusError = {
+  code: "failed",
+  message:
+    "Part of the speech model is still in use, so it was not removed. Stop Persi Jarvis, then remove it again.",
+};
+
+/** How often a PC tries again a file another process holds open, 200 ms longer each time. */
+const PC_REMOVE_RETRIES = 5;
 
 const failure = (code: SpeechModelStatusError["code"]): SpeechModelStatusError => ({
   code,
@@ -104,12 +140,20 @@ const make = (options: SpeechModelServiceOptions) =>
     const directory = path.join(config.baseDir, "voice", PARAKEET_V3_FOLDER);
     const assets = options.assets ?? PARAKEET_V3_ASSETS;
     const totalBytes = speechModelTotalBytes(assets);
+    // A PC (the Windows build switch on) has no recognizer of its own: the local model is its
+    // on-device default, so it is offered there whatever the Mac's local speech switch says.
+    const onPc =
+      hostPlatform(yield* LiveAgentHostPlatform, yield* LiveAgentWindowsBuild) === "windows";
     /**
-     * Local speech is offered only when the shared switch is on and the host can run the
-     * model. Otherwise download and verify are refused, so no client can make this host
-     * fetch 672 MB; cancel and remove stay, so a folder left behind can be cleaned up.
+     * Local speech is offered only when the host can run the model: on a Mac with the shared
+     * switch on, on a PC with the Windows build switch on and a model folder the desktop can hand
+     * the helper (a drive path; `isSpeechModelFolder`). Otherwise download and verify are refused,
+     * so no client can make this host fetch 672 MB; cancel and remove stay, so a folder left
+     * behind can be cleaned up.
      */
-    const offered = (yield* LiveAgentLocalSpeech) && (options.supportedHost ?? isSupportedHost());
+    const offered = onPc
+      ? (options.supportedHost ?? pcRunsSpeechModel(yield* HostProcessArchitecture, directory))
+      : (yield* LiveAgentLocalSpeech) && (options.supportedHost ?? isSupportedHost());
     const running = yield* Ref.make<Running | null>(null);
     /** Kept until the next download, verify or remove, so a polled `failed` stays. */
     const lastError = yield* Ref.make<SpeechModelStatusError | null>(null);
@@ -291,11 +335,16 @@ const make = (options: SpeechModelServiceOptions) =>
       gate.withPermits(1)(
         Effect.gen(function* () {
           yield* stopRunning;
-          const removed = yield* Effect.tryPromise(() => removeSpeechModel(directory)).pipe(
-            Effect.as(true),
-            Effect.orElseSucceed(() => false),
+          const removeModel = options.removeModel ?? removeSpeechModel;
+          // A PC retries a file held open for a moment, and names a file still in use.
+          const removeError = yield* Effect.tryPromise({
+            try: () => removeModel(directory, onPc ? { retries: PC_REMOVE_RETRIES } : {}),
+            catch: (cause) => (onPc && isFileInUse(cause) ? IN_USE : failure("failed")),
+          }).pipe(
+            Effect.as(null),
+            Effect.catch((error) => Effect.succeed(error)),
           );
-          yield* Ref.set(lastError, removed ? null : failure("failed"));
+          yield* Ref.set(lastError, removeError);
         }),
       ),
       status,

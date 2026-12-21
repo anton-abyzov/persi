@@ -9,6 +9,7 @@
  * that tier are a tie and the person is asked once, by name. A spelling tier with two names at the
  * same distance is a tie too. Nothing found returns the nearest names. There is no confident guess.
  */
+import type { LiveAgentPlatform } from "./platform.ts";
 
 /**
  * Where an app's bundle lives, as a class the helper reads from its path; the path itself never
@@ -211,6 +212,30 @@ export function isFolderEditor(bundleId: string): boolean {
   return FOLDER_EDITOR_BUNDLE_IDS.has(id) || id.startsWith("com.jetbrains.");
 }
 
+/**
+ * The same editors on Windows (increment 1954), by `windowsAppId`: the executable's file name in
+ * lower case, `-` for any other character. JetBrains IDEs by executable name.
+ */
+export const WINDOWS_FOLDER_EDITOR_APP_IDS: ReadonlySet<string> = new Set([
+  "code.exe",
+  "code---insiders.exe",
+  "vscodium.exe",
+  "cursor.exe",
+  "windsurf.exe",
+  "zed.exe",
+  "sublime-text.exe",
+  "studio64.exe",
+]);
+const WINDOWS_JETBRAINS =
+  /^(?:idea|pycharm|webstorm|goland|rider|clion|phpstorm|rubymine|rustrover|datagrip)(?:64)?\.exe$/;
+
+/** `isFolderEditor` for the helper's platform: a Windows app id on Windows, else a bundle id. */
+export function isFolderEditorOn(id: string, platform: LiveAgentPlatform = "macos"): boolean {
+  if (platform !== "windows") return isFolderEditor(id);
+  const app = id.toLowerCase();
+  return WINDOWS_FOLDER_EDITOR_APP_IDS.has(app) || WINDOWS_JETBRAINS.test(app);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Normal forms
 
@@ -330,6 +355,22 @@ export const BROWSER_BUNDLE_IDS: ReadonlySet<string> = new Set([
   "com.vivaldi.vivaldi",
   "com.kagi.kagimacos",
   "app.zen-browser.zen",
+]);
+
+/**
+ * Web browsers by Windows app id (increment 1954): the executable's file name in lower case, as
+ * the Windows helper names an app. The browser shortcuts and "the browser" on a PC read it.
+ */
+export const WINDOWS_BROWSER_APP_IDS: ReadonlySet<string> = new Set([
+  "msedge.exe",
+  "chrome.exe",
+  "firefox.exe",
+  "brave.exe",
+  "opera.exe",
+  "vivaldi.exe",
+  "arc.exe",
+  "zen.exe",
+  "chromium.exe",
 ]);
 
 /** The generic kind a query names ("the browser", "my code editor"), or null. */
@@ -614,7 +655,10 @@ function list(names: readonly string[]): string {
   return `${clean.slice(0, -1).join(", ")} and ${clean[clean.length - 1]}`;
 }
 
-/** The question for a tie, or the plain answer when nothing was found. */
+/**
+ * The question for a tie, or the plain answer when nothing was found. `platform` names this
+ * computer: "this PC" for the Windows helper, "this Mac" otherwise.
+ */
 export function nameReply(
   what: "app" | "folder",
   query: string,
@@ -622,9 +666,11 @@ export function nameReply(
     NameMatch<{ readonly name?: string; readonly names?: readonly string[] }>,
     { kind: "one" }
   >,
+  platform: LiveAgentPlatform = "macos",
 ): string {
   const nameOf = (e: { readonly name?: string; readonly names?: readonly string[] }) =>
     e.name ?? e.names?.[0] ?? "";
+  const machine = platform === "windows" ? "PC" : "Mac";
   const noun = what === "app" ? "an app" : "a project or folder";
   const asked = spokenName(query.replace(/\s+(?:app|application)$/i, ""));
   if (match.kind === "choose") {
@@ -642,10 +688,10 @@ export function nameReply(
   }
   const generic = what === "app" ? genericKind(query) : null;
   if (generic !== null)
-    return `I couldn't find ${generic === "browser" ? "a browser" : "a code editor"} on this Mac.`;
+    return `I couldn't find ${generic === "browser" ? "a browser" : "a code editor"} on this ${machine}.`;
   if (match.nearest.length > 0)
     return `I couldn't find ${noun} called ${asked}. The closest ${
       match.nearest.length === 1 ? "is" : "are"
     } ${list(match.nearest.map(nameOf))}.`;
-  return `I couldn't find ${noun} called ${asked} on this Mac.`;
+  return `I couldn't find ${noun} called ${asked} on this ${machine}.`;
 }

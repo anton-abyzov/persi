@@ -622,6 +622,23 @@ jobs:
           if ($ours.Count -ne 1) { Write-Host "::error::Expected one versioned installer in release/; found $($ours.Count)"; exit 1 }
           $ours += @(Get-ChildItem -File -Filter *.exe $app)
           $ours += @(Get-ChildItem -Recurse -File -Filter studio-resource-monitor.exe (Join-Path $app "resources"))
+          # Persi Jarvis on Windows: when the build staged its helper, every PE file in
+          # resources\jarvis (the helper and its sherpa-onnx and ONNX Runtime DLLs, signed through
+          # win.signExts) must carry our signature. A build without the helper has no such folder.
+          $jarvis = Join-Path $app "resources\jarvis"
+          if (Test-Path $jarvis) {
+            # A PE file starts with "MZ", whatever its extension.
+            $jarvisPe = @(Get-ChildItem -Recurse -File $jarvis | Where-Object {
+              $head = [byte[]]::new(2)
+              $stream = [System.IO.File]::OpenRead($_.FullName)
+              try { $read = $stream.Read($head, 0, 2) } finally { $stream.Dispose() }
+              $read -eq 2 -and $head[0] -eq 0x4D -and $head[1] -eq 0x5A
+            })
+            foreach ($want in @("persi-live-control.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll")) {
+              if (-not ($jarvisPe | Where-Object { $_.Name -eq $want })) { Write-Host "::error::resources\jarvis lacks $want"; exit 1 }
+            }
+            $ours += $jarvisPe
+          }
           $cliOurs = @(Get-ChildItem -Recurse -Depth 1 -File -Filter specweave-studio.exe $cli)
           $cliOurs += @(Get-ChildItem -Recurse -File -Filter studio-resource-monitor.exe $cli)
           if ($cliOurs.Count -lt 2) { Write-Host "::error::Expected specweave-studio.exe and studio-resource-monitor.exe in the CLI zip; found $($cliOurs.Count)"; exit 1 }

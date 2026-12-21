@@ -5,9 +5,15 @@
  * "again". A match becomes ordinary command lines, which still go through the line parser, the
  * safety gate and the mode. The whole request must match: anything extra goes to the planner.
  */
-import { APP_ALIASES, BROWSER_BUNDLE_IDS, compactName } from "./appNames.ts";
+import {
+  APP_ALIASES,
+  BROWSER_BUNDLE_IDS,
+  WINDOWS_BROWSER_APP_IDS,
+  compactName,
+} from "./appNames.ts";
 import { LIVE_AGENT_MAX_SCROLL_PX } from "./limits.ts";
 import { LIVE_AGENT_SPOKEN_FIRST, LIVE_AGENT_SPOKEN_SECOND } from "./names.ts";
+import type { LiveAgentPlatform } from "./platform.ts";
 import {
   LIVE_AGENT_FILE_EXTENSIONS,
   isVisitUrl,
@@ -60,6 +66,11 @@ export interface InstantContext {
   readonly app?: { readonly name: string; readonly bundleId: string };
   /** When a window step last finished, so "undo that" may mean that window. */
   readonly lastWindowAtMs?: number;
+  /**
+   * The helper's platform; absent is macOS. On a PC zoom, the browser shortcuts and web search use
+   * Ctrl and Alt chords, `app` is read by Windows app id, and no line ever holds Cmd or Fn.
+   */
+  readonly platform?: LiveAgentPlatform;
 }
 
 export interface InstantMatch {
@@ -649,9 +660,23 @@ export function onlyLaunches(text: string): boolean {
 
 /**
  * The lines for a phrase the grammar covers, or null to send it to the planner. Click needs the
- * pointer over the captured display; "again" needs a scroll in the last 15 seconds.
+ * pointer over the captured display; "again" needs a scroll in the last 15 seconds. On a PC a
+ * match the Windows helper would refuse (a chord with Cmd or Fn, which a PC keyboard lacks, as in
+ * "press command c") goes to the planner instead, which writes the PC's own keys.
  */
 export function matchInstant(text: string, ctx: InstantContext): InstantMatch | null {
+  const match = matchAnyInstant(text, ctx);
+  if (match === null || ctx.platform !== "windows") return match;
+  return match.lines.some(pressesMacOnlyKey) ? null : match;
+}
+
+/** A `press` line with a key only a Mac keyboard has. */
+const pressesMacOnlyKey = (line: string): boolean => {
+  const press = /^press (\S+)$/.exec(line);
+  return !!press && press[1]!.split("+").some((key) => key === "cmd" || key === "fn");
+};
+
+function matchAnyInstant(text: string, ctx: InstantContext): InstantMatch | null {
   if (typeof text !== "string" || text.length > 300 || /[\r\n]/.test(text)) return null;
   const repeat = scrollRepeat(text);
   if (repeat) {
@@ -726,11 +751,13 @@ export function matchInstant(text: string, ctx: InstantContext): InstantMatch | 
   if (counted) return { lines: counted };
 
   const zoom = /^zoom (in|out)$/.exec(lower);
-  if (zoom) return { lines: [zoom[1] === "in" ? "press cmd+=" : "press cmd+-"] };
+  // A PC zooms with Ctrl where a Mac zooms with Cmd.
+  const zoomKey = ctx.platform === "windows" ? "ctrl" : "cmd";
+  if (zoom) return { lines: [`press ${zoomKey}+${zoom[1] === "in" ? "=" : "-"}`] };
 
-  const browser = !isQuestion && isBrowser(ctx.app);
+  const browser = !isQuestion && isBrowser(ctx.app, ctx.platform);
   if (browser) {
-    const keys = browserShortcut(lower) ?? webSearch(lower, false);
+    const keys = browserShortcut(lower, ctx.platform) ?? webSearch(lower, false, ctx.platform);
     if (keys) return { lines: keys };
   }
 
@@ -1165,31 +1192,55 @@ function countedKeys(lower: string): string[] | null {
   return Array.from({ length: count }, () => `press ${chord}`);
 }
 
-/** Browser shortcuts mean something else, or nothing, in other apps. */
-const isBrowser = (app: InstantContext["app"]): boolean =>
-  !!app && BROWSER_BUNDLE_IDS.has(app.bundleId.toLowerCase());
+/**
+ * Browser shortcuts mean something else, or nothing, in other apps. On a PC the app in front is
+ * named by Windows app id (`msedge.exe`).
+ */
+const isBrowser = (app: InstantContext["app"], platform: LiveAgentPlatform = "macos"): boolean =>
+  !!app &&
+  (platform === "windows" ? WINDOWS_BROWSER_APP_IDS : BROWSER_BUNDLE_IDS).has(
+    app.bundleId.toLowerCase(),
+  );
 
-const BROWSER_SHORTCUTS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/^(?:(?:open|make|create|add) )?(?:a |another )?new tab$|^open (?:a|another) tab$/, "cmd+t"],
+/** Each spoken browser shortcut with its macOS chord, then the chord Windows browsers use. */
+const BROWSER_SHORTCUTS: ReadonlyArray<readonly [RegExp, string, string]> = [
+  [
+    /^(?:(?:open|make|create|add) )?(?:a |another )?new tab$|^open (?:a|another) tab$/,
+    "cmd+t",
+    "ctrl+t",
+  ],
   // Cmd+W keeps the pill the safety rules give it; asking to close a tab is what waives it.
-  [/^close (?:this|the|that|my)?(?: ?current)? ?tab$/, "cmd+w"],
+  [/^close (?:this|the|that|my)?(?: ?current)? ?tab$/, "cmd+w", "ctrl+w"],
   [
     /^(?:reopen|re-open|restore|bring back|undo close)(?: the| that| my)?(?: last| recently)?(?: closed)? tab(?: (?:that )?i (?:just )?closed)?$|^(?:open|bring back) (?:the )?(?:last )?closed tab(?: again)?$/,
     "cmd+shift+t",
+    "ctrl+shift+t",
   ],
-  [/^(?:go )?back(?: (?:a|one) page)?$|^go back to the previous page$/, "cmd+["],
-  [/^(?:go )?forward(?: (?:a|one) page)?$/, "cmd+]"],
-  [/^(?:reload|refresh)(?: (?:the |this )?(?:page|tab|site|website|web page))?$/, "cmd+r"],
+  [/^(?:go )?back(?: (?:a|one) page)?$|^go back to the previous page$/, "cmd+[", "alt+left"],
+  [/^(?:go )?forward(?: (?:a|one) page)?$/, "cmd+]", "alt+right"],
+  [
+    /^(?:reload|refresh)(?: (?:the |this )?(?:page|tab|site|website|web page))?$/,
+    "cmd+r",
+    "ctrl+r",
+  ],
 ];
+
+/** The line that opens a new browser tab on this platform. */
+const newTabLine = (platform: LiveAgentPlatform = "macos") =>
+  platform === "windows" ? "press ctrl+t" : "press cmd+t";
 
 /**
  * The key line for a spoken browser shortcut, whatever app is in front. `matchInstant` uses it
- * only with a browser in front; a caller may use it to wait for the final words.
+ * only with a browser in front; a caller may use it to wait for the final words. `platform`
+ * picks the chord: macOS by default, Ctrl and Alt chords on a PC.
  */
-export function browserShortcut(lower: string): string[] | null {
+export function browserShortcut(
+  lower: string,
+  platform: LiveAgentPlatform = "macos",
+): string[] | null {
   const spoken = lower.trim().toLowerCase();
-  for (const [pattern, chord] of BROWSER_SHORTCUTS)
-    if (pattern.test(spoken)) return [`press ${chord}`];
+  for (const [pattern, mac, pc] of BROWSER_SHORTCUTS)
+    if (pattern.test(spoken)) return [`press ${platform === "windows" ? pc : mac}`];
   return null;
 }
 
@@ -1203,7 +1254,11 @@ const SEARCH_FOCUS_WAIT_MS = 120;
  * "Search the web for X": a new tab, the words in its address bar, Return. Only an explicit web
  * search: a bare "search for Anna" may mean the page's own search, unless it follows "new tab".
  */
-function webSearch(lower: string, bare: boolean): string[] | null {
+function webSearch(
+  lower: string,
+  bare: boolean,
+  platform: LiveAgentPlatform = "macos",
+): string[] | null {
   const forms = [
     /^(?:search|look up)(?: on)? (?:the web|google|the internet|online) for (.+)$/,
     /^(?:search|look up) (.+?) (?:on google|on the web|online|on the internet)$/,
@@ -1225,7 +1280,7 @@ function webSearch(lower: string, bare: boolean): string[] | null {
       return null;
     // The short wait lets the new tab take focus; the loop reads focus again before typing.
     return [
-      "press cmd+t",
+      newTabLine(platform),
       `wait ${SEARCH_FOCUS_WAIT_MS}`,
       `type ${quoteText(query)}`,
       "press return",
@@ -1243,15 +1298,15 @@ function joined(lower: string, ctx: InstantContext): string[] | null {
   for (const join of lower.matchAll(/ (?:and then|and|then) /g)) {
     const first = lower.slice(0, join.index);
     const second = lower.slice(join.index + join[0].length);
-    const head = scrollLines(first, ctx) ?? browserShortcut(first);
+    const head = scrollLines(first, ctx) ?? browserShortcut(first, ctx.platform);
     if (!head) continue;
-    const newTab = head.length === 1 && head[0] === "press cmd+t";
-    const search = webSearch(second, newTab);
+    const newTab = head.length === 1 && head[0] === newTabLine(ctx.platform);
+    const search = webSearch(second, newTab, ctx.platform);
     // A search opens its own tab: one new tab, not two.
     if (search) return newTab ? search : [...head, ...search];
     const site = matchSite(second);
     if (site) return newTab ? [visitLine(site)] : [...head, visitLine(site)];
-    const tail = scrollLines(second, ctx) ?? browserShortcut(second);
+    const tail = scrollLines(second, ctx) ?? browserShortcut(second, ctx.platform);
     if (tail) return [...head, ...tail];
   }
   return null;

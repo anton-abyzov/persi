@@ -16,7 +16,7 @@ import { afterEach, it, expect, vi } from "vite-plus/test";
 import { deferredPromise } from "../../../test/deferredPromise";
 import type { HandsBridge } from "./liveAgentBridge";
 import { PLAN_WATCH_MS } from "./AskPersiConnect";
-import { HandsSteps } from "./HandsWelcome";
+import HandsWelcome, { HandsSteps } from "./HandsWelcome";
 
 vi.mock("../../i18n", () => ({
   useTx: () => (s: string, values: Record<string, string>) =>
@@ -37,14 +37,26 @@ vi.mock("../../hooks/useSettings", () => ({
       decisionModel: jevSettings.value,
     }),
 }));
+/** The primary environment HandsWelcome reads; null, as in every HandsSteps test, by default. */
+const primaryEnvironment = vi.hoisted(() => ({ value: null as unknown }));
 vi.mock("../../state/environments", () => ({
-  usePrimaryEnvironment: () => null,
+  usePrimaryEnvironment: () => primaryEnvironment.value,
   usePrimaryEnvironmentId: () => null,
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("../studio/VoiceSettings", () => ({ VoiceSettings: () => null }));
-vi.mock("./LiveAgentSettings", () => ({ statusReasonText: () => "check setup" }));
-vi.mock("../ui/dialog", () => ({ DialogTitle: "h2", DialogDescription: "p" }));
+// The PC's speech rows (SpeechBackendChoice) draw these two rows from the settings page.
+vi.mock("./LiveAgentSettings", () => ({
+  statusReasonText: () => "check setup",
+  ChoiceRow: "choice-row",
+  KeyRow: "key-row",
+}));
+vi.mock("../ui/dialog", () => ({
+  Dialog: "dialog",
+  DialogPopup: "div",
+  DialogTitle: "h2",
+  DialogDescription: "p",
+}));
 vi.mock("../ui/select", () => ({
   Select: "share-picker",
   SelectGroup: "div",
@@ -108,6 +120,7 @@ afterEach(() => {
   act(() => tree.unmount());
   vi.unstubAllGlobals();
   jevSettings.value = { provider: "off", apiKey: "", model: "" };
+  primaryEnvironment.value = null;
 });
 const ok = <T,>(value: T) => ({ ok: true as const, value });
 async function mount(
@@ -118,6 +131,7 @@ async function mount(
   resume = false,
   live = false,
   planVoice = false,
+  platform?: "windows",
 ) {
   const events = new EventTarget();
   const suppress = vi.fn(async (_on: boolean) => {});
@@ -218,6 +232,7 @@ async function mount(
         resume={resume}
         live={live}
         planVoice={planVoice}
+        {...(platform ? { platform } : {})}
       />,
     );
   });
@@ -3373,4 +3388,193 @@ it("reads macOS again when Back returns to kept voice rows, so a revoked grant n
   });
   expect(row()?.props["data-status"]).toBe("unknown");
   expect(text()).toContain("Check again");
+});
+
+/** A Windows helper's report (design 7.1): no OS grant for the screen, apps or stop keys. */
+const windowsReport = (
+  microphone: "missing" | "granted" | "denied" = "missing",
+): LiveAgentPermissionReport => ({
+  permissions: {
+    microphone,
+    speech: "notRequired",
+    screen: "granted",
+    accessibility: "granted",
+    inputMonitoring: "granted",
+  },
+  required: ["accessibility", "screen", "inputMonitoring"],
+  ready: true,
+  modes: [],
+});
+const mountWindows = async (
+  initial: Partial<LiveAgentConfig> = chosen,
+  extra: Parameters<typeof mount>[3] = {},
+) => {
+  const mounted = await mount(initial, true, {}, extra, false, false, false, "windows");
+  mounted.bridge.permissions.mockResolvedValue(ok(windowsReport()));
+  mounted.bridge.permissionAction.mockResolvedValue(ok(windowsReport()));
+  return mounted;
+};
+const windowsMicrophone = () =>
+  tree.root.find((el) => el.props["data-windows-access"] === "microphone" && el.type === "div");
+
+it("shows Windows access rows, checks a microphone never tried and asks for no macOS grant", async () => {
+  const { bridge, click, toReview } = await mountWindows();
+  // The helper opens and closes one capture for `request` and answers what Windows allowed.
+  bridge.permissionAction.mockResolvedValue(ok(windowsReport("granted")));
+  await toReview();
+  await changeVoice();
+  // Hear is not allowed yet: the voice step leads to access, where Windows has its own rows.
+  await act(async () => opener("allow-hear").props.onClick());
+  expect(text()).toContain(
+    "Screen capture: no Windows setting needed. Windows shows a yellow border while Persi Jarvis looks.",
+  );
+  expect(text()).toContain("Reading apps: no Windows setting needed.");
+  expect(text()).toContain("Stop keys: no Windows setting needed.");
+  expect(text()).toContain("Windows Settings has one switch for every desktop app.");
+  for (const macOnly of [
+    "Speech Recognition",
+    "Screen Recording",
+    "Accessibility",
+    "Input Monitoring",
+    "System Settings",
+    "Finder",
+    "macOS",
+  ])
+    expect(text()).not.toContain(macOnly);
+  expect(text()).not.toContain("Open Windows Settings");
+  await click("Check microphone");
+  expect(bridge.permissionAction.mock.calls).toEqual([["microphone", "request"]]);
+  expect(windowsMicrophone().props["data-status"]).toBe("granted");
+  expect(textOf(windowsMicrophone())).toContain("Allowed");
+  expect(text()).not.toContain("Check microphone");
+  expect(bridge.start).not.toHaveBeenCalled();
+});
+
+it("opens Windows Settings for the microphone once Windows has refused it", async () => {
+  const { bridge, click, toReview } = await mountWindows();
+  bridge.permissions.mockResolvedValue(ok(windowsReport("denied")));
+  bridge.permissionAction.mockResolvedValue(ok(windowsReport("denied")));
+  await toReview();
+  await changeVoice();
+  await act(async () => opener("allow-hear").props.onClick());
+  expect(text()).not.toContain("Check microphone");
+  expect(text()).toContain(
+    "Turn on “Let desktop apps access your microphone” in Windows Settings, then come back.",
+  );
+  await click("Open Windows Settings");
+  // The same openPane path as macOS; the Windows helper opens ms-settings:privacy-microphone.
+  expect(bridge.permissionAction.mock.calls).toEqual([["microphone", "openPane"]]);
+  expect(bridge.start).not.toHaveBeenCalled();
+});
+
+it("says PC where the Mac copy says Mac and keeps the summary naming the share choice", async () => {
+  const shareableApps = vi.fn(async () => ok([]));
+  const { toReview } = await mountWindows(chosen, { shareableApps });
+  await toReview();
+  const labels = tree.root.findAllByType("dt").map(textOf);
+  expect(labels).toContain("What leaves this PC");
+  expect(labels).not.toContain("What leaves this Mac");
+  // The share choice stays named and changeable beside it.
+  expect(tree.root.findAll((el) => String(el.type) === "share-picker")).toHaveLength(1);
+  await changeVoice();
+  expect(text()).toContain("Off by default. Replies are read aloud with the Windows voice.");
+});
+
+it("offers a PC its own speech choices in setup: the local model first, never Apple's recognizer", async () => {
+  const { bridge, toReview } = await mountWindows();
+  await toReview();
+  await changeVoice();
+  const row = tree.root.find(
+    (el) => String(el.type) === "choice-row" && el.props.id === "live-agent-speech",
+  );
+  expect(row.props.value).toBe("parakeet-v3");
+  expect(
+    (row.props.options as readonly { value: string; label: string }[]).map((o) => o.value),
+  ).toEqual(["parakeet-v3", "openai-realtime"]);
+  expect(row.props.options[0].label).toBe("On this PC (local model)");
+  expect(text()).not.toContain("Apple");
+  bridge.saveConfig.mockClear();
+  await act(async () => row.props.onChange("openai-realtime"));
+  expect(bridge.saveConfig.mock.calls).toEqual([[{ speechBackend: "openai-realtime" }]]);
+});
+
+it("warns about an AltGr clash wherever a taken shortcut is warned, only on Windows", async () => {
+  const clash = { ...chosen, altGrClash: true } as Partial<LiveAgentConfig>;
+  const { toReview } = await mountWindows(clash);
+  const welcomeWarning = () => tree.root.findAll((el) => el.props["data-altgr-clash"] === "");
+  // The first page and the summary offer other shortcuts, as they do for a taken one.
+  for (const step of ["welcome", "review"]) {
+    if (step === "review") await toReview();
+    const [warning] = welcomeWarning();
+    expect(welcomeWarning(), step).toHaveLength(1);
+    expect(textOf(warning!)).toBe(
+      "Ctrl + Alt + H types a character with AltGr on this keyboard layout. Choose a different shortcut.",
+    );
+    expect(warning!.props.role).toBe("alert");
+    expect(
+      tree.root.findAll((el) => el.type === "button" && textOf(el) === "Ctrl + Alt + K").length,
+      step,
+    ).toBe(1);
+  }
+  await changeVoice();
+  const warning = tree.root.find((el) => el.props["data-altgr-clash"] === "");
+  expect(textOf(warning)).toBe(
+    "Ctrl + Alt + H types a character with AltGr on this keyboard layout. Select Change to pick another.",
+  );
+  expect(warning.props.role).toBe("alert");
+  // The Change action is the voice step's existing shortcut recorder.
+  expect(tree.root.findAll((el) => el.type === "button" && textOf(el) === "Change").length).toBe(1);
+  act(() => tree.unmount());
+
+  const mac = await mount(clash);
+  expect(tree.root.findAll((el) => el.props["data-altgr-clash"] === "")).toHaveLength(0);
+  await mac.toReview();
+  expect(tree.root.findAll((el) => el.props["data-altgr-clash"] === "")).toHaveLength(0);
+  await changeVoice();
+  expect(tree.root.findAll((el) => el.props["data-altgr-clash"] === "")).toHaveLength(0);
+  expect(text()).toContain("Control + Option + H");
+});
+
+it("opens setup on a PC only with the Windows switch on", async () => {
+  const { bridge, events } = await mount(chosen);
+  act(() => tree.unmount());
+  // The Windows desktop's bridge names its platform; this window is on that machine.
+  Object.assign((events as unknown as { desktopBridge: object }).desktopBridge, {
+    liveAgent: { ...bridge, platform: "windows" },
+  });
+  primaryEnvironment.value = {
+    environmentId: "local",
+    entry: {
+      target: { _tag: "PrimaryConnectionTarget", httpBaseUrl: "http://127.0.0.1:3773" },
+    },
+  };
+  const reads = bridge.getConfig.mock.calls.length;
+  await act(async () => {
+    tree = create(<HandsWelcome onClose={() => {}} windows={false} />);
+  });
+  expect(text()).toContain("Open Persi on the Mac you want to use.");
+  expect(bridge.getConfig.mock.calls.length).toBe(reads);
+  act(() => tree.unmount());
+
+  await act(async () => {
+    tree = create(<HandsWelcome onClose={() => {}} windows />);
+  });
+  expect(text()).not.toContain("Open Persi on the Mac you want to use.");
+  expect(bridge.getConfig.mock.calls.length).toBeGreaterThan(reads);
+});
+
+it("keeps a model check's not_macos refusal word for word on a PC and names the PC otherwise", async () => {
+  const { bridge, click } = await mountWindows({ provider: "openai-compatible" });
+  await click("Turn on Persi Jarvis");
+  const [address, key, model] = tree.root.findAllByType(Input);
+  await editField(address!, "https://api.example.com/v1");
+  await editField(model!, "vision-1");
+  await editField(key!, "sk-new");
+  bridge.routeCheck.mockResolvedValueOnce({ ok: false, error: "not_macos" } as never);
+  await click("Check connection");
+  expect(text()).toContain("Persi Jarvis works only on a Mac.");
+  expect(text()).not.toContain("works only on a PC");
+  bridge.routeCheck.mockResolvedValueOnce({ ok: false, error: "unauthorized" } as never);
+  await click("Check connection");
+  expect(text()).toContain("Only the Persi app on this PC can change Persi Jarvis.");
 });

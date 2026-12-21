@@ -41,6 +41,8 @@ import {
   LIVE_AGENT_REVEAL_PERMISSIONS,
   consentCovers,
   isCompatibleHello,
+  liveAgentPlatformOf,
+  missingBaseCapabilities,
   narrowerMode,
   onlyDisplayChanged,
   sameLiveAgentShare,
@@ -65,6 +67,7 @@ import {
   type LiveAgentPermissionReport,
   type LiveAgentPermissions,
   type LiveAgentPermissionState,
+  type LiveAgentPlatform,
   type LiveAgentSpeechBackend,
   type LiveAgentSpeechFallbackReason,
   type LiveAgentSpeechKeyLostReason,
@@ -78,6 +81,7 @@ import {
 import {
   AGENT_EXIT_DRAIN_MS,
   AGENT_RELEASE_WAIT_MS,
+  liveAgentOpensOn,
   openAgentOverlay,
   type AgentOverlay,
 } from "../window/LiveControl.ts";
@@ -85,7 +89,7 @@ import { nodeFileReader } from "./liveAgentFiles.ts";
 import { LiveAgentLoop, type LoopServer, type TimingRow } from "./liveAgentLoop.ts";
 import { RecentTargets } from "./liveAgentFollowUp.ts";
 import { heldButtonsText } from "./liveAgentGestures.ts";
-import { LiveAgentPipe } from "./LiveAgentPipe.ts";
+import { LiveAgentPipe, type LiveAgentPipeOptions } from "./LiveAgentPipe.ts";
 import { markLocalSpeechLoadFailed } from "./localSpeechModel.ts";
 import { GrantKeeper, type LiveAgentServer } from "./LiveAgentServer.ts";
 import { claudeFailureText } from "./turnFailureText.ts";
@@ -137,11 +141,18 @@ export type StartResult = LiveAgentBridgeResult<
 
 type Host = Parameters<typeof openAgentOverlay>[0];
 
-export type SessionServer = Pick<
-  LiveAgentServer,
-  "getConfig" | "status" | "startSession" | "endSession"
-> &
-  LoopServer &
+export type SessionServer = Pick<LiveAgentServer, "getConfig" | "status" | "endSession"> & {
+  /**
+   * `platform`: `"windows"` only for a session whose helper's hello said windows, so the server
+   * grants it with the PC's share, recipient and consent rules. A Mac session passes nothing.
+   */
+  startSession(
+    mode: LiveAgentMode,
+    signal?: AbortSignal,
+    previous?: string,
+    platform?: "windows",
+  ): ReturnType<LiveAgentServer["startSession"]>;
+} & LoopServer &
   Partial<
     Pick<
       LiveAgentServer,
@@ -197,6 +208,9 @@ export interface LiveAgentSessionDeps {
 /** Shown when the helper refuses start although the permission checklist looked complete. */
 export const START_NO_PERMISSION = `${LIVE_AGENT_NAME} could not start. Check Screen Recording and the control permissions in ${LIVE_AGENT_SETTINGS_LABEL}. Allow Input Monitoring only if listed for double Esc, then try again.`;
 
+/** The same on a PC: Windows has no Screen Recording or Input Monitoring setting for Persi. */
+export const START_NO_PERMISSION_PC = `${LIVE_AGENT_NAME} could not start. Check the access rows in ${LIVE_AGENT_SETTINGS_LABEL}, then try again.`;
+
 /** Shown when the helper could not release a key or mouse button it pressed. */
 export const RELEASE_FAILED = `${LIVE_AGENT_NAME} stopped, but a key or mouse button it pressed may still be held. Press and release it once.`;
 
@@ -218,6 +232,8 @@ export const SPEECH_KEY_FORCED_EVERY_MS = 60_000;
 const ON_THIS_MAC = "Using speech recognition on this Mac.";
 /** OpenAI cannot hear and its backup, Speech Recognition, is not allowed. */
 const NO_BACKUP = "Speech Recognition is off, so voice is off. Allow it or type.";
+/** A PC has no recognizer for Persi to fall back on when OpenAI cannot hear (design 10). */
+const NO_BACKUP_PC = "Voice is off for now, so type your request.";
 
 const SPEECH_REFUSALS: Partial<Record<LiveAgentBridgeError, string>> = {
   no_speech_key: "To use OpenAI speech, add an OpenAI API key in Settings.",
@@ -229,10 +245,17 @@ const SPEECH_REFUSALS: Partial<Record<LiveAgentBridgeError, string>> = {
   consent_required: "Review screen and audio sharing in Settings first.",
   grant_revoked: "Permission for this session ended.",
 };
-/** Startup speech note: mentions on-Mac backup only when Speech Recognition allows it. */
-export function speechUnavailableText(error: LiveAgentBridgeError | "helper", appleSpeech = true) {
-  const after = appleSpeech ? ON_THIS_MAC : NO_BACKUP;
-  if (error === "helper") return `OpenAI speech needs a newer Persi on this Mac. ${after}`;
+/**
+ * Startup speech note: mentions on-Mac backup only when Speech Recognition allows it. A PC has no
+ * backup recognizer, so its note never offers one.
+ */
+export function speechUnavailableText(
+  error: LiveAgentBridgeError | "helper",
+  appleSpeech = true,
+  machine: "Mac" | "PC" = "Mac",
+) {
+  const after = machine === "PC" ? NO_BACKUP_PC : appleSpeech ? ON_THIS_MAC : NO_BACKUP;
+  if (error === "helper") return `OpenAI speech needs a newer Persi on this ${machine}. ${after}`;
   return `${SPEECH_REFUSALS[error] ?? "OpenAI speech is not available right now."} ${after}`;
 }
 
@@ -242,12 +265,23 @@ export const LIVE_VOICE_HELPER_TEXT = `GPT-Live needs a newer Persi on this Mac.
 /** Shown when ChatGPT voice was chosen but the helper cannot stream audio. */
 export const PLAN_VOICE_HELPER_TEXT = `ChatGPT voice needs a newer Persi on this Mac. ${ON_THIS_MAC}`;
 
+/** The voice notes above for this computer: a PC names itself and offers no backup recognizer. */
+export function voiceHelperText(voice: "GPT-Live" | "ChatGPT voice", machine: "Mac" | "PC") {
+  if (machine === "Mac")
+    return voice === "GPT-Live" ? LIVE_VOICE_HELPER_TEXT : PLAN_VOICE_HELPER_TEXT;
+  return `${voice} needs a newer Persi on this PC. ${NO_BACKUP_PC}`;
+}
+
 /** Speech Recognition as the helper last reported it lets the recognizer on this Mac hear. */
 const appleSpeechAllowed = (speech: LiveAgentPermissionState | undefined) =>
   speech === undefined || speech === "granted" || speech === "notRequired";
 
-function speechRefusalStopText(reason: string, appleSpeechGranted: boolean): string {
-  return appleSpeechGranted
+function speechRefusalStopText(
+  reason: string,
+  appleSpeechGranted: boolean,
+  machine: "Mac" | "PC" = "Mac",
+): string {
+  return appleSpeechGranted && machine === "Mac"
     ? `OpenAI speech stopped. ${reason} Turning the mic on again uses this Mac's speech.`
     : `OpenAI speech stopped. ${reason} Voice is off until Settings change.`;
 }
@@ -269,10 +303,15 @@ const timer = (ms: number, run: () => void) => {
   return () => clearTimeout(handle);
 };
 
-function refusalFor(reason: LiveAgentStatusReason | undefined): LiveAgentStartRefusal {
+function refusalFor(
+  reason: LiveAgentStatusReason | undefined,
+  platform: LiveAgentPlatform = "macos",
+): LiveAgentStartRefusal {
   if (reason === "disabled") return "disabled";
   if (reason === "consent_required") return "consent_required";
-  if (reason === "unsupported_os") return "not_macos";
+  // Behind the switch a PC that answers so is not ready yet; it never means macOS only.
+  if (reason === "unsupported_os")
+    return platform === "windows" ? "not_windows_ready" : "not_macos";
   // A team rule, not missing setup: the person is told the real cause (finding 34).
   if (reason === "rules_hold") return "rules_hold";
   return "not_configured";
@@ -409,6 +448,14 @@ export class LiveAgentSessions {
   readonly #localSpeech: boolean;
   readonly #liveVoice: boolean;
   readonly #planVoice: boolean;
+  /**
+   * The helper this desktop runs: `windows` on a Windows host, where the session opens only with
+   * `LIVE_AGENT_WINDOWS`, else `macos`. It picks the protocol readers, the hello check and the
+   * on-device speech choice; every macOS reading stays as before.
+   */
+  readonly #platform: LiveAgentPlatform;
+  /** What the person's notes call this computer. */
+  readonly #machine: "Mac" | "PC";
   #live: Live | null = null;
   /**
    * What recent Persi Jarvis requests opened, for follow-ups. Memory only. It outlives a helper
@@ -430,7 +477,9 @@ export class LiveAgentSessions {
     this.#localSpeech = deps.localSpeech ?? (LIVE_AGENT_LOCAL_SPEECH && process.arch === "arm64");
     this.#liveVoice = deps.liveVoice ?? LIVE_AGENT_LIVE_VOICE;
     this.#planVoice = (deps.planVoice ?? LIVE_AGENT_PLAN_VOICE) && deps.voiceWindow !== undefined;
-    this.#followUp = deps.followUp ?? new RecentTargets(this.#now);
+    this.#platform = liveAgentPlatformOf(deps.host.platform) === "windows" ? "windows" : "macos";
+    this.#machine = this.#platform === "windows" ? "PC" : "Mac";
+    this.#followUp = deps.followUp ?? new RecentTargets(this.#now, this.#platform);
   }
 
   get running(): boolean {
@@ -663,7 +712,7 @@ export class LiveAgentSessions {
       }
       return { ok: false, error: "gate_busy" };
     }
-    if (this.#deps.host.platform !== "darwin") return { ok: false, error: "not_macos" };
+    if (!liveAgentOpensOn(this.#deps.host)) return { ok: false, error: "not_macos" };
     // Taken before the first await, so two starts never both reach the helper.
     const live = this.#newLive(false);
     this.#answered = null;
@@ -689,7 +738,7 @@ export class LiveAgentSessions {
     const status = await this.#deps.server.status(live.controller.signal);
     if (live.halted) return refuse("unavailable");
     if (!status.ok) return refuse(status.error);
-    if (!status.value.ready) return refuse(refusalFor(status.value.reason));
+    if (!status.value.ready) return refuse(refusalFor(status.value.reason, this.#platform));
     live.config = config.value;
     live.recordable = showsInRecordings(config.value);
     live.text = textWindowOf(config.value);
@@ -703,8 +752,16 @@ export class LiveAgentSessions {
       this.#stop(live);
       return { ok: false, error: "unavailable" };
     }
+    // A session needs the helper to see, act and notice the person take over. The Swift helper
+    // always lists all three; a Windows helper lists them only once its modules serve them, so
+    // one without them never starts, and the PC is not ready for Persi Jarvis yet.
+    if (this.#platform === "windows" && missingBaseCapabilities(live.capabilities).length > 0) {
+      this.#stop(live);
+      return { ok: false, error: "not_windows_ready" };
+    }
     void this.#continue(live).catch(() => {
-      if (!live.halted) this.#startupFailed(live, "Jarvis couldn't start on this Mac. Try again.");
+      if (!live.halted)
+        this.#startupFailed(live, `Jarvis couldn't start on this ${this.#machine}. Try again.`);
     });
     this.#answered = live;
     return { ok: true, value: { state: "started" } };
@@ -755,7 +812,7 @@ export class LiveAgentSessions {
   async #permissions(
     ask: PermissionAction | null,
   ): Promise<LiveAgentBridgeResult<LiveAgentPermissionReport>> {
-    if (this.#deps.host.platform !== "darwin") return { ok: false, error: "not_macos" };
+    if (!liveAgentOpensOn(this.#deps.host)) return { ok: false, error: "not_macos" };
     const current = this.#live;
     // Reopening setup reads permissions before it asks for another voice check.
     // Wait for a dismissed helper, but never take over another window's active practice.
@@ -962,7 +1019,8 @@ export class LiveAgentSessions {
     // Both reads and actions (including Finder and practice) return through here.
     // The app's grant can explain a mismatch, never authorize a session.
     const permissions = { ...effective };
-    for (const name of ["screen", "accessibility"] as const) {
+    // Windows states go through as the helper reports them: there is no grant to relaunch for.
+    for (const name of this.#platform === "macos" ? (["screen", "accessibility"] as const) : []) {
       if (["denied", "missing"].includes(effective[name]) && this.#deps.hostGranted?.(name))
         permissions[name] = "relaunch";
     }
@@ -972,7 +1030,7 @@ export class LiveAgentSessions {
       // This helper keeps Speech Recognition only as OpenAI's backup, never a gate.
       ...(capabilities.includes("speechBackup") ? { speechBackup: true } : {}),
       // The name this Mac's System Settings gives the Act list, so the page can point at it.
-      ...(typeof process.getSystemVersion === "function"
+      ...(this.#platform === "macos" && typeof process.getSystemVersion === "function"
         ? { controlList: screenShareControlListFor(process.getSystemVersion()) }
         : {}),
       required: requiredPermissions(mode, permissions),
@@ -1018,7 +1076,10 @@ export class LiveAgentSessions {
       void open(this.#deps.host, {
         signal: live.controller.signal,
         attach: (socket: NodeStream.Duplex) => {
-          live.pipe = new LiveAgentPipe(socket, {
+          // The platform picks the pipe's readers: a Windows hello carries `platform: "windows"`,
+          // which the macOS reader refuses.
+          const options: LiveAgentPipeOptions = {
+            platform: this.#platform,
             onEvent: (event) => this.#event(live, event),
             onReleaseFailure: (held) => {
               if (live.probe) return;
@@ -1034,12 +1095,13 @@ export class LiveAgentSessions {
                 this.#warnRelease(live, buttons);
               } else if (!live.probe && !live.halted && reason === "timeout") {
                 this.#deps.notify(
-                  "Jarvis stopped because the Mac helper didn't respond. Start it again.",
+                  `Jarvis stopped because the ${this.#machine} helper didn't respond. Start it again.`,
                 );
               }
               this.#stop(live);
             },
-          });
+          };
+          live.pipe = new LiveAgentPipe(socket, options);
           settle(null);
         },
         release: () => this.#release(live),
@@ -1111,16 +1173,20 @@ export class LiveAgentSessions {
     if (!pipe) return false;
     // Setup and its voice check stay on this Mac, so no audio leaves it: they hear through the
     // local model when it is chosen (and Speech Recognition is then not needed), never OpenAI.
+    // Windows has no recognizer of its own for Persi, so its on-device choice is the local model.
     live.speech = live.probe
-      ? speechBackendOf(saved, false, this.#localSpeech, false, false)
+      ? speechBackendOf(saved, false, this.#localSpeech, false, false, this.#platform)
       : live.config === null
-        ? "apple"
+        ? this.#platform === "windows"
+          ? speechBackendOf(null, false, false, false, false, "windows")
+          : "apple"
         : speechBackendOf(
             live.config,
             this.#cloudSpeech,
             this.#localSpeech,
             this.#liveVoice,
             this.#planVoice,
+            this.#platform,
           );
     // Sent even when the folder is missing: the helper then answers `model_missing`.
     live.speechModel =
@@ -1145,17 +1211,18 @@ export class LiveAgentSessions {
         ...(live.speechModel === null ? {} : { speechModel: live.speechModel }),
       })
       .catch(() => null);
-    if (!reply || "error" in reply || !isCompatibleHello(reply) || live.halted) return false;
+    if (!reply || "error" in reply || !isCompatibleHello(reply, this.#platform) || live.halted)
+      return false;
     live.permissions = reply.permissions;
     live.capabilities = reply.capabilities;
     // GPT-Live needs the helper to stream and play audio: without it no audio leaves this Mac.
     if (live.speech === "openai-live" && !reply.capabilities.includes("liveVoice")) {
       live.speech = "apple";
-      this.#deps.notify(LIVE_VOICE_HELPER_TEXT);
+      this.#deps.notify(voiceHelperText("GPT-Live", this.#machine));
     }
     if (live.speech === "chatgpt-voice" && !reply.capabilities.includes("liveVoice")) {
       live.speech = "apple";
-      this.#deps.notify(PLAN_VOICE_HELPER_TEXT);
+      this.#deps.notify(voiceHelperText("ChatGPT voice", this.#machine));
     }
     // Before anything shows: the helper's overlays start hidden from recordings.
     await this.#share(live);
@@ -1169,7 +1236,7 @@ export class LiveAgentSessions {
     if (live.capabilities.includes("cloudSpeech")) return this.#speechKey(live, true);
     live.speechMint = "refused";
     this.#deps.notify(
-      speechUnavailableText("helper", appleSpeechAllowed(live.permissions?.speech)),
+      speechUnavailableText("helper", appleSpeechAllowed(live.permissions?.speech), this.#machine),
     );
     return Promise.resolve(false);
   }
@@ -1198,7 +1265,9 @@ export class LiveAgentSessions {
       error !== "busy" &&
       error !== "internal";
     if (first && error !== null) {
-      this.#deps.notify(speechUnavailableText(error, appleSpeechAllowed(live.permissions?.speech)));
+      this.#deps.notify(
+        speechUnavailableText(error, appleSpeechAllowed(live.permissions?.speech), this.#machine),
+      );
       if (live.capabilities.includes("speechBackup"))
         void live.pipe?.request({ op: "speechKey", unavailable: true }).catch(() => null);
     }
@@ -1220,7 +1289,11 @@ export class LiveAgentSessions {
         // A mic that stays on never moves to Apple speech quietly: it forgets the refused secret,
         // turns off and says why. A helper that never took a secret stayed on this Mac all along.
         if (live.speechDelivered) {
-          void this.#micStop(live, speechRefusalStopText(reason, appleGranted), true);
+          void this.#micStop(
+            live,
+            speechRefusalStopText(reason, appleGranted, this.#machine),
+            true,
+          );
         }
       }
       return false;
@@ -1252,11 +1325,11 @@ export class LiveAgentSessions {
         live.pipe.notify({
           op: "state",
           state: "idle",
-          label: speechUnavailableText(error).slice(0, 120),
+          label: speechUnavailableText(error, true, this.#machine).slice(0, 120),
         });
       }
     } else {
-      void this.#micStop(live, speechRefusalStopText(reason, false), true);
+      void this.#micStop(live, speechRefusalStopText(reason, false, this.#machine), true);
     }
   }
 
@@ -1490,7 +1563,12 @@ export class LiveAgentSessions {
 
   async #newGrant(live: Live, mode: LiveAgentMode): Promise<LiveAgentGrant | null> {
     const previous = live.grants.grant?.session;
-    const grant = await this.#deps.server.startSession(mode, live.controller.signal, previous);
+    // A PC grant must say windows: the server checks it for its whole life with the PC's rules
+    // (a one-app PC share read as a Mac share is revoked at the first check).
+    const grant =
+      this.#platform === "windows"
+        ? await this.#deps.server.startSession(mode, live.controller.signal, previous, "windows")
+        : await this.#deps.server.startSession(mode, live.controller.signal, previous);
     // A grant issued but never kept is ended at once, so no live session is left behind (M-07).
     const drop = () => {
       if (grant.ok) void this.#deps.server.endSession(grant.value.session).catch(() => undefined);
@@ -1504,21 +1582,22 @@ export class LiveAgentSessions {
       this.#deps.notify(
         grant.error === "consent_required"
           ? "Confirm who receives the screen in Settings first."
-          : (recovery ?? "This Mac's Persi service did not allow the session."),
+          : (recovery ?? `This ${this.#machine}'s Persi service did not allow the session.`),
       );
       return null;
     }
     // A grant for another mode than asked would start the helper wider than the person chose,
     // and a mode change would never settle: it is never used.
     if (grant.value.mode !== mode) {
-      this.#deps.notify("This Mac's Persi service did not allow the session.");
+      this.#deps.notify(`This ${this.#machine}'s Persi service did not allow the session.`);
       return drop();
     }
     let config = live.config;
     // Refuse a new scope even if the server also changed the settings version while starting.
     if (
-      (config && !sameLiveAgentShare(config.share, grant.value.share)) ||
-      (live.grants.grant && !sameLiveAgentShare(live.grants.grant.share, grant.value.share))
+      (config && !sameLiveAgentShare(config.share, grant.value.share, this.#platform)) ||
+      (live.grants.grant &&
+        !sameLiveAgentShare(live.grants.grant.share, grant.value.share, this.#platform))
     ) {
       this.#deps.notify(SETTINGS_CHANGED);
       return drop();
@@ -1543,25 +1622,32 @@ export class LiveAgentSessions {
           this.#localSpeech,
           this.#liveFor(live),
           this.#planFor(live),
+          this.#platform,
         ) !== live.speech
       ) {
         this.#deps.notify(SETTINGS_CHANGED);
         return drop();
       }
     }
-    if (!sameLiveAgentShare(config.share, grant.value.share)) {
+    if (!sameLiveAgentShare(config.share, grant.value.share, this.#platform)) {
       this.#deps.notify(SETTINGS_CHANGED);
       return drop();
     }
-    if (!consentCovers(config, grant.value.recipients)) {
+    if (!consentCovers(config, grant.value.recipients, [], this.#platform)) {
       this.#deps.notify("Confirm who receives the screen in Settings first.");
       return drop();
     }
     // OpenAI speech sends the microphone too: the consent on file must name who hears it.
     const audio = live.probe
       ? []
-      : speechAudioRecipients(config, this.#cloudSpeech, this.#liveFor(live), this.#planFor(live));
-    if (!consentCovers(config, grant.value.recipients, audio)) {
+      : speechAudioRecipients(
+          config,
+          this.#cloudSpeech,
+          this.#liveFor(live),
+          this.#planFor(live),
+          this.#platform,
+        );
+    if (!consentCovers(config, grant.value.recipients, audio, this.#platform)) {
       this.#deps.notify(
         audio.includes(LIVE_AGENT_LIVE_AUDIO_RECIPIENT)
           ? "Confirm in Settings that OpenAI GPT-Live receives your voice first."
@@ -1592,7 +1678,7 @@ export class LiveAgentSessions {
         if (checked?.error === "stopped" || checked?.error === "cancelled") return this.#stop(live);
         return this.#startupFailed(
           live,
-          "Jarvis couldn't check this Mac's permissions. Check Settings and try again.",
+          `Jarvis couldn't check this ${this.#machine}'s permissions. Check Settings and try again.`,
         );
       }
       live.permissions = checked.permissions;
@@ -1734,6 +1820,9 @@ export class LiveAgentSessions {
           this.stop();
         },
         installedApp: installedMacApp,
+        // The helper's platform, checked at hello: the PC's safety rules, chords, names and paths.
+        // A Mac loop gets none, so every Mac reading stays as it was.
+        ...(this.#platform === "windows" ? { platform: this.#platform } : {}),
         capabilities: live.capabilities,
         server: this.#deps.server,
         grants: live.grants,
@@ -1798,7 +1887,7 @@ export class LiveAgentSessions {
     const held = this.#deps.talkShortcut ? this.#deps.talkShortcut() : live.config?.shortcut;
     const talkShortcut =
       live.capabilities.includes("talkShortcut") && live.config && held
-        ? canonicalAccelerator(held, "darwin")
+        ? canonicalAccelerator(held, this.#platform === "windows" ? "win32" : "darwin")
         : null;
     return talkShortcut && /^(?:[A-Za-z0-9]+\+)+[A-Za-z0-9]+$/.test(talkShortcut)
       ? talkShortcut
@@ -1828,8 +1917,10 @@ export class LiveAgentSessions {
     if (!live.probe && error !== "stopped" && error !== "cancelled")
       this.#deps.notify(
         error === "no_permission"
-          ? START_NO_PERMISSION
-          : "Jarvis couldn't start the Mac helper. Try again.",
+          ? this.#platform === "windows"
+            ? START_NO_PERMISSION_PC
+            : START_NO_PERMISSION
+          : `Jarvis couldn't start the ${this.#machine} helper. Try again.`,
       );
     return false;
   }
@@ -1860,7 +1951,9 @@ export class LiveAgentSessions {
         if (ready === "changed") continue;
         if (ready === "over") {
           // Stay in the mode that works; a later choice or permission tries again.
-          this.#deps.notify("That mode needs permissions this Mac has not given Persi yet.");
+          this.#deps.notify(
+            `That mode needs permissions this ${this.#machine} has not given Persi yet.`,
+          );
           return;
         }
         const grant = await this.#grant(live, want);

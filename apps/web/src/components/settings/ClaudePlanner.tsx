@@ -16,6 +16,8 @@ import { Input } from "../ui/input";
 import {
   CLAUDE_CONNECTION_PROBLEMS as problems,
   liveAgentErrorText,
+  liveAgentPlatform,
+  platformTx,
   type HandsBridge,
 } from "./liveAgentBridge";
 import { friendlyModel } from "./liveAgentDeciderText";
@@ -55,6 +57,8 @@ export function ClaudePlanner({
   onSelect: (patch: LiveAgentConfigPatch | null) => void;
 }) {
   const tx = useTx();
+  // The bridge's helper names the machine: "this PC" on Windows, the Mac text unchanged.
+  const platform = liveAgentPlatform(bridge);
   const keyId = useId();
   const [key, setKey] = useState("");
   const [models, setModels] = useState<string[]>([]);
@@ -95,7 +99,7 @@ export function ClaudePlanner({
               )
             : reply.error === "key_rejected"
               ? tx(problems.key_rejected)
-              : liveAgentErrorText(reply.error, tx),
+              : liveAgentErrorText(reply.error, tx, platform),
         );
       if (reply.value.check !== "connection") return setError(tx(problems.not_compatible));
       const { code, models } = reply.value;
@@ -115,14 +119,14 @@ export function ClaudePlanner({
       if (!eligible.length) return setError(tx(problems.model_missing));
       setModels(eligible);
     } catch {
-      setError(liveAgentErrorText("unavailable", tx));
+      setError(liveAgentErrorText("unavailable", tx, platform));
     } finally {
       setChecking(false);
     }
   }
 
   const problem = !bridge.routeCheck
-    ? tx("Update Persi on this Mac to list Claude models.")
+    ? platformTx(tx, platform)("Update Persi on this Mac to list Claude models.")
     : error ||
       (key && (!isAnthropicApiKey(typed) || !request)
         ? tx("Use an Anthropic API key from Console. A Claude Code sign-in won’t work here.")

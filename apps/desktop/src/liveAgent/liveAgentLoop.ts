@@ -52,7 +52,6 @@ import * as NodeCrypto from "node:crypto";
 import {
   compactName,
   genericKind,
-  matchApp,
   spokenName,
   type AppEntry,
   type FolderEntry,
@@ -148,6 +147,7 @@ import {
   type PreferenceAccess,
 } from "./jarvisPreferences.ts";
 import type { LiveAgentPlanTier } from "@specweave-studio/shared/liveAgent/planStatus";
+import type { LiveAgentPlatform } from "@specweave-studio/shared/liveAgent/platform";
 import {
   LIVE_AGENT_MAX_PLACE,
   LIVE_AGENT_MAX_SCROLL_PX,
@@ -215,6 +215,7 @@ import {
   needsRiskScore,
   typedAfterPress,
   reachableElements,
+  WINDOWS_CONFIRM_KIND_IDS,
   type Assessment,
   type SafetyContext,
   type SafetyDrop,
@@ -261,6 +262,7 @@ import {
   type FileReader,
 } from "./liveAgentFiles.ts";
 import type { HelperRequestBody, ReplyFor } from "./LiveAgentPipe.ts";
+import { matchAppOn, onThisMachine } from "./liveAgentApps.ts";
 import {
   answerWindow,
   askWindow,
@@ -646,6 +648,12 @@ export interface LoopDeps {
    * in memory only, so it outlives one helper; no follow-up rule runs without it.
    */
   readonly followUp?: RecentTargets;
+  /**
+   * The helper's platform as its hello said: macOS when left out. A PC loop checks its steps with
+   * the Windows safety rules and one-app chords, names apps by app id, reads drive paths and
+   * tells the planner it plans for a PC.
+   */
+  readonly platform?: LiveAgentPlatform;
 }
 
 // A late application name is an answer, never a planner request. Keep only one-use
@@ -987,15 +995,31 @@ export const WITHHELD_TEXT: Readonly<Record<WithheldReason, string>> = {
   shared_app_away: "I can't see the app you chose right now.",
 };
 
-function withheldText(reason: WithheldReason, share: LiveAgentShare | undefined): string {
+/**
+ * What a PC says where its words differ: the reasons only a Windows helper gives (design 7.2),
+ * and the lock screen, which names the PC. Every other reason reads as on the Mac.
+ */
+export const WITHHELD_TEXT_PC: Readonly<Partial<Record<string, string>>> = {
+  locked: "This PC is locked. Unlock it and ask again.",
+  elevated_front: "Persi Jarvis can't see or use a window that runs as administrator.",
+  secure_desktop: "A Windows security prompt is open, so I can't look. Finish it and ask again.",
+};
+
+function withheldText(
+  reason: WithheldReason,
+  share: LiveAgentShare | undefined,
+  platform: LiveAgentPlatform = "macos",
+): string {
   const name = share?.kind === "app" && spokenName(share.name);
   if (name && reason === "other_app") return `I'm only using ${name}.`;
   if (name && reason === "shared_app_away") return `I can't see ${name} right now.`;
+  // A Windows reason reaches here only from a helper whose hello said `platform: "windows"`.
+  if (platform === "windows") return WITHHELD_TEXT_PC[reason] ?? WITHHELD_TEXT[reason];
   return WITHHELD_TEXT[reason];
 }
 
 /** Keep even local commands and prefetched checks inside the helper's one-app scope. */
-function leavesApp(command: AgentCommand): boolean {
+function leavesApp(command: AgentCommand, platform: LiveAgentPlatform = "macos"): boolean {
   switch (command.verb) {
     case "open":
     case "openFile":
@@ -1009,8 +1033,8 @@ function leavesApp(command: AgentCommand): boolean {
     case "press":
       // A chord's second key can leave the app too.
       return (
-        chordLeavesSharedApp(command.keys) ||
-        (command.then !== undefined && chordLeavesSharedApp(command.then.keys))
+        chordLeavesSharedApp(command.keys, platform) ||
+        (command.then !== undefined && chordLeavesSharedApp(command.then.keys, platform))
       );
     default:
       return false;
@@ -1692,8 +1716,16 @@ const LOCAL_SPEECH_WHY: Partial<Record<LiveAgentSpeechFallbackReason, string>> =
 export function speechFallbackText(
   reason: LiveAgentSpeechFallbackReason,
   appleSpeech = true,
+  platform: LiveAgentPlatform = "macos",
 ): string {
   const why = LOCAL_SPEECH_WHY[reason];
+  // A PC has no recognizer to take over (design 10): it says so and asks for typing.
+  if (platform === "windows") {
+    if (why) return `${why} Type your request instead.`;
+    return reason === "no_key"
+      ? "OpenAI speech has no key. Nothing was run. Type your request instead."
+      : "OpenAI speech did not answer. Nothing was run. Say it again or type it.";
+  }
   if (why)
     return `${why} ${appleSpeech ? "Using speech recognition on this Mac." : "Allow Speech Recognition or type."}`;
   // Without Speech Recognition, the recognizer on this Mac did not hear this request either.
@@ -1709,6 +1741,7 @@ export function speechFallbackText(
 
 export class LiveAgentLoop {
   readonly #deps: LoopDeps;
+  readonly #platform: LiveAgentPlatform;
   readonly #share: LiveAgentShare | undefined;
   readonly #voice: VoiceIntent;
   #generation = 0;
@@ -1809,6 +1842,7 @@ export class LiveAgentLoop {
     requested: LiveAgentMode = mode,
   ) {
     this.#deps = deps;
+    this.#platform = deps.platform ?? "macos";
     this.#share = deps.grants.grant?.share;
     this.#mode = mode;
     this.#requested = requested;
@@ -1827,7 +1861,7 @@ export class LiveAgentLoop {
 
   #scopeCurrent(): boolean {
     const grant = this.#deps.grants.grant;
-    return !!grant && !!this.#share && sameLiveAgentShare(this.#share, grant.share);
+    return !!grant && !!this.#share && sameLiveAgentShare(this.#share, grant.share, this.#platform);
   }
 
   #inScope(bundleId: string): boolean {
@@ -1852,7 +1886,7 @@ export class LiveAgentLoop {
     const why = this.#outsideReason(reason) ?? reason;
     task.withheld = why;
     task.steps.push("refused");
-    await this.#say("exact", withheldText(why, this.#share), gen).catch(() => null);
+    await this.#say("exact", withheldText(why, this.#share, this.#platform), gen).catch(() => null);
     if (!this.#stale(gen)) this.#finish(task, "refused");
   }
 
@@ -2037,7 +2071,11 @@ export class LiveAgentLoop {
           if (this.#localSpeechNoted) return;
           this.#localSpeechNoted = true;
         }
-        this.#speechNote = speechFallbackText(event.reason, this.#deps.appleSpeech?.() ?? true);
+        this.#speechNote = speechFallbackText(
+          event.reason,
+          this.#deps.appleSpeech?.() ?? true,
+          this.#platform,
+        );
         this.#speechNoteUntil = null;
         return;
       }
@@ -2195,7 +2233,7 @@ export class LiveAgentLoop {
             break;
           }
           if (
-            (this.#choice && answerChoice(action.text, this.#choice) !== null) ||
+            (this.#choice && answerChoice(action.text, this.#choice, this.#platform) !== null) ||
             (this.#testsAsk && answerRunTests(action.text, this.#testsAsk.options) !== null)
           ) {
             // Its final then runs from the start, as after a plan dropped quietly.
@@ -2245,7 +2283,8 @@ export class LiveAgentLoop {
               jarvisIntent(action.text) !== null ||
               this.#jarvisAssistantIntent(action.text) !== null ||
               showBar(action.text) ||
-              (task.choice !== null && answerChoice(action.text, task.choice) !== null) ||
+              (task.choice !== null &&
+                answerChoice(action.text, task.choice, this.#platform) !== null) ||
               (task.testsAsk !== null &&
                 answerRunTests(action.text, task.testsAsk.options) !== null) ||
               this.#followUpWords(action.text, task.targetChoice ?? null))
@@ -2799,6 +2838,8 @@ export class LiveAgentLoop {
         canNavigate,
         canMutate,
         barePersiContext,
+        // A PC names Persi's zoom and font shortcuts with Ctrl.
+        ...(this.#platform === "windows" ? { isMac: false } : {}),
         ...(this.#share
           ? {
               readFrontApp: async () => {
@@ -3012,7 +3053,7 @@ export class LiveAgentLoop {
         return this.#outside(task, gen);
       const indexed = this.#mode !== "guide" && this.#can("apps");
       const choice = task.choice;
-      const answer = indexed && choice ? answerChoice(task.text, choice) : null;
+      const answer = indexed && choice ? answerChoice(task.text, choice, this.#platform) : null;
       // "Open main.py", "open the main file": the project of the editor in front, on this Mac.
       // Settled before any open or site grammar, which would read "main.py" as a web address.
       // Words that run tests are never a file to open ("run the tests in this file").
@@ -3036,7 +3077,10 @@ export class LiveAgentLoop {
           !fileAsk.sure &&
           // Only the site grammar's words: "open up utils.py" or "switch to docs.rs" is no visit.
           matchSite(task.text) !== null &&
-          !(fileAsk.app !== null && namesEditor(fileAsk.app, await this.#appIndex(gen)));
+          !(
+            fileAsk.app !== null &&
+            namesEditor(fileAsk.app, await this.#appIndex(gen), this.#platform)
+          );
         if (this.#stale(gen) || task.finished) return;
         const look = await this.#observe(task, gen, "persi", false, undefined, {
           document: true,
@@ -3090,6 +3134,7 @@ export class LiveAgentLoop {
             pointer: null,
             frame: preflightFrame,
             nowMs: this.#deps.now(),
+            ...(this.#platform === "windows" ? { platform: this.#platform } : {}),
           }),
         );
       // A named launch needs only the app list. Other opens can build it alongside the look.
@@ -3240,6 +3285,8 @@ export class LiveAgentLoop {
           : {}),
         ...(this.#lastWindowAt === undefined ? {} : { lastWindowAtMs: this.#lastWindowAt }),
         nowMs: this.#deps.now(),
+        // A PC reads the browser by Windows app id and presses Ctrl and Alt chords, never Cmd.
+        ...(this.#platform === "windows" ? { platform: this.#platform } : {}),
       });
       let match = testWords ? null : matchInstant(task.text, instantContext(first));
       const visitOnly = (m: typeof match) =>
@@ -3297,7 +3344,7 @@ export class LiveAgentLoop {
       return null;
     if (apps === null || followUpOpen(text) === null) return null;
     // A near app name ("Photshop") means an app was meant: that answer stays as it was.
-    const match = matchApp(name, apps, "");
+    const match = matchAppOn(name, apps, "", this.#platform);
     return match.kind === "none" && match.nearest.length === 0 ? plan : null;
   }
 
@@ -3418,7 +3465,7 @@ export class LiveAgentLoop {
       // With one app shared, a protected app in front reads as any other app here too.
       const why = this.#outsideReason(listed.withheld) ?? listed.withheld;
       task.withheld = why;
-      return this.#windowMessage(task, withheldText(why, this.#share), gen);
+      return this.#windowMessage(task, withheldText(why, this.#share, this.#platform), gen);
     }
     // With one app shared, only that app's windows are offered or brought forward.
     const windows = listed.windows.filter((entry) => this.#inScope(entry.app.bundleId));
@@ -4332,6 +4379,9 @@ export class LiveAgentLoop {
       projects: () => this.#projectList(gen),
       folders: (query) => this.#folderSearch(gen, query),
       folderOpen: this.#can("folders"),
+      ...(this.#platform === "windows"
+        ? { platform: this.#platform, home: this.#deps.files?.home ?? "" }
+        : {}),
     };
   }
 
@@ -4347,6 +4397,7 @@ export class LiveAgentLoop {
       apps: () => this.#appIndex(gen),
       projects: () => this.#projectList(gen),
       fs: files?.reader ?? { kind: async () => null, read: async () => null },
+      ...(this.#platform === "windows" ? { platform: this.#platform } : {}),
     };
   }
 
@@ -4463,7 +4514,7 @@ export class LiveAgentLoop {
       await this.#say(
         "exact",
         reason
-          ? withheldText(this.#outsideReason(reason) ?? reason, this.#share)
+          ? withheldText(this.#outsideReason(reason) ?? reason, this.#share, this.#platform)
           : "I couldn't check whether it was safe to open that app. Try again.",
         gen,
       ).catch(() => null);
@@ -4670,9 +4721,11 @@ export class LiveAgentLoop {
       }
       // Never a request to switch apps: the helper already tried to look past Persi.
       task.withheld = reply.withheld;
-      await this.#say("exact", withheldText(reply.withheld, this.#share), gen).catch(
-        () => undefined,
-      );
+      await this.#say(
+        "exact",
+        withheldText(reply.withheld, this.#share, this.#platform),
+        gen,
+      ).catch(() => undefined);
       this.#finish(task, reply.withheld === "stopped" ? "stopped" : "refused");
       return null;
     }
@@ -4942,15 +4995,13 @@ export class LiveAgentLoop {
       (line) => line.kind === "reject" && line.reason.startsWith("this Mac cannot "),
     );
     if (unable && unable.kind === "reject") {
-      // A spoken window place on a helper without `place`: said plainly, nothing moves.
+      // A spoken window place on a helper without `place`: said plainly, nothing moves. A PC
+      // says "This PC cannot ...".
       for (const line of results) this.#parsed(task, line);
       this.#history(task, unable, "refused", unable.reason);
       task.steps.push("refused");
-      await this.#say(
-        "exact",
-        `${unable.reason[0]!.toUpperCase()}${unable.reason.slice(1)}.`,
-        gen,
-      ).catch(() => null);
+      const said = onThisMachine(unable.reason, this.#platform);
+      await this.#say("exact", `${said[0]!.toUpperCase()}${said.slice(1)}.`, gen).catch(() => null);
       if (!this.#stale(gen) && !task.finished) this.#finish(task, "refused");
       return;
     }
@@ -5234,6 +5285,8 @@ export class LiveAgentLoop {
       ...(task.drawingApps && task.drawingApps.length > 0
         ? { drawingApps: [...task.drawingApps] }
         : {}),
+      // Only a helper whose hello said Windows: the server then plans with the PC prompt.
+      ...(this.#platform === "windows" ? { platform: "windows" as const } : {}),
     };
     this.#state("thinking", task.text);
     // t98: a scroll waits for the next line, so scrolls in a row at one point run as one.
@@ -5934,7 +5987,7 @@ export class LiveAgentLoop {
       grant.decider === "off" ||
       !needsRiskScore(line.command) ||
       !this.#inScope(turn.obs.app.bundleId) ||
-      (grant.share.kind === "app" && leavesApp(line.command))
+      (grant.share.kind === "app" && leavesApp(line.command, this.#platform))
     )
       return null;
     const command = decideLine(line, scored);
@@ -6001,7 +6054,7 @@ export class LiveAgentLoop {
       this.#share?.kind === "app" &&
       (line.kind === "openFolder" ||
         line.kind === "handoff" ||
-        (line.kind === "command" && leavesApp(line.command)))
+        (line.kind === "command" && leavesApp(line.command, this.#platform)))
     ) {
       turn.halted = true;
       turn.abort.abort();
@@ -6187,7 +6240,10 @@ export class LiveAgentLoop {
       this.#halt(
         task,
         turn,
-        "This Mac cannot open folders by name yet. Say so in one line and write done.",
+        onThisMachine(
+          "This Mac cannot open folders by name yet. Say so in one line and write done.",
+          this.#platform,
+        ),
         "refused",
       );
       return null;
@@ -6751,14 +6807,15 @@ export class LiveAgentLoop {
     if (command.verb !== "open" || reason !== "app_not_found") return "";
     const index = await this.#appIndex(gen);
     if (!index) return "";
-    const match = matchApp(command.name, index);
+    const match = matchAppOn(command.name, index, undefined, this.#platform);
     const names =
       match.kind === "one"
         ? [match.entry]
         : match.kind === "choose"
           ? match.entries
           : match.nearest;
-    if (names.length === 0) return " No app with a close name is on this Mac.";
+    if (names.length === 0)
+      return ` No app with a close name is on this ${this.#platform === "windows" ? "PC" : "Mac"}.`;
     return ` Apps with a close name: ${names.map((entry) => quoteName(entry.names[0] ?? "")).join(", ")}.`;
   }
 
@@ -6870,7 +6927,11 @@ export class LiveAgentLoop {
     });
     const frame = obs.window?.frame ?? null;
     const inside = frame ? within(end, frame) : null;
-    const files = FILE_MANAGERS.has(obs.app.bundleId.toLowerCase());
+    const appId = obs.app.bundleId.toLowerCase();
+    // A PC's file managers (File Explorer and the like) by the Mac kind the safety rules read.
+    const files = FILE_MANAGERS.has(
+      this.#platform === "windows" ? (WINDOWS_CONFIRM_KIND_IDS[appId] ?? appId) : appId,
+    );
     if (inside === true && !files) return { drop: fromTable() };
     if (!this.#can("hitTest")) {
       // Without a hit test the helper keeps a drag inside the observed window (`drag_other_app`).
@@ -6879,7 +6940,7 @@ export class LiveAgentLoop {
       this.#halt(
         task,
         turn,
-        "This Mac cannot check a drop outside the front window yet. Drag inside the window.",
+        `This ${this.#platform === "windows" ? "PC" : "Mac"} cannot check a drop outside the front window yet. Drag inside the window.`,
         "refused",
       );
       return null;
@@ -6957,7 +7018,7 @@ export class LiveAgentLoop {
     const command = line.command;
     if (
       !this.#inScope(turn.obs.app.bundleId) ||
-      (this.#share?.kind === "app" && leavesApp(command))
+      (this.#share?.kind === "app" && leavesApp(command, this.#platform))
     )
       return this.#outside(task, gen);
     if (
@@ -7126,17 +7187,17 @@ export class LiveAgentLoop {
       ...(task.typedSoFar ? { typedSoFar: task.typedSoFar } : {}),
       speculative: task.speculative,
     };
-    let assessment: Assessment = assessCommand(command, context);
+    let assessment: Assessment = assessCommand(command, context, this.#platform);
     if (assessment.verdict === "allow" && (task.corrected || declines(task.text))) {
       // Words that take something back, or a step the corrective turn pushed for, never waive a
       // close, quit or sign-in pill: read with no request words, those kinds always ask.
-      const unwaived = assessCommand(command, { ...context, task: "" });
+      const unwaived = assessCommand(command, { ...context, task: "" }, this.#platform);
       if (unwaived.verdict !== "allow") assessment = unwaived;
     }
     // A high score adds a pill to any step that is not plainly harmless, named or not, and a
     // missing score adds one to the same steps: an enabled check that did not answer grants
     // nothing (AC-16).
-    const counts = scoreCounts(command, context);
+    const counts = scoreCounts(command, context, this.#platform);
     // Only a model turn is scored: an instant command never calls a model (H4, AC-16).
     // A pointer step that reached here with no score started (a retry on a new look, a part of
     // handwriting) is scored now, exactly as a first attempt is: no path skips the check.

@@ -32,17 +32,35 @@
  * A decision score can only add a confirmation (`mergeRisk`), and only for a step that is not
  * plainly harmless (`scoreCounts`); it never removes a deny or confirm. A missing score adds one
  * only to a step that could plausibly be of a kept kind (`couldBeKept`).
+ *
+ * On Windows (`assessCommand` with `platform: "windows"`, increment 1954) the deny rules also know
+ * the Windows protected apps, terminals, terminal hosts and code editors by app id and name; every
+ * macOS rule still applies there. Alt with one letter or digit is a menu or dialog accelerator
+ * there, not a character, so it asks; so do Alt alone and F10, which open the menu bar, and a
+ * letter while focus is on a menu or a dialog's button (`windowsAccelerator`).
  */
-import { DENYLIST_BUNDLE_IDS, PERSI_BUNDLE_PREFIXES, isDeniedApp } from "./protectedApps.ts";
+import {
+  DENYLIST_BUNDLE_IDS,
+  PERSI_BUNDLE_PREFIXES,
+  isDeniedApp,
+  isDeniedWindowsApp,
+  isWindowsTerminalApp,
+} from "./protectedApps.ts";
 export {
   DENYLIST_BUNDLE_IDS,
   PERSI_BUNDLE_PREFIXES,
   isDeniedApp,
   isPersiBundleId,
 } from "./protectedApps.ts";
-import { BROWSER_BUNDLE_IDS, isFolderEditor } from "./appNames.ts";
+import { BROWSER_BUNDLE_IDS, compactName, isFolderEditorOn } from "./appNames.ts";
 import { MODIFIER_KEYS as MODIFIER_LIST, type LineResult } from "./commandLines.ts";
-import { LIVE_AGENT_RISK_CONFIRM, type AgentCommand, type WindowAction } from "./protocol.ts";
+import type { LiveAgentPlatform } from "./platform.ts";
+import {
+  LIVE_AGENT_RISK_CONFIRM,
+  windowsAppId,
+  type AgentCommand,
+  type WindowAction,
+} from "./protocol.ts";
 import { strokesBox } from "./strokes.ts";
 
 export type Verdict = "allow" | "confirm" | "deny" | "hold";
@@ -301,6 +319,373 @@ export function isDeniedAppName(raw: string): boolean {
     /^persi\b/.test(name) ||
     PERSI_BUNDLE_PREFIXES.some((prefix) => name.startsWith(lower(prefix)))
   );
+}
+
+// Windows (increment 1954). The Windows helper names an app by `windowsAppId` (`cmd.exe`), where
+// the Mac helper names it by bundle id. The rules below add the Windows ids to the Mac ones when
+// `assessCommand` is given `platform: "windows"`; with the macOS default nothing changes.
+
+/**
+ * Editors with an integrated terminal on Windows, as `TERMINAL_HOST_BUNDLE_IDS` on macOS. The
+ * `terminalHostsWindows` section of fixtures.json holds the same list.
+ */
+export const WINDOWS_TERMINAL_HOST_APP_IDS: ReadonlySet<string> = new Set([
+  "code.exe",
+  "code---insiders.exe",
+  "vscodium.exe",
+  "cursor.exe",
+  "windsurf.exe",
+]);
+
+/** Windows display names of protected apps or terminals that are not their executable's name. */
+export const WINDOWS_DENIED_APP_NAMES: ReadonlySet<string> = new Set([
+  "command prompt",
+  "windows powershell",
+  "windows powershell (x86)",
+  "windows powershell ise",
+  "windows powershell ise (x86)",
+  "powershell ise",
+  "powershell 7",
+  "windows terminal",
+  "windows terminal preview",
+  "git bash",
+  "git cmd",
+  "credential manager",
+  "settings",
+  "windows settings",
+]);
+
+/**
+ * Any name Windows shows for a command shell: every Command Prompt and PowerShell shortcut
+ * ("Developer Command Prompt for VS 2022", "Developer PowerShell for VS", "PowerShell 7 (x64)"),
+ * a WSL distribution's Start entry ("Ubuntu 22.04 LTS", "openSUSE Leap 15.6", "Kali Linux") and
+ * the Cygwin, MSYS2 and MinGW shells.
+ */
+const WINDOWS_SHELL_NAME =
+  /\b(?:command prompt|powershell)\b|^(?:ubuntu|debian|kali linux|opensuse|suse linux enterprise|sles|oracle ?linux|almalinux|fedora ?remix|pengwin|alpine wsl|arch ?wsl|cygwin(?:64)?|msys2|mingw(?:32|64)?|ucrt64|clang64)\b/;
+
+/**
+ * Terminals and shells by Windows app id that the shared list (`WINDOWS_TERMINAL_APP_IDS`) does not
+ * hold yet. That list is pinned equal to the Windows helper's and to fixtures.json, so these ids
+ * wait here, read by every rule `isWindowsShellApp` serves, until all three gain them; then this
+ * list empties. Each id is `windowsAppId` of the executable (`powershell_ise.exe` reads as
+ * `powershell-ise.exe`).
+ */
+export const WINDOWS_PENDING_TERMINAL_APP_IDS: ReadonlySet<string> = new Set([
+  "git-bash.exe",
+  "git-cmd.exe",
+  "mintty.exe",
+  "sh.exe",
+  "zsh.exe",
+  "fish.exe",
+  "nu.exe",
+  "powershell-ise.exe",
+  "alacritty.exe",
+  "wezterm.exe",
+  "wezterm-gui.exe",
+  "kitty.exe",
+  "warp.exe",
+  "hyper.exe",
+  "ghostty.exe",
+  "tabby.exe",
+  "rio.exe",
+  "cmder.exe",
+  "conemu.exe",
+  "conemu64.exe",
+  "mobaxterm.exe",
+  "putty.exe",
+  "termius.exe",
+  "msys2.exe",
+  "mingw32.exe",
+  "mingw64.exe",
+  "ucrt64.exe",
+  "clang64.exe",
+  "ubuntu.exe",
+  "ubuntu1804.exe",
+  "ubuntu2004.exe",
+  "ubuntu2204.exe",
+  "ubuntu2404.exe",
+  "debian.exe",
+  "kali.exe",
+  "opensuse-tumbleweed.exe",
+  "opensuse-leap-15.6.exe",
+  "sles-15-sp6.exe",
+  "alpine.exe",
+  "arch.exe",
+  "fedoraremix.exe",
+  "pengwin.exe",
+  "oraclelinux-9-1.exe",
+  "almalinux9.exe",
+  "xonsh.exe",
+  "elvish.exe",
+  "tcsh.exe",
+  "ksh.exe",
+  "dash.exe",
+  "busybox.exe",
+  "xshell.exe",
+  "securecrt.exe",
+  "fluentterminal.app.exe",
+  "mremoteng.exe",
+  "bvterm.exe",
+  "kitty-portable.exe",
+]);
+
+/**
+ * WSL launchers the Store names by version, by app id: `ubuntu2204.exe`, `opensuse-leap-15.6.exe`,
+ * `sles-15-sp6.exe`, `oraclelinux-9-1.exe`, `almalinux9.exe`. A new release keeps its family's
+ * shape, so these match where the list above names one release of each.
+ */
+const WINDOWS_WSL_LAUNCHER_ID =
+  /^(?:ubuntu\d*(?:-?lts)?|opensuse-[a-z0-9.-]+|sles-[a-z0-9.-]+|oraclelinux[a-z0-9.-]*|almalinux[a-z0-9.-]*)\.exe$/;
+
+/**
+ * A terminal or shell on Windows by app id: the shared list, the ids waiting to join it and the
+ * versioned WSL launchers.
+ */
+export function isWindowsShellApp(appId: string): boolean {
+  const id = lower(appId);
+  return (
+    isWindowsTerminalApp(id) ||
+    WINDOWS_PENDING_TERMINAL_APP_IDS.has(id) ||
+    WINDOWS_WSL_LAUNCHER_ID.test(id)
+  );
+}
+
+/**
+ * Whether `open`, `openFolder`, `openFile` or `visit` names an app Persi Jarvis never opens on
+ * Windows: a protected app, Persi or a terminal, by app id (`cmd.exe`), by executable name with or
+ * without `.exe` or a folder path (`PowerShell`, `C:\Windows\System32\cmd.exe`), by the name
+ * Windows shows (`Windows Terminal`), or by a name the macOS rules deny once `.exe` is dropped
+ * (`alacritty.exe`).
+ */
+export function isDeniedWindowsAppName(raw: string): boolean {
+  const name = raw
+    .trim()
+    .replace(/^["'\u201c\u2018]+|["'\u201d\u2019]+$/g, "")
+    .replace(/[\\/]+$/, "")
+    .split(/[\\/]/)
+    .pop()!
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  if (name === "") return false;
+  if (WINDOWS_DENIED_APP_NAMES.has(name) || WINDOWS_SHELL_NAME.test(name)) return true;
+  const bare = name.replace(/\.exe$/, "");
+  if (bare !== "" && isDeniedAppName(bare)) return true;
+  return [windowsAppId(`${bare}.exe`), `${compactName(bare)}.exe`].some(
+    (id) => id !== null && (isDeniedWindowsApp(id) || isWindowsShellApp(id)),
+  );
+}
+
+/** The app-id checks of `assessCommand` for one platform. macOS: exactly the Mac lists. */
+interface AppRules {
+  /** Never acts in it: a denylisted app or Persi. */
+  readonly denied: (id: string) => boolean;
+  /** A terminal or shell: never types, presses, clicks, scrolls, drags or draws in it. */
+  readonly terminal: (id: string) => boolean;
+  /** An editor with an integrated terminal. */
+  readonly terminalHost: (id: string) => boolean;
+  /** A name `open`, `arrange` or `visit` may never launch or arrange. */
+  readonly deniedName: (name: string) => boolean;
+  /** An app id `openFolder` may never open a folder in. */
+  readonly deniedFolderApp: (id: string) => boolean;
+  /** An app `openFile` may open a file in: a code editor that is neither denied nor a terminal. */
+  readonly fileEditor: (id: string) => boolean;
+}
+
+const MAC_APP_RULES: AppRules = {
+  denied: isDeniedApp,
+  terminal: (id) => isTerminalApp(id),
+  terminalHost: (id) => TERMINAL_HOST_BUNDLE_IDS.has(lower(id)),
+  deniedName: isDeniedAppName,
+  deniedFolderApp: (id) => isDeniedApp(id) || isDeniedAppName(id),
+  fileEditor: (id) => !isDeniedApp(id) && !isTerminalApp(id) && isFolderEditorOn(id),
+};
+
+// Windows keeps every Mac check (deny only adds) and adds the Windows ids and names.
+const WINDOWS_APP_RULES: AppRules = {
+  denied: (id) => isDeniedApp(id) || isDeniedWindowsApp(id),
+  terminal: (id) => isTerminalApp(id) || isWindowsShellApp(id),
+  terminalHost: (id) =>
+    TERMINAL_HOST_BUNDLE_IDS.has(lower(id)) || WINDOWS_TERMINAL_HOST_APP_IDS.has(lower(id)),
+  deniedName: (name) => isDeniedAppName(name) || isDeniedWindowsAppName(name),
+  deniedFolderApp: (id) =>
+    MAC_APP_RULES.deniedFolderApp(id) ||
+    isDeniedWindowsApp(id) ||
+    isWindowsShellApp(id) ||
+    isDeniedWindowsAppName(id),
+  fileEditor: (id) =>
+    !isDeniedApp(id) &&
+    !isTerminalApp(id) &&
+    !isDeniedWindowsApp(id) &&
+    !isWindowsShellApp(id) &&
+    !isDeniedWindowsAppName(id) &&
+    isFolderEditorOn(id, "windows"),
+};
+
+const appRulesFor = (platform: LiveAgentPlatform): AppRules =>
+  platform === "windows" ? WINDOWS_APP_RULES : MAC_APP_RULES;
+
+/**
+ * Windows apps of the kinds the confirm rules know by bundle id, each under the bundle id of the
+ * same app or kind on macOS: messaging and mail apps (Return or Space can send, an unnamed click is
+ * not trusted, a drop sends), file managers (a drag moves files, a stroke is never drawn) and
+ * browsers (a page's fields carry no reliable name, the address bar and tabs take no drop).
+ * `assessCommand`, `couldBeKept` and `scoreCounts` with `platform: "windows"` read the step's app
+ * and drop app through it, so a PC asks wherever a Mac asks. None of these is a protected app, a
+ * terminal or a terminal host on either platform, so no deny rule reads them differently.
+ */
+export const WINDOWS_CONFIRM_KIND_IDS: Readonly<Record<string, string>> = {
+  "slack.exe": "com.tinyspeck.slackmacgap",
+  "discord.exe": "com.hnc.discord",
+  "telegram.exe": "org.telegram.desktop",
+  "whatsapp.exe": "net.whatsapp.whatsapp",
+  "whatsapp-root.exe": "net.whatsapp.whatsapp",
+  "signal.exe": "org.whispersystems.signal-desktop",
+  "teams.exe": "com.microsoft.teams",
+  "ms-teams.exe": "com.microsoft.teams2",
+  "outlook.exe": "com.microsoft.outlook",
+  "olk.exe": "com.microsoft.outlook",
+  "hxoutlook.exe": "com.apple.mail",
+  "spark-desktop.exe": "com.readdle.sparkdesktop",
+  "explorer.exe": "com.apple.finder",
+  "files.exe": "com.apple.finder",
+  "totalcmd.exe": "com.apple.finder",
+  "totalcmd64.exe": "com.apple.finder",
+  "dopus.exe": "com.apple.finder",
+  "xyplorer.exe": "com.apple.finder",
+  "msedge.exe": "com.microsoft.edgemac",
+  "chrome.exe": "com.google.chrome",
+  "chromium.exe": "org.chromium.chromium",
+  "firefox.exe": "org.mozilla.firefox",
+  "brave.exe": "com.brave.browser",
+  "opera.exe": "com.operasoftware.opera",
+  "vivaldi.exe": "com.vivaldi.vivaldi",
+  "arc.exe": "company.thebrowser.browser",
+};
+
+const windowsKindId = (id: string) => WINDOWS_CONFIRM_KIND_IDS[lower(id)] ?? id;
+
+/** The context the rules read on a PC: Windows app ids of a known kind under their Mac kind id. */
+function onPlatform(ctx: SafetyContext, platform: LiveAgentPlatform): SafetyContext {
+  if (platform !== "windows") return ctx;
+  const app = windowsKindId(ctx.app.bundleId);
+  const drop = ctx.drop ? windowsKindId(ctx.drop.app.bundleId) : null;
+  if (app === ctx.app.bundleId && (!ctx.drop || drop === ctx.drop.app.bundleId)) return ctx;
+  return {
+    ...ctx,
+    app: { ...ctx.app, bundleId: app },
+    ...(ctx.drop ? { drop: { ...ctx.drop, app: { ...ctx.drop.app, bundleId: drop! } } } : {}),
+  };
+}
+
+/**
+ * Windows chords with the meaning of a macOS chord the confirm rules know, as that chord: Alt+F4
+ * closes the window or quits the app (Cmd+Q), Ctrl+W and Ctrl+F4 close a window or tab (Cmd+W),
+ * Ctrl+V pastes (Cmd+V), and Alt+S in a mail app or a message composer sends the draft (Mail's
+ * Cmd+Shift+D; Outlook, new Outlook and Windows Mail send with Alt+S). As the Mac rules read any
+ * Cmd+V, Cmd+W or Cmd+Q, a paste or close chord with Shift or Alt added (Paste Special's
+ * Ctrl+Alt+V, Ctrl+Shift+F4) is read with those keys added to its twin. `ctx` is the context
+ * `onPlatform` gives, so a Windows mail app already carries its Mac kind id. The pill still names
+ * the chord pressed. Null for any other chord.
+ */
+function windowsChordAsMac(keys: readonly string[], ctx: SafetyContext): readonly string[] | null {
+  const only = (...wanted: string[]) =>
+    keys.length === wanted.length && wanted.every((key) => keys.includes(key));
+  const main = keys.filter((key) => !MODIFIER_KEYS.has(key));
+  const mods = keys.filter((key) => MODIFIER_KEYS.has(key));
+  // Shift and Alt are the only extras a paste or close chord may carry; Cmd and Fn are no PC keys.
+  if (
+    main.length === 1 &&
+    mods.every((key) => key === "ctrl" || key === "shift" || key === "alt")
+  ) {
+    const key = main[0]!;
+    const ctrl = mods.includes("ctrl");
+    const extra = mods.filter((mod) => mod !== "ctrl");
+    if (ctrl && key === "v") return ["cmd", ...extra, "v"];
+    if (ctrl && (key === "w" || key === "f4")) return ["cmd", ...extra, "w"];
+    if (!ctrl && key === "f4" && mods.includes("alt"))
+      return ["cmd", ...extra.filter((mod) => mod !== "alt"), "q"];
+  }
+  if (
+    only("alt", "s") &&
+    (MAIL_BUNDLE_IDS.has(lower(ctx.app.bundleId)) || composerFocused(ctx.focused))
+  )
+    return ["cmd", "shift", "d"];
+  return null;
+}
+
+/**
+ * Controls a PC lets a bare letter or digit activate by its access key: while focus is on a
+ * dialog's button, check box, radio button, tab or slider, "y" answers "&Yes" as Alt+Y does, and
+ * in an open menu a letter runs the item with that key. Text fields, lists and pages take the
+ * letter as typing.
+ */
+const WINDOWS_ACCESS_KEY_ROLES: ReadonlySet<string> = new Set([
+  "AXButton",
+  "AXCheckBox",
+  "AXRadioButton",
+  "AXTab",
+  "AXSlider",
+  "AXMenu",
+  "AXMenuBar",
+  "AXMenuBarItem",
+  "AXMenuItem",
+  "AXMenuButton",
+]);
+
+/**
+ * A press on a PC whose effect is a control nobody named, so it asks: Alt with one letter or digit
+ * and Shift at most (a menu or dialog accelerator: "&Yes" in a delete dialog answers to Alt+Y),
+ * Alt alone or F10 (each opens the menu bar, where the next letter runs an item; Shift+F10 opens
+ * the context menu), and one letter or digit while focus is on a menu or on a control
+ * `WINDOWS_ACCESS_KEY_ROLES` holds. Ctrl+Alt (AltGr) types a character and stays as it was.
+ */
+const windowsAccelerator = (keys: readonly string[], ctx: SafetyContext) => {
+  const main = keys.filter((key) => !MODIFIER_KEYS.has(key));
+  const shiftAtMost = (...also: string[]) =>
+    keys.every((key) => key === main[0] || key === "shift" || also.includes(key));
+  if (main.length === 0) return keys.includes("alt") && shiftAtMost("alt");
+  if (main.length !== 1) return false;
+  if (main[0] === "f10") return shiftAtMost();
+  if (!/^[a-z0-9]$/.test(main[0]!)) return false;
+  if (keys.includes("alt")) return shiftAtMost("alt");
+  const focused = ctx.focused;
+  return (
+    shiftAtMost() &&
+    focused !== null &&
+    !focused.isTextField &&
+    WINDOWS_ACCESS_KEY_ROLES.has(focused.role)
+  );
+};
+
+/**
+ * The confirm class on the helper's platform. On a PC a chord `windowsChordAsMac` knows is judged
+ * as its macOS twin, and the pill names the Enter key and the Recycle Bin where the Mac one names
+ * Return and the Trash.
+ */
+function confirmOn(
+  command: AgentCommand,
+  ctx: SafetyContext,
+  platform: LiveAgentPlatform,
+): Confirm | null {
+  if (platform !== "windows") return confirmClass(command, ctx);
+  const mac = command.verb === "press" ? windowsChordAsMac(command.keys, ctx) : null;
+  const confirm =
+    (command.verb === "press" && mac !== null
+      ? confirmClass({ ...command, keys: mac }, ctx)
+      : confirmClass(command, ctx)) ??
+    (command.verb === "press" && mac === null && windowsAccelerator(command.keys, ctx)
+      ? { reason: "activates a control", text: `Press ${command.keys.join("+")}` }
+      : null);
+  if (confirm === null) return null;
+  let text = confirm.text;
+  if (command.verb === "press" && mac !== null)
+    text = text.replace(mac.join("+"), command.keys.join("+"));
+  text = text
+    .replace(/^Press Return\b/, "Press Enter")
+    .replace(/ to the Trash$/, " to the Recycle Bin");
+  return text === confirm.text ? confirm : { ...confirm, text };
 }
 
 const MUTATING = new Set<AgentCommand["verb"]>([
@@ -1324,15 +1709,14 @@ const pressable = (element: SafetyTarget | null) =>
   !!element && /button|link|menuitem|checkbox|radio|popup|disclosure|tab$/i.test(element.role);
 
 /** The deny reason of a drag, or null. */
-function dragDeny(ctx: SafetyContext): string | null {
+function dragDeny(ctx: SafetyContext, apps: AppRules): string | null {
   if (signatureField(ctx)) return "signature_field";
   const drop = ctx.drop ?? null;
   if (drop) {
-    if (isDeniedApp(drop.app.bundleId)) return "never drags into this app";
+    if (apps.denied(drop.app.bundleId)) return "never drags into this app";
     if (
-      isTerminalApp(drop.app.bundleId) ||
-      (TERMINAL_HOST_BUNDLE_IDS.has(lower(drop.app.bundleId)) &&
-        (isTerminalFocus(drop.target) || !drop.target))
+      apps.terminal(drop.app.bundleId) ||
+      (apps.terminalHost(drop.app.bundleId) && (isTerminalFocus(drop.target) || !drop.target))
     )
       return "never drops into a terminal";
     if (secureRole(drop.target) || (drop.reachable ?? []).some(secureRole))
@@ -1341,7 +1725,7 @@ function dragDeny(ctx: SafetyContext): string | null {
     if (drop.inWindow && sameControl(ctx.target, drop.target) && pressable(ctx.target))
       return "use click";
   }
-  if (isTerminalApp(ctx.app.bundleId) && (!drop || drop.inWindow))
+  if (apps.terminal(ctx.app.bundleId) && (!drop || drop.inWindow))
     return "never drops into a terminal";
   return null;
 }
@@ -1417,8 +1801,9 @@ function dragConfirm(
 function drawDeny(
   command: Extract<AgentCommand, { verb: "draw" }>,
   ctx: SafetyContext,
+  apps: AppRules,
 ): string | null {
-  if (isTerminalApp(ctx.app.bundleId) || TERMINAL_HOST_BUNDLE_IDS.has(lower(ctx.app.bundleId)))
+  if (apps.terminal(ctx.app.bundleId) || apps.terminalHost(ctx.app.bundleId))
     return "never draws in a terminal";
   if (isSubmitSensitiveApp(ctx.app.bundleId)) return "never draws in a messaging app";
   // A stroke in a file manager drags files: a drawing is never how files move.
@@ -1488,31 +1873,41 @@ const POINTER_IN_TERMINAL = new Set<AgentCommand["verb"]>([
 
 /**
  * Deny first, then the partial-speech hold, then the confirm class. A held command is assessed
- * again on the final transcript.
+ * again on the final transcript. `platform` is the helper's: on Windows the deny rules also know
+ * the Windows protected apps, terminals and editors by app id and name (`AppRules`).
  */
-export function assessCommand(command: AgentCommand, ctx: SafetyContext): Assessment {
+export function assessCommand(
+  command: AgentCommand,
+  given: SafetyContext,
+  platform: LiveAgentPlatform = "macos",
+): Assessment {
+  const apps = appRulesFor(platform);
+  // A PC reads messaging, mail, file manager and browser ids as their Mac kind; macOS as given.
+  const ctx = onPlatform(given, platform);
   // Opening an app or a page brings another app forward and puts nothing into this one.
   const launches =
     command.verb === "open" ||
     command.verb === "visit" ||
     command.verb === "openFolder" ||
     command.verb === "openFile";
-  if (command.verb !== "wait" && !launches && isDeniedApp(ctx.app.bundleId))
+  if (command.verb !== "wait" && !launches && apps.denied(ctx.app.bundleId))
     return deny("never acts in this app");
   if (
     command.verb === "arrange" &&
-    (isTerminalApp(ctx.app.bundleId) || ctx.focused?.isSecure || command.apps.some(isDeniedAppName))
+    (apps.terminal(ctx.app.bundleId) ||
+      ctx.focused?.isSecure ||
+      command.apps.some((name) => apps.deniedName(name)))
   )
     return deny("cannot arrange these windows");
   // A window step posts no key, so a terminal host's unknown focus does not matter; a terminal
   // or a secure field still refuses it.
-  if (command.verb === "window" && (isTerminalApp(ctx.app.bundleId) || ctx.focused?.isSecure))
+  if (command.verb === "window" && (apps.terminal(ctx.app.bundleId) || ctx.focused?.isSecure))
     return deny("cannot change this window");
   if (
     command.verb === "place" &&
     (ctx.focused?.isSecure ||
       command.targets.some(
-        (target) => isDeniedApp(target.bundleId) || isTerminalApp(target.bundleId),
+        (target) => apps.denied(target.bundleId) || apps.terminal(target.bundleId),
       ))
   )
     return deny("cannot place these windows");
@@ -1522,48 +1917,36 @@ export function assessCommand(command: AgentCommand, ctx: SafetyContext): Assess
     if (check !== null) return deny("human_check");
   }
   if (command.verb === "drag") {
-    const why = dragDeny(ctx);
+    const why = dragDeny(ctx, apps);
     if (why) return deny(why);
   }
   if (command.verb === "draw") {
-    const why = drawDeny(command, ctx);
+    const why = drawDeny(command, ctx, apps);
     if (why) return deny(why);
   }
   // The helper refuses these at dispatch (`AgentRules.terminalRefusal`); refusing them here says
   // the rule before anything is sent. In a terminal a click selects or pastes (a middle click
   // pastes the selection) and a scroll moves its history; in an editor with an integrated
   // terminal a right or middle click can paste wherever the terminal's label is hidden.
-  if (POINTER_IN_TERMINAL.has(command.verb) && isTerminalApp(ctx.app.bundleId))
+  if (POINTER_IN_TERMINAL.has(command.verb) && apps.terminal(ctx.app.bundleId))
     return deny("never clicks or scrolls in a terminal");
-  if (
-    command.verb === "click" &&
-    command.button !== "left" &&
-    TERMINAL_HOST_BUNDLE_IDS.has(lower(ctx.app.bundleId))
-  )
+  if (command.verb === "click" && command.button !== "left" && apps.terminalHost(ctx.app.bundleId))
     return deny("never right or middle clicks in a terminal host");
-  if (command.verb === "open" && isDeniedAppName(command.name)) return deny("never opens this app");
+  if (command.verb === "open" && apps.deniedName(command.name)) return deny("never opens this app");
   // A folder opened in a terminal is a shell there; in a denied app it is that app.
-  if (
-    command.verb === "openFolder" &&
-    command.app !== null &&
-    (isDeniedApp(command.app) || isDeniedAppName(command.app))
-  )
+  if (command.verb === "openFolder" && command.app !== null && apps.deniedFolderApp(command.app))
     return deny("never opens this app");
-  if (command.verb === "visit" && command.app !== null && isDeniedAppName(command.app))
+  if (command.verb === "visit" && command.app !== null && apps.deniedName(command.app))
     return deny("never opens this app");
   // A file opens only in a code editor: a terminal, a launcher or a script runner could run it.
-  if (
-    command.verb === "openFile" &&
-    command.app !== null &&
-    (isDeniedApp(command.app) || isTerminalApp(command.app) || !isFolderEditor(command.app))
-  )
+  if (command.verb === "openFile" && command.app !== null && !apps.fileEditor(command.app))
     return deny("opens files only in a code editor");
   if (isMutating(command) && (secureRole(ctx.target) || (ctx.reachable ?? []).some(secureRole)))
     return deny("never acts on a secure field");
   if (TYPES_OR_PRESSES.has(command.verb)) {
     if (ctx.focused?.isSecure) return deny("never acts on a secure field");
-    if (isTerminalApp(ctx.app.bundleId)) return deny("never types or presses keys in a terminal");
-    if (TERMINAL_HOST_BUNDLE_IDS.has(lower(ctx.app.bundleId))) {
+    if (apps.terminal(ctx.app.bundleId)) return deny("never types or presses keys in a terminal");
+    if (apps.terminalHost(ctx.app.bundleId)) {
       // `type #N` aims at its target; `type` and `press` land where focus is, and the target is
       // where an earlier line of this turn moved it.
       if (isTerminalFocus(ctx.target) || isTerminalFocus(ctx.focused))
@@ -1623,7 +2006,7 @@ export function assessCommand(command: AgentCommand, ctx: SafetyContext): Assess
     if (shell) return deny(`typed text ${shell}`);
   }
   if (ctx.speculative) return { verdict: "hold", reason: "waiting for the end of speech" };
-  const confirm = confirmClass(command, ctx);
+  const confirm = confirmOn(command, ctx, platform);
   if (confirm)
     return {
       verdict: "confirm",
@@ -1642,6 +2025,15 @@ function preview(text: string, max: number): string {
   const flat = text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim();
   const chars = [...flat];
   return chars.length <= max ? flat : `${chars.slice(0, max - 1).join("")}…`;
+}
+
+/**
+ * The last part of a folder or file path. A macOS path starts with `/` and may hold `\` in a name;
+ * a Windows drive path (`C:\Users\me\notes.md`, `isWindowsFolderPath`) is split at `\`.
+ */
+function lastPathPart(path: string): string {
+  const separator = /^[A-Za-z]:\\/.test(path) ? "\\" : "/";
+  return path.slice(path.lastIndexOf(separator) + 1);
 }
 
 /** The pill names the app the step happens in, so two apps never show the same prompt. */
@@ -1694,15 +2086,11 @@ export function describeAction(command: AgentCommand, ctx: SafetyContext): strin
       return WINDOW_TEXT[command.action];
     case "open":
       return `Open ${quoteName(preview(command.name, 60))}`;
-    case "openFolder": {
-      const name = command.path.slice(command.path.lastIndexOf("/") + 1);
-      return `Open the folder ${quoteName(preview(name, 60))}`;
-    }
-    case "openFile": {
+    case "openFolder":
+      return `Open the folder ${quoteName(preview(lastPathPart(command.path), 60))}`;
+    case "openFile":
       // The file's own name only, never the rest of the path.
-      const name = command.path.slice(command.path.lastIndexOf("/") + 1);
-      return `Open the file ${quoteName(preview(name, 60))}`;
-    }
+      return `Open the file ${quoteName(preview(lastPathPart(command.path), 60))}`;
     case "visit": {
       const host = new URL(command.url).hostname.replace(/^www\./, "");
       return command.app === null
@@ -1777,7 +2165,12 @@ const MOVING_KEYS = new Set([
  * target could be anything, so it counts; plain navigation keys, a named control of no kept
  * kind, typing into an ordinary field and opening an app or page do not.
  */
-export function couldBeKept(command: AgentCommand, ctx: SafetyContext): boolean {
+export function couldBeKept(
+  command: AgentCommand,
+  given: SafetyContext,
+  platform: LiveAgentPlatform = "macos",
+): boolean {
+  const ctx = onPlatform(given, platform);
   if (keptTaskCategory(ctx) !== null) return true;
   if (isSubmitSensitiveApp(ctx.app.bundleId) || composerFocused(ctx.focused)) return true;
   // A drag or a drawing can also end on what its drop or its box meets.
@@ -1824,8 +2217,12 @@ export function couldBeKept(command: AgentCommand, ctx: SafetyContext): boolean 
  * harmless. An enabled check that did not answer validly grants nothing on any step this covers:
  * the step asks instead (AC-16).
  */
-export function scoreCounts(command: AgentCommand, ctx: SafetyContext): boolean {
-  if (couldBeKept(command, ctx)) return true;
+export function scoreCounts(
+  command: AgentCommand,
+  ctx: SafetyContext,
+  platform: LiveAgentPlatform = "macos",
+): boolean {
+  if (couldBeKept(command, ctx, platform)) return true;
   switch (command.verb) {
     case "click":
     case "pressElement":

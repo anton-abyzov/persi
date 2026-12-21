@@ -400,6 +400,10 @@
       "types": "./src/liveAgent/protocol.ts",
       "import": "./src/liveAgent/protocol.ts"
     },
+    "./liveAgent/platform": {
+      "types": "./src/liveAgent/platform.ts",
+      "import": "./src/liveAgent/platform.ts"
+    },
     "./liveAgent/voiceSession": {
       "types": "./src/liveAgent/voiceSession.ts",
       "import": "./src/liveAgent/voiceSession.ts"

@@ -13,8 +13,6 @@
 import {
   APP_ALIASES,
   compactName,
-  isFolderEditor,
-  matchApp,
   matchFolder,
   nameReply,
   nameWords,
@@ -42,9 +40,17 @@ import {
   isFolderPath,
   type AgentCommand,
   type LiveAgentFolderEntry,
+  type LiveAgentPlatform,
   type LiveAgentProject,
 } from "@specweave-studio/shared/liveAgent/protocol";
-import { isDeniedApp, isDeniedAppName } from "@specweave-studio/shared/liveAgent/safetyRules";
+
+import {
+  isDeniedEntryOn,
+  isFolderEditorOn,
+  matchAppOn,
+  onThisMachine,
+  sameAppId,
+} from "./liveAgentApps.ts";
 
 /** A question about a tie is answered only within this long, and only by the next request. */
 export const CHOICE_TTL_MS = 60_000;
@@ -75,6 +81,16 @@ export interface OpenLookup {
   readonly front: string;
   /** The helper opens folders (`folders` capability); without it a folder step is not settled. */
   readonly folderOpen: boolean;
+  /**
+   * The helper's platform: macOS when absent. On Windows apps are named by app id (`msedge.exe`),
+   * folders are drive paths and the protected apps are the Windows ones.
+   */
+  readonly platform?: LiveAgentPlatform;
+  /**
+   * The person's profile folder, Windows only: Desktop, Documents, Downloads and Pictures said by
+   * name open there when the helper's folder search does not name them itself.
+   */
+  readonly home?: string;
 }
 
 /** One step to run: a typed command and the line the history and the decider show. */
@@ -177,30 +193,33 @@ const desktopApp = (name: string) => {
   return DESKTOP_APP_SITES.has(compact) || APP_ALIASES[compact] !== undefined;
 };
 
-const deniedEntry = (entry: AppEntry) =>
-  isDeniedApp(entry.bundleId) || entry.names.some((name) => isDeniedAppName(name));
-
-function appStep(entry: AppEntry): OpenStepPlan {
+function appStep(entry: AppEntry, platform: LiveAgentPlatform): OpenStepPlan {
   return {
     command: { verb: "open", name: entry.bundleId },
     canonical: `open ${quoteText(spokenName(entry.names[0] ?? entry.bundleId))}`,
-    denied: deniedEntry(entry),
+    denied: isDeniedEntryOn(entry, platform),
     label: spokenName(entry.names[0] ?? entry.bundleId),
   };
 }
 
-function folderStep(path: string, app: AppEntry | null): OpenStepPlan {
+function folderStep(path: string, app: AppEntry | null, platform: LiveAgentPlatform): OpenStepPlan {
   const command: AgentCommand = { verb: "openFolder", path, app: app?.bundleId ?? null };
   // The history shows the folder's own name and the app's name, never the path or a bundle id.
-  const name = spokenName(path.slice(path.lastIndexOf("/") + 1));
+  const separator = platform === "windows" ? "\\" : "/";
+  const name = spokenName(path.slice(path.lastIndexOf(separator) + 1));
   return {
     command,
     canonical:
       app === null
         ? `open folder ${quoteText(name)}`
         : `open folder ${quoteText(name)} ${quoteText(spokenName(app.names[0] ?? app.bundleId))}`,
-    denied: app !== null && deniedEntry(app),
-    label: app === null ? "Finder" : spokenName(app.names[0] ?? app.bundleId),
+    denied: app !== null && isDeniedEntryOn(app, platform),
+    label:
+      app === null
+        ? platform === "windows"
+          ? "File Explorer"
+          : "Finder"
+        : spokenName(app.names[0] ?? app.bundleId),
   };
 }
 
@@ -213,15 +232,69 @@ export function folderQuery(name: string): string | null {
   return longest.length >= 2 ? longest.slice(0, LIVE_AGENT_MAX_FOLDER_QUERY) : null;
 }
 
-const projectEntries = (projects: readonly LiveAgentProject[]): FolderEntry[] =>
+/**
+ * A path in the helper's form: unchanged on macOS. On Windows a drive path written with forward
+ * slashes (`C:/Users/...`) gets backslashes; anything else is left for `isFolderPath` to refuse.
+ */
+export function helperPath(path: string, platform: LiveAgentPlatform = "macos"): string {
+  if (platform !== "windows" || typeof path !== "string") return path;
+  return /^[A-Za-z]:\//.test(path) ? path.replace(/\//g, "\\") : path;
+}
+
+const projectEntries = (
+  projects: readonly LiveAgentProject[],
+  platform: LiveAgentPlatform = "macos",
+): FolderEntry[] =>
   projects
-    .filter((project) => isFolderPath(project.path))
+    .map((project) => ({ ...project, path: helperPath(project.path, platform) }))
+    .filter((project) => isFolderPath(project.path, platform))
     .map((project) => ({ id: project.path, name: project.name, source: "project" as const }));
 
-const folderEntries = (folders: readonly LiveAgentFolderEntry[]): FolderEntry[] =>
+const folderEntries = (
+  folders: readonly LiveAgentFolderEntry[],
+  platform: LiveAgentPlatform = "macos",
+): FolderEntry[] =>
   folders
-    .filter((folder) => isFolderPath(folder.path))
+    .map((folder) => ({ ...folder, path: helperPath(folder.path, platform) }))
+    .filter((folder) => isFolderPath(folder.path, platform))
     .map((folder) => ({ id: folder.path, name: folder.name, source: "folder" as const }));
+
+/** The profile folders Windows names by these words, as they are named on disk. */
+export const WINDOWS_KNOWN_FOLDERS = ["Desktop", "Documents", "Downloads", "Pictures"] as const;
+
+/**
+ * The known folder a spoken folder name means on Windows ("my downloads", "the Documents
+ * folder"), under the profile folder, unless the helper's search already found that known folder
+ * itself (directly under the profile, or under the profile's OneDrive folder when it was moved
+ * there). Empty on macOS.
+ */
+export function knownFolderEntries(
+  name: string,
+  home: string | undefined,
+  found: readonly FolderEntry[],
+  platform: LiveAgentPlatform = "macos",
+): FolderEntry[] {
+  if (platform !== "windows" || home === undefined) return [];
+  const profile = helperPath(home, platform);
+  if (!isFolderPath(profile, platform)) return [];
+  const said = folderQuery(name);
+  const known = WINDOWS_KNOWN_FOLDERS.find((folder) => folder.toLowerCase() === said);
+  if (!known) return [];
+  const path = `${profile}\\${known}`;
+  if (!isFolderPath(path, platform)) return [];
+  // Only the known folder itself replaces it: one directly under the profile, or directly under a
+  // OneDrive folder of the profile. A folder of that name inside a project is offered beside it.
+  const base = profile.toLowerCase().replace(/\\+$/, "");
+  const parentOf = (id: string) => id.toLowerCase().slice(0, id.lastIndexOf("\\"));
+  const isKnown = (entry: FolderEntry) => {
+    if (entry.name.toLowerCase() !== said) return false;
+    const parent = parentOf(entry.id);
+    if (parent === base) return true;
+    const above = parent.slice(0, parent.lastIndexOf("\\"));
+    return above === base && /^onedrive\b/.test(parent.slice(parent.lastIndexOf("\\") + 1));
+  };
+  return found.some(isKnown) ? [] : [{ id: path, name: known, source: "folder" }];
+}
 
 type Ask = Extract<OpenPlan, { kind: "ask" }>;
 
@@ -248,10 +321,11 @@ function missing(
   what: "app" | "folder",
   name: string,
   match: Extract<NameMatch<AppEntry | FolderEntry>, { kind: "none" }>,
+  platform: LiveAgentPlatform = "macos",
 ): Ask {
   return {
     kind: "ask",
-    text: nameReply(what, name, match),
+    text: nameReply(what, name, match, platform),
     resolved: { kind: "none" },
     end: "not_found",
     choice: null,
@@ -303,6 +377,9 @@ export async function resolveOpen(
     parallel ? lookup.projects() : null,
   ]);
   if (apps === null) return { kind: "pass" };
+  const platform = lookup.platform ?? "macos";
+  const matchApp = (raw: string, index: readonly AppEntry[], front?: string) =>
+    matchAppOn(raw, index, front, platform);
   const steps: OpenStepPlan[] = [];
   let kind: OpenResolved["kind"] = "app";
   let tier: NameTier | undefined;
@@ -352,7 +429,10 @@ export async function resolveOpen(
               resolved: { kind: "none" },
               ...(desktopApp(step.name)
                 ? {
-                    missing: `${name.charAt(0).toUpperCase()}${name.slice(1)} isn't on this Mac, so I opened it in the browser.`,
+                    missing: onThisMachine(
+                      `${name.charAt(0).toUpperCase()}${name.slice(1)} isn't on this Mac, so I opened it in the browser.`,
+                      platform,
+                    ),
                   }
                 : {}),
             };
@@ -361,12 +441,12 @@ export async function resolveOpen(
           // "Open the Lincoln page", "open LinkedIn profile": a page on the web is not an app
           // this Mac lacks. The planner, which can see the screen, finds it.
           if (namesPageOnly(request, text)) return { kind: "pass", resolved: { kind: "none" } };
-          return missing("app", step.name, match);
+          return missing("app", step.name, match, platform);
         }
         entry = match.entry;
         worst(match.tier);
       }
-      steps.push(appStep(entry));
+      steps.push(appStep(entry, platform));
       continue;
     }
     if (!lookup.folderOpen) return { kind: "pass" };
@@ -379,7 +459,7 @@ export async function resolveOpen(
       (matchSite(text) !== null || (!step.noun && namesPageOnly(request, text)))
     ) {
       if (!step.noun || step.app !== null) return { kind: "pass", resolved: { kind: "none" } };
-      projects ??= projectEntries(prefetched ?? (await lookup.projects()));
+      projects ??= projectEntries(prefetched ?? (await lookup.projects()), platform);
       const exactFolder = matchFolder(step.name, projects);
       if (
         !(
@@ -398,18 +478,22 @@ export async function resolveOpen(
     }
     let folder = chosen.folder;
     if (!folder) {
-      projects ??= projectEntries(prefetched ?? (await lookup.projects()));
+      projects ??= projectEntries(prefetched ?? (await lookup.projects()), platform);
       let match = matchFolder(step.name, projects);
       if (match.kind === "none") {
         const query = folderQuery(step.name);
-        const found = query ? folderEntries(await lookup.folders(query)) : [];
+        const searched = query ? folderEntries(await lookup.folders(query), platform) : [];
+        const found = [
+          ...searched,
+          ...knownFolderEntries(step.name, lookup.home, searched, platform),
+        ];
         if (found.length > 0) match = matchFolder(step.name, [...projects, ...found]);
       }
       if (match.kind === "choose")
         return tie("folder", step.name, match, request, text, index, "folder", choices);
       if (match.kind === "none") {
         if (!request.strict || !step.noun) return { kind: "pass", resolved: { kind: "none" } };
-        return missing("folder", step.name, match);
+        return missing("folder", step.name, match, platform);
       }
       folder = match.entry;
       worst(match.tier);
@@ -421,15 +505,16 @@ export async function resolveOpen(
         return tie("app", step.app, match, request, text, index, "appFor", choices);
       if (match.kind === "none") {
         if (!request.strict) return { kind: "pass", resolved: { kind: "none" } };
-        return missing("app", step.app, match);
+        return missing("app", step.app, match, platform);
       }
       editor = match.entry;
       worst(match.tier);
     }
     if (!editor && step.app === null) {
-      // The editor in front opens it as a project; anything else opens it in Finder.
-      const front = apps.find((app) => app.bundleId === lookup.front);
-      editor = front && isFolderEditor(front.bundleId) ? front : null;
+      // The editor in front opens it as a project; anything else opens it in Finder (File
+      // Explorer on Windows).
+      const front = apps.find((app) => sameAppId(app.bundleId, lookup.front, platform));
+      editor = front && isFolderEditorOn(front.bundleId, platform) ? front : null;
     }
     // "Open VS Code and the billing project": the folder opens in that app, one step.
     const before = steps[steps.length - 1];
@@ -439,7 +524,7 @@ export async function resolveOpen(
       before.command.name.toLowerCase() === editor.bundleId.toLowerCase()
     )
       steps.pop();
-    steps.push(folderStep(folder.id, editor));
+    steps.push(folderStep(folder.id, editor, platform));
     kind = "folder";
   }
   return { kind: "run", steps, resolved: tier === undefined ? { kind } : { kind, tier } };
@@ -467,10 +552,12 @@ const ORDINAL: Readonly<Record<string, number>> = {
 /**
  * The entry a follow-up names: "the second one", "number 2", "the last one", or a name among the
  * choices ("VS Code"). Null when the words answer nothing; the request is then a new one.
+ * `platform` is the helper's, for app names: macOS when absent.
  */
 export function answerChoice(
   text: string,
   choice: Pick<PendingChoice, "entries" | "slot"> & { readonly place?: unknown },
+  platform: LiveAgentPlatform = "macos",
 ): AppEntry | FolderEntry | null {
   if (typeof text !== "string" || text.length > 200) return null;
   // After a question about a window place, "open X" is a new request to open X, not an answer.
@@ -506,7 +593,7 @@ export function answerChoice(
     const match = matchFolder(name, choice.entries as readonly FolderEntry[]);
     return match.kind === "one" ? match.entry : null;
   }
-  const match = matchApp(name, choice.entries as readonly AppEntry[]);
+  const match = matchAppOn(name, choice.entries as readonly AppEntry[], undefined, platform);
   return match.kind === "one" ? match.entry : null;
 }
 

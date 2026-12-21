@@ -53,6 +53,7 @@ import {
   LIVE_AGENT_LIVE_TEAM_RULE,
   LIVE_AGENT_LIVE_VOICE,
   LIVE_AGENT_LIVE_VOICE_BACKEND,
+  LIVE_AGENT_LOCAL_SPEECH_BACKEND,
   LIVE_AGENT_PLAN_VOICE,
   LIVE_AGENT_PLAN_VOICE_BACKEND,
   LIVE_AGENT_SHARE_SCREEN,
@@ -68,6 +69,7 @@ import {
   type LiveAgentConfig,
   type LiveAgentConfigPatch,
   type LiveAgentConsent,
+  type LiveAgentPlatform,
   type LiveAgentVisionCheck,
 } from "@specweave-studio/shared/liveAgent/protocol";
 import type { LiveAgentPlanVoiceFallbackReason } from "@specweave-studio/shared/liveAgent/voiceSession";
@@ -98,6 +100,11 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import {
+  hostPlatform,
+  LiveAgentHostPlatform,
+  LiveAgentWindowsBuild,
+} from "./LiveAgentHostPlatform.ts";
 import { LiveAgentLiveVoice } from "./LiveAgentLiveVoice.ts";
 import { LiveAgentPlanVoice } from "./LiveAgentPlanVoice.ts";
 
@@ -234,6 +241,11 @@ export interface SaveContext {
    * Absent: it was not, so its consent covers only a key that would have paid on 1.3.8 too.
    */
   readonly keySources?: boolean;
+  /**
+   * The desktop's platform (`hostPlatform`, Windows only with the build switch on). A sharing
+   * choice is checked in its form: a Windows app share only for a PC. Absent: macOS.
+   */
+  readonly platform?: LiveAgentPlatform;
 }
 
 /** The side file's record: the consent it binds, and the Codex home that consent was given for. */
@@ -276,16 +288,20 @@ const parseRef = (value: unknown): KeyRef | null => {
 
 /**
  * The published config and its key references in a file's text, or null when the file is missing
- * or damaged. Missing or damaged references name no key.
+ * or damaged. Missing or damaged references name no key. `platform` is the desktop's (`hostPlatform`):
+ * a PC's file may hold a Windows app share, which a Mac never reads as valid.
  */
-function parsePublished(text: string): Published | null {
+function parsePublished(text: string, platform: LiveAgentPlatform = "macos"): Published | null {
   try {
     const { keyRefs, speechDefault, deciderChosen, ...fields } = JSON.parse(text) as Record<
       string,
       unknown
     >;
     // Only older files may omit the share. A malformed choice must never become whole screen.
-    const parsed = parseConfig({ share: LIVE_AGENT_SHARE_SCREEN, ...fields, hasKey: false });
+    const parsed = parseConfig(
+      { share: LIVE_AGENT_SHARE_SCREEN, ...fields, hasKey: false },
+      platform,
+    );
     if (parsed === null) return null;
     const {
       hasKey: _hasKey,
@@ -339,9 +355,18 @@ const readJson = (text: string): unknown => {
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 
 const CONSENT_FIELDS = ["provider", "baseUrl", "model", "decider", "speechBackend"] as const;
-/** An absent speech choice is the recognizer on this Mac: naming it moves no recipient. */
-const consentValue = (config: Stored, field: (typeof CONSENT_FIELDS)[number]) =>
-  field === "speechBackend" ? (config.speechBackend ?? "apple") : config[field];
+/**
+ * An absent speech choice is the on-device default: the recognizer on this Mac, or the local model
+ * on a PC (`speechBackendOf`). Naming it moves no recipient.
+ */
+const consentValue = (
+  config: Stored,
+  field: (typeof CONSENT_FIELDS)[number],
+  platform: LiveAgentPlatform = "macos",
+) =>
+  field === "speechBackend"
+    ? (config.speechBackend ?? (platform === "windows" ? LIVE_AGENT_LOCAL_SPEECH_BACKEND : "apple"))
+    : config[field];
 /** The prices belong to this provider, endpoint and model; any other one needs its own. */
 const PRICE_FIELDS = ["provider", "baseUrl", "model"] as const;
 
@@ -367,6 +392,8 @@ export function applyPatch(
   liveVoice: boolean = LIVE_AGENT_LIVE_VOICE,
   /** Whether ChatGPT voice is offered (`LiveAgentPlanVoice`); while off it cannot be saved. */
   planVoice: boolean = LIVE_AGENT_PLAN_VOICE,
+  /** The desktop's platform: a sharing choice must be in its form (`isLiveAgentShare`). */
+  platform: LiveAgentPlatform = "macos",
 ): Stored | null {
   if (patch.expectedVersion !== undefined && patch.expectedVersion !== current.version) return null;
   if (
@@ -378,7 +405,7 @@ export function applyPatch(
   // Display only: nothing else moves, not even a check that follows its default, and the version
   // stays, so no grant or consent depends on it.
   if (isDisplayOnlyPatch(patch)) return heardSaved({ ...current, ...patch });
-  if (Object.hasOwn(patch, "share") && !isLiveAgentShare(patch.share)) return null;
+  if (Object.hasOwn(patch, "share") && !isLiveAgentShare(patch.share, platform)) return null;
   const {
     apiKey: _apiKey,
     decisionsApiKey: _decisionsApiKey,
@@ -431,7 +458,7 @@ export function applyPatch(
   const withUrl =
     decided.provider === "openai-compatible" ? decided : { ...decided, baseUrl: "" as const };
   const changed = CONSENT_FIELDS.some(
-    (field) => consentValue(withUrl, field) !== consentValue(current, field),
+    (field) => consentValue(withUrl, field, platform) !== consentValue(current, field, platform),
   );
   const repriced = PRICE_FIELDS.some((field) => withUrl[field] !== current[field]);
   if (
@@ -457,7 +484,7 @@ export function applyPatch(
   const checked = repriced ? unchecked : priced;
   // A change of the key that pays for speech is checked in `save`, which can read the keys.
   // Consent names what is shared. Another choice, even one agreed to before, is agreed to again.
-  const reshared = !sameLiveAgentShare(checked.share, current.share);
+  const reshared = !sameLiveAgentShare(checked.share, current.share, platform);
   return (changed || reshared) && patch.consent === undefined
     ? { ...checked, consent: null }
     : checked;
@@ -563,6 +590,9 @@ const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
   const liveVoice = yield* LiveAgentLiveVoice;
   const planVoice = yield* LiveAgentPlanVoice;
+  // The desktop this store serves runs here: a PC (with the build switch on) saves its app share in
+  // the Windows form, and the file is read back in that form.
+  const platform = hostPlatform(yield* LiveAgentHostPlatform, yield* LiveAgentWindowsBuild);
   const homeFile = path.join(stateDir, LIVE_AGENT_PLAN_VOICE_CONSENT_FILE);
   let cached: Published | null = null;
   // Setup holds one unsaved choice per route, so probing a second route keeps the first.
@@ -572,7 +602,7 @@ const make = Effect.gen(function* () {
     if (cached !== null) return cached;
     const text = yield* fs.readFileString(file).pipe(Effect.option);
     // A missing or damaged file reads as the default: off, and no key.
-    const read = (Option.isSome(text) ? parsePublished(text.value) : null) ?? {
+    const read = (Option.isSome(text) ? parsePublished(text.value, platform) : null) ?? {
       stored: LIVE_AGENT_DEFAULT_CONFIG,
       refs: NO_KEYS,
       deciderChosen: false,
@@ -817,6 +847,8 @@ const make = Effect.gen(function* () {
             current.deciderChosen ? null : { decisionsAllowed: context.decisionsAllowed === true },
             liveVoice,
             planVoice,
+            // A save that names no platform is this store's: the desktop on this machine.
+            context.platform ?? platform,
           );
           if (next === null) return yield* new LiveAgentConfigError({ reason: "invalid" });
           // A setup draft can disappear on restart or be replaced by another check. Check the

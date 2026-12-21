@@ -196,12 +196,15 @@ export async function answerJarvisAssistant(input: {
   readonly canMutate: () => Promise<boolean>;
   readonly barePersiContext: boolean;
   readonly readFrontApp?: () => Promise<string | null>;
+  /** Whether the shortcuts are named with Cmd (a Mac) or Ctrl (a PC); a Mac when left out. */
+  readonly isMac?: boolean;
 }): Promise<{
   readonly text: string;
   readonly failed?: boolean;
   readonly rememberedFontTopic?: boolean;
 }> {
   const { intent, grant, appControl, openSettings, canNavigate, canMutate } = input;
+  const isMac = input.isMac ?? true;
   const fail = (text: string) => ({ text, failed: true });
 
   if (intent.kind === "window_info") {
@@ -229,7 +232,7 @@ export async function answerJarvisAssistant(input: {
     return {
       text: formatFontHowToReply({
         fontSizeInterface: ctx?.fontSizeInterface ?? null,
-        isMac: true,
+        isMac,
         direction: intent.direction,
       }),
       rememberedFontTopic: true,
@@ -257,11 +260,11 @@ export async function answerJarvisAssistant(input: {
       return fail("I can't zoom Persi in this mode.");
     }
     if (!appControl?.zoomWindow) {
-      return { text: formatZoomHowToReply(true) };
+      return { text: formatZoomHowToReply(isMac) };
     }
     const result = await appControl.zoomWindow(intent.direction);
     if (!result) {
-      return fail(`I couldn't find a Persi window to zoom. ${formatZoomHowToReply(true)}`);
+      return fail(`I couldn't find a Persi window to zoom. ${formatZoomHowToReply(isMac)}`);
     }
     const verb =
       intent.direction === "reset"
@@ -295,7 +298,7 @@ export async function answerJarvisAssistant(input: {
   const confirmation = formatFontChangeConfirmation({
     transition: applied.transition,
     ...(applied.effectiveSize === undefined ? {} : { effectiveSize: applied.effectiveSize }),
-    isMac: true,
+    isMac,
   });
   return {
     text: confirmation.text,

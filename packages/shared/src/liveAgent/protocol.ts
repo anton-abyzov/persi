@@ -769,9 +769,16 @@ function isWindowsAppShare(value: Rec): boolean {
   return parts.every(windowsPathPart) && windowsAppId(parts[parts.length - 1]!) === value.bundleId;
 }
 
-/** Bundle display names are untrusted text. Keep local paths out of provider requests. */
+/**
+ * Bundle display names are untrusted text. Keep local paths out of provider requests: a name that
+ * holds a slash may be a path. A Windows app's name (its share has a drive path) is also a path
+ * when it holds a backslash or starts with a drive prefix (`C:app.exe`, `d:/tools`); a letter, a
+ * colon and a space (`X: Social`) is a title, not a drive. A macOS name is read as before.
+ */
 export function sharedAppLabel(share: Extract<LiveAgentShare, { kind: "app" }>): string {
-  return share.name.includes("/") ? "the selected app" : share.name;
+  const windowsPath =
+    WINDOWS_DRIVE_PATH.test(share.path) && /\\|^\s*[A-Za-z]:(?!\s)/.test(share.name);
+  return share.name.includes("/") || windowsPath ? "the selected app" : share.name;
 }
 
 /**
@@ -3730,15 +3737,19 @@ const prices = (value: unknown): value is LiveAgentPrices | null =>
     num(value.inputPerM, 0, 1000) &&
     num(value.outputPerM, 0, 1000));
 
-const consent = (value: unknown): value is LiveAgentConsent | null =>
-  value === null ||
-  (isRecord(value) &&
-    keys(value, ["recipients", "version"], ["audio", "share"]) &&
-    recipientList(value.recipients) &&
-    (value.recipients as unknown[]).length > 0 &&
-    int(value.version, 1, MAX_ID) &&
-    optional(value.audio, recipientList) &&
-    optional(value.share, isLiveAgentShare));
+/** A consent on file; the share it names is in the form of `platform` (`isLiveAgentShare`). */
+const consentOn =
+  (platform: LiveAgentPlatform) =>
+  (value: unknown): value is LiveAgentConsent | null =>
+    value === null ||
+    (isRecord(value) &&
+      keys(value, ["recipients", "version"], ["audio", "share"]) &&
+      recipientList(value.recipients) &&
+      (value.recipients as unknown[]).length > 0 &&
+      int(value.version, 1, MAX_ID) &&
+      optional(value.audio, recipientList) &&
+      optional(value.share, (share) => isLiveAgentShare(share, platform)));
+const consent = consentOn("macos");
 
 export const isVisionCheck = (value: unknown): value is LiveAgentVisionCheck =>
   isRecord(value) &&
@@ -3769,6 +3780,25 @@ const CONFIG_CHECKS = {
 } as const satisfies Record<string, (value: unknown) => boolean>;
 
 const CONFIG_FIELDS = Object.keys(CONFIG_CHECKS) as (keyof typeof CONFIG_CHECKS)[];
+
+/**
+ * The PC form of the two checks that hold a share (increment 1954): a Windows app share (an app
+ * id and an `.exe` path) is valid only for a desktop whose helper is Windows. Every other check is
+ * the same on both.
+ */
+const WINDOWS_CONFIG_CHECKS = {
+  share: (v: unknown) => isLiveAgentShare(v, "windows"),
+  consent: consentOn("windows"),
+} as const satisfies Partial<Record<keyof typeof CONFIG_CHECKS, (value: unknown) => boolean>>;
+
+/** `CONFIG_CHECKS[field]` for the desktop's platform; macOS reads exactly `CONFIG_CHECKS`. */
+const configCheck = (
+  field: keyof typeof CONFIG_CHECKS,
+  platform: LiveAgentPlatform,
+): ((value: unknown) => boolean) =>
+  platform === "windows" && Object.hasOwn(WINDOWS_CONFIG_CHECKS, field)
+    ? WINDOWS_CONFIG_CHECKS[field as keyof typeof WINDOWS_CONFIG_CHECKS]
+    : CONFIG_CHECKS[field];
 
 /**
  * Settings that change only how the overlays look to others, never what is sent, to whom, or what
@@ -3811,9 +3841,23 @@ const windowsModelFolder = (v: unknown) =>
     .split("\\")
     .every((part) => part !== "" && part !== "." && part !== "..");
 
-const fieldCheck = (field: string): ((value: unknown) => boolean) | undefined =>
+/**
+ * Whether `hello` may carry this folder as `speechModel` for the helper's platform: an absolute
+ * macOS folder, or a Windows drive path with no `.` or `..` part. A folder this refuses is never
+ * sent, and the helper answers `model_missing`.
+ */
+export const isSpeechModelFolder = (
+  value: unknown,
+  platform: LiveAgentPlatform = "macos",
+): value is string =>
+  platform === "windows" ? windowsModelFolder(value) : speechModelFolder(value);
+
+const fieldCheck = (
+  field: string,
+  platform: LiveAgentPlatform,
+): ((value: unknown) => boolean) | undefined =>
   Object.hasOwn(CONFIG_CHECKS, field)
-    ? CONFIG_CHECKS[field as keyof typeof CONFIG_CHECKS]
+    ? configCheck(field as keyof typeof CONFIG_CHECKS, platform)
     : Object.hasOwn(DISPLAY_CHECKS, field)
       ? DISPLAY_CHECKS[field as keyof typeof DISPLAY_CHECKS]
       : undefined;
@@ -3835,7 +3879,14 @@ export function withoutKeySources(config: LiveAgentConfig): LiveAgentConfig {
   return rest;
 }
 
-export function parseConfig(value: unknown): LiveAgentConfig | null {
+/**
+ * A saved config. `platform` is the desktop's: a PC reads its share and consent in the Windows
+ * form (`isLiveAgentShare`), and a Mac exactly as before.
+ */
+export function parseConfig(
+  value: unknown,
+  platform: LiveAgentPlatform = "macos",
+): LiveAgentConfig | null {
   if (
     !isRecord(value) ||
     !keys(
@@ -3870,13 +3921,19 @@ export function parseConfig(value: unknown): LiveAgentConfig | null {
   if (value.hasDecisionsKey !== undefined && !bool(value.hasDecisionsKey)) return null;
   if (value.modeChanged !== undefined && !bool(value.modeChanged)) return null;
   if (!DISPLAY_FIELDS.every((field) => optional(value[field], DISPLAY_CHECKS[field]))) return null;
-  return CONFIG_FIELDS.every((field) => CONFIG_CHECKS[field](value[field]))
+  return CONFIG_FIELDS.every((field) => configCheck(field, platform)(value[field]))
     ? (value as unknown as LiveAgentConfig)
     : null;
 }
 
-/** A PUT body: at least one known field; `version` and `hasKey` are the server's to set. */
-export function parseConfigPatch(value: unknown): LiveAgentConfigPatch | null {
+/**
+ * A PUT body: at least one known field; `version` and `hasKey` are the server's to set. `platform`
+ * as in `parseConfig`: only a PC may save a Windows app share.
+ */
+export function parseConfigPatch(
+  value: unknown,
+  platform: LiveAgentPlatform = "macos",
+): LiveAgentConfigPatch | null {
   if (!isRecord(value) || Object.keys(value).length === 0) return null;
   if (
     !keys(
@@ -3910,7 +3967,7 @@ export function parseConfigPatch(value: unknown): LiveAgentConfigPatch | null {
       if (!speechBackend(item)) return null;
     } else if (field === "liveModel") {
       if (!oneOf(LIVE_AGENT_LIVE_MODELS, item)) return null;
-    } else if (!fieldCheck(field)?.(item)) return null;
+    } else if (!fieldCheck(field, platform)?.(item)) return null;
   }
   return value as LiveAgentConfigPatch;
 }
@@ -4070,19 +4127,21 @@ export function textWindowOf(config: LiveAgentConfig | null): {
 
 /**
  * The consent on file names every current recipient, every company in `audio` that receives
- * microphone audio, the current sharing choice, and is for the current text.
+ * microphone audio, the current sharing choice, and is for the current text. `platform` is the
+ * desktop's: a PC compares its shares in the Windows form (`sameLiveAgentShare`).
  */
 export function consentCovers(
   config: LiveAgentConfig,
   recipients: readonly string[],
   audio: readonly string[] = [],
+  platform: LiveAgentPlatform = "macos",
 ): boolean {
   const given = config.consent;
   return (
     given !== null &&
     given.version === LIVE_AGENT_CONSENT_VERSION &&
     given.share !== undefined &&
-    sameLiveAgentShare(given.share, config.share) &&
+    sameLiveAgentShare(given.share, config.share, platform) &&
     recipients.length > 0 &&
     recipients.every((name) => given.recipients.includes(name)) &&
     audio.every((name) => (given.audio ?? []).includes(name))
@@ -4100,8 +4159,13 @@ export function speechAudioRecipients(
   cloud: boolean = LIVE_AGENT_CLOUD_SPEECH,
   live: boolean = LIVE_AGENT_LIVE_VOICE,
   plan: boolean = LIVE_AGENT_PLAN_VOICE,
+  /**
+   * The helper's platform, as `speechBackendOf` reads it: on Windows only OpenAI transcription
+   * sends audio, since GPT-Live and ChatGPT voice are not offered there.
+   */
+  platform: LiveAgentPlatform = "macos",
 ): readonly string[] {
-  const backend = speechBackendOf(config, cloud, false, live, plan);
+  const backend = speechBackendOf(config, cloud, false, live, plan, platform);
   return backend === "openai-realtime"
     ? ["OpenAI"]
     : backend === "openai-live"
@@ -4143,16 +4207,22 @@ export type LiveAgentSessionRequest =
       readonly mode: LiveAgentMode;
       /** The grant this one replaces in the same panel session: its spend carries over. */
       readonly previous?: string;
+      /**
+       * Sent only by a desktop whose helper's hello said `platform: "windows"`, so the server warms
+       * up with the PC form of the planner prompt. Absent means macOS; no other value is read.
+       */
+      readonly platform?: "windows";
     }
   | { readonly action: "end"; readonly session: string };
 
 export function parseSessionRequest(value: unknown): LiveAgentSessionRequest | null {
   if (!isRecord(value)) return null;
   if (value.action === "start")
-    return keys(value, ["action", "mode"], ["previous"]) &&
+    return keys(value, ["action", "mode"], ["previous", "platform"]) &&
       oneOf(LIVE_AGENT_MODES, value.mode) &&
       (value.previous === undefined ||
-        (typeof value.previous === "string" && SESSION_ID.test(value.previous)))
+        (typeof value.previous === "string" && SESSION_ID.test(value.previous))) &&
+      (value.platform === undefined || value.platform === "windows")
       ? (value as LiveAgentSessionRequest)
       : null;
   if (value.action === "end")
@@ -4184,7 +4254,11 @@ export interface LiveAgentGrant {
   readonly capUsd: number;
 }
 
-export function parseGrant(value: unknown): LiveAgentGrant | null {
+/** A grant from this machine's service; `platform` is the desktop's, for the form of its share. */
+export function parseGrant(
+  value: unknown,
+  platform: LiveAgentPlatform = "macos",
+): LiveAgentGrant | null {
   return isRecord(value) &&
     keys(value, [
       "session",
@@ -4202,7 +4276,7 @@ export function parseGrant(value: unknown): LiveAgentGrant | null {
     typeof value.session === "string" &&
     SESSION_ID.test(value.session) &&
     int(value.expiresAtMs, 0, MAX_T) &&
-    isLiveAgentShare(value.share) &&
+    isLiveAgentShare(value.share, platform) &&
     int(value.configVersion, 0, MAX_T) &&
     oneOf(LIVE_AGENT_PROVIDERS, value.provider) &&
     typeof value.model === "string" &&
@@ -4316,6 +4390,11 @@ export interface LiveAgentTurnRequest {
    * when no canvas is open. Untrusted names from the app index.
    */
   readonly drawingApps?: readonly string[];
+  /**
+   * Sent only by a desktop whose helper's hello said `platform: "windows"`: the planner writes for
+   * a PC. Absent means macOS; no other value is read, so a Mac desktop never sends it.
+   */
+  readonly platform?: "windows";
 }
 
 /** The t83 abilities a turn may list; `hitTest` and `windowFrame` are desktop-only. */
@@ -4389,12 +4468,13 @@ export function parseTurnRequest(value: unknown): LiveAgentTurnRequest | null {
         "elements",
         "history",
       ],
-      ["feedback", "yielded", "recent", "followUp", "gestures", "drawingApps", "boost"],
+      ["feedback", "yielded", "recent", "followUp", "gestures", "drawingApps", "boost", "platform"],
     )
   )
     return null;
   const { session, turn, of, task, transcripts, speculative, frame, cursor, app, feedback } = value;
   if (value.boost !== undefined && value.boost !== true) return null;
+  if (value.platform !== undefined && value.platform !== "windows") return null;
   if (value.recent !== undefined && !readRecent(value.recent)) return null;
   if (value.followUp !== undefined && !readFollowUp(value.followUp)) return null;
   if (value.yielded !== undefined && value.yielded !== true) return null;
@@ -5084,6 +5164,11 @@ export const LIVE_AGENT_START_REFUSALS = [
   "gate_busy",
   "not_macos",
   "rules_hold",
+  /**
+   * Windows only (increment 1954): this PC's helper answered `unsupported_os` or lacks a base
+   * capability, so a session cannot run here yet. A Mac never answers it.
+   */
+  "not_windows_ready",
 ] as const;
 export type LiveAgentStartRefusal = (typeof LIVE_AGENT_START_REFUSALS)[number];
 
@@ -5137,8 +5222,16 @@ export interface LiveAgentBridge {
   routeCheck?(
     request: LiveAgentRouteCheckRequest,
   ): Promise<LiveAgentBridgeResult<LiveAgentRouteCheckResult>>;
-  /** Local registration state is never written to the server. */
-  getConfig(): Promise<LiveAgentBridgeResult<LiveAgentConfig & { readonly shortcutTaken?: true }>>;
+  /**
+   * Local registration state is never written to the server. `altGrClash`: Windows only, the talk
+   * shortcut is Ctrl+Alt with a key that types a character with AltGr on the active layout. Absent
+   * on macOS and from an older desktop.
+   */
+  getConfig(): Promise<
+    LiveAgentBridgeResult<
+      LiveAgentConfig & { readonly shortcutTaken?: true; readonly altGrClash?: boolean }
+    >
+  >;
   saveConfig(patch: LiveAgentConfigPatch): Promise<LiveAgentBridgeResult<LiveAgentConfig>>;
   status(): Promise<LiveAgentBridgeResult<LiveAgentStatus>>;
   permissions(): Promise<LiveAgentBridgeResult<LiveAgentPermissionReport>>;

@@ -6,6 +6,7 @@ import {
   LIVE_AGENT_LIVE_AUDIO_RECIPIENT,
   LIVE_AGENT_PLAN_VOICE_AUDIO_RECIPIENT,
   LIVE_AGENT_SHARE_SCREEN,
+  isLiveAgentShare,
 } from "@specweave-studio/shared/liveAgent/protocol";
 import { TEAM_RULES_NONE, type TeamRulesState } from "@specweave-studio/shared/teamRules";
 import * as Effect from "effect/Effect";
@@ -22,6 +23,7 @@ import {
   planVoiceChoice,
   planVoiceHomeState,
 } from "./LiveAgentConfig.ts";
+import { LiveAgentHostPlatform, LiveAgentWindowsBuild } from "./LiveAgentHostPlatform.ts";
 import { LiveAgentPlanVoice } from "./LiveAgentPlanVoice.ts";
 
 const SPEECH_KEY = "sk-test-SYNTHETIC-gpt-live-speech";
@@ -178,4 +180,169 @@ describe("ChatGPT voice in the Persi Jarvis settings (1953, route B)", () => {
       expect(yield* configs.planVoiceConsent("/scratch/a")).toBe(false);
     }).pipe(Effect.provide(store)),
   );
+});
+
+describe("a sharing choice from a PC (1954)", () => {
+  const pcApp = {
+    kind: "app",
+    name: "Visual Studio Code",
+    bundleId: "code.exe",
+    path: "C:\\Users\\Example\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+  } as const;
+  const macApp = {
+    kind: "app",
+    name: "Notes",
+    bundleId: "org.example.notes",
+    path: "/Applications/Notes.app",
+  } as const;
+  const agreedScreen = {
+    recipients: ["OpenAI"],
+    version: LIVE_AGENT_CONSENT_VERSION,
+    share: LIVE_AGENT_SHARE_SCREEN,
+  };
+  const saved = { ...base, consent: agreedScreen };
+
+  it("accepts a Windows app share only for a PC, and asks for consent again", () => {
+    expect(isLiveAgentShare(pcApp, "windows")).toBe(true);
+    // The Mac form refuses it, as before increment 1954.
+    expect(applyPatch(saved, { share: pcApp })).toBeNull();
+    expect(applyPatch(saved, { share: pcApp }, null, false, false, "macos")).toBeNull();
+    const chosen = applyPatch(saved, { share: pcApp }, null, false, false, "windows");
+    expect(chosen).toMatchObject({ share: pcApp, consent: null });
+    // The same choice again keeps a consent given for it; whole screen is a new choice.
+    const agreedApp = { ...agreedScreen, share: pcApp };
+    const kept = applyPatch(
+      { ...chosen!, consent: agreedApp },
+      { share: pcApp },
+      null,
+      false,
+      false,
+      "windows",
+    );
+    expect(kept?.consent).toEqual(agreedApp);
+    expect(
+      applyPatch(
+        { ...chosen!, consent: agreedApp },
+        { share: LIVE_AGENT_SHARE_SCREEN },
+        null,
+        false,
+        false,
+        "windows",
+      )?.consent,
+    ).toBeNull();
+  });
+
+  effectIt.effect("reads a PC's saved app share back on a PC, and never on a Mac", () => {
+    /** A new store over the same state folder, on the given machine. */
+    const storeOn = (host: string, windows: boolean) =>
+      Layer.fresh(configLayer).pipe(
+        Layer.provide(Layer.succeed(LiveAgentPlanVoice, false)),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(LiveAgentWindowsBuild, windows),
+            Layer.succeed(LiveAgentHostPlatform, host),
+          ),
+        ),
+      );
+    const read = (host: string, windows: boolean) =>
+      Effect.flatMap(LiveAgentConfigStore, (configs) => configs.read).pipe(
+        Effect.provide(storeOn(host, windows)),
+      );
+    return Effect.gen(function* () {
+      const saved = yield* Effect.gen(function* () {
+        const configs = yield* LiveAgentConfigStore;
+        yield* configs.save({ share: pcApp }, { platform: "windows" });
+        return yield* configs.save(
+          { consent: { ...agreedScreen, share: pcApp } },
+          { platform: "windows" },
+        );
+      }).pipe(Effect.provide(storeOn("win32", true)));
+      expect(saved).toMatchObject({ share: pcApp, consent: { share: pcApp } });
+      // A restart on the PC reads the same choice and consent.
+      expect(yield* read("win32", true)).toMatchObject({
+        share: pcApp,
+        consent: { share: pcApp },
+      });
+      // The Mac form never reads a Windows share: the file reads as the defaults, as a damaged
+      // file always has. The switch off on a PC is the Mac form too.
+      for (const [host, windows] of [
+        ["darwin", true],
+        ["win32", false],
+      ] as const)
+        expect(yield* read(host, windows)).toMatchObject({
+          share: LIVE_AGENT_SHARE_SCREEN,
+          consent: null,
+          enabled: false,
+        });
+    }).pipe(
+      Effect.provide(
+        ServerSecretStore.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "persi-pc-share-" })),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    );
+  });
+
+  effectIt.effect("keeps a PC's consent over a save that names no platform", () => {
+    const pcStore = Layer.fresh(configLayer).pipe(
+      Layer.provide(Layer.succeed(LiveAgentPlanVoice, false)),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(LiveAgentWindowsBuild, true),
+          Layer.succeed(LiveAgentHostPlatform, "win32"),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const configs = yield* LiveAgentConfigStore;
+      yield* configs.save({ share: pcApp }, { platform: "windows" });
+      const consent = { ...agreedScreen, share: pcApp };
+      yield* configs.save({ consent }, { platform: "windows" });
+      // An internal save (a model picked again, a spoken-replies switch) names no platform: it
+      // is this store's PC, so the same app share is no new choice and the consent stays.
+      expect(yield* configs.save({ speak: true })).toMatchObject({
+        speak: true,
+        share: pcApp,
+        consent,
+      });
+    }).pipe(
+      Effect.provide(
+        pcStore.pipe(
+          Layer.provideMerge(ServerSecretStore.layer),
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "persi-pc-save-" })),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    );
+  });
+
+  it("reads an absent speech choice as the PC's on-device default when naming it", () => {
+    const local = { speechBackend: "parakeet-v3" } as const;
+    // A PC hears with the local model when nothing is chosen: naming it moves no recipient.
+    expect(applyPatch(saved, local, null, false, false, "windows")).toMatchObject({
+      speechBackend: "parakeet-v3",
+      consent: agreedScreen,
+    });
+    // The Mac control: there an absent choice is Apple's recognizer, so the local model is a
+    // new choice and the consent is asked again, as before increment 1954.
+    expect(applyPatch(saved, local)?.consent).toBeNull();
+    // OpenAI transcription is a new recipient on both.
+    for (const platform of ["macos", "windows"] as const)
+      expect(
+        applyPatch(saved, { speechBackend: "openai-realtime" }, null, false, false, platform)
+          ?.consent,
+      ).toBeNull();
+  });
+
+  it("refuses a Mac app share from a PC and keeps the Mac form for a Mac", () => {
+    expect(applyPatch(saved, { share: macApp }, null, false, false, "windows")).toBeNull();
+    expect(applyPatch(saved, { share: macApp })).toMatchObject({ share: macApp, consent: null });
+    // Whole screen is the same choice on both.
+    for (const platform of ["macos", "windows"] as const)
+      expect(
+        applyPatch(saved, { share: LIVE_AGENT_SHARE_SCREEN }, null, false, false, platform)
+          ?.consent,
+      ).toEqual(agreedScreen);
+  });
 });

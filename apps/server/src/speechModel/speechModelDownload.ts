@@ -329,8 +329,26 @@ export async function verifySpeechModel(
   return "ready";
 }
 
-export async function removeSpeechModel(directory: string): Promise<void> {
-  await NodeFSP.rm(directory, { recursive: true, force: true });
+/**
+ * Deletes the model folder. With `retries` (a PC) a file another process holds open for a moment,
+ * such as the helper loading the model or a virus scan, is tried again with Node's linear backoff
+ * (EBUSY, EPERM); macOS passes none and removes as before.
+ */
+export async function removeSpeechModel(
+  directory: string,
+  options: { readonly retries?: number } = {},
+): Promise<void> {
+  await NodeFSP.rm(directory, {
+    recursive: true,
+    force: true,
+    ...(options.retries ? { maxRetries: options.retries, retryDelay: 200 } : {}),
+  });
+}
+
+/** Whether a failed delete met a file another process holds open: Windows says EBUSY or EPERM. */
+export function isFileInUse(cause: unknown): boolean {
+  const code = (cause as { readonly code?: unknown } | null)?.code;
+  return code === "EBUSY" || code === "EPERM" || code === "EACCES";
 }
 
 export async function hasLoadFailedMarker(directory: string): Promise<boolean> {

@@ -25,6 +25,7 @@ import {
   type LiveAgentDecider,
   type LiveAgentPermissionReport,
   type LiveAgentPermissionName,
+  type LiveAgentPlatform,
   type LiveAgentStatus,
   type LiveAgentStatusReason,
 } from "@specweave-studio/shared/liveAgent/protocol";
@@ -34,9 +35,10 @@ import {
   CheckCircle2Icon,
   ChevronRightIcon,
   ChevronLeftIcon,
+  MicIcon,
   ServerIcon,
 } from "lucide-react";
-import { AccessCount, AccessRow, type AccessGroup } from "./AskPersiAccess";
+import { AccessCount, AccessRow, Tick, type AccessGroup } from "./AskPersiAccess";
 import { KeyConnectSteps, PlanConnectSteps, usePlanWatch } from "./AskPersiConnect";
 import {
   SERVER_ROUTES,
@@ -53,6 +55,7 @@ import { canStart, mergeVoiceGrants, setupReadiness } from "./askPersiReadiness"
 import { modelShareText, setupSummary } from "./askPersiSummary";
 import { liveVoiceConsent, planVoiceConsent } from "./jarvisSpeech";
 import { SharePicker } from "./SharePicker";
+import { SpeechBackendChoice } from "./SpeechBackendChoice";
 import { LIVE_AGENT_STARTED, nothingConnected, planWalk } from "./liveAgentGuide";
 import {
   PlanChoicePanel,
@@ -131,10 +134,15 @@ import {
 } from "./liveAgentDeciderText";
 import {
   HANDS_WELCOME_CLOSED,
+  WINDOWS_ACCESS_ROWS,
+  forPlatform,
   readLiveAgentBridge,
   keyRejected,
+  liveAgentPlatform,
+  platformShortcut,
   rememberLiveAgentShortcut,
   liveAgentErrorText,
+  shortcutClashesWithAltGr,
   type HandsBridge,
   takeHandsFlight,
   takeHandsResume,
@@ -220,9 +228,16 @@ const REVIEW_REASONS: readonly (LiveAgentStatusReason | undefined)[] = [
   "no_decision_price",
 ];
 
-export default function HandsWelcome({ onClose }: { onClose: () => void }) {
+export default function HandsWelcome({
+  onClose,
+  windows,
+}: {
+  onClose: () => void;
+  /** The Windows build switch; tests inject it so they do not depend on the build. */
+  windows?: boolean;
+}) {
   const primary = usePrimaryEnvironment();
-  const bridge = readLiveAgentBridge();
+  const bridge = readLiveAgentBridge(windows);
   const tx = useTx();
   const local =
     primary?.entry.target._tag === "PrimaryConnectionTarget" && isThisMachineTarget(primary.entry);
@@ -431,6 +446,7 @@ export function HandsSteps({
   resume = false,
   live = LIVE_AGENT_LIVE_VOICE,
   planVoice = LIVE_AGENT_PLAN_VOICE,
+  platform = liveAgentPlatform(bridge),
 }: {
   bridge: HandsBridge;
   onClose: () => void;
@@ -452,8 +468,19 @@ export function HandsSteps({
    * is chosen only in Settings > Persi Jarvis, after its check, so setup only names a saved one.
    */
   planVoice?: boolean;
+  /**
+   * The helper's platform, from the bridge or the desktop. Windows shows Windows access rows and
+   * says "PC" where the Mac copy says "Mac"; tests set it so they do not depend on the machine.
+   */
+  platform?: LiveAgentPlatform;
 }) {
   const tx = useTx();
+  const onWindows = platform === "windows";
+  /** Windows copy for a Mac sentence; the macOS text is unchanged. */
+  const pc = (text: string) => forPlatform(text, platform);
+  /** A shortcut as this platform writes it; on macOS exactly `macShortcut`. */
+  const keysOf = (shortcut: string) =>
+    onWindows ? platformShortcut(shortcut, platform) : macShortcut(shortcut);
   const startHint = useId();
   const continueHint = useId();
   const [setup, setSetup] = useState<Setup | null>(null);
@@ -517,6 +544,8 @@ export function HandsSteps({
   const voicePractice = useVoicePractice(bridge);
   const [conflicts, setConflicts] = useState<string[]>([]);
   const conflict = conflicts.at(-1);
+  // Windows only: the desktop says the saved shortcut types a character with AltGr on this layout.
+  const [altGr, setAltGr] = useState(false);
   const canEditVoice = !!window.desktopBridge?.synthesizeVoice && canHostVoiceCall();
   // Rows the user had to act on stay listed, so a grant reads as "Allowed".
   const [asked, setAsked] = useState<readonly LiveAgentPermissionName[]>([]);
@@ -601,8 +630,19 @@ export function HandsSteps({
     (chord) => setConflicts(chord ? [chord] : []),
   );
   const status = setup?.status;
-  const audio = speechAudioRecipients(config ?? null, LIVE_AGENT_CLOUD_SPEECH, live, planVoice);
-  const consent = !!setup && consentCovers(setup.config, setup.status.recipients, audio);
+  // Only OpenAI transcription sends audio from a PC: the shared reader takes the platform.
+  const audio = speechAudioRecipients(
+    config ?? null,
+    LIVE_AGENT_CLOUD_SPEECH,
+    live,
+    planVoice,
+    platform,
+  );
+  // Windows offers neither GPT-Live nor ChatGPT voice in this pass (design 10). These two only
+  // gate the speech choices offered, until the speech choice itself takes the platform.
+  const liveHere = live && !onWindows;
+  const planVoiceHere = planVoice && !onWindows;
+  const consent = !!setup && consentCovers(setup.config, setup.status.recipients, audio, platform);
   // The ChatGPT plan is offered once this Mac can check it; a saved plan the server still lets
   // run is shown too. A build without the check never names it.
   const planWorks = config?.provider === "codex-plan" && status?.reason !== "codex_unavailable";
@@ -674,7 +714,7 @@ export function HandsSteps({
   // Without a saved OpenAI key nothing but Apple speech can hear, so it is required again.
   const localSpeechFlag = useLocalSpeechFlag();
   const speechRole = appleSpeechRole(
-    speechBackendOf(config ?? null, undefined, localSpeechFlag),
+    speechBackendOf(config ?? null, undefined, localSpeechFlag, undefined, undefined, platform),
     lastReport?.speechBackup === true && !!config && hasSpeechKey(config),
   );
   const readiness = setupReadiness({
@@ -722,7 +762,7 @@ export function HandsSteps({
   const screenBlocker =
     typeof probe !== "string" &&
     ["live_control_on", "project_call_on", "computer_action_on"].includes(probe.error)
-      ? liveAgentErrorText(probe.error, tx)
+      ? liveAgentErrorText(probe.error, tx, platform)
       : undefined;
   // A queued read may finish on another page. Access and review have their own retry messages.
   // Voice access lost at Agree belongs to the summary only, with the one action that restores it.
@@ -735,19 +775,27 @@ export function HandsSteps({
   const lostVoiceState = lostVoiceName ? report?.permissions[lostVoiceName] : undefined;
   const lostVoiceText = !lostVoiceName
     ? ""
-    : lostVoiceState === "restricted"
-      ? lostVoiceName === "microphone"
-        ? tx(
-            "Microphone access changed. This Mac’s administrator restricts it, so start with typing.",
-          )
-        : tx(
-            "Speech Recognition access changed. This Mac’s administrator restricts it, so start with typing.",
-          )
-      : lostVoiceName === "microphone"
-        ? tx("Microphone access changed. Allow Microphone in System Settings or start with typing.")
-        : tx(
-            "Speech Recognition access changed. Allow it in System Settings or start with typing.",
-          );
+    : onWindows && lostVoiceName === "microphone" && lostVoiceState !== "restricted"
+      ? tx(
+          "Microphone access changed. Turn on microphone access in Windows Settings or start with typing.",
+        )
+      : lostVoiceState === "restricted"
+        ? lostVoiceName === "microphone"
+          ? pc(
+              tx(
+                "Microphone access changed. This Mac’s administrator restricts it, so start with typing.",
+              ),
+            )
+          : tx(
+              "Speech Recognition access changed. This Mac’s administrator restricts it, so start with typing.",
+            )
+        : lostVoiceName === "microphone"
+          ? tx(
+              "Microphone access changed. Allow Microphone in System Settings or start with typing.",
+            )
+          : tx(
+              "Speech Recognition access changed. Allow it in System Settings or start with typing.",
+            );
   const visibleError =
     error ||
     lostVoiceText ||
@@ -755,9 +803,9 @@ export function HandsSteps({
     (page === "sample" ||
       page === "voice" ||
       (page === "welcome" && (showVoiceAccess || voiceRowsKept)))
-      ? liveAgentErrorText(probe.error, tx)
+      ? liveAgentErrorText(probe.error, tx, platform)
       : "");
-  const fail = (code: string) => setError(liveAgentErrorText(code, tx));
+  const fail = (code: string) => setError(liveAgentErrorText(code, tx, platform));
   // A single owner for probes and practice. A focus change while a mic or a
   // permission sheet is up must never launch a second helper.
   async function run(task: () => Promise<unknown>, kind: "working" | "recheck" = "working") {
@@ -899,6 +947,7 @@ export function HandsSteps({
     setConflicts(
       "shortcutTaken" in saved.value && saved.value.shortcutTaken ? [saved.value.shortcut] : [],
     );
+    setAltGr(shortcutClashesWithAltGr(saved.value, platform));
     return next;
   }
   function recordReport(value: LiveAgentPermissionReport) {
@@ -1061,6 +1110,8 @@ export function HandsSteps({
   async function allow(name: LiveAgentPermissionName, reveal = false) {
     if (!bridge.permissionAction) return fail("unavailable");
     const mic = name === "speech" || name === "microphone";
+    // A microphone never tried is requested; on Windows (design 5.1) the helper opens and closes
+    // one capture and answers granted or denied. Denied opens Windows Settings.
     const action = reveal
       ? "reveal"
       : mic && report?.permissions[name] === "missing"
@@ -1406,7 +1457,15 @@ export function HandsSteps({
       if (changing) return openReview();
       await openAccess(shortened.current);
     } else if (next.status.reason)
-      setError(statusReasonText(next.status.reason, next.config.decider, tx, next.config.provider));
+      setError(
+        statusReasonText(
+          next.status.reason,
+          next.config.decider,
+          tx,
+          next.config.provider,
+          platform,
+        ),
+      );
   }
   async function choosePlan() {
     if (!setup) return;
@@ -1564,7 +1623,7 @@ export function HandsSteps({
     if (!current.ok) return fail(current.error);
     if (
       current.value.version !== setup.config.version ||
-      !sameLiveAgentShare(current.value.share, setup.config.share)
+      !sameLiveAgentShare(current.value.share, setup.config.share, platform)
     ) {
       setListed(null);
       // Everything is read again from the first page, so nothing earlier is offered as Back.
@@ -1590,12 +1649,18 @@ export function HandsSteps({
       if (!saved?.status.ready) {
         if (saved?.status.reason)
           setError(
-            statusReasonText(saved.status.reason, saved.config.decider, tx, saved.config.provider),
+            statusReasonText(
+              saved.status.reason,
+              saved.config.decider,
+              tx,
+              saved.config.provider,
+              platform,
+            ),
           );
         else if (saved) fail("unavailable");
         return;
       }
-      if (!sameLiveAgentShare(saved.config.share, setup.config.share)) {
+      if (!sameLiveAgentShare(saved.config.share, setup.config.share, platform)) {
         setError(tx("Setup changed. Review the new choices before starting."));
         return;
       }
@@ -1636,6 +1701,111 @@ export function HandsSteps({
       }
     />
   );
+  /**
+   * Windows (design 5.1 and 7.1): the microphone reads `missing` until the first try, so the row
+   * checks it (`permissionAction("microphone", "request")`, one capture opened and closed). Once
+   * Windows has refused it, one switch in Windows Settings lets every desktop app use the
+   * microphone, so the row opens that page (`openPane`).
+   */
+  const windowsMicrophoneRow = () => {
+    const state = report?.permissions.microphone;
+    const granted = state === "granted" || state === "notRequired";
+    const untried = state === "missing";
+    return (
+      <div
+        key="microphone"
+        data-windows-access="microphone"
+        data-status={state ?? "unknown"}
+        className={cn(
+          "flex items-center gap-3 rounded-xl border bg-background/80 px-3.5 py-3 text-left shadow-xs max-sm:flex-wrap",
+          granted && "border-success/30 bg-success/5",
+        )}
+      >
+        <span
+          className={cn(
+            "grid size-9 shrink-0 place-items-center rounded-lg",
+            granted ? "bg-success/12 text-success-foreground" : "bg-primary/10 text-primary",
+          )}
+        >
+          <MicIcon aria-hidden className="size-4.5" strokeWidth={1.9} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <span className="text-sm font-semibold">{tx("Microphone")}</span>
+          <p className="mt-0.5 text-compact text-muted-foreground">
+            {granted
+              ? tx("Off now. It listens only while you try the mic or after your shortcut.")
+              : state === "restricted"
+                ? tx("Blocked by this PC’s administrator. You can type your requests.")
+                : pendingPane === "microphone" || state === "denied"
+                  ? tx(
+                      "Turn on “Let desktop apps access your microphone” in Windows Settings, then come back.",
+                    )
+                  : tx(
+                      "Only needed for voice. Windows Settings has one switch for every desktop app.",
+                    )}
+          </p>
+        </div>
+        {granted ? (
+          <span className="flex shrink-0 items-center gap-1.5 text-sm font-medium text-success-foreground">
+            <Tick />
+            {tx("Allowed")}
+          </span>
+        ) : !report ? (
+          <span className="shrink-0 text-sm text-muted-foreground">{tx("Not checked")}</span>
+        ) : state === "restricted" ? null : (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            className="max-sm:ml-12"
+            onClick={() => void run(() => allow("microphone"))}
+          >
+            {untried ? tx("Check microphone") : tx("Open Windows Settings")}
+          </Button>
+        )}
+      </div>
+    );
+  };
+  /** Windows: capture, reading apps and the stop keys need no Windows setting; then the microphone. */
+  const windowsAccess = (
+    <div className="mt-1 grid w-full gap-2" data-windows-access-list="">
+      {WINDOWS_ACCESS_ROWS.map(({ name, text }) => {
+        const state = report?.permissions[name];
+        const met = state === "granted" || state === "notRequired";
+        return (
+          <div
+            key={name}
+            data-windows-access={name}
+            data-status={state ?? "unknown"}
+            className={cn(
+              "flex items-center gap-3 rounded-xl border bg-background/80 px-3.5 py-3 text-left shadow-xs",
+              report && !met && "border-warning/40 bg-warning/8",
+            )}
+          >
+            <p className="min-w-0 flex-1 text-compact">{tx(text, { name: LIVE_AGENT_NAME })}</p>
+            {report &&
+              (met ? (
+                <span className="shrink-0 text-success-foreground">
+                  <Tick />
+                </span>
+              ) : (
+                <span className="shrink-0 text-sm font-medium text-warning-foreground">
+                  {tx("Not available right now")}
+                </span>
+              ))}
+          </div>
+        );
+      })}
+      {windowsMicrophoneRow()}
+    </div>
+  );
+  /** The welcome and sample pages' voice rows: on Windows only the microphone has a row. */
+  const shownVoiceRowsNow = () =>
+    onWindows
+      ? voiceRowItems.some((item) => item.name === "microphone")
+        ? windowsMicrophoneRow()
+        : null
+      : voiceRowItems.map(voiceRow);
   const checkAgain = (
     <Button
       disabled={busy}
@@ -1684,13 +1854,14 @@ export function HandsSteps({
       needsAccess: (showVoiceAccess || voiceRowsKept) && !voiceReady,
       localSpeech: localSpeechFlag && choosesLocalSpeech(config ?? null),
       speechBackupOnly,
-      keys: config?.shortcut ? macShortcut(config.shortcut) : "",
+      keys: config?.shortcut ? keysOf(config.shortcut) : "",
       enabled: !!config?.enabled,
       phrase,
+      platform,
     },
     tx,
   );
-  const shortcutKeys = macShortcut(config?.shortcut ?? "");
+  const shortcutKeys = keysOf(config?.shortcut ?? "");
   // A saved plan whose limit is reached: the last page says when steps can run, not "ready".
   const planWaiting =
     config?.provider === "codex-plan" &&
@@ -1703,12 +1874,12 @@ export function HandsSteps({
   const titles = {
     welcome: title,
     access: !access.read
-      ? tx("Check access on this Mac")
+      ? pc(tx("Check access on this Mac"))
       : access.all
-        ? tx("All set on this Mac")
+        ? pc(tx("All set on this Mac"))
         : access.ready
           ? tx("Act and See are allowed")
-          : tx("Allow access on this Mac"),
+          : pc(tx("Allow access on this Mac")),
     sample: title,
     voice: tx("Talk to {name}", { name: LIVE_AGENT_NAME }),
     model: showPlanOptions ? tx("Model and speed") : tx("Choose a model"),
@@ -1730,32 +1901,47 @@ export function HandsSteps({
       {screenBlocker}
     </span>
   ) : (
-    tx("Couldn’t check access. Try again when this Mac is available.")
+    pc(tx("Couldn’t check access. Try again when this Mac is available."))
   );
   const copy = {
     welcome: hint,
     access:
       accessCheck === "failed"
         ? accessFailure
-        : !access.read
-          ? tx("macOS decides what {name} may do. Checking what is allowed now.", {
-              name: LIVE_AGENT_NAME,
-            })
-          : access.all
-            ? tx(
-                "{name} can act, see and hear. You can change this in System Settings at any time.",
-                {
-                  name: LIVE_AGENT_NAME,
-                },
-              )
-            : access.ready
-              ? tx("Hear is optional. Allow it now, or type your requests and allow it later.")
-              : tx(
-                  "Allow each one for {host} in System Settings. This page updates when you come back.",
+        : onWindows
+          ? !access.read
+            ? tx("Windows decides what {name} may do. Checking what is allowed now.", {
+                name: LIVE_AGENT_NAME,
+              })
+            : access.all
+              ? tx(
+                  "{name} can act, see and hear. You can change the microphone in Windows Settings at any time.",
+                  { name: LIVE_AGENT_NAME },
+                )
+              : access.ready
+                ? tx("Hear is optional. Allow it now, or type your requests and allow it later.")
+                : tx("Windows does not allow {name} to see or act right now. Check again later.", {
+                    name: LIVE_AGENT_NAME,
+                  })
+          : !access.read
+            ? tx("macOS decides what {name} may do. Checking what is allowed now.", {
+                name: LIVE_AGENT_NAME,
+              })
+            : access.all
+              ? tx(
+                  "{name} can act, see and hear. You can change this in System Settings at any time.",
                   {
-                    host,
+                    name: LIVE_AGENT_NAME,
                   },
-                ),
+                )
+              : access.ready
+                ? tx("Hear is optional. Allow it now, or type your requests and allow it later.")
+                : tx(
+                    "Allow each one for {host} in System Settings. This page updates when you come back.",
+                    {
+                      host,
+                    },
+                  ),
     sample: hint,
     voice: tx("Use the shortcut to open the bar. Type anytime or speak with voice access."),
     model: showPlanOptions
@@ -1836,13 +2022,13 @@ export function HandsSteps({
                   title={tx("Your ChatGPT plan")}
                   note={(() => {
                     // A known problem replaces the general note; the open card shows it in its panel.
-                    const shown = planBadge(plan.check, tx);
+                    const shown = planBadge(plan.check, tx, platform);
                     return shown && shown.tone !== "ready" && choice !== PLAN
                       ? shown.sentence
                       : tx("Uses Codex, signed in with ChatGPT, and your plan’s limits.");
                   })()}
                   badge={(() => {
-                    const shown = planBadge(plan.check, tx);
+                    const shown = planBadge(plan.check, tx, platform);
                     if (shown && shown.tone !== "ready")
                       return <Badge tone="warning">{shown.label}</Badge>;
                     if (config.provider === "codex-plan")
@@ -1920,7 +2106,7 @@ export function HandsSteps({
                       id === "openrouter"
                         ? tx("Choose a hosted model. OpenRouter bills each use.")
                         : id === "ollama"
-                          ? tx("Use a downloaded model on this Mac for free.")
+                          ? pc(tx("Use a downloaded model on this Mac for free."))
                           : tx("Connect another OpenAI-compatible server.")
                     }
                     badge={<RouteBadge draft={routes.get(id)} config={config} />}
@@ -1951,6 +2137,7 @@ export function HandsSteps({
               busy={busy}
               config={config}
               refresh={read}
+              platform={platform}
             />
           ) : !choice ? (
             <p role="alert" className="text-sm text-muted-foreground">
@@ -1962,6 +2149,7 @@ export function HandsSteps({
                 <PlanStatusPanel
                   check={plan.check}
                   disabled={busy}
+                  platform={platform}
                   hideNext={!!planSteps?.waiting}
                   onRecheck={() => void plan.recheck()}
                   {...(planPick && planOffersChoice
@@ -1980,7 +2168,7 @@ export function HandsSteps({
                     : {})}
                 >
                   {planSteps && (planSteps.waiting || planWalked) && (
-                    <PlanConnectSteps check={plan.check} />
+                    <PlanConnectSteps check={plan.check} platform={platform} />
                   )}
                 </PlanStatusPanel>
                 {/* A first plan setup starts on the recommended speed: say so, and what it uses,
@@ -2010,6 +2198,7 @@ export function HandsSteps({
               {!config.hasKey && (
                 <KeyConnectSteps
                   cap={usd.format(config.capUsd)}
+                  platform={platform}
                   keysLink={
                     <a
                       href={OPENAI_KEYS_URL}
@@ -2030,8 +2219,10 @@ export function HandsSteps({
                   !config.hasKey
                     ? undefined
                     : renderRich(
-                        tx(
-                          "Get one at {a}. It stays in this Mac’s secret store and is used for every OpenAI request.",
+                        pc(
+                          tx(
+                            "Get one at {a}. It stays in this Mac’s secret store and is used for every OpenAI request.",
+                          ),
                         ),
                         {
                           a: (
@@ -2115,7 +2306,7 @@ export function HandsSteps({
       className="text-sm font-medium text-warning-foreground"
     >
       {tx("One step before {name} opens.", { name: LIVE_AGENT_NAME })}{" "}
-      {statusReasonText(why, config.decider, tx, config.provider)}
+      {statusReasonText(why, config.decider, tx, config.provider, platform)}
     </span>
   );
   // While the check is missing its key, explain the choice in place of the launch instructions.
@@ -2141,6 +2332,7 @@ export function HandsSteps({
           cap: usd.format(config.capUsd),
           live,
           plan: planVoice,
+          platform,
         },
         tx,
       )
@@ -2224,7 +2416,7 @@ export function HandsSteps({
       />
     ) : (
       <p className="text-sm text-muted-foreground">
-        {tx("Jev is set up in the Persi app on this Mac.")}
+        {pc(tx("Jev is set up in the Persi app on this Mac."))}
       </p>
     );
   const deciderEditor = config && (
@@ -2280,7 +2472,9 @@ export function HandsSteps({
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium">{tx("Speak replies")}</p>
             <p className="text-sm text-muted-foreground">
-              {tx("Off by default. Replies are read aloud with your Mac voice.")}
+              {onWindows
+                ? tx("Off by default. Replies are read aloud with the Windows voice.")
+                : tx("Off by default. Replies are read aloud with your Mac voice.")}
             </p>
           </div>
           <Switch
@@ -2440,9 +2634,9 @@ export function HandsSteps({
           <SummaryRow
             label={
               <>
-                {tx("What leaves this Mac")}
-                <InfoTip label={tx("About {topic}", { topic: tx("What leaves this Mac") })}>
-                  {modelShareText(config.share, tx) +
+                {pc(tx("What leaves this Mac"))}
+                <InfoTip label={tx("About {topic}", { topic: pc(tx("What leaves this Mac")) })}>
+                  {pc(modelShareText(config.share, tx)) +
                     (config.decider !== "off"
                       ? " " + tx("Checks get the request, action, target and app as text only.")
                       : "") +
@@ -2478,6 +2672,7 @@ export function HandsSteps({
                       await read({ share });
                     })
                   }
+                  platform={platform}
                 />
               )
             }
@@ -2537,13 +2732,14 @@ export function HandsSteps({
       )}
       {!ready && status.reason && !needsCheckKey && !needsJev && !whyShown && (
         <p role="alert" className="mt-3 text-sm text-warning-foreground">
-          {statusReasonText(status.reason, config.decider, tx, config.provider)}
+          {statusReasonText(status.reason, config.decider, tx, config.provider, platform)}
         </p>
       )}
       {ready && !editing && (
         // One reason Start is off, from the same reading the access step shows. Nothing when
         // everything is allowed: agreeing is the button's job, not a warning.
         <ReadinessNote
+          platform={platform}
           readiness={readiness}
           screenBlocker={screenBlocker}
           host={host}
@@ -2564,15 +2760,9 @@ export function HandsSteps({
   // Only the first page advances after choosing a replacement.
   const pickShortcut = (shortcut: string) =>
     page === "welcome" ? begin(shortcut) : changeShortcut(shortcut);
-  const shortcutAlternatives = (
+  const shortcutChoices = (warning: ReactNode) => (
     <div className="mt-2 w-full rounded-xl border p-4 text-sm">
-      {!error && (
-        <p role="alert" className="text-error-foreground">
-          {tx("{shortcut} is taken by another app or feature. Choose a different shortcut.", {
-            shortcut: macShortcut(conflict ?? ""),
-          })}
-        </p>
-      )}
+      {warning}
       <div className="mt-3 flex flex-wrap justify-center gap-2">
         {FIRST_SHORTCUTS.filter(
           (shortcut) => !conflicts.includes(shortcut) && shortcut !== config?.shortcut,
@@ -2583,7 +2773,7 @@ export function HandsSteps({
             disabled={busy}
             onClick={() => void run(() => pickShortcut(shortcut))}
           >
-            {macShortcut(shortcut)}
+            {keysOf(shortcut)}
           </Button>
         ))}
         <ShortcutRecorder
@@ -2593,6 +2783,26 @@ export function HandsSteps({
       </div>
     </div>
   );
+  const shortcutAlternatives = shortcutChoices(
+    !error && (
+      <p role="alert" className="text-error-foreground">
+        {tx("{shortcut} is taken by another app or feature. Choose a different shortcut.", {
+          shortcut: keysOf(conflict ?? ""),
+        })}
+      </p>
+    ),
+  );
+  // Windows only (`altGr` is never set on macOS): warned wherever a taken shortcut is (design 9).
+  const altGrAlternatives =
+    config &&
+    shortcutChoices(
+      <p role="alert" data-altgr-clash="" className="text-warning-foreground">
+        {tx(
+          "{shortcut} types a character with AltGr on this keyboard layout. Choose a different shortcut.",
+          { shortcut: keysOf(config.shortcut) },
+        )}
+      </p>,
+    );
 
   // Voice step -------------------------------------------------------------------------------
   const voicePage = config && (
@@ -2611,14 +2821,23 @@ export function HandsSteps({
         <TalkKeys
           key={config.shortcut}
           shortcut={config.shortcut}
+          platform={platform}
           tested={conflict ? null : tested}
           unavailable={conflict === config.shortcut}
         />
         {conflict && (
           <p role="alert" className="text-sm text-error-foreground">
             {tx("{shortcut} is taken by another app or feature. Select Change to pick another.", {
-              shortcut: macShortcut(conflict),
+              shortcut: keysOf(conflict),
             })}
+          </p>
+        )}
+        {!conflict && altGr && (
+          <p role="alert" data-altgr-clash="" className="text-sm text-warning-foreground">
+            {tx(
+              "{shortcut} types a character with AltGr on this keyboard layout. Select Change to pick another.",
+              { shortcut: keysOf(config.shortcut) },
+            )}
           </p>
         )}
       </section>
@@ -2626,18 +2845,35 @@ export function HandsSteps({
         <h3 id="ask-persi-speech" className="text-sm font-medium">
           {tx("Speech to text")}
         </h3>
-        <WithLocalSpeech environmentId={environmentId}>
-          {(local) => (
-            <JarvisSpeechSetup
-              config={config}
-              local={local}
-              busy={busy}
-              live={live}
-              planVoice={planVoice}
-              save={(patch) => void run(() => read(patch))}
-            />
-          )}
-        </WithLocalSpeech>
+        {onWindows ? (
+          // A PC has no Apple recognizer: the local model, run by the helper, is its on-device
+          // default, and OpenAI transcription the only other choice (design 10).
+          <SpeechBackendChoice
+            config={config}
+            busy={busy}
+            platform="windows"
+            save={async (patch) => {
+              let saved = false;
+              await run(async () => {
+                saved = !!(await read(patch));
+              });
+              return saved;
+            }}
+          />
+        ) : (
+          <WithLocalSpeech environmentId={environmentId}>
+            {(local) => (
+              <JarvisSpeechSetup
+                config={config}
+                local={local}
+                busy={busy}
+                live={liveHere}
+                planVoice={planVoiceHere}
+                save={(patch) => void run(() => read(patch))}
+              />
+            )}
+          </WithLocalSpeech>
+        )}
         {access.read && !hearAllowed && (
           <p role="alert" className="flex flex-wrap items-center gap-x-2 text-sm">
             <span className="text-warning-foreground">
@@ -2660,7 +2896,9 @@ export function HandsSteps({
         <div>
           <p className="text-sm font-medium">{tx("Also speak replies")}</p>
           <p className="text-sm text-muted-foreground">
-            {tx("Off by default. Replies are read aloud with your Mac voice.")}
+            {onWindows
+              ? tx("Off by default. Replies are read aloud with the Windows voice.")
+              : tx("Off by default. Replies are read aloud with your Mac voice.")}
           </p>
         </div>
         <Switch
@@ -2769,9 +3007,7 @@ export function HandsSteps({
             (showVoiceAccess || voiceRowsKept) &&
             (voiceRowItems.length > 0 ? (
               <>
-                <div className="mt-2 grid w-full grid-cols-1 gap-2">
-                  {voiceRowItems.map(voiceRow)}
-                </div>
+                <div className="mt-2 grid w-full grid-cols-1 gap-2">{shownVoiceRowsNow()}</div>
                 {!report && probe !== "checking" && checkAgain}
               </>
             ) : (
@@ -2779,7 +3015,9 @@ export function HandsSteps({
             ))}
           {page !== "voice" && tested && !conflict && <ShortcutWorks />}
           {page !== "voice" && conflict !== undefined && shortcutAlternatives}
-          {page === "access" && config && (
+          {page !== "voice" && conflict === undefined && altGr && altGrAlternatives}
+          {page === "access" && config && onWindows && windowsAccess}
+          {page === "access" && config && !onWindows && (
             <div className="mt-1 grid w-full gap-2">
               <div className="flex justify-center">
                 <AccessCount summary={access} />
@@ -2794,9 +3032,7 @@ export function HandsSteps({
               {!report ? (
                 checkAgain
               ) : missingVoice.length > 0 ? (
-                <div className="mt-2 grid w-full grid-cols-1 gap-2">
-                  {voiceRowItems.map(voiceRow)}
-                </div>
+                <div className="mt-2 grid w-full grid-cols-1 gap-2">{shownVoiceRowsNow()}</div>
               ) : (
                 <>
                   <div className="mt-2 flex flex-wrap justify-center gap-2">
@@ -2819,7 +3055,7 @@ export function HandsSteps({
                       disabled={busy}
                       onClick={() => rehearse("voiceCheck", true)}
                     >
-                      {tx("Try Mac voice")}
+                      {pc(tx("Try Mac voice"))}
                     </Button>
                   </div>
                   {report?.hasRehearsal && (
@@ -2829,14 +3065,16 @@ export function HandsSteps({
                   )}
                   <p className="text-sm text-muted-foreground">
                     {paid
-                      ? tx(
-                          "ElevenLabs receives one sample sentence. Voice credits apply. Your audio stays on this Mac.",
+                      ? pc(
+                          tx(
+                            "ElevenLabs receives one sample sentence. Voice credits apply. Your audio stays on this Mac.",
+                          ),
                         )
                       : report?.hasRehearsal
                         ? null
                         : canEditVoice
-                          ? tx("The Mac voice is free. ElevenLabs is optional.")
-                          : tx("The Mac voice is free.")}
+                          ? pc(tx("The Mac voice is free. ElevenLabs is optional."))
+                          : pc(tx("The Mac voice is free."))}
                   </p>
                 </>
               )}
@@ -2867,7 +3105,13 @@ export function HandsSteps({
                   disabled={busy}
                   onClick={() => void run(() => allow(lostVoiceName))}
                 >
-                  {lostVoiceState === "missing" ? tx("Allow") : tx("Open System Settings")}
+                  {onWindows
+                    ? lostVoiceState === "missing"
+                      ? tx("Check microphone")
+                      : tx("Open Windows Settings")
+                    : lostVoiceState === "missing"
+                      ? tx("Allow")
+                      : tx("Open System Settings")}
                 </Button>
               )}
             </p>

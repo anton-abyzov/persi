@@ -1,15 +1,19 @@
 import { LIVE_AGENT_NAME } from "@specweave-studio/shared/liveAgent/names";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { DownloadIcon } from "lucide-react";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import type { EnvironmentId, SpeechModelStatus } from "@specweave-studio/contracts";
 import {
   LIVE_AGENT_CLOUD_SPEECH,
   LIVE_AGENT_LIVE_VOICE,
   LIVE_AGENT_LIVE_VOICE_BACKEND,
+  LIVE_AGENT_LOCAL_SPEECH_BACKEND,
   LIVE_AGENT_PLAN_VOICE,
   LIVE_AGENT_PLAN_VOICE_BACKEND,
   liveModelOf,
   speechBackendOf,
   type LiveAgentConfig,
   type LiveAgentConfigPatch,
+  type LiveAgentPlatform,
   type LiveAgentSpeechBackend,
 } from "@specweave-studio/shared/liveAgent/protocol";
 import {
@@ -19,7 +23,9 @@ import {
   type LiveAgentPlanVoiceCheckStep,
 } from "@specweave-studio/shared/liveAgent/voiceSession";
 
+import { requestConfirmDialog } from "../../confirmDialog";
 import { useTx } from "../../i18n";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import { Button } from "../ui/button";
 import {
   LIVE_MODEL_OPTIONS,
@@ -40,10 +46,17 @@ import {
   speechKeySource,
   usesSpeechKey,
 } from "./jarvisSpeech";
-import type { HandsBridge } from "./liveAgentBridge";
+import { forPlatform, platformTx, type HandsBridge } from "./liveAgentBridge";
 import { ChoiceRow, KeyRow } from "./LiveAgentSettings";
+import {
+  LocalSpeechSeam,
+  retryLocalSpeech,
+  useHostSpeechModel,
+  type LocalSpeechModel,
+} from "./LocalSpeechModel";
 import { SettingsRow } from "./settingsLayout";
 import { SpeechKeyWhy } from "./SpeechKeyWhy";
+import { speechModelSize } from "./SpeechModelList";
 
 type Tx = (phrase: string, values?: Record<string, string>) => string;
 
@@ -256,12 +269,7 @@ function planVoiceFailureNote(failure: LiveAgentPlanVoiceCheck["failure"], tx: T
   }
 }
 
-/**
- * Speech to text: Apple's recognizer on this Mac, OpenAI's real-time transcription, or GPT-Live
- * voice, each only by an explicit choice. With every other choice off in this build there is
- * nothing to choose, so the row only states where speech runs.
- */
-export function SpeechBackendChoice(props: {
+type SpeechBackendChoiceProps = {
   readonly config: LiveAgentConfig;
   readonly busy: boolean;
   readonly save: (patch: LiveAgentConfigPatch) => Promise<boolean>;
@@ -283,7 +291,33 @@ export function SpeechBackendChoice(props: {
     readonly disabled?: boolean;
     readonly below?: ReactNode;
   }>;
-}) {
+  /**
+   * The helper's platform. Absent or "macos" renders the Mac row exactly as before; "windows"
+   * renders the PC form, where the local model is the on-device default.
+   */
+  readonly platform?: LiveAgentPlatform;
+  /**
+   * Windows only: the local model as the host's speech model service reports it. When absent the
+   * row reads it from the primary environment itself (or from `LocalSpeechSeam` in tests).
+   */
+  readonly localModel?: LocalSpeechModel | null;
+};
+
+/**
+ * Speech to text: Apple's recognizer on this Mac, OpenAI's real-time transcription, or GPT-Live
+ * voice, each only by an explicit choice. With every other choice off in this build there is
+ * nothing to choose, so the row only states where speech runs. On Windows (`platform`) the
+ * local model takes the place of Apple's recognizer and is the default.
+ */
+export function SpeechBackendChoice(props: SpeechBackendChoiceProps) {
+  return props.platform === "windows" ? (
+    <PcSpeechChoice {...props} />
+  ) : (
+    <MacSpeechChoice {...props} />
+  );
+}
+
+function MacSpeechChoice(props: SpeechBackendChoiceProps) {
   const tx = useTx();
   const cloud = props.cloud ?? LIVE_AGENT_CLOUD_SPEECH;
   const live = props.live ?? LIVE_AGENT_LIVE_VOICE;
@@ -470,4 +504,300 @@ export function SpeechBackendChoice(props: {
       ) : null}
     </>
   );
+}
+
+// Windows ---------------------------------------------------------------------------------------
+
+/**
+ * Speech to text on a PC. Windows has no recognizer the app can use, so the on-device choice is
+ * the local model, run by the helper, and it is the default; OpenAI's real-time transcription is
+ * the only other choice. GPT-Live voice and ChatGPT voice are not offered on a PC in this pass,
+ * whatever `live` and `plan` say.
+ */
+function PcSpeechChoice(props: SpeechBackendChoiceProps) {
+  const seam = useContext(LocalSpeechSeam);
+  const given = props.localModel !== undefined ? props.localModel : seam?.model;
+  if (given !== undefined) return <PcSpeechRows {...props} model={given} />;
+  return <PcHostModel {...props} />;
+}
+
+/** Reads the model from the primary environment's speech model service. */
+function PcHostModel(props: SpeechBackendChoiceProps) {
+  const environmentId = usePrimaryEnvironmentId();
+  if (environmentId === null) return <PcSpeechRows {...props} model={null} />;
+  return <PcHostRead key={environmentId} environmentId={environmentId} {...props} />;
+}
+
+function PcHostRead({
+  environmentId,
+  ...props
+}: SpeechBackendChoiceProps & { readonly environmentId: EnvironmentId }) {
+  return <PcSpeechRows {...props} model={useHostSpeechModel(environmentId)} />;
+}
+
+const PC_LOCAL_LABEL = "On this Mac (local model)";
+const PC_LOCAL_HINT = "NVIDIA Parakeet, run by the app. Your audio never leaves this Mac.";
+
+/** The local model can hear now. Unknown (no read yet) is not ready. */
+const modelReady = (model: LocalSpeechModel | null) => model?.status?.state === "ready";
+
+function PcSpeechRows(
+  props: SpeechBackendChoiceProps & { readonly model: LocalSpeechModel | null },
+) {
+  const tx = useTx();
+  // The Mac sentences with "PC" for "Mac", as the rest of the PC settings say it.
+  const pc = platformTx(tx, "windows");
+  const cloud = props.cloud ?? LIVE_AGENT_CLOUD_SPEECH;
+  const backend = speechBackendOf(props.config, cloud, true, false, false, "windows");
+  const openai = backend === "openai-realtime";
+  const status = props.model?.status ?? null;
+  const total = status && status.totalBytes > 0 ? speechModelSize(status.totalBytes) : null;
+  const base = pc(PC_LOCAL_HINT);
+  const localHint = modelReady(props.model)
+    ? total
+      ? `${base} ${tx("Uses {size}.", { size: total })}`
+      : base
+    : total
+      ? `${base} ${tx("Needs a one-time {size} download.", { size: total })}`
+      : `${base} ${tx("Needs a one-time download.")}`;
+  const title = tx("Speech to text");
+  const panel = props.model ? (
+    <div data-speech-option={LIVE_AGENT_LOCAL_SPEECH_BACKEND} className="px-3 pb-3 sm:px-4">
+      <PcModelPanel model={props.model} inUse={!openai} />
+    </div>
+  ) : null;
+  if (!cloud)
+    return (
+      <>
+        <SettingsRow
+          id="live-agent-speech"
+          title={title}
+          literal
+          description={localHint}
+          control={<span className="text-sm font-medium">{pc(PC_LOCAL_LABEL)}</span>}
+        />
+        {panel}
+      </>
+    );
+  const [, openaiOption] = BACKENDS;
+  // The local model stays selectable while it downloads: it is the default, and the panel under
+  // it says what it still needs.
+  const options = [
+    { value: LIVE_AGENT_LOCAL_SPEECH_BACKEND, label: pc(PC_LOCAL_LABEL), hint: localHint },
+    {
+      value: openaiOption!.value,
+      label: tx(openaiOption!.label),
+      hint: [tx(openaiOption!.hint), speechBilling(tx)].join(" "),
+    },
+  ];
+  return (
+    <>
+      <ChoiceRow
+        id="live-agent-speech"
+        title={title}
+        description={tx(
+          "Choose how {name} hears you. Your model and spoken replies stay the same.",
+          {
+            name: LIVE_AGENT_NAME,
+          },
+        )}
+        value={backend}
+        options={options}
+        disabled={props.busy}
+        onChange={(speechBackend) => void props.save({ speechBackend })}
+      />
+      {panel}
+      {usesSpeechKey(backend) || props.config.hasSpeechKey === true ? (
+        <KeyRow
+          id="live-agent-speech-key"
+          title={tx("OpenAI API key for speech")}
+          description={pc(
+            "Kept in this Mac's secret store and sent only to OpenAI for speech. It is never shown again.",
+          )}
+          hasKey={props.config.hasSpeechKey === true}
+          emptyLabel={hasSpeechKey(props.config) ? tx("No separate key saved") : undefined}
+          disabled={props.busy}
+          onSave={(speechApiKey) => props.save({ speechApiKey })}
+        />
+      ) : null}
+      {openai ? (
+        <div
+          data-speech-notes
+          className="max-w-xl space-y-1 px-3 pb-3 text-xs leading-normal text-muted-foreground sm:px-4"
+        >
+          <p>{speechKeySource(props.config, tx, "windows")}</p>
+          <SpeechKeyWhy config={props.config} />
+          <p>
+            {/* A PC has no second recognizer to catch a request OpenAI missed. */}
+            {tx(
+              "When OpenAI cannot transcribe a request, {name} shows a note. Say it again or type it.",
+              { name: LIVE_AGENT_NAME },
+            )}
+          </p>
+        </div>
+      ) : props.config.hasSpeechKey === true ? (
+        <p className="max-w-xl px-3 pb-3 text-xs leading-normal text-muted-foreground sm:px-4">
+          {pc("Not used now: speech runs on this Mac. Remove it if you no longer need it.")}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+const pcPercent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 0 });
+
+const pcFraction = (status: SpeechModelStatus) =>
+  status.totalBytes > 0 ? Math.min(1, status.receivedBytes / status.totalBytes) : 0;
+
+/**
+ * Under the PC option: the download state from the host's speech model service, with download,
+ * progress, cancel, the last error and remove. Every sentence names this PC.
+ */
+function PcModelPanel(props: { readonly model: LocalSpeechModel; readonly inUse: boolean }) {
+  const tx = useTx();
+  const pc = platformTx(tx, "windows");
+  const { model } = props;
+  const status = model.status;
+  const state = status?.state ?? null;
+  const busy = model.pending;
+  const noChange = model.canRead
+    ? pc("Your access to this Mac does not include downloading the model.")
+    : pc("Your access to this Mac does not include the local speech model.");
+  const action = (label: string, onClick: () => void, icon = false) => (
+    <Button size="sm" variant="outline" disabled={busy} onClick={onClick}>
+      {icon && <DownloadIcon aria-hidden className="size-3.5" />}
+      {label}
+    </Button>
+  );
+  const remove = () => void confirmPcRemove(model, pc);
+  // `unavailable`: the host's service does not offer the model on this PC (a CPU the Windows
+  // helper is not built for, or a home that is no drive path). A PC it serves offers Download.
+  const unavailable = state === "failed" && status?.error?.code === "unavailable";
+  let body: ReactNode = null;
+  if (status === null) {
+    body = (
+      <p className="text-muted-foreground">
+        {!model.canRead
+          ? noChange
+          : model.failure === null
+            ? pc("Checking this Mac for the model.")
+            : null}
+      </p>
+    );
+  } else if (state === "downloading") {
+    const done = pcFraction(status);
+    body = (
+      <div className="flex flex-wrap items-center gap-3">
+        <span
+          role="progressbar"
+          aria-label={tx("Downloading {name}", { name: "NVIDIA Parakeet" })}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(done * 100)}
+          className="h-1 min-w-32 flex-1 overflow-hidden rounded-full bg-muted"
+        >
+          <span
+            className="block h-full rounded-full bg-primary motion-safe:transition-[width] motion-safe:duration-300"
+            style={{ width: `${done * 100}%` }}
+          />
+        </span>
+        <span className="text-muted-foreground tabular-nums">
+          {status.totalBytes > 0
+            ? tx("{percent} of {size}", {
+                percent: pcPercent.format(done),
+                size: speechModelSize(status.totalBytes),
+              })
+            : pcPercent.format(done)}
+        </span>
+        {model.canChange && action(tx("Cancel"), model.cancel)}
+      </div>
+    );
+  } else if (state === "verifying") {
+    body = <p className="text-muted-foreground">{tx("Checking the download")}</p>;
+  } else if (state === "failed") {
+    // A retry cannot help where the model is not offered: the row says so instead of the
+    // service's sentence.
+    body = (
+      <div className="grid gap-2">
+        <p className="text-error-foreground">
+          {unavailable
+            ? tx("This PC cannot use the local speech model. You can still type your requests.")
+            : forPlatform(status.error?.message ?? "", "windows")}
+        </p>
+        {model.canChange ? (
+          <div className="flex flex-wrap gap-2">
+            {!unavailable && action(tx("Try again"), () => retryLocalSpeech(model))}
+            {status.receivedBytes > 0 && action(tx("Remove"), remove)}
+          </div>
+        ) : (
+          <p className="text-muted-foreground">{noChange}</p>
+        )}
+      </div>
+    );
+  } else if (state === "absent") {
+    const resumed =
+      status.receivedBytes > 0
+        ? status.totalBytes > 0
+          ? tx("Stopped at {received} of {total}. Download continues from there.", {
+              received: speechModelSize(status.receivedBytes),
+              total: speechModelSize(status.totalBytes),
+            })
+          : tx("Download continues from where it stopped.")
+        : null;
+    body = (
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-muted-foreground">
+          {resumed ??
+            (status.totalBytes > 0
+              ? tx("{size} download.", { size: speechModelSize(status.totalBytes) })
+              : tx("Not downloaded yet."))}
+        </span>
+        {model.canChange ? (
+          action(tx("Download"), model.download, true)
+        ) : (
+          <span className="text-muted-foreground">{noChange}</span>
+        )}
+      </div>
+    );
+  } else if (state === "ready" && !props.inUse && model.canChange) {
+    body = (
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-muted-foreground">{pc("Downloaded to this Mac.")}</span>
+        {action(tx("Remove"), remove)}
+      </div>
+    );
+  }
+  // Chosen but not on this PC yet: the helper cannot hear until it is, and typing still works. A
+  // model this PC cannot use is never "downloaded" later, so that note is not shown.
+  const waiting = props.inUse && (state === "absent" || (state === "failed" && !unavailable));
+  if (!waiting && body === null && model.failure === null) return null;
+  return (
+    <div data-local-speech={state ?? "unknown"} className="grid gap-2 text-xs">
+      {waiting ? (
+        <p data-local-speech-missing className="text-warning-foreground">
+          {tx(
+            "{name} hears you on this PC once the local speech model is downloaded. Until then, type your requests.",
+            { name: LIVE_AGENT_NAME },
+          )}
+        </p>
+      ) : null}
+      {model.failure !== null && (
+        <p className="text-error-foreground">{forPlatform(model.failure, "windows")}</p>
+      )}
+      {body}
+    </div>
+  );
+}
+
+/** Removing frees the space; the model then needs the full download again. */
+async function confirmPcRemove(model: LocalSpeechModel, pc: Tx): Promise<void> {
+  const message = pc(
+    "Remove the local speech model from this Mac? Using it again needs the full download.",
+  );
+  const confirmed =
+    (await requestConfirmDialog(message, {
+      variant: "destructive",
+      confirmLabel: pc("Remove"),
+    })) ?? window.confirm(message);
+  if (confirmed) model.remove();
 }

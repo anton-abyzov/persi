@@ -277,6 +277,8 @@ interface World {
   planVoice: boolean;
   /** The kept check pass, over the default key; null keeps none. */
   checked: Partial<PlanVoiceCheckKey> | null;
+  /** This machine a PC with the Windows build switch on (increment 1954). */
+  pc?: boolean;
 }
 
 /** Team rules whose provider list leaves ChatGPT voice out. */
@@ -394,6 +396,14 @@ const withVoice = <A, E>(
     const layer = codexVoiceLayer.pipe(
       Layer.provide(Layer.mergeAll(models, store, installation)),
       Layer.provide(Layer.succeed(LiveAgentPlanVoice, state.planVoice)),
+      Layer.provide(
+        state.pc === true
+          ? Layer.mergeAll(
+              Layer.succeed(LiveAgentModels.LiveAgentWindowsBuild, true),
+              Layer.succeed(LiveAgentModels.LiveAgentHostPlatform, "win32"),
+            )
+          : Layer.empty,
+      ),
       Layer.provide(
         Layer.succeed(
           LiveAgentModels.LiveAgentCodexSpawn,
@@ -1125,6 +1135,19 @@ it.effect("refuses with the switch off or a team rule before Codex starts, and o
       }),
     );
   }),
+);
+
+it.effect("starts no ChatGPT voice on a PC, with the choice, consent and check kept before", () =>
+  withVoice({ pc: true }, ({ voice, spawned }) =>
+    Effect.gen(function* () {
+      const { chunks } = yield* reading(voice);
+      expect(chunks).toEqual([
+        { t: "fallback", reason: "not_built" },
+        { t: "end", reason: "fallback" },
+      ]);
+      expect(spawned).toEqual([]);
+    }),
+  ),
 );
 
 it.effect("interrupts every Codex turn at once and starts nothing from it", () =>

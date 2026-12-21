@@ -59,6 +59,7 @@ import {
   type LiveAgentHandoffRequest,
   type LiveAgentHandoffStatus,
   type LiveAgentMode,
+  type LiveAgentPlatform,
   type LiveAgentProject,
   type LiveAgentSpeechSecret,
   type LiveAgentStatus,
@@ -99,6 +100,12 @@ export interface LiveAgentServerDeps {
   readonly place: () => Promise<LiveAgentPlace | null>;
   readonly token: () => Promise<string>;
   readonly fetch?: typeof fetch;
+  /**
+   * The helper platform of this desktop: `windows` only on a PC where Persi Jarvis opens (the
+   * build switch on), so its config, consent and grants are read with the PC's share form.
+   * macOS when left out.
+   */
+  readonly platform?: LiveAgentPlatform;
 }
 
 type Result<T> = LiveAgentBridgeResult<T>;
@@ -217,9 +224,11 @@ async function readBounded(response: Response, max: number, signal: AbortSignal)
 
 export class LiveAgentServer {
   readonly #deps: LiveAgentServerDeps;
+  readonly #platform: LiveAgentPlatform;
 
   constructor(deps: LiveAgentServerDeps) {
     this.#deps = deps;
+    this.#platform = deps.platform ?? "macos";
   }
 
   /** The owner-proved request. Null when there is no usable local service. */
@@ -356,16 +365,21 @@ export class LiveAgentServer {
   }
 
   getConfig(signal?: AbortSignal): Promise<Result<LiveAgentConfig>> {
-    return this.#json(CONFIG_WITH_KEY_SOURCES, { method: "GET" }, parseConfig, signal);
+    return this.#json(
+      CONFIG_WITH_KEY_SOURCES,
+      { method: "GET" },
+      (value) => parseConfig(value, this.#platform),
+      signal,
+    );
   }
 
   saveConfig(patch: unknown, signal?: AbortSignal): Promise<Result<LiveAgentConfig>> {
-    const checked = parseConfigPatch(patch);
+    const checked = parseConfigPatch(patch, this.#platform);
     if (checked === null) return Promise.resolve({ ok: false, error: "bad_request" });
     return this.#json(
       CONFIG_WITH_KEY_SOURCES,
       { method: "PUT", body: checked },
-      parseConfig,
+      (value) => parseConfig(value, this.#platform),
       signal,
     );
   }
@@ -398,19 +412,29 @@ export class LiveAgentServer {
     return this.#json(route, { method: "GET" }, parseStatusResponse, signal);
   }
 
-  /** `previous`: the grant this one replaces in the same panel session, so its spend carries. */
+  /**
+   * `previous`: the grant this one replaces in the same panel session, so its spend carries.
+   * `platform`: `"windows"` only for a session whose helper's hello said windows. The service on a
+   * PC refuses a start without it, and grants it with the PC's share, recipient and consent rules.
+   */
   startSession(
     mode: LiveAgentMode,
     signal?: AbortSignal,
     previous?: string,
+    platform?: "windows",
   ): Promise<Result<LiveAgentGrant>> {
     return this.#json(
       LIVE_AGENT_ROUTES.session,
       {
         method: "POST",
-        body: { action: "start", mode, ...(previous === undefined ? {} : { previous }) },
+        body: {
+          action: "start",
+          mode,
+          ...(previous === undefined ? {} : { previous }),
+          ...(platform === undefined ? {} : { platform }),
+        },
       },
-      parseGrant,
+      (value) => parseGrant(value, platform ?? "macos"),
       signal,
     );
   }
