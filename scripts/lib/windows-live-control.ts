@@ -17,8 +17,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 /**
- * The helper's file name. A copy of `WINDOWS_LIVE_CONTROL_NAME` in
- * apps/desktop/src/window/LiveControl.ts, which finds it at `resources/jarvis/`: keep both equal.
+ * The helper's file name, the one copy: apps/desktop/src/window/LiveControl.ts imports it and finds
+ * the helper at `resources/jarvis/`.
  */
 export const WINDOWS_LIVE_CONTROL_NAME = "persi-live-control.exe";
 
@@ -36,8 +36,8 @@ export const WINDOWS_LIVE_CONTROL_REUSE_ENV = "STUDIO_DESKTOP_REUSE_LIVE_CONTROL
 export type WindowsLiveControlArch = "x64" | "arm64";
 
 /**
- * Cargo targets per CPU. A copy of `WINDOWS_CARGO_TARGETS` in apps/desktop/src/window/LiveControl.ts
- * (development builds run the release build from these folders): keep both equal.
+ * Cargo targets per CPU, the one copy: apps/desktop/src/window/LiveControl.ts imports it, because a
+ * development build runs the release build from these folders.
  */
 export const WINDOWS_LIVE_CONTROL_TARGETS: Readonly<Record<WindowsLiveControlArch, string>> = {
   x64: "x86_64-pc-windows-msvc",

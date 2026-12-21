@@ -16,6 +16,8 @@ on:
       - "apps/desktop/src/liveAgent/**"
       - "apps/desktop/src/window/LiveControl*.ts"
       - "scripts/lib/windows-live-control.ts"
+      # The switch-off table test in the desktop's Windows block reads the web bridge gate.
+      - "apps/web/src/components/settings/liveAgentBridge.ts"
       - "scripts/desktop-e2e/jarvis-windows-selftest.mjs"
       - "scripts/build-desktop-artifact.ts"
       - ".github/workflows/jarvis-windows.yml"
@@ -175,7 +177,7 @@ jobs:
       # The Windows cases of the desktop tests, on Windows: only these describe blocks run, since the
       # Mac cases in the same files build Mac paths and spawn Mac shebang scripts. Fails, never
       # skips: every case in these blocks must pass, each file must pass at least one, and at
-      # least 90 must pass (the count today; the cases inject the platform, so it is the same on
+      # least 92 must pass (the count today; the cases inject the platform, so it is the same on
       # every host).
       - name: Desktop tests with Windows cases
         if: ${{ !cancelled() }}
@@ -205,7 +207,7 @@ jobs:
           const passed = Object.values(files).reduce((sum, count) => sum + count, 0);
           console.log(JSON.stringify({ passed, files, notPassed, failed: report.numFailedTests }));
           const empty = Object.keys(files).filter((name) => files[name] < 1);
-          if (report.numFailedTests || notPassed.length || empty.length || Object.keys(files).length !== 4 || passed < 90) process.exit(1);
+          if (report.numFailedTests || notPassed.length || empty.length || Object.keys(files).length !== 4 || passed < 92) process.exit(1);
           '@
           node $check $report
 
