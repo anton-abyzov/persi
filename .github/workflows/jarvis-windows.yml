@@ -1,17 +1,23 @@
 name: Persi Jarvis helper on Windows
 
 # The Persi Jarvis helper for Windows (native/live-control-windows) is Rust and builds only with
-# MSVC here. x64 builds it, runs its unit and fixture tests, and has Node spawn the built exe
-# over stdio slot 3 the way Electron main does. arm64 builds it and replays the fixtures; live
-# arm64 behaviour stays unproven (increment 1954, D-13). The build switch LIVE_AGENT_WINDOWS
-# stays off, so nothing here ships the helper.
+# MSVC here. x64 builds it, runs its unit, fixture, speech and desktop tests, has Node spawn the
+# built exe over stdio slot 3 the way Electron main does, runs the release exe's self-test and
+# the desktop TypeScript tests that have Windows cases. arm64 builds it, replays the fixtures,
+# runs the host-neutral speech tests and checks the manifest; live arm64 behaviour stays unproven
+# (increment 1954, D-13). The build switch LIVE_AGENT_WINDOWS stays off, so nothing here ships
+# the helper.
 
 on:
   pull_request:
     paths:
       - "native/live-control-windows/**"
-      - "packages/shared/src/liveAgent/fixtures.json"
-      - "apps/desktop/src/liveAgent/windowsPipe.test.ts"
+      - "packages/shared/src/liveAgent/**"
+      - "apps/desktop/src/liveAgent/**"
+      - "apps/desktop/src/window/LiveControl*.ts"
+      - "scripts/lib/windows-live-control.ts"
+      - "scripts/desktop-e2e/jarvis-windows-selftest.mjs"
+      - "scripts/build-desktop-artifact.ts"
       - ".github/workflows/jarvis-windows.yml"
   workflow_dispatch:
 
@@ -64,7 +70,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             native/live-control-windows/target
-          key: jarvis-windows-x64-${{ hashFiles('native/live-control-windows/Cargo.lock', 'native/live-control-windows/Cargo.toml') }}
+          key: jarvis-windows-x64-${{ hashFiles('native/live-control-windows/Cargo.lock', 'native/live-control-windows/Cargo.toml', 'native/live-control-windows/build.rs', 'native/live-control-windows/app.manifest') }}
 
       - name: Format
         run: cargo fmt --manifest-path ${{ env.CRATE }} -- --check
@@ -154,7 +160,73 @@ jobs:
           $report = Join-Path $env:RUNNER_TEMP 'jarvis-pipe.json'
           node node_modules/vite-plus/bin/vp test run apps/desktop/src/liveAgent/windowsPipe.test.ts --reporter=verbose --reporter=json --outputFile.json=$report
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node -e "const r=require(process.argv[1]); console.log(JSON.stringify({passed:r.numPassedTests,skipped:r.numPendingTests+r.numTodoTests,failed:r.numFailedTests})); if (r.numFailedTests||r.numPendingTests||r.numTodoTests||r.numPassedTests<5) process.exit(1)" $report
+          node -e "const r=require(process.argv[1]); console.log(JSON.stringify({passed:r.numPassedTests,skipped:r.numPendingTests+r.numTodoTests,failed:r.numFailedTests})); if (r.numFailedTests||r.numPendingTests||r.numTodoTests||r.numPassedTests<6) process.exit(1)" $report
+
+      # The release exe as the app runs it: hello, permissions, start, observe, a click and a type
+      # in a scratch window the script creates, state, cancel, then stdin closed and the exit
+      # within 2 s. It fails, never skips, without the flag, an interactive console session or a
+      # frame. Timings print as "timing:" lines against the parity targets.
+      - name: Self-test of the release exe
+        shell: pwsh
+        env:
+          PERSI_JARVIS_DESKTOP_E2E: "1"
+        run: node scripts/desktop-e2e/jarvis-windows-selftest.mjs "${{ github.workspace }}\native\live-control-windows\target\x86_64-pc-windows-msvc\release\persi-live-control.exe"
+
+      # The Windows cases of the desktop tests, on Windows: only these describe blocks run, since the
+      # Mac cases in the same files build Mac paths and spawn Mac shebang scripts. Fails, never
+      # skips: every case in these blocks must pass, each file must pass at least one, and at
+      # least 90 must pass (the count today; the cases inject the platform, so it is the same on
+      # every host).
+      - name: Desktop tests with Windows cases
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $blocks = @('Persi Jarvis on Windows behind the build switch', 'the AltGr check (D-10)', 'the user32 probe loader', 'the talk shortcut on win32', 'resolveOpen on Windows', 'resolveFileOpen on Windows', 'shareableApps on Windows')
+          $env:JARVIS_WINDOWS_BLOCKS = $blocks -join "`n"
+          $pattern = ($blocks | ForEach-Object { $_ -replace '([()])', '\$1' }) -join '|'
+          $report = Join-Path $env:RUNNER_TEMP 'jarvis-desktop.json'
+          node node_modules/vite-plus/bin/vp test run apps/desktop/src/window/LiveControl.test.ts apps/desktop/src/liveAgent/liveAgent.e2e.test.ts apps/desktop/src/liveAgent/liveAgentShortcut.test.ts apps/desktop/src/liveAgent/liveAgentOpen.test.ts -t $pattern --reporter=default --reporter=json --outputFile.json=$report
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $check = Join-Path $env:RUNNER_TEMP 'jarvis-desktop-check.cjs'
+          Set-Content -Path $check -Encoding utf8 -Value @'
+          const report = require(process.argv[2]);
+          const blocks = new Set(process.env.JARVIS_WINDOWS_BLOCKS.split('\n'));
+          const files = {};
+          const notPassed = [];
+          for (const file of report.testResults) {
+            const name = file.name.split(/[\\/]/).pop();
+            files[name] ??= 0;
+            for (const test of file.assertionResults) {
+              if (!blocks.has(test.ancestorTitles[0])) continue;
+              if (test.status === 'passed') files[name] += 1;
+              else notPassed.push(`${test.fullName}: ${test.status}`);
+            }
+          }
+          const passed = Object.values(files).reduce((sum, count) => sum + count, 0);
+          console.log(JSON.stringify({ passed, files, notPassed, failed: report.numFailedTests }));
+          const empty = Object.keys(files).filter((name) => files[name] < 1);
+          if (report.numFailedTests || notPassed.length || empty.length || Object.keys(files).length !== 4 || passed < 90) process.exit(1);
+          '@
+          node $check $report
+
+      # tests/speech.rs needs no desktop and no microphone (generated clips, a local WebSocket
+      # server). It must run every test: an opt-in test reads its own environment variable and is
+      # never #[ignore], so an ignored test fails this step. It runs last, and after an earlier
+      # failure too, so a missing or failing speech lane hides no other result.
+      - name: Speech tests
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          if (-not (Test-Path native/live-control-windows/tests/speech.rs)) { Write-Error 'tests/speech.rs is missing'; exit 1 }
+          $log = Join-Path $env:RUNNER_TEMP 'speech.log'
+          cargo test --locked --manifest-path $env:CRATE --target x86_64-pc-windows-msvc --test speech -- --test-threads=1 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result = Select-String -Path $log -Pattern 'test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored' | Select-Object -Last 1
+          if (-not $result) { Write-Error 'speech printed no result'; exit 1 }
+          $passed = [int]$result.Matches[0].Groups[1].Value
+          $ignored = [int]$result.Matches[0].Groups[3].Value
+          "speech: $passed passed, $ignored ignored"
+          if ($passed -lt 1 -or $ignored -ne 0) { Write-Error 'speech did not run every test'; exit 1 }
 
   arm64:
     name: Helper (windows-11-arm, arm64)
@@ -185,7 +257,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             native/live-control-windows/target
-          key: jarvis-windows-arm64-${{ hashFiles('native/live-control-windows/Cargo.lock', 'native/live-control-windows/Cargo.toml') }}
+          key: jarvis-windows-arm64-${{ hashFiles('native/live-control-windows/Cargo.lock', 'native/live-control-windows/Cargo.toml', 'native/live-control-windows/build.rs', 'native/live-control-windows/app.manifest') }}
 
       # The desktop tests run on x64 only (D-13: live arm64 behaviour is a proof limit).
       - name: Unit and fixture tests
@@ -206,3 +278,21 @@ jobs:
           }
           if ($text -match 'requireAdministrator|highestAvailable') { Write-Error 'The manifest asks to elevate'; exit 1 }
           'The manifest is embedded.'
+
+      # Only the host-neutral part of tests/speech.rs, its `host` module: no x64-only library or
+      # device. It must run at least one test and ignore none. Last, and after an earlier failure
+      # too, so it hides no other result.
+      - name: Speech tests (host-neutral)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          if (-not (Test-Path native/live-control-windows/tests/speech.rs)) { Write-Error 'tests/speech.rs is missing'; exit 1 }
+          $log = Join-Path $env:RUNNER_TEMP 'speech.log'
+          cargo test --locked --manifest-path $env:CRATE --target aarch64-pc-windows-msvc --test speech -- host:: --test-threads=1 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result = Select-String -Path $log -Pattern 'test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored' | Select-Object -Last 1
+          if (-not $result) { Write-Error 'speech printed no result'; exit 1 }
+          $passed = [int]$result.Matches[0].Groups[1].Value
+          $ignored = [int]$result.Matches[0].Groups[3].Value
+          "speech (host): $passed passed, $ignored ignored"
+          if ($passed -lt 1 -or $ignored -ne 0) { Write-Error 'speech did not run every host test'; exit 1 }
