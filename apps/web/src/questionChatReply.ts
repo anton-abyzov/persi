@@ -51,8 +51,11 @@ export function planQuestionChatReply(input: {
     | undefined;
   readonly allowCustomAnswer: boolean | undefined;
   readonly supportsQuestionAttachments: boolean;
-  /** The active question; `/recommended` answers with its one recommended option. */
-  readonly question?: RecommendationQuestionLike | null | undefined;
+  /**
+   * The active question, null when none is shown: `/recommended` answers with
+   * its one recommended option. Required so no caller forgets it.
+   */
+  readonly question: RecommendationQuestionLike | null;
 }): QuestionChatReply {
   const draft = input.draft;
   if (!draft) return { kind: "none" };
@@ -87,9 +90,7 @@ export function planQuestionChatReply(input: {
 }
 
 /** Only one recommended option on a single-select question can answer for the person. */
-function planRecommendedAnswer(
-  question: RecommendationQuestionLike | null | undefined,
-): QuestionChatReply {
+function planRecommendedAnswer(question: RecommendationQuestionLike | null): QuestionChatReply {
   const recommended = question?.options.filter(isRecommendedOption) ?? [];
   const [option] = recommended;
   if (question?.multiSelect === true || recommended.length !== 1 || !option) {

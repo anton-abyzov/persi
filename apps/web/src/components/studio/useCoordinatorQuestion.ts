@@ -424,8 +424,41 @@ export function useCoordinatorQuestion(input: {
         },
         allowCustomAnswer: question.allowCustomAnswer,
         supportsQuestionAttachments: input.supportsQuestionAttachments,
+        question,
       });
       if (reply.kind === "blocked") throw new Error(reply.reason);
+      if (reply.kind === "recommended") {
+        // `/recommended` presses the option, then moves on or sends as the
+        // card's own press does: the person's answer, never a chat reply (1988 AC-03).
+        const picked = togglePendingUserInputOptionSelection(
+          question,
+          answers[question.id],
+          reply.optionValue,
+        );
+        if (!progress.isLastQuestion) {
+          setAnswersByRequest((current) => ({
+            ...current,
+            [active.requestId]: { ...current[active.requestId], [question.id]: picked },
+          }));
+          setIndex(active.requestId, progress.questionIndex + 1);
+          return { keepUploads: false };
+        }
+        const pickedAnswers = buildPendingUserInputAnswers(active.questions, {
+          ...answers,
+          [question.id]: picked,
+        });
+        if (pickedAnswers === null)
+          throw new Error("Answer each question on the card before sending.");
+        const problem = await respond(
+          active,
+          pickedAnswers,
+          storedFiles ?? {},
+          false,
+          pendingRequestIds,
+        );
+        if (problem !== null) throw new Error(problem);
+        return { keepUploads: false };
+      }
       const files = (attachments ?? []).filter(isAnswerFile);
       if (!progress.isLastQuestion) {
         // Later questions still wait: the reply answers this one and the card moves on.

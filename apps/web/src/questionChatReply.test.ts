@@ -39,7 +39,12 @@ function draft(overrides: Partial<ComposerThreadDraftState>): ComposerThreadDraf
 }
 
 const plan = (value: ComposerThreadDraftState | null, allowCustomAnswer?: boolean) =>
-  planQuestionChatReply({ draft: value, allowCustomAnswer, supportsQuestionAttachments: true });
+  planQuestionChatReply({
+    draft: value,
+    allowCustomAnswer,
+    supportsQuestionAttachments: true,
+    question: null,
+  });
 
 describe("planQuestionChatReply", () => {
   it("lets the picked option answer when the composer is empty", () => {
@@ -71,6 +76,7 @@ describe("planQuestionChatReply", () => {
         draft: draft({ images: [image] }),
         allowCustomAnswer: true,
         supportsQuestionAttachments: false,
+        question: null,
       }),
     ).toMatchObject({ kind: "blocked", reason: expect.stringContaining("Update this server") });
     expect(
@@ -129,6 +135,15 @@ describe("planQuestionChatReply commands", () => {
     ).toEqual(blocked);
     expect(ask("/recommended", { ...single, multiSelect: true })).toEqual(blocked);
     expect(ask("/recommended", null)).toEqual(blocked);
+  });
+
+  it("makes every caller name the active question", () => {
+    // @ts-expect-error A caller that leaves out the question would block `/recommended` forever.
+    planQuestionChatReply({
+      draft: null,
+      allowCustomAnswer: true,
+      supportsQuestionAttachments: true,
+    });
   });
 
   it("blocks /resolve while the card is open", () => {
