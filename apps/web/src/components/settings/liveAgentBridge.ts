@@ -4,15 +4,20 @@ import type { LiveAgentPlanChoice } from "@specweave-studio/shared/liveAgent/pla
 import {
   isLiveAgentShare,
   LIVE_AGENT_SHAREABLE_APPS_MAX,
+  LIVE_AGENT_WINDOWS,
+  liveAgentAvailableOn,
   type LiveAgentShareableApp,
 } from "@specweave-studio/shared/liveAgent/protocol";
 import type {
   PracticeSignal,
   LiveAgentBridge,
   LiveAgentBridgeResult,
+  LiveAgentConfig,
+  LiveAgentConfigPatch,
   LiveAgentPermissionAction,
   LiveAgentPermissionName,
   LiveAgentPermissionReport,
+  LiveAgentPlatform,
 } from "@specweave-studio/shared/liveAgent/protocol";
 
 import { useCallback, useLayoutEffect, useRef } from "react";
@@ -59,9 +64,111 @@ type PermissionActions = {
    * the desktop's main process. Absent on desktop builds before it, which use `start`.
    */
   readonly activate?: () => Promise<LiveAgentBridgeResult<unknown>>;
+  /**
+   * The helper's platform, from its hello reply. A Windows desktop sends `"windows"`; a macOS
+   * desktop leaves it out, which reads as macOS.
+   */
+  readonly platform?: LiveAgentPlatform;
 };
 
-export type HandsBridge = LiveAgentBridge & PermissionActions;
+/**
+ * The talk shortcut's local state beside the saved settings. `shortcutTaken`: another feature or
+ * app owns it. `altGrClash` (Windows only): on the active keyboard layout the chord is AltGr plus
+ * a key that types a character, so pressing it would also type. The desktop computes it; absent
+ * means no clash, as on macOS and on desktops from before it.
+ */
+export type LiveAgentShortcutStatus = {
+  readonly shortcutTaken?: true;
+  readonly altGrClash?: boolean;
+};
+export type HandsConfig = LiveAgentConfig & LiveAgentShortcutStatus;
+
+export type HandsBridge = Omit<LiveAgentBridge, "getConfig" | "saveConfig"> &
+  PermissionActions & {
+    /** Local registration state is never written to the server. */
+    getConfig(): Promise<LiveAgentBridgeResult<HandsConfig>>;
+    saveConfig(patch: LiveAgentConfigPatch): Promise<LiveAgentBridgeResult<HandsConfig>>;
+  };
+
+/** The client platform Electron's preload reports, or undefined in a browser and in tests. */
+function clientPlatform(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    const read = window.desktopBridge?.getClientPlatform;
+    return typeof read === "function" ? read() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Which helper this bridge drives: the bridge's own `platform` first, then the desktop's client
+ * platform. Anything else reads as macOS, so every macOS screen stays as it was.
+ */
+export function liveAgentPlatform(
+  bridge?: Pick<HandsBridge, "platform"> | null,
+): LiveAgentPlatform {
+  if (bridge?.platform === "windows") return "windows";
+  if (bridge?.platform === "macos") return "macos";
+  return clientPlatform() === "win32" ? "windows" : "macos";
+}
+
+/**
+ * Windows copy for a sentence written for the Mac: "Mac" becomes "PC". The macOS text is returned
+ * unchanged, so the consent wording stays word for word apart from that one word.
+ */
+export function forPlatform(text: string, platform: LiveAgentPlatform): string {
+  return platform === "windows" ? text.replace(/\bMac\b/g, "PC") : text;
+}
+
+/** A talk shortcut as the platform writes it: Option and Command on a Mac, Ctrl and Alt on a PC. */
+export function platformShortcut(shortcut: string, platform: LiveAgentPlatform): string {
+  if (platform !== "windows") return macStyleShortcut(shortcut);
+  return shortcut
+    .split("+")
+    .map((part) =>
+      part === "Control" || part === "CmdOrCtrl" || part === "CommandOrControl" ? "Ctrl" : part,
+    )
+    .join(" + ");
+}
+
+/** The same mapping as `macShortcut` in HandsArtwork, kept here so this module imports no art. */
+function macStyleShortcut(shortcut: string): string {
+  return shortcut
+    .split("+")
+    .map((part) =>
+      part === "Alt"
+        ? "Option"
+        : part === "CmdOrCtrl" || part === "CommandOrControl"
+          ? "Command"
+          : part,
+    )
+    .join(" + ");
+}
+
+/** Whether the desktop says this shortcut clashes with AltGr on the active Windows layout. */
+export function shortcutClashesWithAltGr(
+  config: LiveAgentShortcutStatus | null | undefined,
+  platform: LiveAgentPlatform,
+): boolean {
+  return platform === "windows" && config?.altGrClash === true;
+}
+
+/**
+ * What replaces the macOS grants on Windows (design 7.1): capture, UI Automation and the stop
+ * hooks need no Windows setting, so their rows only say so. `{name}` is the agent's name. The
+ * microphone row sends `permissionAction("microphone", "request")` while it reads `missing` and
+ * `"openPane"` once refused; the Windows helper opens `ms-settings:privacy-microphone` for that
+ * (design 5.1), as the macOS helper opens System Settings.
+ */
+export const WINDOWS_ACCESS_ROWS = [
+  {
+    name: "screen",
+    text: "Screen capture: no Windows setting needed. Windows shows a yellow border while {name} looks.",
+  },
+  { name: "accessibility", text: "Reading apps: no Windows setting needed." },
+  { name: "inputMonitoring", text: "Stop keys: no Windows setting needed." },
+] as const satisfies readonly { name: LiveAgentPermissionName; text: string }[];
 
 /** A failed list never changes the saved share or offers arbitrary URLs as app icons. */
 export async function listShareableApps(
@@ -190,16 +297,22 @@ export function knownLiveAgentShortcut(): string | null | undefined {
 
 const BRIDGE_METHODS = ["getConfig", "saveConfig", "status", "permissions", "start"] as const;
 
-/** The bridge the desktop preload exposes on macOS, or null anywhere else. */
-export function readLiveAgentBridge(): HandsBridge | null {
+/**
+ * The bridge the desktop preload exposes on macOS, or null anywhere else. On Windows it opens only
+ * with the build switch (`windows`, `LIVE_AGENT_WINDOWS` unless a test injects it); with the switch
+ * off a Windows client shows nothing new, even if a bridge were exposed.
+ */
+export function readLiveAgentBridge(windows: boolean = LIVE_AGENT_WINDOWS): HandsBridge | null {
   if (typeof window === "undefined") return null;
   const candidate = (window.desktopBridge as { readonly liveAgent?: unknown } | undefined)
     ?.liveAgent;
   if (typeof candidate !== "object" || candidate === null) return null;
   const methods = candidate as Record<string, unknown>;
-  return BRIDGE_METHODS.every((name) => typeof methods[name] === "function")
-    ? (candidate as HandsBridge)
-    : null;
+  if (!BRIDGE_METHODS.every((name) => typeof methods[name] === "function")) return null;
+  const bridge = candidate as HandsBridge;
+  if (liveAgentPlatform(bridge) === "windows" && !liveAgentAvailableOn("win32", windows))
+    return null;
+  return bridge;
 }
 
 /** The server read the model list with the saved key and OpenAI refused that key. */

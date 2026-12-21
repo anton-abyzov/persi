@@ -14,9 +14,12 @@ import { Spring, reducedMotion, springIn } from "../settings/askPersiMotion";
 import {
   HANDS_WELCOME,
   HANDS_WELCOME_CLOSED,
+  forPlatform,
   handsFlightPending,
   knownLiveAgentShortcut,
   liveAgentErrorText,
+  liveAgentPlatform,
+  platformShortcut,
   readLiveAgentBridge,
   rememberLiveAgentShortcut,
   showHandsWelcome,
@@ -87,6 +90,10 @@ function useLean() {
   };
 }
 
+/**
+ * The sidebar's Persi Jarvis button. `readLiveAgentBridge` opens it on Windows only with the
+ * build switch (`LIVE_AGENT_WINDOWS`), so with the switch off a PC shows nothing new.
+ */
 export function SidebarHands() {
   const bridge = readLiveAgentBridge();
   const here = useHandsOnThisMac();
@@ -266,8 +273,13 @@ export function SidebarHands() {
   };
 
   const label = showProgress ? tx("Opening…") : tx("Open {name}", { name: LIVE_AGENT_NAME });
-  const what = tx("Talk to your Mac and it acts on the screen.");
-  const keys = shortcut ? tx("Shortcut: {keys}", { keys: macShortcut(shortcut) }) : null;
+  const platform = liveAgentPlatform(bridge);
+  const what = forPlatform(tx("Talk to your Mac and it acts on the screen."), platform);
+  const keys = shortcut
+    ? tx("Shortcut: {keys}", {
+        keys: platform === "windows" ? platformShortcut(shortcut, platform) : macShortcut(shortcut),
+      })
+    : null;
   const stop = tx("To stop, press Esc twice.");
   const more = tx("Right-click to change the model or the action risk check.");
   return (
