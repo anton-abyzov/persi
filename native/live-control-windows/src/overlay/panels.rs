@@ -2197,9 +2197,7 @@ mod win {
                     })
                 }
                 WM_LBUTTONDOWN if inside(&c.approve, x, y) => {
-                    let Some((sampled_hwnd, (mut s, taken))) = primary else {
-                        return None;
-                    };
+                    let (sampled_hwnd, (mut s, taken)) = primary?;
                     if sampled_hwnd != c.hwnd {
                         return None;
                     }
@@ -2225,9 +2223,7 @@ mod win {
                     None
                 }
                 WM_LBUTTONUP if inside(&c.approve, x, y) => {
-                    let Some((sampled_hwnd, (s, taken))) = primary else {
-                        return None;
-                    };
+                    let (sampled_hwnd, (s, taken)) = primary?;
                     if sampled_hwnd != c.hwnd {
                         return None;
                     }
@@ -2612,9 +2608,7 @@ mod win {
                     })
                 }
                 WM_LBUTTONDOWN if inside(&h.send, x, y) => {
-                    let Some((sampled_hwnd, (s, taken))) = primary else {
-                        return None;
-                    };
+                    let (sampled_hwnd, (s, taken)) = primary?;
                     if sampled_hwnd != h.hwnd {
                         return None;
                     }
@@ -2644,9 +2638,7 @@ mod win {
                     None
                 }
                 WM_LBUTTONUP if inside(&h.send, x, y) && h.click.tracking() => {
-                    let Some((sampled_hwnd, (s, taken))) = primary else {
-                        return None;
-                    };
+                    let (sampled_hwnd, (s, taken)) = primary?;
                     if sampled_hwnd != h.hwnd {
                         return None;
                     }
