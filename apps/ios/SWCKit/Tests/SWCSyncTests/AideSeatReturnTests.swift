@@ -160,7 +160,8 @@ import SWCWire
     let h = try await connected(clock)
     defer { h.engine.setActive(false) }
     await resumeWithASlowAttempt(h, clock)
-    clock.advance(.seconds(26))
+    // 3 seconds have passed since the attempt started; the limit is 90.
+    clock.advance(.seconds(86))
     #expect(h.engine.machines[env]?.isAwaiting(at: clock.now) == true)
     clock.advance(.seconds(1))
     #expect(h.engine.machines[env]?.isAwaiting(at: clock.now) == false)

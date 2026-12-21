@@ -42,8 +42,10 @@ public final class LiveEngine: AppEngine {
     /// covers the first attempt; a failed attempt shows at once.
     public var connectingGrace: Duration
     /// The longest a machine's first attempt may hold a linked Persi's seat
-    /// (see `MachineEntry.isAwaiting`). An attempt normally ends sooner, as a
-    /// connection or a failure; this bounds one that never reports either.
+    /// (see `MachineEntry.isAwaiting`). An attempt ends sooner, as a
+    /// connection or a failure: its descriptor, credential, ticket and socket
+    /// steps each stop at 15 seconds. This is above their sum, so it only
+    /// bounds an attempt that never reports either.
     public var verdictLimit: Duration
     /// The engine's clock, for the connecting grace.
     public var now: @Sendable () -> ContinuousClock.Instant
@@ -64,7 +66,7 @@ public final class LiveEngine: AppEngine {
       staleThreadGrace: Duration = .seconds(3),
       resyncInterval: Duration = .seconds(10),
       connectingGrace: Duration = .seconds(3),
-      verdictLimit: Duration = .seconds(30),
+      verdictLimit: Duration = .seconds(90),
       now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) {
       self.clientLabel = clientLabel
