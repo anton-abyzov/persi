@@ -2177,7 +2177,11 @@ export class LiveAgentLoop {
    */
   #followUpWords(text: string, choice: TargetChoice | null): boolean {
     if (FORGET_WORDS.test(text.trim())) return true;
-    return this.#mode === "act" && choice !== null && answerTarget(text, choice.options) !== null;
+    return (
+      this.#mode === "act" &&
+      choice !== null &&
+      answerTarget(text, choice.options, this.#platform) !== null
+    );
   }
 
   #scheduleTick(): void {
@@ -2970,7 +2974,7 @@ export class LiveAgentLoop {
       // The answer to the question about two windows runs the request it was asked about.
       const picked =
         this.#mode === "act" && task.targetChoice
-          ? answerTarget(task.text, task.targetChoice.options)
+          ? answerTarget(task.text, task.targetChoice.options, this.#platform)
           : null;
       if (picked && task.targetChoice)
         return this.#followUpAnswer(task, task.targetChoice, picked, gen);
@@ -3526,7 +3530,7 @@ export class LiveAgentLoop {
     const name = spokenName(pick.app.name);
     task.yieldedTo = name;
     task.note = "I " + WINDOW_DONE_IN[choice.action].replace("{app}", () => name) + ".";
-    task.opened = followUpTarget(obs.app, obs.window);
+    task.opened = followUpTarget(obs.app, obs.window, null, this.#platform);
     return this.#instant(task, { lines: ["window " + choice.action] }, obs, gen);
   }
 
@@ -3557,18 +3561,20 @@ export class LiveAgentLoop {
    */
   #fits(target: FollowUpTarget, obs: ObserveFrame): boolean {
     if (obs.window === null || obs.focusOnOtherDisplay) return false;
-    const same = sameWindow(target, obs.app, obs.window);
+    const same = sameWindow(target, obs.app, obs.window, this.#platform);
     return same === true || (same === null && obs.visibleWindows?.length === 1);
   }
 
   /** The front window as a target, keeping the workspace the record knew when it is that window. */
   #merged(target: FollowUpTarget, obs: ObserveFrame): FollowUpTarget {
-    const shown = followUpTarget(obs.app, obs.window);
+    const shown = followUpTarget(obs.app, obs.window, null, this.#platform);
     return {
       ...shown,
       workspace:
         shown.workspace ??
-        (sameWindow(target, obs.app, obs.window) === true ? target.workspace : null),
+        (sameWindow(target, obs.app, obs.window, this.#platform) === true
+          ? target.workspace
+          : null),
     };
   }
 
@@ -5513,6 +5519,7 @@ export class LiveAgentLoop {
       this.#deps.now(),
       obs.app,
       obs.window,
+      this.#platform,
     );
     return fact ? { followUp: fact } : {};
   }
@@ -5724,7 +5731,7 @@ export class LiveAgentLoop {
             seen.app.bundleId === opened.bundleId
           ) {
             task.steps[index] = "proven";
-            task.opened = followUpTarget(seen.app, seen.window);
+            task.opened = followUpTarget(seen.app, seen.window, null, this.#platform);
             this.#proven(task, turn, command);
             const changedAt = Math.min(this.#deps.now(), postedAt + (seen.t - helperPost));
             own.markAt("changed", changedAt);
@@ -5791,6 +5798,7 @@ export class LiveAgentLoop {
             look.app,
             look.window,
             command.verb === "openFolder" ? command.path : null,
+            this.#platform,
           );
       }
     }

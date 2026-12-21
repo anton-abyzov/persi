@@ -1,6 +1,6 @@
 //! T-05 on a real Windows desktop: move, click, scroll, type and press in a scratch window this
-//! test creates, the hook acknowledgement of every step, takeover and idle, cancel mid-text, and
-//! the release of every held key and button.
+//! test creates, the hook acknowledgement of every step, takeover and idle, the talk chord's
+//! takeover (parity row 7), cancel mid-text, and the release of every held key and button.
 //!
 //! It needs an interactive desktop, so it is ignored by a plain `cargo test`. The CI step runs it
 //! with `PERSI_JARVIS_DESKTOP_E2E=1` and `--ignored`, and it fails, never passes, when the flag,
@@ -92,7 +92,7 @@ fn require_desktop() {
     }
 }
 
-#[derive(Clone, Copy)]
+/// Closed when dropped, so a failing test never leaves a topmost window over the next one.
 struct Scratch {
     window: HWND,
     edit: HWND,
@@ -269,6 +269,12 @@ impl Scratch {
     }
 }
 
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 /// The physical pixel is the frame pixel in this test: no capture, no scale.
 fn identity(x: f64, y: f64) -> Option<(i32, i32)> {
     Some((x.floor() as i32, y.floor() as i32))
@@ -362,6 +368,23 @@ fn untagged_key(vk: u16) {
         },
     };
     untagged(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)]);
+}
+
+/// Presses the keys in order and releases them in reverse, untagged, in one SendInput call.
+fn untagged_chord(vks: &[u16]) {
+    let key = |vk: u16, flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    let downs = vks.iter().map(|&vk| key(vk, KEYBD_EVENT_FLAGS(0)));
+    let ups = vks.iter().rev().map(|&vk| key(vk, KEYEVENTF_KEYUP));
+    untagged(&downs.chain(ups).collect::<Vec<_>>());
 }
 
 static BARE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -653,6 +676,39 @@ fn acts_in_a_scratch_window_with_the_takeover_rule() {
     let reply = act(&input, json!({"verb":"move","x":x,"y":y}), None);
     assert_eq!(reply["outcome"], "done", "{reply}");
 
+    // Parity row 7: the talk shortcut, Control+Alt+H, pauses work like any key and counts each
+    // of its keys, as the Mac's TakeoverMachine does ("talk never overrides takeover").
+    drain(&events);
+    s.assert_owns(p);
+    let (inputs_before, presses_before) = (hooks.inputs(), hooks.presses());
+    let posted = Instant::now();
+    untagged_chord(&[keys::VK_CONTROL, keys::VK_MENU, u16::from(b'H')]);
+    let seen = next_event(&events, Duration::from_millis(400));
+    assert_eq!(
+        seen,
+        Some(Event::Takeover),
+        "the talk chord must pause work"
+    );
+    wait_until("the hook saw the whole chord", || {
+        hooks.presses() >= presses_before + 3
+    });
+    assert_eq!(
+        (
+            hooks.inputs() - inputs_before,
+            hooks.presses() - presses_before,
+        ),
+        (3, 3),
+        "each key of the chord counts once"
+    );
+    let idle = next_event(&events, Duration::from_millis(2500));
+    let idle_ms = posted.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(
+        idle,
+        Some(Event::Idle),
+        "work never resumed after the chord"
+    );
+    println!("talk chord: paused, 3 presses counted, idle after {idle_ms:.1} ms");
+
     // An injected Escape pauses but never stops: only a physical one counts.
     drain(&events);
     s.assert_owns(p);
@@ -756,7 +812,7 @@ fn acts_in_a_scratch_window_with_the_takeover_rule() {
     }
     assert_eq!(hooks::tagged(hooks::tag(1)), Some(1));
     drop(input);
-    s.close();
+    drop(s);
 }
 
 /// F24: a real key no app on the runner listens to.

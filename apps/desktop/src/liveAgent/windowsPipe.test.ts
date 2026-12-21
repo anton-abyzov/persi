@@ -9,11 +9,14 @@
  * there), so the desktop suite on macOS and Linux skips it.
  */
 import * as NodeChildProcess from "node:child_process";
+import * as NodeOS from "node:os";
 import * as NodeReadline from "node:readline";
 import type * as NodeStream from "node:stream";
 
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { afterEach, describe, expect, it } from "vite-plus/test";
+
+import { LIVE_AGENT_WINDOWS_MIN_BUILD, windowsBuildOf } from "./LiveAgentServer.ts";
 
 const helper = process.env.PERSI_JARVIS_PIPE_HELPER;
 const windows = HostProcessPlatform.defaultValue() === "win32";
@@ -250,6 +253,35 @@ describe.skipIf(!windows && helper === undefined)("Persi Jarvis helper pipe", ()
       released: true,
     });
     expect(await within(exited, 2000, "exit after the parent ended")).toEqual([0, null]);
+  });
+
+  // Parity row 1: an older Windows is refused before the pipe opens, with the exit status the Mac
+  // helper gives an older macOS (3). `--os-build` can only lower the build the helper reads.
+  it.skipIf(!windows)("refuses a Windows build before 19041 and serves build 19041", async () => {
+    const old = spawnHelper("overlapped", ["--os-build", "19040"]);
+    expect(await within(old.exited, 5000, "exit on build 19040")).toEqual([3, null]);
+    const { child, exited } = spawnHelper("overlapped", ["--os-build", "19041"]);
+    const pipe = pipeOf(child);
+    pipe.send(HELLO);
+    expect(await nextReply(pipe, 5000)).toMatchObject({ id: 1, op: "hello", platform: "windows" });
+    child.stdin!.end();
+    expect(await within(exited, 2000, "exit after stdin ended")).toEqual([0, null]);
+  });
+
+  // Parity row 1, the desktop's side: the status read takes this PC's build from `os.release()`
+  // and calls an older one `unsupported_os`. On the runner it must read the real build, the one
+  // `ver` prints, and that build must be one the helper serves, so no current PC is refused.
+  it.skipIf(!windows)("reads this PC's real build for the status, as Windows reports it", () => {
+    const build = windowsBuildOf(NodeOS.release());
+    const ver = /\[[^\]]*?(\d+)\.(\d+)\.(\d+)/.exec(
+      NodeChildProcess.execFileSync("cmd.exe", ["/d", "/c", "ver"], {
+        encoding: "utf8",
+        windowsHide: true,
+      }),
+    );
+    expect(ver, "cmd /c ver printed no version").not.toBeNull();
+    expect(build).toBe(Number(ver![3]));
+    expect(build).toBeGreaterThanOrEqual(LIVE_AGENT_WINDOWS_MIN_BUILD);
   });
 
   it("refuses to run without its pipe", async () => {

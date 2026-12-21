@@ -384,12 +384,14 @@ export function isWindowsShellApp(appId: string): boolean {
  * Windows: a protected app, Persi or a terminal, by app id (`cmd.exe`), by executable name with or
  * without `.exe` or a folder path (`PowerShell`, `C:\Windows\System32\cmd.exe`), by the name
  * Windows shows (`Windows Terminal`), or by a name the macOS rules deny once `.exe` is dropped
- * (`alacritty.exe`).
+ * (`alacritty.exe`). Every name list is asked of the name both as given and with `.exe` dropped
+ * (`credential manager.exe`), and quotes of any kind are trimmed from both ends, as the helper's
+ * apps.rs `is_denied_app_name` does.
  */
 export function isDeniedWindowsAppName(raw: string): boolean {
   const name = raw
     .trim()
-    .replace(/^["'\u201c\u2018]+|["'\u201d\u2019]+$/g, "")
+    .replace(/^["'\u201c\u201d\u2018\u2019]+|["'\u201c\u201d\u2018\u2019]+$/g, "")
     .replace(/[\\/]+$/, "")
     .split(/[\\/]/)
     .pop()!
@@ -397,9 +399,11 @@ export function isDeniedWindowsAppName(raw: string): boolean {
     .trim()
     .toLowerCase();
   if (name === "") return false;
-  if (WINDOWS_DENIED_APP_NAMES.has(name) || WINDOWS_SHELL_NAME.test(name)) return true;
   const bare = name.replace(/\.exe$/, "");
-  if (bare !== "" && isDeniedAppName(bare)) return true;
+  const listed = (said: string) =>
+    said !== "" &&
+    (WINDOWS_DENIED_APP_NAMES.has(said) || WINDOWS_SHELL_NAME.test(said) || isDeniedAppName(said));
+  if (listed(name) || listed(bare)) return true;
   return [windowsAppId(`${bare}.exe`), `${compactName(bare)}.exe`].some(
     (id) => id !== null && (isDeniedWindowsApp(id) || isWindowsShellApp(id)),
   );

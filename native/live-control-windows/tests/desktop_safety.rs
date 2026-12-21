@@ -2,7 +2,8 @@
 //! field withholds the frame and refuses every key (`secure_input`); Persi's own windows are never
 //! seen or driven; a terminal may be seen but never clicked or typed into; the integrity level
 //! check fails closed; the input desktop, the session and the permission report read as this
-//! desktop is; and a lock, sleep or user switch message ends the session through the one stop.
+//! desktop is; a lock, sleep or user switch message ends the session through the one stop; and
+//! the Windows build reads as Windows records it, with an older build refused (parity row 1).
 //!
 //! It needs an interactive desktop, so it is ignored by a plain `cargo test`. The CI step runs it
 //! with `PERSI_JARVIS_DESKTOP_E2E=1` and `--ignored`, and it fails, never passes, when the flag,
@@ -18,7 +19,7 @@ use persi_live_control::mask::{self, Policy};
 use persi_live_control::protocol::{self, Platform, encode};
 use persi_live_control::runtime::{Options, Runtime, Sink};
 use persi_live_control::session::{self, Signal};
-use persi_live_control::{access, input, integrity};
+use persi_live_control::{access, input, integrity, os};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::os::windows::process::CommandExt;
@@ -29,6 +30,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows::Win32::System::RemoteDesktop::{ProcessIdToSessionId, WTSGetActiveConsoleSessionId};
 use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, GetUserObjectInformationW,
@@ -816,6 +818,71 @@ fn integrity_desktop_session_and_permissions_read_as_this_desktop() {
             "microphone": "missing", "speech": "notRequired", "screen": "granted",
             "accessibility": "granted", "inputMonitoring": "granted"
         })
+    );
+}
+
+/// `CurrentBuildNumber` under `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`: the build
+/// Windows records, which no compatibility shim changes.
+fn registry_build() -> Option<u32> {
+    let mut text = [0u16; 32];
+    let mut size = std::mem::size_of_val(&text) as u32;
+    // SAFETY: reads one string value into a local buffer of the size given.
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+            w!("CurrentBuildNumber"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(text.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    if read.0 != 0 {
+        return None;
+    }
+    let units = (size as usize / 2).min(text.len());
+    String::from_utf16_lossy(&text[..units])
+        .trim_end_matches('\0')
+        .parse()
+        .ok()
+}
+
+#[test]
+#[ignore = "needs an interactive desktop: set PERSI_JARVIS_DESKTOP_E2E=1 and run with --ignored"]
+fn the_real_windows_build_runs_the_helper_and_an_older_one_is_refused() {
+    require_desktop();
+    let build = os::build();
+    let recorded = registry_build();
+    println!("desktop: windows build {build:?}, registry CurrentBuildNumber {recorded:?}");
+    // This test executable has no manifest, so a shimmed reader would say 9200 here.
+    assert!(
+        recorded.is_some(),
+        "the registry must name this Windows build"
+    );
+    assert_eq!(
+        build, recorded,
+        "the helper must read the build Windows records"
+    );
+    let real = build.expect("RtlGetVersion must answer");
+    assert!(real >= os::MIN_BUILD, "this runner is build {real}");
+    assert_eq!(
+        os::check(os::build),
+        Ok(real),
+        "the runner's own build passes"
+    );
+    // What main.rs checks, with the build a test may inject: lower only.
+    let injected = |n: u32| os::check(|| os::effective(os::build(), Some(n)));
+    assert_eq!(injected(19040), Err(Some(19040)), "build 19040 is refused");
+    assert_eq!(
+        injected(os::MIN_BUILD),
+        Ok(os::MIN_BUILD),
+        "build 19041 passes"
+    );
+    assert_eq!(
+        injected(u32::MAX),
+        Ok(real),
+        "an injected build never raises the real one"
     );
 }
 

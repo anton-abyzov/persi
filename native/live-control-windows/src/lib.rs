@@ -18,6 +18,7 @@ pub mod integrity;
 pub mod keys;
 pub mod layout;
 pub mod mask;
+pub mod os;
 pub mod overlay;
 pub mod session;
 pub mod share;

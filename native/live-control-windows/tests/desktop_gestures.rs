@@ -4,7 +4,9 @@
 //! no menu open; a cancel mid-drag releases the button; hitTest names the scratch button and
 //! looks through the helper's own panels; the confirmation is served: it refuses an injected and
 //! a tagged click that reached Approve, times out without approving and cancels on Esc and on
-//! `cancel`, and an approval runs its step, an inline click and a module's drag alike; the text
+//! `cancel`, and an approval runs its step, an inline click and a module's drag alike; with the
+//! buttons as they come and swapped, an injected or tagged primary click on Approve is refused
+//! and a secondary click never answers; the text
 //! window asked for before `start` shows with the session; the panels and the text window stay
 //! out of a capture taken while they show; the typing field takes the keyboard and gives it back.
 //!
@@ -15,7 +17,7 @@
 //! panels. The text window's remembered frame goes to a private folder, never the person's.
 //!
 //! A physical click on Approve or Send cannot be made from a test: that acceptance stays with a
-//! person at the PC.
+//! person at the PC, with the buttons as they come and swapped.
 #![cfg(windows)]
 
 use persi_live_control::displays::{self, Display, Rect};
@@ -45,24 +47,27 @@ use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, GetUserObjectInformationW,
     OpenInputDesktop, UOI_NAME,
 };
-use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE,
-    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK,
-    MOUSEINPUT, ReleaseCapture, SendInput, SetCapture, VIRTUAL_KEY,
+    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
+    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT,
+    ReleaseCapture, SendInput, SetCapture, SwapMouseButton, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GA_ROOT, GUI_INMENUMODE,
-    GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GUITHREADINFO, GetAncestor, GetClientRect,
-    GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetWindowThreadProcessId, IsWindowVisible,
-    MSG, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, TranslateMessage,
+    CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GA_ROOT,
+    GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GUITHREADINFO, GetAncestor,
+    GetClientRect, GetForegroundWindow, GetGUIThreadInfo, GetMessageW, GetSystemMetrics,
+    GetWindowThreadProcessId, IsWindowVisible, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW,
+    PostMessageW, PostQuitMessage, PostThreadMessageW, RegisterClassW, SM_SWAPBUTTON, SendMessageW,
+    SetForegroundWindow, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_MOUSE_LL,
     WINDOW_EX_STYLE, WINDOW_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WNDCLASSW, WS_CHILD, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
-    WS_POPUP, WS_VISIBLE, WindowFromPoint,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW,
+    WS_CHILD, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE, WindowFromPoint,
 };
 use windows::core::{PCWSTR, w};
 
@@ -639,14 +644,20 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, extra: usize) -> INPUT {
     }
 }
 
-/// A click at a physical point, posted by this test: Windows marks it injected. With `extra`,
-/// it also carries that tag.
-fn click(p: (i32, i32), extra: usize) {
+/// The primary click at a physical point, posted by this test: Windows marks it injected. With
+/// `extra`, it also carries that tag. SendInput's buttons are physical, so with the buttons
+/// swapped (`swap`) the primary click is the right button.
+fn click(p: (i32, i32), extra: usize, swap: bool) {
     let s = input::screen();
     let (x, y) = (
         input::normalized(p.0, s.left, s.width),
         input::normalized(p.1, s.top, s.height),
     );
+    let (down, up) = if swap {
+        (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
+    } else {
+        (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+    };
     untagged(&[
         mouse(
             MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
@@ -654,9 +665,15 @@ fn click(p: (i32, i32), extra: usize) {
             y,
             extra,
         ),
-        mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, extra),
-        mouse(MOUSEEVENTF_LEFTUP, 0, 0, extra),
+        mouse(down, 0, 0, extra),
+        mouse(up, 0, 0, extra),
     ]);
+}
+
+/// The secondary click at a physical point, posted by this test: the right button with the
+/// buttons as they come, the left one while they are swapped (`swap`).
+fn secondary_click(p: (i32, i32), swap: bool) {
+    click(p, 0, !swap);
 }
 
 fn key(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
@@ -750,9 +767,9 @@ fn past_the_arm(since: Instant) {
     });
 }
 
-fn refused_click(approve: (i32, i32), extra: usize, what: &str) {
+fn refused_click(approve: (i32, i32), extra: usize, swap: bool, what: &str) {
     let before = panels::refused_presses();
-    click(approve, extra);
+    click(approve, extra, swap);
     wait_until(
         &format!("the panel refusing the {what} click on Approve"),
         Duration::from_secs(1),
@@ -843,6 +860,142 @@ fn decode(jpeg: &[u8]) -> Decoded {
 
 fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
+}
+
+// ---------------------------------------------------------------------------------------------
+// The button mapping
+
+/// Whether the primary and secondary buttons are swapped now.
+fn swapped() -> bool {
+    // SAFETY: a plain metric read.
+    (unsafe { GetSystemMetrics(SM_SWAPBUTTON) }) != 0
+}
+
+/// Sets the button mapping for this test, and puts it back as it was when dropped, also when the
+/// test fails.
+struct Mapping(bool);
+
+impl Mapping {
+    fn set(swap: bool) -> Mapping {
+        // SAFETY: changes the session's button setting; `drop` restores it.
+        let before = unsafe { SwapMouseButton(swap) }.as_bool();
+        Mapping(before)
+    }
+}
+
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        // SAFETY: restores the setting read when the test set it.
+        let _ = unsafe { SwapMouseButton(self.0) };
+    }
+}
+
+/// Lets every physical button up as a person would if the test ends with one still down. It is
+/// declared after [`Mapping`], so it drops first. SendInput's buttons are physical, so the
+/// mapping does not change which button each up lets go of.
+struct ButtonsUp;
+
+impl Drop for ButtonsUp {
+    fn drop(&mut self) {
+        for (vk, flags) in [
+            (0x01, MOUSEEVENTF_LEFTUP),
+            (0x02, MOUSEEVENTF_RIGHTUP),
+            (0x04, MOUSEEVENTF_MIDDLEUP),
+        ] {
+            // SAFETY: a plain state read.
+            if (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0 {
+                // SAFETY: a fully built INPUT record.
+                let _ = unsafe {
+                    SendInput(
+                        &[mouse(flags, 0, 0, 0)],
+                        std::mem::size_of::<INPUT>() as i32,
+                    )
+                };
+            }
+        }
+    }
+}
+
+/// Every button message the test's own low level mouse hook saw, with its flags.
+static HOOK_SAW: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+
+fn hook_saw() -> MutexGuard<'static, Vec<(u32, u32)>> {
+    HOOK_SAW.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+unsafe extern "system" fn watch_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let message = w.0 as u32;
+    if code >= 0
+        && matches!(
+            message,
+            WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP
+        )
+    {
+        // SAFETY: Windows passes an MSLLHOOKSTRUCT to a low level mouse hook.
+        if let Some(m) = unsafe { (l.0 as *const MSLLHOOKSTRUCT).as_ref() } {
+            hook_saw().push((message, m.flags));
+        }
+    }
+    // SAFETY: passes the event on unchanged.
+    unsafe { CallNextHookEx(None, code, w, l) }
+}
+
+/// A low level mouse hook of the test's own that only watches, on its own thread with a message
+/// loop; removed when dropped. It names the button Windows gives the hooks for a press.
+struct Watch {
+    thread: u32,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Watch {
+    fn install() -> Watch {
+        let (send, recv) = mpsc::channel();
+        let join = std::thread::spawn(move || {
+            // SAFETY: one hook and its message loop on this thread; removed before it ends.
+            unsafe {
+                let mut msg = MSG::default();
+                let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+                let module = GetModuleHandleW(None).ok();
+                let hook =
+                    SetWindowsHookExW(WH_MOUSE_LL, Some(watch_proc), module.map(Into::into), 0);
+                send.send((GetCurrentThreadId(), hook.is_ok())).unwrap();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    DispatchMessageW(&msg);
+                }
+                if let Ok(hook) = hook {
+                    let _ = UnhookWindowsHookEx(hook);
+                }
+            }
+        });
+        let (thread, installed) = recv.recv().unwrap();
+        assert!(installed, "the watching mouse hook must install");
+        Watch {
+            thread,
+            join: Some(join),
+        }
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        // SAFETY: ends the hook thread's loop; it removes its hook before it returns.
+        unsafe {
+            let _ = PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+fn button_message(message: u32) -> &'static str {
+    match message {
+        WM_LBUTTONDOWN => "WM_LBUTTONDOWN",
+        WM_RBUTTONDOWN => "WM_RBUTTONDOWN",
+        WM_LBUTTONUP => "WM_LBUTTONUP",
+        WM_RBUTTONUP => "WM_RBUTTONUP",
+        _ => "another message",
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1094,7 +1247,7 @@ fn the_confirmation_refuses_injected_and_tagged_clicks_and_never_times_out_to_ye
     let approve = approve_center(d.scale());
     // Past the arm delay, so only the injection can refuse the click.
     past_the_arm(shown);
-    refused_click(approve, 0, "injected");
+    refused_click(approve, 0, false, "injected");
     let refused = Instant::now();
     assert!(
         h.find(Duration::from_millis(200), |v| v["id"] == id)
@@ -1103,7 +1256,7 @@ fn the_confirmation_refuses_injected_and_tagged_clicks_and_never_times_out_to_ye
     );
     // Past the new arm delay a refused press sets, so only the tag can refuse this one.
     past_the_arm(refused);
-    refused_click(approve, hooks::tag(0xBEEF), "tagged");
+    refused_click(approve, hooks::tag(0xBEEF), false, "tagged");
     assert!(
         h.find(Duration::from_millis(200), |v| v["id"] == id)
             .is_none(),
@@ -1216,6 +1369,141 @@ fn the_confirmation_refuses_injected_and_tagged_clicks_and_never_times_out_to_ye
     );
     assert!(h.runtime.held().is_empty(), "{:?}", h.runtime.held());
     assert_nothing_down();
+    h.finish();
+    b.close();
+}
+
+#[test]
+#[ignore = "needs an interactive desktop: set PERSI_JARVIS_DESKTOP_E2E=1 and run with --ignored"]
+fn an_injected_primary_click_on_approve_is_refused_whichever_button_is_primary() {
+    require_desktop();
+    let before = swapped();
+    let b = board(None);
+    let mut h = Helper::new();
+    // Not "working": the test's own clicks must not pause the session.
+    h.hello_and_start("thinking");
+    h.wait_for_pill();
+    let d = display();
+    let (bx, by) = frame_point(&d, b.button_center());
+    let step = json!({"verb": "click", "x": bx, "y": by, "button": "left", "count": 1});
+    let watch = Watch::install();
+
+    // The panel's message is logical: the primary click reaches Approve as WM_LBUTTONDOWN under
+    // either mapping, and the panel matches it against its hook's records of the left button,
+    // or of either button while they are swapped. An injected or tagged primary click is
+    // refused there under both, and never answers the confirmation.
+    for swap in [false, true] {
+        let _mapping = Mapping::set(swap);
+        let _up = ButtonsUp;
+        assert_eq!(swapped(), swap, "SwapMouseButton did not set the mapping");
+        let seen = h.observe();
+        let id = h.send(json!({
+            "op": "confirm", "obs": seen["obs"], "text": "Press the target", "seconds": 30,
+            "x": bx, "y": by, "action": step
+        }));
+        wait_until("the confirmation on screen", Duration::from_secs(2), || {
+            panels::clickable().len() == 1
+        });
+        let shown = Instant::now();
+        let approve = approve_center(d.scale());
+        // Past the arm delay, so only the injection can refuse the click.
+        past_the_arm(shown);
+        hook_saw().clear();
+        refused_click(approve, 0, swap, "injected primary");
+        // The press reached the low level hooks marked injected; the panel refused it as the
+        // primary press it is (the refusal counts only a press on Approve).
+        let downs: Vec<(u32, u32)> = hook_saw()
+            .iter()
+            .copied()
+            .filter(|&(m, _)| m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN)
+            .collect();
+        let named: Vec<&str> = downs.iter().map(|&(m, _)| button_message(m)).collect();
+        println!(
+            "hook: buttons {}, an injected primary press reached WH_MOUSE_LL as {named:?}",
+            if swap { "swapped" } else { "as they come" }
+        );
+        assert!(
+            !downs.is_empty()
+                && downs
+                    .iter()
+                    .all(|&(_, flags)| flags & panels::LLMHF_INJECTED != 0),
+            "the injected press never reached the hooks marked injected: {downs:?}"
+        );
+        if !swap {
+            assert!(downs.iter().all(|&(m, _)| m == WM_LBUTTONDOWN), "{named:?}");
+        }
+        assert!(
+            h.find(Duration::from_millis(200), |v| v["id"] == id)
+                .is_none(),
+            "an injected primary click answered the confirmation"
+        );
+        // Past the new arm delay a refused press sets, so only the tag can refuse this one.
+        past_the_arm(Instant::now());
+        refused_click(approve, hooks::tag(0xBEEF), swap, "tagged primary");
+        assert!(
+            h.find(Duration::from_millis(200), |v| v["id"] == id)
+                .is_none(),
+            "a tagged primary click answered the confirmation"
+        );
+        // An inter-thread `SendMessageW` of `WM_LBUTTONDOWN`/`WM_LBUTTONUP` onto Approve is
+        // refused (`InSendMessageEx(None) != ISMEX_NOSEND`) and never answers.
+        past_the_arm(Instant::now());
+        let (panel_hwnd, panel_client) = panel();
+        let client_x = (approve.0 - panel_client.left) as u16 as isize;
+        let client_y = (approve.1 - panel_client.top) as u16 as isize;
+        let sent_lparam = LPARAM((client_y << 16) | (client_x & 0xFFFF));
+        let refused_before_send = panels::refused_presses();
+        // SAFETY: sending messages to this process's own panel window on the panel thread.
+        unsafe {
+            SendMessageW(
+                panel_hwnd,
+                WM_LBUTTONDOWN,
+                Some(WPARAM(0)),
+                Some(sent_lparam),
+            );
+            SendMessageW(panel_hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(sent_lparam));
+        }
+        assert!(
+            panels::refused_presses() > refused_before_send,
+            "a SendMessageW click on Approve was not refused"
+        );
+        assert!(
+            h.find(Duration::from_millis(200), |v| v["id"] == id)
+                .is_none(),
+            "a SendMessageW click answered the confirmation"
+        );
+        // A secondary click on Approve reaches the panel as the secondary press it is: it
+        // marks its records used and never answers. No press was in progress, so it drops
+        // none and counts no refusal.
+        past_the_arm(Instant::now());
+        let refused = panels::refused_presses();
+        secondary_click(approve, swap);
+        assert!(
+            h.find(Duration::from_millis(300), |v| v["id"] == id)
+                .is_none(),
+            "a secondary click answered the confirmation"
+        );
+        assert_eq!(
+            panels::refused_presses(),
+            refused,
+            "a secondary click was read as a primary press"
+        );
+        assert_eq!(
+            panels::clickable().len(),
+            1,
+            "a secondary click closed the confirmation"
+        );
+        // Esc answers it: cancel, never yes.
+        untagged_key(keys::VK_ESCAPE);
+        let answered = h.reply(id, Duration::from_secs(1));
+        assert_eq!(answered["answer"], "cancel", "{answered}");
+        wait_until("the confirmation closed", Duration::from_secs(1), || {
+            panels::clickable().is_empty()
+        });
+    }
+    assert_eq!(swapped(), before, "the mapping was not put back");
+    drop(watch);
+    assert!(h.runtime.held().is_empty(), "{:?}", h.runtime.held());
     h.finish();
     b.close();
 }

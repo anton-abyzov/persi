@@ -123,6 +123,14 @@ const WINDOWS_ALIAS_BUNDLE_IDS: Readonly<Record<string, string>> = {
 
 const lowerId = (id: string) => id.toLowerCase();
 
+/**
+ * The Mac bundle id whose `APP_ALIASES` spoken names also name this Windows app id, or `null`
+ * when no alias map entry exists.
+ */
+export function windowsAliasBundleId(id: string): string | null {
+  return WINDOWS_ALIAS_BUNDLE_IDS[lowerId(id)] ?? null;
+}
+
 /** Two app ids name the same app: case-sensitive on macOS as before, without case on Windows. */
 export function sameAppId(a: string, b: string, platform: LiveAgentPlatform = "macos"): boolean {
   return platform === "windows" ? lowerId(a) === lowerId(b) : a === b;

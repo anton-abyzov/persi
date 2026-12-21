@@ -21,7 +21,7 @@
 import {
   APP_ALIASES,
   compactName,
-  isFolderEditor,
+  isFolderEditorOn,
   nameWords,
   spokenName,
 } from "@specweave-studio/shared/liveAgent/appNames";
@@ -41,6 +41,7 @@ import {
   type FrontWindow,
   type LiveAgentFollowUpFact,
 } from "@specweave-studio/shared/liveAgent/protocol";
+import { windowsAliasBundleId } from "./liveAgentApps.js";
 
 /** What a request was proven to open or focus. Names are untrusted and stay on this Mac. */
 export interface FollowUpTarget {
@@ -90,7 +91,22 @@ const TITLED_EDITORS: ReadonlySet<string> = new Set([
   "com.todesktop.230313mzl4w4u92",
   "com.exafunction.windsurf",
 ]);
+/**
+ * The same editors on a PC, by Windows app id (increment 1954). Each is one of the shared
+ * `WINDOWS_FOLDER_EDITOR_APP_IDS`, and their titles read the same way.
+ */
+export const WINDOWS_TITLED_EDITORS: ReadonlySet<string> = new Set([
+  "code.exe",
+  "code---insiders.exe",
+  "vscodium.exe",
+  "cursor.exe",
+  "windsurf.exe",
+]);
 const FINDER = "com.apple.finder";
+/** Finder's place on a PC: File Explorer's windows show one folder each. */
+const FILE_EXPLORER = "explorer.exe";
+/** Windows 11 names File Explorer after the folder: "Chapter 3 - File Explorer". */
+const EXPLORER_SUFFIX = /\s+[\u2014\u2013-]\s+file explorer\s*$/i;
 const APP_SUFFIX =
   /\s+[\u2014\u2013-]\s+(?:visual studio code(?:\s+-\s+insiders)?|vscodium|cursor|windsurf)\s*$/i;
 
@@ -112,9 +128,21 @@ const offLimits = (bundleId: string, platform: LiveAgentPlatform) =>
   isTerminalApp(bundleId) ||
   (platform === "windows" && (isDeniedWindowsApp(bundleId) || isWindowsShellApp(bundleId)));
 
-/** An app whose window shows a workspace or folder, where "open X" can mean an item inside. */
-export function isWorkspaceApp(bundleId: string): boolean {
-  return isFolderEditor(bundleId) || bundleId.toLowerCase() === FINDER;
+/**
+ * An app whose window shows a workspace or folder, where "open X" can mean an item inside. On a
+ * PC (`platform`) the app id is the Windows form: the folder editors of `isFolderEditorOn` and
+ * File Explorer.
+ */
+export function isWorkspaceApp(bundleId: string, platform: LiveAgentPlatform = "macos"): boolean {
+  if (platform === "windows")
+    return isFolderEditorOn(bundleId, platform) || bundleId.toLowerCase() === FILE_EXPLORER;
+  return isFolderEditorOn(bundleId) || bundleId.toLowerCase() === FINDER;
+}
+
+/** The last name of a folder path; on a PC a backslash separates names too. */
+function lastName(path: string, platform: LiveAgentPlatform): string {
+  const separators = platform === "windows" ? /[\\/]+/ : /\/+/;
+  return path.split(separators).findLast((part) => part !== "") ?? "";
 }
 
 /**
@@ -122,13 +150,30 @@ export function isWorkspaceApp(bundleId: string): boolean {
  * for VS Code and its forks ("main.py - Python Test - Visual Studio Code" is "Python Test").
  * Null for any other app or a title it cannot read. One name before the app ("Welcome - Visual
  * Studio Code") may be a file with no folder open, so it counts only when marked "(Workspace)".
+ * On a PC the same editors go by their Windows app ids, and File Explorer gives the folder's own
+ * name, never a path, when the title shows the whole path.
  */
-export function workspaceLabel(bundleId: string, title: string | null | undefined): string | null {
+export function workspaceLabel(
+  bundleId: string,
+  title: string | null | undefined,
+  platform: LiveAgentPlatform = "macos",
+): string | null {
   const id = bundleId.toLowerCase();
+  if (platform === "windows" && id === FILE_EXPLORER) {
+    // Strip the suffix and take the folder's own name before bounding length, so a long full path
+    // in the File Explorer title bar does not truncate the folder name or its suffix.
+    const normalized = (title ?? "").replace(/\s+/g, " ").trim();
+    if (normalized === "") return null;
+    return oneLine(lastName(normalized.replace(EXPLORER_SUFFIX, ""), platform)) || null;
+  }
   const raw = oneLine(title ?? "");
   if (raw === "") return null;
-  if (id === FINDER) return raw;
-  if (!TITLED_EDITORS.has(id)) return null;
+  if (platform === "windows") {
+    if (!WINDOWS_TITLED_EDITORS.has(id)) return null;
+  } else {
+    if (id === FINDER) return raw;
+    if (!TITLED_EDITORS.has(id)) return null;
+  }
   const parts = raw
     .replace(/^[\u25cf\u2022]\s*/, "")
     .replace(APP_SUFFIX, "")
@@ -144,21 +189,22 @@ export function workspaceLabel(bundleId: string, title: string | null | undefine
 
 /**
  * A target from a proven look. `folderPath` is the folder Persi opened, when it opened one: only
- * its last name is kept, never the path.
+ * its last name is kept, never the path. On a PC (`platform`) that is the name after the last
+ * backslash or slash, and the app id is the Windows form.
  */
 export function targetOf(
   app: FrontApp,
   window: FrontWindow | null,
   folderPath: string | null = null,
+  platform: LiveAgentPlatform = "macos",
 ): FollowUpTarget {
-  const trimmed = folderPath?.replace(/\/+$/, "") ?? "";
-  const fromFolder = trimmed === "" ? null : oneLine(trimmed.slice(trimmed.lastIndexOf("/") + 1));
+  const fromFolder = folderPath ? oneLine(lastName(folderPath, platform)) : "";
   return {
     app: oneLine(app.name) || spokenName(app.bundleId),
     bundleId: app.bundleId,
     pid: app.pid,
     windowId: window?.id ?? null,
-    workspace: fromFolder || workspaceLabel(app.bundleId, window?.title),
+    workspace: fromFolder || workspaceLabel(app.bundleId, window?.title, platform),
   };
 }
 
@@ -173,11 +219,12 @@ export function sameWindow(
   target: FollowUpTarget,
   app: FrontApp,
   window: FrontWindow | null,
+  platform: LiveAgentPlatform = "macos",
 ): boolean | null {
   if (target.bundleId.toLowerCase() !== app.bundleId.toLowerCase()) return false;
   if (target.pid === app.pid && target.windowId !== null && window)
     return target.windowId === window.id;
-  const shown = window ? workspaceLabel(app.bundleId, window.title) : null;
+  const shown = window ? workspaceLabel(app.bundleId, window.title, platform) : null;
   if (target.workspace !== null && shown !== null) return sameName(target.workspace, shown);
   return null;
 }
@@ -258,7 +305,7 @@ export class RecentTargets {
     const entries = this.#live();
     for (let i = entries.length - 1; i >= 0; i--) {
       const entry = entries[i]!;
-      if (entry.target && isWorkspaceApp(entry.target.bundleId))
+      if (entry.target && isWorkspaceApp(entry.target.bundleId, this.#platform))
         return { target: entry.target, at: entry.at };
     }
     return null;
@@ -273,13 +320,13 @@ export class RecentTargets {
     // switched away from it on a guess.
     if (offLimits(front.app.bundleId, this.#platform)) return { kind: "none" };
     const recent = this.latest();
-    const shown = targetOf(front.app, front.window);
+    const shown = targetOf(front.app, front.window, null, this.#platform);
     // The picture shows a window of the front app: not when it has none here, or its focus is on
     // another display.
     const here = front.window !== null && front.focusOnOtherDisplay !== true;
     if (!recent) {
       // Nothing kept: only a window the person chose, in an app that shows a workspace.
-      return here && front.chosen && isWorkspaceApp(front.app.bundleId)
+      return here && front.chosen && isWorkspaceApp(front.app.bundleId, this.#platform)
         ? { kind: "focus", target: shown, at: this.#now() }
         : { kind: "none" };
     }
@@ -288,7 +335,7 @@ export class RecentTargets {
       return sameApp
         ? { kind: "ask", text: windowText(recent.target), options: [], recentAt: recent.at }
         : ask(shown, recent.target, recent.at);
-    const same = sameWindow(recent.target, front.app, front.window);
+    const same = sameWindow(recent.target, front.app, front.window, this.#platform);
     const merged: FollowUpTarget = {
       ...shown,
       workspace: shown.workspace ?? (same === true ? recent.target.workspace : null),
@@ -336,6 +383,7 @@ const ANSWER_FILLER = /^(?:in|the|use|window|one|please|on|to|it|there|that|yes|
 export function answerTarget(
   text: string,
   options: readonly FollowUpTarget[],
+  platform: LiveAgentPlatform = "macos",
 ): FollowUpTarget | null {
   if (options.length !== 2) return null;
   const words = nameWords(text.replace(/[?!.,]+/g, " "));
@@ -353,14 +401,21 @@ export function answerTarget(
   if (bare === "") return null;
   const names = (target: FollowUpTarget) =>
     [target.workspace, target.app].filter((name): name is string => name !== null);
+  const aliasIds = APP_ALIASES[bare];
+  const matchesAlias = (target: FollowUpTarget): boolean => {
+    if (!aliasIds) return false;
+    const id = target.bundleId.toLowerCase();
+    if (aliasIds.some((aliasId) => aliasId.toLowerCase() === id)) return true;
+    if (platform !== "windows") return false;
+    const mapped = windowsAliasBundleId(id)?.toLowerCase();
+    return mapped !== undefined && aliasIds.some((aliasId) => aliasId.toLowerCase() === mapped);
+  };
   const hits = options.filter(
     (target) =>
       names(target).some((name) => {
         const own = nameWords(name).filter((word) => !ANSWER_FILLER.test(word));
         return own.length > 0 && (own.join(" ") === spoken || own.join("") === bare);
-      }) ||
-      (APP_ALIASES[bare]?.some((id) => id.toLowerCase() === target.bundleId.toLowerCase()) ??
-        false),
+      }) || matchesAlias(target),
   );
   // Two windows of one app answer to the app name both: only a workspace tells them apart.
   return hits.length === 1 ? hits[0]! : null;
@@ -392,14 +447,15 @@ export function followUpFact(
   now: number,
   app: FrontApp,
   window: FrontWindow | null,
+  platform: LiveAgentPlatform = "macos",
 ): LiveAgentFollowUpFact | null {
   if (target.bundleId.toLowerCase() !== app.bundleId.toLowerCase()) return null;
   const name = oneLine(app.name) || oneLine(target.app);
   if (name === "") return null;
   // Only the title of the window in the picture: never a folder path, never another window.
-  const shown = window ? workspaceLabel(app.bundleId, window.title) : null;
+  const shown = window ? workspaceLabel(app.bundleId, window.title, platform) : null;
   const workspace =
-    shown !== null && (source === "focus" || sameWindow(target, app, window) === true)
+    shown !== null && (source === "focus" || sameWindow(target, app, window, platform) === true)
       ? shown
       : null;
   return {

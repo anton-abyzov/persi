@@ -433,7 +433,9 @@ fn compact(s: &str) -> String {
 /// Whether a name `open` or `visit` gives is one Persi Jarvis never opens on Windows: a
 /// protected app, Persi or a terminal, by the name Windows shows, by executable name with or
 /// without `.exe` or a path, or by id (safetyRules.ts `isDeniedWindowsAppName`, plus the Mac
-/// names the desktop also denies). Pure.
+/// names the desktop also denies). Every name list is asked of the name both as given and with
+/// `.exe` dropped, so `terminal.exe` is refused as `terminal` is; safetyRules.ts asks the same.
+/// Quotes of any kind are trimmed from both ends. Pure.
 pub fn is_denied_app_name(raw: &str) -> bool {
     let quotes = |c: char| {
         matches!(
@@ -454,18 +456,21 @@ pub fn is_denied_app_name(raw: &str) -> bool {
     if name.is_empty() {
         return false;
     }
-    // `^persi\b`: Persi, `Persi (Nightly)`, `persi-live-control`, never `Personal`.
-    let persi = name
-        .strip_prefix("persi")
-        .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
-    if WINDOWS_DENIED_APP_NAMES.contains(&name.as_str())
-        || is_windows_shell_name(&name)
-        || MAC_DENIED_APP_NAMES.contains(&name.as_str())
-        || persi
-    {
+    let listed = |said: &str| {
+        // `^persi\b`: Persi, `Persi (Nightly)`, `persi-live-control`, never `Personal`.
+        let persi = said
+            .strip_prefix("persi")
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
+        !said.is_empty()
+            && (WINDOWS_DENIED_APP_NAMES.contains(&said)
+                || is_windows_shell_name(said)
+                || MAC_DENIED_APP_NAMES.contains(&said)
+                || persi)
+    };
+    let bare = name.strip_suffix(".exe").unwrap_or(&name);
+    if listed(&name) || listed(bare) {
         return true;
     }
-    let bare = name.strip_suffix(".exe").unwrap_or(&name);
     [
         protocol::windows_app_id(&format!("{bare}.exe")),
         Some(format!("{}.exe", compact(bare))),
@@ -3136,6 +3141,26 @@ mod tests {
         ] {
             assert!(is_denied_app_name(name), "{name}");
         }
+        // Every name list is asked with `.exe` dropped as well (safetyRules.ts
+        // `isDeniedWindowsAppName` asks the same), and quotes go from both ends in any order.
+        for name in [
+            "terminal.exe",
+            "Terminal.EXE",
+            "iterm2.exe",
+            "1password 7.exe",
+            "passwords.exe",
+            "keychain access.exe",
+            "system preferences.exe",
+            "credential manager.exe",
+            "settings.exe",
+            "Windows Terminal.exe",
+            r"C:\Tools\Keychain Access.exe",
+            "\u{201d}Terminal\u{201c}",
+            "\u{2019}1Password\u{2018}",
+            "'Terminal\"",
+        ] {
+            assert!(is_denied_app_name(name), "{name}");
+        }
         for name in [
             "Notepad",
             "notepad.exe",
@@ -3143,6 +3168,9 @@ mod tests {
             "Microsoft Edge",
             "",
             "Personal",
+            "code.exe",
+            ".exe",
+            "\u{201d}Notepad\u{201c}",
         ] {
             assert!(!is_denied_app_name(name), "{name}");
         }

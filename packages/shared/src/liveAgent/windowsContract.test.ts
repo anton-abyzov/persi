@@ -375,6 +375,31 @@ describe("Persi Jarvis on Windows: the shared safety rules", () => {
     expect(isWindowsWslLauncher("OracleLinux_9_1.exe")).toBe(true);
   });
 
+  it("asks every name list with and without .exe and trims quotes from both ends, as the helper", () => {
+    // The helper's apps.rs `is_denied_app_name` holds the same cases.
+    for (const name of [
+      "terminal.exe",
+      "Terminal.EXE",
+      "iterm2.exe",
+      "1password 7.exe",
+      "passwords.exe",
+      "keychain access.exe",
+      "system preferences.exe",
+      "credential manager.exe",
+      "settings.exe",
+      "Windows Terminal.exe",
+      "C:\\Tools\\Keychain Access.exe",
+      "\u201dTerminal\u201c",
+      "\u20191Password\u2018",
+      "'Terminal\"",
+    ]) {
+      expect(isDeniedWindowsAppName(name), name).toBe(true);
+      expect(onPc({ verb: "open", name }).verdict, name).toBe("deny");
+    }
+    for (const name of ["Notepad", "notepad.exe", "code.exe", ".exe", "\u201dNotepad\u201c"])
+      expect(isDeniedWindowsAppName(name), name).toBe(false);
+  });
+
   it("keeps a Windows path in a shared app's name out of provider requests", () => {
     const app = (name: string) =>
       ({
