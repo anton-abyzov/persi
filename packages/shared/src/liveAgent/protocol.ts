@@ -3830,27 +3830,44 @@ const savedLiveModel = (v: unknown) =>
 /** An absolute folder on this Mac, with no control characters. */
 const speechModelFolder = (v: unknown) =>
   typeof v === "string" && v.length <= 1024 && /^\/[^\0-\x1f\x7f]+$/.test(v);
-/** The same on Windows: a drive path, no control characters, no `.` or `..` part. */
+/**
+ * The same on Windows: a drive path (`C:\`, so never a UNC, device or drive-relative path) with no
+ * control characters, whose every part is a real name (`windowsPathPart`): no `/`, which Windows
+ * reads as a separator too, no `.` or `..` part, no empty part, so no trailing or doubled `\`, and
+ * no part Windows would trim to another name or open as a device.
+ */
 const windowsModelFolder = (v: unknown) =>
   typeof v === "string" &&
   v.length <= 1024 &&
   /^[A-Za-z]:\\[^\0-\x1f\x7f]+$/.test(v) &&
-  !v.endsWith("\\") &&
-  v
-    .slice(3)
-    .split("\\")
-    .every((part) => part !== "" && part !== "." && part !== "..");
+  v.slice(3).split("\\").every(windowsPathPart);
 
 /**
  * Whether `hello` may carry this folder as `speechModel` for the helper's platform: an absolute
- * macOS folder, or a Windows drive path with no `.` or `..` part. A folder this refuses is never
- * sent, and the helper answers `model_missing`.
+ * macOS folder, or a Windows drive path whose every part is a real name. A folder this refuses is
+ * never sent, and the helper answers `model_missing`.
  */
 export const isSpeechModelFolder = (
   value: unknown,
   platform: LiveAgentPlatform = "macos",
 ): value is string =>
   platform === "windows" ? windowsModelFolder(value) : speechModelFolder(value);
+
+/**
+ * The PC's speech model folder `<home>\voice\<folder>` under a server home, or null when that
+ * home, read as it was given, is no absolute drive path `hello` could carry. The server offers
+ * the model only for this folder and the desktop sends the helper only this folder, so the two
+ * never read one home differently. The home is checked before anything joins to it: joining or
+ * resolving first would collapse a `.` or `..` part, or turn a drive-relative (`C:persi`) or
+ * relative home into a valid-looking path. Windows reads `/` as `\`, so a home written with
+ * forward slashes or a trailing separator is the same drive path and is read so.
+ */
+export const windowsSpeechModelFolderUnder = (home: string, folder: string): string | null => {
+  const base = home.replaceAll("/", "\\").replace(/\\+$/, "");
+  if (!windowsModelFolder(base)) return null;
+  const path = `${base}\\voice\\${folder}`;
+  return windowsModelFolder(path) ? path : null;
+};
 
 const fieldCheck = (
   field: string,

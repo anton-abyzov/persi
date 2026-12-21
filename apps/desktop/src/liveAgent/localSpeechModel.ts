@@ -17,8 +17,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import {
-  isSpeechModelFolder,
   type LiveAgentPlatform,
+  windowsSpeechModelFolderUnder,
 } from "@specweave-studio/shared/liveAgent/protocol";
 
 export const LOCAL_SPEECH_MODEL_FOLDER = "parakeet-tdt-0.6b-v3-int8";
@@ -31,17 +31,18 @@ export function localSpeechModelFolder(baseDir: string): string {
 
 /**
  * The model folder to send the helper of `platform` in `hello`, or null when `hello` could not
- * carry it. On macOS it is `localSpeechModelFolder`. On a PC it is resolved with Windows paths
- * and sent only as a drive path (`isSpeechModelFolder`): a UNC or device home has no folder to
- * send, and the helper answers `model_missing` as for a model not downloaded yet.
+ * carry it. On macOS it is `localSpeechModelFolder`. On a PC it is the folder the server offers
+ * the model for (`windowsSpeechModelFolderUnder`): the home must already be an absolute drive path,
+ * read as it was given, never resolved against the current folder first. A UNC, device, relative
+ * or climbing home has no folder to send, and the helper answers `model_missing` as for a model
+ * not downloaded yet; the server does not offer the model under such a home either.
  */
 export function localSpeechModelFolderOn(
   baseDir: string,
   platform: LiveAgentPlatform = "macos",
 ): string | null {
   if (platform !== "windows") return localSpeechModelFolder(baseDir);
-  const folder = NodePath.win32.resolve(baseDir, "voice", LOCAL_SPEECH_MODEL_FOLDER);
-  return isSpeechModelFolder(folder, "windows") ? folder : null;
+  return windowsSpeechModelFolderUnder(baseDir, LOCAL_SPEECH_MODEL_FOLDER);
 }
 
 /**

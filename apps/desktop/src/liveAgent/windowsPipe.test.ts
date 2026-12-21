@@ -23,14 +23,25 @@ afterEach(() => {
   for (const child of children.splice(0)) if (child.exitCode === null) child.kill();
 });
 
-/** Resolves with the promise, or fails once `ms` pass without it. */
-async function within<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
-  const signal = AbortSignal.timeout(ms);
-  const late = new Promise<never>((_, reject) =>
-    signal.addEventListener("abort", () => reject(new Error(`no ${what} within ${ms} ms`)), {
-      once: true,
-    }),
-  );
+/**
+ * A time budget: a number of milliseconds for one wait, or a signal from `AbortSignal.timeout`
+ * that several waits share, so a loop of reads ends when its one deadline passes.
+ */
+type Deadline = number | AbortSignal;
+
+/** The signal for a budget: `ms` from now, or the signal several waits already share. */
+const signalOf = (deadline: Deadline): AbortSignal =>
+  typeof deadline === "number" ? AbortSignal.timeout(deadline) : deadline;
+
+/** Resolves with the promise, or fails once the deadline passes without it. */
+async function within<T>(promise: Promise<T>, deadline: Deadline, what: string): Promise<T> {
+  const signal = signalOf(deadline);
+  const budget = typeof deadline === "number" ? ` within ${deadline} ms` : " before the deadline";
+  const late = new Promise<never>((_, reject) => {
+    const fail = () => reject(new Error(`no ${what}${budget}`));
+    if (signal.aborted) fail();
+    else signal.addEventListener("abort", fail, { once: true });
+  });
   return Promise.race([promise, late]);
 }
 
@@ -58,8 +69,8 @@ function pipeOf(child: NodeChildProcess.ChildProcess) {
   ]();
   return {
     send: (value: unknown) => stream.write(`${JSON.stringify(value)}\n`),
-    next: async (ms: number): Promise<Record<string, unknown>> => {
-      const line = await within(lines.next(), ms, "line from the helper");
+    next: async (deadline: Deadline): Promise<Record<string, unknown>> => {
+      const line = await within(lines.next(), deadline, "line from the helper");
       if (line.done) throw new Error("the helper closed the pipe");
       return JSON.parse(line.value) as Record<string, unknown>;
     },
@@ -106,20 +117,26 @@ const WINDOWS_CAPABILITIES = [
 
 type Pipe = ReturnType<typeof pipeOf>;
 
-/** The next record that is not an event, skipping events such as `speechFallback`. */
-async function nextReply(pipe: Pipe, ms: number): Promise<Record<string, unknown>> {
-  const end = Date.now() + ms;
+/**
+ * The next record that is not an event, skipping events such as `speechFallback`, all within one
+ * budget.
+ */
+async function nextReply(pipe: Pipe, deadline: Deadline): Promise<Record<string, unknown>> {
+  const signal = signalOf(deadline);
   for (;;) {
-    const record = await pipe.next(Math.max(1, end - Date.now()));
+    const record = await pipe.next(signal);
     if (record.event === undefined) return record;
   }
 }
 
-/** The next `name` event, skipping other events; a reply in between fails the test. */
+/**
+ * The next `name` event, skipping other events, all within one budget of `ms`; a reply in
+ * between fails the test.
+ */
 async function nextEvent(pipe: Pipe, name: string, ms: number): Promise<Record<string, unknown>> {
-  const end = Date.now() + ms;
+  const signal = signalOf(ms);
   for (;;) {
-    const record = await pipe.next(Math.max(1, end - Date.now()));
+    const record = await pipe.next(signal);
     expect(record.event, JSON.stringify(record)).toBeDefined();
     if (record.event === name) return record;
   }
@@ -179,13 +196,19 @@ describe.skipIf(!windows && helper === undefined)("Persi Jarvis helper pipe", ()
     });
   });
 
+  // The waits add up to 14 s at most, inside the 15 s test timeout of the desktop suite
+  // (`apps/desktop`); the Windows CI step runs this file from the root, under its 60 s.
   it.skipIf(!windows)(
     "releases and exits within 2 s when stdin ends in a started session",
     async () => {
       const { child, exited } = spawnHelper("overlapped", []);
       const pipe = pipeOf(child);
+      // One 12 s budget from spawn to a started session. A newly spawned helper pays its cold
+      // start (a virus scan of the new exe, the first DLL loads) once, before hello, so hello may
+      // take more than the 5 s the other cases allow, and start takes what is left.
+      const starting = AbortSignal.timeout(12_000);
       pipe.send(HELLO);
-      expect(await nextReply(pipe, 5000)).toMatchObject({ id: 1, op: "hello" });
+      expect(await nextReply(pipe, starting)).toMatchObject({ id: 1, op: "hello" });
       pipe.send({
         id: 2,
         op: "start",
@@ -195,19 +218,18 @@ describe.skipIf(!windows && helper === undefined)("Persi Jarvis helper pipe", ()
         share: { kind: "screen" },
       });
       // Events (a permission change) may come first; the start's own reply must say started.
-      let started = await pipe.next(10000);
-      while (started.id !== 2) started = await pipe.next(10000);
+      let started = await pipe.next(starting);
+      while (started.id !== 2) started = await pipe.next(starting);
       expect(started).toEqual({ id: 2, op: "start", started: true });
 
-      const ended = Date.now();
-      const left = () => Math.max(1, 2000 - (Date.now() - ended));
+      // One 2 s deadline from the moment stdin ends: the stop event and the exit both before it.
+      const release = AbortSignal.timeout(2000);
       child.stdin!.end();
-      let stop = await pipe.next(left());
-      while (stop.event !== "stop") stop = await pipe.next(left());
+      let stop = await pipe.next(release);
+      while (stop.event !== "stop") stop = await pipe.next(release);
       expect(stop).toEqual({ event: "stop", reason: "pipe_closed", released: true });
-      expect(await within(exited, left(), "exit after stdin ended")).toEqual([0, null]);
+      expect(await within(exited, release, "exit after stdin ended")).toEqual([0, null]);
     },
-    20_000,
   );
 
   it.skipIf(!windows)("stops when the process named by --parent-pid exits", async () => {

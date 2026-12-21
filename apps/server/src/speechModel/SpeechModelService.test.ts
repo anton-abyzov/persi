@@ -316,18 +316,42 @@ describe("SpeechModelService", () => {
 });
 
 describe("pcRunsSpeechModel", () => {
+  const home = "C:\\Users\\alice\\.specwithcode";
   const folder = "C:\\Users\\alice\\.specwithcode\\voice\\parakeet-tdt-0.6b-v3-int8";
+  /** The folder the service builds under a PC home: its `Path` is `node:path`, win32 there. */
+  const joined = (baseDir: string) =>
+    NodePath.win32.join(baseDir, "voice", "parakeet-tdt-0.6b-v3-int8");
 
-  it("takes a CPU the Windows helper is built for and a drive-path folder the helper accepts", () => {
-    expect(SpeechModelService.pcRunsSpeechModel("x64", folder)).toBe(true);
-    expect(SpeechModelService.pcRunsSpeechModel("arm64", folder)).toBe(true);
-    expect(SpeechModelService.pcRunsSpeechModel("ia32", folder)).toBe(false);
-    for (const directory of [
-      "\\\\server\\share\\voice\\parakeet-tdt-0.6b-v3-int8",
-      "\\\\?\\C:\\voice\\parakeet-tdt-0.6b-v3-int8",
-      "C:\\Users\\alice\\..\\voice",
-      "/Users/alice/voice/parakeet-tdt-0.6b-v3-int8",
+  it("takes a CPU the Windows helper is built for and the folder the desktop hands the helper", () => {
+    expect(joined(home)).toBe(folder);
+    expect(SpeechModelService.pcRunsSpeechModel("x64", home, folder)).toBe(true);
+    expect(SpeechModelService.pcRunsSpeechModel("arm64", home, folder)).toBe(true);
+    expect(SpeechModelService.pcRunsSpeechModel("ia32", home, folder)).toBe(false);
+    // The same drive path written with forward slashes or a trailing separator.
+    for (const same of ["C:/Users/alice/.specwithcode", "C:\\Users\\alice\\.specwithcode\\"])
+      expect(SpeechModelService.pcRunsSpeechModel("x64", same, joined(same)), same).toBe(true);
+    // Only the folder under this home.
+    expect(
+      SpeechModelService.pcRunsSpeechModel("x64", home, joined("C:\\Users\\bob\\.specwithcode")),
+    ).toBe(false);
+  });
+
+  it("refuses a home the desktop refuses, though joining it gives a valid-looking folder", () => {
+    for (const baseDir of [
+      // Joining collapses these to `C:\Users\shared\Persi\voice\...` and the like, a drive path
+      // the helper would accept, but the desktop reads the home as given and sends no folder.
+      "C:\\Users\\alice\\..\\shared\\Persi",
+      "C:\\Users\\alice\\.\\Persi",
+      "C:\\Users\\alice/../../Windows",
+      "C:persi",
+      "persi",
+      "\\\\server\\share\\Persi",
+      "\\\\?\\C:\\Users\\alice\\Persi",
+      "C:\\",
+      "/Users/alice/.specwithcode",
     ])
-      expect(SpeechModelService.pcRunsSpeechModel("x64", directory), directory).toBe(false);
+      expect(SpeechModelService.pcRunsSpeechModel("x64", baseDir, joined(baseDir)), baseDir).toBe(
+        false,
+      );
   });
 });

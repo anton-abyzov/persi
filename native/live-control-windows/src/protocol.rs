@@ -329,6 +329,9 @@ pub const WINDOWS_PERSI_APP_IDS: &[&str] = &[
     "specwithcode--nightly-.exe",
     "persi-live-control.exe",
 ];
+/// Terminals, shells, WSL launchers and SSH clients by app id (protectedApps.ts
+/// `WINDOWS_TERMINAL_APP_IDS`, the `denylistWindows.terminalAppIds` fixture). The versioned WSL
+/// launchers no list can name are [`is_wsl_launcher`].
 pub const WINDOWS_TERMINAL_APP_IDS: &[&str] = &[
     "windowsterminal.exe",
     "wt.exe",
@@ -339,6 +342,62 @@ pub const WINDOWS_TERMINAL_APP_IDS: &[&str] = &[
     "pwsh.exe",
     "wsl.exe",
     "bash.exe",
+    "git-bash.exe",
+    "git-cmd.exe",
+    "mintty.exe",
+    "sh.exe",
+    "zsh.exe",
+    "fish.exe",
+    "nu.exe",
+    "powershell-ise.exe",
+    "alacritty.exe",
+    "wezterm.exe",
+    "wezterm-gui.exe",
+    "kitty.exe",
+    "warp.exe",
+    "hyper.exe",
+    "ghostty.exe",
+    "tabby.exe",
+    "rio.exe",
+    "cmder.exe",
+    "conemu.exe",
+    "conemu64.exe",
+    "mobaxterm.exe",
+    "putty.exe",
+    "termius.exe",
+    "msys2.exe",
+    "mingw32.exe",
+    "mingw64.exe",
+    "ucrt64.exe",
+    "clang64.exe",
+    "ubuntu.exe",
+    "ubuntu1804.exe",
+    "ubuntu2004.exe",
+    "ubuntu2204.exe",
+    "ubuntu2404.exe",
+    "debian.exe",
+    "kali.exe",
+    "opensuse-tumbleweed.exe",
+    "opensuse-leap-15.6.exe",
+    "sles-15-sp6.exe",
+    "alpine.exe",
+    "arch.exe",
+    "fedoraremix.exe",
+    "pengwin.exe",
+    "oraclelinux-9-1.exe",
+    "almalinux9.exe",
+    "xonsh.exe",
+    "elvish.exe",
+    "tcsh.exe",
+    "ksh.exe",
+    "dash.exe",
+    "busybox.exe",
+    "xshell.exe",
+    "securecrt.exe",
+    "fluentterminal.app.exe",
+    "mremoteng.exe",
+    "bvterm.exe",
+    "kitty-portable.exe",
 ];
 /// macOS protected bundle ids, for the macOS share reader (protectedApps.ts).
 const MAC_DENIED_BUNDLE_IDS: &[&str] = &[
@@ -712,17 +771,18 @@ fn mac_model_folder(v: Option<&Value>) -> bool {
     })
 }
 
-/// A drive path, no control characters, no `.` or `..` part.
+/// A drive path (`C:\`, so never a UNC, device or drive-relative path) with no control
+/// characters, whose every part is a real name ([`windows_path_part`]): no `/`, which Windows
+/// reads as a separator too, no `.` or `..` part, no empty part, so no trailing or doubled `\`,
+/// and no part Windows would trim to another name or open as a device (protocol.ts
+/// `windowsModelFolder`).
 fn windows_model_folder(v: Option<&Value>) -> bool {
     string(v).is_some_and(|s| {
         units(s) <= 1024
             && drive_prefix(s)
             && s.len() > 3
             && !s.chars().any(|c| (c as u32) < 0x20 || c == '\x7f')
-            && !s.ends_with('\\')
-            && s[3..]
-                .split('\\')
-                .all(|p| !p.is_empty() && p != "." && p != "..")
+            && s[3..].split('\\').all(windows_path_part)
     })
 }
 
@@ -1007,16 +1067,22 @@ pub fn is_file_path(path: &str, platform: Platform) -> bool {
 /// The app id of a Windows executable: its file name in lower case, `-` for any character
 /// outside `[a-z0-9.-]`. `None` when that is not an id.
 pub fn windows_app_id(file_name: &str) -> Option<String> {
+    let id = app_id_form(file_name);
+    is_windows_app_id(&id).then_some(id)
+}
+
+/// A name in the app id form, whether or not it is an id: lower case, `-` for any UTF-16 unit
+/// outside `[a-z0-9.-]`. The Windows lists compare in this form, as protectedApps.ts does, so
+/// `PowerShell_ISE.exe` is `powershell-ise.exe` to every check.
+pub fn app_id_form(name: &str) -> String {
     // Per UTF-16 unit, as the desktop's `replace` reads it: a character outside the BMP is `--`.
-    let id: String = file_name
-        .to_lowercase()
+    name.to_lowercase()
         .encode_utf16()
         .map(|u| match char::from_u32(u32::from(u)) {
             Some(c) if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-' => c,
             _ => '-',
         })
-        .collect();
-    is_windows_app_id(&id).then_some(id)
+        .collect()
 }
 
 pub fn is_windows_app_id(s: &str) -> bool {
@@ -1029,13 +1095,46 @@ pub fn is_windows_app_id(s: &str) -> bool {
         })
 }
 
+/// A protected app or Persi by app id, compared in [`app_id_form`].
 pub fn is_denied_windows_app(id: &str) -> bool {
-    let id = id.to_lowercase();
+    let id = app_id_form(id);
     WINDOWS_DENIED_APP_IDS.contains(&id.as_str()) || WINDOWS_PERSI_APP_IDS.contains(&id.as_str())
 }
 
+/// A terminal or shell by app id, compared in [`app_id_form`]: [`WINDOWS_TERMINAL_APP_IDS`] or a
+/// versioned WSL launcher ([`is_wsl_launcher`]). safetyRules.ts `isWindowsShellApp`.
 pub fn is_windows_terminal_app(id: &str) -> bool {
-    WINDOWS_TERMINAL_APP_IDS.contains(&id.to_lowercase().as_str())
+    let id = app_id_form(id);
+    WINDOWS_TERMINAL_APP_IDS.contains(&id.as_str()) || is_wsl_launcher(&id)
+}
+
+/// A WSL launcher the Store names by version (`ubuntu2204.exe`, `opensuse-leap-15.6.exe`,
+/// `sles-15-sp6.exe`, `oraclelinux-9-1.exe`, `almalinux9.exe`), by an id in [`app_id_form`]. A new
+/// release keeps its family's shape. The hand-written form of protectedApps.ts
+/// `WINDOWS_WSL_LAUNCHER_ID`:
+/// `^(?:ubuntu\d*(?:-?lts)?|opensuse-[a-z0-9.-]+|sles-[a-z0-9.-]+|oraclelinux[a-z0-9.-]*|almalinux[a-z0-9.-]*)\.exe$`.
+pub fn is_wsl_launcher(id: &str) -> bool {
+    let Some(stem) = id.strip_suffix(".exe") else {
+        return false;
+    };
+    let tail = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+    };
+    if let Some(rest) = stem.strip_prefix("ubuntu") {
+        let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        return matches!(rest, "" | "lts" | "-lts");
+    }
+    // `opensuse-` and `sles-` need one character more; `oraclelinux` and `almalinux` none.
+    let release = ["opensuse-", "sles-"]
+        .iter()
+        .filter_map(|p| stem.strip_prefix(p))
+        .any(|r| !r.is_empty() && tail(r));
+    let family = ["oraclelinux", "almalinux"]
+        .iter()
+        .filter_map(|p| stem.strip_prefix(p))
+        .any(tail);
+    release || family
 }
 
 fn is_denied_mac_app(id: &str) -> bool {
@@ -2625,5 +2724,68 @@ mod tests {
             windows_app_id("Persi (Nightly).exe").as_deref(),
             Some("persi--nightly-.exe")
         );
+    }
+
+    #[test]
+    fn app_lists_compare_in_the_app_id_form() {
+        // The checks read a name the way `windowsAppId` writes it, whatever case or spelling.
+        assert_eq!(app_id_form("powershell_ise.exe"), "powershell-ise.exe");
+        assert_eq!(app_id_form("OracleLinux_9_1.exe"), "oraclelinux-9-1.exe");
+        assert_eq!(
+            app_id_form("_tool.exe"),
+            "-tool.exe",
+            "the form, valid or not"
+        );
+        for id in [
+            "powershell_ise.exe",
+            "PowerShell_ISE.EXE",
+            "OracleLinux_9_1.exe",
+            "Git-Bash.exe",
+        ] {
+            assert!(is_windows_terminal_app(id), "{id}");
+            assert!(!is_denied_windows_app(id), "{id}");
+        }
+        assert!(is_denied_windows_app("Persi (Nightly).exe"));
+        assert!(is_denied_windows_app("KeePassXC.EXE"));
+        assert!(!is_windows_terminal_app("notepad.exe"));
+    }
+
+    #[test]
+    fn versioned_wsl_launchers_match_the_desktop_pattern() {
+        for id in [
+            "ubuntu.exe",
+            "ubuntu2604.exe",
+            "ubuntults.exe",
+            "ubuntu-lts.exe",
+            "ubuntu2404-lts.exe",
+            "opensuse-leap-16.0.exe",
+            "opensuse-..exe",
+            "sles-12.exe",
+            "oraclelinux.exe",
+            "oraclelinux-8-7.exe",
+            "almalinux.exe",
+            "almalinux-10.exe",
+        ] {
+            assert!(is_wsl_launcher(id), "{id}");
+            assert!(is_windows_terminal_app(id), "{id}");
+        }
+        for id in [
+            "ubuntunotes.exe",
+            "ubuntu-notes.exe",
+            "ubuntu24-lts2.exe",
+            "opensuse.exe",
+            "opensuse-.exe",
+            "sles.exe",
+            "sles-.exe",
+            "oracle.exe",
+            "almalinu.exe",
+            "ubuntu2204",
+            "ubuntu2204.exe.lnk",
+            "xubuntu.exe",
+        ] {
+            assert!(!is_wsl_launcher(id), "{id}");
+        }
+        // Only the WSL check reads the shape: the exact list stays the fixture's.
+        assert!(!WINDOWS_TERMINAL_APP_IDS.contains(&"ubuntu2604.exe"));
     }
 }

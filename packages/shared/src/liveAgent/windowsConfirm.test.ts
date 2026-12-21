@@ -274,8 +274,16 @@ describe("Persi Jarvis on Windows: confirmations", () => {
     const explorer = inApp("explorer.exe", {
       app: { name: "File Explorer", bundleId: "explorer.exe" },
     });
-    // Alt alone and F10 open the menu bar, where the next letter runs an item.
-    for (const keys of [["alt"], ["shift", "alt"], ["f10"], ["shift", "f10"]]) {
+    // Alt alone and F10 open the menu bar, where the next letter runs an item; Alt+Space opens
+    // the window's system menu, where the next letter moves, sizes or closes the window.
+    for (const keys of [
+      ["alt"],
+      ["shift", "alt"],
+      ["f10"],
+      ["shift", "f10"],
+      ["alt", "space"],
+      ["shift", "alt", "space"],
+    ]) {
       const chord = keys.join("+");
       expect(onPc(press(...keys), explorer), chord).toMatchObject({
         verdict: "confirm",
@@ -308,8 +316,17 @@ describe("Persi Jarvis on Windows: confirmations", () => {
     expect(onPc(press("y"), { ...explorer, focused: notes }).verdict).toBe("allow");
     expect(onPc(press("n"), { ...explorer, focused: row }).verdict).toBe("allow");
     expect(onPc(press("y"), explorer).verdict).toBe("allow");
-    // Other keys are no menu keys: F11, Ctrl+F10, Alt with Ctrl, Tab and Escape run as before.
-    for (const keys of [["f11"], ["ctrl", "f10"], ["ctrl", "alt"], ["tab"], ["escape"]])
+    // Other keys are no menu keys: F11, Ctrl+F10, Alt with Ctrl, Tab and Escape run as before, and
+    // so do Ctrl+Space and AltGr+Space (Ctrl+Alt), which open no system menu.
+    for (const keys of [
+      ["f11"],
+      ["ctrl", "f10"],
+      ["ctrl", "alt"],
+      ["tab"],
+      ["escape"],
+      ["ctrl", "space"],
+      ["ctrl", "alt", "space"],
+    ])
       expect(onPc(press(...keys), explorer).verdict, keys.join("+")).toBe("allow");
   });
 });

@@ -16,6 +16,8 @@ on:
       - "apps/desktop/src/liveAgent/**"
       - "apps/desktop/src/window/LiveControl*.ts"
       - "scripts/lib/windows-live-control.ts"
+      - "scripts/lib/windows-live-control.testkit.ts"
+      - "scripts/build-desktop-artifact-windows.test.ts"
       # The switch-off table test in the desktop's Windows block reads the web bridge gate.
       - "apps/web/src/components/settings/liveAgentBridge.ts"
       - "scripts/desktop-e2e/jarvis-windows-selftest.mjs"

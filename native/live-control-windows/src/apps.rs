@@ -323,17 +323,77 @@ pub fn apps_reply(
 // Protected names, editors and browsers
 
 /// Windows names of protected apps and terminals that are not their executable's name
-/// (safetyRules.ts `WINDOWS_DENIED_APP_NAMES`).
-const WINDOWS_DENIED_APP_NAMES: &[&str] = &[
+/// (safetyRules.ts `WINDOWS_DENIED_APP_NAMES`, the `denylistWindows.appNames` fixture).
+pub const WINDOWS_DENIED_APP_NAMES: &[&str] = &[
     "command prompt",
     "windows powershell",
+    "windows powershell (x86)",
+    "windows powershell ise",
+    "windows powershell ise (x86)",
+    "powershell ise",
     "powershell 7",
     "windows terminal",
+    "windows terminal preview",
     "git bash",
+    "git cmd",
     "credential manager",
     "settings",
     "windows settings",
 ];
+
+/// The Start names a WSL distribution, Cygwin, MSYS2 or MinGW shell begins with, each followed by
+/// the end of the name or a character that is not a word character (safetyRules.ts
+/// `WINDOWS_SHELL_NAME`, its `^(?:ubuntu|...|clang64)\b` half, with each `?` spelled out).
+const WINDOWS_SHELL_NAME_STARTS: &[&str] = &[
+    "ubuntu",
+    "debian",
+    "kali linux",
+    "opensuse",
+    "suse linux enterprise",
+    "sles",
+    "oracle linux",
+    "oraclelinux",
+    "almalinux",
+    "fedora remix",
+    "fedoraremix",
+    "pengwin",
+    "alpine wsl",
+    "arch wsl",
+    "archwsl",
+    "cygwin",
+    "cygwin64",
+    "msys2",
+    "mingw",
+    "mingw32",
+    "mingw64",
+    "ucrt64",
+    "clang64",
+];
+
+/// A JavaScript regular expression's word character without the `u` flag: `[A-Za-z0-9_]`.
+fn js_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// Whether `name` (lower case, spaces collapsed) is a name Windows shows for a command shell:
+/// "command prompt" or "powershell" as whole words anywhere ("Developer Command Prompt for VS
+/// 2022", "PowerShell 7 (x64)"), or a WSL distribution's, Cygwin's, MSYS2's or MinGW's Start name
+/// ("Ubuntu 22.04 LTS", "Cygwin64 Terminal"). The hand-written form of safetyRules.ts
+/// `WINDOWS_SHELL_NAME`; the `denylistWindows.patterns` fixture rows hold both to it. Pure.
+pub fn is_windows_shell_name(name: &str) -> bool {
+    let bounded_after = |rest: &str| !rest.chars().next().is_some_and(js_word);
+    let whole_word = |word: &str| {
+        name.match_indices(word).any(|(at, _)| {
+            !name[..at].chars().next_back().is_some_and(js_word)
+                && bounded_after(&name[at + word.len()..])
+        })
+    };
+    whole_word("command prompt")
+        || whole_word("powershell")
+        || WINDOWS_SHELL_NAME_STARTS
+            .iter()
+            .any(|start| name.strip_prefix(start).is_some_and(bounded_after))
+}
 /// The Mac's protected and terminal names (safetyRules.ts `DENYLIST_APP_NAMES`,
 /// `TERMINAL_APP_NAMES`), which the desktop's gate also applies on Windows.
 const MAC_DENIED_APP_NAMES: &[&str] = &[
@@ -399,6 +459,7 @@ pub fn is_denied_app_name(raw: &str) -> bool {
         .strip_prefix("persi")
         .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
     if WINDOWS_DENIED_APP_NAMES.contains(&name.as_str())
+        || is_windows_shell_name(&name)
         || MAC_DENIED_APP_NAMES.contains(&name.as_str())
         || persi
     {
@@ -1091,7 +1152,9 @@ impl Launches {
 
 /// The picker list (`--agent-apps`): running apps with a window, front first, each once by
 /// path, at most 30, only those the share reader takes (never under `C:\Windows`, never a
-/// protected app or Persi). `candidates` are `(id, name, path)`. Pure.
+/// protected app or Persi), and never a terminal or shell, by id, by a WSL launcher's shape or by
+/// the name it shows ([`denied_or_terminal`], [`is_denied_app_name`]: the names and ids the
+/// desktop's Windows rules deny). `candidates` are `(id, name, path)`. Pure.
 pub fn picker_line(candidates: impl IntoIterator<Item = (String, String, String)>) -> String {
     let mut rows = Vec::new();
     let mut seen = HashSet::new();
@@ -1101,6 +1164,8 @@ pub fn picker_line(candidates: impl IntoIterator<Item = (String, String, String)
         };
         let share = json!({"kind": "app", "bundleId": id, "name": name, "path": path});
         if !protocol::is_share(Some(&share), protocol::Platform::Windows)
+            || denied_or_terminal(&id)
+            || is_denied_app_name(&name)
             || !seen.insert(path.to_lowercase())
         {
             continue;
@@ -3784,5 +3849,72 @@ mod tests {
         if !cfg!(windows) {
             assert_eq!(agent_apps_line(), r#"{"apps":[]}"#);
         }
+    }
+
+    #[test]
+    fn shell_names_read_word_boundaries_as_the_desktop_does() {
+        // JavaScript's `\b` without the `u` flag: only [A-Za-z0-9_] are word characters.
+        for name in [
+            "\u{e9}powershell",
+            "run command prompt",
+            "powershell",
+            "mingw64",
+            "sles-12.exe",
+            "ubuntu.exe",
+            "cygwin64 terminal",
+        ] {
+            assert!(is_windows_shell_name(name), "{name}");
+        }
+        for name in [
+            "powershell_ise",
+            "xpowershell y",
+            "mingw6",
+            "cygwin6",
+            "oracle  linux",
+            "ubuntu2604",
+            "commandprompt",
+            "my ubuntu",
+        ] {
+            assert!(!is_windows_shell_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_picker_never_offers_a_terminal_by_id_launcher_shape_or_shown_name() {
+        let row =
+            |id: &str, name: &str, path: &str| (id.to_string(), name.to_string(), path.to_string());
+        let line = picker_line(vec![
+            row(
+                "git-bash.exe",
+                "Git for Windows",
+                r"C:\Program Files\Git\git-bash.exe",
+            ),
+            row(
+                "wezterm-gui.exe",
+                "WezTerm",
+                r"C:\Tools\WezTerm\wezterm-gui.exe",
+            ),
+            row(
+                "ubuntu2604.exe",
+                "Ubuntu",
+                r"C:\Users\Ada\AppData\Local\Microsoft\WindowsApps\ubuntu2604.exe",
+            ),
+            row("tools.exe", "Windows PowerShell ISE", r"D:\apps\tools.exe"),
+            row("distro.exe", "openSUSE Leap 15.6", r"D:\apps\distro.exe"),
+            row(
+                "shell.exe",
+                "Developer Command Prompt for VS 2022",
+                r"D:\apps\shell.exe",
+            ),
+            row("notes.exe", "Notes", r"D:\apps\notes.exe"),
+        ]);
+        let v: Value = serde_json::from_str(&line).unwrap();
+        let ids: Vec<&str> = v["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["bundleId"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["notes.exe"]);
     }
 }

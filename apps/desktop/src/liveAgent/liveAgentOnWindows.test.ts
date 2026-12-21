@@ -465,8 +465,30 @@ describe("the loop plans and checks for the helper's platform", () => {
   it("hands a PC helper the model folder under the server home as a drive path", () => {
     const home = "C:\\Users\\alice\\AppData\\Roaming\\Persi";
     expect(localSpeechModelFolderOn(home, "windows")).toBe(PC_MODEL_FOLDER);
-    // A home that is no drive path has no folder the Windows hello may carry.
-    expect(localSpeechModelFolderOn("\\\\server\\share\\Persi", "windows")).toBeNull();
+    // The same drive path written with forward slashes or a trailing separator.
+    for (const same of [
+      "C:/Users/alice/AppData/Roaming/Persi",
+      "C:\\Users\\alice\\AppData\\Roaming\\Persi\\",
+    ])
+      expect(localSpeechModelFolderOn(same, "windows"), same).toBe(PC_MODEL_FOLDER);
+    // A home that is no absolute drive path has no folder the Windows hello may carry. It is read
+    // as it was given, never resolved against the current folder first.
+    for (const home of [
+      "\\\\server\\share\\Persi",
+      "\\\\?\\C:\\Users\\alice\\Persi",
+      "C:persi",
+      "persi",
+      ".\\persi",
+      "..\\persi",
+      "C:\\",
+      "C:\\Users\\alice\\..\\..\\Windows",
+      // The server does not offer the model under this home either (`pcRunsSpeechModel`).
+      "C:\\Users\\alice\\..\\shared\\Persi",
+      "C:\\Users\\alice/../../Windows",
+      "C:\\Users\\alice\\.\\Persi",
+      "",
+    ])
+      expect(localSpeechModelFolderOn(home, "windows"), home).toBeNull();
     // The Mac folder is the one it always was.
     expect(localSpeechModelFolderOn("/Users/alice/.specwithcode")).toBe(
       localSpeechModelFolder("/Users/alice/.specwithcode"),

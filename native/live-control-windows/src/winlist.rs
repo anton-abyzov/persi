@@ -263,9 +263,11 @@ pub const DESKTOP_DENIED_NAMES: &[&str] = &[
     "hyper",
 ];
 
-/// Whether a name names a protected app, a terminal or Persi, running or not: by a protected or
-/// Persi app's file name, by a name the desktop denies, or as `Persi` followed by nothing or a
-/// non-word character (the desktop's `^persi\b`).
+/// Whether a name names a protected app, a terminal or Persi, running or not: by a protected,
+/// Persi or terminal app's file name, by a name the desktop denies, as `Persi` followed by nothing
+/// or a non-word character (the desktop's `^persi\b`), or by any name the Windows rule denies
+/// (apps.rs `is_denied_app_name`: "Windows PowerShell ISE", "Git CMD", a shell's or a WSL
+/// distribution's Start name, a versioned WSL launcher).
 pub fn names_denied_app(name: &str) -> bool {
     let words = name.split_whitespace().collect::<Vec<_>>().join(" ");
     let lower = words.to_lowercase();
@@ -279,6 +281,7 @@ pub fn names_denied_app(name: &str) -> bool {
             .chain(crate::protocol::WINDOWS_PERSI_APP_IDS)
             .chain(crate::protocol::WINDOWS_TERMINAL_APP_IDS)
             .any(|app| names_app(name, app))
+        || crate::apps::is_denied_app_name(name)
 }
 
 /// One app offered by `windowTargets`: its foremost window.
@@ -1282,6 +1285,23 @@ mod tests {
         assert!(names_denied_app("Persi (Nightly)"));
         assert!(!names_denied_app("Persistence"));
         assert!(!names_denied_app("Scratch-layout-a"));
+        // The Windows names: shown names that are not a file name, shells' Start names, and a
+        // versioned WSL launcher no list names.
+        for name in [
+            "Windows PowerShell ISE (x86)",
+            "Windows Terminal Preview",
+            "Git CMD",
+            "Developer Command Prompt for VS 2022",
+            "Ubuntu 22.04 LTS",
+            "Cygwin64 Terminal",
+            "MSYS2 UCRT64",
+            "ubuntu2604",
+            "OracleLinux_9_1",
+        ] {
+            assert!(names_denied_app(name), "{name}");
+        }
+        assert!(!names_denied_app("Ubuntero"));
+        assert!(!names_denied_app("Windows Media Player"));
     }
 
     #[test]
@@ -1435,6 +1455,30 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn shells_are_never_offered_by_id_launcher_shape_or_shown_name() {
+        // A shell on the shared list, a versioned WSL launcher no list names, and apps that show
+        // a denied Windows name: none is offered, whichever window class they use.
+        let rows = vec![
+            row(0x10, 1, "msedge.exe"),
+            row(0x20, 2, "git-bash.exe"),
+            row(0x30, 3, "ubuntu2604.exe"),
+            row(0x40, 4, "ise-host.exe"),
+            row(0x50, 5, "distro.exe"),
+            row(0x60, 6, "notepad.exe"),
+        ];
+        assert!(terminal_row(&rows[1]) && terminal_row(&rows[2]));
+        assert!(!terminal_row(&rows[3]) && !terminal_row(&rows[4]));
+        let named = |r: &Row| match r.app.as_str() {
+            "ise-host.exe" => "Windows PowerShell ISE".to_string(),
+            "distro.exe" => "Kali Linux".to_string(),
+            other => app_name(other),
+        };
+        let picks = choices(Some("msedge.exe"), false, &rows, |_| true, named);
+        let apps: Vec<&str> = picks.iter().map(|c| c.app.as_str()).collect();
+        assert_eq!(apps, ["msedge.exe", "notepad.exe"]);
     }
 
     #[test]

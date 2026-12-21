@@ -36,8 +36,9 @@
  * On Windows (`assessCommand` with `platform: "windows"`, increment 1954) the deny rules also know
  * the Windows protected apps, terminals, terminal hosts and code editors by app id and name; every
  * macOS rule still applies there. Alt with one letter or digit is a menu or dialog accelerator
- * there, not a character, so it asks; so do Alt alone and F10, which open the menu bar, and a
- * letter while focus is on a menu or a dialog's button (`windowsAccelerator`).
+ * there, not a character, so it asks; so do Alt alone and F10, which open the menu bar, Alt+Space,
+ * which opens the window's system menu, and a letter while focus is on a menu or a dialog's button
+ * (`windowsAccelerator`).
  */
 import {
   DENYLIST_BUNDLE_IDS,
@@ -45,6 +46,7 @@ import {
   isDeniedApp,
   isDeniedWindowsApp,
   isWindowsTerminalApp,
+  isWindowsWslLauncher,
 } from "./protectedApps.ts";
 export {
   DENYLIST_BUNDLE_IDS,
@@ -337,7 +339,10 @@ export const WINDOWS_TERMINAL_HOST_APP_IDS: ReadonlySet<string> = new Set([
   "windsurf.exe",
 ]);
 
-/** Windows display names of protected apps or terminals that are not their executable's name. */
+/**
+ * Windows display names of protected apps or terminals that are not their executable's name. The
+ * `denylistWindows.appNames` section of fixtures.json and the helper's apps.rs hold the same list.
+ */
 export const WINDOWS_DENIED_APP_NAMES: ReadonlySet<string> = new Set([
   "command prompt",
   "windows powershell",
@@ -359,96 +364,19 @@ export const WINDOWS_DENIED_APP_NAMES: ReadonlySet<string> = new Set([
  * Any name Windows shows for a command shell: every Command Prompt and PowerShell shortcut
  * ("Developer Command Prompt for VS 2022", "Developer PowerShell for VS", "PowerShell 7 (x64)"),
  * a WSL distribution's Start entry ("Ubuntu 22.04 LTS", "openSUSE Leap 15.6", "Kali Linux") and
- * the Cygwin, MSYS2 and MinGW shells.
+ * the Cygwin, MSYS2 and MinGW shells. The helper's apps.rs `is_windows_shell_name` matches the
+ * same names; the `denylistWindows.patterns` fixture rows hold both to it.
  */
 const WINDOWS_SHELL_NAME =
   /\b(?:command prompt|powershell)\b|^(?:ubuntu|debian|kali linux|opensuse|suse linux enterprise|sles|oracle ?linux|almalinux|fedora ?remix|pengwin|alpine wsl|arch ?wsl|cygwin(?:64)?|msys2|mingw(?:32|64)?|ucrt64|clang64)\b/;
 
 /**
- * Terminals and shells by Windows app id that the shared list (`WINDOWS_TERMINAL_APP_IDS`) does not
- * hold yet. That list is pinned equal to the Windows helper's and to fixtures.json, so these ids
- * wait here, read by every rule `isWindowsShellApp` serves, until all three gain them; then this
- * list empties. Each id is `windowsAppId` of the executable (`powershell_ise.exe` reads as
- * `powershell-ise.exe`).
- */
-export const WINDOWS_PENDING_TERMINAL_APP_IDS: ReadonlySet<string> = new Set([
-  "git-bash.exe",
-  "git-cmd.exe",
-  "mintty.exe",
-  "sh.exe",
-  "zsh.exe",
-  "fish.exe",
-  "nu.exe",
-  "powershell-ise.exe",
-  "alacritty.exe",
-  "wezterm.exe",
-  "wezterm-gui.exe",
-  "kitty.exe",
-  "warp.exe",
-  "hyper.exe",
-  "ghostty.exe",
-  "tabby.exe",
-  "rio.exe",
-  "cmder.exe",
-  "conemu.exe",
-  "conemu64.exe",
-  "mobaxterm.exe",
-  "putty.exe",
-  "termius.exe",
-  "msys2.exe",
-  "mingw32.exe",
-  "mingw64.exe",
-  "ucrt64.exe",
-  "clang64.exe",
-  "ubuntu.exe",
-  "ubuntu1804.exe",
-  "ubuntu2004.exe",
-  "ubuntu2204.exe",
-  "ubuntu2404.exe",
-  "debian.exe",
-  "kali.exe",
-  "opensuse-tumbleweed.exe",
-  "opensuse-leap-15.6.exe",
-  "sles-15-sp6.exe",
-  "alpine.exe",
-  "arch.exe",
-  "fedoraremix.exe",
-  "pengwin.exe",
-  "oraclelinux-9-1.exe",
-  "almalinux9.exe",
-  "xonsh.exe",
-  "elvish.exe",
-  "tcsh.exe",
-  "ksh.exe",
-  "dash.exe",
-  "busybox.exe",
-  "xshell.exe",
-  "securecrt.exe",
-  "fluentterminal.app.exe",
-  "mremoteng.exe",
-  "bvterm.exe",
-  "kitty-portable.exe",
-]);
-
-/**
- * WSL launchers the Store names by version, by app id: `ubuntu2204.exe`, `opensuse-leap-15.6.exe`,
- * `sles-15-sp6.exe`, `oraclelinux-9-1.exe`, `almalinux9.exe`. A new release keeps its family's
- * shape, so these match where the list above names one release of each.
- */
-const WINDOWS_WSL_LAUNCHER_ID =
-  /^(?:ubuntu\d*(?:-?lts)?|opensuse-[a-z0-9.-]+|sles-[a-z0-9.-]+|oraclelinux[a-z0-9.-]*|almalinux[a-z0-9.-]*)\.exe$/;
-
-/**
- * A terminal or shell on Windows by app id: the shared list, the ids waiting to join it and the
- * versioned WSL launchers.
+ * A terminal or shell on Windows by app id, compared in `windowsAppId` form: the shared list
+ * (`WINDOWS_TERMINAL_APP_IDS`) and the versioned WSL launchers. The helper's protocol.rs
+ * `is_windows_terminal_app` is the same rule.
  */
 export function isWindowsShellApp(appId: string): boolean {
-  const id = lower(appId);
-  return (
-    isWindowsTerminalApp(id) ||
-    WINDOWS_PENDING_TERMINAL_APP_IDS.has(id) ||
-    WINDOWS_WSL_LAUNCHER_ID.test(id)
-  );
+  return isWindowsTerminalApp(appId) || isWindowsWslLauncher(appId);
 }
 
 /**
@@ -638,8 +566,10 @@ const WINDOWS_ACCESS_KEY_ROLES: ReadonlySet<string> = new Set([
  * A press on a PC whose effect is a control nobody named, so it asks: Alt with one letter or digit
  * and Shift at most (a menu or dialog accelerator: "&Yes" in a delete dialog answers to Alt+Y),
  * Alt alone or F10 (each opens the menu bar, where the next letter runs an item; Shift+F10 opens
- * the context menu), and one letter or digit while focus is on a menu or on a control
- * `WINDOWS_ACCESS_KEY_ROLES` holds. Ctrl+Alt (AltGr) types a character and stays as it was.
+ * the context menu), Alt+Space with Shift at most (the window's system menu, where the next letter
+ * restores, moves, sizes or closes the window), and one letter or digit while focus is on a menu
+ * or on a control `WINDOWS_ACCESS_KEY_ROLES` holds. Ctrl+Alt (AltGr) types a character and stays
+ * as it was.
  */
 const windowsAccelerator = (keys: readonly string[], ctx: SafetyContext) => {
   const main = keys.filter((key) => !MODIFIER_KEYS.has(key));
@@ -648,6 +578,7 @@ const windowsAccelerator = (keys: readonly string[], ctx: SafetyContext) => {
   if (main.length === 0) return keys.includes("alt") && shiftAtMost("alt");
   if (main.length !== 1) return false;
   if (main[0] === "f10") return shiftAtMost();
+  if (main[0] === "space") return keys.includes("alt") && shiftAtMost("alt");
   if (!/^[a-z0-9]$/.test(main[0]!)) return false;
   if (keys.includes("alt")) return shiftAtMost("alt");
   const focused = ctx.focused;
