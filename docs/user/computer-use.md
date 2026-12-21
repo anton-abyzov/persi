@@ -1080,6 +1080,165 @@ states under **Permissions**.
   to the Persi assistant is not proven.
 - A model can be wrong. Check the result before you rely on it.
 
+## Persi Jarvis on Windows
+
+Persi Jarvis on Windows appears only in builds that offer it. Where it
+does, it works as [on a Mac](#persi-jarvis-on-mac): it listens while you
+talk or reads what you type, looks at your screen and acts on it. This
+section says what is different on a PC. Everything else, such as the
+models, the action risk check, the text window and what is sent to whom,
+works as described for the Mac, with "this PC" where the Mac says "this
+Mac". Some confirmations differ, as [Limits on a PC](#limits-on-a-pc)
+says.
+
+### What it needs on a PC
+
+- Windows 10 version 2004 or later, or Windows 11.
+- No Windows permission prompts. Windows does not ask before an app looks
+  at the screen, reads other apps or watches for the stop keys, so there is
+  nothing to allow for those.
+- While Persi Jarvis looks at your screen, Windows draws a yellow border
+  around what it captures. The border is Windows' own sign that an app is
+  capturing the screen. Persi cannot hide it.
+- While the microphone is on, Windows shows a microphone icon in the
+  taskbar.
+- Voice needs one switch in Windows Settings: **Let desktop apps access
+  your microphone**, under **Privacy & security > Microphone** (**Privacy >
+  Microphone** on Windows 10). It covers every desktop app at once. Windows
+  has no separate switch for Persi. You can type your requests without it.
+
+### Set it up on a PC
+
+Setup has the same five steps as on a Mac: welcome, model, access, voice
+and the summary. On a PC the access step shows four rows:
+
+| Row                | What it says                                                                       | What you do                                                                                                                                                    |
+| ------------------ | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Screen capture** | No Windows setting needed. Windows shows a yellow border while Persi Jarvis looks. | Nothing.                                                                                                                                                       |
+| **Reading apps**   | No Windows setting needed.                                                         | Nothing.                                                                                                                                                       |
+| **Stop keys**      | No Windows setting needed.                                                         | Nothing.                                                                                                                                                       |
+| **Microphone**     | Only needed for voice. Windows Settings has one switch for every desktop app.      | Select **Check microphone**. If Windows refuses, select **Open Windows Settings**, turn on **Let desktop apps access your microphone** and come back to setup. |
+
+A row that shows **Not available right now** means Windows cannot offer
+it at the moment, for example while the screen is locked. Select **Check
+again** when you are back at your desktop. If the microphone row says
+**Blocked by this PC's administrator**, the PC's owner turned voice off for
+it. You can still type your requests.
+
+In the summary, **What leaves this PC** shows what you share. Your
+agreement names every company that receives something and what you share,
+as on a Mac, and any change asks you to agree again.
+
+### Voice on a PC
+
+- **Speech to text** runs on this PC by default, with an on-device speech
+  model. Persi downloads the model once, about 672 MB, when you set up
+  voice. Your audio does not leave this PC. Until the download finishes,
+  type your requests, or choose the cloud choice below.
+- **OpenAI transcription (GPT-Live Transcribe)** is optional and works as
+  described in [Set it up](#set-it-up), with the on-device model in place
+  of Apple speech. After you agree, OpenAI receives microphone audio for
+  spoken requests, at $0.017 a minute on your OpenAI API key. If
+  transcription fails before the on-device model has downloaded, there is
+  nothing to fall back to: voice stops until the download finishes or the
+  key works again, and typed requests still work.
+- **GPT-Live voice** and **ChatGPT voice** are not offered on a PC.
+- **Also speak replies** is off by default. When you turn it on, Persi
+  Jarvis reads short replies aloud with the Windows voice. It is free and
+  runs on this PC. Listening pauses while it speaks.
+
+### Talk shortcut on a PC
+
+The talk shortcut on a PC is **Control+Alt+H**. Press it on the voice page
+of setup to test it, then press it to speak one request, as on a Mac.
+
+On many keyboard layouts, such as German, French or Polish, Windows treats
+Control+Alt as AltGr, the key that types extra characters. If Control+Alt+H
+types a character on your layout, setup and **Settings > Persi Jarvis** say
+so. Select **Change** and press another combination. Setup also says when
+another app already uses the shortcut.
+
+### Stop it on a PC
+
+- Press **Esc** twice within 1.5 seconds. Only presses on a real keyboard
+  count.
+- Click **Stop** on the pill.
+- Say "stop", "cancel", "no" or "wait".
+- Move the mouse, click, scroll or type, and Persi Jarvis pauses, also in
+  the middle of a step. It acts again only after 1.5 seconds without your
+  input.
+- Locking the PC, sleep, signing out, switching users and quitting Persi
+  end the session.
+
+Persi Jarvis lets go of every key and mouse button it pressed. If it cannot
+prove that it let go, the same **I pressed and released it** prompt as on a
+Mac appears. See [Stop](#stop).
+
+### What it refuses on a PC
+
+- **Windows that run as administrator.** Windows does not let an ordinary
+  app see into them or type into them. When one is in front, Persi Jarvis
+  pauses and says "Persi Jarvis can't see or use a window that runs as
+  administrator." Esc may not reach Persi while that window has the
+  keyboard, so click **Stop** or say "stop" instead.
+- **The Windows permission prompt screen,** the dimmed screen that asks
+  whether to allow an app to make changes to your device. While it is up,
+  Persi Jarvis takes no picture and does nothing.
+- **The lock screen.** Locking the PC ends the session.
+- **Password fields.** No picture is taken while a password field has
+  keyboard focus, and Persi Jarvis never types, pastes, drags or draws
+  there. Password fields never appear in the list of controls.
+- **Terminals and command shells,** such as Windows Terminal, Command
+  Prompt and PowerShell. Persi Jarvis never clicks, types, presses keys,
+  scrolls, drags or draws in them.
+- **Persi itself, Windows Settings, the Windows sign-in prompts and password
+  managers.** Persi Jarvis never acts in them, and they are left out of the
+  picture before it is made. To change a Windows setting, open Windows
+  Settings yourself.
+
+### Share one app on a PC
+
+Choose **Whole screen** or one running app under **What leaves this PC**
+in setup, or under **What Persi Jarvis sees** in **Settings > Persi
+Jarvis**. With **Only one app**, the model sees only that app's windows,
+on black, and gets controls only from that app.
+
+The rules are the ones in [Share one app or the whole
+screen](#share-one-app-or-the-whole-screen). If you close or minimize the
+app, there is no picture. If another app is in front, Persi Jarvis declines
+the request. It refuses to launch apps, open files or folders, visit sites
+by command, place several windows, bring forward another app's window or
+send a task to another agent. It also refuses shortcuts that switch to
+another app or leave this one.
+
+### Screen recordings on a PC
+
+The pill, the Persi mark, labels, highlights, marks on the screen and the
+text window never appear in your screen recordings, screenshots or screen
+sharing on a PC. They never appear in the pictures sent to the model
+either.
+
+**Show Persi Jarvis in screen recordings** is not offered on a PC. Windows
+uses one setting for both, so showing them to a recording would also show
+them to the model.
+
+Persi Jarvis moves your real pointer. The Persi mark moves beside it.
+Persi never hides or replaces the Windows pointer.
+
+### Limits on a PC
+
+- Windows 10 version 2004 or later, or Windows 11.
+- Spoken commands are in English.
+- Voice needs the on-device model download or the OpenAI choice.
+- It cannot see or use windows that run as administrator or the Windows
+  permission prompt screen.
+- Confirmations that depend on which app is in front do not ask yet on a
+  PC. Return, Space or a click on an unnamed target in a mail, messages or
+  payment app, and a drag that moves files or goes to the Recycle Bin, run
+  without a pill. When the action risk check is on, it still scores those
+  steps.
+- A model can be wrong. Check the result before you rely on it.
+
 ## Turn it on
 
 Computer use belongs to the machine. It is on by default, and every project,
