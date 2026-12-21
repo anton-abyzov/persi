@@ -23,7 +23,8 @@ const MAX_OPEN_NAME: usize = 200;
 const MAX_INK_LABEL: usize = 60;
 const MAX_HANDOFF_TEXT: usize = 2000;
 const MAX_TEXT: usize = 2000;
-const MAX_WAIT_MS: f64 = 5000.0;
+/// The longest `wait` step the desktop may ask for (protocol.ts).
+pub const MAX_WAIT_MS: f64 = 5000.0;
 const MAX_SCROLL_PX: f64 = 6000.0;
 const MAX_INK_RADIUS: f64 = MAX_FRAME_EDGE / 2.0;
 const MAX_RECIPIENTS: usize = 8;
@@ -461,7 +462,8 @@ fn is_null(v: Option<&Value>) -> bool {
     matches!(v, Some(Value::Null))
 }
 
-/// General categories Cc, Cf, Zl and Zp (`LABEL_CONTROL`), Unicode 15.1.
+/// General categories Cc, Cf, Zl and Zp (`LABEL_CONTROL`), Unicode 15.1: what the desktop's
+/// label reader refuses, and so what [`line`] takes out of words from outside.
 fn is_label_control(c: char) -> bool {
     let u = c as u32;
     c.is_control()
@@ -491,6 +493,114 @@ fn is_label_control(c: char) -> bool {
                 | 0x2028
                 | 0x2029
         )
+}
+
+/// General category Co (private use). The Mac's `AgentText` breaks words at it too.
+fn is_private_use(c: char) -> bool {
+    matches!(c as u32, 0xE000..=0xF8FF | 0xF_0000..=0xF_FFFD | 0x10_0000..=0x10_FFFD)
+}
+
+/// A character that is no part of a word on one display line: whitespace, the label controls
+/// and private use (the Mac's `AgentText.line`, which also breaks at unassigned code points).
+fn breaks_line(c: char) -> bool {
+    c.is_whitespace() || is_label_control(c) || is_private_use(c)
+}
+
+/// One display line of at most `max` UTF-16 units (the Mac's `AgentText.line`): whitespace,
+/// control, format, separator and private-use characters become single spaces between words,
+/// and the ends are trimmed. What it returns always passes the desktop's label reader, so words
+/// from a recognizer are never refused for a zero-width space, a soft hyphen or a byte order
+/// mark.
+pub fn line(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut units = 0;
+    for word in text.split(breaks_line).filter(|w| !w.is_empty()) {
+        let space = usize::from(!out.is_empty());
+        let len: usize = word.encode_utf16().count();
+        if units + space + len > max {
+            if units + space < max {
+                if space == 1 {
+                    out.push(' ');
+                    units += 1;
+                }
+                for c in word.chars() {
+                    let n = c.len_utf16();
+                    if units + n > max {
+                        break;
+                    }
+                    out.push(c);
+                    units += n;
+                }
+            }
+            break;
+        }
+        if space == 1 {
+            out.push(' ');
+        }
+        out.push_str(word);
+        units += space + len;
+    }
+    out.trim_end().to_string()
+}
+
+/// A typed request as one label (the Mac's `AgentText.typed`): every character [`line`] breaks
+/// at becomes one space, the person's own runs of spaces stay, the ends are trimmed and it is
+/// cut to `max` UTF-16 units.
+fn typed_line(text: &str, max: usize) -> String {
+    let spaced: String = text
+        .chars()
+        .map(|c| if breaks_line(c) { ' ' } else { c })
+        .collect();
+    let mut out = String::new();
+    let mut units = 0;
+    for c in spaced.trim().chars() {
+        let n = c.len_utf16();
+        if units + n > max {
+            break;
+        }
+        out.push(c);
+        units += n;
+    }
+    out.trim_end().to_string()
+}
+
+/// An event carrying words from outside the helper (a recognizer's `partial` and `final`, the
+/// voice check's `said:`, the person's `typed` text) whose words the reader would refuse for a
+/// character or a length, with those words cleaned the way the Mac's `AgentText` cleans them.
+/// `None` when the event needs nothing. The reader still decides: this only keeps the words
+/// from being dropped on their way out.
+fn clean_words(message: &Value) -> Option<Value> {
+    let v = record(Some(message))?;
+    if v.contains_key("id") {
+        return None;
+    }
+    let (key, cleaned) = match string(v.get("event"))? {
+        "partial" | "final" => {
+            let text = string(v.get("text"))?;
+            if label_str(text, MAX_TEXT, true) {
+                return None;
+            }
+            ("text", line(text, MAX_TEXT))
+        }
+        "practice" => {
+            let words = string(v.get("signal"))?.strip_prefix("said:")?;
+            if label_str(words, PRACTICE_SAID_MAX, true) {
+                return None;
+            }
+            ("signal", format!("said:{}", line(words, PRACTICE_SAID_MAX)))
+        }
+        "typed" => {
+            let text = string(v.get("text"))?;
+            if label_str(text, MAX_TEXT, false) {
+                return None;
+            }
+            ("text", typed_line(text, MAX_TEXT))
+        }
+        _ => return None,
+    };
+    let mut fixed = v.clone();
+    fixed.insert(key.into(), Value::String(cleaned));
+    Some(Value::Object(fixed))
 }
 
 /// JavaScript's `String.prototype.trim` set: WhiteSpace and LineTerminator.
@@ -2421,8 +2531,13 @@ pub fn read_message(value: &Value, platform: Platform) -> Option<MessageType> {
 }
 
 /// A newline-terminated record, or `None` when the message fails its own reader or the cap.
-/// The helper writes nothing it would not read back.
+/// The helper writes nothing it would not read back. Words from outside the helper are cleaned
+/// first ([`clean_words`]), so a transcript is never dropped for a character a recognizer or
+/// the person put in it (a spoken stop in a `partial` still reaches the desktop); only a message
+/// the helper itself built wrong is refused.
 pub fn encode(message: &Value, platform: Platform) -> Option<Vec<u8>> {
+    let cleaned = clean_words(message);
+    let message = cleaned.as_ref().unwrap_or(message);
     read_message(message, platform)?;
     let mut bytes = serde_json::to_vec(message).ok()?;
     if bytes.len() >= MAX_RECORD_BYTES {
@@ -2435,6 +2550,48 @@ pub fn encode(message: &Value, platform: Platform) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    /// Words from outside with characters the reader refuses are cleaned on the way out, never
+    /// dropped: a spoken stop with a zero-width space in it still reaches the desktop. What the
+    /// helper itself built wrong is still refused.
+    #[test]
+    fn words_from_outside_are_cleaned_not_dropped() {
+        let read = |record: Vec<u8>| -> Value { serde_json::from_slice(&record).unwrap() };
+        let final_event = json!({"event": "final", "utterance": 1, "revision": 1,
+            "text": "\u{FEFF}stop\u{200B}now\u{00AD}\u{2028}please\u{E000}"});
+        assert!(read_message(&final_event, Platform::Windows).is_none());
+        let sent = read(encode(&final_event, Platform::Windows).expect("cleaned, not dropped"));
+        assert_eq!(sent["text"], "stop now please");
+        assert_eq!(
+            message_type(&sent.to_string(), Platform::Windows),
+            Some(MessageType::Event)
+        );
+        let long = json!({"event": "partial", "utterance": 1, "revision": 2,
+            "text": "go ".repeat(1000)});
+        let sent = read(encode(&long, Platform::Windows).expect("cut to the cap"));
+        assert_eq!(units(sent["text"].as_str().unwrap()), MAX_TEXT);
+        let said = json!({"event": "practice", "signal": "said:make it\u{200E} sunset"});
+        assert_eq!(
+            read(encode(&said, Platform::Windows).unwrap())["signal"],
+            "said:make it sunset"
+        );
+        let typed = json!({"event": "typed", "text": "open  notepad\n"});
+        assert_eq!(
+            read(encode(&typed, Platform::Windows).unwrap())["text"],
+            "open  notepad",
+            "the person's own spaces stay"
+        );
+        assert!(
+            encode(
+                &json!({"event": "typed", "text": "\u{200B}"}),
+                Platform::Windows
+            )
+            .is_none()
+        );
+        let wrong = json!({"event": "final", "utterance": 0, "revision": 1, "text": "a\u{200B}"});
+        assert!(encode(&wrong, Platform::Windows).is_none());
+    }
 
     #[test]
     fn primitives_match_the_desktop_reader() {

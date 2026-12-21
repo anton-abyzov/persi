@@ -239,6 +239,33 @@ pub fn plan(text: &str) -> Vec<Segment> {
     segments
 }
 
+/// `text` split after each line break (LF, CR LF or a bare CR), the break kept with the line
+/// before it, so the lines' plans run together are `plan(text)`. A `type` whose text goes on
+/// after a break posts it a line at a time and reads the focus again between (runtime.rs).
+pub fn lines(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let (mut start, mut i) = (0, 0);
+    // CR and LF never occur inside a UTF-8 sequence, so every cut is on a character boundary.
+    while i < bytes.len() {
+        let end = match bytes[i] {
+            b'\r' if bytes.get(i + 1) == Some(&b'\n') => Some(i + 1),
+            b'\r' | b'\n' => Some(i),
+            _ => None,
+        };
+        if let Some(end) = end {
+            out.push(&text[start..=end]);
+            start = end + 1;
+            i = end;
+        }
+        i += 1;
+    }
+    if start < text.len() {
+        out.push(&text[start..]);
+    }
+    out
+}
+
 /// The worst-case time a plan takes, by the desktop's own formula for the act deadline.
 /// Splitting on characters packs runs at least as tightly as the desktop's grapheme split, so this
 /// never exceeds the deadline the desktop set for the same text.
@@ -292,6 +319,24 @@ mod tests {
 
     fn no_layout(_: char) -> Option<LayoutKey> {
         None
+    }
+
+    #[test]
+    fn a_text_splits_after_each_line_break_and_plans_the_same() {
+        assert_eq!(lines("alice\nhunter2"), ["alice\n", "hunter2"]);
+        assert_eq!(lines("a\r\nb\rc\n"), ["a\r\n", "b\r", "c\n"]);
+        assert_eq!(lines("\n\nx"), ["\n", "\n", "x"]);
+        assert_eq!(lines("one line"), ["one line"]);
+        assert_eq!(lines("ends with a break\n"), ["ends with a break\n"]);
+        assert!(lines("").is_empty());
+        for text in [
+            "é, 日本 and \u{1F600}\r\nline two\rthree\n\nfour",
+            "a\nb\r\n",
+        ] {
+            assert_eq!(lines(text).concat(), text);
+            let planned: Vec<Segment> = lines(text).into_iter().flat_map(plan).collect();
+            assert_eq!(planned, plan(text), "{text:?}");
+        }
     }
 
     #[test]

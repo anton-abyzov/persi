@@ -4,15 +4,15 @@
 //! numbers `native/live-control/LiveJarvisMark.swift` draws on the Mac. Each ring is x, y pairs,
 //! y down: fill the bubble, then the pointer or the voice bars on it, each nonzero. The flight
 //! timing follows the Mac: distance over 1500 points a second, between 0.35 s and 0.75 s, on an
-//! arc that lifts by a quarter of the distance, at most 140 points.
-//!
-//! Not routed by dispatch yet, so it serves no capability.
+//! arc that lifts by a quarter of the distance, at most 140 points. A `cancel` ends a flight
+//! where the mark is (overlay/mod.rs `abort_flight`).
 
 use super::Canvas;
 use crate::displays::Rect;
 
-/// The hello capabilities this module serves. dispatch.rs lists only what a module names here.
-pub const CAPABILITIES: &[&str] = &[];
+/// The hello capabilities this module serves on Windows: the mark beside the pointer, `fly`,
+/// through runtime.rs. dispatch.rs lists only what a module names here.
+pub const CAPABILITIES: &[&str] = &["companion"];
 
 pub const BUBBLE: &[&[f32]] = &[&[
     8.46, 19.91, 10.89, 20.77, 13.46, 20.99, 16.0, 20.53, 18.34, 19.45, 20.32, 17.8, 21.82, 15.7,

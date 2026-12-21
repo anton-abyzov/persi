@@ -14,7 +14,9 @@ use persi_live_control::capture::{self, Capturer, Frame};
 use persi_live_control::displays::{self, Display, Rect};
 use persi_live_control::mask::{self, Policy};
 use persi_live_control::overlay::{
-    self, EXCLUDE_FROM_CAPTURE, Kind, Overlay, OverlayEvent, ink::Ink, pill,
+    self, EXCLUDE_FROM_CAPTURE, Kind, Overlay, OverlayEvent,
+    ink::{self, Ink},
+    pill,
 };
 use serde_json::json;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -224,6 +226,14 @@ fn wire(v: serde_json::Value) -> Ink {
     Ink::from_wire(&v).expect("a valid ink request")
 }
 
+fn wait_until(what: &str, within: Duration, check: impl Fn() -> bool) {
+    let deadline = Instant::now() + within;
+    while !check() {
+        assert!(Instant::now() < deadline, "{what} never happened");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
 }
@@ -410,8 +420,16 @@ fn the_pill_buttons_send_stop_and_microphone() {
     desktop();
     let display = primary();
     let o = Overlay::start().expect("start the overlays");
+    let events = o.take_events().expect("the pill's clicks");
+    assert!(o.take_events().is_none(), "one owner of the clicks");
     let shown = o.pill(&display, "listening", None).expect("pill");
-    let (_, layout) = pill::render("listening", None, display.scale(), &overlay::gdi_text);
+    let (_, layout) = pill::render(
+        "listening",
+        None,
+        display.scale(),
+        pill::room(display.work.width(), display.scale()),
+        &overlay::gdi_text,
+    );
     assert_eq!(
         (shown.rect.width() as u32, shown.rect.height() as u32),
         (layout.width, layout.height)
@@ -437,18 +455,18 @@ fn the_pill_buttons_send_stop_and_microphone() {
     let (sl, st, sw, sh) = layout.stop;
     click(sl + sw / 2.0, st + sh / 2.0);
     assert_eq!(
-        o.events().recv_timeout(Duration::from_secs(1)),
+        events.recv_timeout(Duration::from_secs(1)),
         Ok(OverlayEvent::Stop)
     );
     let (mx, my, _) = layout.mic;
     click(mx, my);
     assert_eq!(
-        o.events().recv_timeout(Duration::from_secs(1)),
+        events.recv_timeout(Duration::from_secs(1)),
         Ok(OverlayEvent::Microphone)
     );
     // A click on the words is no button.
     click(layout.text_x + 2.0, f64::from(layout.height) / 2.0);
-    assert!(o.events().recv_timeout(Duration::from_millis(300)).is_err());
+    assert!(events.recv_timeout(Duration::from_millis(300)).is_err());
     o.hide_pill();
     assert!(o.windows().is_empty(), "the pill is still up");
 }
@@ -460,6 +478,9 @@ fn ink_fades_after_six_seconds_unless_it_stays() {
     let display = primary();
     let map = display.frame_map();
     let o = Overlay::start().expect("start the overlays");
+    // The brief mark is born between these two instants: every check below holds for any
+    // moment in between, however long the calls take on the runner.
+    let asked = Instant::now();
     let brief = o
         .ink(
             &display,
@@ -468,6 +489,7 @@ fn ink_fades_after_six_seconds_unless_it_stays() {
         )
         .expect("ink")
         .expect("drawn");
+    let drawn = Instant::now();
     let kept = o
         .ink(
             &display,
@@ -480,20 +502,42 @@ fn ink_fades_after_six_seconds_unless_it_stays() {
         )
         .expect("ink")
         .expect("drawn");
-    let born = Instant::now();
     let alpha = |hwnd: isize| {
         o.windows()
             .into_iter()
             .find(|w| w.hwnd == hwnd)
             .map(|w| w.alpha)
     };
-    std::thread::sleep(Duration::from_millis(5500).saturating_sub(born.elapsed()));
+    // Whole until 6 s after it was asked for, at the earliest.
+    let whole_until = asked + ink::FADE_AFTER - Duration::from_millis(100);
+    assert!(
+        Instant::now() < whole_until,
+        "drawing took too long to prove anything"
+    );
+    wait_until("6 s since the mark", Duration::from_secs(7), || {
+        Instant::now() >= whole_until
+    });
     assert_eq!(alpha(brief.hwnd), Some(255), "faded before 6 s");
-    std::thread::sleep(Duration::from_millis(6200).saturating_sub(born.elapsed()));
-    let mid = alpha(brief.hwnd);
-    assert!(mid.is_some_and(|a| a < 255), "not fading at 6.2 s: {mid:?}");
-    std::thread::sleep(Duration::from_millis(7000).saturating_sub(born.elapsed()));
-    assert_eq!(alpha(brief.hwnd), None, "still up after 6.4 s");
+    // Then fading: read every few milliseconds, so the 400 ms fade cannot slip between reads.
+    wait_until("the mark fading", Duration::from_secs(2), || {
+        alpha(brief.hwnd).is_some_and(|a| a < 255)
+    });
+    let fading = Instant::now();
+    assert!(
+        fading >= asked + ink::FADE_AFTER,
+        "fading {:?} after it was asked for",
+        fading - asked
+    );
+    // And gone by the end of the fade, with a margin for the last step.
+    wait_until("the mark gone", Duration::from_secs(2), || {
+        alpha(brief.hwnd).is_none()
+    });
+    let gone = Instant::now();
+    assert!(
+        gone <= drawn + ink::FADE_AFTER + ink::FADE + Duration::from_millis(300),
+        "still up {:?} after it was drawn",
+        gone - drawn
+    );
     assert_eq!(alpha(kept.hwnd), Some(255), "a mark with stay faded");
     o.clear_ink();
     assert!(o.windows().is_empty(), "clear left ink up");

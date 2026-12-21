@@ -68,6 +68,63 @@ function pipeOf(child: NodeChildProcess.ChildProcess) {
 
 const HELLO = { id: 1, op: "hello", version: 7, mode: "act" };
 
+/**
+ * What the Windows helper serves end to end without the local speech model (the test helper has
+ * none), in the protocol's order: `speech` and `localSpeech` come only when something can hear.
+ * Not served: `focusFrame`, `waitTarget`, `recordable`, `labels`, `chords`, `talkShortcut` and
+ * the gesture `windowFrame`.
+ */
+const WINDOWS_CAPABILITIES = [
+  "capture",
+  "elements",
+  "ink",
+  "input",
+  "voice",
+  "takeover",
+  "companion",
+  "handoff",
+  "apps",
+  "folders",
+  "openContext",
+  "facts",
+  "micWatch",
+  "quiet",
+  "listen",
+  "textWindow",
+  "cloudSpeech",
+  "files",
+  "showInput",
+  "windowTargets",
+  "drag",
+  "draw",
+  "inkText",
+  "inkPath",
+  "inkStay",
+  "place",
+  "hitTest",
+];
+
+type Pipe = ReturnType<typeof pipeOf>;
+
+/** The next record that is not an event, skipping events such as `speechFallback`. */
+async function nextReply(pipe: Pipe, ms: number): Promise<Record<string, unknown>> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const record = await pipe.next(Math.max(1, end - Date.now()));
+    if (record.event === undefined) return record;
+  }
+}
+
+/** The next `name` event, skipping other events; a reply in between fails the test. */
+async function nextEvent(pipe: Pipe, name: string, ms: number): Promise<Record<string, unknown>> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const record = await pipe.next(Math.max(1, end - Date.now()));
+    expect(record.event, JSON.stringify(record)).toBeDefined();
+    if (record.event === name) return record;
+  }
+}
+
 /** What `--pipe-probe` says the helper found in slot 3. */
 async function transportOf(child: NodeChildProcess.ChildProcess): Promise<string> {
   const lines = NodeReadline.createInterface({ input: child.stderr!, crlfDelay: Infinity })[
@@ -97,16 +154,23 @@ describe.skipIf(!windows && helper === undefined)("Persi Jarvis helper pipe", ()
       pipe.send(HELLO);
       const hello = await pipe.next(5000);
       expect(hello).toMatchObject({ id: 1, op: "hello", version: 7, platform: "windows" });
-      expect(hello.capabilities).toEqual([]);
+      // The Windows build serves a session; elsewhere the helper builds none of it.
+      expect(hello.capabilities).toEqual(windows ? WINDOWS_CAPABILITIES : []);
 
-      // Nothing is asked now, so the helper's reader is waiting in a read while it writes.
-      expect(await pipe.next(3000)).toMatchObject({ event: "permissions" });
+      // Nothing is asked now, so the helper's reader is waiting in a read while it writes. A
+      // `speechFallback` for the missing local model may come first.
+      expect(await nextEvent(pipe, "permissions", 3000)).toMatchObject({ event: "permissions" });
 
+      // Before start, a served op is not started yet; an unserved one is unsupported.
       pipe.send({ id: 2, op: "observe", elements: false });
-      expect(await pipe.next(3000)).toEqual({ id: 2, op: "observe", error: "unsupported" });
+      expect(await nextReply(pipe, 3000)).toEqual({
+        id: 2,
+        op: "observe",
+        error: windows ? "not_started" : "unsupported",
+      });
 
       child.stdin!.end();
-      expect(await pipe.next(2000)).toEqual({
+      expect(await nextEvent(pipe, "stop", 2000)).toEqual({
         event: "stop",
         reason: "pipe_closed",
         released: true,
@@ -114,6 +178,37 @@ describe.skipIf(!windows && helper === undefined)("Persi Jarvis helper pipe", ()
       expect(await within(exited, 2000, "exit after stdin ended")).toEqual([0, null]);
     });
   });
+
+  it.skipIf(!windows)(
+    "releases and exits within 2 s when stdin ends in a started session",
+    async () => {
+      const { child, exited } = spawnHelper("overlapped", []);
+      const pipe = pipeOf(child);
+      pipe.send(HELLO);
+      expect(await nextReply(pipe, 5000)).toMatchObject({ id: 1, op: "hello" });
+      pipe.send({
+        id: 2,
+        op: "start",
+        mode: "act",
+        speak: false,
+        recipients: ["Persi"],
+        share: { kind: "screen" },
+      });
+      // Events (a permission change) may come first; the start's own reply must say started.
+      let started = await pipe.next(10000);
+      while (started.id !== 2) started = await pipe.next(10000);
+      expect(started).toEqual({ id: 2, op: "start", started: true });
+
+      const ended = Date.now();
+      const left = () => Math.max(1, 2000 - (Date.now() - ended));
+      child.stdin!.end();
+      let stop = await pipe.next(left());
+      while (stop.event !== "stop") stop = await pipe.next(left());
+      expect(stop).toEqual({ event: "stop", reason: "pipe_closed", released: true });
+      expect(await within(exited, left(), "exit after stdin ended")).toEqual([0, null]);
+    },
+    20_000,
+  );
 
   it.skipIf(!windows)("stops when the process named by --parent-pid exits", async () => {
     const parent = NodeChildProcess.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
@@ -124,10 +219,14 @@ describe.skipIf(!windows && helper === undefined)("Persi Jarvis helper pipe", ()
     const { child, exited } = spawnHelper("overlapped", ["--parent-pid", String(parent.pid)]);
     const pipe = pipeOf(child);
     pipe.send(HELLO);
-    expect(await pipe.next(5000)).toMatchObject({ id: 1, op: "hello" });
+    expect(await nextReply(pipe, 5000)).toMatchObject({ id: 1, op: "hello" });
 
     parent.kill();
-    expect(await pipe.next(2000)).toEqual({ event: "stop", reason: "quit", released: true });
+    expect(await nextEvent(pipe, "stop", 2000)).toEqual({
+      event: "stop",
+      reason: "quit",
+      released: true,
+    });
     expect(await within(exited, 2000, "exit after the parent ended")).toEqual([0, null]);
   });
 

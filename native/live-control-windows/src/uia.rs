@@ -18,8 +18,10 @@
 
 use serde_json::{Value, json};
 
-/// The hello capabilities this module serves. dispatch.rs lists only what a module names here.
-pub const CAPABILITIES: &[&str] = &[];
+/// The hello capabilities this module serves on Windows: the elements of `observe`, the element
+/// verbs and `facts`, through runtime.rs. Not `labels`. dispatch.rs lists only what a module
+/// names here.
+pub const CAPABILITIES: &[&str] = &["elements", "facts"];
 
 /// LIVE_AGENT_MAX_ELEMENTS.
 pub const MAX_ELEMENTS: usize = 150;
@@ -168,6 +170,9 @@ pub struct Focused {
     pub name: String,
     pub is_text_field: bool,
     pub is_secure: bool,
+    /// The process that draws it, when UI Automation reports one: a one-app share serializes
+    /// the focus only when it is the shared app's. Never on the wire.
+    pub pid: Option<u32>,
 }
 
 impl Focused {
@@ -178,6 +183,19 @@ impl Focused {
             "isTextField": self.is_text_field,
             "isSecure": self.is_secure,
         })
+    }
+}
+
+/// Whether the focus read now is still the one read before, as the Mac's `stillFocused` asks
+/// between typed segments: both readable, no password field now, the same process, role and
+/// name. UI Automation gives the focus no identity this compares, so a move between two alike
+/// fields of one app is not seen; a move into a password field always is.
+pub fn same_focus(before: Option<&Focused>, now: Option<&Focused>) -> bool {
+    match (before, now) {
+        (Some(b), Some(n)) => {
+            !n.is_secure && n.pid == b.pid && n.role == b.role && n.name == b.name
+        }
+        _ => false,
     }
 }
 
@@ -203,8 +221,8 @@ mod windows_uia {
         IUIAutomationValuePattern, TreeScope_Element, UIA_BoundingRectanglePropertyId,
         UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId, UIA_InvokePatternId,
         UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId,
-        UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId, UIA_SelectionItemPatternId,
-        UIA_TogglePatternId, UIA_ValuePatternId,
+        UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId, UIA_ProcessIdPropertyId,
+        UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
     };
     use windows::core::BSTR;
 
@@ -246,6 +264,7 @@ mod windows_uia {
                     UIA_IsPasswordPropertyId,
                     UIA_IsOffscreenPropertyId,
                     UIA_IsEnabledPropertyId,
+                    UIA_ProcessIdPropertyId,
                 ] {
                     cache.AddProperty(property)?;
                 }
@@ -361,11 +380,17 @@ mod windows_uia {
                         .map(|b| clean_name(&text_of(&b), MAX_NAME))
                         .unwrap_or_default()
                 };
+                let pid = node
+                    .CachedProcessId()
+                    .ok()
+                    .and_then(|p| u32::try_from(p).ok())
+                    .filter(|&p| p != 0);
                 Some(Focused {
                     role: role.to_string(),
                     name,
                     is_text_field: is_text_role(role) || secure,
                     is_secure: secure,
+                    pid,
                 })
             }
         }
@@ -662,6 +687,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn typing_goes_on_only_into_the_same_readable_field() {
+        let field = |name: &str, secure: bool| Focused {
+            role: "AXTextField".into(),
+            name: name.into(),
+            is_text_field: true,
+            is_secure: secure,
+            pid: Some(40),
+        };
+        let user = field("User name", false);
+        assert!(same_focus(Some(&user), Some(&user.clone())));
+        // The line break moved the focus to the password field, another field, or out of reach.
+        assert!(!same_focus(Some(&user), Some(&field("", true))));
+        assert!(!same_focus(Some(&user), Some(&field("Search", false))));
+        let other_app = Focused {
+            pid: Some(41),
+            ..user.clone()
+        };
+        assert!(!same_focus(Some(&user), Some(&other_app)));
+        assert!(!same_focus(Some(&user), None));
+        assert!(!same_focus(None, Some(&user)));
+    }
+
+    #[test]
     fn roles_use_the_accessibility_names() {
         assert_eq!(ax_role(50000), Some("AXButton"));
         assert_eq!(ax_role(50004), Some("AXTextField"));
@@ -708,7 +756,12 @@ mod tests {
             name: String::new(),
             is_text_field: true,
             is_secure: true,
+            pid: Some(42),
         };
         assert_eq!(f.json()["isSecure"], true);
+        assert!(
+            f.json().get("pid").is_none(),
+            "the process never crosses the pipe"
+        );
     }
 }

@@ -10,12 +10,23 @@
 //!   which the desktop never retries. Two missed acknowledgements in a row end the session
 //!   (`tap_lost`).
 //! - No act posts while the person is in control: `paused` after a takeover, `person_input`
-//!   until 1.5 s of quiet.
+//!   until 1.5 s of quiet. A [`Guard`] carries what one act must re-check: the stop, the cancel
+//!   count read before the act began, the runtime's cancel line, the takeover and the person's
+//!   input. It is read under the state lock when the act begins and again immediately before
+//!   every SendInput batch (between a move and its click or scroll, and after each typed run's
+//!   settle pause), so a cancel, a stop or a takeover that lands mid-act ends it at the next
+//!   batch. Releases are never gated.
 //! - Text goes as Unicode packets in runs of at most 16 UTF-16 units, costed first with the
 //!   desktop's formula and refused when over budget.
 //! - The ledger records each down as SendInput reports it inserted, and every exit path releases
-//!   exactly those, newest first, never a key the person holds. Posting and releasing share one
-//!   lock, so after a stop no new down slips in behind the release.
+//!   exactly those, newest first, never a key the person holds. A key or button that still reads
+//!   down after its up went in stays in the ledger, so every later release (the stop's included)
+//!   lets it go again and reports `released: false` until Windows reads it up. Posting and
+//!   releasing share one lock, so after a stop no new down slips in behind the release.
+//! - Buttons are logical in the protocol (`left` is the primary click) and physical in
+//!   SendInput and GetAsyncKeyState. With the buttons swapped, `left` presses the physical right
+//!   button; the ledger keeps the physical button each down pressed, and its up and its
+//!   key-state read use that one.
 //!
 //! Coordinates arrive in frame pixels and the caller's map turns them into physical pixels of the
 //! virtual screen (design section 4). The pointer is read back after every move.
@@ -24,8 +35,10 @@
 
 use serde_json::{Map, Value, json};
 
-/// The hello capabilities this module serves. dispatch.rs lists only what a module names here.
-pub const CAPABILITIES: &[&str] = &[];
+/// The hello capabilities this module serves on Windows: `act` move, click, scroll, type, press
+/// and wait, and `cancel`, through runtime.rs. Not `chords`. dispatch.rs lists only what a
+/// module names here.
+pub const CAPABILITIES: &[&str] = &["input"];
 
 /// How long a step waits for the hook to see its events.
 pub const ACK_MS: u64 = 400;
@@ -61,6 +74,29 @@ impl Button {
             Button::Middle => "middle",
         }
     }
+
+    /// The physical button SendInput presses for this protocol button. The protocol's buttons
+    /// are logical (`left` is the primary click, as on the Mac), and SendInput's are physical:
+    /// Windows swaps injected buttons as it swaps the mouse's, so with the buttons swapped
+    /// (`SM_SWAPBUTTON`) the primary click is the physical right button.
+    pub fn physical(self, swapped: bool) -> Button {
+        match (self, swapped) {
+            (Button::Left, true) => Button::Right,
+            (Button::Right, true) => Button::Left,
+            (b, _) => b,
+        }
+    }
+
+    /// The virtual key of this physical button (`VK_LBUTTON`, `VK_RBUTTON`, `VK_MBUTTON`).
+    /// GetAsyncKeyState reads physical buttons, never swapped, so this is the key that reads
+    /// down while SendInput holds this button.
+    pub fn vk(self) -> u16 {
+        match self {
+            Button::Left => 0x01,
+            Button::Right => 0x02,
+            Button::Middle => 0x04,
+        }
+    }
 }
 
 /// Something this helper pressed and has not released.
@@ -72,16 +108,40 @@ pub enum Held {
     },
     /// A Unicode packet down without its up.
     Unit(u16),
-    Button(Button),
+    /// A mouse button: `button` as the protocol names it, `physical` the one SendInput pressed
+    /// ([`Button::physical`]). Its up and its key-state read use `physical`, so a swap of the
+    /// buttons while it is held never lets go of, or reads, the other one.
+    Button {
+        button: Button,
+        physical: Button,
+    },
 }
 
 impl Held {
+    /// The protocol button `button`, pressed with the buttons swapped or not.
+    pub fn button(button: Button, swapped: bool) -> Held {
+        Held::Button {
+            button,
+            physical: button.physical(swapped),
+        }
+    }
+
     /// The protocol form: `key:<code>` or `button:left|right|middle`.
     pub fn label(self) -> String {
         match self {
             Held::Key { vk, .. } => format!("key:{vk}"),
             Held::Unit(_) => "key:231".into(),
-            Held::Button(b) => format!("button:{}", b.name()),
+            Held::Button { button, .. } => format!("button:{}", button.name()),
+        }
+    }
+
+    /// The virtual key Windows reads this by, or `None` for a Unicode packet, which has no key
+    /// of its own (its up was inserted or it was not).
+    pub fn vk(self) -> Option<u16> {
+        match self {
+            Held::Key { vk, .. } => Some(vk),
+            Held::Unit(_) => None,
+            Held::Button { physical, .. } => Some(physical.vk()),
         }
     }
 }
@@ -119,6 +179,21 @@ impl Ledger {
 
     pub fn is_empty(&self) -> bool {
         self.held.is_empty()
+    }
+
+    /// After a release pass: every key or button whose up SendInput took (`released`, newest
+    /// first) but that Windows still reads as down (`down`) goes back in, oldest first, so the
+    /// next release sends its up again and reports it until it reads up. A release never proves
+    /// more than Windows reads.
+    pub fn keep_down(&mut self, released: &[Held], down: impl Fn(Held) -> bool) {
+        let mut stuck: Vec<Held> = Vec::new();
+        for &h in released.iter().rev() {
+            if down(h) && !stuck.contains(&h) && !self.held.contains(&h) {
+                stuck.push(h);
+            }
+        }
+        stuck.append(&mut self.held);
+        self.held = stuck;
     }
 
     /// At most 16 labels, newest first, as `cancel` and `stop` report them.
@@ -193,6 +268,79 @@ impl ActReply {
     }
 }
 
+/// Why a [`Guard`] ends an act before its next batch, in this order, or `None` to post.
+/// `cancelled` is true once the cancel count moved since the act began or the runtime's cancel
+/// line passed its request; `quiet` is [`person_quiet`].
+pub fn halt_reason(
+    stopped: bool,
+    cancelled: bool,
+    paused: bool,
+    quiet: bool,
+) -> Option<&'static str> {
+    if stopped {
+        Some("stopped")
+    } else if cancelled {
+        Some("cancelled")
+    } else if paused {
+        Some("paused")
+    } else if !quiet {
+        Some("person_input")
+    } else {
+        None
+    }
+}
+
+/// Whether the person is quiet enough for the next batch: 1.5 s without input (`quiet`), or for
+/// an act the person approved on the confirmation panel no key, click or scroll since the
+/// approval (`approved`, the presses counted then, against `presses` now). Their trip to the
+/// panel and back moves the pointer, which an approved act forgives; a press it never does.
+pub fn person_quiet(approved: Option<u64>, presses: u64, quiet: bool) -> bool {
+    match approved {
+        Some(then) => presses == then,
+        None => quiet,
+    }
+}
+
+/// The act's outcome and reason when a guard ended it: before anything went in, a stop or cancel
+/// is `stopped` and the person's control a refusal; after, the effect is unknown.
+pub fn halted_outcome(reason: &'static str, posted: bool) -> (&'static str, &'static str) {
+    match (posted, reason) {
+        (true, _) => ("unknown_effect", reason),
+        (false, "stopped" | "cancelled") => ("stopped", ""),
+        (false, _) => ("refused", reason),
+    }
+}
+
+/// The answer of a `type` posted a line at a time (runtime.rs `type_lines`) once `next` followed
+/// lines that went in (`first`, `done`): nothing typed is undone, so short of `done` it is
+/// `unknown_effect` with `next`'s reason. `halted` names what ended `next` before any of it
+/// posted (`stopped` or `cancelled`). `postT` stays the first line's.
+pub fn after_posted(first: &ActReply, next: ActReply, halted: &str) -> ActReply {
+    let post_t = first.post_t.or(next.post_t);
+    match next.outcome {
+        "done" => ActReply {
+            post_t,
+            ack_t: next.ack_t.or(first.ack_t),
+            ..next
+        },
+        "unknown_effect" => ActReply { post_t, ..next },
+        "stopped" => ActReply {
+            outcome: "unknown_effect",
+            reason: Some(halted.to_string()),
+            post_t,
+            ack_t: None,
+            t: next.t,
+        },
+        _ => ActReply {
+            outcome: "unknown_effect",
+            reason: next.reason.or_else(|| Some("focus_changed".to_string())),
+            post_t,
+            ack_t: None,
+            t: next.t,
+        },
+    }
+}
+
 /// `cancel`'s answer: whether input was in flight, and whether everything was let go.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Released {
@@ -228,7 +376,7 @@ impl Released {
 }
 
 #[cfg(windows)]
-pub use windows_input::{Input, cursor, screen};
+pub use windows_input::{Guard, Hold, Input, cursor, screen};
 
 #[cfg(windows)]
 mod windows_input {
@@ -237,7 +385,7 @@ mod windows_input {
     use crate::keys::{self, Segment};
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
     use std::time::Duration;
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -329,8 +477,13 @@ mod windows_input {
             );
         }
 
-        fn button(&mut self, button: Button, down: bool) {
-            let flags = match (button, down) {
+        /// A press or let-go of `held` (a [`Held::Button`]): SendInput's flags name its physical
+        /// button.
+        fn button(&mut self, held: Held, down: bool) {
+            let Held::Button { physical, .. } = held else {
+                return;
+            };
+            let flags = match (physical, down) {
                 (Button::Left, true) => MOUSEEVENTF_LEFTDOWN,
                 (Button::Left, false) => MOUSEEVENTF_LEFTUP,
                 (Button::Right, true) => MOUSEEVENTF_RIGHTDOWN,
@@ -338,7 +491,6 @@ mod windows_input {
                 (Button::Middle, true) => MOUSEEVENTF_MIDDLEDOWN,
                 (Button::Middle, false) => MOUSEEVENTF_MIDDLEUP,
             };
-            let held = Held::Button(button);
             let op = if down { Op::Down(held) } else { Op::Up(held) };
             self.mouse(flags, 0, 0, 0, op);
         }
@@ -349,7 +501,7 @@ mod windows_input {
                 Held::Unit(unit) => {
                     self.key(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, Op::Up(held))
                 }
-                Held::Button(b) => self.button(b, false),
+                Held::Button { .. } => self.button(held, false),
             }
         }
     }
@@ -383,25 +535,50 @@ mod windows_input {
         Some((p.x, p.y))
     }
 
-    /// Whether Windows reports this held key or button as down now.
+    /// Whether the person swapped the primary and secondary buttons now.
+    fn swapped() -> bool {
+        // SAFETY: a plain metric read.
+        (unsafe { GetSystemMetrics(SM_SWAPBUTTON) }) != 0
+    }
+
+    /// The protocol button `button` as this helper presses it now ([`Button::physical`]).
+    fn press_of(button: Button) -> Held {
+        Held::button(button, swapped())
+    }
+
+    /// Whether Windows reports this held key or button as down now. A button reads by the
+    /// physical button SendInput pressed: both SendInput and GetAsyncKeyState are physical.
     fn reads_down(held: Held) -> bool {
-        let vk = match held {
-            Held::Key { vk, .. } => i32::from(vk),
-            // A packet has no virtual key of its own; its up was inserted or it was not.
-            Held::Unit(_) => return false,
-            Held::Button(b) => {
-                // GetAsyncKeyState reads physical buttons; SendInput's left is the logical one.
-                // SAFETY: plain metric read.
-                let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
-                match (b, swapped) {
-                    (Button::Left, false) | (Button::Right, true) => 0x01,
-                    (Button::Right, false) | (Button::Left, true) => 0x02,
-                    (Button::Middle, _) => 0x04,
-                }
-            }
+        let Some(vk) = held.vk() else {
+            return false;
         };
         // SAFETY: plain state read.
-        (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0
+        (unsafe { GetAsyncKeyState(i32::from(vk)) } as u16 & 0x8000) != 0
+    }
+
+    /// What one act re-checks under the state lock and before every SendInput batch.
+    #[derive(Clone, Copy)]
+    pub struct Guard<'a> {
+        /// [`Input::epoch`] read before the act began: any later cancel or stop moves it.
+        pub epoch: u64,
+        /// The runtime's cancel line and this request's id: a cancel or the stop after the
+        /// request moves the line past it.
+        pub line: Option<(&'a AtomicI64, i64)>,
+        /// An act the person approved on the confirmation panel: the presses counted at the
+        /// approval. Its batches post despite the pointer's trip to the panel, never after a
+        /// key, click or scroll since the approval, and never while paused ([`person_quiet`]).
+        pub approved: Option<u64>,
+    }
+
+    /// One hold's result.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Hold {
+        /// It went in and the hook saw it.
+        Done,
+        /// It did not go in, or the hook did not see it: the ledger says which.
+        Failed,
+        /// The guard ended it before anything was posted, for this reason.
+        Halted(&'static str),
     }
 
     /// Posting through SendInput, with the hooks as the proof of delivery.
@@ -420,6 +597,13 @@ mod windows_input {
         Blocked,
         /// Some or all went in, but the hook did not see them all.
         Unconfirmed,
+        /// The guard ended the act before this batch, for this reason: none of it went in.
+        Halted(&'static str),
+    }
+
+    /// The outcome of a step that ended after `post_t` was or was not set.
+    fn ended(reason: &'static str, post_t: &Option<f64>) -> (&'static str, &'static str) {
+        super::halted_outcome(reason, post_t.is_some())
     }
 
     impl Input {
@@ -439,6 +623,33 @@ mod windows_input {
 
         pub fn hooks(&self) -> &Arc<Hooks> {
             &self.hooks
+        }
+
+        /// The cancel count now: a [`Guard`] reads it before its act begins.
+        pub fn epoch(&self) -> u64 {
+            self.cancels.load(Ordering::SeqCst)
+        }
+
+        /// A guard with no runtime line, from the cancel count now (direct callers and tests).
+        pub fn guard(&self) -> Guard<'static> {
+            Guard {
+                epoch: self.epoch(),
+                line: None,
+                approved: None,
+            }
+        }
+
+        /// Why `guard`'s act must not post its next batch, or `None`.
+        fn halt(&self, guard: &Guard<'_>) -> Option<&'static str> {
+            let line = guard
+                .line
+                .is_some_and(|(line, request)| line.load(Ordering::SeqCst) > request);
+            super::halt_reason(
+                self.stopped.load(Ordering::SeqCst),
+                line || self.cancels.load(Ordering::SeqCst) != guard.epoch,
+                self.hooks.paused(),
+                super::person_quiet(guard.approved, self.hooks.presses(), self.hooks.quiet()),
+            )
         }
 
         /// What this helper holds now, as `cancel` would report it.
@@ -472,9 +683,19 @@ mod windows_input {
         }
 
         /// Posts one step under the state lock and waits for its hook acknowledgement (AC-04).
-        fn post(&self, state: &mut State, step: Step, post_t: &mut Option<f64>) -> Posted {
+        /// The guard is read immediately before the batch goes in.
+        fn post(
+            &self,
+            state: &mut State,
+            step: Step,
+            guard: &Guard<'_>,
+            post_t: &mut Option<f64>,
+        ) -> Posted {
             if step.events.is_empty() {
                 return Posted::Acked(helper_time());
+            }
+            if let Some(reason) = self.halt(guard) {
+                return Posted::Halted(reason);
             }
             let total = step.events.len();
             let seq = (state.seq + 1) % hooks::TAG_STEPS;
@@ -511,8 +732,16 @@ mod windows_input {
             &self,
             state: &mut State,
             target: (i32, i32),
+            guard: &Guard<'_>,
             post_t: &mut Option<f64>,
-        ) -> Result<f64, &'static str> {
+        ) -> Result<f64, (&'static str, &'static str)> {
+            let fail = |reason: &'static str, post_t: &Option<f64>| {
+                if post_t.is_some() {
+                    ("unknown_effect", reason)
+                } else {
+                    ("refused", reason)
+                }
+            };
             let s = screen();
             let mut aim = (
                 normalized(target.0, s.left, s.width),
@@ -527,13 +756,14 @@ mod windows_input {
                     0,
                     Op::None,
                 );
-                let at = match self.post(state, step, post_t) {
+                let at = match self.post(state, step, guard, post_t) {
                     Posted::Acked(at) => at,
-                    Posted::Blocked => return Err("event_failed"),
-                    Posted::Unconfirmed => return Err("ack_timeout"),
+                    Posted::Blocked => return Err(fail("event_failed", post_t)),
+                    Posted::Unconfirmed => return Err(fail("ack_timeout", post_t)),
+                    Posted::Halted(reason) => return Err(ended(reason, post_t)),
                 };
                 let Some(now) = cursor() else {
-                    return Err("pointer_unread");
+                    return Err(fail("pointer_unread", post_t));
                 };
                 let (ex, ey) = (target.0 - now.0, target.1 - now.1);
                 if ex.abs() <= 1 && ey.abs() <= 1 {
@@ -548,42 +778,46 @@ mod windows_input {
                     );
                 }
             }
-            Err("pointer_mismatch")
+            Err(fail("pointer_mismatch", post_t))
         }
 
-        /// One `act` command, in frame pixels through `map`. Commands of other modules are
-        /// `bad_request` here; dispatch routes them elsewhere.
+        /// One `act` command, in frame pixels through `map`, guarded from the cancel count now.
+        /// Commands of other modules are `bad_request` here; dispatch routes them elsewhere.
         pub fn act(&self, command: &Value, map: Map<'_>) -> ActReply {
-            let refuse =
-                |outcome, reason: &str| ActReply::new(outcome, Some(reason), helper_time());
-            if self.stopped.load(Ordering::SeqCst) {
-                return ActReply::new("stopped", None, helper_time());
-            }
-            if self.hooks.paused() {
-                return refuse("refused", "paused");
-            }
-            if !self.hooks.quiet() {
-                return refuse("refused", "person_input");
-            }
+            self.act_guarded(command, map, &self.guard())
+        }
+
+        /// One `act` command under `guard`: read once under the state lock, then before every
+        /// batch.
+        pub fn act_guarded(&self, command: &Value, map: Map<'_>, guard: &Guard<'_>) -> ActReply {
             let verb = command.get("verb").and_then(Value::as_str).unwrap_or("");
-            let cancels = self.cancels.load(Ordering::SeqCst);
             let Ok(mut state) = self.state.lock() else {
-                return refuse("refused", "event_failed");
+                return ActReply::new("refused", Some("event_failed"), helper_time());
             };
+            // Under the lock: a cancel, the stop or a takeover that came while this act waited
+            // for it ends the act before anything is posted.
+            if let Some(reason) = self.halt(guard) {
+                let (outcome, reason) = super::halted_outcome(reason, false);
+                return ActReply::new(
+                    outcome,
+                    (!reason.is_empty()).then_some(reason),
+                    helper_time(),
+                );
+            }
             self.in_flight.store(true, Ordering::SeqCst);
             let mut post_t = None;
             let result = match verb {
                 "move" | "click" | "scroll" => {
-                    self.pointer(&mut state, command, verb, map, &mut post_t)
+                    self.pointer(&mut state, command, verb, map, guard, &mut post_t)
                 }
                 "type" => {
                     let text = command.get("text").and_then(Value::as_str).unwrap_or("");
-                    self.type_text(&mut state, text, cancels, &mut post_t)
+                    self.type_text(&mut state, text, guard, &mut post_t)
                 }
-                "press" => self.press(&mut state, command, &mut post_t),
+                "press" => self.press(&mut state, command, guard, &mut post_t),
                 "wait" => {
                     let ms = command.get("ms").and_then(Value::as_f64).unwrap_or(0.0);
-                    self.wait(ms, cancels)
+                    self.wait(ms, guard)
                 }
                 _ => Err(("refused", "bad_request")),
             };
@@ -614,6 +848,7 @@ mod windows_input {
             command: &Value,
             verb: &str,
             map: Map<'_>,
+            guard: &Guard<'_>,
             post_t: &mut Option<f64>,
         ) -> Result<Option<f64>, (&'static str, &'static str)> {
             let num = |k: &str| command.get(k).and_then(Value::as_f64);
@@ -623,13 +858,7 @@ mod windows_input {
             let Some(target) = map(x, y) else {
                 return Err(("stale_target", ""));
             };
-            let at = self.move_to(state, target, post_t).map_err(|reason| {
-                if post_t.is_some() {
-                    ("unknown_effect", reason)
-                } else {
-                    ("refused", reason)
-                }
-            })?;
+            let at = self.move_to(state, target, guard, post_t)?;
             let mut step = Step::new();
             match verb {
                 "move" => return Ok(Some(at)),
@@ -640,9 +869,11 @@ mod windows_input {
                         .and_then(Button::parse)
                         .unwrap_or(Button::Left);
                     let count = command.get("count").and_then(Value::as_u64).unwrap_or(1);
+                    // The swap is read once, so every up lets go of the button its down pressed.
+                    let held = press_of(button);
                     for _ in 0..count.clamp(1, 3) {
-                        step.button(button, true);
-                        step.button(button, false);
+                        step.button(held, true);
+                        step.button(held, false);
                     }
                 }
                 _ => {
@@ -655,11 +886,12 @@ mod windows_input {
                     }
                 }
             }
-            match self.post(state, step, post_t) {
+            match self.post(state, step, guard, post_t) {
                 Posted::Acked(at) => Ok(Some(at)),
                 // The move went in; the press did not.
                 Posted::Blocked => Err(("unknown_effect", "event_failed")),
                 Posted::Unconfirmed => Err(("unknown_effect", "ack_timeout")),
+                Posted::Halted(reason) => Err(("unknown_effect", reason)),
             }
         }
 
@@ -667,7 +899,7 @@ mod windows_input {
             &self,
             state: &mut State,
             text: &str,
-            cancels: u64,
+            guard: &Guard<'_>,
             post_t: &mut Option<f64>,
         ) -> Result<Option<f64>, (&'static str, &'static str)> {
             let plan = keys::plan(text);
@@ -679,18 +911,6 @@ mod windows_input {
             }
             let mut last = None;
             for (i, segment) in plan.iter().enumerate() {
-                if self.cancels.load(Ordering::SeqCst) != cancels || !self.hooks.quiet() {
-                    let reason = if self.hooks.quiet() {
-                        "cancelled"
-                    } else {
-                        "person_input"
-                    };
-                    return Err(if post_t.is_some() {
-                        ("unknown_effect", reason)
-                    } else {
-                        ("stopped", "")
-                    });
-                }
                 if i > 0 {
                     std::thread::sleep(Duration::from_millis(super::SETTLE_MS));
                 }
@@ -717,11 +937,13 @@ mod windows_input {
                     }
                     Segment::Tab => unreachable!("refused above"),
                 }
-                match self.post(state, step, post_t) {
+                // The guard is read after the settle pause, right before the run goes in.
+                match self.post(state, step, guard, post_t) {
                     Posted::Acked(at) => last = Some(at),
                     Posted::Blocked if i == 0 => return Err(("refused", "event_failed")),
                     Posted::Blocked => return Err(("unknown_effect", "event_failed")),
                     Posted::Unconfirmed => return Err(("unknown_effect", "ack_timeout")),
+                    Posted::Halted(reason) => return Err(ended(reason, post_t)),
                 }
             }
             Ok(last)
@@ -731,6 +953,7 @@ mod windows_input {
             &self,
             state: &mut State,
             command: &Value,
+            guard: &Guard<'_>,
             post_t: &mut Option<f64>,
         ) -> Result<Option<f64>, (&'static str, &'static str)> {
             if command.get("then").is_some() {
@@ -754,18 +977,24 @@ mod windows_input {
             for &m in stroke.modifiers.iter().rev() {
                 step.key_up(m);
             }
-            match self.post(state, step, post_t) {
+            match self.post(state, step, guard, post_t) {
                 Posted::Acked(at) => Ok(Some(at)),
                 Posted::Blocked => Err(("refused", "event_failed")),
                 Posted::Unconfirmed => Err(("unknown_effect", "ack_timeout")),
+                Posted::Halted(reason) => Err(ended(reason, post_t)),
             }
         }
 
-        fn wait(&self, ms: f64, cancels: u64) -> Result<Option<f64>, (&'static str, &'static str)> {
-            let end =
-                std::time::Instant::now() + Duration::from_millis(ms.clamp(0.0, 60_000.0) as u64);
+        /// A wait ends early only on a cancel or the stop; it posts nothing.
+        fn wait(
+            &self,
+            ms: f64,
+            guard: &Guard<'_>,
+        ) -> Result<Option<f64>, (&'static str, &'static str)> {
+            let end = std::time::Instant::now()
+                + Duration::from_millis(ms.clamp(0.0, crate::protocol::MAX_WAIT_MS) as u64);
             while std::time::Instant::now() < end {
-                if self.cancels.load(Ordering::SeqCst) != cancels {
+                if matches!(self.halt(guard), Some("stopped" | "cancelled")) {
                     return Err(("stopped", ""));
                 }
                 std::thread::sleep(Duration::from_millis(10));
@@ -776,31 +1005,46 @@ mod windows_input {
         /// Presses and holds one button where the pointer is, for a gesture. The ledger keeps it
         /// until the gesture lets go or a stop releases it.
         pub fn hold_button(&self, button: Button) -> bool {
-            let Ok(mut state) = self.state.lock() else {
-                return false;
-            };
+            self.hold_button_guarded(button, &self.guard()) == Hold::Done
+        }
+
+        /// As [`Input::hold_button`], under `guard`.
+        pub fn hold_button_guarded(&self, button: Button, guard: &Guard<'_>) -> Hold {
             let mut step = Step::new();
-            step.button(button, true);
-            let mut post_t = None;
-            matches!(self.post(&mut state, step, &mut post_t), Posted::Acked(_))
+            step.button(press_of(button), true);
+            self.hold(step, guard)
         }
 
         /// Presses and holds one key, as a drag holds Shift.
         pub fn hold_key(&self, key: keys::Key) -> bool {
-            let Ok(mut state) = self.state.lock() else {
-                return false;
-            };
+            self.hold_key_guarded(key, &self.guard()) == Hold::Done
+        }
+
+        /// As [`Input::hold_key`], under `guard`.
+        pub fn hold_key_guarded(&self, key: keys::Key, guard: &Guard<'_>) -> Hold {
             let mut step = Step::new();
             step.key_down(key);
+            self.hold(step, guard)
+        }
+
+        fn hold(&self, step: Step, guard: &Guard<'_>) -> Hold {
+            let Ok(mut state) = self.state.lock() else {
+                return Hold::Failed;
+            };
             let mut post_t = None;
-            matches!(self.post(&mut state, step, &mut post_t), Posted::Acked(_))
+            match self.post(&mut state, step, guard, &mut post_t) {
+                Posted::Acked(_) => Hold::Done,
+                Posted::Halted(reason) => Hold::Halted(reason),
+                Posted::Blocked | Posted::Unconfirmed => Hold::Failed,
+            }
         }
 
         /// Releases every held key and button, newest first, in up to three passes 40 ms apart.
-        /// Returns what Windows still reads as down among what was released, and what the
-        /// ledger still holds because SendInput did not take its up.
+        /// Returns what the ledger still holds: what SendInput did not take the up of, and what
+        /// Windows still reads as down after its up went in ([`Ledger::keep_down`]). Those stay
+        /// in the ledger, so a later release (the stop after a failed `cancel` or gesture) sends
+        /// their up again and never reports `released` while one still reads down.
         fn release_all(&self, state: &mut State) -> Vec<Held> {
-            let mut released: Vec<Held> = Vec::new();
             for attempt in 0..3 {
                 let held: Vec<Held> = state.ledger.held().iter().rev().copied().collect();
                 if held.is_empty() {
@@ -809,6 +1053,7 @@ mod windows_input {
                 if attempt > 0 {
                     std::thread::sleep(Duration::from_millis(40));
                 }
+                let mut released: Vec<Held> = Vec::new();
                 for h in held {
                     let mut step = Step::new();
                     step.release(h);
@@ -817,16 +1062,15 @@ mod windows_input {
                         released.push(h);
                     }
                 }
+                if !released.is_empty() {
+                    // Windows updates its key state after the hook has seen the event.
+                    std::thread::sleep(Duration::from_millis(15));
+                    // A key the person holds too still reads down, and keeps the release gate
+                    // closed; it is reported and let go again, never pressed again.
+                    state.ledger.keep_down(&released, reads_down);
+                }
             }
-            if !released.is_empty() {
-                // Windows updates its key state after the hook has seen the event.
-                std::thread::sleep(Duration::from_millis(15));
-            }
-            // A key the person holds too still reads down, and keeps the release gate closed;
-            // it is reported, never pressed again.
-            let mut stuck: Vec<Held> = released.into_iter().filter(|h| reads_down(*h)).collect();
-            stuck.extend(state.ledger.held().iter().copied());
-            stuck
+            state.ledger.held().to_vec()
         }
 
         /// `cancel`: ends input in flight and releases everything this helper holds.
@@ -856,13 +1100,26 @@ mod windows_input {
             Released {
                 stopped,
                 released: stuck.is_empty(),
-                held: stuck.iter().rev().take(16).map(|h| h.label()).collect(),
+                held: state.ledger.labels(),
             }
         }
 
         /// Whether Windows reads this key or button as down now.
         pub fn reads_down(held: Held) -> bool {
             reads_down(held)
+        }
+
+        /// Ends typing at its next run and a wait at once, without waiting and without
+        /// releasing: the runtime's `cancel` repeats it while an earlier act runs, so an act
+        /// that read the cancel count just after one call still sees the next.
+        pub fn interrupt(&self) {
+            self.cancels.fetch_add(1, Ordering::SeqCst);
+        }
+
+        /// Releases every held key and button as `cancel` does, without ending input in flight
+        /// (the runtime ends it first, and lets no later act begin before this release).
+        pub fn release_held(&self) -> Released {
+            self.release(false)
         }
     }
 
@@ -913,12 +1170,175 @@ mod tests {
             extended: false,
         };
         ledger.apply(Op::Down(shift));
-        ledger.apply(Op::Down(Held::Button(Button::Left)));
-        ledger.apply(Op::Up(Held::Button(Button::Right)));
+        ledger.apply(Op::Down(Held::button(Button::Left, false)));
+        ledger.apply(Op::Up(Held::button(Button::Right, false)));
         assert_eq!(ledger.labels(), ["button:left", "key:16"]);
-        ledger.apply(Op::Up(Held::Button(Button::Left)));
+        ledger.apply(Op::Up(Held::button(Button::Left, false)));
         ledger.apply(Op::Up(shift));
         assert!(ledger.is_empty());
+    }
+
+    #[test]
+    fn a_key_that_still_reads_down_stays_held_until_it_reads_up() {
+        let shift = Held::Key {
+            vk: 0x10,
+            extended: false,
+        };
+        let left = Held::button(Button::Left, false);
+        let mut ledger = Ledger::default();
+        ledger.apply(Op::Down(shift));
+        ledger.apply(Op::Down(left));
+        // Both ups went in (newest first), but the button still reads down: it stays.
+        ledger.apply(Op::Up(left));
+        ledger.apply(Op::Up(shift));
+        ledger.keep_down(&[left, shift], |h| h == left);
+        assert_eq!(ledger.labels(), ["button:left"]);
+        // The next release (the stop's) finds it again and reports it, never `released`.
+        ledger.apply(Op::Up(left));
+        ledger.keep_down(&[left], |h| h == left);
+        assert!(!ledger.is_empty());
+        // Once Windows reads it up, nothing stays.
+        ledger.apply(Op::Up(left));
+        ledger.keep_down(&[left], |_| false);
+        assert!(ledger.is_empty());
+        // What SendInput did not take stays as it was, newest last, with no duplicate.
+        let mut ledger = Ledger::default();
+        ledger.apply(Op::Down(shift));
+        ledger.apply(Op::Down(left));
+        ledger.apply(Op::Up(left));
+        ledger.keep_down(&[left], |_| true);
+        assert_eq!(ledger.labels(), ["key:16", "button:left"]);
+        ledger.keep_down(&[shift], |_| true);
+        assert_eq!(ledger.held().len(), 2);
+        // A Unicode packet has no key state of its own: its up proves it.
+        let mut ledger = Ledger::default();
+        ledger.keep_down(&[Held::Unit(0x41)], |h| !matches!(h, Held::Unit(_)));
+        assert!(ledger.is_empty());
+    }
+
+    #[test]
+    fn a_swapped_left_button_is_pressed_and_read_as_the_physical_right_one() {
+        // SendInput and GetAsyncKeyState are both physical: each button reads by its own key.
+        assert_eq!(
+            (Button::Left.vk(), Button::Right.vk(), Button::Middle.vk()),
+            (0x01, 0x02, 0x04)
+        );
+        for b in [Button::Left, Button::Right, Button::Middle] {
+            assert_eq!(b.physical(false), b);
+        }
+        // Swapped, the primary click (`left`) is the physical right button, and back.
+        assert_eq!(Button::Left.physical(true), Button::Right);
+        assert_eq!(Button::Right.physical(true), Button::Left);
+        assert_eq!(Button::Middle.physical(true), Button::Middle);
+        // Reported by its protocol name, read by the button SendInput pressed.
+        let left = Held::button(Button::Left, true);
+        assert_eq!(left.label(), "button:left");
+        assert_eq!(left.vk(), Some(0x02));
+        assert_eq!(Held::button(Button::Left, false).vk(), Some(0x01));
+        assert_eq!(Held::Unit(0x41).vk(), None);
+        // Its up went in and Windows dropped it: the physical right button still reads down, so
+        // it stays held, never reported released.
+        let reads = |down: u16| move |h: Held| h.vk() == Some(down);
+        let mut ledger = Ledger::default();
+        ledger.apply(Op::Down(left));
+        ledger.apply(Op::Up(left));
+        ledger.keep_down(&[left], reads(0x02));
+        assert_eq!(ledger.labels(), ["button:left"]);
+        // The physical left button reading down says nothing about it.
+        ledger.apply(Op::Up(left));
+        ledger.keep_down(&[left], reads(0x01));
+        assert!(ledger.is_empty());
+    }
+
+    #[test]
+    fn a_guard_ends_an_act_at_its_next_batch() {
+        // Nothing stops a quiet, unpaused, uncancelled act.
+        assert_eq!(halt_reason(false, false, false, true), None);
+        // The stop wins over everything, then a cancel, then the takeover, then input.
+        assert_eq!(halt_reason(true, true, true, false), Some("stopped"));
+        assert_eq!(halt_reason(false, true, true, false), Some("cancelled"));
+        assert_eq!(halt_reason(false, false, true, true), Some("paused"));
+        assert_eq!(
+            halt_reason(false, false, false, false),
+            Some("person_input")
+        );
+        // An approved act forgives the pointer's trip to the panel, never a press since the
+        // approval, and never a pause.
+        assert!(person_quiet(Some(7), 7, false));
+        assert!(
+            !person_quiet(Some(7), 8, true),
+            "a press since the approval"
+        );
+        assert_eq!(
+            halt_reason(false, false, false, person_quiet(Some(7), 8, true)),
+            Some("person_input")
+        );
+        assert_eq!(
+            halt_reason(false, false, true, person_quiet(Some(7), 7, false)),
+            Some("paused")
+        );
+        assert!(person_quiet(None, 99, true) && !person_quiet(None, 0, false));
+        // Before anything went in a stop is `stopped` and control a refusal; after, unknown.
+        assert_eq!(halted_outcome("cancelled", false), ("stopped", ""));
+        assert_eq!(halted_outcome("stopped", false), ("stopped", ""));
+        assert_eq!(halted_outcome("paused", false), ("refused", "paused"));
+        assert_eq!(
+            halted_outcome("person_input", false),
+            ("refused", "person_input")
+        );
+        assert_eq!(
+            halted_outcome("cancelled", true),
+            ("unknown_effect", "cancelled")
+        );
+        assert_eq!(halted_outcome("paused", true), ("unknown_effect", "paused"));
+    }
+
+    #[test]
+    fn a_line_typed_after_others_never_reads_as_if_nothing_went_in() {
+        use crate::protocol::{Platform, encode};
+        let mut first = ActReply::new("done", None, 5.0);
+        first.post_t = Some(1.0);
+        first.ack_t = Some(4.0);
+        let line = |outcome, reason: Option<&str>| {
+            let mut r = ActReply::new(outcome, reason, 9.0);
+            r.post_t = Some(6.0);
+            r
+        };
+        let mut next = line("done", None);
+        next.ack_t = Some(8.0);
+        let done = after_posted(&first, next, "cancelled");
+        assert_eq!(
+            (done.outcome, done.post_t, done.ack_t),
+            ("done", Some(1.0), Some(8.0))
+        );
+        let cases = [
+            (line("stopped", None), "cancelled", "cancelled"),
+            (line("stopped", None), "stopped", "stopped"),
+            (
+                line("refused", Some("secure_input")),
+                "cancelled",
+                "secure_input",
+            ),
+            (
+                line("refused", Some("person_input")),
+                "cancelled",
+                "person_input",
+            ),
+            (
+                line("unknown_effect", Some("ack_timeout")),
+                "cancelled",
+                "ack_timeout",
+            ),
+            (line("stale_target", None), "cancelled", "focus_changed"),
+        ];
+        for (next, halted, reason) in cases {
+            let r = after_posted(&first, next, halted);
+            assert_eq!(
+                (r.outcome, r.reason.as_deref(), r.post_t),
+                ("unknown_effect", Some(reason), Some(1.0))
+            );
+            assert!(encode(&r.json(3), Platform::Windows).is_some());
+        }
     }
 
     #[test]
