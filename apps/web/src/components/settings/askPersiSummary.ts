@@ -8,6 +8,7 @@ import {
   LIVE_AGENT_PLAN_VOICE_AUDIO_RECIPIENT,
   speechAudioRecipients,
   type LiveAgentConfig,
+  type LiveAgentPlatform,
 } from "@specweave-studio/shared/liveAgent/protocol";
 
 import {
@@ -19,6 +20,7 @@ import {
   speechBilling,
   speechKeySource,
 } from "./jarvisSpeech";
+import { platformTx } from "./liveAgentBridge";
 
 type Tx = (phrase: string, values?: Record<string, string>) => string;
 
@@ -47,6 +49,38 @@ interface SummaryInput {
   live?: boolean;
   /** Whether this build offers ChatGPT voice; tests set it so they do not depend on the build. */
   plan?: boolean;
+  /**
+   * The helper's platform. On Windows only OpenAI transcription sends audio, speech runs on the
+   * local speech model, replies use the Windows voice, and "Mac" reads "PC".
+   */
+  platform?: LiveAgentPlatform;
+  /**
+   * Windows only: whether the local speech model is downloaded and ready. Until it is, a PC has no
+   * on-device recognizer, so the summary never promises it. Unknown reads as "once downloaded".
+   */
+  localSpeechReady?: boolean;
+}
+
+/**
+ * How a PC hears. The local speech model is the only recognizer on this PC, and only once it is
+ * downloaded: a missing model is never named as speech to text or as a backup.
+ */
+function windowsInput(openai: boolean, ready: boolean | undefined, tx: Tx): string {
+  if (openai)
+    return ready === true
+      ? tx("GPT-Live Transcribe, with the local speech model on this PC as backup.")
+      : ready === false
+        ? tx(
+            "GPT-Live Transcribe. The local speech model is not downloaded, so this PC has no backup.",
+          )
+        : tx(
+            "GPT-Live Transcribe, with the local speech model on this PC as backup once it is downloaded.",
+          );
+  return ready === true
+    ? tx("Speech to text with the local speech model on this PC.")
+    : ready === false
+      ? tx("Download the local speech model to talk. Until then, type your request.")
+      : tx("Speech to text with the local speech model on this PC, once it is downloaded.");
 }
 
 /** Display names only. Consent uses the server's exact recipient strings, including local servers. */
@@ -60,14 +94,19 @@ export function setupSummary(
     live = LIVE_AGENT_LIVE_VOICE,
     plan = LIVE_AGENT_PLAN_VOICE,
     appleSpeech = true,
+    platform = "macos",
+    localSpeechReady,
   }: SummaryInput,
-  tx: Tx,
+  macTx: Tx,
 ) {
+  const onWindows = platform === "windows";
+  // Every line that names "this Mac" reads "this PC" on Windows. Unchanged on macOS.
+  const tx = platformTx(macTx, platform);
   const route = liveAgentRoute(config);
   const { decider, prices } = config;
   const check = decider === "openai-decisions" ? "OpenAI" : decider === "jev" ? jev : null;
   const separate = check && check !== route.recipient ? check : null;
-  const audio = speechAudioRecipients(config, LIVE_AGENT_CLOUD_SPEECH, live, plan);
+  const audio = speechAudioRecipients(config, LIVE_AGENT_CLOUD_SPEECH, live, plan, platform);
   const cloud = audio.length > 0;
   // GPT-Live hears the whole open session and speaks Persi's replies: its own price and text.
   const talking = audio.includes(LIVE_AGENT_LIVE_AUDIO_RECIPIENT);
@@ -219,7 +258,7 @@ export function setupSummary(
           : tx("If you enable the microphone later, OpenAI GPT-Live can hear and answer you.") +
             " ") +
         liveVoiceBilling(tx) +
-        (!hearAllowed && hasSpeechKey(config) ? " " + speechKeySource(config, tx) : "")
+        (!hearAllowed && hasSpeechKey(config) ? " " + speechKeySource(config, tx, platform) : "")
       : planned
         ? (hearAllowed
             ? ""
@@ -234,37 +273,44 @@ export function setupSummary(
             " " +
             tx("Your ChatGPT subscription does not cover transcription.") +
             // Typing now: the key that will pay once the microphone is allowed is named here.
-            (!hearAllowed && hasSpeechKey(config) ? " " + speechKeySource(config, tx) : "")
+            (!hearAllowed && hasSpeechKey(config)
+              ? " " + speechKeySource(config, tx, platform)
+              : "")
           : "",
   ]
     .filter(Boolean)
     .join(" ");
 
+  // Windows has no Speech Recognition switch: the local speech model hears on this PC.
   const input = !hearAllowed
     ? tx("Type your request.")
-    : talking && hasSpeechKey(config)
-      ? appleSpeech
-        ? tx("GPT-Live voice, with this Mac as backup.")
-        : tx("GPT-Live voice. Turn on Speech Recognition on this Mac before speaking.")
-      : planned
+    : onWindows
+      ? windowsInput(cloud && hasSpeechKey(config), localSpeechReady, tx)
+      : talking && hasSpeechKey(config)
         ? appleSpeech
-          ? tx("ChatGPT voice, with this Mac as backup.")
-          : tx("ChatGPT voice. Turn on Speech Recognition on this Mac before speaking.")
-        : cloud && hasSpeechKey(config)
+          ? tx("GPT-Live voice, with this Mac as backup.")
+          : tx("GPT-Live voice. Turn on Speech Recognition on this Mac before speaking.")
+        : planned
           ? appleSpeech
-            ? tx("GPT-Live Transcribe, with this Mac as backup.")
-            : tx("GPT-Live Transcribe. Speech Recognition is off, so this Mac is not a backup.")
-          : tx("Speech to text on this Mac.");
+            ? tx("ChatGPT voice, with this Mac as backup.")
+            : tx("ChatGPT voice. Turn on Speech Recognition on this Mac before speaking.")
+          : cloud && hasSpeechKey(config)
+            ? appleSpeech
+              ? tx("GPT-Live Transcribe, with this Mac as backup.")
+              : tx("GPT-Live Transcribe. Speech Recognition is off, so this Mac is not a backup.")
+            : tx("Speech to text on this Mac.");
   const replies =
     // Speak replies stays the person's choice: with it off, GPT-Live only listens.
     talking && hearAllowed && hasSpeechKey(config) && config.speak
       ? tx("GPT-Live speaks replies, with your Mac voice as backup.")
       : config.speak
-        ? tx("Replies spoken with your Mac voice.")
+        ? onWindows
+          ? tx("Replies spoken with the Windows voice.")
+          : tx("Replies spoken with your Mac voice.")
         : tx("Text replies only.");
   const voice = [
     input,
-    hearAllowed && cloud && !planned ? speechKeySource(config, tx) : "",
+    hearAllowed && cloud && !planned ? speechKeySource(config, tx, platform) : "",
     replies,
   ]
     .filter(Boolean)

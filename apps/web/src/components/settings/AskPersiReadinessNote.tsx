@@ -1,8 +1,12 @@
-import type { LiveAgentPermissionName } from "@specweave-studio/shared/liveAgent/protocol";
+import type {
+  LiveAgentPermissionName,
+  LiveAgentPlatform,
+} from "@specweave-studio/shared/liveAgent/protocol";
 import { CircleAlertIcon, LoaderCircleIcon } from "lucide-react";
 import { useTx } from "../../i18n";
 import { Button } from "../ui/button";
 import type { MissingAccess, SetupReadiness } from "./askPersiReadiness";
+import { platformTx } from "./liveAgentBridge";
 
 /**
  * The line under the last page's summary. Nothing when a start needs nothing more or only
@@ -17,6 +21,7 @@ export function ReadinessNote({
   onCheck,
   onOpen,
   onRelaunch,
+  platform = "macos",
 }: {
   readiness: SetupReadiness;
   screenBlocker: string | undefined;
@@ -28,8 +33,14 @@ export function ReadinessNote({
   /** Opens the System Settings list for this permission. */
   onOpen: (name: LiveAgentPermissionName) => void;
   onRelaunch: () => void;
+  /**
+   * The helper's platform. Windows says "PC" where the Mac text says "Mac", and its one setting
+   * (the microphone) is in Windows Settings, not System Settings.
+   */
+  platform?: LiveAgentPlatform;
 }) {
-  const tx = useTx();
+  const tx = platformTx(useTx(), platform);
+  const onWindows = platform === "windows";
   if (readiness.kind === "checking")
     return (
       <p
@@ -65,16 +76,20 @@ export function ReadinessNote({
           list: tx(item.macName),
           host,
         })
-      : item.action === "none"
-        ? tx("This Mac’s administrator blocked {list} ({title}).", {
-            title: tx(item.title),
-            list: tx(item.macName),
-          })
-        : tx("For {title}, turn on {host} in {list}.", {
-            title: tx(item.title),
-            host,
-            list: tx(item.macName),
-          });
+      : onWindows
+        ? item.action === "none"
+          ? tx("This PC’s administrator blocked {title}.", { title: tx(item.title) })
+          : tx("For {title}, turn on access in Windows Settings.", { title: tx(item.title) })
+        : item.action === "none"
+          ? tx("This Mac’s administrator blocked {list} ({title}).", {
+              title: tx(item.title),
+              list: tx(item.macName),
+            })
+          : tx("For {title}, turn on {host} in {list}.", {
+              title: tx(item.title),
+              host,
+              list: tx(item.macName),
+            });
   return (
     <div role="alert" data-readiness="access" className="mt-3 grid gap-2 text-sm">
       {readiness.items.map((item) => (
@@ -83,7 +98,7 @@ export function ReadinessNote({
           <span className="flex-1 text-error-foreground">{line(item)}</span>
           {item.action === "settings" ? (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => onOpen(item.name)}>
-              {tx("Open System Settings")}
+              {onWindows ? tx("Open Windows Settings") : tx("Open System Settings")}
             </Button>
           ) : item.action === "relaunch" && canRelaunch ? (
             <Button size="sm" variant="outline" disabled={busy} onClick={onRelaunch}>

@@ -68,6 +68,7 @@ import {
   type LiveAgentConfig,
   type LiveAgentConfigPatch,
   type LiveAgentConsent,
+  type LiveAgentPlatform,
   type LiveAgentVisionCheck,
 } from "@specweave-studio/shared/liveAgent/protocol";
 import type { LiveAgentPlanVoiceFallbackReason } from "@specweave-studio/shared/liveAgent/voiceSession";
@@ -234,6 +235,11 @@ export interface SaveContext {
    * Absent: it was not, so its consent covers only a key that would have paid on 1.3.8 too.
    */
   readonly keySources?: boolean;
+  /**
+   * The desktop's platform (`hostPlatform`, Windows only with the build switch on). A sharing
+   * choice is checked in its form: a Windows app share only for a PC. Absent: macOS.
+   */
+  readonly platform?: LiveAgentPlatform;
 }
 
 /** The side file's record: the consent it binds, and the Codex home that consent was given for. */
@@ -367,6 +373,8 @@ export function applyPatch(
   liveVoice: boolean = LIVE_AGENT_LIVE_VOICE,
   /** Whether ChatGPT voice is offered (`LiveAgentPlanVoice`); while off it cannot be saved. */
   planVoice: boolean = LIVE_AGENT_PLAN_VOICE,
+  /** The desktop's platform: a sharing choice must be in its form (`isLiveAgentShare`). */
+  platform: LiveAgentPlatform = "macos",
 ): Stored | null {
   if (patch.expectedVersion !== undefined && patch.expectedVersion !== current.version) return null;
   if (
@@ -378,7 +386,7 @@ export function applyPatch(
   // Display only: nothing else moves, not even a check that follows its default, and the version
   // stays, so no grant or consent depends on it.
   if (isDisplayOnlyPatch(patch)) return heardSaved({ ...current, ...patch });
-  if (Object.hasOwn(patch, "share") && !isLiveAgentShare(patch.share)) return null;
+  if (Object.hasOwn(patch, "share") && !isLiveAgentShare(patch.share, platform)) return null;
   const {
     apiKey: _apiKey,
     decisionsApiKey: _decisionsApiKey,
@@ -457,7 +465,7 @@ export function applyPatch(
   const checked = repriced ? unchecked : priced;
   // A change of the key that pays for speech is checked in `save`, which can read the keys.
   // Consent names what is shared. Another choice, even one agreed to before, is agreed to again.
-  const reshared = !sameLiveAgentShare(checked.share, current.share);
+  const reshared = !sameLiveAgentShare(checked.share, current.share, platform);
   return (changed || reshared) && patch.consent === undefined
     ? { ...checked, consent: null }
     : checked;
@@ -817,6 +825,7 @@ const make = Effect.gen(function* () {
             current.deciderChosen ? null : { decisionsAllowed: context.decisionsAllowed === true },
             liveVoice,
             planVoice,
+            context.platform ?? "macos",
           );
           if (next === null) return yield* new LiveAgentConfigError({ reason: "invalid" });
           // A setup draft can disappear on restart or be replaced by another check. Check the

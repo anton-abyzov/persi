@@ -55,6 +55,7 @@ import {
   LIVE_AGENT_MAX_TURN_TEXT,
   LIVE_AGENT_VISION_MODELS,
   LIVE_AGENT_WINDOWS,
+  liveAgentPlatformOf,
   type LiveAgentPlatform,
   narrowerMode,
   reviewedVisionPreset,
@@ -209,6 +210,27 @@ export class LiveAgentWindowsBuild extends Context.Reference<boolean>(
   { defaultValue: () => LIVE_AGENT_WINDOWS },
 ) {}
 
+/**
+ * The Node platform name of the machine this server runs on. Every Persi Jarvis route answers only
+ * the desktop main process of this same machine (its owner proof), so this is also the desktop's
+ * platform for a request that names none: a settings save or a status read. Tests inject `win32`.
+ */
+export class LiveAgentHostPlatform extends Context.Reference<string>(
+  "specweave-studio/liveAgent/LiveAgentHostPlatform",
+  { defaultValue: () => process.platform },
+) {}
+
+/**
+ * The desktop platform for a request that names none: this machine's, and Windows only while the
+ * build switch is on. Anything else, Linux included, is the Mac, as before increment 1954.
+ */
+export function hostPlatform(
+  host: string,
+  windows: boolean = LIVE_AGENT_WINDOWS,
+): LiveAgentPlatform {
+  return windows && liveAgentPlatformOf(host) === "windows" ? "windows" : "macos";
+}
+
 /** Starts the installed Codex app-server for the plan. Tests see which binary it is given. */
 export class LiveAgentCodexSpawn extends Context.Reference<typeof spawnCodex>(
   "specweave-studio/liveAgent/LiveAgentCodexSpawn",
@@ -250,9 +272,11 @@ export function recipientsOf(
   cloudSpeech: boolean = LIVE_AGENT_CLOUD_SPEECH,
   liveVoice: boolean = LIVE_AGENT_LIVE_VOICE,
   planVoice: boolean = LIVE_AGENT_PLAN_VOICE,
+  /** The desktop's platform: a PC runs neither GPT-Live nor ChatGPT voice, so names neither. */
+  platform: LiveAgentPlatform = "macos",
 ): string[] {
   const list = [plannerRecipient(config)];
-  const speech = speechBackendOf(config, cloudSpeech, false, liveVoice, planVoice);
+  const speech = speechBackendOf(config, cloudSpeech, false, liveVoice, planVoice, platform);
   if (speech === "openai-realtime") list.push("OpenAI");
   if (speech === "openai-live") list.push(LIVE_AGENT_LIVE_AUDIO_RECIPIENT);
   if (speech === "chatgpt-voice") list.push(LIVE_AGENT_PLAN_VOICE_AUDIO_RECIPIENT);
@@ -502,17 +526,39 @@ export function systemText(grid = false, platform: LiveAgentPlatform = "macos"):
 const machineWord = (platform: LiveAgentPlatform) => (platform === "windows" ? "PC" : "Mac");
 
 /**
- * The helper platform a turn came from. The desktop sends `platform: "windows"` only when its
- * helper's hello said so; anything else, an absent field included, is the Mac. The PC form is used
- * only while the build switch is on (`windows`, injected by tests), so a Windows request reaching a
- * build with the switch off still plans as before.
+ * The helper platform a turn or a session start came from, as the parsed request names it. The
+ * desktop sends `platform: "windows"` only when its helper's hello said so; anything else, an
+ * absent field included, is the Mac. Windows counts only while the build switch is on (`windows`,
+ * injected by tests), so a Windows request reaching a build with the switch off runs as before.
  */
-export function turnPlatform(
-  turn: LiveAgentTurnRequest,
+export function requestPlatform(
+  request: { readonly platform?: "windows" | undefined },
   windows: boolean = LIVE_AGENT_WINDOWS,
 ): LiveAgentPlatform {
-  const platform: unknown = (turn as { readonly platform?: unknown }).platform;
-  return windows && platform === "windows" ? "windows" : "macos";
+  return windows && request.platform === "windows" ? "windows" : "macos";
+}
+
+/** The platform a turn plans for: `requestPlatform` of the parsed turn request. */
+export function turnPlatform(
+  turn: Pick<LiveAgentTurnRequest, "platform">,
+  windows: boolean = LIVE_AGENT_WINDOWS,
+): LiveAgentPlatform {
+  return requestPlatform(turn, windows);
+}
+
+/**
+ * The platform a session start is granted for. `host` is this machine's (`hostPlatform`, Windows
+ * only with the build switch on); the desktop that asks runs here, so the request must agree with
+ * it. On a PC the start must say windows: one that does not (a desktop without the field, or one
+ * that started before its helper's hello) is refused, `null`, instead of getting the Mac rule.
+ * Elsewhere a Windows request plans as a Mac, as it does with the switch off.
+ */
+export function startPlatform(
+  requested: "windows" | undefined,
+  host: LiveAgentPlatform,
+): LiveAgentPlatform | null {
+  if (host !== "windows") return "macos";
+  return requested === "windows" ? "windows" : null;
 }
 
 /**
@@ -665,6 +711,11 @@ interface GrantState {
   revoked: boolean;
   /** On the plan: the Codex home Settings named at start. Another home is another account. */
   readonly codexHome: string | null;
+  /**
+   * The desktop platform the start was granted for (`startPlatform`). Its share, recipients and
+   * consent are checked for this platform for the whole grant, and its turns must name it.
+   */
+  readonly platform: LiveAgentPlatform;
 }
 
 export type GrantCheck =
@@ -707,8 +758,16 @@ export class LiveAgentModels extends Context.Service<
     readonly visionModels: (
       version: number,
     ) => Effect.Effect<readonly string[] | LiveAgentRouteError>;
-    /** `previous`: the grant this one replaces in the same panel session; its spend carries. */
-    readonly start: (mode: LiveAgentMode, previous?: string) => Effect.Effect<StartResult>;
+    /**
+     * `previous`: the grant this one replaces in the same panel session; its spend carries.
+     * `platform`: the start request's own field. It must agree with this machine (`startPlatform`):
+     * a PC start without it is refused, and elsewhere a Windows request is the Mac.
+     */
+    readonly start: (
+      mode: LiveAgentMode,
+      previous?: string,
+      platform?: "windows",
+    ) => Effect.Effect<StartResult>;
     readonly end: (session: string) => Effect.Effect<boolean>;
     /** Ends every grant: the config changed. */
     readonly revokeAll: Effect.Effect<void>;
@@ -719,6 +778,11 @@ export class LiveAgentModels extends Context.Service<
     readonly speechRefusal: (
       config: LiveAgentConfig,
     ) => Effect.Effect<"rules_hold" | "busy" | "consent_required" | null>;
+    /**
+     * The desktop platform for a request that names none (`hostPlatform`): this machine's,
+     * Windows only with the build switch on. Every grant is issued for the same one.
+     */
+    readonly desktopPlatform: Effect.Effect<LiveAgentPlatform>;
     /**
      * A live grant whose rules, recipients and consent still pass; refreshes its idle timer. `mode`
      * may be narrower than the grant's, never wider.
@@ -877,32 +941,53 @@ const make = Effect.gen(function* () {
       return permitted.map((entry) => entry.value).filter((id) => ids.has(id));
     });
 
-  const onPlanVoice = (config: LiveAgentConfig) =>
-    speechBackendOf(config, cloudSpeech, false, liveVoice, planVoice) === "chatgpt-voice";
+  const onPlanVoice = (config: LiveAgentConfig, platform: LiveAgentPlatform) =>
+    speechBackendOf(config, cloudSpeech, false, liveVoice, planVoice, platform) === "chatgpt-voice";
 
   // OpenAI speech also needs consent that named OpenAI for the microphone audio. ChatGPT voice
   // also needs that consent bound to the Codex home Settings name now: another home is cleared.
-  const covers = (config: LiveAgentConfig, recipients: readonly string[]) =>
+  // A PC runs neither voice, so its consent never has to name them (the web asks the same).
+  const covers = (
+    config: LiveAgentConfig,
+    recipients: readonly string[],
+    platform: LiveAgentPlatform,
+  ) =>
     Effect.gen(function* () {
       if (
         !consentCovers(
           config,
           recipients,
-          speechAudioRecipients(config, cloudSpeech, liveVoice, planVoice),
+          speechAudioRecipients(config, cloudSpeech, liveVoice, planVoice, platform),
         )
       )
         return false;
-      return onPlanVoice(config) ? yield* store.planVoiceConsent(yield* codexHomeNow) : true;
+      return onPlanVoice(config, platform)
+        ? yield* store.planVoiceConsent(yield* codexHomeNow)
+        : true;
     });
+
+  /** The live grant, if any: not revoked and not idle past its expiry. */
+  const liveGrant = (now: number) =>
+    [...grants.values()].find(
+      (state) => !state.revoked && now - state.lastUsedMs <= LIVE_AGENT_GRANT_IDLE_MS,
+    );
+
+  // This machine decides: a start is granted only for its platform (`startPlatform`), so a status
+  // read, a speech check and a settings save use the same rule as every grant.
+  const desktopPlatform = Effect.gen(function* () {
+    return hostPlatform(yield* LiveAgentHostPlatform, yield* LiveAgentWindowsBuild);
+  });
 
   const speechRefusal = (config: LiveAgentConfig) =>
     Effect.gen(function* () {
       const refused = yield* policy(config);
       if (refused !== null) return refused;
       const jev = config.decider === "jev" ? yield* jevProvider : null;
+      const platform = yield* desktopPlatform;
       return (yield* covers(
         config,
-        recipientsOf(config, labelOf(jev), cloudSpeech, liveVoice, planVoice),
+        recipientsOf(config, labelOf(jev), cloudSpeech, liveVoice, planVoice, platform),
+        platform,
       ))
         ? null
         : ("consent_required" as const);
@@ -933,15 +1018,22 @@ const make = Effect.gen(function* () {
       // A generic settings change can move or turn on the Jev destination without a new config
       // version: the recipients must still be the ones the grant was issued for.
       const jev = config.decider === "jev" ? yield* jevProvider : null;
-      const recipients = recipientsOf(config, labelOf(jev), cloudSpeech, liveVoice, planVoice);
+      const recipients = recipientsOf(
+        config,
+        labelOf(jev),
+        cloudSpeech,
+        liveVoice,
+        planVoice,
+        state.platform,
+      );
       const moved =
         jev !== state.jev ||
         recipients.length !== grant.recipients.length ||
         recipients.some((name) => !grant.recipients.includes(name)) ||
-        !(yield* covers(config, recipients));
+        !(yield* covers(config, recipients, state.platform));
       if (
         config.version !== grant.configVersion ||
-        !sameLiveAgentShare(config.share, grant.share) ||
+        !sameLiveAgentShare(config.share, grant.share, state.platform) ||
         !config.enabled ||
         moved ||
         config.provider !== grant.provider ||
@@ -968,16 +1060,23 @@ const make = Effect.gen(function* () {
 
   const status = Effect.gen(function* () {
     const config = yield* store.read;
-    const recipients = recipientsOf(config, yield* jevLabel, cloudSpeech, liveVoice, planVoice);
+    const platform = yield* desktopPlatform;
+    const recipients = recipientsOf(
+      config,
+      yield* jevLabel,
+      cloudSpeech,
+      liveVoice,
+      planVoice,
+      platform,
+    );
     const codex = yield* codexAvailable;
     let reason: LiveAgentStatusReason | null = configReason(config, codex);
     if (reason === null) reason = yield* jevReason(config);
     if (reason === null && (yield* policy(config)) !== null) reason = "rules_hold";
-    if (reason === null && !(yield* covers(config, recipients))) reason = "consent_required";
+    if (reason === null && !(yield* covers(config, recipients, platform)))
+      reason = "consent_required";
     const now = yield* Clock.currentTimeMillis;
-    let live = [...grants.values()].find(
-      (state) => !state.revoked && now - state.lastUsedMs <= LIVE_AGENT_GRANT_IDLE_MS,
-    );
+    let live = liveGrant(now);
     // Status names a session only while its grant would still pass a check: a reader that trusts
     // the session id (the desktop's grant cache) never keeps acting on a revoked one.
     if (live !== undefined && (yield* invalid(live, config)) !== null) {
@@ -1088,8 +1187,13 @@ const make = Effect.gen(function* () {
       Effect.map(Option.getOrElse(() => "busy" as const)),
     );
 
-  const start = (mode: LiveAgentMode, previous?: string) =>
+  const start = (mode: LiveAgentMode, previous?: string, requested?: "windows") =>
     Effect.gen(function* () {
+      const platform = startPlatform(
+        requested,
+        hostPlatform(yield* LiveAgentHostPlatform, yield* LiveAgentWindowsBuild),
+      );
+      if (platform === null) return { ok: false, error: "bad_request" } as const;
       const config = yield* store.read;
       const reason = configReason(config, yield* codexAvailable);
       if (reason === "disabled") return { ok: false, error: "disabled" } as const;
@@ -1103,8 +1207,15 @@ const make = Effect.gen(function* () {
       const refused = yield* policy(config);
       if (refused !== null) return { ok: false, error: refused } as const;
       const jev = config.decider === "jev" ? yield* jevProvider : null;
-      const recipients = recipientsOf(config, labelOf(jev), cloudSpeech, liveVoice, planVoice);
-      if (!(yield* covers(config, recipients)))
+      const recipients = recipientsOf(
+        config,
+        labelOf(jev),
+        cloudSpeech,
+        liveVoice,
+        planVoice,
+        platform,
+      );
+      if (!(yield* covers(config, recipients, platform)))
         return { ok: false, error: "consent_required" } as const;
       // Recheck the saved key, version, allowed model and image capability at each start.
       // No screenshot can be submitted with a stale or invented discovery result.
@@ -1153,7 +1264,12 @@ const make = Effect.gen(function* () {
       if (previous !== undefined) {
         const prior = grants.get(previous);
         if (prior === undefined) return { ok: false, error: "grant_expired" } as const;
-        if (prior.revoked || !sameLiveAgentShare(prior.grant.share, config.share))
+        // A re-grant keeps the platform and the share of the one it replaces.
+        if (
+          prior.revoked ||
+          prior.platform !== platform ||
+          !sameLiveAgentShare(prior.grant.share, config.share, platform)
+        )
           return { ok: false, error: "grant_revoked" } as const;
         if (now - prior.lastUsedMs > LIVE_AGENT_GRANT_IDLE_MS) {
           yield* endState(prior);
@@ -1188,15 +1304,19 @@ const make = Effect.gen(function* () {
         turn: null,
         revoked: false,
         codexHome,
+        platform,
       });
       // Persi Jarvis opened on the plan: start Codex, check the model and warm one thread now, so
       // the first step does not wait. Nothing about the screen or a request is sent. The warm-up
-      // is a plan turn, so the capacity gate must admit it like a step.
+      // is a plan turn, so the capacity gate must admit it like a step. A PC warms up with the PC
+      // text, so its first turn reuses the thread instead of opening another.
       if (config.provider === "codex-plan" && (yield* planAdmission(config.model)) === null) {
         const client = yield* codexClient;
         if (client !== null)
           yield* Effect.forkDetach(
-            Effect.promise(() => client.openSession(session, config.model, systemText())),
+            Effect.promise(() =>
+              client.openSession(session, config.model, systemText(false, platform)),
+            ),
           );
       }
       yield* Effect.logInfo("live-agent session started").pipe(
@@ -1514,6 +1634,11 @@ const make = Effect.gen(function* () {
       const checked = yield* check(request.session, request.mode);
       if (!checked.ok) return checked;
       const state = grants.get(request.session)!;
+      const platform = turnPlatform(request, yield* LiveAgentWindowsBuild);
+      // A PC grant plans only for a PC: a turn that does not say windows (a retry or a desktop
+      // bug) would get the Mac text and context, and the PC helper would refuse what it names.
+      if (state.platform === "windows" && platform !== "windows")
+        return { ok: false, error: "bad_request" };
       // On the plan: the session's warm thread, the saved tier and the frame lines parse on.
       const onPlan = checked.config.provider === "codex-plan";
       // The saved speed is the ceiling: a spoken speed cue or boost may pick a tier up to it,
@@ -1556,7 +1681,6 @@ const make = Effect.gen(function* () {
       if (state.revoked || grants.get(request.session) !== state)
         return { ok: false, error: "grant_revoked" };
       if (!setup.ok) return { ok: true, lines: Stream.make(endLine("error", setup.code)) };
-      const platform = turnPlatform(request, yield* LiveAgentWindowsBuild);
       const system = systemText(checked.grant.grid, platform);
       const context = contextText(request, checked.grant.grid, checked.grant.share, platform);
       const prices = setup.prices;
@@ -1705,6 +1829,7 @@ const make = Effect.gen(function* () {
     end,
     revokeAll,
     speechRefusal,
+    desktopPlatform,
     routeCheck,
     visionModels,
     check,

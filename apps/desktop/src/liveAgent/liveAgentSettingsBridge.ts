@@ -8,15 +8,23 @@ import {
 
 import { shortcutAfter, type LiveAgentShortcut } from "./liveAgentShortcut.ts";
 
-type Result = LiveAgentBridgeResult<LiveAgentConfig & { readonly shortcutTaken?: true }>;
+type Result = LiveAgentBridgeResult<
+  LiveAgentConfig & { readonly shortcutTaken?: true; readonly altGrClash?: boolean }
+>;
 const unavailable = { ok: false, error: "unavailable" } as const;
 const taken = { ok: false, error: "shortcut_taken" } as const;
 
-/** One queue for all app windows. A read or a later save must not see a half-installed shortcut. */
+/**
+ * One queue for all app windows. A read or a later save must not see a half-installed shortcut.
+ * On Windows a read or save also says whether the saved talk shortcut types a character with
+ * AltGr on the active keyboard layout (`altGrClash`); elsewhere it never asks. `platform` is the
+ * host's, which main passes; left out, the bridge reads as on macOS, whatever runs the tests.
+ */
 export function makeLiveAgentSettingsBridge(
   server: Pick<LiveAgentBridge, "getConfig" | "saveConfig">,
   shortcut: LiveAgentShortcut,
   onSaved: (config: LiveAgentConfig | null) => void,
+  platform: NodeJS.Platform = "darwin",
 ) {
   let tail = Promise.resolve();
   let saving = 0;
@@ -25,6 +33,20 @@ export function makeLiveAgentSettingsBridge(
     const result = tail.then(() => (closed ? unavailable : work())).catch(() => unavailable);
     tail = result.then(() => undefined);
     return result;
+  };
+
+  // Off Windows the result passes through as it is, with no extra wait.
+  const withAltGr = (result: Result): Result | Promise<Result> => {
+    if (platform !== "win32" || !result.ok) return result;
+    const value = result.value;
+    // A failed or missing check leaves the result as it was: absent means no warning.
+    return Promise.resolve()
+      .then(() => shortcut.altGrClash(value.shortcut))
+      .then(
+        (altGrClash): Result =>
+          altGrClash === undefined ? result : { ok: true, value: { ...value, altGrClash } },
+        () => result,
+      );
   };
 
   const persist = async (patch: LiveAgentConfigPatch): Promise<Result> => {
@@ -80,14 +102,15 @@ export function makeLiveAgentSettingsBridge(
         const result = await server.getConfig();
         // Keep the saved settings editable even when macOS refused the saved chord.
         if (!closed && result.ok && !shortcut.sync(result.value) && !shortcut.recording())
-          return { ok: true, value: { ...result.value, shortcutTaken: true } };
-        return result;
+          return withAltGr({ ok: true, value: { ...result.value, shortcutTaken: true } });
+        return withAltGr(result);
       }),
     saveConfig: (input: unknown): Promise<Result> => {
       const patch = parseConfigPatch(input);
       if (!patch) return Promise.resolve({ ok: false, error: "bad_request" });
       saving++;
-      return enqueue(() => save(patch)).finally(() => {
+      const work = platform === "win32" ? () => save(patch).then(withAltGr) : () => save(patch);
+      return enqueue(work).finally(() => {
         saving--;
         if (closed) shortcut.release();
       });

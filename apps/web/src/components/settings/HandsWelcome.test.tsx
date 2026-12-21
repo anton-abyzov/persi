@@ -3539,3 +3539,19 @@ it("opens setup on a PC only with the Windows switch on", async () => {
   expect(text()).not.toContain("Open Persi on the Mac you want to use.");
   expect(bridge.getConfig.mock.calls.length).toBeGreaterThan(reads);
 });
+
+it("keeps a model check's not_macos refusal word for word on a PC and names the PC otherwise", async () => {
+  const { bridge, click } = await mountWindows({ provider: "openai-compatible" });
+  await click("Turn on Persi Jarvis");
+  const [address, key, model] = tree.root.findAllByType(Input);
+  await editField(address!, "https://api.example.com/v1");
+  await editField(model!, "vision-1");
+  await editField(key!, "sk-new");
+  bridge.routeCheck.mockResolvedValueOnce({ ok: false, error: "not_macos" } as never);
+  await click("Check connection");
+  expect(text()).toContain("Persi Jarvis works only on a Mac.");
+  expect(text()).not.toContain("works only on a PC");
+  bridge.routeCheck.mockResolvedValueOnce({ ok: false, error: "unauthorized" } as never);
+  await click("Check connection");
+  expect(text()).toContain("Only the Persi app on this PC can change Persi Jarvis.");
+});

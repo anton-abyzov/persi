@@ -65,6 +65,7 @@ import {
   liveAgentErrorText,
   liveAgentPlatform,
   platformShortcut,
+  platformTx,
   readLiveAgentBridge,
   rememberLiveAgentShortcut,
   shortcutClashesWithAltGr,
@@ -168,12 +169,20 @@ const PERMISSION_STATES: Readonly<Record<LiveAgentPermissionState, string>> = {
   notRequired: "Not needed",
 };
 
+/**
+ * Why Start is off, in one sentence. On Windows (`platform`) the lines say "PC" where the Mac ones
+ * say "Mac", and an old system names the Windows version the helper needs.
+ */
 export function statusReasonText(
   reason: LiveAgentStatusReason,
   decider: LiveAgentDecider,
-  tx: Tx,
+  macTx: Tx,
   provider?: LiveAgentProvider,
+  platform: LiveAgentPlatform = "macos",
 ): string {
+  const tx = platformTx(macTx, platform);
+  if (reason === "unsupported_os" && platform === "windows")
+    return tx("{name} needs Windows 10 version 2004 or later.", { name: LIVE_AGENT_NAME });
   if (provider === "anthropic") {
     if (reason === "no_key") return tx("Enter your Anthropic API key to list models.");
     if (reason === "no_model" || reason === "no_price")
@@ -240,9 +249,6 @@ export function LiveAgentSettings(props: {
   const tx = useTx();
   const bridge = props.onThisMac ? readLiveAgentBridge(props.windows) : null;
   const platform = props.platform ?? liveAgentPlatform(bridge);
-  // Windows offers neither GPT-Live nor ChatGPT voice in this pass (design 10): a saved one is
-  // never offered, used for speech or named as an audio recipient there.
-  const pc = platform === "windows";
   return (
     <SettingsSection
       id="live-agent"
@@ -255,7 +261,7 @@ export function LiveAgentSettings(props: {
         <SettingsRow
           title={LIVE_AGENT_NAME}
           literal
-          description={tx("{name} is set up in the Persi app on your Mac.", {
+          description={platformTx(tx, platform)("{name} is set up in the Persi app on your Mac.", {
             name: LIVE_AGENT_NAME,
           })}
         />
@@ -263,8 +269,8 @@ export function LiveAgentSettings(props: {
         <LiveAgentControls
           bridge={bridge}
           cloud={props.cloud ?? LIVE_AGENT_CLOUD_SPEECH}
-          live={(props.live ?? LIVE_AGENT_LIVE_VOICE) && !pc}
-          planVoice={(props.plan ?? LIVE_AGENT_PLAN_VOICE) && !pc}
+          live={props.live ?? LIVE_AGENT_LIVE_VOICE}
+          planVoice={props.plan ?? LIVE_AGENT_PLAN_VOICE}
           platform={platform}
         />
       )}
@@ -289,12 +295,20 @@ function LiveAgentControls({
   const onWindows = platform === "windows";
   /** Windows copy for a Mac sentence; the macOS text is unchanged. */
   const pc = (text: string) => forPlatform(text, platform);
+  // Windows offers neither GPT-Live nor ChatGPT voice in this pass (design 10). The shared
+  // readers take the platform for speech and its recipients; these two only gate the choices
+  // offered, until the speech choice itself takes the platform.
+  const offerLive = live && !onWindows;
+  const offerPlanVoice = planVoice && !onWindows;
   // Callbacks read the translator through a ref, so a language change never reloads the bridge.
   const txRef = useRef(tx);
   useEffect(() => {
     txRef.current = tx;
   }, [tx]);
-  const errorText = useCallback((error: string) => liveAgentErrorText(error, txRef.current), []);
+  const errorText = useCallback(
+    (error: string) => liveAgentErrorText(error, txRef.current, platform),
+    [platform],
+  );
   const [config, setConfig] = useState<HandsConfig | null>(null);
   const [status, setStatus] = useState<LiveAgentStatus | null>(null);
   const [permissions, setPermissions] = useState<LiveAgentPermissionReport | null>(null);
@@ -323,7 +337,7 @@ function LiveAgentControls({
   const voicePractice = useVoicePractice(bridge);
   const plan = usePlanStatus(bridge, config?.provider === "codex-plan");
   // Only reads the last ChatGPT voice check; a new one runs only from its button.
-  const planVoiceCheck = usePlanVoiceCheck(bridge, planVoice);
+  const planVoiceCheck = usePlanVoiceCheck(bridge, offerPlanVoice);
   // Jev's provider, key and model live in the generic settings on this Mac. A change there (the
   // Decision model section on this page) changes the recipients, the consent and whether Start
   // can work, so this page reads its status again.
@@ -703,7 +717,7 @@ function LiveAgentControls({
 
   const recipients = status?.recipients ?? [];
   const speech = speechBackendOf(config, cloud, false, live, planVoice, platform);
-  const audio = speechAudioRecipients(config, cloud, live, planVoice);
+  const audio = speechAudioRecipients(config, cloud, live, planVoice, platform);
   // OpenAI speech and GPT-Live also need consent that named them for the microphone audio.
   const consented =
     recipients.length > 0 &&
@@ -798,7 +812,7 @@ function LiveAgentControls({
   const buildGlanceRows = (local: boolean): readonly JarvisGlanceRow[] => {
     const [plansJob, hearsJob, speaksJob] = jarvisModelRoles(
       config,
-      { planner: modelNow, cloud, local, live, plan: planVoice },
+      { planner: modelNow, cloud, local, live, plan: planVoice, platform },
       tx,
     );
     return [
@@ -816,7 +830,9 @@ function LiveAgentControls({
         role: tx(SAFETY_CHECK_ROLE_SHORT),
         value: deciderTitle(config.decider, tx),
         ...(blockingReason === "no_decision_key"
-          ? { alert: statusReasonText(blockingReason, config.decider, tx) }
+          ? {
+              alert: statusReasonText(blockingReason, config.decider, tx, undefined, platform),
+            }
           : {}),
         onChange: () => goToStep("decider"),
       },
@@ -909,8 +925,8 @@ function LiveAgentControls({
               config={config}
               busy={busy}
               cloud={cloud}
-              live={live}
-              plan={planVoice}
+              live={offerLive}
+              plan={offerPlanVoice}
               planCheck={planVoiceCheck}
               save={saveSpeechChoice}
               extra={local ? [localSpeechOption(local, config, tx)] : []}
@@ -1042,6 +1058,7 @@ function LiveAgentControls({
               check={plan.check}
               disabled={busy}
               onRecheck={() => void plan.recheck()}
+              platform={platform}
             />
             {plan.check.kind === "read" && bridge.planChoose && planChoosable(plan.check) ? (
               <PlanChoicePanel
@@ -1479,6 +1496,7 @@ function LiveAgentControls({
                   busy={busy || choosingClaude || !!claude}
                   // The same save as setup: the server ends the old agreement for a new choice.
                   choose={(share) => void save({ share, expectedVersion: config.version })}
+                  platform={platform}
                 />
               }
             />
@@ -1511,7 +1529,7 @@ function LiveAgentControls({
             speechChanged={speechChanged && !consented}
             speech={speech}
             audio={audio}
-            speechKeyNote={speechKeySource(config, tx)}
+            speechKeyNote={speechKeySource(config, tx, platform)}
             statusRead={status !== null}
             disabled={busy || choosingClaude || !!claude}
             onRetry={() => void refreshStatus()}
@@ -1547,6 +1565,7 @@ function LiveAgentControls({
                       status?.decider ?? config.decider,
                       tx,
                       config.provider,
+                      platform,
                     )}
                   </span>
                 ) : null}

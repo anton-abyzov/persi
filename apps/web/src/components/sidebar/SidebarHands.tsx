@@ -92,11 +92,12 @@ function useLean() {
 
 /**
  * The sidebar's Persi Jarvis button. `readLiveAgentBridge` opens it on Windows only with the
- * build switch (`LIVE_AGENT_WINDOWS`), so with the switch off a PC shows nothing new.
+ * build switch (`windows`, `LIVE_AGENT_WINDOWS` unless a test injects it), so with the switch off
+ * a PC shows nothing new.
  */
-export function SidebarHands() {
-  const bridge = readLiveAgentBridge();
-  const here = useHandsOnThisMac();
+export function SidebarHands({ windows }: { readonly windows?: boolean } = {}) {
+  const bridge = readLiveAgentBridge(windows);
+  const here = useHandsOnThisMac(windows);
   const { isMobile, setOpenMobile } = useSidebar();
   const tx = useTx();
   const starting = useRef(false);
@@ -216,7 +217,7 @@ export function SidebarHands() {
       stackedThreadToast({
         type: "error",
         title: LIVE_AGENT_NAME,
-        description: liveAgentErrorText(error, tx),
+        description: liveAgentErrorText(error, tx, liveAgentPlatform(bridge)),
       }),
     );
   }

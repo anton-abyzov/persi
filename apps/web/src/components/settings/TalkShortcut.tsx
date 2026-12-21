@@ -1,10 +1,11 @@
+import type { LiveAgentPlatform } from "@specweave-studio/shared/liveAgent/protocol";
 import { CheckCircle2Icon } from "lucide-react";
 import { useEffectEvent, useLayoutEffect, useState } from "react";
 import { useTx } from "../../i18n";
 import { cn } from "../../lib/utils";
 import { macShortcut } from "./HandsArtwork";
-import { shortcutParts } from "./HandsKeyboard";
-import type { HandsBridge } from "./liveAgentBridge";
+import { shortcutParts, type ShortcutPart } from "./HandsKeyboard";
+import { platformShortcut, type HandsBridge } from "./liveAgentBridge";
 
 const GLYPHS: Readonly<Record<string, string>> = {
   Control: "⌃",
@@ -12,6 +13,39 @@ const GLYPHS: Readonly<Record<string, string>> = {
   Command: "⌘",
   Shift: "⇧",
 };
+
+const CTRL: ShortcutPart = { label: "Ctrl", codes: ["ControlLeft", "ControlRight"] };
+const ALT: ShortcutPart = { label: "Alt", codes: ["AltLeft", "AltRight"] };
+const WIN: ShortcutPart = { label: "Win", codes: ["MetaLeft", "MetaRight"] };
+
+/** Each key of an accelerator as a PC keyboard names it: Ctrl, Alt, Shift and Win, no Mac glyphs. */
+const WINDOWS_KEYS: Readonly<Record<string, ShortcutPart>> = {
+  Control: CTRL,
+  Ctrl: CTRL,
+  CommandOrControl: CTRL,
+  CmdOrCtrl: CTRL,
+  Alt: ALT,
+  Option: ALT,
+  AltGr: { label: "AltGr", codes: ["AltRight"] },
+  Super: WIN,
+  Meta: WIN,
+  Command: WIN,
+  Cmd: WIN,
+  Return: { label: "Enter", codes: ["Enter"] },
+  Enter: { label: "Enter", codes: ["Enter"] },
+};
+
+/** The keys of a shortcut for this platform; on macOS exactly `shortcutParts`. */
+export function talkKeyParts(
+  shortcut: string,
+  platform: LiveAgentPlatform = "macos",
+): readonly ShortcutPart[] {
+  if (platform !== "windows") return shortcutParts(shortcut);
+  return shortcut
+    .split("+")
+    .filter(Boolean)
+    .flatMap((part) => (WINDOWS_KEYS[part] ? [WINDOWS_KEYS[part]] : shortcutParts(part)));
+}
 
 /** One subscription for the whole dialog, including the review and voice check.
  * Only the registered desktop callback can confirm success. In particular, the
@@ -64,18 +98,24 @@ export function TalkKeys({
   shortcut,
   tested,
   unavailable,
+  platform = "macos",
 }: {
   unavailable: boolean;
   shortcut: string;
   tested: ReturnType<typeof useShortcutTest>;
+  /** Windows names the keys Ctrl, Alt, Shift and Win, with no Mac glyphs. */
+  platform?: LiveAgentPlatform;
 }) {
   const tx = useTx();
-  const parts = shortcutParts(shortcut);
+  const parts = talkKeyParts(shortcut, platform);
+  const onWindows = platform === "windows";
+  const spoken = onWindows ? platformShortcut(shortcut, platform) : macShortcut(shortcut);
+  const glyph = (label: string) => (onWindows ? undefined : GLYPHS[label]);
   const [held, setHeld] = useState<readonly string[]>([]);
   const [released, setReleased] = useState<typeof tested>(null);
   const release = useEffectEvent(() => setReleased(tested));
   useLayoutEffect(() => {
-    const keys = shortcutParts(shortcut).flatMap((part) => part.codes);
+    const keys = talkKeyParts(shortcut, platform).flatMap((part) => part.codes);
     const down = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || !keys.includes(event.code)) return;
       setHeld((old) => (old.includes(event.code) ? old : [...old, event.code]));
@@ -108,13 +148,13 @@ export function TalkKeys({
       window.removeEventListener("focus", reset);
       document.removeEventListener("visibilitychange", reset);
     };
-  }, [shortcut]);
+  }, [shortcut, platform]);
   const pressed = parts.map((part) => part.codes.some((code) => held.includes(code)));
   if (tested && released !== tested && pressed.slice(0, -1).every(Boolean))
     pressed[parts.length - 1] = true;
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-muted/30 px-3.5 py-3">
-      <div role="img" aria-label={macShortcut(shortcut)} className="flex flex-wrap gap-2">
+      <div role="img" aria-label={spoken} className="flex flex-wrap gap-2">
         {parts.map((part, i) => (
           <kbd
             key={part.label + i}
@@ -128,9 +168,9 @@ export function TalkKeys({
             )}
           >
             <span className="text-lg leading-none font-medium">
-              {GLYPHS[part.label] ?? part.label}
+              {glyph(part.label) ?? part.label}
             </span>
-            {GLYPHS[part.label] && <span className="text-2xs">{part.label}</span>}
+            {glyph(part.label) && <span className="text-2xs">{part.label}</span>}
           </kbd>
         ))}
       </div>
@@ -138,7 +178,7 @@ export function TalkKeys({
         <ShortcutWorks />
       ) : (
         <div className="flex flex-col gap-0.5">
-          <span className="text-sm font-medium">{macShortcut(shortcut)}</span>
+          <span className="text-sm font-medium">{spoken}</span>
           <span className="text-xs text-muted-foreground">
             {unavailable
               ? tx("Shortcut unavailable")

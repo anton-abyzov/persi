@@ -629,16 +629,18 @@ export function HandsSteps({
     (chord) => setConflicts(chord ? [chord] : []),
   );
   const status = setup?.status;
-  // Windows offers neither GPT-Live nor ChatGPT voice in this pass (design 10), so a saved one
-  // names no audio recipient there: only OpenAI transcription sends audio from a PC.
-  const liveHere = live && !onWindows;
-  const planVoiceHere = planVoice && !onWindows;
+  // Only OpenAI transcription sends audio from a PC: the shared reader takes the platform.
   const audio = speechAudioRecipients(
     config ?? null,
     LIVE_AGENT_CLOUD_SPEECH,
-    liveHere,
-    planVoiceHere,
+    live,
+    planVoice,
+    platform,
   );
+  // Windows offers neither GPT-Live nor ChatGPT voice in this pass (design 10). These two only
+  // gate the speech choices offered, until the speech choice itself takes the platform.
+  const liveHere = live && !onWindows;
+  const planVoiceHere = planVoice && !onWindows;
   const consent = !!setup && consentCovers(setup.config, setup.status.recipients, audio);
   // The ChatGPT plan is offered once this Mac can check it; a saved plan the server still lets
   // run is shown too. A build without the check never names it.
@@ -759,7 +761,7 @@ export function HandsSteps({
   const screenBlocker =
     typeof probe !== "string" &&
     ["live_control_on", "project_call_on", "computer_action_on"].includes(probe.error)
-      ? liveAgentErrorText(probe.error, tx)
+      ? liveAgentErrorText(probe.error, tx, platform)
       : undefined;
   // A queued read may finish on another page. Access and review have their own retry messages.
   // Voice access lost at Agree belongs to the summary only, with the one action that restores it.
@@ -800,9 +802,9 @@ export function HandsSteps({
     (page === "sample" ||
       page === "voice" ||
       (page === "welcome" && (showVoiceAccess || voiceRowsKept)))
-      ? liveAgentErrorText(probe.error, tx)
+      ? liveAgentErrorText(probe.error, tx, platform)
       : "");
-  const fail = (code: string) => setError(liveAgentErrorText(code, tx));
+  const fail = (code: string) => setError(liveAgentErrorText(code, tx, platform));
   // A single owner for probes and practice. A focus change while a mic or a
   // permission sheet is up must never launch a second helper.
   async function run(task: () => Promise<unknown>, kind: "working" | "recheck" = "working") {
@@ -1454,7 +1456,15 @@ export function HandsSteps({
       if (changing) return openReview();
       await openAccess(shortened.current);
     } else if (next.status.reason)
-      setError(statusReasonText(next.status.reason, next.config.decider, tx, next.config.provider));
+      setError(
+        statusReasonText(
+          next.status.reason,
+          next.config.decider,
+          tx,
+          next.config.provider,
+          platform,
+        ),
+      );
   }
   async function choosePlan() {
     if (!setup) return;
@@ -1638,7 +1648,13 @@ export function HandsSteps({
       if (!saved?.status.ready) {
         if (saved?.status.reason)
           setError(
-            statusReasonText(saved.status.reason, saved.config.decider, tx, saved.config.provider),
+            statusReasonText(
+              saved.status.reason,
+              saved.config.decider,
+              tx,
+              saved.config.provider,
+              platform,
+            ),
           );
         else if (saved) fail("unavailable");
         return;
@@ -1840,6 +1856,7 @@ export function HandsSteps({
       keys: config?.shortcut ? keysOf(config.shortcut) : "",
       enabled: !!config?.enabled,
       phrase,
+      platform,
     },
     tx,
   );
@@ -2004,13 +2021,13 @@ export function HandsSteps({
                   title={tx("Your ChatGPT plan")}
                   note={(() => {
                     // A known problem replaces the general note; the open card shows it in its panel.
-                    const shown = planBadge(plan.check, tx);
+                    const shown = planBadge(plan.check, tx, platform);
                     return shown && shown.tone !== "ready" && choice !== PLAN
                       ? shown.sentence
                       : tx("Uses Codex, signed in with ChatGPT, and your plan’s limits.");
                   })()}
                   badge={(() => {
-                    const shown = planBadge(plan.check, tx);
+                    const shown = planBadge(plan.check, tx, platform);
                     if (shown && shown.tone !== "ready")
                       return <Badge tone="warning">{shown.label}</Badge>;
                     if (config.provider === "codex-plan")
@@ -2119,6 +2136,7 @@ export function HandsSteps({
               busy={busy}
               config={config}
               refresh={read}
+              platform={platform}
             />
           ) : !choice ? (
             <p role="alert" className="text-sm text-muted-foreground">
@@ -2130,6 +2148,7 @@ export function HandsSteps({
                 <PlanStatusPanel
                   check={plan.check}
                   disabled={busy}
+                  platform={platform}
                   hideNext={!!planSteps?.waiting}
                   onRecheck={() => void plan.recheck()}
                   {...(planPick && planOffersChoice
@@ -2148,7 +2167,7 @@ export function HandsSteps({
                     : {})}
                 >
                   {planSteps && (planSteps.waiting || planWalked) && (
-                    <PlanConnectSteps check={plan.check} />
+                    <PlanConnectSteps check={plan.check} platform={platform} />
                   )}
                 </PlanStatusPanel>
                 {/* A first plan setup starts on the recommended speed: say so, and what it uses,
@@ -2178,6 +2197,7 @@ export function HandsSteps({
               {!config.hasKey && (
                 <KeyConnectSteps
                   cap={usd.format(config.capUsd)}
+                  platform={platform}
                   keysLink={
                     <a
                       href={OPENAI_KEYS_URL}
@@ -2285,7 +2305,7 @@ export function HandsSteps({
       className="text-sm font-medium text-warning-foreground"
     >
       {tx("One step before {name} opens.", { name: LIVE_AGENT_NAME })}{" "}
-      {statusReasonText(why, config.decider, tx, config.provider)}
+      {statusReasonText(why, config.decider, tx, config.provider, platform)}
     </span>
   );
   // While the check is missing its key, explain the choice in place of the launch instructions.
@@ -2309,8 +2329,9 @@ export function HandsSteps({
           appleSpeech: voiceGrantMet(lastReport?.permissions.speech),
           jev: jevRecipient ?? null,
           cap: usd.format(config.capUsd),
-          live: liveHere,
-          plan: planVoiceHere,
+          live,
+          plan: planVoice,
+          platform,
         },
         tx,
       )
@@ -2636,7 +2657,7 @@ export function HandsSteps({
               <span className="text-foreground" data-summary="leaves" aria-live="polite">
                 {recipients.length === 0
                   ? tx("Nothing is sent until setup is finished.")
-                  : pc(summary.leaves)}
+                  : summary.leaves}
               </span>
             }
             action={
@@ -2650,6 +2671,7 @@ export function HandsSteps({
                       await read({ share });
                     })
                   }
+                  platform={platform}
                 />
               )
             }
@@ -2666,7 +2688,7 @@ export function HandsSteps({
             label={tx("Voice")}
             detail={
               <span className="text-foreground" data-summary="voice">
-                {pc(summary.voice)}
+                {summary.voice}
               </span>
             }
             action={
@@ -2709,13 +2731,14 @@ export function HandsSteps({
       )}
       {!ready && status.reason && !needsCheckKey && !needsJev && !whyShown && (
         <p role="alert" className="mt-3 text-sm text-warning-foreground">
-          {statusReasonText(status.reason, config.decider, tx, config.provider)}
+          {statusReasonText(status.reason, config.decider, tx, config.provider, platform)}
         </p>
       )}
       {ready && !editing && (
         // One reason Start is off, from the same reading the access step shows. Nothing when
         // everything is allowed: agreeing is the button's job, not a warning.
         <ReadinessNote
+          platform={platform}
           readiness={readiness}
           screenBlocker={screenBlocker}
           host={host}
@@ -2797,6 +2820,7 @@ export function HandsSteps({
         <TalkKeys
           key={config.shortcut}
           shortcut={config.shortcut}
+          platform={platform}
           tested={conflict ? null : tested}
           unavailable={conflict === config.shortcut}
         />

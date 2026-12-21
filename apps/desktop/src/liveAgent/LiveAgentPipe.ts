@@ -26,6 +26,7 @@ import {
   LIVE_AGENT_PLACE_REPLY_MS,
   typingBudgetMs,
 } from "@specweave-studio/shared/liveAgent/limits";
+import type { LiveAgentPlatform } from "@specweave-studio/shared/liveAgent/platform";
 import { gestureReplyMs } from "@specweave-studio/shared/liveAgent/strokes";
 import type * as NodeStream from "node:stream";
 
@@ -141,6 +142,12 @@ interface Waiting {
 }
 
 export interface LiveAgentPipeOptions {
+  /**
+   * The helper this pipe talks to: its lines are read and its requests checked with this
+   * platform's readers. macOS when left out, so a Mac pipe reads exactly as before; a Windows
+   * hello carries `platform: "windows"`, which only the Windows readers accept.
+   */
+  readonly platform?: LiveAgentPlatform;
   readonly onEvent: (event: HelperEvent) => void;
   readonly onReleaseFailure?: (held: readonly string[]) => void;
   /**
@@ -156,6 +163,7 @@ export interface LiveAgentPipeOptions {
 export class LiveAgentPipe {
   readonly #socket: NodeStream.Duplex;
   readonly #options: LiveAgentPipeOptions;
+  readonly #platform: LiveAgentPlatform;
   readonly #waiting = new Map<number, Waiting>();
   // One act normally runs at a time. Key by wire ID so an earlier release
   // can never discharge a later act, even when replies arrive out of order.
@@ -176,6 +184,7 @@ export class LiveAgentPipe {
   constructor(socket: NodeStream.Duplex, options: LiveAgentPipeOptions) {
     this.#socket = socket;
     this.#options = options;
+    this.#platform = options.platform ?? "macos";
     socket.on("data", (chunk: Buffer | string) =>
       this.#receive(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk),
     );
@@ -212,7 +221,7 @@ export class LiveAgentPipe {
       return Promise.reject(new PipeClosedError("ids"));
     }
     const id = this.#nextId;
-    const line = encodeRequest({ ...body, id } as HelperRequest);
+    const line = encodeRequest({ ...body, id } as HelperRequest, this.#platform);
     // A request the contract refuses is a desktop bug: it is never sent and the pipe stays up.
     if (line === null) return Promise.reject(new Error(`Refused to send an invalid ${body.op}.`));
     this.#nextId++;
@@ -238,7 +247,7 @@ export class LiveAgentPipe {
   /** A `state` record: the helper shows it and never answers. */
   notify(body: Extract<HelperRequestBody, { readonly op: "state" }>): boolean {
     if (this.#closed || this.#releasedOnStop || this.#nextId > MAX_ID) return false;
-    const line = encodeRequest({ ...body, id: this.#nextId } as HelperRequest);
+    const line = encodeRequest({ ...body, id: this.#nextId } as HelperRequest, this.#platform);
     if (line === null) return false;
     this.#nextId++;
     this.#write(line);
@@ -336,7 +345,7 @@ export class LiveAgentPipe {
     } catch {
       return this.close("malformed");
     }
-    const message = parseHelperMessage(line);
+    const message = parseHelperMessage(line, this.#platform);
     if (message === null) return this.close("malformed");
     if (message.type === "event") {
       const event = message.event;

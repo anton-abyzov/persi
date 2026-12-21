@@ -1,7 +1,8 @@
 import { LIVE_AGENT_NAME } from "@specweave-studio/shared/liveAgent/names";
-import type { PracticePhase } from "@specweave-studio/shared/liveAgent/protocol";
+import type { LiveAgentPlatform, PracticePhase } from "@specweave-studio/shared/liveAgent/protocol";
 
 import { useTx } from "../../i18n";
+import { platformTx } from "./liveAgentBridge";
 
 /** Where the welcome window's voice check stands: a signal from the helper, or our own. */
 export type HearingPhase = PracticePhase | "preparing" | "stopping" | null;
@@ -50,7 +51,7 @@ type Tx = ReturnType<typeof useTx>;
  * which it does before it reports any outcome.
  */
 export function hearingCheckCopy(
-  at: {
+  input: {
     readonly phase: HearingPhase;
     readonly page: "welcome" | "sample";
     readonly playing: boolean;
@@ -71,9 +72,18 @@ export function hearingCheckCopy(
      * this local mic check needs Speech Recognition.
      */
     readonly speechBackupOnly?: boolean;
+    /**
+     * The helper's platform. On Windows speech to text is always the local speech model, the
+     * microphone is the only setting and it lives in Windows Settings, and "Mac" reads "PC".
+     */
+    readonly platform?: LiveAgentPlatform;
   },
-  tx: Tx,
+  macTx: Tx,
 ): { readonly title: string; readonly hint: string } {
+  const windows = input.platform === "windows";
+  const tx = platformTx(macTx, input.platform ?? "macos");
+  // Windows has no Apple recognizer to back up or to allow: the local model always hears.
+  const at = windows ? { ...input, localSpeech: true, speechBackupOnly: false } : input;
   const name = LIVE_AGENT_NAME;
   const { phase, keys, phrase } = at;
   const outcome = hearingOutcome(phase);
@@ -128,9 +138,13 @@ export function hearingCheckCopy(
   if (outcome === "silence")
     return {
       title,
-      hint: tx(
-        "Nothing was heard for 8 seconds, and the microphone is off again. Check that the right one is chosen and not muted in System Settings > Sound > Input, then try again.",
-      ),
+      hint: windows
+        ? tx(
+            "Nothing was heard for 8 seconds, and the microphone is off again. Check that the right one is chosen and not muted in Windows Settings > System > Sound > Input, then try again.",
+          )
+        : tx(
+            "Nothing was heard for 8 seconds, and the microphone is off again. Check that the right one is chosen and not muted in System Settings > Sound > Input, then try again.",
+          ),
     };
   if (outcome === "noPermission")
     return {
@@ -140,11 +154,22 @@ export function hearingCheckCopy(
             "The check listens with Apple speech on this Mac. {name} works without it on OpenAI speech, and uses it only as a backup.",
             { name },
           )
-        : at.localSpeech
-          ? tx("Allow Microphone in System Settings > Privacy & Security, then try again.")
-          : tx(
-              "Allow Microphone and Speech Recognition in System Settings > Privacy & Security, then try again.",
-            ),
+        : windows
+          ? tx(
+              "Turn on microphone access in Windows Settings > Privacy & security > Microphone, then try again.",
+            )
+          : at.localSpeech
+            ? tx("Allow Microphone in System Settings > Privacy & Security, then try again.")
+            : tx(
+                "Allow Microphone and Speech Recognition in System Settings > Privacy & Security, then try again.",
+              ),
+    };
+  if (outcome === "noRecognizer" && windows)
+    return {
+      title,
+      hint: tx(
+        "The local speech model is not ready. Download it under Speech to text, then try again.",
+      ),
     };
   if (outcome === "noRecognizer" && at.localSpeech)
     return {
@@ -163,9 +188,13 @@ export function hearingCheckCopy(
   if (outcome === "noMicrophone")
     return {
       title,
-      hint: tx(
-        "No microphone is sending sound. Connect one or choose it in System Settings > Sound > Input, then try again.",
-      ),
+      hint: windows
+        ? tx(
+            "No microphone is sending sound. Connect one or choose it in Windows Settings > System > Sound > Input, then try again.",
+          )
+        : tx(
+            "No microphone is sending sound. Connect one or choose it in System Settings > Sound > Input, then try again.",
+          ),
     };
   if (outcome === "unavailable")
     return {
