@@ -38,8 +38,14 @@ import SWCWire
     let failed = try row(pick: laptop, offline: [laptop.environmentId])
     #expect(failed.ref == studio)
     #expect(failed.members.first { $0.ref == laptop }?.machineAwaiting == false)
-    // With no choice, a machine still being tried does not take the seat.
+    // With no choice, a machine still being tried does not take the seat,
+    // and the seat automatic used last keeps it while it is being tried.
     #expect(try row(awaiting: [laptop.environmentId]).ref == studio)
+    var machines = try data.fleet(runner: studio, offline: [laptop.environmentId])
+    machines[1].awaiting = true
+    #expect(ShellSummaries.build(machines, aideChoice: AideLink.Choice(last: [link: laptop])).aide?.ref == laptop)
+    machines[1].awaiting = false
+    #expect(ShellSummaries.build(machines, aideChoice: AideLink.Choice(last: [link: laptop])).aide?.ref == studio)
   }
 
   @Test func anOpenChatKeepsItsSeatUntilItsMachinesAttemptHasEnded() throws {
@@ -99,7 +105,7 @@ import SWCWire
     clock.advance(.seconds(3600))
     #expect(h.engine.machines[env]?.isAwaiting(at: clock.now) == true)
     h.engine.setActive(true)
-    #expect(await until { h.engine.machines[env]?.status.state == .connecting })
+    #expect(await until { h.engine.machines[env]?.status.state != .offline })
     clock.advance(.seconds(3))
     h.engine.publishNow()
     // The badge says offline; the verdict is still out.

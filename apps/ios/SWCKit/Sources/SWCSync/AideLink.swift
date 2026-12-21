@@ -147,17 +147,17 @@ public enum AideLink {
 
   /// The seat the phone talks to. The machine chosen on this phone leads
   /// while it is reached, and until its attempt has ended, so a reconnect
-  /// slower than the connecting grace does not move Persi (1989); then the seat automatic used last, while it is
-  /// reached and accepts sends, so a machine that answers later never takes
-  /// Persi from it. Otherwise a fresh pick: a seat that accepts sends and is
-  /// online or still on its first attempt, the routine owner first, then
-  /// environment order. Counting a connecting seat makes the first pick the
-  /// same whichever machine answers first. Read-only and offline rows stay
-  /// browsable.
+  /// slower than the connecting grace does not move Persi (1989). Then the
+  /// seat automatic used last, on the same terms and while it accepts sends,
+  /// so a machine that answers later never takes Persi from it. Otherwise a
+  /// fresh pick: a seat that accepts sends and is online or still on its
+  /// first attempt, the routine owner first, then environment order.
+  /// Counting a connecting seat makes the first pick the same whichever
+  /// machine answers first. Read-only and offline rows stay browsable.
   static func talkSeat(_ seats: [Seat], pick: ProjectRef? = nil, last: ProjectRef? = nil) -> Seat? {
     let ordered = seats.sorted { ($0.ref.environmentId, $0.ref.projectId) < ($1.ref.environmentId, $1.ref.projectId) }
     if let pick, let seat = ordered.first(where: { $0.ref == pick }), seat.reached || seat.awaiting { return seat }
-    if let last, let seat = ordered.first(where: { $0.ref == last }), seat.reached, seat.canOperate { return seat }
+    if let last, let seat = ordered.first(where: { $0.ref == last }), seat.reached || seat.awaiting, seat.canOperate { return seat }
     let online = ordered.filter(\.online)
     let ready = ordered.filter { $0.reached && $0.canOperate }
     let available = ready.isEmpty ? online : ready
