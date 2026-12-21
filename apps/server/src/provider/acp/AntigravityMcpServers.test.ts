@@ -1,59 +1,57 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
-
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
 
-import { probeRemoteMcpServer, reachableAntigravityMcpServers } from "./AntigravityMcpServers.ts";
-
-const serve = (handler: (request: IncomingMessage, response: ServerResponse) => void) =>
-  Effect.acquireRelease(
-    Effect.promise(
-      () =>
-        new Promise<{ readonly url: string; readonly close: () => void }>((resolve) => {
-          const server = createServer(handler);
-          server.listen(0, "127.0.0.1", () => {
-            const { port } = server.address() as AddressInfo;
-            resolve({ url: `http://127.0.0.1:${port}`, close: () => server.close() });
-          });
-        }),
-    ),
-    (server) => Effect.sync(server.close),
-  );
+import { checkRemoteMcpServer, reachableAntigravityMcpServers } from "./AntigravityMcpServers.ts";
 
 it.effect("leaves out remote MCP servers that refuse initialize and keeps the rest", () =>
   Effect.gen(function* () {
-    const methods: string[] = [];
-    const { url } = yield* serve((request, response) => {
-      let body = "";
-      request.on("data", (chunk: Buffer) => (body += chunk.toString()));
-      request.on("end", () => {
-        methods.push(`${request.method} ${request.url} ${request.headers["x-key"] ?? ""}`);
-        if (request.url === "/needs-sign-in") {
-          response.writeHead(401).end();
-          return;
-        }
-        if (request.method === "POST")
-          assert.equal((JSON.parse(body) as { method: string }).method, "initialize");
-        response.writeHead(200, { "content-type": "application/json" }).end("{}");
-      });
+    const requests: string[] = [];
+    const client = HttpClient.make((request) => {
+      requests.push(`${request.method} ${request.url} ${request.headers["x-key"] ?? ""}`);
+      if (request.url.endsWith("/offline")) return Effect.die("connection refused");
+      const status = request.url.endsWith("/needs-sign-in") ? 401 : 200;
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          new Response("{}", {
+            status,
+            headers:
+              status === 200 && request.method === "POST" ? { "mcp-session-id": "probe" } : {},
+          }),
+        ),
+      );
     });
-    const servers = yield* reachableAntigravityMcpServers([
-      { type: "http", name: "open", url: `${url}/mcp`, headers: [{ name: "X-Key", value: "k" }] },
-      { type: "http", name: "signin", url: `${url}/needs-sign-in`, headers: [] },
-      { type: "http", name: "offline", url: "http://127.0.0.1:9/mcp", headers: [] },
-      { name: "local", command: "fixture", args: [], env: [] },
-    ]);
+    const probe = (server: Parameters<typeof checkRemoteMcpServer>[0]) =>
+      checkRemoteMcpServer(server).pipe(Effect.provideService(HttpClient.HttpClient, client));
+    const servers = yield* reachableAntigravityMcpServers(
+      [
+        {
+          type: "http",
+          name: "open",
+          url: "https://mcp.test/open",
+          headers: [{ name: "X-Key", value: "k" }],
+        },
+        { type: "http", name: "signin", url: "https://mcp.test/needs-sign-in", headers: [] },
+        { type: "http", name: "offline", url: "https://mcp.test/offline", headers: [] },
+        { name: "local", command: "fixture", args: [], env: [] },
+      ],
+      probe,
+    );
     assert.deepEqual(
       servers.map((server) => server.name),
       ["open", "local"],
     );
-    assert.include(methods, "POST /mcp k");
+    // The probe sends the entry's headers and closes the session it opened.
+    assert.includeMembers(requests, [
+      "POST https://mcp.test/open k",
+      "DELETE https://mcp.test/open k",
+    ]);
     // A second check within the cache window sends nothing.
-    const before = methods.length;
+    const before = requests.length;
     assert.isFalse(
-      yield* probeRemoteMcpServer({ name: "x", url: `${url}/needs-sign-in`, headers: [] }),
+      yield* probe({ name: "signin", url: "https://mcp.test/needs-sign-in", headers: [] }),
     );
-    assert.equal(methods.length, before);
-  }).pipe(Effect.scoped),
+    assert.equal(requests.length, before);
+  }),
 );

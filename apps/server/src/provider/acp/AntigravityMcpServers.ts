@@ -2,6 +2,7 @@ import type { McpServer } from "@specweave-studio/effect-acp/compat";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import { parseJson } from "../../json.ts";
@@ -106,7 +107,7 @@ const initializeRequest = JSON.stringify({
  * left out rather than breaking every thread. Results are cached briefly so
  * respawns do not repeat the request.
  */
-export const probeRemoteMcpServer: RemoteMcpProbe = (server) =>
+export const checkRemoteMcpServer = (server: RemoteMcpServer) =>
   Effect.gen(function* () {
     const key = [server.url, ...server.headers.map(({ name, value }) => `${name}\n${value}`)].join(
       "\u0000",
@@ -114,34 +115,41 @@ export const probeRemoteMcpServer: RemoteMcpProbe = (server) =>
     const cached = probeCache.get(key);
     const now = yield* Clock.currentTimeMillis;
     if (cached && now - cached.at < PROBE_CACHE_MS) return cached.ok;
-    const headers = new Headers({
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-    });
-    for (const header of server.headers) headers.set(header.name, header.value);
-    const ok = yield* Effect.tryPromise(async (signal) => {
-      const response = await fetch(server.url, {
-        method: "POST",
-        headers,
-        body: initializeRequest,
-        redirect: "follow",
-        signal,
-      });
-      await response.body?.cancel().catch(() => undefined);
-      const session = response.headers.get("mcp-session-id");
-      if (response.ok && session) {
+    const http = yield* HttpClient.HttpClient;
+    const headers: Record<string, string> = { accept: "application/json, text/event-stream" };
+    for (const header of server.headers) headers[header.name] = header.value;
+    const ok = yield* Effect.gen(function* () {
+      const response = yield* http.execute(
+        HttpClientRequest.post(server.url).pipe(
+          HttpClientRequest.setHeaders(headers),
+          HttpClientRequest.bodyText(initializeRequest, "application/json"),
+        ),
+      );
+      const accepted = response.status >= 200 && response.status < 300;
+      const session = response.headers["mcp-session-id"];
+      if (accepted && session) {
         // Close the probe's session; failures here do not matter.
-        headers.set("mcp-session-id", session);
-        void fetch(server.url, { method: "DELETE", headers }).catch(() => undefined);
+        yield* http
+          .execute(
+            HttpClientRequest.delete(server.url).pipe(
+              HttpClientRequest.setHeaders({ ...headers, "mcp-session-id": session }),
+            ),
+          )
+          .pipe(Effect.timeout(Duration.seconds(1)), Effect.ignore);
       }
-      return response.ok;
+      return accepted;
     }).pipe(
+      Effect.scoped,
       Effect.timeout(PROBE_TIMEOUT),
-      Effect.orElseSucceed(() => false),
+      // Any failure, including a crashed transport, means the agent would fail too.
+      Effect.catchCause(() => Effect.succeed(false)),
     );
     probeCache.set(key, { ok, at: now });
     return ok;
   });
+
+export const probeRemoteMcpServer: RemoteMcpProbe = (server) =>
+  checkRemoteMcpServer(server).pipe(Effect.provide(FetchHttpClient.layer));
 
 /** The remote servers here come from `declaration`, so their fields are strings. */
 function remoteServer(server: McpServer): RemoteMcpServer | undefined {
