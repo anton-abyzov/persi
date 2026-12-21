@@ -324,7 +324,8 @@ export const jsonServersKey = (tool: Exclude<EditableTool, "codex">) =>
 
 /** The servers a tool's configuration text declares, or null when it does not parse. */
 export function toolServers(tool: EditableTool, text: string | null): ObjectValue | null {
-  if (text === null) return {};
+  // Antigravity creates a blank config before it has any servers of its own.
+  if (text === null || (tool === "antigravity" && text.trim() === "")) return {};
   const data = parseNativeConfig(tool === "codex" ? "codex" : "claude", text);
   if (data === null) return null;
   const servers = tool === "codex" ? data.mcp_servers : data[jsonServersKey(tool)];

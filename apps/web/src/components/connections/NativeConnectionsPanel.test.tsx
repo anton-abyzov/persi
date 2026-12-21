@@ -354,6 +354,40 @@ it.each([true, false])(
     expect(state.query.refresh).toHaveBeenCalled();
   },
 );
+it("reveals a refused toggle and the next preview above a long server list", async () => {
+  const reveal = vi.fn();
+  state.query.data = {
+    ...snapshot,
+    plugins: [],
+    moreTools: [
+      {
+        tool: "antigravity",
+        status: "read",
+        connections: [
+          { id: "antigravity-legacy:abc", name: "docs", transport: "http", state: "configured" },
+        ],
+      },
+    ],
+  };
+  state.apply.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({
+    _tag: "Success",
+    value: { ...snapshot, change: { preview: true, files: [], review: "seen" } },
+  });
+  await act(() => {
+    renderer = create(<NativeConnectionsPanel environmentId={mac} projectId={projectId} />, {
+      createNodeMock: (element) => ({
+        scrollIntoView: () => reveal((element.props as { role?: string }).role),
+      }),
+    });
+  });
+  await compare();
+  await act(() => labelled("docs Antigravity details").props.onClick());
+  await act(() => labelled("Turn off: docs").props.onClick());
+  expect(reveal).toHaveBeenCalledWith("alert");
+  await act(() => labelled("Turn off: docs").props.onClick());
+  expect(reveal).toHaveBeenLastCalledWith("dialog");
+});
+
 it("previews a change, saves it after review, and offers Undo", async () => {
   const change = {
     preview: true,

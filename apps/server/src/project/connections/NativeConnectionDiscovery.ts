@@ -273,6 +273,7 @@ type ConfigRecord = { readonly path: string; readonly mode: number; readonly tex
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* NativeConnectionPaths;
+  const antigravity = paths.otherTools.find((item) => item.tool === "antigravity");
   type Status = Source["status"];
   // Open regular files only, cap reads even if the file grows after stat, close every handle.
   const bounded = (path: string, toml = false, limit = MAX_BYTES) =>
@@ -295,6 +296,8 @@ const make = Effect.gen(function* () {
         let data: unknown;
         try {
           const text = Buffer.concat(chunks).toString("utf8");
+          if ((path === antigravity?.path || path === antigravity?.legacyPath) && !text.trim())
+            return none("read");
           data = toml ? parse(text) : parseJson(text);
         } catch {
           return none("invalid");
@@ -406,7 +409,6 @@ const make = Effect.gen(function* () {
           Effect.map(({ data }) => new Set(strings(data.disabledMcpServers))),
         )
       : Effect.succeed(new Set<string>());
-  const antigravity = paths.otherTools.find((item) => item.tool === "antigravity");
   const geminiNotice = (settings: ObjectValue, root?: string) =>
     Effect.gen(function* () {
       const env: Readonly<NodeJS.ProcessEnv> = paths.environment ?? { HOME: paths.home };
