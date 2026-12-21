@@ -65,7 +65,29 @@ import {
   type MacLocalSpeechRunner,
   type StagedMacLocalSpeech,
 } from "./lib/mac-local-speech.ts";
-import { LIVE_AGENT_LOCAL_SPEECH } from "@specweave-studio/shared/liveAgent/protocol";
+import {
+  LIVE_AGENT_LOCAL_SPEECH,
+  LIVE_AGENT_WINDOWS,
+} from "@specweave-studio/shared/liveAgent/protocol";
+import {
+  WINDOWS_LIVE_CONTROL_FILES,
+  WINDOWS_LIVE_CONTROL_HELPER_ENV,
+  WINDOWS_LIVE_CONTROL_MANIFEST,
+  WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY,
+  WINDOWS_LIVE_CONTROL_REUSE_ENV,
+  WINDOWS_LIVE_CONTROL_SIGN_EXTS,
+  WINDOWS_LIVE_CONTROL_TARGETS,
+  WINDOWS_LOCAL_SPEECH_CACHE_DIRECTORY,
+  WINDOWS_LOCAL_SPEECH_PINS,
+  isWindowsLiveControlArch,
+  stageWindowsLocalSpeech,
+  windowsLiveControlBinary,
+  windowsLiveControlStaged,
+  type WindowsLiveControlArch,
+  type WindowsLocalSpeechExtract,
+  type WindowsLocalSpeechFetch,
+  type WindowsLocalSpeechPin,
+} from "./lib/windows-live-control.ts";
 import {
   MAC_SCREEN_CONTROL_EXTRA_RESOURCES,
   MAC_SCREEN_CONTROL_FILE_EXCLUSIONS,
@@ -317,6 +339,30 @@ export class MacLocalSpeechStagingError extends Schema.TaggedError<MacLocalSpeec
 ) {
   override get message(): string {
     return `Could not stage sherpa-onnx ${this.version} for Persi Jarvis local speech: ${this.detail}`;
+  }
+}
+
+export class WindowsLiveControlBuildOutputMissingError extends Schema.TaggedError<WindowsLiveControlBuildOutputMissingError>()(
+  "WindowsLiveControlBuildOutputMissingError",
+  {
+    binaryPath: Schema.String,
+    rustTarget: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `The Persi Jarvis helper for Windows was not built at ${this.binaryPath} (${this.rustTarget}).`;
+  }
+}
+
+export class WindowsLiveControlStagingError extends Schema.TaggedError<WindowsLiveControlStagingError>()(
+  "WindowsLiveControlStagingError",
+  {
+    arch: Schema.String,
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Could not stage the Persi Jarvis helper for Windows ${this.arch}: ${this.detail}`;
   }
 }
 
@@ -792,6 +838,8 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
   "file-limit-exceeded",
+  "jarvis-helper-missing",
+  "jarvis-helper-unexpected",
 ]);
 
 export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<WindowsPackagedPayloadValidationError>()(
@@ -814,6 +862,12 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "resource-monitor-missing") {
       return "Windows packaged payload is missing the resource monitor executable.";
+    }
+    if (this.reason === "jarvis-helper-missing") {
+      return `Windows packaged payload is missing Persi Jarvis helper files: ${(this.missingFiles ?? []).join(", ")}.`;
+    }
+    if (this.reason === "jarvis-helper-unexpected") {
+      return `Windows packaged payload ships Persi Jarvis files it should not: ${(this.missingFiles ?? []).join(", ")}.`;
     }
     if (this.reason === "wsl-runtime-missing") {
       return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
@@ -1215,6 +1269,21 @@ export const DESKTOP_EXTRA_RESOURCES = [
     from: "apps/desktop/prod-resources/resource-monitor",
     to: "resource-monitor",
   },
+] as const;
+// The Persi Jarvis helper for Windows and its two libraries, at resources/jarvis/. Listed only
+// when stageLiveControlWindows staged them, so a build with the switch off ships none of it.
+export const WINDOWS_LIVE_CONTROL_EXTRA_RESOURCES = [
+  {
+    from: `apps/desktop/prod-resources/${WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY}`,
+    to: WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY,
+  },
+] as const;
+// The helper ships once at resources/jarvis; neither staging copy belongs in app.asar.
+export const WINDOWS_LIVE_CONTROL_FILE_EXCLUSIONS = [
+  `!apps/desktop/resources/${WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY}`,
+  `!apps/desktop/resources/${WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY}/**/*`,
+  `!apps/desktop/prod-resources/${WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY}`,
+  `!apps/desktop/prod-resources/${WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY}/**/*`,
 ] as const;
 // The specwithcode and persi commands inside the bundle (apps/desktop/resources/cli). Settings >
 // Machines > Command line puts them on PATH; they run this bundle's own CLI, so updates keep them
@@ -2665,6 +2734,111 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
   }
 });
 
+/**
+ * Persi Jarvis on Windows (increment 1954, T-09): builds native/live-control-windows for the
+ * build's CPU and stages persi-live-control.exe with the pinned sherpa-onnx-c-api.dll and
+ * onnxruntime.dll in `<stageResourcesDir>/jarvis`, which ships as `resources/jarvis/`.
+ * Mirrors stageResourceMonitor. Only when LIVE_AGENT_WINDOWS is on or
+ * STUDIO_JARVIS_WINDOWS_HELPER=1; otherwise it stages nothing, removes any folder left there and
+ * returns false. A library whose hash differs from its pin fails the build.
+ */
+export const stageLiveControlWindows = Effect.fn("stageLiveControlWindows")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+  /** Defaults to LIVE_AGENT_WINDOWS; tests pass it. */
+  readonly liveAgentWindows?: boolean;
+  /** Tests only: the download, the unpacking and the pins. */
+  readonly fetch?: WindowsLocalSpeechFetch;
+  readonly extract?: WindowsLocalSpeechExtract;
+  readonly pins?: Readonly<Record<WindowsLiveControlArch, WindowsLocalSpeechPin>>;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const destinationDirectory = path.join(
+    input.stageResourcesDir,
+    WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY,
+  );
+  const helperEnv = yield* Config.String(WINDOWS_LIVE_CONTROL_HELPER_ENV).pipe(
+    Config.withDefault(""),
+  );
+  const staged = windowsLiveControlStaged({
+    platform: input.platform,
+    liveAgentWindows: input.liveAgentWindows ?? LIVE_AGENT_WINDOWS,
+    env: { [WINDOWS_LIVE_CONTROL_HELPER_ENV]: helperEnv },
+  });
+  if (!staged) {
+    if (input.platform === "win") {
+      yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
+    }
+    return false;
+  }
+  const arch = input.arch;
+  if (!isWindowsLiveControlArch(arch)) {
+    return yield* new UnsupportedDesktopBuildArchitectureError({
+      platform: input.platform,
+      arch,
+      supportedArchitectures: ["x64", "arm64"],
+    });
+  }
+  const rustTarget = WINDOWS_LIVE_CONTROL_TARGETS[arch];
+  const reuse = yield* Config.Boolean(WINDOWS_LIVE_CONTROL_REUSE_ENV).pipe(
+    Config.withDefault(false),
+  );
+  if (!reuse) {
+    const spawnCommand = yield* resolveSpawnCommand("cargo", [
+      "build",
+      "--locked",
+      "--release",
+      "--manifest-path",
+      path.join(input.repoRoot, WINDOWS_LIVE_CONTROL_MANIFEST),
+      "--target",
+      rustTarget,
+    ]);
+    yield* runCommand(
+      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+        cwd: input.repoRoot,
+        shell: spawnCommand.shell,
+      }),
+      { label: `cargo build Persi Jarvis helper (${rustTarget})`, verbose: input.verbose },
+    );
+  }
+  const binaryPath = path.join(input.repoRoot, ...windowsLiveControlBinary(arch).split("/"));
+  if (!(yield* fs.exists(binaryPath))) {
+    return yield* new WindowsLiveControlBuildOutputMissingError({ binaryPath, rustTarget });
+  }
+  if (reuse) {
+    yield* Effect.log(`[desktop-artifact] Reusing cached Persi Jarvis helper (${rustTarget}).`);
+  }
+  yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
+  yield* fs.makeDirectory(destinationDirectory, { recursive: true });
+  yield* fs.copyFile(binaryPath, path.join(destinationDirectory, WINDOWS_LIVE_CONTROL_FILES[0]));
+  const pins = input.pins ?? WINDOWS_LOCAL_SPEECH_PINS;
+  const speech = yield* Effect.tryPromise({
+    try: (signal) =>
+      stageWindowsLocalSpeech({
+        arch,
+        destination: destinationDirectory,
+        cache: path.join(input.repoRoot, WINDOWS_LOCAL_SPEECH_CACHE_DIRECTORY, arch),
+        pins,
+        signal,
+        ...(input.fetch ? { fetch: input.fetch } : {}),
+        ...(input.extract ? { extract: input.extract } : {}),
+      }),
+    catch: (error) =>
+      new WindowsLiveControlStagingError({
+        arch,
+        detail: error instanceof Error ? error.message : String(error),
+      }),
+  });
+  yield* Effect.log(
+    `[desktop-artifact] Staged the Persi Jarvis helper for Windows ${arch} with sherpa-onnx ${pins[arch].version} (${speech.downloaded ? "downloaded" : "cached"}).`,
+  );
+  return true;
+});
+
 export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (input: {
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
@@ -3148,7 +3322,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   // Used when neither STUDIO_DESKTOP_UPDATE_REPOSITORY nor GITHUB_REPOSITORY
   // names the release feed, normally the checkout's github.com origin.
   fallbackUpdateRepository?: string,
+  // Windows only: true when stageLiveControlWindows staged the Persi Jarvis helper. Only then
+  // does the package list resources/jarvis and sign its two libraries.
+  windowsLiveControl = false,
 ) {
+  const jarvisHelper = platform === "win" && windowsLiveControl;
   const buildConfig: Record<string, unknown> = {
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version, platform),
@@ -3164,6 +3342,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         : platform === "linux"
           ? LINUX_FILE_EXCLUSIONS
           : []),
+      ...(jarvisHelper ? WINDOWS_LIVE_CONTROL_FILE_EXCLUSIONS : []),
     ],
     directories: {
       buildResources: "apps/desktop/resources",
@@ -3185,6 +3364,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
+      ...(jarvisHelper ? WINDOWS_LIVE_CONTROL_EXTRA_RESOURCES : []),
     ],
   };
   const updateChannel = resolveDesktopUpdateChannel(version);
@@ -3407,6 +3587,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       // The installer registers the type; nightly and preview builds share
       // the install folder and must not take a double-click from the stable app.
       ...(isDefaultOpenerBuild(version) ? { fileAssociations: WHITEBOARD_FILE_ASSOCIATIONS } : {}),
+      // electron-builder signs only .exe files by default. Smart App Control checks DLLs too, so
+      // the helper's two libraries are signed by exact name; Electron's own DLLs stay as shipped.
+      ...(jarvisHelper ? { signExts: [...WINDOWS_LIVE_CONTROL_SIGN_EXTS] } : {}),
     };
     if (signed) {
       winConfig.azureSignOptions = yield* AzureTrustedSigningOptionsConfig;
@@ -3739,6 +3922,10 @@ export const validateWindowsPackagedPayload = Effect.fn(
   // directory is named studio-<version>-linux-<arch>.
   readonly appVersion: string;
   readonly expectWslRuntime?: boolean;
+  // True when stageLiveControlWindows staged the Persi Jarvis helper: resources/jarvis must hold
+  // every helper file and nothing else. False (the default): resources/jarvis must not exist
+  // (AC-01).
+  readonly expectJarvisHelper?: boolean;
   readonly fileLimit?: number;
   readonly verbose?: boolean;
 }) {
@@ -3771,6 +3958,46 @@ export const validateWindowsPackagedPayload = Effect.fn(
   }
 
   const resourcesDir = path.join(packagedAppDir, "resources");
+
+  const jarvisDir = path.join(resourcesDir, WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY);
+  const jarvisPath = (entry: string) => `${WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY}/${entry}`;
+  const jarvisExists = yield* fs.exists(jarvisDir).pipe(Effect.orElseSucceed(() => false));
+  const jarvisEntries = jarvisExists
+    ? yield* fs.readDirectory(jarvisDir).pipe(Effect.orElseSucceed(() => [] as string[]))
+    : [];
+  if (input.expectJarvisHelper === true) {
+    const missing: string[] = [];
+    for (const file of WINDOWS_LIVE_CONTROL_FILES) {
+      if (!(yield* isFile(path.join(jarvisDir, file)))) missing.push(jarvisPath(file));
+    }
+    if (missing.length > 0) {
+      return yield* new WindowsPackagedPayloadValidationError({
+        reason: "jarvis-helper-missing",
+        packagedAppDir,
+        missingFiles: missing,
+      });
+    }
+    const known = new Set<string>(WINDOWS_LIVE_CONTROL_FILES);
+    const extra = jarvisEntries.filter((entry) => !known.has(entry)).toSorted();
+    if (extra.length > 0) {
+      return yield* new WindowsPackagedPayloadValidationError({
+        reason: "jarvis-helper-unexpected",
+        packagedAppDir,
+        missingFiles: extra.map(jarvisPath),
+      });
+    }
+  } else if (jarvisExists) {
+    // Not staged: not one file, not even an empty folder, under resources/jarvis.
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "jarvis-helper-unexpected",
+      packagedAppDir,
+      missingFiles:
+        jarvisEntries.length > 0
+          ? jarvisEntries.toSorted().map(jarvisPath)
+          : [`${WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY}/`],
+    });
+  }
+
   const asarPath = path.join(resourcesDir, WINDOWS_SERVER_ASAR_RESOURCE);
   if (!(yield* fs.exists(asarPath).pipe(Effect.orElseSucceed(() => false)))) {
     return yield* new WindowsPackagedPayloadValidationError({
@@ -4231,6 +4458,15 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     arch: options.arch,
     verbose: options.verbose,
   });
+  // False unless the Windows switch or STUDIO_JARVIS_WINDOWS_HELPER=1 asks for the helper; the
+  // package config and the payload check below follow the same answer.
+  const windowsLiveControl = yield* stageLiveControlWindows({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
       yield* stageLinuxCaptureHelper({
@@ -4394,6 +4630,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
       originRepository,
+      windowsLiveControl,
     ),
     dependencies: stageDependencies,
     devDependencies: {
@@ -4573,6 +4810,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
         platform: options.platform,
         runtimeArchivePath: options.wslRuntime,
       }),
+      expectJarvisHelper: windowsLiveControl,
       verbose: options.verbose,
     });
   }
