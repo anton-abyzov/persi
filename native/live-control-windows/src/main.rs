@@ -10,12 +10,13 @@
 //! stdout and exits, with no pipe and no session, as the Mac helper's `--agent-apps` does.
 //!
 //! Exit codes: 0 after a stop or a listing, 2 when the pipe is missing, the listing cannot be
-//! written or the arguments are wrong.
+//! written or the arguments are wrong, 3 on a Windows older than build 19041 (os.rs), checked
+//! before the pipe opens, as the Mac helper exits with 3 on an older macOS.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use persi_live_control::runtime::{Options as Session, Runtime};
-use persi_live_control::{access, apps, pipe};
+use persi_live_control::{access, apps, os, pipe};
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,6 +26,9 @@ struct Options {
     /// Test only: names the slot 3 transport on stderr, and writes one `permissions` event a
     /// moment after the hello reply while the reader waits, to prove both directions run at once.
     pipe_probe: bool,
+    /// Test only, `--os-build <n>`: the build check reads the lower of this and the real build
+    /// (`os::effective`), so it can make the helper refuse but never let an older Windows run it.
+    os_build: Option<u32>,
 }
 
 fn options() -> Option<Options> {
@@ -33,12 +37,14 @@ fn options() -> Option<Options> {
     let mut options = Options {
         parent_pid: None,
         pipe_probe: false,
+        os_build: None,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--agent" => agent = true,
             "--parent-pid" => options.parent_pid = Some(args.next()?.parse().ok()?),
             "--pipe-probe" => options.pipe_probe = true,
+            "--os-build" => options.os_build = Some(args.next()?.parse().ok()?),
             _ => return None,
         }
     }
@@ -55,6 +61,10 @@ fn main() {
     let Some(options) = options() else {
         std::process::exit(2)
     };
+    // Before the pipe: an older Windows is refused as the Mac refuses an older macOS.
+    if cfg!(windows) && os::check(|| os::effective(os::build(), options.os_build)).is_err() {
+        std::process::exit(os::EXIT_UNSUPPORTED)
+    }
     let (mut reader, writer, transport) = match pipe::open_from_env() {
         Ok(opened) => opened,
         Err(_) => std::process::exit(2),

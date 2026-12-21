@@ -28,8 +28,14 @@
 //! only proof Windows gives that an injected event was delivered.
 
 /// The hello capabilities this module serves on Windows: takeover, idle and the double Escape
-/// stop through runtime.rs. Not `talkShortcut`: the hooks have no chord filter yet. dispatch.rs
-/// lists only what a module names here.
+/// stop through runtime.rs. dispatch.rs lists only what a module names here.
+///
+/// Not `talkShortcut`. On the Mac it matches the talk chord to the desktop's callback only to
+/// pardon that one press for an open window question (`TakeoverMachine.confirmTalk`); the chord
+/// still pauses work and counts in `inputs` and `presses` there ("talk never overrides
+/// takeover", AgentTests.swift), as it does here ([`key_down`]). winlist.rs retires no window
+/// question on an outside press, so the hooks have no press to pardon. Serving it would also turn
+/// on the shortcut arms of `listen` (speech/mod.rs), which belong to row 6 and its run on a PC.
 pub const CAPABILITIES: &[&str] = &["takeover"];
 
 /// A pointer move counts as the person's once it leaves this many pixels around the anchor.
@@ -203,6 +209,19 @@ impl Takeover {
     }
 }
 
+/// What an untagged key-down the keyboard hook saw is to the takeover rules, or `None` for a held
+/// Escape's auto-repeat. Every other key is the person's, the talk chord's keys included: the
+/// Mac's `TakeoverMachine` pauses work on the talk key and counts it in `inputs` and `presses`
+/// too ("talk never overrides takeover" and "the talk chord never clears the real counters",
+/// AgentTests.swift), so the chord gets no exemption here. Only a physical Escape that is no
+/// repeat counts toward a stop.
+pub fn key_down(vk: u32, repeat: bool, injected: bool) -> Option<Input> {
+    let escape = vk == u32::from(crate::keys::VK_ESCAPE);
+    (!repeat || !escape).then_some(Input::Key {
+        escape: escape && !repeat && !injected,
+    })
+}
+
 /// The helper's clock, in ms with 0.1 ms steps since the helper first read it. Every `t`,
 /// `postT` and `ackT` this helper answers uses it, as the Mac helper uses its uptime clock.
 pub fn helper_time() -> f64 {
@@ -237,7 +256,7 @@ pub use windows_hooks::{Event, Hooks};
 
 #[cfg(windows)]
 mod windows_hooks {
-    use super::{Input, Output, Takeover, helper_time, tagged};
+    use super::{Input, Output, Takeover, helper_time, key_down, tagged};
     use std::cell::RefCell;
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -396,12 +415,11 @@ mod windows_hooks {
                             && (unsafe { GetAsyncKeyState(info.vkCode as i32) } as u16 & 0x8000)
                                 != 0;
                         let injected = info.flags.0 & LLKHF_INJECTED.0 != 0;
-                        let escape = info.vkCode == VK_ESCAPE && !repeat && !injected;
                         if !repeat && let Ok(mut n) = current.shared.hook_downs.lock() {
                             *n += 1;
                         }
-                        if !repeat || info.vkCode != VK_ESCAPE {
-                            current.shared.feed(Input::Key { escape });
+                        if let Some(input) = key_down(info.vkCode, repeat, injected) {
+                            current.shared.feed(input);
                         }
                     }
                     WM_KEYUP | WM_SYSKEYUP => {
@@ -923,6 +941,55 @@ mod tests {
         assert_eq!(m.feed(Input::Click, 200.0), [Output::Takeover]);
         m.forgive();
         assert!(m.paused() && !m.quiet(5000.0));
+    }
+
+    /// Parity row 7, as the Mac's AgentTests.swift asserts it for `TakeoverMachine`.
+    #[test]
+    fn the_talk_chord_pauses_work_and_counts_like_any_key() {
+        // Control+Alt+H, the default talk shortcut, as the hook sees it: three key-downs.
+        const VK_LCONTROL: u32 = 0xA2;
+        const VK_LMENU: u32 = 0xA4;
+        let chord = [VK_LCONTROL, VK_LMENU, u32::from(b'H')];
+        let escape = u32::from(crate::keys::VK_ESCAPE);
+        for injected in [false, true] {
+            let mut m = Takeover::new();
+            m.set_working(true, None);
+            let mut out = Vec::new();
+            for (i, &vk) in chord.iter().enumerate() {
+                let input = key_down(vk, false, injected).expect("every key of the chord counts");
+                out.extend(m.feed(input, 10.0 + i as f64));
+            }
+            assert_eq!(out, [Output::Takeover], "talk never overrides takeover");
+            assert_eq!(
+                (m.inputs, m.presses),
+                (3, 3),
+                "the talk chord never clears the real counters"
+            );
+        }
+        // Escape still counts toward a stop right after the chord.
+        let mut m = Takeover::new();
+        for (i, &vk) in chord.iter().enumerate() {
+            m.feed(key_down(vk, false, false).unwrap(), i as f64);
+        }
+        assert_eq!(
+            m.feed(key_down(escape, false, false).unwrap(), 100.0),
+            [Output::Escape]
+        );
+        assert_eq!(
+            m.feed(key_down(escape, false, false).unwrap(), 200.0),
+            [Output::Stop]
+        );
+        // An injected Escape is a key, never a stop; a held Escape's repeat is nothing; a held
+        // chord key's repeat still counts.
+        assert_eq!(
+            key_down(escape, false, true),
+            Some(Input::Key { escape: false })
+        );
+        assert_eq!(key_down(escape, true, false), None);
+        assert_eq!(
+            key_down(u32::from(b'H'), true, false),
+            Some(Input::Key { escape: false })
+        );
     }
 
     #[test]

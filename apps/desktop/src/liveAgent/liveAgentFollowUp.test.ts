@@ -1,3 +1,4 @@
+import { WINDOWS_FOLDER_EDITOR_APP_IDS } from "@specweave-studio/shared/liveAgent/appNames";
 import {
   LIVE_AGENT_FOLLOW_UP_TTL_MS,
   type FrontWindow,
@@ -6,9 +7,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   RecentTargets,
+  WINDOWS_TITLED_EDITORS,
   answerTarget,
   followUpFact,
   followUpOpen,
+  isWorkspaceApp,
+  sameWindow,
   targetOf,
   workspaceLabel,
   type FollowUpFront,
@@ -32,6 +36,12 @@ function rig() {
 }
 
 const ZED = { name: "Zed", bundleId: "dev.zed.Zed", pid: 42 };
+// The same apps on a PC, by Windows app id (increment 1954).
+const PC_VSCODE = { name: "Visual Studio Code", bundleId: "code.exe", pid: 99 };
+const PC_EDGE = { name: "Microsoft Edge", bundleId: "msedge.exe", pid: 7 };
+const PC_EXPLORER = { name: "File Explorer", bundleId: "explorer.exe", pid: 5 };
+const PC_PYTHON: FrontWindow = { id: 11, title: "main.py - Python Test - Visual Studio Code" };
+const PC_OTHER: FrontWindow = { id: 12, title: "notes.md - Other Project - Visual Studio Code" };
 const TERMINAL = { name: "Terminal", bundleId: "com.apple.Terminal", pid: 31 };
 const ONE_PASSWORD = { name: "1Password", bundleId: "com.1password.1password", pid: 32 };
 
@@ -90,6 +100,58 @@ describe("the follow-up record", () => {
     expect(found.kind).toBe(kind);
     if (found.kind === "ask") expect(found.text).toBe(detail);
     else if (found.kind !== "none") expect(found.target.workspace).toBe(detail);
+  });
+
+  it.each([
+    [
+      "the person's editor, nothing kept",
+      false,
+      front(PC_VSCODE, PC_PYTHON),
+      "focus",
+      "Python Test",
+    ],
+    ["another app, nothing kept", false, front(PC_EDGE, null), "none", null],
+    ["the same editor window as kept", true, front(PC_VSCODE, PC_PYTHON), "focus", "Python Test"],
+    [
+      "the kept editor behind Persi",
+      true,
+      front(PC_VSCODE, PC_PYTHON, false),
+      "recent",
+      "Python Test",
+    ],
+    [
+      "another app the person chose",
+      true,
+      front(PC_EDGE, null),
+      "ask",
+      "In Microsoft Edge or in Python Test?",
+    ],
+    [
+      "another window of the same editor",
+      true,
+      front(PC_VSCODE, PC_OTHER),
+      "ask",
+      "In Other Project or in Python Test?",
+    ],
+  ] as const)("resolves %s on a PC", (_, kept, look, kind, detail) => {
+    const clock = { now: 1_000 };
+    const record = new RecentTargets(() => clock.now, "windows");
+    if (kept) record.confirm(targetOf(PC_VSCODE, PC_PYTHON, null, "windows"));
+    const found = record.resolve(look);
+    expect(found.kind).toBe(kind);
+    if (found.kind === "ask") expect(found.text).toBe(detail);
+    else if (found.kind !== "none") expect(found.target.workspace).toBe(detail);
+  });
+
+  it("keeps the Mac record blind to Windows app ids and the PC record blind to Mac ones", () => {
+    const mac = rig().record;
+    expect(mac.resolve(front(PC_VSCODE, PC_PYTHON)).kind).toBe("none");
+    mac.confirm(targetOf(PC_VSCODE, PC_PYTHON));
+    expect(mac.latest()).toBeNull();
+    const pc = new RecentTargets(() => 1_000, "windows");
+    expect(pc.resolve(front(VSCODE, PYTHON)).kind).toBe("none");
+    pc.confirm(targetOf(VSCODE, PYTHON, null, "windows"));
+    expect(pc.latest()).toBeNull();
   });
 
   it("never guesses between two windows it cannot tell apart", () => {
@@ -241,6 +303,45 @@ describe("follow-up words and facts", () => {
   });
 
   it.each([
+    ["code.exe", "main.py - Python Test - Visual Studio Code", "Python Test"],
+    ["Code.exe", "\u25cf main.py - Python Test - Visual Studio Code", "Python Test"],
+    ["code---insiders.exe", "main.py - Python Test - Visual Studio Code - Insiders", "Python Test"],
+    ["cursor.exe", "main.py - Python Test - Cursor", "Python Test"],
+    ["windsurf.exe", "Python Test (Workspace) - Windsurf", "Python Test"],
+    ["vscodium.exe", "Welcome - VSCodium", null],
+    ["code.exe", "Visual Studio Code", null],
+    ["explorer.exe", "Chapter 3 - File Explorer", "Chapter 3"],
+    ["explorer.exe", "Chapter 3", "Chapter 3"],
+    // The full path in the title bar: only the folder's own name, never the path.
+    ["explorer.exe", "C:\\Users\\someone\\Documents\\Chapter 3", "Chapter 3"],
+    ["msedge.exe", "Python Test - Docs - Microsoft Edge", null],
+    // A Mac id reads nothing on a PC.
+    ["com.microsoft.VSCode", "main.py - Python Test - Visual Studio Code", null],
+    ["com.apple.finder", "Chapter 3", null],
+  ])("reads the workspace of %s %j on a PC", (id, title, label) => {
+    expect(workspaceLabel(id, title, "windows")).toBe(label);
+  });
+
+  it("keeps the Mac reading of Windows app ids as it was", () => {
+    expect(workspaceLabel("code.exe", "main.py - Python Test - Visual Studio Code")).toBeNull();
+    expect(workspaceLabel("explorer.exe", "Chapter 3")).toBeNull();
+    expect(isWorkspaceApp("code.exe")).toBe(false);
+    expect(isWorkspaceApp("com.microsoft.VSCode")).toBe(true);
+    expect(isWorkspaceApp("com.apple.finder")).toBe(true);
+  });
+
+  it("names a PC's folder editors and File Explorer as workspace apps by their Windows ids", () => {
+    for (const id of WINDOWS_TITLED_EDITORS) {
+      expect(WINDOWS_FOLDER_EDITOR_APP_IDS.has(id), id).toBe(true);
+      expect(isWorkspaceApp(id, "windows"), id).toBe(true);
+    }
+    for (const id of ["zed.exe", "sublime-text.exe", "idea64.exe", "pycharm64.exe", "explorer.exe"])
+      expect(isWorkspaceApp(id, "windows"), id).toBe(true);
+    for (const id of ["msedge.exe", "notepad.exe", "com.microsoft.VSCode", "com.apple.finder"])
+      expect(isWorkspaceApp(id, "windows"), id).toBe(false);
+  });
+
+  it.each([
     ["Python Test", "Python Test"],
     ["in Visual Studio Code", "Python Test"],
     ["VS Code", "Python Test"],
@@ -302,5 +403,33 @@ describe("follow-up words and facts", () => {
       source: "recent",
       agoS: 0,
     });
+  });
+
+  it("names the workspace only for the window in the picture on a PC", () => {
+    const target = targetOf(PC_VSCODE, PC_PYTHON, null, "windows");
+    expect(target.workspace).toBe("Python Test");
+    expect(followUpFact(target, "recent", 0, 42_400, PC_VSCODE, PC_PYTHON, "windows")).toEqual({
+      app: "Visual Studio Code",
+      workspace: "Python Test",
+      source: "recent",
+      agoS: 42,
+    });
+    expect(followUpFact(target, "recent", 0, 1_000, PC_VSCODE, PC_OTHER, "windows")).toEqual({
+      app: "Visual Studio Code",
+      source: "recent",
+      agoS: 1,
+    });
+    expect(sameWindow(target, { ...PC_VSCODE, pid: 100 }, PC_OTHER, "windows")).toBe(false);
+    // A folder Persi opened on a PC is kept by its last name only, after a backslash too.
+    const opened = targetOf(
+      PC_EXPLORER,
+      { id: 11, title: "" },
+      "C:\\Users\\someone\\code\\python-test\\",
+      "windows",
+    );
+    expect(opened.workspace).toBe("python-test");
+    expect(
+      followUpFact(opened, "recent", 0, 0, PC_EXPLORER, { id: 11, title: "" }, "windows"),
+    ).toEqual({ app: "File Explorer", source: "recent", agoS: 0 });
   });
 });

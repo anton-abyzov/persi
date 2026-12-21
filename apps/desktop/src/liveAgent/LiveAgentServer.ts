@@ -106,6 +106,31 @@ export interface LiveAgentServerDeps {
    * macOS when left out.
    */
   readonly platform?: LiveAgentPlatform;
+  /**
+   * On a PC only: this Windows's build (`windowsBuildOf(os.release())`), or null when unknown. A
+   * known build below `LIVE_AGENT_WINDOWS_MIN_BUILD` turns every status read into `unsupported_os`,
+   * which the setup pages word as the Windows version Persi Jarvis needs and a start refuses as
+   * `not_windows_ready`. Left out, unknown or on macOS, the status is the service's as it came.
+   */
+  readonly windowsBuild?: () => number | null;
+}
+
+/**
+ * The oldest Windows build Persi Jarvis runs on: Windows 10 version 2004 (parity row 1). The
+ * helper refuses an older build itself before its pipe opens (`os.rs`, exit status 3); the status
+ * read below only lets the setup pages say why.
+ */
+export const LIVE_AGENT_WINDOWS_MIN_BUILD = 19041;
+
+/**
+ * The build in a Windows `os.release()` ("10.0.19045" is 19045), or null for any other form. Node
+ * reads it with `RtlGetVersion` (libuv `uv_os_uname`), so it is the real build, never the older one
+ * a process without a manifest is shown. Call it on a PC only: a Mac kernel release has this form
+ * too.
+ */
+export function windowsBuildOf(release: string): number | null {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,6})$/.exec(release.trim());
+  return match ? Number(match[3]) : null;
 }
 
 type Result<T> = LiveAgentBridgeResult<T>;
@@ -399,9 +424,10 @@ export class LiveAgentServer {
 
   /**
    * With `about`, the service runs its full grant check for that session in that mode and names
-   * the session only while the check passes now (H5); without it, a plain readiness read.
+   * the session only while the check passes now (H5); without it, a plain readiness read. On a PC
+   * older than `LIVE_AGENT_WINDOWS_MIN_BUILD` it is never ready, for `unsupported_os`.
    */
-  status(
+  async status(
     signal?: AbortSignal,
     about?: { readonly session: string; readonly mode: LiveAgentMode },
   ): Promise<Result<LiveAgentStatus>> {
@@ -409,7 +435,17 @@ export class LiveAgentServer {
       about === undefined
         ? LIVE_AGENT_ROUTES.status
         : `${LIVE_AGENT_ROUTES.status}?${new URLSearchParams({ session: about.session, mode: about.mode }).toString()}`;
-    return this.#json(route, { method: "GET" }, parseStatusResponse, signal);
+    const result = await this.#json(route, { method: "GET" }, parseStatusResponse, signal);
+    if (!result.ok || !this.#olderWindows()) return result;
+    // Before any other reason: no setup step makes an older Windows run the helper.
+    return { ok: true, value: { ...result.value, ready: false, reason: "unsupported_os" } };
+  }
+
+  /** A PC whose known build is older than the helper runs on. */
+  #olderWindows(): boolean {
+    if (this.#platform !== "windows") return false;
+    const build = this.#deps.windowsBuild?.() ?? null;
+    return build !== null && build < LIVE_AGENT_WINDOWS_MIN_BUILD;
   }
 
   /**

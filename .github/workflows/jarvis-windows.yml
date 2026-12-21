@@ -190,7 +190,7 @@ jobs:
           $report = Join-Path $env:RUNNER_TEMP 'jarvis-pipe.json'
           node node_modules/vite-plus/bin/vp test run apps/desktop/src/liveAgent/windowsPipe.test.ts --reporter=verbose --reporter=json --outputFile.json=$report
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node -e "const r=require(process.argv[1]); console.log(JSON.stringify({passed:r.numPassedTests,skipped:r.numPendingTests+r.numTodoTests,failed:r.numFailedTests})); if (r.numFailedTests||r.numPendingTests||r.numTodoTests||r.numPassedTests<6) process.exit(1)" $report
+          node -e "const r=require(process.argv[1]); console.log(JSON.stringify({passed:r.numPassedTests,skipped:r.numPendingTests+r.numTodoTests,failed:r.numFailedTests})); if (r.numFailedTests||r.numPendingTests||r.numTodoTests||r.numPassedTests<8) process.exit(1)" $report
 
       # The release exe as the app runs it: hello, permissions, start, observe, a click and a type
       # in a scratch window the script creates, state, cancel, then stdin closed and the exit
@@ -336,8 +336,9 @@ jobs:
   # x64 job passed on it. Persi Jarvis is turned on in this job's checkout only; the repository keeps
   # the switch off. Unsigned and without secrets: no signing, no publish step, nothing attached to
   # a release, and a pull request style version, so the build writes no update feed. No caches:
-  # every binary is built here. The artifact (the zipped app folder, SHA256SUMS.txt, commit.txt and
-  # the checker the PC runs) is kept 7 days. See scripts/desktop-e2e/jarvis-windows-test-package.md.
+  # every binary is built here. The artifact (the zipped app folder, jarvis-tests.zip with what Part
+  # A of the parity run needs on a PC without Rust or a checkout, SHA256SUMS.txt, commit.txt and the
+  # checker the PC runs) is kept 7 days. See scripts/desktop-e2e/jarvis-windows-test-package.md.
   test-package:
     name: Test package (windows-2025, x64, Persi Jarvis on)
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_package == true }}
@@ -443,6 +444,41 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "persi-live-control.exe sha256 $((Get-FileHash -Algorithm SHA256 -LiteralPath $env:HELPER_EXE).Hash.ToLowerInvariant())"
 
+      # Part A of the run plan runs on the PC what the x64 job ran here: each tests/desktop_*.rs
+      # file and speech as the debug test executables cargo builds (they copy themselves for their
+      # scratch apps and read nothing from the source tree), and the scratch window of A4, compiled
+      # by Windows PowerShell 5.1 Add-Type as the self-test compiles its own and started once here.
+      - name: Build the test executables and the scratch window
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'jarvis-test-bin'
+          New-Item -ItemType Directory -Path $bin | Out-Null
+          $names = @(Get-ChildItem native/live-control-windows/tests -Filter 'desktop_*.rs' | ForEach-Object { $_.BaseName } | Sort-Object) + 'speech'
+          $cargo = @('test', '--locked', '--no-run', '--manifest-path', $env:CRATE, '--target', 'x86_64-pc-windows-msvc', '--message-format=json')
+          foreach ($name in $names) { $cargo += @('--test', $name) }
+          $messages = & cargo @cargo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($line in $messages) {
+            if (-not $line.StartsWith('{')) { continue }
+            $m = $line | ConvertFrom-Json
+            if ($m.reason -eq 'compiler-artifact' -and $m.executable -and ($m.target.kind -contains 'test') -and ($names -contains $m.target.name)) {
+              Copy-Item -LiteralPath $m.executable -Destination (Join-Path $bin "$($m.target.name).exe")
+            }
+          }
+          foreach ($name in $names) { if (-not (Test-Path -LiteralPath (Join-Path $bin "$name.exe"))) { Write-Error "cargo built no test executable for $name"; exit 1 } }
+          $env:PERSI_PARITY_SRC = (Resolve-Path scripts/desktop-e2e/jarvis-windows-parity-scratch.cs).Path
+          $env:PERSI_PARITY_EXE = Join-Path $bin 'persi-parity-scratch.exe'
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command 'Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:PERSI_PARITY_SRC)) -ReferencedAssemblies System,System.Windows.Forms,System.Drawing -OutputAssembly $env:PERSI_PARITY_EXE -OutputType WindowsApplication'
+          if (-not (Test-Path -LiteralPath $env:PERSI_PARITY_EXE)) { Write-Error 'The scratch window did not compile'; exit 1 }
+          $window = Start-Process -FilePath $env:PERSI_PARITY_EXE -ArgumentList 'persi-parity-scratch-ci', '40', '40' -PassThru
+          $deadline = (Get-Date).AddSeconds(15)
+          while ($window.MainWindowHandle -eq 0 -and -not $window.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200; $window.Refresh() }
+          $title = $window.MainWindowTitle
+          if (-not $window.HasExited) { $null = $window.CloseMainWindow(); if (-not $window.WaitForExit(5000)) { $window.Kill() } }
+          if ($title -notlike 'persi-parity-scratch-ci*') { Write-Error "The scratch window did not open (title '$title')"; exit 1 }
+          "The scratch window opened as '$title' and closed."
+          Get-ChildItem -LiteralPath $bin | Format-Table Name, Length
+
       # The build of desktop-windows-unsigned.yml with --target zip: the app folder electron-builder
       # packs, zipped, and no installer, so the package runs from a folder and cannot replace or
       # update an installed Persi. The build stages the helper built above (REUSE) with the pinned
@@ -474,8 +510,14 @@ jobs:
           Copy-Item -LiteralPath scripts/desktop-e2e/jarvis-windows-test-package.ps1, scripts/desktop-e2e/jarvis-windows-test-package.md -Destination $package
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $app)
+          # The tests apart from the app: staged (the script loads the self-test with plain Node from
+          # there), zipped as jarvis-tests.zip, and listed as tests/<path>.
+          $tests = Join-Path $env:RUNNER_TEMP 'persi-jarvis-tests'
+          node scripts/desktop-e2e/jarvis-windows-test-package.mjs tests --bin (Join-Path $env:RUNNER_TEMP 'jarvis-test-bin') --out $tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($tests, (Join-Path $package 'jarvis-tests.zip'))
           $run = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID (attempt $env:GITHUB_RUN_ATTEMPT)"
-          node scripts/desktop-e2e/jarvis-windows-test-package.mjs manifest --app $app --helper $env:HELPER_EXE --package $package --commit $env:GITHUB_SHA --ref $env:GITHUB_REF --version $env:VERSION --run $run | Tee-Object -FilePath "$env:RUNNER_TEMP\jarvis-package.json"
+          node scripts/desktop-e2e/jarvis-windows-test-package.mjs manifest --app $app --tests $tests --helper $env:HELPER_EXE --package $package --commit $env:GITHUB_SHA --ref $env:GITHUB_REF --version $env:VERSION --run $run | Tee-Object -FilePath "$env:RUNNER_TEMP\jarvis-package.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # build.rs embeds app.manifest: the helper runs as the person (no elevation, no uiAccess)
@@ -503,7 +545,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # The check the PC runs, under Windows PowerShell 5.1, on copies of the artifact folder: the
-      # package passes, and a changed zip, a changed app file hash and an unlisted app file each fail.
+      # package passes, and a changed zip, a changed app file hash, an unlisted app file, a changed
+      # tests zip and an unlisted test file each fail.
       - name: Check the package as the PC will
         shell: pwsh
         run: |
@@ -522,6 +565,8 @@ jobs:
             'changed-zip' = { param($copy) [System.IO.File]::AppendAllText((Get-ChildItem -LiteralPath $copy -Filter 'Persi-*.zip').FullName, 'x') }
             'changed-hash' = { param($copy) $sums = Join-Path $copy 'SHA256SUMS.txt'; $lines = Get-Content -LiteralPath $sums | ForEach-Object { if ($_.EndsWith('  app/SpecWithCode.exe')) { ('0' * 64) + '  app/SpecWithCode.exe' } else { $_ } }; Set-Content -LiteralPath $sums -Value $lines }
             'unlisted-file' = { param($copy) $sums = Join-Path $copy 'SHA256SUMS.txt'; $lines = Get-Content -LiteralPath $sums | Where-Object { -not $_.EndsWith('  app/resources/jarvis/onnxruntime.dll') }; Set-Content -LiteralPath $sums -Value $lines }
+            'changed-tests-zip' = { param($copy) [System.IO.File]::AppendAllText((Join-Path $copy 'jarvis-tests.zip'), 'x') }
+            'unlisted-test-file' = { param($copy) $sums = Join-Path $copy 'SHA256SUMS.txt'; $lines = Get-Content -LiteralPath $sums | Where-Object { -not $_.EndsWith('  tests/bin/desktop_input.exe') }; Set-Content -LiteralPath $sums -Value $lines }
           }
           foreach ($name in $changes.Keys) {
             if ((Invoke-Check $name $changes[$name]) -eq 0) { Write-Error "The check passed a package with a $name"; exit 1 }
@@ -551,6 +596,8 @@ jobs:
             "| SHA-256 of $($summary.zip) | ``$($summary.zipSha256)`` |"
             "| SHA-256 of the helper | ``$($summary.helperSha256)`` |"
             "| Files in the app | $($summary.appFiles) ($($summary.appBytes) bytes) |"
+            "| SHA-256 of jarvis-tests.zip | ``$($summary.testsZipSha256)`` |"
+            "| Test files | $($summary.testFiles) |"
           ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
 
       - name: Upload the test package

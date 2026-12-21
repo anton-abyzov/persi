@@ -53,6 +53,9 @@ const {
 } = await import("./LiveAgentSession.ts");
 const { makeLiveAgentSettingsBridge } = await import("./liveAgentSettingsBridge.ts");
 const { localSpeechModelFolder, localSpeechModelFolderOn } = await import("./localSpeechModel.ts");
+const { RecentTargets } = await import("./liveAgentFollowUp.ts");
+const { LiveAgentServer, LIVE_AGENT_WINDOWS_MIN_BUILD, windowsBuildOf } =
+  await import("./LiveAgentServer.ts");
 const { liveAgentMenuItemShown } = await import("../window/DesktopApplicationMenu.ts");
 
 const PC_MODEL_FOLDER =
@@ -190,12 +193,14 @@ function rig(options: {
   capabilities?: readonly LiveAgentCapability[];
   answers?: Partial<Record<HelperReplyOp, Answer>>;
   home?: string;
+  followUp?: InstanceType<typeof RecentTargets>;
+  clock?: { now: number };
 }) {
   const sent: HelperRequestBody[] = [];
   const rows: unknown[] = [];
   const turnRequests: LiveAgentTurnRequest[] = [];
   const scripts = [...(options.turns ?? [])];
-  const clock = { now: 1_000 };
+  const clock = options.clock ?? { now: 1_000 };
   const front = { name: NOTES.name, bundleId: NOTES.bundleId };
   const answers: Partial<Record<HelperReplyOp, Answer>> = {
     observe: options.observe ?? (() => look(front)),
@@ -256,6 +261,7 @@ function rig(options: {
       lost: vi.fn(),
       modeChanged: vi.fn(),
       requestId: () => "request-0001",
+      ...(options.followUp === undefined ? {} : { followUp: options.followUp }),
       ...(options.platform === undefined ? {} : { platform: options.platform }),
       ...(options.home === undefined
         ? {}
@@ -507,6 +513,222 @@ describe("the loop plans and checks for the helper's platform", () => {
   });
 });
 
+// Parity row 23: the loop hands its platform to every follow-up reading, so a PC's editor and
+// File Explorer windows give their workspace through the loop as they do in the pure functions.
+describe("the loop keeps and hands on a PC's follow-up workspace", () => {
+  const EDITOR = { name: "Visual Studio Code", bundleId: "code.exe", pid: 99 };
+  const PYTHON = {
+    id: 11,
+    title: "main.py - Python Test - Visual Studio Code",
+    frame: { x: 0, y: 40, w: 1280, h: 760 },
+  };
+  const EXPLORER = { name: "File Explorer", bundleId: "explorer.exe", pid: 31 };
+  const EDGE_FRONT = {
+    app: { name: "Microsoft Edge", bundleId: "msedge.exe", pid: 7 },
+    window: { id: 5, title: "Start - Microsoft Edge", frame: { x: 0, y: 40, w: 1280, h: 760 } },
+  };
+  const APPS = [
+    { bundleId: "code.exe", names: ["Visual Studio Code", "Code"], running: false },
+    { bundleId: "msedge.exe", names: ["Microsoft Edge"], running: true },
+    { bundleId: "explorer.exe", names: ["File Explorer"], running: true },
+  ];
+
+  /** A PC whose front window follows each open; `screen` is what the person has in front. */
+  function followRig(
+    capabilities: readonly LiveAgentCapability[],
+    options: {
+      visibleWindows?: readonly number[];
+      answers?: Partial<Record<HelperReplyOp, Answer>>;
+      turns?: Script[];
+    } = {},
+  ) {
+    const clock = { now: 1_000 };
+    const record = new RecentTargets(() => clock.now, "windows");
+    let t = 40;
+    let screen: { app: typeof EDITOR; window: typeof PYTHON } = EDGE_FRONT;
+    const frame = () =>
+      look(screen.app, {
+        t: ++t,
+        obs: `obs-${t}`,
+        app: screen.app,
+        window: screen.window,
+        ...(options.visibleWindows && screen.app === EDITOR
+          ? { visibleWindows: options.visibleWindows }
+          : {}),
+      });
+    const r = rig({
+      platform: "windows",
+      capabilities,
+      clock,
+      followUp: record,
+      home: "C:\\Users\\alice",
+      turns: options.turns ?? [reply('say "Opening Chapter 3."', "done")],
+      answers: {
+        apps: () => ({ generation: 1, apps: APPS }),
+        folders: () => ({ folders: [], complete: true }),
+        observe: () => frame(),
+        facts: () => {
+          const { frame: _f, elements: _e, controlsComplete: _c, ...facts } = frame();
+          return facts;
+        },
+        act: (body) => {
+          if (body.op !== "act") return { outcome: "done", t: 20 };
+          const command = body.command;
+          if (command.verb === "open" && command.name === EDITOR.bundleId) {
+            screen = { app: EDITOR, window: PYTHON };
+            return {
+              outcome: "done",
+              t: 20,
+              opened: { pid: EDITOR.pid, bundleId: EDITOR.bundleId },
+            };
+          }
+          if (command.verb === "openFolder") {
+            // The title names another folder: only the opened path can give "Downloads".
+            screen = {
+              app: EXPLORER,
+              window: { ...PYTHON, id: 21, title: "Home - File Explorer" },
+            };
+            return {
+              outcome: "done",
+              t: 20,
+              opened: { pid: EXPLORER.pid, bundleId: EXPLORER.bundleId },
+            };
+          }
+          return { outcome: "done", t: 20 };
+        },
+        ...options.answers,
+      },
+    });
+    const ended = (n: number) => vi.waitFor(() => expect(r.rows).toHaveLength(n));
+    const show = (app: typeof EDITOR, window: typeof PYTHON) => {
+      screen = { app, window };
+    };
+    return { ...r, record, ended, show };
+  }
+
+  it.each([
+    ["the quick open", ["apps", "folders", "facts", "waitTarget", "openContext"]],
+    ["no quick open", ["apps", "folders", "facts", "waitTarget"]],
+  ] as const)(
+    "keeps the workspace of the PC editor it opened, with %s, and plans the next request in it",
+    async (_, capabilities) => {
+      const r = followRig(capabilities);
+      r.typed("Open Visual Studio Code");
+      await r.ended(1);
+      expect(r.acts()).toEqual([{ verb: "open", name: "code.exe" }]);
+      expect(r.record.latest()?.target).toMatchObject({
+        bundleId: "code.exe",
+        windowId: 11,
+        workspace: "Python Test",
+      });
+      r.typed("Open Chapter 3");
+      await vi.waitFor(() => expect(r.turnRequests).toHaveLength(1));
+      expect(r.turnRequests[0]).toMatchObject({
+        task: "Open Chapter 3",
+        platform: "windows",
+        followUp: { app: "Visual Studio Code", workspace: "Python Test", source: "focus" },
+      });
+      r.loop.close();
+    },
+  );
+
+  it("keeps only the last folder name of a backslash path it opened in File Explorer", async () => {
+    const r = followRig(["apps", "folders", "facts"]);
+    r.typed("open my downloads folder");
+    await r.ended(1);
+    expect(r.acts()).toEqual([
+      { verb: "openFolder", path: "C:\\Users\\alice\\Downloads", app: null },
+    ]);
+    const target = r.record.latest()?.target;
+    expect(target).toMatchObject({
+      bundleId: "explorer.exe",
+      windowId: 21,
+      workspace: "Downloads",
+    });
+    // Never the path: no drive, no profile name.
+    expect(JSON.stringify(target)).not.toMatch(/alice|C:/);
+    r.loop.close();
+  });
+
+  it("keeps the workspace of the PC editor window a window command brought forward", async () => {
+    const r = followRig(["focusFrame", "windowTargets", "showInput"], {
+      answers: {
+        windowTargets: () => {
+          r.show(EDITOR, PYTHON);
+          return {
+            persi: false,
+            reply: false,
+            windows: [{ app: EDITOR, windowId: PYTHON.id, more: false }],
+          };
+        },
+        selectWindow: () => ({ selected: true }),
+      },
+    });
+    r.typed("Make the Visual Studio Code window bigger");
+    await r.ended(1);
+    expect(r.sent.filter((body) => body.op === "selectWindow")).toHaveLength(1);
+    expect(r.record.latest()?.target).toMatchObject({
+      bundleId: "code.exe",
+      windowId: 11,
+      workspace: "Python Test",
+    });
+    r.loop.close();
+  });
+
+  it("names the workspace of a cold-launched PC editor once the person picks it", async () => {
+    // A cold launch proved the editor before its window showed: app only, no workspace.
+    const r = followRig(["apps", "folders", "facts", "waitTarget", "openContext"], {
+      visibleWindows: [PYTHON.id],
+      turns: [reply("click 600 400", "done")],
+    });
+    r.record.confirm({
+      app: EDITOR.name,
+      bundleId: EDITOR.bundleId,
+      pid: EDITOR.pid,
+      windowId: null,
+      workspace: null,
+    });
+    r.typed("Open Chapter 3");
+    await vi.waitFor(() =>
+      expect(r.says()).toEqual(["In Microsoft Edge or in Visual Studio Code?"]),
+    );
+    r.typed("Visual Studio Code");
+    await r.ended(2);
+    // Brought forward by its Windows id; its one window here names the workspace.
+    expect(r.acts()[0]).toEqual({ verb: "open", name: "code.exe" });
+    expect(r.turnRequests[0]).toMatchObject({
+      task: "Open Chapter 3",
+      followUp: { app: "Visual Studio Code", workspace: "Python Test", source: "recent" },
+    });
+    // The follow-up that succeeded keeps the window with the workspace its title gave.
+    expect(r.rows[1]).toMatchObject({ outcome: "done" });
+    expect(r.record.latest()?.target).toMatchObject({ windowId: 11, workspace: "Python Test" });
+    r.loop.close();
+  });
+
+  it("knows the kept PC editor window by its workspace after the editor restarted", async () => {
+    const r = followRig(["apps", "folders", "facts", "waitTarget", "openContext"]);
+    // The kept window's process is gone: only the workspace in the title can match it.
+    r.record.confirm({
+      app: EDITOR.name,
+      bundleId: EDITOR.bundleId,
+      pid: 98,
+      windowId: 7,
+      workspace: "Python Test",
+    });
+    r.typed("Open Chapter 3");
+    await vi.waitFor(() => expect(r.says()).toEqual(["In Microsoft Edge or in Python Test?"]));
+    r.typed("Python Test");
+    await vi.waitFor(() => expect(r.turnRequests).toHaveLength(1));
+    expect(r.says().join(" ")).not.toMatch(/Bring the/);
+    expect(r.turnRequests[0]).toMatchObject({
+      task: "Open Chapter 3",
+      followUp: { workspace: "Python Test", source: "recent" },
+    });
+    r.loop.close();
+  });
+});
+
 // The session -------------------------------------------------------------------------------
 
 const PC = {
@@ -534,11 +756,88 @@ function sessionOn(host: typeof PC | typeof MAC) {
   });
 }
 
+/** A ready status from this machine's service, read through the desktop's server client. */
+const READY = {
+  enabled: true,
+  ready: true,
+  provider: "openai",
+  model: "test-model",
+  mode: "act",
+  decider: "off",
+  recipients: ["OpenAI"],
+  spentUsd: 0,
+  capUsd: 2,
+  session: null,
+};
+
+function serverOn(platform: LiveAgentPlatform | undefined, build: number | null) {
+  return new LiveAgentServer({
+    place: async () => ({ httpBaseUrl: new URL("http://127.0.0.1:3773"), proof: "test-proof" }),
+    token: async () => "test-token",
+    fetch: async () =>
+      new Response(JSON.stringify(READY), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    ...(platform === undefined ? {} : { platform }),
+    windowsBuild: () => build,
+  });
+}
+
 describe("the session names a PC that is not ready", () => {
   it("answers not_windows_ready for unsupported_os on a PC, and not_macos on a Mac", async () => {
     expect(await sessionOn(PC).start()).toEqual({ ok: false, error: "not_windows_ready" });
     expect(await sessionOn(MAC).start()).toEqual({ ok: false, error: "not_macos" });
     expect(spawn).not.toHaveBeenCalled();
+  });
+
+  // Parity row 1: the helper refuses a build before 19041 (exit 3); the status read says why, so
+  // setup shows "needs Windows 10 version 2004 or later" and a start refuses as not ready.
+  it("reads a PC older than build 19041 as unsupported_os, and leaves a Mac's status alone", async () => {
+    expect(LIVE_AGENT_WINDOWS_MIN_BUILD).toBe(19041);
+    for (const [build, ready] of [
+      [18363, false],
+      [19040, false],
+      [19041, true],
+      [26100, true],
+      // Unknown: the helper's own check decides, as it does for every build.
+      [null, true],
+    ] as const) {
+      const status = await serverOn("windows", build).status();
+      expect(status, String(build)).toEqual({
+        ok: true,
+        value: ready ? READY : { ...READY, ready: false, reason: "unsupported_os" },
+      });
+    }
+    // macOS never reads a Windows build, whatever it is given.
+    expect(await serverOn(undefined, 19040).status()).toEqual({ ok: true, value: READY });
+    expect(await serverOn("macos", 19040).status()).toEqual({ ok: true, value: READY });
+  });
+
+  it("refuses a start on a PC whose status reads as an older Windows", async () => {
+    const reader = serverOn("windows", 19040);
+    spawn.mockReset();
+    const sessions = new LiveAgentSessions({
+      host: PC as never,
+      server: {
+        getConfig: async () => ({ ok: true, value: config }),
+        status: (signal?: AbortSignal) => reader.status(signal),
+      } as never,
+      notify: () => undefined,
+      record: () => undefined,
+      after: () => () => undefined,
+    });
+    expect(await sessions.start()).toEqual({ ok: false, error: "not_windows_ready" });
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("takes the build from a Windows release string only", () => {
+    expect(windowsBuildOf("10.0.19041")).toBe(19041);
+    expect(windowsBuildOf("10.0.26100")).toBe(26100);
+    expect(windowsBuildOf("10.0.18363")).toBe(18363);
+    expect(windowsBuildOf(" 10.0.22631\n")).toBe(22631);
+    for (const release of ["", "10.0", "10.0.x", "10.0.19041.1", "Windows 10", "10.0.-1"])
+      expect(windowsBuildOf(release), release).toBeNull();
   });
 
   it("has a PC form of each speech and permission notice, and the Mac forms are unchanged", () => {

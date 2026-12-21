@@ -11,7 +11,10 @@
  */
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Optional local audio, only in a development home.
 import * as NodeFSP from "node:fs/promises";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The PC's real Windows build, read once per status.
+import * as NodeOS from "node:os";
 import { ClientSettingsSchema, DEFAULT_CLIENT_SETTINGS } from "@specweave-studio/contracts";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { computeFontSizeTransition } from "@specweave-studio/shared/liveAgent/jarvisAssistant";
 import {
   isInputCard,
@@ -73,7 +76,7 @@ import { shareableApps } from "./liveAgentApps.ts";
 import { makeVoiceWindowOpener } from "./LiveAgentVoiceWindow.ts";
 import { makePlanVoiceCheck, sayClip } from "./liveAgentPlanVoiceCheck.ts";
 import { makeLiveAgentSettingsBridge } from "./liveAgentSettingsBridge.ts";
-import { LiveAgentServer } from "./LiveAgentServer.ts";
+import { LiveAgentServer, windowsBuildOf } from "./LiveAgentServer.ts";
 import { LiveAgentSessions, timingLog, type StartResult } from "./LiveAgentSession.ts";
 import { localSpeechModelFolderOn } from "./localSpeechModel.ts";
 import { suppressionOwnerOf } from "../snapShot/shortcutSuppression.ts";
@@ -323,17 +326,27 @@ export const make = Effect.gen(function* () {
   const local = yield* DesktopLocalEnvironmentAuth;
   const localService = yield* DesktopLocalService.DesktopLocalService;
   const run = Effect.runPromiseWith(yield* Effect.context<never>());
+  const hostPlatform = yield* HostProcessPlatform;
 
+  // A PC reads its config, consent and grants in the Windows share form, as its service writes
+  // them; only where Persi Jarvis opens there (the build switch on).
+  const serverPlatform =
+    liveAgentPlatformOf(environment.platform) === "windows" &&
+    liveAgentIpcRegistered(environment.platform)
+      ? "windows"
+      : "macos";
   const server = new LiveAgentServer({
     place: () => run(place.pipe(Effect.orElseSucceed(() => null))),
     token: () => run(local.getBearerToken.pipe(Effect.orElseSucceed(() => ""))),
-    // A PC reads its config, consent and grants in the Windows share form, as its service
-    // writes them; only where Persi Jarvis opens there (the build switch on).
-    platform:
-      liveAgentPlatformOf(environment.platform) === "windows" &&
-      liveAgentIpcRegistered(environment.platform)
-        ? "windows"
-        : "macos",
+    platform: serverPlatform,
+    // The real build of this PC: one the helper refuses reads as `unsupported_os`, so setup names
+    // the Windows version Persi Jarvis needs instead of failing to reach the helper. Only a Windows
+    // host (`HostProcessPlatform`) is read, so a test naming win32 on another host reads no build.
+    ...(serverPlatform === "windows"
+      ? {
+          windowsBuild: () => (hostPlatform === "win32" ? windowsBuildOf(NodeOS.release()) : null),
+        }
+      : {}),
   });
   /** The pages that show a session's notes, by the id of their web contents. */
   const notePages = new Set<number>();
