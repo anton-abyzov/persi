@@ -4626,5 +4626,9 @@
         "file": false
       }
     ]
+  },
+  "terminalHostsWindows": {
+    "$comment": "safetyRules.ts WINDOWS_TERMINAL_HOST_APP_IDS, as windowsAppId names them: editors with an integrated terminal, where Persi Jarvis types only while focus is known and is not the terminal. The Windows form of denylist.terminalHostBundleIds.",
+    "appIds": ["code.exe", "code---insiders.exe", "vscodium.exe", "cursor.exe", "windsurf.exe"]
   }
 }

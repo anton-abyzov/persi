@@ -4100,8 +4100,13 @@ export function speechAudioRecipients(
   cloud: boolean = LIVE_AGENT_CLOUD_SPEECH,
   live: boolean = LIVE_AGENT_LIVE_VOICE,
   plan: boolean = LIVE_AGENT_PLAN_VOICE,
+  /**
+   * The helper's platform, as `speechBackendOf` reads it: on Windows only OpenAI transcription
+   * sends audio, since GPT-Live and ChatGPT voice are not offered there.
+   */
+  platform: LiveAgentPlatform = "macos",
 ): readonly string[] {
-  const backend = speechBackendOf(config, cloud, false, live, plan);
+  const backend = speechBackendOf(config, cloud, false, live, plan, platform);
   return backend === "openai-realtime"
     ? ["OpenAI"]
     : backend === "openai-live"
@@ -4143,16 +4148,22 @@ export type LiveAgentSessionRequest =
       readonly mode: LiveAgentMode;
       /** The grant this one replaces in the same panel session: its spend carries over. */
       readonly previous?: string;
+      /**
+       * Sent only by a desktop whose helper's hello said `platform: "windows"`, so the server warms
+       * up with the PC form of the planner prompt. Absent means macOS; no other value is read.
+       */
+      readonly platform?: "windows";
     }
   | { readonly action: "end"; readonly session: string };
 
 export function parseSessionRequest(value: unknown): LiveAgentSessionRequest | null {
   if (!isRecord(value)) return null;
   if (value.action === "start")
-    return keys(value, ["action", "mode"], ["previous"]) &&
+    return keys(value, ["action", "mode"], ["previous", "platform"]) &&
       oneOf(LIVE_AGENT_MODES, value.mode) &&
       (value.previous === undefined ||
-        (typeof value.previous === "string" && SESSION_ID.test(value.previous)))
+        (typeof value.previous === "string" && SESSION_ID.test(value.previous))) &&
+      (value.platform === undefined || value.platform === "windows")
       ? (value as LiveAgentSessionRequest)
       : null;
   if (value.action === "end")
@@ -4316,6 +4327,11 @@ export interface LiveAgentTurnRequest {
    * when no canvas is open. Untrusted names from the app index.
    */
   readonly drawingApps?: readonly string[];
+  /**
+   * Sent only by a desktop whose helper's hello said `platform: "windows"`: the planner writes for
+   * a PC. Absent means macOS; no other value is read, so a Mac desktop never sends it.
+   */
+  readonly platform?: "windows";
 }
 
 /** The t83 abilities a turn may list; `hitTest` and `windowFrame` are desktop-only. */
@@ -4389,12 +4405,13 @@ export function parseTurnRequest(value: unknown): LiveAgentTurnRequest | null {
         "elements",
         "history",
       ],
-      ["feedback", "yielded", "recent", "followUp", "gestures", "drawingApps", "boost"],
+      ["feedback", "yielded", "recent", "followUp", "gestures", "drawingApps", "boost", "platform"],
     )
   )
     return null;
   const { session, turn, of, task, transcripts, speculative, frame, cursor, app, feedback } = value;
   if (value.boost !== undefined && value.boost !== true) return null;
+  if (value.platform !== undefined && value.platform !== "windows") return null;
   if (value.recent !== undefined && !readRecent(value.recent)) return null;
   if (value.followUp !== undefined && !readFollowUp(value.followUp)) return null;
   if (value.yielded !== undefined && value.yielded !== true) return null;
@@ -5084,6 +5101,11 @@ export const LIVE_AGENT_START_REFUSALS = [
   "gate_busy",
   "not_macos",
   "rules_hold",
+  /**
+   * Windows only (increment 1954): this PC's helper answered `unsupported_os` or lacks a base
+   * capability, so a session cannot run here yet. A Mac never answers it.
+   */
+  "not_windows_ready",
 ] as const;
 export type LiveAgentStartRefusal = (typeof LIVE_AGENT_START_REFUSALS)[number];
 
@@ -5137,8 +5159,16 @@ export interface LiveAgentBridge {
   routeCheck?(
     request: LiveAgentRouteCheckRequest,
   ): Promise<LiveAgentBridgeResult<LiveAgentRouteCheckResult>>;
-  /** Local registration state is never written to the server. */
-  getConfig(): Promise<LiveAgentBridgeResult<LiveAgentConfig & { readonly shortcutTaken?: true }>>;
+  /**
+   * Local registration state is never written to the server. `altGrClash`: Windows only, the talk
+   * shortcut is Ctrl+Alt with a key that types a character with AltGr on the active layout. Absent
+   * on macOS and from an older desktop.
+   */
+  getConfig(): Promise<
+    LiveAgentBridgeResult<
+      LiveAgentConfig & { readonly shortcutTaken?: true; readonly altGrClash?: boolean }
+    >
+  >;
   saveConfig(patch: LiveAgentConfigPatch): Promise<LiveAgentBridgeResult<LiveAgentConfig>>;
   status(): Promise<LiveAgentBridgeResult<LiveAgentStatus>>;
   permissions(): Promise<LiveAgentBridgeResult<LiveAgentPermissionReport>>;
