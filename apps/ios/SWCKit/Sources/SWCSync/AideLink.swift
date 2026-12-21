@@ -236,11 +236,15 @@ extension ProjectSummary {
   /// that seat while its machine is still reachable, so an open chat never
   /// changes machines under someone typing, and until the machine's attempt
   /// has ended, so nothing moves on a slow reconnect or in the background;
-  /// otherwise the seat the phone talks to. The move back to a chosen
+  /// otherwise the seat the phone talks to, once that one is connected or
+  /// its attempt has ended. The move back to a chosen
   /// machine is `aideReturnSeat`.
   public func aideSeat(showing shown: ProjectRef?) -> ProjectRef {
-    guard isLinkedAide, let shown, shown != ref, let member = members.first(where: { $0.ref == shown }),
-          !member.showsMachineOffline || member.machineAwaiting else { return ref }
+    guard isLinkedAide, let shown, shown != ref, let member = members.first(where: { $0.ref == shown }) else { return ref }
+    // Its machine is gone, but the seat to move to is still being tried:
+    // wait for that, so the chat moves once, to a machine that answers.
+    let destinationPending = !machineOnline && machineAwaiting
+    guard !member.showsMachineOffline || member.machineAwaiting || destinationPending else { return ref }
     return shown
   }
 

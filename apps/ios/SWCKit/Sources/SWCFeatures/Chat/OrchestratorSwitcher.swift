@@ -27,7 +27,7 @@ struct OrchestratorSwitcher: View {
           let status = Self.detail(member, approvalCode: model.machine(member.ref.environmentId)?.deviceApprovalCode, lead: persi ? Self.persiLead : "Coordinator")
           Button {
             if member.isUnreached { navigate(.connection(member.ref.environmentId)) }
-            else if member.ref != current { navigate(.view(member.ref)) }
+            else if Self.tapOpens(member.ref, current: current, persi: persi, preferred: preferred) { navigate(.view(member.ref)) }
           } label: {
             HStack {
               Image(systemName: "laptopcomputer").foregroundStyle(Color.weave.muted)
@@ -105,6 +105,13 @@ struct OrchestratorSwitcher: View {
         Text("This is a separate project. Opening it keeps both histories intact.")
       }
     }
+  }
+
+  /// Whether a tap on a machine's row does anything. The row already shown
+  /// has nowhere to go, except for a linked Persi whose shown machine is a
+  /// stand-in or automatic's: the tap still makes it the choice (1989).
+  static func tapOpens(_ ref: ProjectRef, current: ProjectRef, persi: Bool, preferred: ProjectRef?) -> Bool {
+    ref != current || (persi && preferred != ref)
   }
 
   static let persiLead = "New chats start here"

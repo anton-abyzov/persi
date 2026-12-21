@@ -250,6 +250,7 @@ public final class LiveEngine: AppEngine {
       for entry in machines.values {
         entry.settlingUntil = nil
         entry.awaitsVerdict = true
+        entry.verdictArmed = false
         entry.verdictDeadline = nil
       }
       scheduleGraceExpiry()
@@ -331,6 +332,7 @@ public final class LiveEngine: AppEngine {
     entry.settlingUntil = entry.record.enabled ? options.now() + options.connectingGrace : nil
     // The attempt may outlast the grace: its verdict is still out.
     entry.awaitsVerdict = entry.record.enabled
+    entry.verdictArmed = false
     entry.verdictDeadline = entry.record.enabled ? options.now() + options.verdictLimit : nil
   }
 
@@ -375,12 +377,20 @@ public final class LiveEngine: AppEngine {
     // Connected, or the attempt really failed: the grace is over for good.
     if status.state == .connected || MachineEntry.isFailure(status) {
       entry.settlingUntil = nil
-      // A socket closed for the background is not a verdict on the machine.
-      if active { entry.awaitsVerdict = false }
+      // A failure is a verdict only on an attempt seen to start since the
+      // app came to the front. A socket closed for the background, or a
+      // failure from before it that arrives late, says nothing.
+      if status.state == .connected || (active && entry.verdictArmed) { entry.awaitsVerdict = false }
     } else if dropped, active {
       // A dropped connection that is reconnecting reads "Connecting" through
       // the grace, as at launch, so a short Wi-Fi blip never says offline.
       startConnectingGrace(entry)
+      scheduleGraceExpiry()
+    }
+    // A new attempt, not a wait between two: its outcome is the verdict. The
+    // deadlines are read again, since an earlier status may have hidden them.
+    if active, !entry.verdictArmed, status.retryAt == nil, status.state == .connecting || status.state == .reconnecting {
+      entry.verdictArmed = true
       scheduleGraceExpiry()
     }
     switch status.state {
@@ -790,6 +800,8 @@ final class MachineEntry {
   /// lost this machine has neither connected nor failed. In the background it
   /// stays set, with no deadline, until the next attempt.
   var awaitsVerdict = false
+  /// The attempt whose outcome ends the wait has been seen to start.
+  var verdictArmed = false
   var verdictDeadline: ContinuousClock.Instant?
   var socket: RpcSocket?
   var permissions: [String]?
@@ -846,7 +858,8 @@ final class MachineEntry {
   /// out, also past the connecting grace. A linked Persi keeps its seat until
   /// then (1989). A machine turned off or waiting for its code never holds.
   func isAwaiting(at now: ContinuousClock.Instant) -> Bool {
-    guard awaitsVerdict, record.enabled, status.state != .connected, approvalCode == nil, !Self.isFailure(status) else { return false }
+    // The last status is not asked: it may be from before the attempt.
+    guard awaitsVerdict, record.enabled, status.state != .connected, approvalCode == nil else { return false }
     return verdictDeadline.map { now < $0 } ?? true
   }
 

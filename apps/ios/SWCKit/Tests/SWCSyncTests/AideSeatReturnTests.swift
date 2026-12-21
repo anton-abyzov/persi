@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import SWCTransport
 @testable import SWCSync
 import SWCWire
 
@@ -122,6 +123,26 @@ import SWCWire
     h.gate.set(.fail)
     #expect(await until { h.engine.machines[env]?.isAwaiting(at: clock.now) == false })
     #expect(h.engine.machines[env]?.status.state != .connected)
+  }
+
+  /// A failure from before the background can arrive after the app is in
+  /// front again. It is not the verdict on the attempt that follows.
+  @Test func aLateFailureFromBeforeTheBackgroundIsNotAVerdict() async throws {
+    let clock = ManualClock()
+    let h = try await connected(clock)
+    defer { h.engine.setActive(false) }
+    h.gate.set(.hang)
+    h.engine.setActive(false)
+    #expect(await until { h.engine.machines[env]?.status.state == .offline })
+    // In front, and the old failure is delivered before the new attempt starts.
+    h.engine.setActive(true)
+    h.engine.statusChanged(env, MachineConnection.Status(state: .offline, lastError: .unreachable("gone"), retryAt: Date()))
+    #expect(h.engine.machines[env]?.isAwaiting(at: clock.now) == true)
+    // The attempt starts, then really fails: that one counts.
+    #expect(await until { h.engine.machines[env]?.verdictArmed == true })
+    #expect(h.engine.machines[env]?.isAwaiting(at: clock.now) == true)
+    h.gate.set(.fail)
+    #expect(await until { h.engine.machines[env]?.isAwaiting(at: clock.now) == false })
   }
 
   @Test func aConnectionAfterResumeEndsTheWait() async throws {

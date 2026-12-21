@@ -199,6 +199,10 @@ final class AppRouter {
   /// False while the app is not in front: a linked Persi's seat never settles
   /// then, since every socket is closed and no machine has been tried.
   @ObservationIgnored var isAppActive = true
+  /// Sends on their way out of each chat's composer; see `beginSend`.
+  private(set) var sendsInFlight: [ChatTarget: Int] = [:]
+  /// How long after a send is through its chat still counts as in use.
+  @ObservationIgnored var sendSettle: Duration = .seconds(3)
   /// The person went back to all projects. Opening a chat ends it, so the
   /// column and the screen beside it are always about the same project.
   var sidebarShowsAllProjects = false
@@ -320,8 +324,8 @@ final class AppRouter {
   /// one is in no list and would fall back to the landing.
   func viewCoordinator(_ ref: ProjectRef, besideThread: Bool) {
     let aide = model?.isAideSeat(ref) == true
-    // An offline seat has no chat to show. Store the seat that answers, so
-    // the chat does not jump to the first one when its machine is back.
+    // An offline seat has no chat to show: store the seat that answers. A
+    // linked Persi goes back to the chosen one by `settleAideSeat`.
     let ref = aide ? model?.project(ref)?.aideSeat(showing: ref) ?? ref : ref
     guard besideThread else { return openExact(aide ? .aide(ref) : .project(ref)) }
     chosenCoordinator = ref
@@ -695,8 +699,27 @@ final class AppRouter {
     let target = ChatTarget.aide(seat)
     if drafts[target]?.contains(where: { !$0.isWhitespace }) == true { return true }
     if attachmentDrafts[target]?.isEmpty == false { return true }
+    // A message on its way out, or pictures still being read: the composer
+    // is already empty and the reply has not started.
+    if sendsInFlight[target, default: 0] > 0 || pendingPhotoBatches[target, default: 0] > 0 { return true }
     guard let session = model.cachedSession(for: target) else { return false }
     return session.showsRunning || session.queuedCount > 0
+  }
+
+  /// A send has left this chat's composer. Until it is through, and for a
+  /// moment after so its reply can start, the chat counts as in use.
+  func beginSend(_ target: ChatTarget) { sendsInFlight[target, default: 0] += 1 }
+
+  func endSend(_ target: ChatTarget) {
+    let finish = { [weak self] in
+      guard let self, let count = self.sendsInFlight[target] else { return }
+      self.sendsInFlight[target] = count > 1 ? count - 1 : nil
+    }
+    guard sendSettle > .zero else { return finish() }
+    Task { [sendSettle] in
+      try? await Task.sleep(for: sendSettle)
+      finish()
+    }
   }
 
   /// Whether a move back to the chosen machine is waiting on a hold. Its

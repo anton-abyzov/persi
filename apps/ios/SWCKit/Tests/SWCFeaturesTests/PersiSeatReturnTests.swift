@@ -138,6 +138,73 @@ struct PersiSeatReturnTests {
     #expect(router.root == .aide(alpha))
   }
 
+  /// Send empties the composer at once, before the message is through and
+  /// before its reply starts: the chat must not leave in between.
+  @Test func aMessageOnItsWayOutHoldsTheReturn() async throws {
+    let seats = [alpha, bravo, zulu]
+    let fleet = try chosen(seats)
+    let router = fleet.router, model = fleet.model
+    try publish(fleet, seats: seats, offline: [alpha])
+    router.drafts[.aide(bravo)] = "Remind me to call"
+    try publish(fleet, seats: seats)
+
+    // As `ChatView.send` does it.
+    router.beginSend(.aide(bravo))
+    router.drafts[.aide(bravo)] = ""
+    #expect(router.aideReturnIsHeld(in: model))
+    router.settleAideSeat(in: model)
+    #expect(router.root == .aide(bravo))
+
+    // Through: it still holds for a moment, so the reply can start.
+    router.sendSettle = .milliseconds(40)
+    router.endSend(.aide(bravo))
+    #expect(router.aideReturnIsHeld(in: model))
+    let session = model.session(for: .aide(bravo))
+    session.isRunning = true
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(router.aideReturnIsHeld(in: model))
+    session.isRunning = false
+    #expect(!router.aideReturnIsHeld(in: model))
+    router.settleAideSeat(in: model)
+    #expect(router.root == .aide(alpha))
+  }
+
+  @Test func picturesBeingReadHoldTheReturn() throws {
+    let seats = [alpha, bravo, zulu]
+    let fleet = try chosen(seats)
+    let router = fleet.router, model = fleet.model
+    try publish(fleet, seats: seats, offline: [alpha])
+    router.beginPhotoBatch(for: .aide(bravo))
+    try publish(fleet, seats: seats)
+    #expect(router.root == .aide(bravo))
+    router.finishPhotoBatch(for: .aide(bravo))
+    router.settleAideSeat(in: model)
+    #expect(router.root == .aide(alpha))
+  }
+
+  /// The stand-in fails while the choice is still being tried: the chat
+  /// waits and moves once, not to the choice and then on again.
+  @Test func aDeadStandInWaitsForTheChoicesAttempt() throws {
+    let seats = [alpha, bravo, zulu]
+    let fleet = try chosen(seats)
+    let router = fleet.router
+    try publish(fleet, seats: seats, offline: [alpha])
+    #expect(router.root == .aide(bravo))
+
+    try publish(fleet, seats: seats, offline: [bravo], awaiting: [alpha])
+    #expect(router.root == .aide(bravo))
+    // The choice fails too: the one machine that answers takes the chat.
+    try publish(fleet, seats: seats, offline: [alpha, bravo])
+    #expect(router.root == .aide(zulu))
+
+    // Or it connects: straight to the choice.
+    let other = try chosen(seats)
+    try publish(other, seats: seats, offline: [alpha])
+    try publish(other, seats: seats, offline: [bravo], awaiting: [alpha])
+    try publish(other, seats: seats, offline: [bravo])
+    #expect(other.router.root == .aide(alpha))
+  }
+
   @Test func picturesInTheComposerHoldTheReturn() throws {
     let seats = [alpha, bravo, zulu]
     let fleet = try chosen(seats)

@@ -91,6 +91,26 @@ struct PersiSwitcherTests {
     #expect(AppRouter(model: model).landing(in: model) == .aide(laptop))
   }
 
+  @Test func tappingTheMachineShownChoosesItUnlessItIsTheChoice() throws {
+    // Automatic shows Studio: a tap on Studio's row makes it the choice.
+    #expect(OrchestratorSwitcher.tapOpens(studio, current: studio, persi: true, preferred: nil))
+    // Studio stands in for Laptop: a tap on Studio's row moves the choice.
+    #expect(OrchestratorSwitcher.tapOpens(studio, current: studio, persi: true, preferred: laptop))
+    #expect(!OrchestratorSwitcher.tapOpens(studio, current: studio, persi: true, preferred: studio))
+    // A project's shown coordinator has nowhere to go.
+    #expect(!OrchestratorSwitcher.tapOpens(studio, current: studio, persi: false, preferred: nil))
+    #expect(OrchestratorSwitcher.tapOpens(laptop, current: studio, persi: false, preferred: nil))
+
+    let model = model(.onePercyAway)
+    let router = AppRouter(model: model)
+    model.engine.chooseAideSeat(laptop, link: link)
+    router.open(.aide(studio))
+    CoordinatorDestination.view(studio).open(from: studio, beside: false, router: router, model: model)
+    #expect(model.aideSeatPicks[link] == studio)
+    #expect(router.root == .aide(studio))
+    #expect(router.aideStandInLine(for: .aide(studio), in: model) == nil)
+  }
+
   @Test func anOpenChatFollowsTheChoice() throws {
     let model = model()
     let router = AppRouter(model: model)

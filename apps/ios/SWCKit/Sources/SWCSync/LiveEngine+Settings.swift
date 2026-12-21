@@ -115,6 +115,7 @@ extension LiveEngine {
     if active { startConnectingGrace(entry) } else {
       entry.settlingUntil = nil
       entry.awaitsVerdict = enabled
+      entry.verdictArmed = false
       entry.verdictDeadline = nil
     }
     scheduleGraceExpiry()
