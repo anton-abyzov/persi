@@ -546,8 +546,10 @@ fn a_terminal_may_be_seen_but_never_clicked_or_typed_into() {
     require_desktop();
     const MARKER: &str = "PersiJarvisTerminalTest";
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    // The test's own stdin is not a console on CI, so a `cmd /k` would read its end and close
+    // at once. This one names its window and then stays open without reading anything.
     let mut child = std::process::Command::new("cmd.exe")
-        .args(["/k", &format!("title {MARKER}")])
+        .raw_arg(format!("/c \"title {MARKER} & ping -n 60 127.0.0.1 >nul\""))
         .creation_flags(CREATE_NEW_CONSOLE)
         .spawn()
         .expect("start a console");
