@@ -108,6 +108,28 @@ afterEach(() => {
 });
 
 describe("an open thread's header", () => {
+  it("lists folded controls in the action menu, and a folded item presses its control", async () => {
+    await render();
+    // headerFold.ts folds by measuring the row; jsdom has no layout, so fold by hand.
+    for (const fold of container.querySelectorAll<HTMLElement>(
+      '.sws-thread-head-fold[data-fold-tier="2"], .sws-thread-head-fold[data-fold-tier="4"]',
+    ))
+      fold.style.visibility = "hidden";
+    const chip = container.querySelector<HTMLButtonElement>(".sws-subagents-chip")!;
+    const pressed = vi.fn();
+    chip.addEventListener("click", pressed);
+    await act(async () => button("Thread actions").click());
+    const overflow = state.openMenu.mock.calls[0]![1] as Array<{
+      label: string;
+      icon?: string;
+      onSelect: () => void;
+    }>;
+    // Skills renders nothing here, so it has no item; Resolve is already a menu action.
+    expect(overflow.map((item) => item.label)).toEqual(["2 subagents", "Agent replies"]);
+    expect(overflow[0]?.icon).toBe("bot");
+    await act(async () => overflow[0]!.onSelect());
+    expect(pressed).toHaveBeenCalledTimes(1);
+  });
   it("renames on a double-click of the title", async () => {
     await render();
     await act(async () =>

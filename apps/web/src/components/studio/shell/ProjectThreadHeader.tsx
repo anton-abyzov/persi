@@ -52,6 +52,7 @@ import { ModelBadge, ThreadModelBadge, useProviderEntries } from "./ModelBadge";
 import { RoutingDecisionChip } from "./RoutingDecisionChip";
 import { ThreadOriginBadge } from "../../chat/ThreadOriginBadge";
 import { SubagentsChip } from "./SubagentsChip";
+import { foldedHeaderPopovers, subagentsNoun, useHeaderFold } from "./headerFold";
 import { Tip } from "./Tip";
 import { HandoffThreadHeaderBadge } from "../../handoff/HandoffBadge";
 import { paneWords } from "../../../studio/assistantTerms";
@@ -180,6 +181,8 @@ export function ProjectThreadHeader(props: {
     onStartRename: startRename,
   });
   const menuButton = useRef<HTMLButtonElement>(null);
+  const [headerRow, setHeaderRow] = useState<HTMLDivElement | null>(null);
+  useHeaderFold(headerRow);
   const localEnvironmentId = usePrimaryEnvironmentId();
   const { openThread } = useOpenThread();
   const settled = thread.settledOverride === "settled";
@@ -243,7 +246,10 @@ export function ProjectThreadHeader(props: {
   };
 
   const header = (
-    <div className={cn("sws-pane-head sws-thread-head", isElectron && "drag-region")}>
+    <div
+      ref={setHeaderRow}
+      className={cn("sws-pane-head sws-thread-head", isElectron && "drag-region")}
+    >
       <Tip label={say("Back to threads (Esc)")}>
         <button
           type="button"
@@ -308,40 +314,75 @@ export function ProjectThreadHeader(props: {
             </button>
           ) : null}
         </span>
-        <HandoffThreadHeaderBadge
-          environmentId={thread.environmentId}
-          threadId={thread.id}
-          localEnvironmentId={localEnvironmentId}
-          canOperate={props.canChange}
-          onOpenThread={(threadId, environmentId) =>
-            void openThread(scopeThreadRef(environmentId, threadId))
-          }
-        />
-        {/* Outside the chip row, which clips as the panel narrows: subagents stay reachable. */}
-        <SubagentsChip
-          key={`${thread.environmentId}:${thread.id}`}
-          environmentId={thread.environmentId}
-          entries={props.subagents}
-          onPeek={props.onPeekSubagent}
-        />
+        {/* Folded, the menu lists the badge's own buttons by name. */}
+        <span className="sws-thread-head-fold" data-fold-tier="3">
+          <HandoffThreadHeaderBadge
+            environmentId={thread.environmentId}
+            threadId={thread.id}
+            localEnvironmentId={localEnvironmentId}
+            canOperate={props.canChange}
+            onOpenThread={(threadId, environmentId) =>
+              void openThread(scopeThreadRef(environmentId, threadId))
+            }
+          />
+        </span>
+        {/* Outside the chip row, which clips as the panel narrows: subagents stay reachable,
+            folding into the action menu only at the last level. */}
+        {props.subagents.length > 0 ? (
+          <span
+            className="sws-thread-head-fold"
+            data-fold-tier="4"
+            data-fold-icon="bot"
+            data-fold-label={subagentsNoun(props.subagents)}
+          >
+            <SubagentsChip
+              key={`${thread.environmentId}:${thread.id}`}
+              environmentId={thread.environmentId}
+              entries={props.subagents}
+              onPeek={props.onPeekSubagent}
+            />
+          </span>
+        ) : null}
       </div>
       {settled || archived ? (
-        <span className="sws-chip" role="status">
+        <span className="sws-chip sws-thread-head-resolved" role="status">
           Resolved
         </span>
       ) : null}
-      <SkillsUsedMenu key={`${thread.environmentId}:${thread.id}`} threadRef={threadRef} />
-      <ThreadArtifactsMenu
-        threadRef={threadRef}
-        cwd={thread.worktreePath ?? props.projectCwd ?? undefined}
-        onShowProjectArtifacts={props.onShowProjectArtifacts}
-      />
-      <TimelineDetailMenu
-        appearance="project"
-        threadKey={scopedThreadKey(threadRef)}
-        project={headerProject}
-      />
+      <span
+        className="sws-thread-head-fold"
+        data-fold-tier="1"
+        data-fold-label={say("Models, reviews and skills")}
+        data-fold-icon="sparkles"
+      >
+        <SkillsUsedMenu key={`${thread.environmentId}:${thread.id}`} threadRef={threadRef} />
+      </span>
+      <span
+        className="sws-thread-head-fold"
+        data-fold-tier="1"
+        data-fold-label={say("Artifacts in this thread")}
+        data-fold-icon="files"
+      >
+        <ThreadArtifactsMenu
+          threadRef={threadRef}
+          cwd={thread.worktreePath ?? props.projectCwd ?? undefined}
+          onShowProjectArtifacts={props.onShowProjectArtifacts}
+        />
+      </span>
+      <span
+        className="sws-thread-head-fold"
+        data-fold-tier="2"
+        data-fold-label={say("Agent replies")}
+        data-fold-icon="message-square-text"
+      >
+        <TimelineDetailMenu
+          appearance="project"
+          threadKey={scopedThreadKey(threadRef)}
+          project={headerProject}
+        />
+      </span>
       <span ref={setToolsSlot} className="sws-thread-head-tools" />
+      {/* Folding at level 2 only hides it: the action menu already has Resolve and Reopen. */}
       <Tip
         label={
           resolveBlockedReason === null ? say(`${resolveLabel} thread`) : say(resolveBlockedReason)
@@ -372,6 +413,7 @@ export function ProjectThreadHeader(props: {
             const rect = menuButton.current?.getBoundingClientRect();
             if (rect) {
               openMenu({ x: rect.left, y: rect.bottom + 4 }, [
+                ...foldedHeaderPopovers(headerRow, menuButton.current),
                 ...foldedHeaderControls(toolsSlot.current),
                 ...foldedHeaderControls(expandSlot.current),
               ]);

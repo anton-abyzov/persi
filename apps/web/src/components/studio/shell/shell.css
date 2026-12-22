@@ -3404,6 +3404,7 @@ html.dark[data-theme-id]:not([data-theme-id=""])
   background: color-mix(in oklab, var(--destructive) 8%, transparent);
 }
 .sws-thread-head {
+  position: relative;
   container-type: inline-size;
 }
 .sws-thread-crumb {
@@ -3435,11 +3436,14 @@ html.dark[data-theme-id]:not([data-theme-id=""])
   width: 15px;
   height: 15px;
 }
-/* The title outranks every control in the row: it keeps a readable minimum
-   while the chips, panel toggles and labels give way around it. */
+/* The box is never narrower than the controls it holds (model chip floor, handoff
+   badge, subagents chip), or they would spill over the buttons after it: the title
+   alone gives way, to its ellipsis. The tiers below fold buttons first so it has room. */
 .sws-thread-head-text {
   flex: 1;
-  min-width: min(9rem, 34cqi);
+  min-width: auto;
+  /* A chip that could wrap would set the box's minimum below its real width. */
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3472,12 +3476,47 @@ html.dark[data-theme-id]:not([data-theme-id=""])
    menu, so the replies menu, Resolve, the action menu and Close stay clear of the
    window buttons. */
 @container (max-width: 360px) {
-  .sws-thread-head-text {
-    min-width: 0;
-  }
   .sws-thread-expand {
     display: none;
   }
+}
+/* A control that can fold sits in its own box, so the model chip's floor
+   (rowModelFit.ts) measures it like any other control beside the title. */
+.sws-thread-head-fold {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+.sws-thread-head-fold:empty {
+  display: none;
+}
+/* headerFold.ts sets data-fold to the least level at which the row fits its content
+   box (the Windows window buttons' inset is padding, so it counts). A folded control
+   leaves the row for the action menu, which lists it by data-fold-label or by its
+   buttons' names. It stays laid out, unseen, at the Close button's edge, so the popover
+   it opens from the menu anchors there. */
+.sws-thread-head:is([data-fold="1"], [data-fold="2"], [data-fold="3"], [data-fold="4"])
+  .sws-thread-head-fold[data-fold-tier="1"],
+.sws-thread-head:is([data-fold="2"], [data-fold="3"], [data-fold="4"])
+  .sws-thread-head-fold[data-fold-tier="2"],
+.sws-thread-head:is([data-fold="3"], [data-fold="4"]) .sws-thread-head-fold[data-fold-tier="3"],
+.sws-thread-head[data-fold="4"] .sws-thread-head-fold[data-fold-tier="4"] {
+  position: absolute;
+  inset-inline-end: max(8px, var(--workspace-native-controls-inset));
+  top: 50%;
+  translate: 0 -50%;
+  visibility: hidden;
+  pointer-events: none;
+}
+/* Resolve and the Resolved chip only hide: the action menu already resolves and reopens. */
+.sws-thread-head:is([data-fold="2"], [data-fold="3"], [data-fold="4"]) .sws-thread-resolve,
+.sws-thread-head:is([data-fold="2"], [data-fold="3"], [data-fold="4"]) .sws-thread-head-resolved {
+  display: none;
+}
+/* Last: the title keeps the row alone with Back, the action menu and Close. */
+.sws-thread-head[data-fold="4"] .sws-thread-head-chips {
+  display: none;
 }
 /* Narrower still, the breadcrumb becomes a back arrow. */
 @container (max-width: 420px) {
@@ -3490,7 +3529,9 @@ html.dark[data-theme-id]:not([data-theme-id=""])
   }
 }
 .sws-thread-head-text h2 {
-  flex: 0 1 auto;
+  /* Width 0 keeps the title out of its box's minimum; it still asks for its full width. */
+  flex: 0 1 max-content;
+  width: 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: thread header buttons drawn on top of each other.** In a narrow thread pane, most often on Windows where the window buttons take part of the row, the subagents chip could sit on top of the **Models, reviews and skills** button. The header now keeps every control in its own space on Windows, macOS and Linux. As the pane narrows, **Models, reviews and skills** and **Artifacts** move into the thread's **...** menu first, then the replies menu and **Resolve**, and in the narrowest pane the subagents chip. Choosing one there opens it under the menu.
+
 - **Persi on iPhone returns to the machine you chose.** In Persi's machine list, tapping a machine now chooses it for this phone. If that machine is offline, Persi answers from another one and the chat says so, for example "Laptop is offline, Persi is answering from Studio". When your machine is connected again the open chat goes back to it by itself, after any text in the message field is sent or cleared and any running reply has finished. Before, the chat stayed on the other machine until you opened Persi again. After the app comes back from the background, Persi no longer changes machines before your machine has been tried, and it never changes machines while the app is in the background.
 
 - **Antigravity threads start when one of your MCP servers needs a sign-in.** With **Load my Antigravity MCP servers** on, Persi now checks each remote server before a session starts and leaves out any that refuses a connection, such as a server that needs a sign-in Persi's Antigravity profile does not have. Before, the Antigravity agent stopped the whole thread with "failed to initialize: Unauthorized". Your other servers and Persi's own tools still load.
