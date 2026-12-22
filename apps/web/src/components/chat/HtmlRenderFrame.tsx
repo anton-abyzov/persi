@@ -22,6 +22,7 @@ import { SharePageButton } from "../shareBundles/ShareDialog";
 import { InstallAsAppButton } from "../artifactApps/InstallAsAppButton";
 import { HtmlRenderDocument, type HtmlRenderFileTarget } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 // A frame may load its URL a little after mounting.
 const MIN_URL_LIFE_MS = 5 * 60_000;
@@ -129,6 +130,18 @@ function PinPageButton(props: { threadRef: ScopedThreadRef; htmlRender: HtmlRend
   );
 }
 
+/** The card's title: two lines at most, with the whole title in a tooltip. */
+function CardTitle(props: { title: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<h3 className="html-report-card-title" />}>
+        {props.title}
+      </TooltipTrigger>
+      <TooltipPopup side="top">{props.title}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 interface HtmlRenderFrameProps {
   readonly environmentId: EnvironmentId;
   readonly htmlRender: HtmlRenderReference;
@@ -181,9 +194,7 @@ function HtmlStageFrame(props: HtmlRenderFrameProps) {
         <div className="html-report-card-main">
           <PlayIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <div className="html-report-card-text">
-            <h3 className="html-report-card-title" title={title}>
-              {title}
-            </h3>
+            <CardTitle title={title} />
             <p className="html-report-card-kind">
               {props.replaced
                 ? tx("Earlier version. The newest is further down.")
@@ -397,9 +408,7 @@ function HtmlReportFrame(props: HtmlRenderFrameProps) {
         <div className="html-report-card-main">
           <FileTextIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <div className="html-report-card-text">
-            <h3 className="html-report-card-title" title={title}>
-              {title}
-            </h3>
+            <CardTitle title={title} />
             <p className="html-report-card-kind">
               {props.replaced ? tx("Earlier version. The newest is further down.") : tx("Report")}
             </p>

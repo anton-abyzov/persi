@@ -187,10 +187,7 @@ describe("HtmlRenderFrame card header", () => {
       ]);
       const main = head?.querySelector(".html-report-card-main");
       expect(main?.querySelector("svg")).not.toBeNull();
-      // A clamped title is still readable in full.
-      expect(main?.querySelector(".html-report-card-title")?.getAttribute("title")).toBe(
-        "Release notes",
-      );
+      expect(main?.querySelector("h3.html-report-card-title")?.textContent).toBe("Release notes");
       const actions = head?.querySelector(".html-report-card-actions");
       expect(actions?.querySelectorAll("button").length).toBeGreaterThan(0);
       expect(actions?.className).not.toContain("shrink-0");
