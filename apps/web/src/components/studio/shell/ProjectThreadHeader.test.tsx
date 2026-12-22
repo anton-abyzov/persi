@@ -108,6 +108,29 @@ afterEach(() => {
 });
 
 describe("an open thread's header", () => {
+  it("lists folded controls in the action menu, and a folded item presses its control", async () => {
+    await render();
+    // shell.css folds by container width; jsdom has none, so fold Resolve and the chip by hand.
+    for (const fold of container.querySelectorAll<HTMLElement>(
+      '.sws-thread-head-fold[data-fold-tier="2"], .sws-thread-head-fold[data-fold-tier="3"]',
+    ))
+      fold.style.visibility = "hidden";
+    await act(async () => button("Thread actions").click());
+    const overflow = state.openMenu.mock.calls[0]![1] as Array<{
+      label: string;
+      icon?: string;
+      onSelect: () => void;
+    }>;
+    // Skills renders nothing here, so it has no item; unfolded controls stay off the menu.
+    expect(overflow.map((item) => item.label)).toEqual([
+      "2 subagents",
+      "Agent replies",
+      "Resolve thread",
+    ]);
+    expect(overflow.find((item) => item.label === "Resolve thread")?.icon).toBe("circle-check");
+    await act(async () => overflow.find((item) => item.label === "Resolve thread")!.onSelect());
+    expect(handlers.onToggleResolved).toHaveBeenCalledTimes(1);
+  });
   it("renames on a double-click of the title", async () => {
     await render();
     await act(async () =>

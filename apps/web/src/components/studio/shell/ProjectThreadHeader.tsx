@@ -95,6 +95,28 @@ export function foldedHeaderControls(slot: HTMLElement | null): ThreadMenuOverfl
   });
 }
 
+/**
+ * Header controls folded into the action menu by the narrow tiers in shell.css. Each
+ * stays laid out but hidden beside the menu, so a popover it opens anchors there.
+ */
+export function foldedHeaderPopovers(header: HTMLElement | null): ThreadMenuOverflowItem[] {
+  if (!header) return [];
+  return [...header.querySelectorAll<HTMLElement>(".sws-thread-head-fold[data-fold-label]")]
+    .filter((fold) => getComputedStyle(fold).visibility === "hidden")
+    .flatMap((fold) => {
+      const button = fold.querySelector<HTMLButtonElement>("button");
+      if (!button) return [];
+      return [
+        {
+          label: fold.dataset.foldLabel ?? "",
+          ...(fold.dataset.foldIcon ? { icon: fold.dataset.foldIcon } : {}),
+          disabled: button.disabled || button.getAttribute("aria-disabled") === "true",
+          onSelect: () => button.click(),
+        },
+      ];
+    });
+}
+
 export function ProjectThreadHeader(props: {
   thread: EnvironmentThreadShell;
   /** The personal assistant says topics where a project says threads. */
@@ -180,6 +202,7 @@ export function ProjectThreadHeader(props: {
     onStartRename: startRename,
   });
   const menuButton = useRef<HTMLButtonElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
   const localEnvironmentId = usePrimaryEnvironmentId();
   const { openThread } = useOpenThread();
   const settled = thread.settledOverride === "settled";
@@ -243,7 +266,10 @@ export function ProjectThreadHeader(props: {
   };
 
   const header = (
-    <div className={cn("sws-pane-head sws-thread-head", isElectron && "drag-region")}>
+    <div
+      ref={headerRef}
+      className={cn("sws-pane-head sws-thread-head", isElectron && "drag-region")}
+    >
       <Tip label={say("Back to threads (Esc)")}>
         <button
           type="button"
@@ -317,50 +343,90 @@ export function ProjectThreadHeader(props: {
             void openThread(scopeThreadRef(environmentId, threadId))
           }
         />
-        {/* Outside the chip row, which clips as the panel narrows: subagents stay reachable. */}
-        <SubagentsChip
-          key={`${thread.environmentId}:${thread.id}`}
-          environmentId={thread.environmentId}
-          entries={props.subagents}
-          onPeek={props.onPeekSubagent}
-        />
+        {/* Outside the chip row, which clips as the panel narrows: subagents stay reachable,
+            folding into the action menu only at the narrowest tier. */}
+        {props.subagents.length > 0 ? (
+          <span
+            className="sws-thread-head-fold"
+            data-fold-tier="3"
+            data-fold-icon="bot"
+            data-fold-label={`${props.subagents.length} ${props.subagents.length === 1 ? "subagent" : "subagents"}`}
+          >
+            <SubagentsChip
+              key={`${thread.environmentId}:${thread.id}`}
+              environmentId={thread.environmentId}
+              entries={props.subagents}
+              onPeek={props.onPeekSubagent}
+            />
+          </span>
+        ) : null}
       </div>
       {settled || archived ? (
-        <span className="sws-chip" role="status">
+        <span className="sws-chip sws-thread-head-resolved" role="status">
           Resolved
         </span>
       ) : null}
-      <SkillsUsedMenu key={`${thread.environmentId}:${thread.id}`} threadRef={threadRef} />
-      <ThreadArtifactsMenu
-        threadRef={threadRef}
-        cwd={thread.worktreePath ?? props.projectCwd ?? undefined}
-        onShowProjectArtifacts={props.onShowProjectArtifacts}
-      />
-      <TimelineDetailMenu
-        appearance="project"
-        threadKey={scopedThreadKey(threadRef)}
-        project={headerProject}
-      />
-      <span ref={setToolsSlot} className="sws-thread-head-tools" />
-      <Tip
-        label={
-          resolveBlockedReason === null ? say(`${resolveLabel} thread`) : say(resolveBlockedReason)
-        }
+      <span
+        className="sws-thread-head-fold"
+        data-fold-tier="1"
+        data-fold-label={say("Models, reviews and skills")}
+        data-fold-icon="sparkles"
       >
-        <button
-          type="button"
-          className="sws-icon-button sws-thread-resolve"
-          style={{ width: "auto", paddingInline: 8, gap: 5, flexShrink: 0 }}
-          data-state={settled || archived ? "resolved" : "open"}
-          aria-label={say(`${resolveLabel} thread`)}
-          aria-busy={notice?.pending || undefined}
-          aria-disabled={resolveBlockedReason !== null || notice?.pending || undefined}
-          onClick={toggleResolved}
+        <SkillsUsedMenu key={`${thread.environmentId}:${thread.id}`} threadRef={threadRef} />
+      </span>
+      <span
+        className="sws-thread-head-fold"
+        data-fold-tier="1"
+        data-fold-label={say("Artifacts in this thread")}
+        data-fold-icon="files"
+      >
+        <ThreadArtifactsMenu
+          threadRef={threadRef}
+          cwd={thread.worktreePath ?? props.projectCwd ?? undefined}
+          onShowProjectArtifacts={props.onShowProjectArtifacts}
+        />
+      </span>
+      <span
+        className="sws-thread-head-fold"
+        data-fold-tier="2"
+        data-fold-label={say("Agent replies")}
+        data-fold-icon="message-square-text"
+      >
+        <TimelineDetailMenu
+          appearance="project"
+          threadKey={scopedThreadKey(threadRef)}
+          project={headerProject}
+        />
+      </span>
+      <span ref={setToolsSlot} className="sws-thread-head-tools" />
+      <span
+        className="sws-thread-head-fold"
+        data-fold-tier="2"
+        data-fold-label={say(`${resolveLabel} thread`)}
+        data-fold-icon={settled || archived ? undefined : "circle-check"}
+      >
+        <Tip
+          label={
+            resolveBlockedReason === null
+              ? say(`${resolveLabel} thread`)
+              : say(resolveBlockedReason)
+          }
         >
-          {settled || archived ? <RotateCcwIcon aria-hidden /> : <CheckCircle2Icon aria-hidden />}
-          <span className="sws-thread-resolve-label">{resolveLabel}</span>
-        </button>
-      </Tip>
+          <button
+            type="button"
+            className="sws-icon-button sws-thread-resolve"
+            style={{ width: "auto", paddingInline: 8, gap: 5, flexShrink: 0 }}
+            data-state={settled || archived ? "resolved" : "open"}
+            aria-label={say(`${resolveLabel} thread`)}
+            aria-busy={notice?.pending || undefined}
+            aria-disabled={resolveBlockedReason !== null || notice?.pending || undefined}
+            onClick={toggleResolved}
+          >
+            {settled || archived ? <RotateCcwIcon aria-hidden /> : <CheckCircle2Icon aria-hidden />}
+            <span className="sws-thread-resolve-label">{resolveLabel}</span>
+          </button>
+        </Tip>
+      </span>
       <Tip label={say("Thread actions")}>
         <button
           ref={menuButton}
@@ -372,6 +438,7 @@ export function ProjectThreadHeader(props: {
             const rect = menuButton.current?.getBoundingClientRect();
             if (rect) {
               openMenu({ x: rect.left, y: rect.bottom + 4 }, [
+                ...foldedHeaderPopovers(headerRef.current),
                 ...foldedHeaderControls(toolsSlot.current),
                 ...foldedHeaderControls(expandSlot.current),
               ]);

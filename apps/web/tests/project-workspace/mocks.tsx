@@ -535,9 +535,10 @@ const withRequests = new WeakMap();
 export const useThreadProjection = (ref) => {
   const result = fixtureThreadProjection(ref);
   const projection = result?.projection;
-  if (!projection || projection.runtimeRequests) return result;
+  if (!projection || (projection.runtimeRequests && projection.thread)) return result;
+  // The header reads the thread's routing from its projection; older fixtures carry none.
   if (!withRequests.has(projection))
-    withRequests.set(projection, { runtimeRequests: [], ...projection });
+    withRequests.set(projection, { runtimeRequests: [], thread: {}, ...projection });
   return { ...result, projection: withRequests.get(projection) };
 };
 export const useThreadHistory = () => ({ hasMoreHistory: switchFixture, loading: false });
