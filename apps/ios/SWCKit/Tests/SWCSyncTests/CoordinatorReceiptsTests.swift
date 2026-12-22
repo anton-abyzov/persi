@@ -359,3 +359,20 @@ extension CoordinatorReceiptsTests {
     #expect(CoordinatorReceipt.classify(receipt, outcome: .failed) != .hidden)
   }
 }
+
+extension CoordinatorReceiptsTests {
+  @Test func workerTransportCannotBecomeHumanProgress() throws {
+    var projection = try history()
+    let agent = TurnItem.UserMessage(createdBy: .agent, messageId: "worker-relay", text: "Checking CI")
+    projection = ThreadReducer.apply(event(1, .userMessage(agent)), to: projection)
+    var rows = TranscriptMapper.rows(for: projection, environmentId: "local")
+    let note = ThreadNotification(source: .init(kind: "background_task"), outcome: .completed, summary: "X reported back.")
+    var wake = TranscriptRow(id: "launched-worker-wake:1", kind: .user(text: "Internal transport"))
+    wake.coordinatorReceipt = CoordinatorReceipt.input(id: wake.id, author: .agent, text: "Internal transport", notification: note)
+    rows.append(wake)
+    rows.append(TranscriptRow(id: "human", kind: .user(text: "Checking CI")))
+    let visible = TranscriptFolding.conversation(rows, detail: .concise, isRunning: false, target: .thread(ThreadRef(environmentId: "e", threadId: "worker-1")))
+    #expect(visible.map(\.id) == ["human"])
+    #expect(TranscriptFolding.conversation(rows, detail: .verbose, isRunning: false).count == 3)
+  }
+}

@@ -295,3 +295,18 @@ describe("worker history", () => {
     }
   });
 });
+
+it("filters legacy worker receipts without hiding human copies or ordinary assistant answers", () => {
+  const text = "[Fix error?](studio://thread/t) reported back.";
+  const rows = project([
+    message("launched-worker-wake:1", "user", text),
+    message(
+      "remote-worker-wake:2",
+      "user",
+      "Finish and close increment 1624 speed gaps reported back.",
+    ),
+    message("human", "user", text),
+    message("answer", "assistant", "Worked for 7h"),
+  ]);
+  expect(visibleWorkerRows(rows).map((row) => row.id)).toEqual(["human", "answer"]);
+});

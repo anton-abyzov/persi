@@ -68,7 +68,8 @@ enum CoordinatorReceipt: Hashable, Sendable {
     if matches(text, back) { return .hidden }
     if progressOnly(text) || (matches(text, #"^[^\n]+ reported back\.?$"#) &&
         !matches(text, #"\?|\b(?:blocked|blocker|failed|failure|error|approval|needs? (?:you|your|input)|action required|denied|cannot|unable|sign in|please|waiting for you|lost contact|permission|device access|interrupted|rolled.back)\b"#)) {
-      return .progress
+      // Transport is never a human message, even in an ordinary worker thread.
+      return .hidden
     }
     if routineStatus(text) || matches(text, #"^(?:(?:advisor|review) (?:started|queued|running|finished)|(?:\d+ (?:tools?|tool calls?|commands?|retries))(?: [·,] \d+ (?:tools?|tool calls?|commands?|retries))*)[. …]*$"#) {
       return .hidden

@@ -470,15 +470,18 @@ const WORKER_RECEIPT =
 
 /** Human messages are never classified by their words. Match the envelopes
  * emitted by the coordinator receiver, task completion and notification paths. */
-export function routineCoordinatorMessage(message: {
-  readonly id: string;
-  readonly role: string;
-  readonly createdBy: string;
-  readonly text: string;
-  readonly notification?:
-    | { readonly summary: string; readonly outcome?: string | undefined }
-    | undefined;
-}): boolean {
+export function routineCoordinatorMessage(
+  message: {
+    readonly id: string;
+    readonly role: string;
+    readonly createdBy: string;
+    readonly text: string;
+    readonly notification?:
+      | { readonly summary: string; readonly outcome?: string | undefined }
+      | undefined;
+  },
+  context: "worker" | "coordinator" = "coordinator",
+): boolean {
   const note = message.notification;
   const peer = /^coordinator-message(?:-digest)?:/.test(message.id);
   if (!note && !peer && message.role === "user" && message.createdBy === "user") return false;
@@ -486,9 +489,15 @@ export function routineCoordinatorMessage(message: {
   if (peer || isClientCancellation(text) || /^View activity\.?$/i.test(text)) return true;
   if (note?.outcome === "failed" || note?.outcome === "cancelled") return false;
   if (note && legacyPeerAction(note) === null) return true;
-  if (text.length <= 128 && COORDINATOR_PROGRESS.test(text)) return true;
+  const transport = note !== undefined || message.role !== "assistant";
+  if (
+    (transport || context === "coordinator") &&
+    text.length <= 128 &&
+    COORDINATOR_PROGRESS.test(text)
+  )
+    return true;
   // A task title can itself contain "error" or a question mark.
-  if ((note || message.role === "system") && WORKER_RECEIPT.test(text)) return true;
+  if (transport && WORKER_RECEIPT.test(text)) return true;
   if (
     message.role !== "assistant" &&
     !note &&
@@ -500,10 +509,10 @@ export function routineCoordinatorMessage(message: {
       ))
   )
     return true;
-  if ((note || message.role !== "assistant") && ROUTINE_REPORT.test(text)) return true;
+  if (transport && ROUTINE_REPORT.test(text)) return true;
   if (ACTIONABLE.test(text)) return false;
   // Retained system rows may have lost the Markdown around the worker title.
-  if ((note || message.role === "system") && /^[^\n]+ reported back\.?$/i.test(text)) return true;
+  if (transport && /^[^\n]+ reported back\.?$/i.test(text)) return true;
   if (/^#\d+: (?:checks passed|merged, finish increment closure)$/i.test(text)) return true;
   if (
     /^(?:CI|release)(?: queue| checks?| build| pipeline)?(?: notice| update)?(?:[: ]+)(?:is |still )?(?:queued|pending|waiting|in progress|running|no change)[. …]*$/i.test(
