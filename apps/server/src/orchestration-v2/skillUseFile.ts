@@ -6,13 +6,13 @@
  * in, so its project skills say nothing about a session elsewhere. A name is
  * looked up, in this order:
  *
- * 1. Claude only: the user's own copy, which Claude Code runs over a project
- *    copy of the same name (see `ClaudeSkills.ts`).
+ * 1. The provider's snapshot of exactly the session folder, in the agent's own
+ *    names and order.
  * 2. The agent's skill folders in the session folder and its parents up to
  *    the repository root.
- * 3. The provider's snapshot of exactly that folder.
- * 4. The machine-wide list's user-level skills and the plugins installed for
- *    this session's folder.
+ * 3. The machine-wide list's user-level skills, and the plugins installed for
+ *    this session's folder. For Claude this comes before 2: Claude Code runs
+ *    the user's copy over a project copy of the same name (`ClaudeSkills.ts`).
  *
  * Nothing else is guessed: a name none of these holds has no file, and its
  * stamp says the version was not recorded. Only named files are checked, no
@@ -50,7 +50,7 @@ export interface SkillUseRunContext {
 }
 
 /** Scopes of a skill that belongs to one folder. */
-const PROJECT_SCOPES: ReadonlySet<string> = new Set(["project", "repo", "local"]);
+const PROJECT_SCOPES: ReadonlySet<string> = new Set(["project", "repo", "local", "workspace"]);
 
 /** Where agents that name a skill without its path keep a folder's skills, first match first. */
 const PROJECT_SKILL_FOLDERS: Partial<Record<SkillUseKind, ReadonlyArray<string>>> = {
@@ -84,23 +84,52 @@ export const findSkillFile = Effect.fn("skillUseFile.findSkillFile")(function* (
     for (const file of files) if (yield* isFile(file)) return file;
     return null;
   });
-  // A provider's own paths: `acp://command/...` and other URLs are never absolute.
+  /**
+   * The listed skills `name` means. A plugin skill also answers to its name
+   * behind a folder prefix: `my-repo:notes:notes`. URLs (`acp://command/...`)
+   * are never absolute.
+   */
   const listed = (skills: ReadonlyArray<KnownSkill>) =>
-    skills.filter((skill) => sameName(skill.name, name) && path.isAbsolute(skill.path));
-  /** In a dot folder of the home folder (`~/.claude/skills`), so no project's file. */
-  const inUserFolder = (file: string) =>
-    homeDir !== null && /^\.[^.\\/]/.test(path.relative(homeDir, file));
+    skills.filter(
+      (skill) =>
+        path.isAbsolute(skill.path) &&
+        (sameName(skill.name, name) ||
+          (skill.name.includes(":") &&
+            name.toLowerCase().endsWith(`:${skill.name.trim().toLowerCase()}`))),
+    );
+  /**
+   * Whether a user-level file is the user's for every session: in a dot folder
+   * of the home folder, or in no repository. A relative config folder makes a
+   * user skill part of the project the server started in.
+   */
+  const isEverySessions = Effect.fnUntraced(function* (file: string) {
+    if (homeDir === null) return false;
+    if (/^\.[^.\\/]/.test(path.relative(homeDir, file))) return true;
+    const owner = yield* findRepositoryRoot(path.dirname(file));
+    return owner === undefined || owner === path.resolve(homeDir);
+  });
 
-  const machineUserFiles = listed(context.machineSkills)
-    .filter((skill) => skill.scope === "user" && inUserFolder(skill.path))
-    .map((skill) => skill.path);
+  const inFolder = yield* firstFile(listed(context.folderSkills).map((skill) => skill.path));
+  if (inFolder !== null) return inFolder;
 
-  if (use.kind === "skill_tool") {
-    const folderUserFiles = listed(context.folderSkills)
-      .filter((skill) => skill.scope === "user")
-      .map((skill) => skill.path);
-    const own = yield* firstFile([...folderUserFiles, ...machineUserFiles]);
-    if (own !== null) return own;
+  const isClaude = use.kind === "skill_tool";
+  let uncertain = false;
+  const userLevel = Effect.gen(function* () {
+    for (const skill of listed(context.machineSkills)) {
+      if (!skill.scope || PROJECT_SCOPES.has(skill.scope) || !(yield* isFile(skill.path))) continue;
+      const applies =
+        isClaude && skill.scope === "plugin"
+          ? yield* claudePluginSkillApplies(skill.path, cwd ?? undefined, repositoryRoot)
+          : yield* isEverySessions(skill.path);
+      if (applies) return skill.path;
+      uncertain = true;
+    }
+    return null;
+  });
+  if (isClaude) {
+    const own = yield* userLevel;
+    // A copy that may outrank the project's leaves no certain answer.
+    if (own !== null || uncertain) return own;
   }
 
   if (cwd !== null) {
@@ -113,7 +142,7 @@ export const findSkillFile = Effect.fn("skillUseFile.findSkillFile")(function* (
       );
       if (found !== null) return found;
     }
-    if (colon > 0 && use.kind === "skill_tool") {
+    if (colon > 0 && isClaude) {
       const found = yield* prefixedSkillFiles({
         prefix: name.slice(0, colon).trim(),
         leaf: name.slice(colon + 1).trim(),
@@ -124,21 +153,7 @@ export const findSkillFile = Effect.fn("skillUseFile.findSkillFile")(function* (
       if (found.length === 1) return found[0]!;
     }
   }
-
-  const inFolder = yield* firstFile(listed(context.folderSkills).map((skill) => skill.path));
-  if (inFolder !== null) return inFolder;
-
-  for (const skill of listed(context.machineSkills)) {
-    if (!skill.scope || PROJECT_SCOPES.has(skill.scope) || !inUserFolder(skill.path)) continue;
-    if (
-      skill.scope === "plugin" &&
-      !(yield* claudePluginSkillApplies(skill.path, cwd ?? undefined, repositoryRoot))
-    ) {
-      continue;
-    }
-    if (yield* isFile(skill.path)) return skill.path;
-  }
-  return null;
+  return isClaude ? null : yield* userLevel;
 });
 
 /** The skill folders a session in `cwd` loads, the one that wins a name first. */
@@ -188,8 +203,8 @@ const prefixedSkillFiles = Effect.fnUntraced(function* (input: {
   const main = repositoryRoot === undefined ? undefined : yield* findMainCheckout(repositoryRoot);
   const chain = folderChain(path, cwd, repositoryRoot);
   const folders = [
-    ...[...chain, ...(main === undefined ? [] : [main])].filter(
-      (folder) => path.basename(folder) === prefix,
+    ...[...chain, ...(main === undefined ? [] : [main])].filter((folder) =>
+      sameName(path.basename(folder), prefix),
     ),
     ...chain.map((folder) => path.join(folder, ...segments)),
   ];

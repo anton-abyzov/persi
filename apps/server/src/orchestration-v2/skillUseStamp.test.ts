@@ -385,6 +385,8 @@ const stampClaudeCall = (options: {
   readonly homeDir: string;
   readonly machine?: ReadonlyArray<KnownSkill>;
   readonly folder?: ReadonlyArray<KnownSkill>;
+  /** The folder's snapshot repeats the machine-wide list. */
+  readonly folderIsMachine?: boolean;
 }) =>
   Effect.gen(function* () {
     const instanceId = ProviderInstanceId.make("claudeAgent");
@@ -405,7 +407,15 @@ const stampClaudeCall = (options: {
         {
           instanceId,
           skills: options.machine ?? [],
-          workspaceSnapshots: options.folder ? [{ cwd: options.cwd, skills: options.folder }] : [],
+          workspaceSnapshots: options.folder
+            ? [
+                {
+                  cwd: options.cwd,
+                  skills: options.folder,
+                  ...(options.folderIsMachine ? { skillsDiscovery: "machine" } : {}),
+                },
+              ]
+            : [],
         },
       ] as never),
     });
@@ -465,6 +475,14 @@ it.layer(NodeServices.layer)("the skill file a name means", (it) => {
           { name: "launch-page", kind: "skill_tool", path: null, version: null, digest: null },
         );
       }
+      const repeated = yield* stampClaudeCall({
+        name: "launch-page",
+        cwd: b2,
+        homeDir,
+        folder: [{ name: "launch-page", path: other, scope: "project" }],
+        folderIsMachine: true,
+      });
+      assert.strictEqual(repeated?.path, null);
       // Nor does a name reach outside the skill folders.
       const escaped = yield* stampClaudeCall({
         name: "../../../a1/.claude/skills/launch-page",
@@ -491,6 +509,12 @@ it.layer(NodeServices.layer)("the skill file a name means", (it) => {
       assert.strictEqual(yield* pathOf("notes", machine), user);
       assert.strictEqual(yield* pathOf("notes", []), root);
       assert.strictEqual(yield* pathOf("deep", []), deep);
+      // A config folder outside the home's dot folders is the user's too.
+      const { file: custom } = yield* put("claude-work", "deep", "9.0.0");
+      assert.strictEqual(
+        yield* pathOf("deep", [{ name: "deep", path: custom, scope: "user" }]),
+        custom,
+      );
     }),
   );
 
@@ -512,7 +536,7 @@ it.layer(NodeServices.layer)("the skill file a name means", (it) => {
           folder: [{ name: "sw-done", path: own, scope: "project" }],
         }).pipe(Effect.map((stamp) => stamp?.path));
       assert.strictEqual(yield* pathOf("sw-done"), own);
-      assert.strictEqual(yield* pathOf("b2:sw-done"), main);
+      assert.strictEqual(yield* pathOf("B2:sw-done"), main);
       assert.strictEqual(yield* pathOf("elsewhere:sw-done"), null);
     }),
   );
@@ -527,21 +551,27 @@ it.layer(NodeServices.layer)("the skill file a name means", (it) => {
         "notes",
         skillText("notes", "2.0.0"),
       );
-      yield* writeSkill(path.join(cwd, ".gemini/skills"), "other", skillText("other", "1.0.0"));
-      const find = (name: string) =>
+      const { file: reported } = yield* writeSkill(
+        path.join(cwd, ".gemini/skills"),
+        "other",
+        skillText("other", "1.0.0"),
+      );
+      const find = (name: string, folderSkills: ReadonlyArray<KnownSkill> = []) =>
         findSkillFile(
           { name, kind: "acp_skill", path: null },
-          { cwd, folderSkills: [], machineSkills: [] },
+          { cwd, folderSkills, machineSkills: [] },
           homeDir,
         );
       assert.strictEqual(yield* find("notes"), near.file);
       assert.strictEqual(yield* find("other"), null);
+      // The agent's own report of the folder outranks the usual folders.
+      assert.strictEqual(yield* find("notes", [{ name: "notes", path: reported }]), reported);
     }),
   );
 
   it.effect("takes a plugin from the machine list only when it is installed for this folder", () =>
     Effect.gen(function* () {
-      const { fs, path, homeDir, a1, b2 } = yield* twoProjects;
+      const { fs, path, homeDir, a1, b2, put } = yield* twoProjects;
       const plugins = path.join(homeDir, ".claude/plugins");
       const installPath = path.join(plugins, "cache/market/notes/1.2.0");
       const { file } = yield* writeSkill(
@@ -559,8 +589,11 @@ it.layer(NodeServices.layer)("the skill file a name means", (it) => {
           const stamp = yield* stampClaudeCall({ name: "notes:notes", cwd: b2, homeDir, machine });
           return stamp?.path;
         });
+      // A folder named like the plugin does not take its skill.
+      yield* put("b2/notes", "notes", "0.1.0");
       assert.strictEqual(yield* pathWith({ scope: "user" }), file);
       assert.strictEqual(yield* pathWith({ scope: "project", projectPath: b2 }), file);
+      yield* fs.remove(path.join(b2, "notes"), { recursive: true });
       assert.strictEqual(yield* pathWith({ scope: "project", projectPath: a1 }), null);
     }),
   );

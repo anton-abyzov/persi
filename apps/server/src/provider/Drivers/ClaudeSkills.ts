@@ -592,7 +592,7 @@ function applicablePluginInstalls(
 /**
  * Whether the plugin holding `skillPath` is installed for a session in `cwd`:
  * for the user, or for that folder or its repository. False for a copy only
- * another project installed, and for a file outside the plugin cache.
+ * another project installed, and for a file no install record covers.
  */
 export const claudePluginSkillApplies = Effect.fn("claudePluginSkillApplies")(function* (
   skillPath: string,
@@ -600,19 +600,24 @@ export const claudePluginSkillApplies = Effect.fn("claudePluginSkillApplies")(fu
   repositoryRoot: string | undefined,
 ): Effect.fn.Return<boolean, never, FileSystem.FileSystem | Path.Path> {
   const path = yield* Path.Path;
-  const cache = `${path.sep}cache${path.sep}`;
-  const cacheAt = skillPath.indexOf(cache);
-  if (cacheAt < 0) return false;
+  const file = path.resolve(skillPath);
   const projectRoots: Array<string> = [];
   for (const root of [cwd, repositoryRoot]) {
     if (root !== undefined) projectRoots.push(path.resolve(root), yield* canonicalPath(root));
   }
-  const installsById = yield* readInstalledPlugins(skillPath.slice(0, cacheAt));
-  return [...installsById.values()].some((installs) =>
-    applicablePluginInstalls(installs, projectRoots).some((install) =>
-      skillPath.startsWith(`${install.installPath}${path.sep}`),
-    ),
-  );
+  const holds = (install: ClaudePluginInstall) => {
+    const relative = path.relative(install.installPath, file);
+    return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+  };
+  // The install record sits in the plugins folder, some levels above the cached copy.
+  let folder = path.dirname(file);
+  while (path.dirname(folder) !== folder) {
+    folder = path.dirname(folder);
+    const installs = [...(yield* readInstalledPlugins(folder)).values()];
+    if (installs.length === 0) continue;
+    return installs.some((copies) => applicablePluginInstalls(copies, projectRoots).some(holds));
+  }
+  return false;
 });
 
 type ClaudePluginManifest = {
