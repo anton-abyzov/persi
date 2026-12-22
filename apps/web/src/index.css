@@ -2417,19 +2417,49 @@ video.artifact-viewer-media {
   overflow: hidden;
   background: var(--background);
 }
+/* The card is as wide as its thread pane, which can be 280px inside a wide window, so the
+   header follows its own width, not the window's: the buttons drop below the title, and
+   then wrap, before the title is squeezed. */
 .html-report-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  padding: 14px 18px;
+  gap: 10px 12px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--border);
   background: var(--card);
 }
+/* Icon and title stay together. The basis is the room the title keeps beside the buttons;
+   alone on its row the block may be narrower, in a card that is narrower still. */
+.html-report-card-main {
+  display: flex;
+  flex: 1 1 15rem;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.html-report-card-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.html-report-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
 .html-report-card-title {
+  display: -webkit-box;
+  overflow: hidden;
   font-size: var(--text-sm);
   font-weight: 600;
   line-height: 1.4;
   overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 .html-report-card-kind,
 .html-report-card-foot {
@@ -2479,14 +2509,6 @@ video.artifact-viewer-media {
   min-height: 0;
 }
 @media (max-width: 480px) {
-  .html-report-card-head {
-    padding: 12px;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .html-report-card-head > div {
-    flex-basis: calc(100% - 32px);
-  }
   .html-report-preview-page {
     padding: 16px;
   }

@@ -159,6 +159,45 @@ describe("HtmlRenderFrame stage pages", () => {
   });
 });
 
+describe("HtmlRenderFrame card header", () => {
+  // The widths themselves are measured in a browser: apps/web/tests/report-card-layout.
+  it("keeps the icon and title in one block and the buttons in a wrapping group", async () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    for (const stage of [false, true]) {
+      await act(async () =>
+        root.render(
+          <HtmlRenderFrame
+            environmentId={"env-A" as never}
+            threadRef={{ environmentId: "env-A", threadId: "release-notes" } as never}
+            htmlRender={{
+              attachmentId: "release-notes-01234567-89ab-4cde-8f01-23456789abcd-html",
+              title: "Release notes",
+              height: 300,
+              ...(stage ? { stage: true as const } : {}),
+            }}
+          />,
+        ),
+      );
+      const head = container.querySelector(".html-report-card-head");
+      expect([...(head?.children ?? [])].map((child) => child.className)).toEqual([
+        "html-report-card-main",
+        "html-report-card-actions",
+      ]);
+      const main = head?.querySelector(".html-report-card-main");
+      expect(main?.querySelector("svg")).not.toBeNull();
+      // A clamped title is still readable in full.
+      expect(main?.querySelector(".html-report-card-title")?.getAttribute("title")).toBe(
+        "Release notes",
+      );
+      const actions = head?.querySelector(".html-report-card-actions");
+      expect(actions?.querySelectorAll("button").length).toBeGreaterThan(0);
+      expect(actions?.className).not.toContain("shrink-0");
+    }
+  });
+});
+
 describe("HtmlRenderFrame earlier versions", () => {
   it("shows a replaced report as a header only, with no install and no page loaded", async () => {
     urlRequests.length = 0;
