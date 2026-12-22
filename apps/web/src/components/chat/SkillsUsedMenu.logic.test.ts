@@ -35,6 +35,18 @@ function use(overrides: Partial<ThreadSkillUse> = {}): ThreadSkillUse {
   } as ThreadSkillUse;
 }
 
+/** The same skill as `use()`, seen only as a read of its file by a Codex worker. */
+function codexRead(overrides: Partial<ThreadSkillUse> = {}): ThreadSkillUse {
+  return use({
+    kind: "skill_file_read",
+    certain: false,
+    provider: "codex",
+    usedBy: "worker",
+    sourceThreadId: ThreadId.make("thread-codex"),
+    ...overrides,
+  });
+}
+
 describe("skill row labels", () => {
   it("names the version at use, a missing one and an unrecorded one apart", () => {
     expect(skillVersionLabel(use())).toBe("v3.1.1");
@@ -120,6 +132,43 @@ describe("groupSkillsUsed", () => {
     ]);
     expect(groups.used.map((row) => row.versionsFlag)).toEqual([null, null]);
   });
+
+  it("flags both groups when one agent used a version and another read a different one", () => {
+    const groups = groupSkillsUsed([use(), codexRead({ version: "3.0.0", digest: "329bc00aa11" })]);
+    expect(groups.used.map((row) => [row.versionLabel, row.versionsFlag])).toEqual([
+      ["v3.1.1", "2 versions"],
+    ]);
+    expect(groups.read.map((row) => [row.versionLabel, row.versionsFlag])).toEqual([
+      ["v3.0.0", "2 versions"],
+    ]);
+  });
+
+  it("does not flag a skill used and read at the same version", () => {
+    const groups = groupSkillsUsed([use(), codexRead()]);
+    expect([...groups.used, ...groups.read].map((row) => row.versionsFlag)).toEqual([null, null]);
+  });
+
+  it("does not count a use whose version was not recorded as another version", () => {
+    const older = { version: null, digest: null, versionRecorded: false } as const;
+    // A stamp that found no skill file recorded nothing either.
+    const noFile = { version: null, digest: null, path: null } as const;
+    const flags = (uses: ReadonlyArray<ThreadSkillUse>) => {
+      const groups = groupSkillsUsed(uses);
+      return [...groups.used, ...groups.read].map((row) => row.versionsFlag);
+    };
+    expect(flags([use(), use(older), codexRead(older), codexRead(noFile)])).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
+    // Beside two recorded versions it is still a row of that skill, and adds nothing to the count.
+    expect(flags([use(), codexRead({ version: "3.0.0" }), codexRead(older)])).toEqual([
+      "2 versions",
+      "2 versions",
+      "2 versions",
+    ]);
+  });
 });
 
 describe("certainSkillCount", () => {
@@ -155,6 +204,20 @@ describe("boardSkillSummaries", () => {
       "v3.1.1",
       "v3.2.0",
     ]);
+  });
+
+  it("lists a version that was only read, without counting its thread", () => {
+    const [summary] = boardSkillSummaries([
+      use(),
+      codexRead(),
+      codexRead({ version: "3.0.0", digest: "329bc00aa11" }),
+      codexRead({ version: null, digest: null, versionRecorded: false }),
+    ]);
+    expect(summary!.versions).toEqual([
+      { label: "v3.1.1", shortDigest: "a1b2c3d", readOnly: false },
+      { label: "v3.0.0", shortDigest: "329bc00", readOnly: true },
+    ]);
+    expect(summary!.threadCountLabel).toBe("1 thread");
   });
 });
 

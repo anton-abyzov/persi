@@ -30,7 +30,7 @@ export interface SkillsUsedRow {
   /** "Once", "3 times". */
   readonly countLabel: string;
   readonly lastUsedAt: string;
-  /** "2 versions" on every row of a skill that ran at more than one version; else null. */
+  /** "2 versions" on every row, used or read, of a skill recorded at more than one version; else null. */
   readonly versionsFlag: string | null;
   readonly path: string | null;
 }
@@ -106,6 +106,34 @@ function versionIdentity(use: ThreadSkillUse): string {
   return `${use.versionRecorded ? "r" : "n"}|${use.version ?? ""}|${use.digest ?? ""}`;
 }
 
+/**
+ * Whether anything tells this use's version. An older item, or a stamp that
+ * found no file, has neither version nor hash: that is no sign of another version.
+ */
+function hasRecordedVersion(use: ThreadSkillUse): boolean {
+  return use.version !== null || use.digest !== null;
+}
+
+/**
+ * "2 versions" by skill key, for each skill recorded at more than one version.
+ * Counted over used and read rows together: one agent's certain use and
+ * another's read of the same skill can be at different versions.
+ */
+function versionFlags(uses: ReadonlyArray<ThreadSkillUse>): ReadonlyMap<string, string> {
+  const byKey = new Map<string, Set<string>>();
+  for (const use of uses) {
+    if (!hasRecordedVersion(use)) continue;
+    const versions = byKey.get(use.key);
+    if (versions) versions.add(versionIdentity(use));
+    else byKey.set(use.key, new Set([versionIdentity(use)]));
+  }
+  return new Map(
+    [...byKey].flatMap(([key, versions]) =>
+      versions.size > 1 ? [[key, `${versions.size} versions`] as const] : [],
+    ),
+  );
+}
+
 function time(iso: string): number {
   const at = Date.parse(iso);
   return Number.isFinite(at) ? at : 0;
@@ -113,11 +141,12 @@ function time(iso: string): number {
 
 /**
  * One group's rows: each skill's rows stay together, the skill used most
- * recently first, and within a skill the most recent row first. A skill that
- * ran at two versions flags every one of its rows.
+ * recently first, and within a skill the most recent row first. `flags` holds
+ * the thread's version flags, which look past the group.
  */
 function groupRows(
   uses: ReadonlyArray<ThreadSkillUse>,
+  flags: ReadonlyMap<string, string>,
   providerName: ProviderNamer,
 ): SkillsUsedRow[] {
   const byKey = new Map<string, ThreadSkillUse[]>();
@@ -133,9 +162,8 @@ function groupRows(
     return { key, rows: sorted, newest: time(sorted[0]!.lastUsedAt) };
   });
   skills.sort((a, b) => b.newest - a.newest || a.key.localeCompare(b.key));
-  return skills.flatMap(({ rows }) => {
-    const versions = new Set(rows.map(versionIdentity)).size;
-    const versionsFlag = versions > 1 ? `${versions} versions` : null;
+  return skills.flatMap(({ key, rows }) => {
+    const versionsFlag = flags.get(key) ?? null;
     return rows.map((use, index) => ({
       id: `${use.key}|${versionIdentity(use)}|${use.usedBy}|${use.sourceThreadId}|${use.provider}|${use.kind}|${index}`,
       name: use.name,
@@ -157,13 +185,16 @@ export function groupSkillsUsed(
   uses: ReadonlyArray<ThreadSkillUse>,
   providerName: ProviderNamer = defaultProviderName,
 ): SkillsUsedGroups {
+  const flags = versionFlags(uses);
   return {
     used: groupRows(
       uses.filter((use) => use.certain),
+      flags,
       providerName,
     ),
     read: groupRows(
       uses.filter((use) => !use.certain),
+      flags,
       providerName,
     ),
   };
@@ -179,12 +210,19 @@ export function skillsUsedButtonLabel(count: number): string {
   return count === 0 ? "Skills used" : `Skills used: ${count} ${count === 1 ? "skill" : "skills"}`;
 }
 
+export interface BoardSkillVersion {
+  readonly label: string;
+  readonly shortDigest: string | null;
+  /** The skill was certainly used, but this version was only read. */
+  readonly readOnly: boolean;
+}
+
 /** One skill on the board: its versions and how many threads used it. */
 export interface BoardSkillSummary {
   readonly key: string;
   readonly name: string;
-  /** Each version label once, newest use first, with its short hash when known. */
-  readonly versions: ReadonlyArray<{ readonly label: string; readonly shortDigest: string | null }>;
+  /** Each version once with its short hash when known: used ones newest first, then read ones. */
+  readonly versions: ReadonlyArray<BoardSkillVersion>;
   /** Distinct threads whose turns used the skill, children included. */
   readonly threadCount: number;
   readonly threadCountLabel: string;
@@ -195,7 +233,8 @@ export interface BoardSkillSummary {
 /**
  * The board's skills line for an increment: every use under its threads, by
  * skill. A thread counts once per skill even when it is on the board and is
- * also a worker under another board thread. A skill with only reads says so.
+ * also a worker under another board thread. A skill with only reads says so,
+ * and so does a recorded version that was only read beside a certain use.
  */
 export function boardSkillSummaries(
   uses: ReadonlyArray<ThreadSkillUse>,
@@ -210,12 +249,15 @@ export function boardSkillSummaries(
     const sorted = rows.toSorted((a, b) => time(b.lastUsedAt) - time(a.lastUsedAt));
     const certain = sorted.some((use) => use.certain);
     const counted = certain ? sorted.filter((use) => use.certain) : sorted;
-    const versions = new Map<string, { label: string; shortDigest: string | null }>();
-    for (const use of counted) {
+    const alsoRead = certain ? sorted.filter((use) => !use.certain && hasRecordedVersion(use)) : [];
+    const versions = new Map<string, BoardSkillVersion>();
+    for (const use of [...counted, ...alsoRead]) {
       const label = skillVersionLabel(use);
       const shortDigest = shortSkillDigest(use.digest);
       const id = `${label}|${shortDigest ?? ""}`;
-      if (!versions.has(id)) versions.set(id, { label, shortDigest });
+      if (!versions.has(id)) {
+        versions.set(id, { label, shortDigest, readOnly: certain && !use.certain });
+      }
     }
     const threadCount = new Set(counted.map((use) => use.sourceThreadId)).size;
     return {

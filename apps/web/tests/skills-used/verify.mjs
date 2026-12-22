@@ -85,6 +85,11 @@ const SCENES = {
     ],
     reject: ["No skill use recorded"],
   },
+  versions: {
+    open: true,
+    expect: ["Used", "v1.1.0", "fd149de", "Read", "v1.0.0", "329bc00"],
+    reject: ["No skill use recorded"],
+  },
   empty: {
     open: true,
     expect: [
@@ -112,6 +117,9 @@ const SCENES = {
       "plan-writer",
       "docs-style",
       "version not recorded",
+      "poster",
+      "v1.1.0",
+      "v1.0.0",
       "No skill use recorded",
     ],
     reject: [],
@@ -150,10 +158,18 @@ for (const theme of ["light", "dark"]) {
     }
     if (spec.open) {
       const label = await page.locator("[data-skills-used]").getAttribute("aria-label");
-      const skillCount = scene === "menu" ? 3 : scene === "activity" ? 2 : 0;
-      const want = "Models and reviews. Skills used" + (skillCount ? `: ${skillCount} skills` : "");
+      const skillCount = { menu: 3, activity: 2, versions: 1 }[scene] ?? 0;
+      const want =
+        "Models and reviews. Skills used" +
+        (skillCount ? `: ${skillCount} ${skillCount === 1 ? "skill" : "skills"}` : "");
       if (label !== want)
         problems.push(`${theme} ${scene}: button label "${label}", want "${want}"`);
+    }
+    if (scene === "versions") {
+      // A certain use and a read of one skill at two versions: both rows say so.
+      const rows = await page.locator('[data-skill-row="poster"]').allInnerTexts();
+      if (rows.length !== 2 || !rows.every((row) => row.includes("2 versions")))
+        problems.push(`${theme} ${scene}: want "2 versions" on both rows, got ${rows.join(" / ")}`);
     }
     if (errors.length) problems.push(`${theme} ${scene}: ${errors.join("; ")}`);
     await page.screenshot({ path: NodePath.join(output, `skills-used-${scene}-${theme}.png`) });

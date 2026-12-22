@@ -1,7 +1,7 @@
 // The skills a thread used (increment 1781), on synthetic data: the header's
 // Skills menu, its empty state, a timeline skill row with its version tag and
 // the board's skills line. Query:
-//   ?scene=activity|imported|menu|empty|timeline|board&theme=light|dark
+//   ?scene=activity|imported|menu|versions|empty|timeline|board&theme=light|dark
 // verify.mjs opens the menu, asserts the text and screenshots each scene.
 import { ThreadId, type ThreadActivity, type ThreadSkillUse } from "@specweave-studio/contracts";
 import { FileTextIcon, SparklesIcon } from "lucide-react";
@@ -93,6 +93,33 @@ const USES: ReadonlyArray<ThreadSkillUse> = [
     lastUsedAt: ago(3 * 60),
     provider: "codex",
     path: "/work/project/.agents/skills/docs-style/SKILL.md",
+  }),
+];
+
+// One skill at two versions, and the agents gave different signals: a certain use and a read.
+const SPLIT_USES: ReadonlyArray<ThreadSkillUse> = [
+  use({
+    name: "poster",
+    key: "poster",
+    version: "1.1.0",
+    digest: "fd149de07c21",
+    lastUsedAt: ago(2),
+    usedBy: "worker",
+    sourceThreadId: ThreadId.make("thread-poster-claude"),
+    sourceTitle: "Claude poster",
+  }),
+  use({
+    name: "poster",
+    key: "poster",
+    kind: "skill_file_read",
+    certain: false,
+    version: "1.0.0",
+    digest: "329bc00e58f4",
+    lastUsedAt: ago(2),
+    provider: "codex",
+    usedBy: "worker",
+    sourceThreadId: ThreadId.make("thread-poster-codex"),
+    sourceTitle: "Codex poster",
   }),
 ];
 
@@ -217,6 +244,7 @@ function Board() {
   // Two board threads: the review worker is also on the board, so its uses repeat.
   const boardUses = [
     ...USES,
+    ...SPLIT_USES,
     use({
       version: "3.2.0",
       digest: "4f9c2e7a10b3d5e6",
@@ -240,6 +268,8 @@ function Board() {
 function App() {
   if (scene === "timeline") return <Timeline />;
   if (scene === "board") return <Board />;
+  if (scene === "versions")
+    return <HeaderMenu state={{ status: "ready", uses: SPLIT_USES, complete: true }} />;
   if (scene === "activity")
     return (
       <HeaderMenu
