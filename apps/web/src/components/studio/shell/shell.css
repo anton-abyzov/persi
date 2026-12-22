@@ -3442,6 +3442,8 @@ html.dark[data-theme-id]:not([data-theme-id=""])
 .sws-thread-head-text {
   flex: 1;
   min-width: auto;
+  /* A chip that could wrap would set the box's minimum below its real width. */
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3478,57 +3480,42 @@ html.dark[data-theme-id]:not([data-theme-id=""])
     display: none;
   }
 }
-/* A control that can fold sits in a wrapper with no box of its own until it folds. */
+/* A control that can fold sits in its own box, so the model chip's floor
+   (rowModelFit.ts) measures it like any other control beside the title. */
 .sws-thread-head-fold {
-  display: contents;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
 }
-/* Folded, it leaves the row for the action menu, which lists it by data-fold-label.
-   It stays laid out, unseen, beside the menu button, so the popover it opens from
-   the menu anchors there. Container widths are the content box, so the Windows
-   window buttons' inset already counts. Skills and Artifacts fold first, then
-   Replies and Resolve, and the subagents chip last. */
-@container (max-width: 480px) {
-  .sws-thread-head-fold[data-fold-tier="1"] {
-    display: block;
-    position: absolute;
-    /* At the Close button's edge, clear of the Windows window buttons. */
-    inset-inline-end: max(8px, var(--workspace-native-controls-inset));
-    top: 50%;
-    translate: 0 -50%;
-    visibility: hidden;
-    pointer-events: none;
-  }
+.sws-thread-head-fold:empty {
+  display: none;
 }
-@container (max-width: 380px) {
-  .sws-thread-head-fold[data-fold-tier="2"] {
-    display: block;
-    position: absolute;
-    /* At the Close button's edge, clear of the Windows window buttons. */
-    inset-inline-end: max(8px, var(--workspace-native-controls-inset));
-    top: 50%;
-    translate: 0 -50%;
-    visibility: hidden;
-    pointer-events: none;
-  }
-  .sws-thread-head-resolved {
-    display: none;
-  }
+/* headerFold.ts sets data-fold to the least level at which the row fits its content
+   box (the Windows window buttons' inset is padding, so it counts). A folded control
+   leaves the row for the action menu, which lists it by data-fold-label or by its
+   buttons' names. It stays laid out, unseen, at the Close button's edge, so the popover
+   it opens from the menu anchors there. */
+.sws-thread-head:is([data-fold="1"], [data-fold="2"], [data-fold="3"], [data-fold="4"])
+  .sws-thread-head-fold[data-fold-tier="1"],
+.sws-thread-head:is([data-fold="2"], [data-fold="3"], [data-fold="4"])
+  .sws-thread-head-fold[data-fold-tier="2"],
+.sws-thread-head:is([data-fold="3"], [data-fold="4"]) .sws-thread-head-fold[data-fold-tier="3"],
+.sws-thread-head[data-fold="4"] .sws-thread-head-fold[data-fold-tier="4"] {
+  position: absolute;
+  inset-inline-end: max(8px, var(--workspace-native-controls-inset));
+  top: 50%;
+  translate: 0 -50%;
+  visibility: hidden;
+  pointer-events: none;
 }
-/* Narrowest: the title keeps the row alone with Back, the action menu and Close. */
-@container (max-width: 220px) {
-  .sws-thread-head-chips {
-    display: none;
-  }
-  .sws-thread-head-fold[data-fold-tier="3"] {
-    display: block;
-    position: absolute;
-    /* At the Close button's edge, clear of the Windows window buttons. */
-    inset-inline-end: max(8px, var(--workspace-native-controls-inset));
-    top: 50%;
-    translate: 0 -50%;
-    visibility: hidden;
-    pointer-events: none;
-  }
+/* Resolve and the Resolved chip only hide: the action menu already resolves and reopens. */
+.sws-thread-head:is([data-fold="2"], [data-fold="3"], [data-fold="4"]) .sws-thread-resolve,
+.sws-thread-head:is([data-fold="2"], [data-fold="3"], [data-fold="4"]) .sws-thread-head-resolved {
+  display: none;
+}
+/* Last: the title keeps the row alone with Back, the action menu and Close. */
+.sws-thread-head[data-fold="4"] .sws-thread-head-chips {
+  display: none;
 }
 /* Narrower still, the breadcrumb becomes a back arrow. */
 @container (max-width: 420px) {

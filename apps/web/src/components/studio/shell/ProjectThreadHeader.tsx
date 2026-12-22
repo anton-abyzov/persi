@@ -52,6 +52,7 @@ import { ModelBadge, ThreadModelBadge, useProviderEntries } from "./ModelBadge";
 import { RoutingDecisionChip } from "./RoutingDecisionChip";
 import { ThreadOriginBadge } from "../../chat/ThreadOriginBadge";
 import { SubagentsChip } from "./SubagentsChip";
+import { foldedHeaderPopovers, subagentsNoun, useHeaderFold } from "./headerFold";
 import { Tip } from "./Tip";
 import { HandoffThreadHeaderBadge } from "../../handoff/HandoffBadge";
 import { paneWords } from "../../../studio/assistantTerms";
@@ -93,28 +94,6 @@ export function foldedHeaderControls(slot: HTMLElement | null): ThreadMenuOverfl
       onSelect: () => button.click(),
     };
   });
-}
-
-/**
- * Header controls folded into the action menu by the narrow tiers in shell.css. Each
- * stays laid out but hidden beside the menu, so a popover it opens anchors there.
- */
-export function foldedHeaderPopovers(header: HTMLElement | null): ThreadMenuOverflowItem[] {
-  if (!header) return [];
-  return [...header.querySelectorAll<HTMLElement>(".sws-thread-head-fold[data-fold-label]")]
-    .filter((fold) => getComputedStyle(fold).visibility === "hidden")
-    .flatMap((fold) => {
-      const button = fold.querySelector<HTMLButtonElement>("button");
-      if (!button) return [];
-      return [
-        {
-          label: fold.dataset.foldLabel ?? "",
-          ...(fold.dataset.foldIcon ? { icon: fold.dataset.foldIcon } : {}),
-          disabled: button.disabled || button.getAttribute("aria-disabled") === "true",
-          onSelect: () => button.click(),
-        },
-      ];
-    });
 }
 
 export function ProjectThreadHeader(props: {
@@ -202,7 +181,8 @@ export function ProjectThreadHeader(props: {
     onStartRename: startRename,
   });
   const menuButton = useRef<HTMLButtonElement>(null);
-  const headerRef = useRef<HTMLDivElement>(null);
+  const [headerRow, setHeaderRow] = useState<HTMLDivElement | null>(null);
+  useHeaderFold(headerRow);
   const localEnvironmentId = usePrimaryEnvironmentId();
   const { openThread } = useOpenThread();
   const settled = thread.settledOverride === "settled";
@@ -267,7 +247,7 @@ export function ProjectThreadHeader(props: {
 
   const header = (
     <div
-      ref={headerRef}
+      ref={setHeaderRow}
       className={cn("sws-pane-head sws-thread-head", isElectron && "drag-region")}
     >
       <Tip label={say("Back to threads (Esc)")}>
@@ -334,23 +314,26 @@ export function ProjectThreadHeader(props: {
             </button>
           ) : null}
         </span>
-        <HandoffThreadHeaderBadge
-          environmentId={thread.environmentId}
-          threadId={thread.id}
-          localEnvironmentId={localEnvironmentId}
-          canOperate={props.canChange}
-          onOpenThread={(threadId, environmentId) =>
-            void openThread(scopeThreadRef(environmentId, threadId))
-          }
-        />
+        {/* Folded, the menu lists the badge's own buttons by name. */}
+        <span className="sws-thread-head-fold" data-fold-tier="3">
+          <HandoffThreadHeaderBadge
+            environmentId={thread.environmentId}
+            threadId={thread.id}
+            localEnvironmentId={localEnvironmentId}
+            canOperate={props.canChange}
+            onOpenThread={(threadId, environmentId) =>
+              void openThread(scopeThreadRef(environmentId, threadId))
+            }
+          />
+        </span>
         {/* Outside the chip row, which clips as the panel narrows: subagents stay reachable,
-            folding into the action menu only at the narrowest tier. */}
+            folding into the action menu only at the last level. */}
         {props.subagents.length > 0 ? (
           <span
             className="sws-thread-head-fold"
-            data-fold-tier="3"
+            data-fold-tier="4"
             data-fold-icon="bot"
-            data-fold-label={`${props.subagents.length} ${props.subagents.length === 1 ? "subagent" : "subagents"}`}
+            data-fold-label={subagentsNoun(props.subagents)}
           >
             <SubagentsChip
               key={`${thread.environmentId}:${thread.id}`}
@@ -399,34 +382,26 @@ export function ProjectThreadHeader(props: {
         />
       </span>
       <span ref={setToolsSlot} className="sws-thread-head-tools" />
-      <span
-        className="sws-thread-head-fold"
-        data-fold-tier="2"
-        data-fold-label={say(`${resolveLabel} thread`)}
-        data-fold-icon={settled || archived ? undefined : "circle-check"}
+      {/* Folding at level 2 only hides it: the action menu already has Resolve and Reopen. */}
+      <Tip
+        label={
+          resolveBlockedReason === null ? say(`${resolveLabel} thread`) : say(resolveBlockedReason)
+        }
       >
-        <Tip
-          label={
-            resolveBlockedReason === null
-              ? say(`${resolveLabel} thread`)
-              : say(resolveBlockedReason)
-          }
+        <button
+          type="button"
+          className="sws-icon-button sws-thread-resolve"
+          style={{ width: "auto", paddingInline: 8, gap: 5, flexShrink: 0 }}
+          data-state={settled || archived ? "resolved" : "open"}
+          aria-label={say(`${resolveLabel} thread`)}
+          aria-busy={notice?.pending || undefined}
+          aria-disabled={resolveBlockedReason !== null || notice?.pending || undefined}
+          onClick={toggleResolved}
         >
-          <button
-            type="button"
-            className="sws-icon-button sws-thread-resolve"
-            style={{ width: "auto", paddingInline: 8, gap: 5, flexShrink: 0 }}
-            data-state={settled || archived ? "resolved" : "open"}
-            aria-label={say(`${resolveLabel} thread`)}
-            aria-busy={notice?.pending || undefined}
-            aria-disabled={resolveBlockedReason !== null || notice?.pending || undefined}
-            onClick={toggleResolved}
-          >
-            {settled || archived ? <RotateCcwIcon aria-hidden /> : <CheckCircle2Icon aria-hidden />}
-            <span className="sws-thread-resolve-label">{resolveLabel}</span>
-          </button>
-        </Tip>
-      </span>
+          {settled || archived ? <RotateCcwIcon aria-hidden /> : <CheckCircle2Icon aria-hidden />}
+          <span className="sws-thread-resolve-label">{resolveLabel}</span>
+        </button>
+      </Tip>
       <Tip label={say("Thread actions")}>
         <button
           ref={menuButton}
@@ -438,7 +413,7 @@ export function ProjectThreadHeader(props: {
             const rect = menuButton.current?.getBoundingClientRect();
             if (rect) {
               openMenu({ x: rect.left, y: rect.bottom + 4 }, [
-                ...foldedHeaderPopovers(headerRef.current),
+                ...foldedHeaderPopovers(headerRow, menuButton.current),
                 ...foldedHeaderControls(toolsSlot.current),
                 ...foldedHeaderControls(expandSlot.current),
               ]);
