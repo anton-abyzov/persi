@@ -554,7 +554,6 @@ it.layer(NodeServices.layer)("the skill file a name means", (it) => {
         Effect.gen(function* () {
           yield* fs.writeFileString(
             path.join(plugins, "installed_plugins.json"),
-            // @effect-diagnostics-next-line preferSchemaOverJson:off -- a fixture file, as Claude Code writes it.
             JSON.stringify({ plugins: { "notes@market": [{ installPath, ...install }] } }),
           );
           const stamp = yield* stampClaudeCall({ name: "notes:notes", cwd: b2, homeDir, machine });
