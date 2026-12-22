@@ -331,3 +331,31 @@ extension CoordinatorReceiptsTests {
     #expect(peer("finding", "User step proposed by m4: On m3: Sign in to continue.") == .notice("On m3: Sign in to continue."))
   }
 }
+
+extension CoordinatorReceiptsTests {
+  @Test func showcaseLiveAndReplay() throws {
+    var state = try history()
+    let receipt = "Finish and close increment 1624 speed gaps reported back."
+    let answer = "Ready. [Open showcase](studio://thread/showcase)"
+    let rowsIn: [TurnItem.Content] = [.userMessage(.init(messageId: "u", text: receipt))] +
+      Array(repeating: report(receipt), count: 13) + [
+        .assistantMessage(.init(messageId: "progress", text: "Checking the worker status…")),
+        .assistantMessage(.init(messageId: "elapsed", text: "Worked for 7h 12m")),
+        .assistantMessage(.init(messageId: "answer", text: answer)),
+        .systemNotice(.init(message: receipt)),
+        .assistantMessage(.init(messageId: "ask", text: "Checking CI. Approval required."))
+      ]
+    for (i, item) in rowsIn.enumerated() {
+      state = ThreadReducer.apply(event(i, item), to: state)
+      if i < 16 { #expect(rows(state, running: true) == [.user(text: receipt)]) }
+    }
+    let raw = TranscriptMapper.rows(for: state, environmentId: "local")
+    let expected: [TranscriptRow.Kind] = [.user(text: receipt), .assistant(markdown: answer, streaming: false),
+      .assistant(markdown: "Checking CI. Approval required.", streaming: false)]
+    #expect(rows(state) == expected)
+    #expect(TranscriptFolding.conversation(raw, detail: .concise, isRunning: false, target: .project(ProjectRef(environmentId: "test", projectId: "p"))).map(\.kind) == expected)
+    #expect(rows(state, detail: .verbose).count == rowsIn.count)
+    #expect(TranscriptFolding.conversation(raw, detail: .concise, isRunning: false).contains { $0.kind == .assistant(markdown: "Worked for 7h 12m", streaming: false) })
+    #expect(CoordinatorReceipt.classify(receipt, outcome: .failed) != .hidden)
+  }
+}

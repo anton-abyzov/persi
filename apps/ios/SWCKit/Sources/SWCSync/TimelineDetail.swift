@@ -55,7 +55,7 @@ public enum TranscriptFolding {
     }
     var result: [TranscriptRow] = []
     var successfulCommands = Set<String>()
-    for row in CoordinatorReceipt.visible(source).reversed() {
+    for row in CoordinatorReceipt.visible(source, coordinator: coordinator).reversed() {
       switch row.kind {
       case .reasoning, .fold: continue
       // Coordinator actions have their own request cards. A todo or tool echo

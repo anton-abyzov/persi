@@ -25,6 +25,9 @@ public enum TranscriptMapper {
           case let .assistantMessage(reply) where !reply.streaming && reply.attachments?.isEmpty != false &&
             (CoordinatorReceipt.clientCancelled(reply.text) || CoordinatorReceipt.routineStatus(reply.text)):
             result.coordinatorReceipt = .hidden
+          case let .assistantMessage(reply) where reply.attachments?.isEmpty != false &&
+            CoordinatorReceipt.progressOnly(reply.text):
+            result.coordinatorReceipt = .progress
           case .subagent:
             if row.item.status == .failed { result.agentAttention = "Failed" }
             if row.item.status == .waiting { result.agentAttention = "Waiting" }

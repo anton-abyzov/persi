@@ -4,6 +4,7 @@ import SWCWire
 /// Presentation only. The unmodified row stays in the session for Everything.
 enum CoordinatorReceipt: Hashable, Sendable {
   case hidden
+  case progress
   case notice(String)
 
   // Match the server's whole receipt, never a phrase in a person's message.
@@ -30,6 +31,17 @@ enum CoordinatorReceipt: Hashable, Sendable {
     matches(text.trimmingCharacters(in: .whitespacesAndNewlines), #"^(?:(?:CI|release)(?: queue| checks?| build| pipeline)?(?: notice| update)?[: ]+(?:is |still )?(?:queued|pending|running|waiting|in progress|no change)|Waiting (?:for|on) CI|#\d+: (?:checks passed|merged, finish increment closure))[. …]*$"#)
   }
 
+  // Compiled once for replay. Only standalone status lines may disappear.
+  private static let progressLine = try! NSRegularExpression(
+    pattern: #"^(?:Worked for (?:\d+\s*(?:ms|[smhd])\s*){1,4}|(?:I(?:'m|’m| am) )?(?:checking|reviewing|monitoring) (?:the )?(?:worker status|workers|CI|checks|build status|release status|pull request status)|(?:running|rerunning) (?:the )?(?:tests|checks|build))[. …]*$"#,
+    options: [.caseInsensitive])
+
+  static func progressOnly(_ text: String) -> Bool {
+    guard text.utf8.count <= 128 else { return false }
+    let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    return progressLine.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)) != nil
+  }
+
   static func classify(_ summary: String, outcome: NotificationOutcome? = nil) -> Self {
     let text = summary.trimmingCharacters(in: .whitespacesAndNewlines)
     if clientCancelled(text) { return .hidden }
@@ -52,10 +64,16 @@ enum CoordinatorReceipt: Hashable, Sendable {
       return peerAction(subject)
     }
     if outcome == .failed || outcome == .cancelled { return titled(text) }
+    // Some retained system notices have plain titles instead of thread links.
+    if matches(text, back) { return .hidden }
+    if progressOnly(text) || (matches(text, #"^[^\n]+ reported back\.?$"#) &&
+        !matches(text, #"\?|\b(?:blocked|blocker|failed|failure|error|approval|needs? (?:you|your|input)|action required|denied|cannot|unable|sign in|please|waiting for you|lost contact|permission|device access|interrupted|rolled.back)\b"#)) {
+      return .progress
+    }
     if routineStatus(text) || matches(text, #"^(?:(?:advisor|review) (?:started|queued|running|finished)|(?:\d+ (?:tools?|tool calls?|commands?|retries))(?: [·,] \d+ (?:tools?|tool calls?|commands?|retries))*)[. …]*$"#) {
       return .hidden
     }
-    if text.isEmpty || matches(text, back) || matches(text, #"^(View activity|Worked|Working|Activity)[. …]*$"#) {
+    if text.isEmpty || matches(text, #"^(View activity|Worked|Working|Activity)[. …]*$"#) {
       return .hidden
     }
     // Batched delegated completions append task labels after the verb.
@@ -131,7 +149,7 @@ enum CoordinatorReceipt: Hashable, Sendable {
       ?? (author == .agent ? .hidden : nil)
   }
 
-  static func visible(_ rows: [TranscriptRow]) -> [TranscriptRow] {
+  static func visible(_ rows: [TranscriptRow], coordinator: Bool = true) -> [TranscriptRow] {
     var seen = Set<String>()
     var result = [TranscriptRow]()
     for var row in rows {
@@ -140,6 +158,8 @@ enum CoordinatorReceipt: Hashable, Sendable {
       if receipt == nil, case let .notice(text) = row.kind { receipt = classify(text) }
       switch receipt {
       case .hidden: continue
+      case .progress:
+        if coordinator { continue }
       case let .notice(text):
         guard seen.insert(text).inserted else { continue }
         row.kind = .notice(text: text)

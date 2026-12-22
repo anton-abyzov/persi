@@ -653,3 +653,43 @@ describe("Results only coordinator messages", () => {
     ).toBe(false);
   });
 });
+
+describe("coordinator showcase transcript", () => {
+  it("keeps the answer and decision through a live burst and replay", () => {
+    const system = { id: "s", role: "system", createdBy: "system" };
+    const reply = { id: "a", role: "assistant", createdBy: "agent" };
+    const text = "Finish and close increment 1624 speed gaps reported back.";
+    const answer = "Ready. [Open showcase](studio://thread/showcase)";
+    const rows = [
+      { ...message, text },
+      ...Array.from({ length: 13 }, () => ({ ...system, text })),
+      { ...reply, text: "Checking the worker status…" },
+      { ...reply, text: "Worked for 7h 12m" },
+      { ...reply, text: "View activity" },
+      { ...reply, text: answer },
+      { ...system, text: "[Fix error?](studio://thread/t) reported back." },
+      { ...reply, text: "Checking CI. Approval required." },
+    ];
+    const visible = rows.filter((row) => !routineCoordinatorMessage(row));
+    expect(visible.map((row) => row.text)).toEqual([
+      text,
+      answer,
+      "Checking CI. Approval required.",
+    ]);
+    expect(
+      JSON.parse(JSON.stringify(rows)).filter(
+        (row: (typeof rows)[number]) => !routineCoordinatorMessage(row),
+      ),
+    ).toEqual(visible);
+    expect(
+      routineCoordinatorMessage({
+        ...system,
+        text,
+        notification: { summary: text, outcome: "failed" },
+      }),
+    ).toBe(false);
+    expect(routineCoordinatorMessage({ ...reply, text: "The customer reported back." })).toBe(
+      false,
+    );
+  });
+});

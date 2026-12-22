@@ -377,6 +377,9 @@ export function CoordinatorConversation({
         selection.instanceId,
         selection.model,
       );
+    // Index once, instead of searching the full run history for every reply.
+    const runsById = new Map<string, NonNullable<typeof runs>[number]>();
+    for (const run of runs ?? []) runsById.set(run.id, run);
     return messages.map((message) => {
       // A request the usage-limit rule resent reads as one line, not a second copy of it.
       const notice =
@@ -386,9 +389,10 @@ export function CoordinatorConversation({
       const display = projectCoordinatorMessageDisplay(message, project, linkWorkers, machineNames);
       const text = prepareProjectMarkdown(notice ?? display.text, linkWorkers, environmentThreads);
       // "Coordinator on M4 · model" for a reply, "To M4's coordinator" for what was sent (1427).
+      const run = message.runId ? runsById.get(message.runId) : undefined;
       const words =
         message.createdBy === "user" || message.role === "assistant"
-          ? coordinatorExecutionLabel(message, runs ?? [], machineLabel, executionProviders)
+          ? coordinatorExecutionLabel(message, run ? [run] : [], machineLabel, executionProviders)
           : null;
       const executionLabel = words && tx(words.text, words.values);
       // A fired routine reads as a card: its name, its check and its folded instructions.
