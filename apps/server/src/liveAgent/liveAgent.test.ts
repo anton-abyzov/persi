@@ -4229,7 +4229,9 @@ it.effect(
 
 it.effect("a capacity-gate limit refusal shows as the plan limit with its reset (t103)", () => {
   const stub = planStub();
-  const h = harness({ codex: stub.open, capacityLimit: { resetAt: "2026-12-22T03:33:21.000Z" } });
+  // Far ahead: a reset that has passed ends the limit, so a near date breaks this test on that day.
+  const resetAt = "2099-01-01T00:00:00.000Z";
+  const h = harness({ codex: stub.open, capacityLimit: { resetAt } });
   return Effect.gen(function* () {
     const { call, json, main } = yield* h.client;
     yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
@@ -4254,7 +4256,7 @@ it.effect("a capacity-gate limit refusal shows as the plan limit with its reset 
     const status = parsePlanStatus((yield* json("GET", LIVE_AGENT_PLAN_ROUTE)).body);
     expect(status).toMatchObject({
       state: "limit_reached",
-      resetsAtMs: Date.parse("2026-12-22T03:33:21.000Z"),
+      resetsAtMs: Date.parse(resetAt),
     });
     expect(h.provider.calls).toHaveLength(0);
   }).pipe(Effect.provide(h.socket));
