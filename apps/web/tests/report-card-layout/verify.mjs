@@ -4,7 +4,7 @@
 //   - the title is at least 120px wide and at most 2 lines tall;
 //   - every header button is inside the card and no two overlap;
 //   - the header does not scroll sideways;
-//   - a card of the same width lays out the same in a wide window and on a phone.
+//   - a pane of the same width lays out the same in an 800px and a 1600px window.
 // Run after building (always headless):
 //   node node_modules/vite-plus/bin/vp build --config apps/web/tests/report-card-layout/vite.config.ts
 //   node apps/web/tests/report-card-layout/verify.mjs /absolute/evidence-dir [name-prefix]
@@ -115,12 +115,10 @@ for (const theme of ["light", "dark"]) {
   };
 
   // Phones: the pane is the viewport less the chat lane's padding.
-  const phoneCards = {};
   for (const width of PHONES) {
     const page = await open({ width, height: 900 });
     const cards = await page.evaluate(measure);
     probe[`${theme}/phone-${width}`] = cards;
-    phoneCards[width] = cards;
     check(cards, `${theme} phone ${width}px`, problems);
     await page.screenshot({
       path: NodePath.join(output, `${prefix}-phone-${width}-${theme}.png`),
@@ -146,14 +144,15 @@ for (const theme of ["light", "dark"]) {
         path: NodePath.join(output, `${prefix}-pane-${width}-${theme}.png`),
       });
   }
-  // The same card width gives the same header, whatever the window's width.
-  for (const width of PHONES) {
-    const cards = await atPane(phoneCards[width][0].cardWidth);
-    const same = (list) => JSON.stringify(list.map(({ title, buttons }) => ({ title, buttons })));
-    if (same(cards) !== same(phoneCards[width]))
-      problems.push(
-        `${theme}: a ${phoneCards[width][0].cardWidth}px card differs between a ${width}px phone and a 1600px window`,
-      );
+  // The header follows the card's width, not the window's: a pane of the same width lays
+  // out the same in a narrower window. (A phone is not compared this way, since the app's
+  // buttons are larger below 640px; it passes the checks above on its own.)
+  await page.setViewportSize({ width: 800, height: 900 });
+  const same = (list) => JSON.stringify(list.map(({ title, buttons }) => ({ title, buttons })));
+  for (const width of PANE_WIDTHS.filter((px) => px <= 720)) {
+    const cards = await atPane(width);
+    if (same(cards) !== same(probe[`${theme}/pane-${width}`]))
+      problems.push(`${theme}: a ${width}px pane differs between an 800px and a 1600px window`);
   }
   await page.close();
 }

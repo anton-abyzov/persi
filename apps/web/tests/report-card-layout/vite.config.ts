@@ -29,7 +29,10 @@ export default defineConfig({
           ? NodePath.join(appSource, source.slice(2))
           : source.startsWith(".")
             ? NodePath.resolve(NodePath.dirname(importer), source)
-            : null;
+            : // The "~" alias may already have made the path absolute.
+              source.startsWith(appSource + NodePath.sep)
+              ? source
+              : null;
         if (target !== null && stubbed.has(target.replace(/\.(tsx?|jsx?)$/, ""))) return stubs;
       },
     },
