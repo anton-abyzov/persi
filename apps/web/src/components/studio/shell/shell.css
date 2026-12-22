@@ -3486,6 +3486,7 @@ html.dark[data-theme-id]:not([data-theme-id=""])
   display: inline-flex;
   flex: none;
   align-items: center;
+  gap: 8px;
 }
 .sws-thread-head-fold:empty {
   display: none;

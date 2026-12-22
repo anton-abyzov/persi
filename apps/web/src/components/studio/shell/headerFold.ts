@@ -11,6 +11,8 @@ import { useLayoutEffect } from "react";
 import type { ThreadMenuOverflowItem } from "../../../hooks/useThreadActionMenu";
 
 export const HEADER_FOLD_LEVELS = 4;
+/** The least a cut title shows before the chip row and subagents chip fold too. */
+const HEADER_TITLE_MIN_PX = 32;
 
 /** Whether every control in the header's row ends inside its content box. */
 export function headerRowFits(header: HTMLElement): boolean {
@@ -30,6 +32,10 @@ export function headerRowFits(header: HTMLElement): boolean {
     if (rect.width === 0) continue;
     if (rect.right > right + 0.5 || rect.left < left - 0.5) return false;
   }
+  // A cut title keeps a few letters; below that the next level makes room for it.
+  const title = header.querySelector<HTMLElement>(".sws-thread-head-text h2");
+  if (title && title.scrollWidth > title.clientWidth && title.clientWidth < HEADER_TITLE_MIN_PX)
+    return false;
   return true;
 }
 
@@ -100,7 +106,13 @@ export function subagentsNoun(entries: ReadonlyArray<{ readonly kind?: string }>
 
 /** Puts focus back on `fallback` once a popover opened from a hidden trigger closes. */
 function returnFocusOnClose(trigger: HTMLElement, fallback: HTMLElement | null) {
-  if (!fallback || typeof MutationObserver === "undefined") return;
+  // Only a popover trigger reports when it closes; a plain button needs no watch.
+  if (
+    !fallback ||
+    !trigger.hasAttribute("aria-expanded") ||
+    typeof MutationObserver === "undefined"
+  )
+    return;
   const watch = new MutationObserver(() => {
     if (trigger.getAttribute("aria-expanded") === "true") return;
     watch.disconnect();
