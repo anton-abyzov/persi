@@ -390,7 +390,7 @@ export function claudeProjectSkillDirectories(
  * pointing at `<main>/.git/worktrees/<name>`, whose `commondir` names the
  * shared `.git` directory.
  */
-const findMainCheckout = Effect.fn("findMainCheckout")(function* (
+export const findMainCheckout = Effect.fn("findMainCheckout")(function* (
   repositoryRoot: string,
 ): Effect.fn.Return<string | undefined, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -588,6 +588,32 @@ function applicablePluginInstalls(
     .toSorted((left, right) => left.order - right.order)
     .map((entry) => entry.install);
 }
+
+/**
+ * Whether the plugin holding `skillPath` is installed for a session in `cwd`:
+ * for the user, or for that folder or its repository. False for a copy only
+ * another project installed, and for a file outside the plugin cache.
+ */
+export const claudePluginSkillApplies = Effect.fn("claudePluginSkillApplies")(function* (
+  skillPath: string,
+  cwd: string | undefined,
+  repositoryRoot: string | undefined,
+): Effect.fn.Return<boolean, never, FileSystem.FileSystem | Path.Path> {
+  const path = yield* Path.Path;
+  const cache = `${path.sep}cache${path.sep}`;
+  const cacheAt = skillPath.indexOf(cache);
+  if (cacheAt < 0) return false;
+  const projectRoots: Array<string> = [];
+  for (const root of [cwd, repositoryRoot]) {
+    if (root !== undefined) projectRoots.push(path.resolve(root), yield* canonicalPath(root));
+  }
+  const installsById = yield* readInstalledPlugins(skillPath.slice(0, cacheAt));
+  return [...installsById.values()].some((installs) =>
+    applicablePluginInstalls(installs, projectRoots).some((install) =>
+      skillPath.startsWith(`${install.installPath}${path.sep}`),
+    ),
+  );
+});
 
 type ClaudePluginManifest = {
   readonly name?: string;

@@ -6,8 +6,10 @@
  * The stamp travels in the `turn-item.updated` event, so a replay or a
  * projection rebuild keeps it; the projector never resolves a version. An
  * item is stamped once: an incoming stamp, an earlier stamp in this process
- * or the stored item's stamp wins over a new resolution. Resolution is one
- * bounded file read; any failure passes the item through.
+ * or the stored item's stamp wins over a new resolution. Resolution checks a
+ * few named files and reads one, within a time limit; any failure passes the
+ * item through. A skill the session's own folder, the user's folders and its
+ * plugins do not hold gets no file (see `skillUseFile.ts`).
  *
  * @module orchestration-v2/skillUseStamp
  */
@@ -25,7 +27,6 @@ import {
 } from "@specweave-studio/contracts";
 import {
   detectSkillUse,
-  skillNameKey,
   type DetectedSkillUse,
   type SkillUseItem,
 } from "@specweave-studio/shared/skillUse";
@@ -38,29 +39,16 @@ import * as Schema from "effect/Schema";
 import type { SkillFileFact } from "../project/projectSkillsInventory.ts";
 import { readSkillFileFacts } from "../project/projectSkillsScan.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import { findSkillFile, type SkillUseRunContext } from "./skillUseFile.ts";
 
 type StampableItem = Extract<
   OrchestrationV2TurnItem,
   { readonly type: "dynamic_tool" | "command_execution" }
 >;
 
-/** A skill the provider reports: only its name and file matter here. */
-export interface KnownSkill {
-  readonly name: string;
-  readonly path: string;
-}
-
-/** Where a skill use ran, looked up only when the item names no absolute path. */
-export interface SkillUseRunContext {
-  /** The folder the provider session ran in, when known. */
-  readonly cwd: string | null;
-  /** The skills the provider reports for that folder. */
-  readonly skills: ReadonlyArray<KnownSkill>;
-}
-
 /** `E` is whatever the lookups may fail with; every failure is caught. */
 export interface SkillUseStamperDeps<E = never> {
-  /** The session folder and the provider's skills for it. */
+  /** Where a skill use ran, looked up only when the item names no absolute path. */
   readonly runContext: (item: StampableItem) => Effect.Effect<SkillUseRunContext, E>;
   /**
    * The stamp the stored copy of this item carries; null when the stored copy
@@ -68,6 +56,11 @@ export interface SkillUseStamperDeps<E = never> {
    * which stays unstamped so it is never given today's version.
    */
   readonly storedStamp: (item: StampableItem) => Effect.Effect<SkillUseStamp | null | undefined, E>;
+  /** The `SKILL.md` a name means there; without this a name has no file. */
+  readonly findSkill?: (
+    use: DetectedSkillUse,
+    context: SkillUseRunContext,
+  ) => Effect.Effect<string | null, E>;
   /** Version and hash facts of one `SKILL.md`. */
   readonly readFacts: (path: string) => Effect.Effect<SkillFileFact | undefined, E>;
   /** The home folder `~/` expands to; null leaves such paths unresolved. */
@@ -86,6 +79,7 @@ export const FACTS_CACHE_MS = 15_000;
 const MAX_FACTS_CACHE = 256;
 const MAX_ITEM_CACHE = 2_000;
 const SKILL_FILE = "SKILL.md";
+const NO_CONTEXT: SkillUseRunContext = { cwd: null, folderSkills: [], machineSkills: [] };
 
 const isSkillUseStamp = Schema.is(SkillUseStamp);
 
@@ -169,25 +163,6 @@ export function knownNamespaces(
   return namespaces;
 }
 
-/**
- * The known skill a used name means: the exact name first, then the shared
- * name rule, so `specweave-umb:sw-review` finds `sw-review` while a plugin's
- * `notes:notes` never falls back to an unrelated bare `notes`. URL paths are
- * skipped.
- */
-export function findKnownSkill(
-  name: string,
-  skills: ReadonlyArray<KnownSkill>,
-): KnownSkill | undefined {
-  const files = skills.filter((skill) => !isUrl(skill.path.trim()));
-  const lower = name.trim().toLowerCase();
-  const exact = files.find((skill) => skill.name.trim().toLowerCase() === lower);
-  if (exact) return exact;
-  const namespaces = knownNamespaces(files);
-  const key = skillNameKey(name, namespaces);
-  return files.find((skill) => skillNameKey(skill.name, namespaces) === key);
-}
-
 function stampOf(
   detected: DetectedSkillUse,
   path: string | null,
@@ -244,15 +219,14 @@ export function makeSkillUseStamper<E>(deps: SkillUseStamperDeps<E>): SkillUseSt
       if (!file) {
         const context = yield* deps
           .runContext(item)
-          .pipe(Effect.catchCause(() => Effect.succeed({ cwd: null, skills: [] })));
-        if (named) {
-          file = skillFilePath(named, { cwd: context.cwd, homeDir: deps.homeDir });
-        } else {
-          const known = findKnownSkill(detected.name, context.skills);
-          file = known
-            ? skillFilePath(known.path, { cwd: context.cwd, homeDir: deps.homeDir })
+          .pipe(Effect.catchCause(() => Effect.succeed(NO_CONTEXT)));
+        file = named
+          ? skillFilePath(named, { cwd: context.cwd, homeDir: deps.homeDir })
+          : deps.findSkill
+            ? yield* deps
+                .findSkill(detected, context)
+                .pipe(Effect.catchCause(() => Effect.succeed(null)))
             : null;
-        }
       }
       const fact = file ? yield* factsFor(file) : undefined;
       // A path the item names but the server cannot place is still kept as named.
@@ -300,7 +274,11 @@ export function makeSkillUseStamper<E>(deps: SkillUseStamperDeps<E>): SkillUseSt
   };
 }
 
-/** The session folder and the provider's skills for it, from the store and the registry. */
+/**
+ * The session folder, from the store, and the provider's skill lists, from the
+ * registry. The machine-wide list is kept apart from the folder's own: it was
+ * scanned from the folder the server started in.
+ */
 function ingestRunContext(input: {
   readonly projections: Pick<ProjectionStoreV2Shape, "getThreadProviderContext">;
   readonly getProviders: Effect.Effect<ReadonlyArray<ServerProvider>> | undefined;
@@ -318,7 +296,7 @@ function ingestRunContext(input: {
       const session = context.providerSessions.find(
         (candidate) => candidate.id === input.providerSessionId,
       );
-      cwd = session?.cwd ?? context.thread.worktreePath ?? null;
+      cwd = session?.cwd ?? context.thread.worktreePath ?? cwd;
       if (session) break;
     }
     const providers = input.getProviders
@@ -331,7 +309,12 @@ function ingestRunContext(input: {
       cwd === null
         ? undefined
         : provider?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
-    return { cwd, skills: workspace?.skills ?? provider?.skills ?? [] };
+    return {
+      cwd,
+      // A "machine" snapshot is the machine-wide list again, not a scan of this folder.
+      folderSkills: workspace && workspace.skillsDiscovery !== "machine" ? workspace.skills : [],
+      machineSkills: provider?.skills ?? [],
+    };
   });
 }
 
@@ -344,7 +327,10 @@ export const makeIngestSkillUseStamper = Effect.fn("skillUseStamp.makeIngestSkil
   function* (input: {
     readonly projections: Pick<ProjectionStoreV2Shape, "getThreadProviderContext" | "getTurnItem">;
     readonly getProviders?: Effect.Effect<ReadonlyArray<ServerProvider>> | undefined;
+    /** The user's home folder; the default is the process's own. */
+    readonly homeDir?: string | undefined;
   }) {
+    const homeDir = input.homeDir ?? safeHomeDir();
     const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
     const path = yield* Effect.serviceOption(Path.Path);
     // Without a file system (some test layers) a stamp keeps its path only.
@@ -356,6 +342,13 @@ export const makeIngestSkillUseStamper = Effect.fn("skillUseStamp.makeIngestSkil
             Effect.map((facts) => facts.get(skillPath)),
           )
         : Effect.succeed(undefined);
+    const findSkill = (use: DetectedSkillUse, context: SkillUseRunContext) =>
+      Option.isSome(fileSystem) && Option.isSome(path)
+        ? findSkillFile(use, context, homeDir).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+            Effect.provideService(Path.Path, path.value),
+          )
+        : Effect.succeed(null);
     const stampers = new Map<ProviderSessionId, SkillUseStamper>();
     return <T extends OrchestrationV2TurnItem>(
       context: {
@@ -369,7 +362,8 @@ export const makeIngestSkillUseStamper = Effect.fn("skillUseStamp.makeIngestSkil
       let stamper = stampers.get(context.providerSessionId);
       if (!stamper) {
         stamper = makeSkillUseStamper({
-          homeDir: safeHomeDir(),
+          homeDir,
+          findSkill,
           readFacts,
           storedStamp: (stored) =>
             input.projections
