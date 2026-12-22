@@ -173,6 +173,7 @@ export function BoardIncrementSkillsView(props: { readonly state: BoardSkillsSta
                     key={`${version.label}|${version.shortDigest ?? ""}`}
                     className="inline-flex items-baseline gap-1 rounded-sm border border-border px-1"
                   >
+                    {version.readOnly ? <span className="text-muted-foreground">read</span> : null}
                     <span
                       className={
                         isKnownVersionLabel(version.label)
