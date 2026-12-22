@@ -27,13 +27,12 @@ import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
-  findKnownSkill,
   makeIngestSkillUseStamper,
   makeSkillUseStamper,
   skillFilePath,
-  type KnownSkill,
   type SkillUseStamperDeps,
 } from "./skillUseStamp.ts";
+import { findSkillFile, type KnownSkill } from "./skillUseFile.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 
 const now = DateTime.makeUnsafe("2026-12-10T12:00:00.000Z");
@@ -98,6 +97,8 @@ function commandItem(
   };
 }
 
+const noContext = { cwd: null, folderSkills: [], machineSkills: [] };
+
 /** A stamper over a temp folder: real file reads, injected skills and session folder. */
 const fileStamper = (options: {
   readonly skills?: ReadonlyArray<KnownSkill>;
@@ -109,7 +110,17 @@ const fileStamper = (options: {
     const path = yield* Path.Path;
     return makeSkillUseStamper({
       homeDir: null,
-      runContext: () => Effect.succeed({ cwd: options.cwd ?? null, skills: options.skills ?? [] }),
+      runContext: () =>
+        Effect.succeed({
+          cwd: options.cwd ?? null,
+          folderSkills: options.skills ?? [],
+          machineSkills: [],
+        }),
+      findSkill: (use, context) =>
+        findSkillFile(use, context, null).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+        ),
       storedStamp: () => Effect.succeed(undefined),
       readFacts: (skillPath) =>
         readSkillFileFacts([skillPath]).pipe(
@@ -143,15 +154,14 @@ it.layer(NodeServices.layer)("skillUseStamp", (it) => {
         const { file } = yield* writeSkill(temp, "sw-review", content);
         const stamp = yield* fileStamper({ skills: [{ name: "sw-review", path: file }] });
 
-        // The umbrella prefix resolves to the listed bare skill.
         const item = toolItem({
           toolName: "Skill",
-          input: { skill: "specweave-umb:sw-review" },
+          input: { skill: "sw-review" },
           output: { success: true, commandName: "sw-review" },
         });
         const stamped = yield* stamp(item);
         assert.deepStrictEqual(stamped.type === "dynamic_tool" ? stamped.skillUse : undefined, {
-          name: "specweave-umb:sw-review",
+          name: "sw-review",
           kind: "skill_tool",
           path: file,
           version: "2.4.0",
@@ -228,7 +238,7 @@ it.layer(NodeServices.layer)("skillUseStamp", (it) => {
       let reads = 0;
       const stamp = makeSkillUseStamper({
         homeDir: null,
-        runContext: () => Effect.sync(() => ((reads += 1), { cwd: null, skills: [] })),
+        runContext: () => Effect.sync(() => ((reads += 1), noContext)),
         storedStamp: () => Effect.sync(() => ((reads += 1), undefined)),
         readFacts: () => Effect.sync(() => ((reads += 1), undefined)),
       });
@@ -252,7 +262,7 @@ it.layer(NodeServices.layer)("skillUseStamp", (it) => {
       };
       const stamp = makeSkillUseStamper({
         homeDir: null,
-        runContext: () => Effect.succeed({ cwd: null, skills: [] }),
+        runContext: () => Effect.succeed(noContext),
         storedStamp: (item) =>
           Effect.succeed(item.id === TurnItemId.make("turn-item:stored") ? stored : undefined),
         readFacts: () =>
@@ -368,17 +378,249 @@ it.layer(NodeServices.layer)("skillUseStamp", (it) => {
   );
 });
 
-it("matches names exactly first and keeps plugin namespaces apart", () => {
-  const skills = [
-    { name: "notes", path: "/a/notes/SKILL.md" },
-    { name: "notes:notes", path: "/plugins/notes/skills/notes/SKILL.md" },
-    { name: "sw-review", path: "/b/sw-review/SKILL.md" },
-    { name: "cmd", path: "acp://command/cmd" },
-  ];
-  assert.strictEqual(findKnownSkill("notes:notes", skills)?.path, skills[1]!.path);
-  assert.strictEqual(findKnownSkill("NOTES", skills)?.path, skills[0]!.path);
-  assert.strictEqual(findKnownSkill("specweave-umb:sw-review", skills)?.path, skills[2]!.path);
-  assert.strictEqual(findKnownSkill("cmd", skills), undefined);
+/** One Claude skill call in `cwd`, stamped by the ingestor's stamper; the machine list belongs to another folder. */
+const stampClaudeCall = (options: {
+  readonly name: string;
+  readonly cwd: string;
+  readonly homeDir: string;
+  readonly machine?: ReadonlyArray<KnownSkill>;
+  readonly folder?: ReadonlyArray<KnownSkill>;
+  /** The folder's snapshot repeats the machine-wide list. */
+  readonly folderIsMachine?: boolean;
+}) =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const sessionId = ProviderSessionId.make("session:claude");
+    const projections = {
+      getTurnItem: () => Effect.succeed(null),
+      getThreadProviderContext: () =>
+        Effect.succeed({
+          thread: { worktreePath: null },
+          providerSessions: [{ id: sessionId, cwd: options.cwd }],
+          providerThreads: [],
+        }),
+    } as unknown as Pick<ProjectionStoreV2Shape, "getTurnItem" | "getThreadProviderContext">;
+    const stampIngest = yield* makeIngestSkillUseStamper({
+      projections,
+      homeDir: options.homeDir,
+      getProviders: Effect.succeed([
+        {
+          instanceId,
+          skills: options.machine ?? [],
+          workspaceSnapshots: options.folder
+            ? [
+                {
+                  cwd: options.cwd,
+                  skills: options.folder,
+                  ...(options.folderIsMachine ? { skillsDiscovery: "machine" } : {}),
+                },
+              ]
+            : [],
+        },
+      ] as never),
+    });
+    const stamped = yield* stampIngest(
+      { providerSessionId: sessionId, providerInstanceId: instanceId, threadId: THREAD },
+      toolItem({ toolName: "Skill", input: { skill: options.name } }),
+    );
+    return stamped.type === "dynamic_tool" ? stamped.skillUse : undefined;
+  });
+
+const skillText = (name: string, version: string) =>
+  `---\nname: ${name}\nversion: ${version}\n---\n${name} ${version}.\n`;
+
+it.layer(NodeServices.layer)("the skill file a name means", (it) => {
+  /** A home folder and two projects, `a1` (where the server started) and `b2`, both Git repositories. */
+  const twoProjects = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const temp = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "skill-stamp-folders-" }),
+    );
+    const folder = (name: string) => path.join(temp, name);
+    for (const name of ["a1", "b2"])
+      yield* fs.makeDirectory(path.join(folder(name), ".git"), { recursive: true });
+    const put = (owner: string, name: string, version: string) =>
+      writeSkill(path.join(folder(owner), ".claude/skills"), name, skillText(name, version));
+    return { fs, path, homeDir: folder("home"), a1: folder("a1"), b2: folder("b2"), folder, put };
+  });
+
+  it.effect("is the session folder's own file, not one from the folder the server started in", () =>
+    Effect.gen(function* () {
+      const { homeDir, b2, put } = yield* twoProjects;
+      const { file: other } = yield* put("a1", "launch-page", "1.0.0");
+      const { file } = yield* put("b2", "launch-page", "1.1.0");
+      const machine = [{ name: "launch-page", path: other, scope: "project" }];
+      assert.deepStrictEqual(
+        yield* stampClaudeCall({ name: "launch-page", cwd: b2, homeDir, machine }),
+        {
+          name: "launch-page",
+          kind: "skill_tool",
+          path: file,
+          version: "1.1.0",
+          digest: vskillContentSha(skillText("launch-page", "1.1.0")),
+        },
+      );
+    }),
+  );
+
+  it.effect("is not recorded when only an unrelated folder has the name", () =>
+    Effect.gen(function* () {
+      const { fs, path, homeDir, b2, put } = yield* twoProjects;
+      const { file: other } = yield* put("a1", "launch-page", "1.0.0");
+      for (const scope of ["project", "repo", "local", undefined, "user"]) {
+        const machine = [{ name: "launch-page", path: other, ...(scope ? { scope } : {}) }];
+        assert.deepStrictEqual(
+          yield* stampClaudeCall({ name: "launch-page", cwd: b2, homeDir, machine }),
+          { name: "launch-page", kind: "skill_tool", path: null, version: null, digest: null },
+        );
+      }
+      // A project kept under a dot folder of the home folder is still a project.
+      yield* fs.makeDirectory(path.join(homeDir, ".work/a3/.git"), { recursive: true });
+      const { file: hidden } = yield* put("home/.work/a3", "launch-page", "1.0.0");
+      const nested = yield* stampClaudeCall({
+        name: "launch-page",
+        cwd: b2,
+        homeDir,
+        machine: [{ name: "launch-page", path: hidden, scope: "user" }],
+      });
+      assert.strictEqual(nested?.path, null);
+      const repeated = yield* stampClaudeCall({
+        name: "launch-page",
+        cwd: b2,
+        homeDir,
+        folder: [{ name: "launch-page", path: other, scope: "project" }],
+        folderIsMachine: true,
+      });
+      assert.strictEqual(repeated?.path, null);
+      // Nor does a name reach outside the skill folders.
+      const escaped = yield* stampClaudeCall({
+        name: "../../../a1/.claude/skills/launch-page",
+        cwd: b2,
+        homeDir,
+      });
+      assert.strictEqual(escaped?.path, null);
+    }),
+  );
+
+  it.effect("follows Claude's order: the user copy, the repository root, then deeper folders", () =>
+    Effect.gen(function* () {
+      const { fs, path, homeDir, b2, put } = yield* twoProjects;
+      const { file: user, folder: userFolder } = yield* put("home", "notes", "9.0.0");
+      // A skill cloned into the user's folder is a repository of its own.
+      yield* fs.makeDirectory(path.join(userFolder, ".git"));
+      const { file: root } = yield* put("b2", "notes", "1.0.0");
+      yield* put("b2/apps/web", "notes", "2.0.0");
+      const { file: deep } = yield* put("b2/apps/web", "deep", "3.0.0");
+      const cwd = path.join(b2, "apps/web");
+      const machine = [{ name: "notes", path: user, scope: "user" }];
+      const pathOf = (name: string, listed: ReadonlyArray<KnownSkill>) =>
+        stampClaudeCall({ name, cwd, homeDir, machine: listed }).pipe(
+          Effect.map((stamp) => stamp?.path),
+        );
+      assert.strictEqual(yield* pathOf("notes", machine), user);
+      assert.strictEqual(yield* pathOf("notes", []), root);
+      assert.strictEqual(yield* pathOf("deep", []), deep);
+      // A config folder outside the home's dot folders is the user's too.
+      const { file: custom } = yield* put("claude-work", "deep", "9.0.0");
+      assert.strictEqual(
+        yield* pathOf("deep", [{ name: "deep", path: custom, scope: "user" }]),
+        custom,
+      );
+    }),
+  );
+
+  it.effect("is the folder a prefix names, never the session folder's bare copy", () =>
+    Effect.gen(function* () {
+      const { fs, path, homeDir, b2, folder, put } = yield* twoProjects;
+      const { file: main } = yield* put("b2", "sw-done", "1.0.0");
+      // A linked worktree of b2 that carries its own copy.
+      const gitDir = path.join(b2, ".git/worktrees/task");
+      yield* fs.makeDirectory(gitDir, { recursive: true });
+      yield* fs.writeFileString(path.join(gitDir, "commondir"), "../..\n");
+      const { file: own } = yield* put("task", "sw-done", "2.0.0");
+      yield* fs.writeFileString(path.join(folder("task"), ".git"), `gitdir: ${gitDir}\n`);
+      const pathOf = (name: string) =>
+        stampClaudeCall({
+          name,
+          cwd: folder("task"),
+          homeDir,
+          folder: [{ name: "sw-done", path: own, scope: "project" }],
+        }).pipe(Effect.map((stamp) => stamp?.path));
+      assert.strictEqual(yield* pathOf("sw-done"), own);
+      assert.strictEqual(yield* pathOf("B2:sw-done"), main);
+      assert.strictEqual(yield* pathOf("elsewhere:sw-done"), null);
+    }),
+  );
+
+  it.effect("is the nearest project copy for an ACP agent, in that agent's folders", () =>
+    Effect.gen(function* () {
+      const { path, homeDir, b2 } = yield* twoProjects;
+      const cwd = path.join(b2, "apps/web");
+      yield* writeSkill(path.join(b2, ".github/skills"), "notes", skillText("notes", "1.0.0"));
+      const near = yield* writeSkill(
+        path.join(cwd, ".agents/skills"),
+        "notes",
+        skillText("notes", "2.0.0"),
+      );
+      const { file: reported } = yield* writeSkill(
+        path.join(cwd, ".gemini/skills"),
+        "other",
+        skillText("other", "1.0.0"),
+      );
+      const find = (name: string, folderSkills: ReadonlyArray<KnownSkill> = []) =>
+        findSkillFile(
+          { name, kind: "acp_skill", path: null },
+          { cwd, folderSkills, machineSkills: [] },
+          homeDir,
+        );
+      assert.strictEqual(yield* find("notes"), near.file);
+      assert.strictEqual(yield* find("other"), null);
+      // The agent's own report of the folder outranks the usual folders.
+      assert.strictEqual(yield* find("notes", [{ name: "notes", path: reported }]), reported);
+    }),
+  );
+
+  it.effect("takes a plugin from the machine list only when it is installed for this folder", () =>
+    Effect.gen(function* () {
+      const { fs, path, homeDir, a1, b2, put } = yield* twoProjects;
+      const plugins = path.join(homeDir, ".claude/plugins");
+      const installPath = path.join(plugins, "cache/market/notes/1.2.0");
+      const { file } = yield* writeSkill(
+        path.join(installPath, "skills"),
+        "notes",
+        skillText("notes", "1.2.0"),
+      );
+      const machine = [{ name: "notes:notes", path: file, scope: "plugin" }];
+      const pathWith = (...installs: ReadonlyArray<object>) =>
+        Effect.gen(function* () {
+          yield* fs.writeFileString(
+            path.join(plugins, "installed_plugins.json"),
+            JSON.stringify({
+              plugins: { "notes@market": installs.map((install) => ({ installPath, ...install })) },
+            }),
+          );
+          const stamp = yield* stampClaudeCall({ name: "notes:notes", cwd: b2, homeDir, machine });
+          return stamp?.path;
+        });
+      // A folder named like the plugin does not take its skill.
+      yield* put("b2/notes", "notes", "0.1.0");
+      assert.strictEqual(yield* pathWith({ scope: "user" }), file);
+      assert.strictEqual(yield* pathWith({ scope: "project", projectPath: b2 }), file);
+      // The project's own install of the plugin runs instead of the user's.
+      const newer = path.join(plugins, "cache/market/notes/2.0.0");
+      yield* fs.makeDirectory(newer, { recursive: true });
+      assert.strictEqual(
+        yield* pathWith(
+          { scope: "user" },
+          { scope: "project", projectPath: b2, installPath: newer },
+        ),
+        null,
+      );
+      yield* fs.remove(path.join(b2, "notes"), { recursive: true });
+      assert.strictEqual(yield* pathWith({ scope: "project", projectPath: a1 }), null);
+    }),
+  );
 });
 
 it("turns folders, home and relative paths into an absolute SKILL.md", () => {

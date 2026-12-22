@@ -390,7 +390,7 @@ export function claudeProjectSkillDirectories(
  * pointing at `<main>/.git/worktrees/<name>`, whose `commondir` names the
  * shared `.git` directory.
  */
-const findMainCheckout = Effect.fn("findMainCheckout")(function* (
+export const findMainCheckout = Effect.fn("findMainCheckout")(function* (
   repositoryRoot: string,
 ): Effect.fn.Return<string | undefined, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -588,6 +588,49 @@ function applicablePluginInstalls(
     .toSorted((left, right) => left.order - right.order)
     .map((entry) => entry.install);
 }
+
+/**
+ * Whether a session in `cwd` runs the plugin copy holding `skillPath`: the one
+ * installed for that folder or its repository, else the user's. False for a copy only
+ * another project installed, and for a file no install record covers.
+ */
+export const claudePluginSkillApplies = Effect.fn("claudePluginSkillApplies")(function* (
+  skillPath: string,
+  cwd: string | undefined,
+  repositoryRoot: string | undefined,
+): Effect.fn.Return<boolean, never, FileSystem.FileSystem | Path.Path> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file = path.resolve(skillPath);
+  const projectRoots: Array<string> = [];
+  for (const root of [cwd, repositoryRoot]) {
+    if (root !== undefined) projectRoots.push(path.resolve(root), yield* canonicalPath(root));
+  }
+  const holds = (install: ClaudePluginInstall) => {
+    const relative = path.relative(install.installPath, file);
+    return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+  };
+  // The install record sits in the plugins folder, some levels above the cached copy.
+  let folder = path.dirname(file);
+  while (path.dirname(folder) !== folder) {
+    folder = path.dirname(folder);
+    const installs = [...(yield* readInstalledPlugins(folder)).values()];
+    if (installs.length === 0) continue;
+    for (const copies of installs) {
+      // As in discovery, the most specific install whose folder exists is the one that loads.
+      for (const install of applicablePluginInstalls(copies, projectRoots)) {
+        const info = yield* fileSystem
+          .stat(install.installPath)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (info?.type !== "Directory") continue;
+        if (holds(install)) return true;
+        break;
+      }
+    }
+    return false;
+  }
+  return false;
+});
 
 type ClaudePluginManifest = {
   readonly name?: string;
