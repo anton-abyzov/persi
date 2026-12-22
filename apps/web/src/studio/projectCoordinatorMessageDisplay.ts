@@ -462,17 +462,26 @@ const ROUTINE_REPORT = new RegExp(
 const ACTIONABLE =
   /\?|\b(?:blocked|blocker|failed|failure|error|approval|needs? (?:you|your|input)|action required|denied|cannot|unable|sign in|please|waiting for you|lost contact|permission|device access|interrupted|rolled.back)\b/i;
 
+// Whole status lines only. Never discard a paragraph containing a result or link.
+const COORDINATOR_PROGRESS =
+  /^(?:Worked for (?:\d+\s*(?:ms|[smhd])\s*){1,4}|(?:I(?:'m|’m| am) )?(?:checking|reviewing|monitoring) (?:the )?(?:worker status|workers|CI|checks|build status|release status|pull request status)|(?:running|rerunning) (?:the )?(?:tests|checks|build))[. …]*$/i;
+const WORKER_RECEIPT =
+  /^(?:\[.+\]\(studio:\/\/thread\/[^)]+\)(?: on .+)?|Worker|Remote worker) reported back\.?$/i;
+
 /** Human messages are never classified by their words. Match the envelopes
  * emitted by the coordinator receiver, task completion and notification paths. */
-export function routineCoordinatorMessage(message: {
-  readonly id: string;
-  readonly role: string;
-  readonly createdBy: string;
-  readonly text: string;
-  readonly notification?:
-    | { readonly summary: string; readonly outcome?: string | undefined }
-    | undefined;
-}): boolean {
+export function routineCoordinatorMessage(
+  message: {
+    readonly id: string;
+    readonly role: string;
+    readonly createdBy: string;
+    readonly text: string;
+    readonly notification?:
+      | { readonly summary: string; readonly outcome?: string | undefined }
+      | undefined;
+  },
+  context: "worker" | "coordinator" = "coordinator",
+): boolean {
   const note = message.notification;
   const peer = /^coordinator-message(?:-digest)?:/.test(message.id);
   if (!note && !peer && message.role === "user" && message.createdBy === "user") return false;
@@ -480,6 +489,15 @@ export function routineCoordinatorMessage(message: {
   if (peer || isClientCancellation(text) || /^View activity\.?$/i.test(text)) return true;
   if (note?.outcome === "failed" || note?.outcome === "cancelled") return false;
   if (note && legacyPeerAction(note) === null) return true;
+  const transport = note !== undefined || message.role !== "assistant";
+  if (
+    (transport || context === "coordinator") &&
+    text.length <= 128 &&
+    COORDINATOR_PROGRESS.test(text)
+  )
+    return true;
+  // A task title can itself contain "error" or a question mark.
+  if (transport && WORKER_RECEIPT.test(text)) return true;
   if (
     message.role !== "assistant" &&
     !note &&
@@ -491,8 +509,10 @@ export function routineCoordinatorMessage(message: {
       ))
   )
     return true;
-  if ((note || message.role !== "assistant") && ROUTINE_REPORT.test(text)) return true;
+  if (transport && ROUTINE_REPORT.test(text)) return true;
   if (ACTIONABLE.test(text)) return false;
+  // Retained system rows may have lost the Markdown around the worker title.
+  if (transport && /^[^\n]+ reported back\.?$/i.test(text)) return true;
   if (/^#\d+: (?:checks passed|merged, finish increment closure)$/i.test(text)) return true;
   if (
     /^(?:CI|release)(?: queue| checks?| build| pipeline)?(?: notice| update)?(?:[: ]+)(?:is |still )?(?:queued|pending|waiting|in progress|running|no change)[. …]*$/i.test(
@@ -506,7 +526,7 @@ export function routineCoordinatorMessage(message: {
     /^(?:(?:advisor|review) (?:started|queued|running|finished)|(?:\d+ (?:tools?|tool calls?|commands?|retries))(?: [·,] \d+ (?:tools?|tool calls?|commands?|retries))*)[. …]*$/i.test(
       text,
     ) ||
-    /^(?:View activity|Background activity updated|(?:\d+ of )?\d+ delegated tasks finished(?:: .+)?|(?:Worker|Remote worker|\[.+\]\(studio:\/\/thread\/[^)]+\)(?: on .+)?) reported back)\.?$/i.test(
+    /^(?:View activity|Background activity updated|(?:\d+ of )?\d+ delegated tasks finished(?:: .+)?)\.?$/i.test(
       text,
     ) ||
     /^(?:CI(?: queue)?|Release(?: queue)?|Review|Advisor)(?: notice| update)?[: ]+.*\b(?:queued|pending|waiting|in progress|running|no change)\.?$/i.test(

@@ -104,12 +104,15 @@ export function visibleWorkerRows(rows: Row[]): Row[] {
               message.id,
             );
           if (
-            routineCoordinatorMessage({
-              id: message.id,
-              text,
-              role: message.role,
-              createdBy: legacy ? "system" : (message.createdBy ?? "user"),
-            })
+            routineCoordinatorMessage(
+              {
+                id: message.id,
+                text,
+                role: message.role,
+                createdBy: legacy ? "system" : (message.createdBy ?? "user"),
+              },
+              "worker",
+            )
           )
             continue;
           if (legacy && message.role === "user") {

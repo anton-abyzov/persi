@@ -285,6 +285,15 @@ describe("checkedWakeReplies", () => {
     wake: false,
   });
 
+  it("keeps the order of a long burst of replies on one wake", () => {
+    const burst = Array.from({ length: 10000 }, (_, i) =>
+      reply(String(i), "run", "Still running."),
+    );
+    expect([...checkedWakeReplies([wake("start", "run"), ...burst]).keys()]).toEqual(
+      burst.map((row) => row.id),
+    );
+  });
+
   // The coordinator's replies to the 1209 worker's wakes on November 6.
   const statusOnly = [
     `${worker} is still running: the skill-authoring fixes (PR #1430) pass their tests and builds, and the review and CI are still going. The skill panel redesign starts after it merges.`,

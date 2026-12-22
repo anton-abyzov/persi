@@ -524,9 +524,11 @@ export function checkedWakeReplies(
   const repliesByRun = new Map<string, WakeReplyMessage[]>();
   for (const message of messages) {
     if (message.runId === null) continue;
-    if (message.role === "assistant")
-      repliesByRun.set(message.runId, [...(repliesByRun.get(message.runId) ?? []), message]);
-    else if (message.role !== "user") continue;
+    if (message.role === "assistant") {
+      const replies = repliesByRun.get(message.runId);
+      if (replies) replies.push(message);
+      else repliesByRun.set(message.runId, [message]);
+    } else if (message.role !== "user") continue;
     else if (message.wake) {
       if (!wakeByRun.has(message.runId)) wakeByRun.set(message.runId, wakeWorker(message));
     } else personRuns.add(message.runId);
