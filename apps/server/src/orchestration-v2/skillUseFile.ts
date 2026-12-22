@@ -98,15 +98,17 @@ export const findSkillFile = Effect.fn("skillUseFile.findSkillFile")(function* (
             name.toLowerCase().endsWith(`:${skill.name.trim().toLowerCase()}`))),
     );
   /**
-   * Whether a user-level file is the user's for every session: in a dot folder
-   * of the home folder, or in no repository. A relative config folder makes a
-   * user skill part of the project the server started in.
+   * Whether a user-level file is the user's for every session: in no
+   * repository but the home folder's, or in a dot folder of the home folder,
+   * where a skill or the whole folder may be a repository of its own. A
+   * relative config folder puts a "user" skill in a project's `.claude`.
    */
   const isEverySessions = Effect.fnUntraced(function* (file: string) {
     if (homeDir === null) return false;
-    if (/^\.[^.\\/]/.test(path.relative(homeDir, file))) return true;
     const owner = yield* findRepositoryRoot(path.dirname(file));
-    return owner === undefined || owner === path.resolve(homeDir);
+    if (owner === undefined || owner === path.resolve(homeDir)) return true;
+    const inDotFolder = (base: string) => /^\.[^.\\/]/.test(path.relative(base, file));
+    return inDotFolder(homeDir) && !inDotFolder(owner);
   });
 
   const inFolder = yield* firstFile(listed(context.folderSkills).map((skill) => skill.path));
@@ -122,6 +124,7 @@ export const findSkillFile = Effect.fn("skillUseFile.findSkillFile")(function* (
           ? yield* claudePluginSkillApplies(skill.path, cwd ?? undefined, repositoryRoot)
           : yield* isEverySessions(skill.path);
       if (applies) return skill.path;
+      // Also for a plugin: this folder may have its own install of it, at another version.
       uncertain = true;
     }
     return null;

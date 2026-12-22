@@ -466,7 +466,7 @@ it.layer(NodeServices.layer)("the skill file a name means", (it) => {
 
   it.effect("is not recorded when only an unrelated folder has the name", () =>
     Effect.gen(function* () {
-      const { homeDir, b2, put } = yield* twoProjects;
+      const { fs, path, homeDir, b2, put } = yield* twoProjects;
       const { file: other } = yield* put("a1", "launch-page", "1.0.0");
       for (const scope of ["project", "repo", "local", undefined, "user"]) {
         const machine = [{ name: "launch-page", path: other, ...(scope ? { scope } : {}) }];
@@ -475,6 +475,16 @@ it.layer(NodeServices.layer)("the skill file a name means", (it) => {
           { name: "launch-page", kind: "skill_tool", path: null, version: null, digest: null },
         );
       }
+      // A project kept under a dot folder of the home folder is still a project.
+      yield* fs.makeDirectory(path.join(homeDir, ".work/a3/.git"), { recursive: true });
+      const { file: hidden } = yield* put("home/.work/a3", "launch-page", "1.0.0");
+      const nested = yield* stampClaudeCall({
+        name: "launch-page",
+        cwd: b2,
+        homeDir,
+        machine: [{ name: "launch-page", path: hidden, scope: "user" }],
+      });
+      assert.strictEqual(nested?.path, null);
       const repeated = yield* stampClaudeCall({
         name: "launch-page",
         cwd: b2,
@@ -495,8 +505,10 @@ it.layer(NodeServices.layer)("the skill file a name means", (it) => {
 
   it.effect("follows Claude's order: the user copy, the repository root, then deeper folders", () =>
     Effect.gen(function* () {
-      const { path, homeDir, b2, put } = yield* twoProjects;
-      const { file: user } = yield* put("home", "notes", "9.0.0");
+      const { fs, path, homeDir, b2, put } = yield* twoProjects;
+      const { file: user, folder: userFolder } = yield* put("home", "notes", "9.0.0");
+      // A skill cloned into the user's folder is a repository of its own.
+      yield* fs.makeDirectory(path.join(userFolder, ".git"));
       const { file: root } = yield* put("b2", "notes", "1.0.0");
       yield* put("b2/apps/web", "notes", "2.0.0");
       const { file: deep } = yield* put("b2/apps/web", "deep", "3.0.0");
@@ -580,11 +592,13 @@ it.layer(NodeServices.layer)("the skill file a name means", (it) => {
         skillText("notes", "1.2.0"),
       );
       const machine = [{ name: "notes:notes", path: file, scope: "plugin" }];
-      const pathWith = (install: object) =>
+      const pathWith = (...installs: ReadonlyArray<object>) =>
         Effect.gen(function* () {
           yield* fs.writeFileString(
             path.join(plugins, "installed_plugins.json"),
-            JSON.stringify({ plugins: { "notes@market": [{ installPath, ...install }] } }),
+            JSON.stringify({
+              plugins: { "notes@market": installs.map((install) => ({ installPath, ...install })) },
+            }),
           );
           const stamp = yield* stampClaudeCall({ name: "notes:notes", cwd: b2, homeDir, machine });
           return stamp?.path;
@@ -593,6 +607,16 @@ it.layer(NodeServices.layer)("the skill file a name means", (it) => {
       yield* put("b2/notes", "notes", "0.1.0");
       assert.strictEqual(yield* pathWith({ scope: "user" }), file);
       assert.strictEqual(yield* pathWith({ scope: "project", projectPath: b2 }), file);
+      // The project's own install of the plugin runs instead of the user's.
+      const newer = path.join(plugins, "cache/market/notes/2.0.0");
+      yield* fs.makeDirectory(newer, { recursive: true });
+      assert.strictEqual(
+        yield* pathWith(
+          { scope: "user" },
+          { scope: "project", projectPath: b2, installPath: newer },
+        ),
+        null,
+      );
       yield* fs.remove(path.join(b2, "notes"), { recursive: true });
       assert.strictEqual(yield* pathWith({ scope: "project", projectPath: a1 }), null);
     }),

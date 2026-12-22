@@ -590,8 +590,8 @@ function applicablePluginInstalls(
 }
 
 /**
- * Whether the plugin holding `skillPath` is installed for a session in `cwd`:
- * for the user, or for that folder or its repository. False for a copy only
+ * Whether a session in `cwd` runs the plugin copy holding `skillPath`: the one
+ * installed for that folder or its repository, else the user's. False for a copy only
  * another project installed, and for a file no install record covers.
  */
 export const claudePluginSkillApplies = Effect.fn("claudePluginSkillApplies")(function* (
@@ -599,6 +599,7 @@ export const claudePluginSkillApplies = Effect.fn("claudePluginSkillApplies")(fu
   cwd: string | undefined,
   repositoryRoot: string | undefined,
 ): Effect.fn.Return<boolean, never, FileSystem.FileSystem | Path.Path> {
+  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = path.resolve(skillPath);
   const projectRoots: Array<string> = [];
@@ -615,7 +616,18 @@ export const claudePluginSkillApplies = Effect.fn("claudePluginSkillApplies")(fu
     folder = path.dirname(folder);
     const installs = [...(yield* readInstalledPlugins(folder)).values()];
     if (installs.length === 0) continue;
-    return installs.some((copies) => applicablePluginInstalls(copies, projectRoots).some(holds));
+    for (const copies of installs) {
+      // As in discovery, the most specific install whose folder exists is the one that loads.
+      for (const install of applicablePluginInstalls(copies, projectRoots)) {
+        const info = yield* fileSystem
+          .stat(install.installPath)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (info?.type !== "Directory") continue;
+        if (holds(install)) return true;
+        break;
+      }
+    }
+    return false;
   }
   return false;
 });
