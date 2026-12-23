@@ -169,9 +169,9 @@ describe("a coordinator out of room on its Daily model (1997)", () => {
       nowMs: now,
       coordinator: true,
     });
-    expect(order.filter((entry) => entry.unavailable === null).map((e) => e.selection.model)).toEqual(
-      [OPUS, ASTRA, ASTRA, NEON],
-    );
+    expect(
+      order.filter((entry) => entry.unavailable === null).map((e) => e.selection.model),
+    ).toEqual([OPUS, ASTRA, ASTRA, NEON]);
     expect(order.some((entry) => entry.selection.model === FABLE)).toBe(false);
   });
 
