@@ -4,6 +4,10 @@
   "license": "MIT",
   "type": "module",
   "exports": {
+    "./accountHomes": {
+      "types": "./src/accountHomes.ts",
+      "import": "./src/accountHomes.ts"
+    },
     "./voiceVocabulary": {
       "types": "./src/voiceVocabulary.ts",
       "import": "./src/voiceVocabulary.ts"

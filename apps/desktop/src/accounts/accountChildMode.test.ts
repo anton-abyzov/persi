@@ -1,6 +1,7 @@
+import { accountHome } from "@specweave-studio/shared/accountHomes";
 import { describe, expect, it } from "vite-plus/test";
 
-import { accountChildEnv, accountHome, resolveAccountProcessRole } from "./accountChildMode.ts";
+import { accountChildEnv, resolveAccountProcessRole } from "./accountChildMode.ts";
 
 describe("account process role", () => {
   const env = { STUDIO_ACCOUNT_ID: "b1", STUDIO_HOME: accountHome("/home/x/.specwithcode", "b1") };

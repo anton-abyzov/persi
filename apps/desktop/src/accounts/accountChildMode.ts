@@ -1,16 +1,19 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Decided before Electron is ready, outside the Effect runtime.
 import * as NodePath from "node:path";
 
+import {
+  ACCOUNT_HOME_MARKER_ENV,
+  accountHome,
+  accountOfHome,
+  isAccountHomeId,
+} from "@specweave-studio/shared/accountHomes";
+
 /**
  * An extra account runs as a second process of this app, started by the first one (the hub)
  * with these variables and an IPC pipe. Without all of them the process must not run: it
  * would open the main account's home and profile.
  */
 export const ACCOUNT_ID_ENV = "STUDIO_ACCOUNT_ID";
-/** The folder of account homes, inside the main account's home. */
-export const ACCOUNT_HOMES_DIRECTORY = "accounts";
-/** Marks every process an account's server starts, so another account's cleanup skips it. */
-export const ACCOUNT_HOME_MARKER_ENV = "SPECWEAVE_STUDIO_HOME_ID";
 /** Exit code that asks the hub to start this account again. */
 export const ACCOUNT_RELAUNCH_EXIT_CODE = 75;
 
@@ -26,21 +29,14 @@ export function resolveAccountProcessRole(input: {
   const id = input.env[ACCOUNT_ID_ENV]?.trim() ?? "";
   if (id === "") return { role: "hub" };
   const refused = (reason: string) => ({ role: "refused", reason }) as const;
-  if (!/^[a-z0-9]{1,32}$/.test(id) || id === "main") return refused("invalid account id");
+  if (!isAccountHomeId(id)) return refused("invalid account id");
   const home = input.env.STUDIO_HOME?.trim() ?? "";
   if (!NodePath.isAbsolute(home)) return refused("no home for the account");
   const resolved = NodePath.resolve(home);
-  if (
-    NodePath.basename(resolved) !== id ||
-    NodePath.basename(NodePath.dirname(resolved)) !== ACCOUNT_HOMES_DIRECTORY
-  )
-    return refused("the home is not this account's");
+  if (accountOfHome(resolved).id !== id) return refused("the home is not this account's");
   if (!input.hasPipe) return refused("not started by the main account");
   return { role: "child", id, home: resolved };
 }
-
-export const accountHome = (baseDir: string, id: string): string =>
-  NodePath.join(baseDir, ACCOUNT_HOMES_DIRECTORY, id);
 
 /** Electron's profile of an extra account. Never falls back to the main account's. */
 export const accountProfilePath = (home: string): string => NodePath.join(home, "electron");
