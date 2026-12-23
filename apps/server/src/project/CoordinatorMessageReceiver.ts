@@ -108,7 +108,7 @@ import {
 } from "./CoordinatorMessageFrame.ts";
 import * as CoordinatorMessageStore from "./CoordinatorMessageStore.ts";
 import type { CoordinatorMessageRecord } from "./CoordinatorMessageStore.ts";
-import { WAKE_SETTLE } from "./LaunchedWorkerWake.ts";
+import { WAKE_SETTLE, wakeModelPicker } from "./LaunchedWorkerWake.ts";
 import { mergeRepeat } from "./CoordinatorMessageMerge.ts";
 import { linkedCopyFor, selfMemberOf } from "./LinkedPeerRoute.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -313,6 +313,7 @@ export const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const wakeModel = yield* wakeModelPicker;
   // One flush at a time: settling a wake must never race a send still in flight.
   const flushLock = yield* Semaphore.make(1);
   const store = yield* CoordinatorMessageStore.CoordinatorMessageStore;
@@ -1253,6 +1254,7 @@ export const make = Effect.gen(function* () {
         true,
       ).pipe(Effect.result);
       if (fenced._tag === "Failure") continue;
+      const modelSelection = yield* wakeModel(target.project.id, target.shell.id);
       const sent = yield* threads
         .sendToThread({
           projectId: target.project.id,
@@ -1267,6 +1269,7 @@ export const make = Effect.gen(function* () {
             first.record.peerEnvironmentId,
           ),
           attachments: [],
+          ...(modelSelection === undefined ? {} : { modelSelection }),
           // Never a steer, an interrupt or a restart; the coordinator is idle, so it starts a turn.
           mode: "queue",
           // A turn that starts now or none: nothing may wait in the queue past these checks.

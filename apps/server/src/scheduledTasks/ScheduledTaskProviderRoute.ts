@@ -113,6 +113,11 @@ export interface RouteInput {
   /** The project's limit rule, or null when this host has no settings to read. */
   readonly rule: ProviderFallbackRule | null;
   readonly nowMs: number;
+  /**
+   * The destination is the project's coordinator (1997): an untracked fire's
+   * limit fallback walks Daily from the top, never onto a Complex-only model.
+   */
+  readonly coordinator?: boolean;
 }
 
 export type RoutineRoute =
@@ -379,6 +384,9 @@ export function routineRoute(raw: RouteInput): RoutineRoute {
       ...(input.track
         ? { lane: input.track === "complex" ? ("complex" as const) : ("routine" as const) }
         : {}),
+      // A routine's own track is its author's pick, so only an untracked fire
+      // takes the coordinator's walk (1997).
+      ...(input.coordinator === true && !input.track ? { coordinator: true } : {}),
       rule,
       nowMs: input.nowMs,
       belowPercent: rule.providerLimitSwitchAtPercent ?? 100,
@@ -689,6 +697,8 @@ export const routeRoutineFire = Effect.fn("ScheduledTaskService.routeRoutineFire
     readonly rule: ProviderFallbackRule | null;
     readonly project: Parameters<typeof projectCompatibleProviders>[0]["project"];
     readonly nowMs: number;
+    /** The destination thread is the project's coordinator (1997). */
+    readonly coordinator?: boolean;
   }) {
     const state = yield* readRouteState(input.task, input.destination.threadId, input.nowMs);
     const older = state.runs.filter(
@@ -725,6 +735,7 @@ export const routeRoutineFire = Effect.fn("ScheduledTaskService.routeRoutineFire
       openFailures: state.openFailures,
       rule: input.rule,
       nowMs: input.nowMs,
+      ...(input.coordinator === true ? { coordinator: true } : {}),
     });
   },
 );

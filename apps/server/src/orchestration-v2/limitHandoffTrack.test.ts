@@ -300,6 +300,66 @@ describe("a track is out on this machine only when nothing on it has room here (
   });
 });
 
+describe("the project coordinator on a Tracks project is on Daily (1997)", () => {
+  // Fable on one account is the Complex track; Opus on another is Daily.
+  const rule = {
+    ...tracks,
+    modelLanes: {
+      routine: [{ instanceId: claudeTwo, model: OPUS }],
+      complex: [{ instanceId: claude, model: FABLE }],
+    },
+  };
+  const coordinator = { ...rule, coordinatorThread: true };
+  const onFable = { modelSelection: { instanceId: claude, model: FABLE } };
+  const fable = source(claude, "claudeAgent", "a@example.test", [FABLE], 100);
+  const daily = (used: number) => source(claudeTwo, "claudeAgent", "b@example.test", [OPUS], used);
+
+  it("on a Complex-only model, sees Daily room here and is not out", () => {
+    expect(state([fable, daily(20)], onFable, coordinator)).toMatchObject({
+      kind: "track",
+      track: "daily",
+      outHere: false,
+    });
+    // A worker on Fable stays on Complex, as before.
+    expect(state([fable, daily(20)], onFable, rule)).toMatchObject({
+      kind: "track",
+      track: "complex",
+      outHere: true,
+    });
+  });
+
+  it("is out only when Daily is out here, and names only Daily's pools to a machine", () => {
+    const opusSpent = daily(100);
+    const out = state([fable, opusSpent], onFable, coordinator);
+    expect(out).toMatchObject({ kind: "track", track: "daily", outHere: true });
+    if (out.kind !== "track") throw new Error("expected a track");
+    expect(out.fingerprints).toEqual([pool(opusSpent)]);
+    expect(out.allowDailyFallback).toBe(false);
+  });
+
+  it("is Daily on a model both tracks list, and whatever lane its routing names", () => {
+    const both = {
+      ...coordinator,
+      modelLanes: { ...coordinator.modelLanes, complex: [{ instanceId: claudeTwo, model: OPUS }] },
+    };
+    const onOpus = {
+      providerInstanceId: claudeTwo,
+      modelSelection: { instanceId: claudeTwo, model: OPUS },
+    };
+    expect(state([daily(20)], onOpus, both)).toMatchObject({ kind: "track", track: "daily" });
+    const routedComplex = { ...onFable, ...routed("complex") };
+    expect(state([fable, daily(20)], routedComplex, coordinator)).toMatchObject({
+      kind: "track",
+      track: "daily",
+    });
+  });
+
+  it("is none outside Tracks: the saved order decides as before", () => {
+    const model = { ...coordinator, threadModelMode: "model" };
+    expect(state([fable, daily(20)], onFable, model)).toEqual({ kind: "none" });
+  });
+});
+
 const minis = EnvironmentId.make("env-minis");
 const m5 = EnvironmentId.make("env-m5");
 const t1 = ThreadId.make("t1");

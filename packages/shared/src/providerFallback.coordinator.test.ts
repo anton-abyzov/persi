@@ -124,7 +124,20 @@ describe("complexOnlyModel", () => {
   });
 
   it("names none when the Complex track was emptied", () => {
-    expect(complexOnlyModel({ modelLanes: { complex: [], routine: [opus] } })(opus)).toBe(false);
+    // Without the flag an empty list is the built-in order, which holds Fable.
+    expect(complexOnlyModel({ modelLanes: { complex: [], routine: [opus] } })(fable)).toBe(true);
+    expect(
+      complexOnlyModel({ modelLanes: { complex: [], complexEmpty: true, routine: [opus] } })(fable),
+    ).toBe(false);
+  });
+
+  it("names a newer release of a Complex entry, unless Daily covers it", () => {
+    const newer = { instanceId: id("claudeAgent"), model: "claude-fable-5-3" };
+    expect(complexOnlyModel(rule())(newer)).toBe(true);
+    const dailyFable = rule({
+      modelLanes: { complex: [fable], routine: [{ ...fable, model: "claude-fable-5-1" }] },
+    });
+    expect(complexOnlyModel(dailyFable)(newer)).toBe(false);
   });
 });
 

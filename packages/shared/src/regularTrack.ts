@@ -15,7 +15,7 @@ import {
   type ServerProvider,
 } from "@specweave-studio/contracts";
 import { isSameModel } from "./modelIdentity.ts";
-import { fallbackSelectionKey, modelFamily } from "./modelTiers.ts";
+import { fallbackSelectionKey, laneEntryCovers, modelFamily } from "./modelTiers.ts";
 import {
   type ContextFitRequirement,
   type ExcludedFallbackModel,
@@ -232,7 +232,9 @@ export function complexOnlyModel(
     ? []
     : (saved(rule.modelLanes?.complex) ?? DEFAULT_MODEL_TRACKS.complex);
   const daily = saved(rule.modelLanes?.routine) ?? DEFAULT_MODEL_TRACKS.daily;
+  // A track entry stands for newer releases of its family too, as in
+  // `tierOfModel`: Fable 5.3 is Complex-only next to a Fable 5.2 entry (1997).
   const lists = (entries: ReadonlyArray<Pick<ModelSelection, "model">>, model: string) =>
-    entries.some((entry) => isSameModel({ slug: entry.model }, { slug: model }));
+    entries.some((entry) => laneEntryCovers(entry.model, model));
   return ({ model }) => lists(complex, model) && !lists(daily, model);
 }

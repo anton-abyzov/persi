@@ -86,7 +86,7 @@ export function tierOfModel(
  * Whether a tier entry stands for `model`: the same model, or a newer release
  * of its family, which the tier follows (see `followNewestReleases`).
  */
-function laneEntryCovers(entry: string, model: string): boolean {
+export function laneEntryCovers(entry: string, model: string): boolean {
   if (isSameModel({ slug: entry }, { slug: model })) return true;
   const [a, b] = [modelFamily(model), modelFamily(entry)];
   return (

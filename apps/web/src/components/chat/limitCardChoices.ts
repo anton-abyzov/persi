@@ -31,6 +31,7 @@ import {
   providerUsedPercent,
   usageDeniesTurn,
 } from "@specweave-studio/shared/providerFallback";
+import { complexOnlyModel } from "@specweave-studio/shared/regularTrack";
 
 type OrderInput = Parameters<typeof describeFallbackOrder>[0];
 
@@ -152,8 +153,25 @@ export function limitCardOrder(
     },
   );
   if (configured.crossed.size > 0) CROSSED_DAILY.set(order, configured.crossed);
+  // The extras are not filtered by track, so a coordinator's card may list a
+  // Complex-only model there; it stays a manual pick, never the main button (1997).
+  if (input.coordinator === true && input.rule.threadModelMode === "tracks") {
+    const heavy = complexOnlyModel(input.rule);
+    const held = new Set(
+      order
+        .filter((entry) => heavy(entry.selection))
+        .map((entry) => fallbackSelectionKey(entry.selection)),
+    );
+    if (held.size > 0) COORDINATOR_HELD.set(order, held);
+  }
   return order;
 }
+
+/**
+ * The Complex-only entries a coordinator's card lists, by selection key:
+ * `recommendedLimitChoice` never makes one the main button (1997).
+ */
+const COORDINATOR_HELD = new WeakMap<ReadonlyArray<FallbackOrderEntry>, ReadonlySet<string>>();
 
 /**
  * The Daily entries a card's order lists for a Complex thread, by selection
@@ -197,7 +215,8 @@ function limitTrackOrder(input: OrderInput & { readonly review?: boolean | undef
  * the Review track, so a person picks a reviewer themselves. A model billed
  * per token is never the main button, even when the person named it in the
  * fallback list; nor, for a Complex thread, a Daily entry that may not take
- * complex work (`dailyEntryTakesComplexWork`). Both stay in the menu.
+ * complex work (`dailyEntryTakesComplexWork`); nor, for a coordinator on
+ * Tracks, a Complex-only model (1997). All stay in the menu.
  */
 export function recommendedLimitChoice(
   order: ReadonlyArray<FallbackOrderEntry>,
@@ -209,8 +228,10 @@ export function recommendedLimitChoice(
 ): FallbackOrderEntry | null {
   if (context.review === true) return null;
   const crossed = CROSSED_DAILY.get(order);
+  const held = COORDINATOR_HELD.get(order);
   const free = (entry: FallbackOrderEntry) =>
     choosable(entry) &&
+    held?.has(fallbackSelectionKey(entry.selection)) !== true &&
     !isPaidModelOn(
       context.providers.find((provider) => provider.instanceId === entry.selection.instanceId),
       entry.selection.model,

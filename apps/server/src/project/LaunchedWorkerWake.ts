@@ -23,6 +23,7 @@ import {
   type OrchestrationV2Notification,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
+  type ProjectId,
   type ThreadId,
 } from "@specweave-studio/contracts";
 import { formatStudioThreadLink } from "@specweave-studio/shared/studioThreadLinks";
@@ -180,12 +181,23 @@ export function launchedWorkerWake(input: {
   };
 }
 
+/**
+ * Picks the model a wake of `threadId` runs on: a coordinator's wake picks it
+ * like a person's message does, so it leaves a fallback once its saved model
+ * has room again (1997). Undefined for any other thread, which keeps its own.
+ */
+export const wakeModelPicker = Effect.map(
+  Effect.serviceOption(ProjectCoordinatorService.ProjectCoordinatorService),
+  (coordinators) => (projectId: ProjectId, threadId: ThreadId) =>
+    Option.isSome(coordinators)
+      ? coordinators.value.nextTurnModel(projectId, threadId)
+      : Effect.succeed(undefined),
+);
+
 export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
-  const coordinators = yield* Effect.serviceOption(
-    ProjectCoordinatorService.ProjectCoordinatorService,
-  );
+  const wakeModel = yield* wakeModelPicker;
 
   /** The thread that sent `threadId`'s first message, if an agent's thread did. */
   const launcherOf = (threadId: ThreadId) =>
@@ -234,12 +246,7 @@ export const make = Effect.gen(function* () {
       const message = launchedWorkerWake({ threadId: worker.id, title: worker.title, status });
       // One wake per run: the orchestrator ignores a command id it already took.
       const id = `${LAUNCHED_WORKER_WAKE_PREFIX}${run.id}`;
-      // A coordinator's wake picks its model like a person's message does, so
-      // it leaves a fallback once its saved model has room again (1997).
-      // Undefined for any other launcher: that thread keeps its own model.
-      const modelSelection = Option.isSome(coordinators)
-        ? yield* coordinators.value.nextTurnModel(launcher.projectId, launcher.id)
-        : undefined;
+      const modelSelection = yield* wakeModel(launcher.projectId, launcher.id);
       yield* threads.sendToThread({
         projectId: launcher.projectId,
         commandId: CommandId.make(id),
