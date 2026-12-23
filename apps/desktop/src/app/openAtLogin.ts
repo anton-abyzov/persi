@@ -15,9 +15,9 @@ import * as DesktopObservability from "./DesktopObservability.ts";
  * an installed service the server is this app's child, so after a restart no
  * thread, routine or remote connection comes back until the app is open.
  *
- * It is a macOS login item (SMAppService.mainApp), listed under System
- * Settings > General > Login Items, not a LaunchAgent: Launch Services opens
- * the bundle once, and the profile lock folds any other start into it.
+ * It is a macOS login item (SMAppService.mainApp), which macOS lists under
+ * Login Items, not a LaunchAgent: Launch Services opens the bundle once, and
+ * the profile lock folds any other start into it.
  *
  * macOS cannot tell an opt-out from a first run. Measured on macOS 27.3, an
  * item the person removed in System Settings reads `not-found`, exactly like
