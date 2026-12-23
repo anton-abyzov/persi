@@ -38,7 +38,11 @@ function Suggestion() {
   const [dismissedIn, setDismissedIn] = useLocalStorage(DISMISSED_KEY, "", Schema.String);
   const [busy, setBusy] = useState(false);
 
-  const mod = data?.mods.find((entry) => entry.name === NEW_YEAR_MOD && entry.starter === true);
+  // One press approves it here without a list of permissions, so it must ask for none.
+  const mod = data?.mods.find(
+    (entry) =>
+      entry.name === NEW_YEAR_MOD && entry.starter === true && entry.permissions.length === 0,
+  );
   const sha256 = mod?.status === "pending" ? mod.sha256 : undefined;
   if (
     environmentId === null ||

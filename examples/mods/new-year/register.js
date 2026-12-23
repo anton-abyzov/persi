@@ -1,6 +1,6 @@
 // New Year mode: asks the app for its winter scene and counts down to the new
 // year in the sidebar. The app draws the scene and decides when the season
-// ends, so this file needs no date and no permissions.
+// ends, so the season is not set here. This file needs no permissions.
 export function register(on) {
   const DAY = 86_400_000;
   let shown = true;
@@ -14,6 +14,7 @@ export function register(on) {
         DAY,
     );
 
+  // A calendar greeting of its own: it does not say whether the scene shows.
   const greeting = (now) => {
     if (now.getMonth() === 0 && now.getDate() <= 8) return `Happy ${now.getFullYear()}!`;
     if (now.getMonth() !== 11) return undefined;
@@ -56,11 +57,11 @@ export function register(on) {
     h(
       "Box",
       { gap: 3 },
-      h("Text", { tone: "strong" }, greeting(new Date()) ?? "See you next December."),
+      h("Text", { tone: "strong" }, greeting(new Date()) ?? "New Year mode"),
       h(
         "Text",
         { tone: "muted" },
-        "Snow, a Santa hat on the logo, and lights on the coordinator's input. Hiding them lasts until this window reloads.",
+        "Snow, a Santa hat on the logo, and lights on the coordinator's input. The app shows them only during the season. Hiding them lasts until this window reloads.",
       ),
       h(
         "Box",

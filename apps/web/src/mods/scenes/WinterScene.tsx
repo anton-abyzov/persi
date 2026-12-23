@@ -32,6 +32,8 @@ const FLAKES: Readonly<Record<SnowLevel, number>> = { full: 72, light: 28, still
 const FIRST_SAMPLE_MS = 6_000;
 const SAMPLE_EVERY_MS = 60_000;
 const SAMPLE_FRAMES = 60;
+/** Slow frames count only when a second look agrees, so one busy moment costs no snow. */
+const CONFIRM_MS = 3_000;
 
 /** Spreads flakes evenly without looking like a grid, the same way on every render. */
 const spread = (index: number, step: number) => (index * step) % 1;
@@ -54,7 +56,7 @@ function flakeStyle(index: number): CSSProperties {
 }
 
 /** The snow this window gets: what the device allows, less each time its frames run slow. */
-function useSnowLevel(): SnowLevel {
+function useSnowLevel(inFront: boolean): SnowLevel {
   const [allowed, setAllowed] = useState(() => decideSnow(readSnowConditions()));
   const [slowSteps, setSlowSteps] = useState(0);
   useEffect(() => {
@@ -71,10 +73,11 @@ function useSnowLevel(): SnowLevel {
   for (let step = 0; step < slowSteps; step++) level = stepDown(level);
 
   useEffect(() => {
-    if (level === "still") return;
+    // A window behind others gets few frames on purpose, which says nothing about its speed.
+    if (level === "still" || !inFront) return;
     let frame = 0;
     let timer = 0;
-    const sample = () => {
+    const sample = (confirming: boolean) => {
       const intervals: number[] = [];
       let last: number | null = null;
       const tick = (now: number) => {
@@ -82,20 +85,22 @@ function useSnowLevel(): SnowLevel {
         last = now;
         if (intervals.length < SAMPLE_FRAMES) {
           frame = window.requestAnimationFrame(tick);
-        } else if (framesAreSlow(intervals)) {
+        } else if (!framesAreSlow(intervals)) {
+          timer = window.setTimeout(sample, SAMPLE_EVERY_MS, false);
+        } else if (confirming) {
           setSlowSteps((steps) => steps + 1);
         } else {
-          timer = window.setTimeout(sample, SAMPLE_EVERY_MS);
+          timer = window.setTimeout(sample, CONFIRM_MS, true);
         }
       };
       frame = window.requestAnimationFrame(tick);
     };
-    timer = window.setTimeout(sample, FIRST_SAMPLE_MS);
+    timer = window.setTimeout(sample, FIRST_SAMPLE_MS, false);
     return () => {
       window.clearTimeout(timer);
       window.cancelAnimationFrame(frame);
     };
-  }, [level]);
+  }, [level, inFront]);
   return level;
 }
 
@@ -118,8 +123,15 @@ function useWindowInFront(): boolean {
 }
 
 function Snowfall() {
-  const level = useSnowLevel();
   const inFront = useWindowInFront();
+  const level = useSnowLevel(inFront);
+  // The lights on the input twinkle only while snow falls in a window in front.
+  const moving = level !== "still" && inFront;
+  useEffect(() => {
+    if (!moving) return;
+    document.documentElement.setAttribute("data-winter-moving", "");
+    return () => document.documentElement.removeAttribute("data-winter-moving");
+  }, [moving]);
   if (level === "still") return null;
   return (
     <div aria-hidden="true" data-winter-snow={level} data-paused={inFront ? undefined : ""}>

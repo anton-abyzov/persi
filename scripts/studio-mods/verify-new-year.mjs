@@ -281,6 +281,34 @@ try {
   }
   await setTheme("light");
 
+  // What sits at the top of the input stays above the settled snow.
+  await page
+    .locator(`${composer} input[type=file], .sws-composer input[type=file]`)
+    .first()
+    .setInputFiles({
+      name: "cabin.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    });
+  await page.locator(".sws-attachment-remove").waitFor();
+  const zOf = (selector) =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((part) => Number(getComputedStyle(part).zIndex));
+  const trimZ = await zOf(TRIM);
+  check("attached files stay above the snow", (await zOf(".sws-attachments")) > trimZ);
+  await shot("input-attachment");
+  await page.locator(".sws-attachment-remove").click();
+  await page.locator(`${composer} textarea`).fill("/");
+  await page.locator(".coordinator-slash-menu").waitFor();
+  check("the slash menu stays above the snow", (await zOf(".coordinator-slash-menu")) > trimZ);
+  await shot("input-menu");
+  await page.locator(`${composer} textarea`).fill("");
+
   // 7. It gives way: a window behind others pauses, a slow one loses its snow.
   await page.evaluate(() => {
     document.hasFocus = () => false;
@@ -298,6 +326,24 @@ try {
       SNOW,
     ),
   );
+  const twinkling = () =>
+    page.evaluate(
+      () =>
+        [...document.querySelectorAll("[data-winter-lights]")].flatMap((part) =>
+          part.getAnimations(),
+        ).length,
+    );
+  check("the lights hold still there too", (await twinkling()) === 0);
+  // Slow frames behind other windows are the browser saving power, not a slow machine.
+  await page.evaluate(() => {
+    window.requestAnimationFrame = (run) => setTimeout(() => run(performance.now()), 60);
+    window.cancelAnimationFrame = (id) => clearTimeout(id);
+  });
+  await page.waitForTimeout(18_000);
+  check(
+    "a window behind others keeps its snow for later",
+    (await page.locator(SNOW).getAttribute("data-winter-snow")) === "full",
+  );
   await page.evaluate(() => {
     delete document.hasFocus;
     window.dispatchEvent(new Event("focus"));
@@ -308,8 +354,9 @@ try {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.locator(SNOW).waitFor({ state: "detached" });
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.locator(SNOW).waitFor({ state: "detached", timeout: 45_000 });
+  await page.locator(SNOW).waitFor({ state: "detached", timeout: 75_000 });
   check("slow frames stop the snow and keep the hat", (await count(HAT)) > 0);
+  check("the lights stop with the snow", (await twinkling()) === 0);
 
   // 8. An ordinary chat keeps its plain input.
   await page.goto(`${origin}/${environment.environmentId}/${ordinaryId}`);
@@ -317,6 +364,31 @@ try {
   await page.locator(chatComposer).first().waitFor();
   check("an ordinary chat keeps its plain input", !(await page.locator(TRIM).first().isVisible()));
   await shot("ordinary-chat");
+
+  // The classic sidebar opens a coordinator as a chat, with the chat's own input.
+  const setClassic = (on) =>
+    page.evaluate((value) => {
+      const key = "studio:client-settings:v1";
+      const stored = JSON.parse(localStorage.getItem(key) ?? "{}");
+      localStorage.setItem(key, JSON.stringify({ ...stored, legacySidebarEnabled: value }));
+    }, on);
+  await setClassic(true);
+  await page.goto(origin + chat);
+  await page.locator(chatComposer).first().waitFor();
+  for (const [device, width, height] of [
+    ["desktop", 1280, 900],
+    ["phone", 390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(700);
+    check(
+      `classic sidebar, ${device}: the coordinator chat's input is decorated`,
+      await page.locator(TRIM).first().isVisible(),
+    );
+    await shot(`classic-${device}`);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await setClassic(false);
 
   // 9. The season ends in an open window.
   await page.evaluate(() => localStorage.setItem("verify:now", "2027-01-08T23:59:50"));
@@ -335,9 +407,20 @@ try {
   const card = page.locator("#mod-new-year");
   await card.scrollIntoViewIfNeeded();
   await shot("settings");
+  const other = await page.context().newPage();
+  await other.goto(origin + "/");
+  await other.locator(HAT).waitFor({ state: "attached" });
+  await other.waitForTimeout(11_000);
   await card.getByRole("button", { name: "Turn off", exact: true }).click();
   await card.getByRole("button", { name: "Turn on", exact: true }).waitFor();
   check("turning it off removes every part", (await count(`${SNOW},${HAT},${TRIM}`)) === 0);
+  await other.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await other.locator(HAT).waitFor({ state: "detached" });
+  check(
+    "another open window follows when it comes to the front",
+    (await other.locator(SNOW).count()) === 0,
+  );
+  await other.close();
   await page.goto(origin + chat);
   await page.locator(composer).waitFor();
   await page.waitForTimeout(1_500);

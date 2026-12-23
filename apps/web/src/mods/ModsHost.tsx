@@ -18,6 +18,7 @@ import { useEnvironmentScope } from "../state/session";
 import { deriveSessions } from "../studio/overviewModel";
 import { useModDataFeeds } from "./ModDataFeeds";
 import { ModPanes } from "./ModPanes";
+import { useLiveRefresh } from "../hooks/useLiveRefresh";
 import { useModsStore } from "./modsStore";
 import { decideModRequest, parseFrameMessage, ToastBudget } from "./protocol";
 import { WinterSnow } from "./scenes/WinterScene";
@@ -351,7 +352,9 @@ function ModFrame({ environmentId, mod }: { environmentId: EnvironmentId; mod: M
 
 export function ModsHost() {
   const environmentId = usePrimaryEnvironmentId();
-  const { data } = useModsList(environmentId);
+  const { data, isPending, refresh } = useModsList(environmentId);
+  // A mod turned on or off in another window follows when this one comes to the front.
+  useLiveRefresh(isPending ? null : refresh);
   const approved = (data?.mods ?? []).filter(
     (mod) => mod.status === "approved" && mod.source !== undefined,
   );
