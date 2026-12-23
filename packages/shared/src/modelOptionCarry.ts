@@ -89,6 +89,8 @@ export function carryModelOptions(input: {
   readonly nextDescriptors: Descriptors;
   /** Whether both models run on the same provider kind; false when they differ. */
   readonly sameDriver?: boolean;
+  /** The next model's provider kind; left out, its Fast switch counts as Claude's. */
+  readonly nextDriver?: string | undefined;
 }): CarriedModelOptions {
   const previous =
     (input.previousDescriptors
@@ -155,20 +157,24 @@ export function carryModelOptions(input: {
   if (tierValue !== null && (FAST_TIER_LABELS.has(tierLabel ?? "") || FAST_TIER_IDS.has(tierValue)))
     handled.add("serviceTier");
   const wantsUltrafast = tierLabel === "ultrafast" || tierValue === "ultrafast";
-  // A `fastMode` switch can bill extra, so only a choice made on the same provider turns it on.
-  const choseFastMode = fastMode?.value === true && input.sameDriver !== false;
   const wantsFast = fastMode?.value === true || handled.has("serviceTier");
   // A tier held from an earlier Codex model is not a speed this thread was just running at.
   const ranFast =
     fastMode?.value === true ||
     !input.previousDescriptors ||
     input.previousDescriptors.some((descriptor) => descriptor.id === "serviceTier");
+  // Claude's `fastMode` bills usage credits, so only a choice made on Claude turns it on there.
+  const nextBillsFast = (input.nextDriver ?? "claudeAgent") === "claudeAgent";
+  const turnsFastModeOn =
+    !nextBillsFast || (fastMode?.value === true && input.sameDriver !== false);
   let fastStartsOff: true | undefined;
   if (wantsFast) {
     const nextTier = fastTierChoice(next, wantsUltrafast);
     if (hasBoolean(next, "fastMode")) {
-      if (choseFastMode) options.push({ id: "fastMode", value: true });
-      else if (ranFast) fastStartsOff = true;
+      if (turnsFastModeOn) {
+        options.push({ id: "fastMode", value: true });
+        if (wantsUltrafast) adjusted.push("Ultrafast → Fast mode");
+      } else if (ranFast) fastStartsOff = true;
     } else if (nextTier) {
       options.push({ id: nextTier.optionId, value: nextTier.value });
       if (
@@ -176,7 +182,7 @@ export function carryModelOptions(input: {
         choiceLabel(next, nextTier.optionId, nextTier.value).toLowerCase() !== "ultrafast"
       )
         adjusted.push("Ultrafast → Fast");
-    } else dropped.push("Fast mode");
+    } else if (ranFast) dropped.push("Fast mode");
   } else if (fastMode && hasBoolean(next, "fastMode")) {
     options.push(fastMode);
   }

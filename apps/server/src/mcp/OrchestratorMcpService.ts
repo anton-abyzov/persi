@@ -2535,10 +2535,15 @@ const make = Effect.gen(function* () {
           },
         };
       }
+      // Landing on the parent's own model copies its options; its credit-billed
+      // Claude Fast stays behind unless the request named it (2006).
+      const landed = input.requested?.options?.some((option) => option.id === "fastMode")
+        ? moved.value.modelSelection
+        : withoutRowClaudeFast(moved.value.modelSelection, input.providers);
       const modelSelection = routedSelection(
         decision,
         withTrackEntrySpeed(
-          withTrackEntryUltracode(moved.value.modelSelection, decision.selection, input.providers),
+          withTrackEntryUltracode(landed, decision.selection, input.providers),
           decision.selection,
           input.providers,
         ),
@@ -3366,10 +3371,11 @@ const make = Effect.gen(function* () {
         }
         // Recorded for a fresh thread's first run only; unless the caller pins
         // it, runs follow the thread's next-turn model instead.
+        // An inherited model leaves Claude's credit-billed Fast behind: runs are unattended (2006).
+        const inherited =
+          parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
         const modelSelection =
-          input.modelSelection ??
-          parent?.thread.modelSelection ??
-          (yield* projectDefaultModelSelection(project));
+          input.modelSelection ?? withoutRowClaudeFast(inherited, yield* loadProviders);
         const derivedTitle = input.prompt.split("\n")[0]?.trim() ?? "";
         const title =
           input.title ?? (derivedTitle.length > 0 ? derivedTitle.slice(0, 80) : "Scheduled task");

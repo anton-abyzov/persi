@@ -944,9 +944,13 @@ function withMovedEffort(
  * for work that was not running with it: a routine, a coordinator or a thread
  * moved by a limit (2006). A Claude thread already on Fast keeps the entry's.
  */
-function withKeptClaudeFastOff(
+export function withKeptClaudeFastOff(
   target: ModelSelection,
-  input: Pick<ResolveProviderFallbackInput, "providers" | "currentInstanceId" | "currentOptions">,
+  input: {
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly currentInstanceId: string;
+    readonly currentOptions?: ModelSelection["options"] | undefined;
+  },
 ): ModelSelection {
   const current = input.providers.find(({ instanceId }) => instanceId === input.currentInstanceId);
   return current?.driver === "claudeAgent" &&

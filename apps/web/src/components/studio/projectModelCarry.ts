@@ -141,6 +141,7 @@ export function carriedProjectModelSelection(input: {
     previousDescriptors,
     nextDescriptors: descriptorsFor(entries, instanceId, model, planModeEnabled),
     sameDriver: fastFrom === driverOf(instanceId),
+    nextDriver: driverOf(instanceId),
   });
   const selection = createModelSelection(instanceId, model, carried.options);
   return {

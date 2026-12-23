@@ -113,6 +113,23 @@ describe("carryModelOptions", () => {
     expect(carried.dropped).toEqual([]);
   });
 
+  it("still turns Cursor's own Fast on from a Codex tier or Claude Fast", () => {
+    for (const [previous, previousDescriptors] of [
+      [{ id: "serviceTier", value: "priority" }, CODEX],
+      [{ id: "fastMode", value: true }, CLAUDE],
+    ] as const) {
+      const carried = carryModelOptions({
+        previous: [previous],
+        previousDescriptors,
+        nextDescriptors: [{ id: "fastMode", label: "Fast", type: "boolean" }],
+        sameDriver: false,
+        nextDriver: "cursor",
+      });
+      expect(carried.options).toEqual([{ id: "fastMode", value: true }]);
+      expect(describeCarriedOptions(carried, "Composer")).toBeNull();
+    }
+  });
+
   it("says nothing about Fast when a held Codex tier meets another Claude model", () => {
     const carried = carryModelOptions({
       previous: [{ id: "serviceTier", value: "priority" }],
@@ -122,6 +139,14 @@ describe("carryModelOptions", () => {
     });
     expect(carried.options).toEqual([]);
     expect(describeCarriedOptions(carried, "Claude Fable 5.2")).toBeNull();
+    // Nor on a Claude model without Fast.
+    const without = carryModelOptions({
+      previous: [{ id: "serviceTier", value: "priority" }],
+      previousDescriptors: CLAUDE,
+      nextDescriptors: CLAUDE.filter(({ id }) => id !== "fastMode"),
+      sameDriver: true,
+    });
+    expect(describeCarriedOptions(without, "Claude Opus 5.6")).toBeNull();
   });
 
   it("keeps Extra High when a legacy Ultracode effort moves to a model without it", () => {

@@ -5,7 +5,7 @@ import type {
   ServerProvider,
 } from "@specweave-studio/contracts";
 
-import { withoutRowClaudeFast } from "./claudeFastMode.ts";
+import { claudeFastOn, withClaudeFast, withoutRowClaudeFast } from "./claudeFastMode.ts";
 import { isPaidModel, modelBilling } from "./modelBilling.ts";
 import {
   PROJECT_MEMORY_CORE_CHARACTER_LIMIT,
@@ -105,7 +105,13 @@ export function routineTemplateModel(
 ): RoutineModelChoice {
   if (coordinatorModel === null) return { kind: "none" };
   // A routine repeats unattended, so it never inherits Claude's credit-billed Fast mode.
-  const coordinator = withoutRowClaudeFast(coordinatorModel, providers ?? []);
+  // Whose switch it is shows once the providers load; an unlisted one counts as Claude's.
+  if (providers === undefined && claudeFastOn(coordinatorModel)) return { kind: "loading" };
+  const coordinator = providers?.some(
+    ({ instanceId }) => instanceId === coordinatorModel.instanceId,
+  )
+    ? withoutRowClaudeFast(coordinatorModel, providers)
+    : withClaudeFast(coordinatorModel, false);
   const provider = providers?.find((entry) => entry.instanceId === coordinator.instanceId);
   const ready = (selection: ModelSelection, note: string | null): RoutineModelChoice => ({
     kind: "ready",
@@ -135,6 +141,7 @@ export function routineTemplateModel(
     return keep(`The everyday model ${model} does not say how it is billed`);
   }
   const carried = carryModelOptions({
+    nextDriver: provider.driver,
     previous: coordinator.options,
     previousDescriptors: optionDescriptors(provider, coordinator.model),
     nextDescriptors: optionDescriptors(provider, model),

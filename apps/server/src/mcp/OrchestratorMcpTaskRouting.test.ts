@@ -804,6 +804,53 @@ describe("OrchestratorMcpService task routing", () => {
     ),
   );
 
+  // Claude Fast bills usage credits, so only the row or the request turns it on (2006).
+  it.effect("leaves the coordinator's Claude Fast behind on a row that keeps it off", () => {
+    const fast = { id: "fastMode", value: true };
+    const fastProviders = providers.map((entry) => ({
+      ...entry,
+      models: entry.models.map((model) => ({
+        ...model,
+        capabilities: {
+          optionDescriptors: [
+            effort,
+            { id: "fastMode", label: "Fast Mode", type: "boolean" as const },
+          ],
+        },
+      })),
+    }));
+    const launch = (complexRow: ModelLanes["routine"][number]) =>
+      run(
+        {
+          tracks: true,
+          providers: fastProviders,
+          parentModel: { ...opus, options: [fast] } as typeof opus,
+          modelLanes: {
+            routine: [{ instanceId: claude, model: "claude-sonnet-5-5" }],
+            complex: [complexRow],
+          },
+        },
+        (service, dispatched) =>
+          Effect.gen(function* () {
+            yield* service.delegateTask(scope, {
+              task: "Redesign the sync protocol",
+              taskLane: "complex",
+            });
+            const command = (yield* Ref.get(dispatched)).find(
+              ({ type }) => type === "delegated_task.request",
+            );
+            assert.strictEqual(command?.modelSelection?.model, "claude-opus-5-5");
+            return command?.modelSelection?.options?.some(
+              (option) => option.id === "fastMode" && option.value === true,
+            );
+          }),
+      );
+    return Effect.gen(function* () {
+      assert.isNotTrue(yield* launch(opus));
+      assert.isTrue(yield* launch({ ...opus, options: [fast] }));
+    });
+  });
+
   it.effect("respects caller explicit taskLane hint", () =>
     run(
       {

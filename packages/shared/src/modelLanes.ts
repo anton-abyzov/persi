@@ -18,6 +18,7 @@
  *
  * @module modelLanes
  */
+import { withoutRowClaudeFast } from "./claudeFastMode.ts";
 import { fitModelSpeed, withTrackEntrySpeed } from "./codexSpeed.ts";
 import {
   isComplexTrackEmpty,
@@ -523,7 +524,11 @@ export function resolveLaneRouting(input: ResolveLaneRoutingInput): LaneRoutingR
         preference.action.kind === "avoid" ? [selectionKey(preference.action.model)] : [],
       ),
   );
-  const preferredModel = preferred?.action.kind === "prefer" ? preferred.action.model : undefined;
+  // A learned preference picks a model, never Claude's credit-billed Fast mode (2006).
+  const preferredModel =
+    preferred?.action.kind === "prefer"
+      ? withoutRowClaudeFast(preferred.action.model, input.providers)
+      : undefined;
   const ordered: ModelSelection[] = [];
   const seen = new Set<string>();
   for (const selection of [
