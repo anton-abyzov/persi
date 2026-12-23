@@ -216,3 +216,23 @@ export function reviewOnlyModel(
     );
   };
 }
+
+/**
+ * Whether `model` is on the Complex track and not on Daily (the person's
+ * tracks, else the built-in ones): Claude Fable 5.2 next to a Daily list that
+ * starts with Opus 5.5. A project coordinator routes and tracks work, so its
+ * automatic fallback never lands on such a model; a person may still pick it.
+ */
+export function complexOnlyModel(
+  rule: Pick<RegularTrackRule, "modelLanes">,
+): (selection: Pick<ModelSelection, "model">) => boolean {
+  const saved = (entries: ReadonlyArray<ModelSelection> | undefined) =>
+    entries !== undefined && entries.length > 0 ? entries : null;
+  const complex = isComplexTrackEmpty(rule.modelLanes)
+    ? []
+    : (saved(rule.modelLanes?.complex) ?? DEFAULT_MODEL_TRACKS.complex);
+  const daily = saved(rule.modelLanes?.routine) ?? DEFAULT_MODEL_TRACKS.daily;
+  const lists = (entries: ReadonlyArray<Pick<ModelSelection, "model">>, model: string) =>
+    entries.some((entry) => isSameModel({ slug: entry.model }, { slug: model }));
+  return ({ model }) => lists(complex, model) && !lists(daily, model);
+}
