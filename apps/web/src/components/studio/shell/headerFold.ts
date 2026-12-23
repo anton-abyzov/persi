@@ -50,8 +50,19 @@ export function fitHeaderFold(header: HTMLElement): number {
   return level;
 }
 
-/** Keeps the header's `data-fold` in step with its width and its contents. */
-export function useHeaderFold(header: HTMLElement | null): void {
+const THREAD_HEADER_ITEMS =
+  ".sws-thread-head-text, .sws-thread-head-text > *, .sws-thread-head > *";
+
+/**
+ * Keeps a header's `data-fold` in step with its width and its contents. `fit` sets the
+ * level; `items` selects what can change width without the header resizing. The
+ * coordinator's top bar passes its own (CoordinatorTopBar.tsx).
+ */
+export function useHeaderFold(
+  header: HTMLElement | null,
+  fit: (header: HTMLElement) => number = fitHeaderFold,
+  items: string = THREAD_HEADER_ITEMS,
+): void {
   useLayoutEffect(() => {
     if (!header) return;
     let queued = false;
@@ -61,17 +72,14 @@ export function useHeaderFold(header: HTMLElement | null): void {
       // A microtask still runs before the frame paints, so the first frame already fits.
       queueMicrotask(() => {
         queued = false;
-        if (header.isConnected) fitHeaderFold(header);
+        if (header.isConnected) fit(header);
       });
     };
-    fitHeaderFold(header);
+    fit(header);
     const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     const observeItems = () => {
       resize?.observe(header);
-      for (const item of header.querySelectorAll(
-        ".sws-thread-head-text, .sws-thread-head-text > *, .sws-thread-head > *",
-      ))
-        resize?.observe(item);
+      for (const item of header.querySelectorAll(items)) resize?.observe(item);
     };
     observeItems();
     // A count, a chip or a panel toggle can appear without the header resizing.
@@ -89,7 +97,7 @@ export function useHeaderFold(header: HTMLElement | null): void {
       mutations?.disconnect();
       document.fonts?.removeEventListener("loadingdone", measure);
     };
-  }, [header]);
+  }, [header, fit, items]);
 }
 
 /** The subagents chip's noun ("2 subagents", "1 workflow, 2 subagents") for its menu item. */
@@ -104,25 +112,47 @@ export function subagentsNoun(entries: ReadonlyArray<{ readonly kind?: string }>
     .join(", ");
 }
 
-/** Puts focus back on `fallback` once a popover opened from a hidden trigger closes. */
-function returnFocusOnClose(trigger: HTMLElement, fallback: HTMLElement | null) {
-  // Only a popover trigger reports when it closes; a plain button needs no watch.
-  if (
-    !fallback ||
-    !trigger.hasAttribute("aria-expanded") ||
-    typeof MutationObserver === "undefined"
-  )
-    return;
-  const watch = new MutationObserver(() => {
-    if (trigger.getAttribute("aria-expanded") === "true") return;
-    watch.disconnect();
-    // Focus that went nowhere (a hidden trigger cannot take it) comes back to the menu.
+/** How long a pressed control has to open something (a dialog may load its code first). */
+const POPUP_OPENS_WITHIN_MS = 15_000;
+
+/**
+ * Puts focus back on `fallback` once what a hidden trigger is about to open closes: the
+ * trigger cannot take focus, so it would land on the page body. Call before pressing it.
+ * It follows the one popup that takes focus, so a tooltip coming or going means nothing,
+ * and it ends as soon as the person presses or focuses anything else.
+ */
+function returnFocusOnClose(fallback: HTMLElement | null) {
+  if (!fallback || typeof MutationObserver === "undefined") return;
+  /** The popup's own child of the body, once it has focus. */
+  let popup: Element | null = null;
+  const closed = new MutationObserver(() => {
+    if (!popup || popup.isConnected) return;
+    stop();
     requestAnimationFrame(() => {
       const active = document.activeElement;
-      if (!active || active === document.body || trigger.contains(active)) fallback.focus();
+      if (!active || active === document.body) fallback.focus();
     });
   });
-  watch.observe(trigger, { attributes: true, attributeFilter: ["aria-expanded"] });
+  const onFocus = ({ target }: FocusEvent) => {
+    if (target === fallback || !(target instanceof Element) || popup?.contains(target)) return;
+    const portal = target.closest("body > *");
+    if (popup || !portal || portal.contains(fallback)) return stop();
+    popup = portal;
+    clearTimeout(expiry);
+    closed.observe(document.body, { childList: true });
+  };
+  const onPress = ({ target }: PointerEvent) => {
+    if (!popup || !(target instanceof Node) || !popup.contains(target)) stop();
+  };
+  const stop = () => {
+    clearTimeout(expiry);
+    closed.disconnect();
+    document.removeEventListener("focusin", onFocus);
+    document.removeEventListener("pointerdown", onPress, true);
+  };
+  const expiry = setTimeout(stop, POPUP_OPENS_WITHIN_MS);
+  document.addEventListener("focusin", onFocus);
+  document.addEventListener("pointerdown", onPress, true);
 }
 
 /**
@@ -133,9 +163,10 @@ function returnFocusOnClose(trigger: HTMLElement, fallback: HTMLElement | null) 
 export function foldedHeaderPopovers(
   header: HTMLElement | null,
   returnFocusTo: HTMLElement | null = null,
+  folds: string = ".sws-thread-head-fold",
 ): ThreadMenuOverflowItem[] {
   if (!header) return [];
-  return [...header.querySelectorAll<HTMLElement>(".sws-thread-head-fold")]
+  return [...header.querySelectorAll<HTMLElement>(folds)]
     .filter((fold) => getComputedStyle(fold).visibility === "hidden")
     .flatMap((fold) => {
       const buttons = [...fold.querySelectorAll<HTMLButtonElement>("button")];
@@ -153,7 +184,7 @@ export function foldedHeaderPopovers(
           ...(labelled && fold.dataset.foldIcon ? { icon: fold.dataset.foldIcon } : {}),
           disabled: button.disabled || button.getAttribute("aria-disabled") === "true",
           onSelect: () => {
-            returnFocusOnClose(button, returnFocusTo);
+            returnFocusOnClose(returnFocusTo);
             button.click();
           },
         }));

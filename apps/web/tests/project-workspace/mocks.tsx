@@ -73,6 +73,10 @@ import {
   knowledgeStatus,
 } from "./knowledge-fixture";
 import { artifactFileContents, artifactsLibrary } from "./artifacts-fixture";
+import {
+  hotThreadSummary,
+  quietSummary,
+} from "../../src/components/machineResources/machineResources.fixtures";
 let shells = recovery
   ? [
       shell("coord", "Project coordinator", {
@@ -1089,9 +1093,6 @@ export const Link = ({ children, to, params, search, className, ...rest }) => {
     </a>
   );
 };
-export const WorkspacePageHeader = ({ children, className }) => (
-  <header className={`flex items-center px-5 ${className}`}>{children}</header>
-);
 export const SidebarInset = ({ children, className }) => (
   <main className={`flex flex-col ${className}`}>{children}</main>
 );
@@ -1896,3 +1897,35 @@ export const readEnvironmentSupportsServerBrowser = () => false;
 export const useEnvironmentSupportsServerBrowser = () => false;
 export const resolveAssetUrl = fixtureAnything("resolveAssetUrl");
 export const useEnvironmentSessionReadFailed = () => false;
+
+// `?resources`: the top bar's CPU and RAM pill, at a quiet reading, both full, or one busy owner.
+const RESOURCE_SUMMARIES = {
+  quiet: quietSummary,
+  full: {
+    ...quietSummary,
+    totals: {
+      ...quietSummary.totals,
+      cpuCoresBusy: quietSummary.totals.cpuCount,
+      memoryUsedBytes: quietSummary.totals.memoryTotalBytes,
+      byKind: {
+        ...quietSummary.totals.byKind,
+        thread: {
+          ...quietSummary.totals.byKind.thread,
+          cpuCores: quietSummary.totals.cpuCount,
+          memoryBytes: quietSummary.totals.memoryTotalBytes,
+        },
+      },
+    },
+  },
+  hot: hotThreadSummary,
+};
+const resourceSummary =
+  RESOURCE_SUMMARIES[new URLSearchParams(location.search).get("resources")] ?? null;
+export const useDocumentVisible = () => true;
+export const useMachineResourcesHot = () => false;
+export const useMachineResources = () => ({
+  supported: resourceSummary !== null,
+  summary: resourceSummary,
+  snapshot: null,
+  error: null,
+});
