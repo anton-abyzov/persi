@@ -1,0 +1,238 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Waits out a real restart delay.
+import { setTimeout as delay } from "node:timers/promises";
+
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { AccountHub } from "./AccountHub.ts";
+import { initialAccountEntries, type AccountEntries } from "./accountEntries.ts";
+import type { ChildMessage, HubMessage } from "./hubProtocol.ts";
+
+const bounds = { x: 1, y: 2, width: 900, height: 700 };
+const person = (userId: string) => ({ userId, name: userId, email: null, imageUrl: null });
+const entry = (id: string, userId: string, signedIn = true) => ({
+  id,
+  profile: person(userId),
+  signedIn,
+  removed: false,
+  port: null,
+});
+const listOf = (...entries: ReadonlyArray<AccountEntries["entries"][number]>): AccountEntries => ({
+  version: 1,
+  activeId: "main",
+  entries,
+});
+
+class FakeProcess {
+  readonly sent: Array<HubMessage> = [];
+  private listener: (raw: unknown) => void = () => undefined;
+  private exitListener: (code: number | null) => void = () => undefined;
+  behaviour: { ready: boolean; shows: boolean; stops: boolean };
+  killed = false;
+  readonly id: string;
+  constructor(id: string, behaviour: FakeProcess["behaviour"]) {
+    this.id = id;
+    this.behaviour = behaviour;
+    if (behaviour.ready) queueMicrotask(() => this.say({ _tag: "ready" }));
+  }
+  say(message: ChildMessage) {
+    this.listener(message);
+  }
+  exit(code: number | null) {
+    this.exitListener(code);
+  }
+  send = (message: HubMessage) => {
+    this.sent.push(message);
+    if (message._tag === "show" && this.behaviour.shows) this.say({ _tag: "shown" });
+    if (message._tag === "stop" && this.behaviour.stops) queueMicrotask(() => this.exit(0));
+  };
+  onMessage = (listener: (raw: unknown) => void) => {
+    this.listener = listener;
+  };
+  onExit = (listener: (code: number | null) => void) => {
+    this.exitListener = listener;
+  };
+  kill = () => {
+    this.killed = true;
+    this.exit(null);
+  };
+  tags() {
+    return this.sent.map((message) => message._tag).filter((tag) => tag !== "state");
+  }
+}
+
+function harness(initial: AccountEntries = initialAccountEntries) {
+  const processes: Array<FakeProcess> = [];
+  const behaviour = { ready: true, shows: true, stops: true };
+  const saved: Array<AccountEntries> = [];
+  const own = {
+    show: vi.fn(async () => undefined),
+    hide: vi.fn(),
+    bounds: () => bounds,
+    publish: vi.fn(),
+    signOut: vi.fn(),
+    setOthersBadge: vi.fn(),
+    quit: vi.fn(),
+  };
+  let ids = 1;
+  const hub = new AccountHub({
+    initial,
+    save: async (state) => void saved.push(state),
+    newId: () => `n${(ids += 1)}`,
+    pickPort: async (stored, taken) => {
+      let port = stored ?? 9000;
+      while (taken.has(port)) port += 1;
+      return port;
+    },
+    spawn: ({ id }) => {
+      const created = new FakeProcess(id, { ...behaviour });
+      processes.push(created);
+      return created;
+    },
+    own,
+    log: () => undefined,
+    limits: { readyMs: 30, shownMs: 30, stopMs: 30, idleMs: 30, restartDelayMs: 5, restarts: 1 },
+  });
+  const last = () => saved[saved.length - 1]!;
+  return { hub, processes, behaviour, own, saved, last };
+}
+
+describe("AccountHub", () => {
+  it("adds an account, shows it at the same place and hides the current one after it", async () => {
+    const { hub, processes, own, last } = harness();
+    expect(await hub.handle("main", { _tag: "add" })).toEqual({ _tag: "switched", result: "ok" });
+    const [child] = processes;
+    expect(child!.sent).toContainEqual({ _tag: "show", bounds });
+    expect(own.hide).toHaveBeenCalledOnce();
+    expect(hub.stateFor(child!.id).adding).toBe(true);
+    await hub.handle(child!.id, { _tag: "claim", profile: person("u2"), previousOwner: null });
+    expect(hub.stateFor(child!.id)).toMatchObject({
+      adding: false,
+      accounts: [{}, { id: child!.id, signedIn: true }],
+    });
+    expect(last().activeId).toBe(child!.id);
+  });
+
+  it("keeps the current window when the other account does not open", async () => {
+    const { hub, processes, behaviour, own } = harness(
+      listOf(entry("main", "u1"), entry("b", "u2")),
+    );
+    behaviour.shows = false;
+    expect(await hub.switchTo("b")).toBe("failed");
+    expect(own.hide).not.toHaveBeenCalled();
+    expect(hub.shown).toBe("main");
+    // It may still come up late: it is told to stay hidden.
+    expect(processes[0]!.tags()).toEqual(["show", "hide"]);
+  });
+
+  it("runs quick switches in order and ends on the last one", async () => {
+    const { hub, own } = harness(listOf(entry("main", "u1"), entry("b", "u2"), entry("c", "u3")));
+    const results = await Promise.all([hub.switchTo("b"), hub.switchTo("c"), hub.switchTo("main")]);
+    expect(results).toEqual(["ok", "ok", "ok"]);
+    expect(hub.shown).toBe("main");
+    expect(own.show).toHaveBeenCalledOnce();
+  });
+
+  it("starts one process per account and gives each its own port", async () => {
+    const { hub, processes, last } = harness(
+      listOf(entry("main", "u1"), entry("b", "u2"), entry("c", "u3"), entry("d", "u4", false)),
+    );
+    await Promise.all([hub.startSignedIn(), hub.switchTo("b")]);
+    expect(processes.map((process) => process.id).toSorted()).toEqual(["b", "c"]);
+    const ports = last().entries.flatMap((item) => (item.port === null ? [] : [item.port]));
+    expect(new Set(ports).size).toBe(2);
+  });
+
+  it("stops an add that was left without a sign-in and lists nothing for it", async () => {
+    const { hub, processes } = harness(listOf(entry("main", "u1")));
+    await hub.handle("main", { _tag: "add" });
+    await hub.switchTo("main");
+    await vi.waitFor(() => expect(processes[0]!.tags()).toContain("stop"));
+    expect(hub.stateFor("main").accounts).toHaveLength(1);
+    // Adding again waits for that process to be gone, on the same home.
+    await hub.handle("main", { _tag: "add" });
+    expect(processes.map((process) => process.id)).toEqual(["n2", "n2"]);
+  });
+
+  it("refuses an account that has its own entry and never accepts a stranger's data", async () => {
+    const { hub } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    const claim = (from: string, userId: string) =>
+      hub.handle(from, { _tag: "claim", profile: person(userId), previousOwner: "u9" });
+    expect(await claim("main", "u2")).toMatchObject({
+      result: { status: "elsewhere", accountId: "b" },
+    });
+    expect(await claim("main", "u3")).toMatchObject({ result: { status: "separate" } });
+  });
+
+  it("goes back to the main account when the shown one crashes, and starts it again once", async () => {
+    const { hub, processes, own } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    await hub.switchTo("b");
+    processes[0]!.exit(1);
+    await vi.waitFor(() => expect(hub.shown).toBe("main"));
+    expect(own.show).toHaveBeenCalled();
+    await vi.waitFor(() => expect(processes).toHaveLength(2));
+    processes[1]!.exit(1);
+    await delay(30);
+    expect(processes).toHaveLength(2);
+  });
+
+  it("opens an account again when it asked for a relaunch", async () => {
+    const { hub, processes } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    await hub.switchTo("b");
+    processes[0]!.exit(75);
+    await vi.waitFor(() => expect(processes[1]?.tags()).toEqual(["show"]));
+    expect(hub.shown).toBe("b");
+  });
+
+  it("stops every account before a quit or an update and brings them back if it fails", async () => {
+    const { hub, processes, behaviour } = harness(
+      listOf(entry("main", "u1"), entry("b", "u2"), entry("c", "u3")),
+    );
+    await hub.startSignedIn();
+    processes[1]!.behaviour.stops = false;
+    await hub.stopAll();
+    expect(processes.map((process) => process.killed)).toEqual([false, true]);
+    expect(await hub.switchTo("b")).toBe("failed");
+    behaviour.stops = true;
+    await hub.resume();
+    expect(processes).toHaveLength(4);
+  });
+
+  it("holds new work only when every account agrees", async () => {
+    const { hub, processes } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    expect(await hub.holdIdle()).toBe(true);
+    await hub.startSignedIn();
+    const child = processes[0]!;
+    const answer = (idle: boolean) => {
+      const held = hub.holdIdle();
+      const asked = child.sent.filter((message) => message._tag === "idle-hold").at(-1)!;
+      child.say({ _tag: "idle-held", request: asked.request, idle });
+      return held;
+    };
+    expect(await answer(true)).toBe(true);
+    expect(await answer(false)).toBe(false);
+    expect(child.tags().at(-1)).toBe("idle-release");
+    // No answer is not idle.
+    expect(await hub.holdIdle()).toBe(false);
+  });
+
+  it("sends a sign-in link to the account that asked last", async () => {
+    const { hub, processes } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    await hub.startSignedIn();
+    const child = processes[0]!;
+    expect(hub.routeLink("studio://app/?a", "sign-in")).toBe(false);
+    child.say({ _tag: "waiting-for-link", waiting: true });
+    expect(hub.routeLink("studio://app/?a", "sign-in")).toBe(true);
+    hub.setOwnWaitingForLink(true);
+    expect(hub.routeLink("studio://app/?a", "sign-in")).toBe(false);
+    expect(hub.routeLink("studio://app/x", "other")).toBe(false);
+  });
+
+  it("removes an account: signs it out, shows another one and stops its process", async () => {
+    const { hub, processes, last } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    await hub.switchTo("b");
+    await hub.handle("main", { _tag: "remove", accountId: "b" });
+    expect(processes[0]!.tags()).toEqual(["show", "sign-out", "hide", "stop"]);
+    expect(hub.shown).toBe("main");
+    expect(last().entries[1]).toMatchObject({ removed: true, signedIn: false });
+  });
+});

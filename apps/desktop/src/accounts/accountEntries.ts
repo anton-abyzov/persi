@@ -1,7 +1,7 @@
 // The rules of the account list, without I/O. An entry is one Persi account on this
-// computer: a browser session, a stored sign-in, a machine list and a local home. It
-// belongs to the first account that signs in to it, for good, so two accounts never
-// share data. `main` is the data from before accounts existed.
+// computer. `main` is the app process people always had, with its data; every other entry
+// is a process of its own with its own home and profile. An entry belongs to the first
+// account that signs in to it, for good, so two accounts never share data.
 
 export const MAIN_ACCOUNT_ENTRY_ID = "main";
 export const MAX_ACCOUNT_ENTRIES = 5;
@@ -20,6 +20,8 @@ export interface AccountEntry {
   readonly signedIn: boolean;
   /** Taken off the list. Kept so the same account finds its local home again. */
   readonly removed: boolean;
+  /** Port of the entry's local server. Null for `main`, which picks its own. */
+  readonly port: number | null;
 }
 
 export interface AccountEntries {
@@ -28,17 +30,20 @@ export interface AccountEntries {
   readonly entries: ReadonlyArray<AccountEntry>;
 }
 
+/** Where a signed-in account belongs. Tokens never move, so any answer but `ok` signs out. */
 export type ClaimOutcome =
-  | { readonly _tag: "ok" }
-  /** The account belongs to another entry: its sign-in goes there and the window follows. */
-  | { readonly _tag: "moved"; readonly toId: string }
-  | { readonly _tag: "full" };
+  | { readonly status: "ok" }
+  /** The account has its own entry already. */
+  | { readonly status: "elsewhere"; readonly accountId: string }
+  /** This entry belongs to someone else and the account has no entry yet. */
+  | { readonly status: "separate" };
 
 const emptyEntry = (id: string): AccountEntry => ({
   id,
   profile: null,
   signedIn: false,
   removed: false,
+  port: null,
 });
 
 export const initialAccountEntries: AccountEntries = {
@@ -50,12 +55,18 @@ export const initialAccountEntries: AccountEntries = {
 export const findEntry = (state: AccountEntries, id: string): AccountEntry | undefined =>
   state.entries.find((entry) => entry.id === id);
 
-/** Accounts shown in the menu. */
+/** Accounts shown in the menu. `main` is always one of them: it holds this computer's data. */
 export const listedEntries = (state: AccountEntries): ReadonlyArray<AccountEntry> =>
-  state.entries.filter((entry) => entry.profile !== null && !entry.removed);
+  state.entries.filter(
+    (entry) => !entry.removed && (entry.id === MAIN_ACCOUNT_ENTRY_ID || entry.profile !== null),
+  );
 
 export const canAddEntry = (state: AccountEntries): boolean =>
   listedEntries(state).length < MAX_ACCOUNT_ENTRIES;
+
+/** The entry of an "Add account" nobody finished. `main` is never offered. */
+export const unclaimedEntry = (state: AccountEntries): AccountEntry | undefined =>
+  state.entries.find((entry) => entry.id !== MAIN_ACCOUNT_ENTRY_ID && entry.profile === null);
 
 const patchEntry = (
   state: AccountEntries,
@@ -66,8 +77,6 @@ const patchEntry = (
   entries: state.entries.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)),
 });
 
-const isUnclaimed = (entry: AccountEntry) => entry.profile === null;
-
 /**
  * Opens an entry nobody has signed in to, reusing one left by a cancelled add. Null at the
  * limit. `newId` is used only when a new entry is needed.
@@ -77,71 +86,77 @@ export function addEntry(
   newId: string,
 ): { readonly state: AccountEntries; readonly id: string } | null {
   if (!canAddEntry(state)) return null;
-  const unclaimed = state.entries.find(isUnclaimed);
-  const id = unclaimed?.id ?? newId;
-  return {
-    id,
-    state: {
-      ...state,
-      activeId: id,
-      entries: unclaimed ? state.entries : [...state.entries, emptyEntry(id)],
-    },
-  };
+  const unclaimed = unclaimedEntry(state);
+  if (unclaimed !== undefined) return { id: unclaimed.id, state };
+  return { id: newId, state: { ...state, entries: [...state.entries, emptyEntry(newId)] } };
 }
 
+export const setEntryPort = (state: AccountEntries, id: string, port: number): AccountEntries =>
+  patchEntry(state, id, { port });
+
 /** Null when there is no such entry on the list. */
-export function switchEntry(state: AccountEntries, id: string): AccountEntries | null {
+export function activateEntry(state: AccountEntries, id: string): AccountEntries | null {
   const entry = findEntry(state, id);
   if (entry === undefined || entry.removed) return null;
   return { ...state, activeId: id };
 }
 
-/** Decides where a signed-in account belongs. Runs before the window uses that account. */
+/**
+ * Decides whether an entry may use a signed-in account. `previousOwner` is the user id the
+ * data in `main` belonged to before entries existed: `main` waits for that account.
+ */
 export function claimEntry(
   state: AccountEntries,
   entryId: string,
   profile: AccountProfile,
-  newId: string,
+  previousOwner: string | null = null,
 ): { readonly state: AccountEntries; readonly outcome: ClaimOutcome } {
   const entry = findEntry(state, entryId);
-  const owner = state.entries.find((candidate) => candidate.profile?.userId === profile.userId);
-  const settled = { profile, signedIn: true, removed: false };
-  const moveTo = (next: AccountEntries, toId: string) => ({
-    state: {
-      // The window's own account, if it had one, no longer has a sign-in here.
-      ...patchEntry(patchEntry(next, entryId, { signedIn: false }), toId, settled),
-      activeId: toId,
-    },
-    outcome: { _tag: "moved", toId } as const,
+  if (entry === undefined) return { state, outcome: { status: "separate" } };
+  const accept = () => ({
+    state: patchEntry(state, entryId, { profile, signedIn: true, removed: false }),
+    outcome: { status: "ok" } as const,
   });
-
+  const owner = state.entries.find((candidate) => candidate.profile?.userId === profile.userId);
   if (owner !== undefined) {
-    // Coming back from "removed" takes a place on the list again.
-    if (owner.removed && !canAddEntry(state)) return { state, outcome: { _tag: "full" } };
     return owner.id === entryId
-      ? { state: patchEntry(state, entryId, settled), outcome: { _tag: "ok" } }
-      : moveTo(state, owner.id);
+      ? accept()
+      : { state, outcome: { status: "elsewhere", accountId: owner.id } };
   }
-  if (!canAddEntry(state)) return { state, outcome: { _tag: "full" } };
-  if (entry !== undefined && isUnclaimed(entry)) {
-    return { state: patchEntry(state, entryId, settled), outcome: { _tag: "ok" } };
+  if (entry.profile !== null) return { state, outcome: { status: "separate" } };
+  if (
+    entryId === MAIN_ACCOUNT_ENTRY_ID &&
+    previousOwner !== null &&
+    previousOwner !== profile.userId
+  ) {
+    const bound = { userId: previousOwner, name: null, email: null, imageUrl: null };
+    return {
+      state: patchEntry(state, entryId, { profile: bound, signedIn: false }),
+      outcome: { status: "separate" },
+    };
   }
-  const added = addEntry(state, newId);
-  return added === null ? { state, outcome: { _tag: "full" } } : moveTo(added.state, added.id);
+  return accept();
+}
+
+/** Puts a removed account back on the list, signed out. Null at the limit. */
+export function restoreEntry(state: AccountEntries, id: string): AccountEntries | null {
+  const entry = findEntry(state, id);
+  if (entry === undefined) return null;
+  if (!entry.removed) return state;
+  return canAddEntry(state) ? patchEntry(state, id, { removed: false }) : null;
 }
 
 export const signOutEntry = (state: AccountEntries, id: string): AccountEntries =>
   patchEntry(state, id, { signedIn: false });
 
-/** Takes an account off the list and says which entry the window shows next. */
+/** Takes an account off the list. The last one stays. */
 export function removeEntry(state: AccountEntries, id: string): AccountEntries {
   const next = patchEntry(state, id, { signedIn: false, removed: true });
-  if (state.activeId !== id) return next;
   const listed = listedEntries(next);
+  if (listed.length > 0 && state.activeId !== id) return next;
   const fallback = listed.find((entry) => entry.signedIn) ?? listed[0];
   if (fallback !== undefined) return { ...next, activeId: fallback.id };
-  // Nobody is left: the same entry stays open, signed out, over its own local home.
-  return { ...next, activeId: id };
+  return state;
 }
 
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
@@ -162,7 +177,7 @@ export function parseAccountEntries(json: string): AccountEntries | null {
   const userIds = new Set<string>();
   for (const raw of entries as ReadonlyArray<unknown>) {
     if (typeof raw !== "object" || raw === null) return null;
-    const { id, profile, signedIn, removed } = raw as Record<string, unknown>;
+    const { id, profile, signedIn, removed, port } = raw as Record<string, unknown>;
     // The id becomes a folder and a session name.
     if (typeof id !== "string" || !ENTRY_ID.test(id) || parsed.some((entry) => entry.id === id))
       return null;
@@ -178,7 +193,13 @@ export function parseAccountEntries(json: string): AccountEntries | null {
         imageUrl: text(fields.imageUrl),
       };
     }
-    parsed.push({ id, profile: account, signedIn: signedIn === true, removed: removed === true });
+    parsed.push({
+      id,
+      profile: account,
+      signedIn: signedIn === true,
+      removed: removed === true,
+      port: typeof port === "number" && Number.isInteger(port) && port > 0 ? port : null,
+    });
   }
   if (!parsed.some((entry) => entry.id === MAIN_ACCOUNT_ENTRY_ID)) return null;
   return {

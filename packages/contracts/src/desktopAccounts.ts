@@ -1,0 +1,77 @@
+import * as Schema from "effect/Schema";
+
+/**
+ * Persi accounts signed in side by side in the desktop app (2005). Each runs in a process
+ * of its own, so a window only ever sees this list, never another account's data.
+ */
+export const DesktopAccountProfileSchema = Schema.Struct({
+  userId: Schema.String,
+  name: Schema.NullOr(Schema.String),
+  email: Schema.NullOr(Schema.String),
+  imageUrl: Schema.NullOr(Schema.String),
+});
+export type DesktopAccountProfile = typeof DesktopAccountProfileSchema.Type;
+
+export const DesktopAccountSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.NullOr(Schema.String),
+  email: Schema.NullOr(Schema.String),
+  imageUrl: Schema.NullOr(Schema.String),
+  /** False: the account is on the list and asks for a sign-in when it is opened. */
+  signedIn: Schema.Boolean,
+  /** The account this window belongs to. */
+  current: Schema.Boolean,
+  /** The account whose process owns the app: its updates, shortcuts and background service. */
+  main: Schema.Boolean,
+});
+export type DesktopAccount = typeof DesktopAccountSchema.Type;
+
+export const DesktopAccountsStateSchema = Schema.Struct({
+  accounts: Schema.Array(DesktopAccountSchema),
+  canAdd: Schema.Boolean,
+  /** This window was opened by "Add account" and nobody has signed in to it yet. */
+  adding: Schema.Boolean,
+});
+export type DesktopAccountsState = typeof DesktopAccountsStateSchema.Type;
+
+export const DesktopAccountSwitchResultSchema = Schema.Literals([
+  "ok",
+  /** The list is full, for "Add account". */
+  "full",
+  "not-found",
+  /** The account's process did not start or did not answer; the current window stays. */
+  "failed",
+]);
+export type DesktopAccountSwitchResult = typeof DesktopAccountSwitchResultSchema.Type;
+
+/** Whether this window may use the account that signed in. Anything but `ok` signs it out. */
+export const DesktopAccountClaimResultSchema = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("ok") }),
+  /** The account is on the list already; `accountId` opens it. */
+  Schema.Struct({ status: Schema.Literal("elsewhere"), accountId: Schema.String }),
+  /** This window belongs to another account; the new one needs "Add account". */
+  Schema.Struct({ status: Schema.Literal("separate") }),
+]);
+export type DesktopAccountClaimResult = typeof DesktopAccountClaimResultSchema.Type;
+
+export interface DesktopAccountsBridge {
+  readonly getState: () => Promise<DesktopAccountsState>;
+  readonly onState: (listener: (state: DesktopAccountsState) => void) => () => void;
+  readonly switchTo: (accountId: string) => Promise<DesktopAccountSwitchResult>;
+  /** Opens an empty account window that asks for a sign-in. */
+  readonly add: () => Promise<DesktopAccountSwitchResult>;
+  /**
+   * Asks to use the signed-in account in this window. `previousOwner` is the user id this
+   * profile's older data belongs to, when a release before 2005 recorded one.
+   */
+  readonly claim: (
+    profile: DesktopAccountProfile,
+    previousOwner: string | null,
+  ) => Promise<DesktopAccountClaimResult>;
+  readonly signedOut: () => Promise<void>;
+  /** Signs the account out and takes it off the list. Its local home stays on disk. */
+  readonly remove: (accountId: string) => Promise<void>;
+  readonly signOutAll: () => Promise<void>;
+  /** This window has to sign out: another window asked for it. */
+  readonly onSignOut: (listener: () => void) => () => void;
+}

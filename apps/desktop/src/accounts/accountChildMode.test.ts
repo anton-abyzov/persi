@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { accountChildEnv, accountHome, resolveAccountProcessRole } from "./accountChildMode.ts";
+
+describe("account process role", () => {
+  const env = { STUDIO_ACCOUNT_ID: "b1", STUDIO_HOME: accountHome("/home/x/.specwithcode", "b1") };
+
+  it("is the hub without an account id, whatever the home", () => {
+    expect(resolveAccountProcessRole({ env: { STUDIO_HOME: "/x" }, hasPipe: true }).role).toBe(
+      "hub",
+    );
+  });
+
+  it("runs an account only on that account's home and with the hub's pipe", () => {
+    expect(resolveAccountProcessRole({ env, hasPipe: true })).toEqual({
+      role: "child",
+      id: "b1",
+      home: env.STUDIO_HOME,
+    });
+    const refused = [
+      { env, hasPipe: false },
+      { env: { STUDIO_ACCOUNT_ID: "b1" }, hasPipe: true },
+      { env: { ...env, STUDIO_HOME: "/home/x/.specwithcode" }, hasPipe: true },
+      { env: { ...env, STUDIO_HOME: accountHome("/home/x/.specwithcode", "c") }, hasPipe: true },
+      { env: { ...env, STUDIO_HOME: "accounts/b1" }, hasPipe: true },
+      { env: { ...env, STUDIO_ACCOUNT_ID: "main" }, hasPipe: true },
+    ];
+    for (const input of refused) expect(resolveAccountProcessRole(input).role).toBe("refused");
+  });
+
+  it("does not hand the hub's own home, port or pipe to an account", () => {
+    const child = accountChildEnv({
+      env: { PATH: "/bin", STUDIO_HOME: "/main", STUDIO_PORT: "1", NODE_CHANNEL_FD: "3" },
+      id: "b1",
+      baseDir: "/main",
+      port: 9001,
+    });
+    expect(child).toMatchObject({
+      PATH: "/bin",
+      STUDIO_HOME: "/main/accounts/b1",
+      STUDIO_PORT: "9001",
+    });
+    expect(child).not.toHaveProperty("NODE_CHANNEL_FD");
+    expect(resolveAccountProcessRole({ env: child, hasPipe: true }).role).toBe("child");
+  });
+});
