@@ -90,7 +90,10 @@ type TrackRule = Pick<
   | "defaultModelProviders"
   | "providerLimitExcludedModels"
   | "providerLimitSwitchAtPercent"
->;
+> & {
+  /** The rule resolved for the project's coordinator (1997): its track is Daily. */
+  readonly coordinatorThread?: boolean | undefined;
+};
 
 const LANE_TRACKS = { routine: "daily", complex: "complex" } as const;
 
@@ -102,7 +105,8 @@ export function trackOutReason(track: ModelTrack, machineLabel: string): string 
 /**
  * The thread's track and whether it is out on this machine. The track is the
  * routing decision's; with none, it is the one track that names the thread's
- * model, and a model on both or neither is never guessed.
+ * model, and a model on both or neither is never guessed. The project's
+ * coordinator is always on Daily (1997).
  */
 export function limitHandoffTrackState(input: {
   readonly thread: TrackThread;
@@ -127,7 +131,11 @@ export function limitHandoffTrackState(input: {
     return { kind: "held", reason: "A review thread stays with its reviewer." };
   const model = thread.modelSelection.model;
   let track: StartTrack;
-  if (routing?.lane !== undefined) {
+  if (rule.coordinatorThread === true) {
+    // The coordinator falls back along Daily whatever it runs on, so only Daily
+    // room counts here and a machine is only ever asked for Daily (1997).
+    track = "daily";
+  } else if (routing?.lane !== undefined) {
     track = LANE_TRACKS[routing.lane];
   } else {
     const lanes = effectiveModelLanes(rule.modelLanes, providers, rule.defaultModelProviders).lanes;

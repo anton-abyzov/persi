@@ -3700,10 +3700,10 @@ export const ko: PhraseCatalog = {
   "Your models for regular, well-specified tasks, best first. A new task starts on the first available one. With no fallback order, a thread that runs out continues down this list, each model on any provider that serves it, then hardest work. Projects can override it.":
     "일반적이고 명확한 작업에 쓰는 모델로, 좋은 순서대로입니다. 새 작업은 처음 사용 가능한 모델에서 시작합니다. 대체 순서가 없으면 한도에 도달한 스레드는 이 목록을 따라 내려가며 각 모델을 제공하는 모든 공급자를 쓰고, 그다음 가장 어려운 작업으로 넘어갑니다. 프로젝트에서 재정의할 수 있습니다.",
   "Add model to everyday work": "일상 작업에 모델 추가",
-  "Your best models for architecture, design, deep debugging and open-ended work in this project, best first. Hard tasks and the coordinator start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work.":
-    "이 프로젝트에서 아키텍처, 설계, 심층 디버깅, 열린 작업에 쓰는 최고의 모델로, 좋은 순서대로입니다. 어려운 작업과 코디네이터는 처음 사용 가능한 모델에서 시작합니다. 대체 순서가 없으면 한도에 도달한 스레드는 이 목록을 따라 내려간 다음 일상 작업으로 넘어갑니다.",
-  "Your best models for architecture, design, deep debugging and open-ended work, best first. Hard tasks and the coordinator start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work. Projects can override it.":
-    "아키텍처, 설계, 심층 디버깅, 열린 작업에 쓰는 최고의 모델로, 좋은 순서대로입니다. 어려운 작업과 코디네이터는 처음 사용 가능한 모델에서 시작합니다. 대체 순서가 없으면 한도에 도달한 스레드는 이 목록을 따라 내려간 다음 일상 작업으로 넘어갑니다. 프로젝트에서 재정의할 수 있습니다.",
+  "Your best models for architecture, design, deep debugging and open-ended work in this project, best first. Hard tasks start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work.":
+    "이 프로젝트에서 아키텍처, 설계, 심층 디버깅, 열린 작업에 쓰는 최고의 모델로, 좋은 순서대로입니다. 어려운 작업은 처음 사용 가능한 모델에서 시작합니다. 대체 순서가 없으면 한도에 도달한 스레드는 이 목록을 따라 내려간 다음 일상 작업으로 넘어갑니다.",
+  "Your best models for architecture, design, deep debugging and open-ended work, best first. Hard tasks start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work. Projects can override it.":
+    "아키텍처, 설계, 심층 디버깅, 열린 작업에 쓰는 최고의 모델로, 좋은 순서대로입니다. 어려운 작업은 처음 사용 가능한 모델에서 시작합니다. 대체 순서가 없으면 한도에 도달한 스레드는 이 목록을 따라 내려간 다음 일상 작업으로 넘어갑니다. 프로젝트에서 재정의할 수 있습니다.",
   "Add model to hardest work": "가장 어려운 작업에 모델 추가",
   "Rules learned from your feedback in this project, or recorded by the coordinator. Matching prefer rules are tried first; avoid rules are skipped.":
     "이 프로젝트에서 받은 피드백으로 학습했거나 코디네이터가 기록한 규칙입니다. 일치하는 선호 규칙을 먼저 시도하고, 회피 규칙은 건너뜁니다.",

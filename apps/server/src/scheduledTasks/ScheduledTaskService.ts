@@ -33,6 +33,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type RuntimeMode,
   ProjectId,
+  isProjectCoordinatorThreadId,
 } from "@specweave-studio/contracts";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
@@ -1198,6 +1199,11 @@ export const layer = Layer.effect(
                       project: project as Parameters<typeof routeRoutineFire>[0]["project"],
                       destination: { threadId: active.threadId, modelSelection: selection },
                       nowMs: DateTime.toEpochMillis(startedAt),
+                      // A fire into the coordinator falls back along Daily (1997).
+                      coordinator: isProjectCoordinatorThreadId(active.threadId, {
+                        id: active.projectId,
+                        workspaceSettings: project?.workspaceSettings ?? undefined,
+                      }),
                       allowed: (provider, model) =>
                         (runsUnder === null ||
                           accountInGrant(runsUnder.accounts, provider.instanceId)) &&

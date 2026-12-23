@@ -1,10 +1,32 @@
-import type { ProviderInstanceId, ServerProvider } from "@specweave-studio/contracts";
+import type {
+  ModelSelection,
+  ProviderInstanceId,
+  ServerProvider,
+} from "@specweave-studio/contracts";
+import { isSameModel } from "./modelIdentity.ts";
 import {
   isExcludedFallbackModel,
   isGeminiSpendProvider,
   isPaidModelOn,
   type ProviderFallbackRule,
 } from "./providerFallback.ts";
+import { complexOnlyModel } from "./regularTrack.ts";
+
+/**
+ * Whether the way back would put a Tracks project's coordinator onto a model
+ * only the Complex track lists. An earlier release could strand a coordinator
+ * on Fable 5.2, so the origin of its move can be one. Its own saved model
+ * still goes back: that is a person's pick (1997).
+ */
+export function coordinatorReturnBlocked(
+  home: Pick<ModelSelection, "model">,
+  rule: Pick<ProviderFallbackRule, "threadModelMode" | "coordinatorThread" | "modelLanes">,
+  saved: Pick<ModelSelection, "model"> | null | undefined,
+): boolean {
+  if (rule.threadModelMode !== "tracks" || rule.coordinatorThread !== true) return false;
+  if (!complexOnlyModel(rule)(home)) return false;
+  return !saved || !isSameModel({ slug: saved.model }, { slug: home.model });
+}
 
 /**
  * Why the way back from a usage pre-switch leaves a thread on the fallback

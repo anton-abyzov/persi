@@ -27,7 +27,7 @@ import {
   type ServerSettings as ServerSettingsValue,
   ThreadId,
 } from "@specweave-studio/contracts";
-import { projectLimitRule } from "../project/ProjectDelegation.ts";
+import { projectLimitRule, threadLimitRule } from "../project/ProjectDelegation.ts";
 import { lockedProven, lockedRule, lockedStep } from "./reviewFallbackLock.ts";
 import {
   canTakeTurn,
@@ -136,6 +136,7 @@ import {
   preswitchWindowHeld,
 } from "./limitPreswitchGuard.ts";
 import { preswitchWindowResetAt } from "@specweave-studio/shared/threadModelIdentity";
+import { coordinatorReturnBlocked } from "@specweave-studio/shared/preswitchReturn";
 import {
   CONTEXT_COMPACT_MESSAGE_PREFIX,
   CONTEXT_RETRY_MESSAGE_PREFIX,
@@ -1222,7 +1223,7 @@ export const makeSweep = Effect.gen(function* () {
             return;
           return yield* use(
             yield* withRequestDetail(current),
-            projectLimitRule(preferences, project.value),
+            threadLimitRule(preferences, project.value, current.id),
             project.value,
           );
         }),
@@ -2164,6 +2165,13 @@ export const makeSweep = Effect.gen(function* () {
         );
         if (!back || (sending && back.command.type !== "thread.model-selection.set")) return;
         if (sending && (yield* stopHoldsLatestRun(current))) return;
+        // A Tracks coordinator never goes back onto a Complex-only model it did not save (1997).
+        const to = back.command.modelSelection;
+        if (
+          to !== undefined &&
+          coordinatorReturnBlocked(to, rule, project.workspaceSettings?.coordinatorModelSelection)
+        )
+          return;
         // Going home from a fallback whose turn failed continues that turn.
         const command =
           back.command.type === "message.dispatch" && current.latestRunId !== null
@@ -2452,7 +2460,7 @@ export const makeSweep = Effect.gen(function* () {
       const providersFor = (current: FallbackThread, currentProject = project) =>
         compatible(current, currentProject, providers);
       const openFailure = openFailures.get(thread.id);
-      const resolved = projectLimitRule(preferences, project);
+      const resolved = threadLimitRule(preferences, project, thread.id);
       const routineStart =
         thread.latestRunId === null
           ? null

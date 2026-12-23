@@ -86,7 +86,7 @@ export function tierOfModel(
  * Whether a tier entry stands for `model`: the same model, or a newer release
  * of its family, which the tier follows (see `followNewestReleases`).
  */
-function laneEntryCovers(entry: string, model: string): boolean {
+export function laneEntryCovers(entry: string, model: string): boolean {
   if (isSameModel({ slug: entry }, { slug: model })) return true;
   const [a, b] = [modelFamily(model), modelFamily(entry)];
   return (
@@ -136,6 +136,12 @@ export interface TierChainOptions {
   readonly expand?: boolean;
   /** A room reading per provider and model: more room goes first among equals. */
   readonly usedPercent?: (provider: ServerProvider, slug: string) => number | null;
+  /**
+   * Put the thread's own model ahead of the ranking (default true). A project
+   * coordinator passes false: it follows the Daily ranking from the top, so it
+   * steps back to the first Daily model with room instead of holding its model.
+   */
+  readonly ownFirst?: boolean;
 }
 
 /** The tier chain, with the keys of the entries that come from a built-in track. */
@@ -191,7 +197,9 @@ function tierFallbackChain(
   // The thread's own model on another provider keeps its work where it is
   // before any change of model; then the ranking from the top.
   const own =
-    currentModel !== undefined && tierOfModel(saved, currentModel) !== null
+    options.ownFirst !== false &&
+    currentModel !== undefined &&
+    tierOfModel(saved, currentModel) !== null
       ? ranked.filter(({ entry }) => isSameModel({ slug: entry.model }, { slug: currentModel }))
       : [];
   for (const { entry, builtIn: fromBuiltIn } of [...own, ...ranked]) {

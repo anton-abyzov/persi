@@ -47,6 +47,7 @@ import {
 } from "./modelTracks.ts";
 import { providerSetupProblem } from "./providerSetup.ts";
 import {
+  complexOnlyModel,
   denialSparesModel,
   namedModelElsewhere,
   type RegularTrackRule,
@@ -79,6 +80,12 @@ export interface ProviderFallbackRule {
   readonly providerLimitUseApiCredits?: boolean;
   /** The project's default model: the way back when the thread already runs on the fallback. */
   readonly defaultModelSelection: ModelSelection | null;
+  /**
+   * Set on the rule the server resolves for the project's coordinator thread,
+   * never saved: that thread falls back along Daily (1997), whichever sweep
+   * step reads the rule.
+   */
+  readonly coordinatorThread?: boolean | undefined;
   /**
    * Other providers serving the default model, in the order to try them
    * before any other model (see `resolveSameModelElsewhere`). Absent or empty
@@ -773,9 +780,19 @@ export function describeFallbackOrder(input: {
   readonly belowPercent?: number | null | undefined;
   readonly limitedInstanceIds?: ReadonlySet<string> | undefined;
   readonly contextFit?: ContextFitRequirement | undefined;
+  /**
+   * The thread is a project coordinator on a Tracks project (1997): its chain
+   * is the Daily track from the top, and a model only the Complex track lists
+   * is never offered. Outside Tracks the person's own order stands.
+   */
+  readonly coordinator?: boolean | undefined;
 }): ReadonlyArray<FallbackOrderEntry> {
+  const coordinator = input.coordinator === true && input.rule.threadModelMode === "tracks";
+  const lane = coordinator ? ("routine" satisfies ModelLane) : input.lane;
+  const heavy = coordinator ? complexOnlyModel(input.rule) : null;
   const chain = effectiveFallbackOrder(input.rule, input.currentModel, input.providers, {
-    lane: input.lane,
+    lane,
+    ...(coordinator ? { ownFirst: false } : {}),
     usedPercent: (provider, slug) => providerUsedPercent(provider, input.nowMs, slug),
   });
   // An expansion is eligible for an unknown-billing agent only if the person
@@ -785,7 +802,8 @@ export function describeFallbackOrder(input: {
     ? new Set(
         effectiveFallbackOrder(input.rule, input.currentModel, input.providers, {
           expand: false,
-          lane: input.lane,
+          lane,
+          ...(coordinator ? { ownFirst: false } : {}),
         })
           .order.map(fallbackSelectionKey)
           .filter((key) => !chain.builtIn.has(key)),
@@ -840,6 +858,8 @@ export function describeFallbackOrder(input: {
       )
     )
       return entry("excluded");
+    // A coordinator's fallback is nobody's pick: the tracks never send it to a Complex-only model.
+    if (chain.fromTiers && heavy?.(selection) === true) return entry("excluded");
     if (reportsNoUsage(provider)) return entry(null, null, !named);
     const used = providerUsedPercent(provider, input.nowMs, selection.model);
     const threshold = input.belowPercent ?? 100;
@@ -972,6 +992,7 @@ function resolveProviderFallbackPass(input: {
     | "modelLanes"
     | "threadModelMode"
     | "adversarialReview"
+    | "coordinatorThread"
   >;
   readonly nowMs: number;
   readonly belowPercent?: number | null;
@@ -1012,7 +1033,14 @@ function resolveProviderFallbackPass(input: {
    * Ultracode (1506). Only `resolveWorkerLaunchSelection` sets it.
    */
   readonly rowUltracode?: boolean;
+  /**
+   * The thread is a project coordinator (1997). It routes and tracks work, so
+   * on a Tracks project it falls back along Daily from the top whatever model
+   * it runs on, and never onto a model only the Complex track lists.
+   */
+  readonly coordinator?: boolean;
 }): ModelSelection | null {
+  const coordinator = input.coordinator === true || input.rule.coordinatorThread === true;
   const verifiedOnly = input.verifiedOnly === true;
   const reviewOnly = input.review === true ? () => false : reviewOnlyModel(input.rule);
   // Every step below skips what this stop already tried, not only the user's order,
@@ -1054,6 +1082,7 @@ function resolveProviderFallbackPass(input: {
       currentInstanceId: input.currentInstanceId,
       currentModel: input.currentModel,
       lane,
+      coordinator,
       rule: input.rule,
       nowMs: input.nowMs,
       belowPercent: input.belowPercent,
@@ -1137,13 +1166,16 @@ function resolveProviderFallbackPass(input: {
         )?.selection ?? null
       );
     }
-    const alternate = sameModelElsewhere();
+    // A coordinator follows Daily from the top instead of holding its model:
+    // the same model elsewhere kept one on Fable 5.2 across accounts (1997).
+    const alternate = coordinator ? null : sameModelElsewhere();
     if (alternate !== null) return alternate;
     const reserved = reviewOnlyModel({ adversarialReview: input.rule.adversarialReview });
     const own =
       firstAvailable((selection) => !reserved(selection)) ??
       (input.allowLastResort ? firstAvailable((selection) => !reviewOnly(selection)) : undefined);
     if (own !== undefined) return own;
+    if (coordinator) return null;
     // Complex work out of room here goes on along Daily before it waits (1579).
     if (
       !crossesToDaily({
@@ -1834,6 +1866,21 @@ export function resolveCoordinatorTurnSelection(input: {
     const used = providerUsedPercent(provider, input.nowMs, model);
     return used !== null && used >= threshold;
   };
+  // Hoisted: the staying branch below asks it too.
+  const stepDown = (belowPercent: number) =>
+    resolveProviderFallback({
+      providers: input.providers,
+      currentInstanceId: input.saved.instanceId,
+      currentModel: input.saved.model,
+      currentOptions: input.saved.options,
+      rule: input.rule,
+      nowMs: input.nowMs,
+      belowPercent,
+      anyReady: true,
+      coordinator: true,
+      limitedInstanceIds: limited,
+      ...(held === undefined ? {} : { excludedSelections: held }),
+    });
   const savedProvider = input.providers.find(
     (provider) => provider.instanceId === input.saved.instanceId,
   );
@@ -1910,8 +1957,19 @@ export function resolveCoordinatorTurnSelection(input: {
         thread.instanceId,
         thread.model,
       )
-    )
+    ) {
+      // A coordinator an earlier move left on a Complex-only model (Fable 5.2)
+      // steps down to Daily as soon as a Daily model has room (1997).
+      const lighter =
+        input.rule.threadModelMode === "tracks" &&
+        input.rule.providerLimitAction === "switch" &&
+        complexOnlyModel(input.rule)(thread) &&
+        !isSameModel({ slug: thread.model }, { slug: input.saved.model })
+          ? stepDown(threshold)
+          : null;
+      if (lighter !== null) return { selection: lighter, reason: "fallback" };
       return { selection: thread, reason: "staying-on-fallback" };
+    }
   }
   // The limit rule's action and its redeem and credit steps are about a full
   // saved provider; none of them makes a broken one run.
@@ -1924,19 +1982,7 @@ export function resolveCoordinatorTurnSelection(input: {
     (input.rule.providerLimitRedeemResets === true || input.rule.providerLimitSpendCredits === true)
   )
     return { selection: input.saved, reason: "rule-steps-first" };
-  const fallback = (belowPercent: number) =>
-    resolveProviderFallback({
-      providers: input.providers,
-      currentInstanceId: input.saved.instanceId,
-      currentModel: input.saved.model,
-      currentOptions: input.saved.options,
-      rule: input.rule,
-      nowMs: input.nowMs,
-      belowPercent,
-      anyReady: true,
-      limitedInstanceIds: limited,
-      ...(held === undefined ? {} : { excludedSelections: held }),
-    });
+  const fallback = stepDown;
   // With the saved provider broken, a fallback past the switch threshold but
   // not spent still beats refusing every message.
   const target = fallback(threshold) ?? (savedBroken && threshold < 100 ? fallback(100) : null);

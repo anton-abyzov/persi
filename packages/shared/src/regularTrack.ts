@@ -15,7 +15,7 @@ import {
   type ServerProvider,
 } from "@specweave-studio/contracts";
 import { isSameModel } from "./modelIdentity.ts";
-import { fallbackSelectionKey, modelFamily } from "./modelTiers.ts";
+import { fallbackSelectionKey, laneEntryCovers, modelFamily } from "./modelTiers.ts";
 import {
   type ContextFitRequirement,
   type ExcludedFallbackModel,
@@ -215,4 +215,26 @@ export function reviewOnlyModel(
       !regular.some((named) => isSameModel({ slug: named }, { slug: model }))
     );
   };
+}
+
+/**
+ * Whether `model` is on the Complex track and not on Daily (the person's
+ * tracks, else the built-in ones): Claude Fable 5.2 next to a Daily list that
+ * starts with Opus 5.5. A project coordinator routes and tracks work, so its
+ * automatic fallback never lands on such a model; a person may still pick it.
+ */
+export function complexOnlyModel(
+  rule: Pick<RegularTrackRule, "modelLanes">,
+): (selection: Pick<ModelSelection, "model">) => boolean {
+  const saved = (entries: ReadonlyArray<ModelSelection> | undefined) =>
+    entries !== undefined && entries.length > 0 ? entries : null;
+  const complex = isComplexTrackEmpty(rule.modelLanes)
+    ? []
+    : (saved(rule.modelLanes?.complex) ?? DEFAULT_MODEL_TRACKS.complex);
+  const daily = saved(rule.modelLanes?.routine) ?? DEFAULT_MODEL_TRACKS.daily;
+  // A track entry stands for newer releases of its family too, as in
+  // `tierOfModel`: Fable 5.3 is Complex-only next to a Fable 5.2 entry (1997).
+  const lists = (entries: ReadonlyArray<Pick<ModelSelection, "model">>, model: string) =>
+    entries.some((entry) => laneEntryCovers(entry.model, model));
+  return ({ model }) => lists(complex, model) && !lists(daily, model);
 }

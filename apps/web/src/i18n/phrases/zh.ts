@@ -3600,10 +3600,10 @@ export const zh: PhraseCatalog = {
   "Your models for regular, well-specified tasks, best first. A new task starts on the first available one. With no fallback order, a thread that runs out continues down this list, each model on any provider that serves it, then hardest work. Projects can override it.":
     "你用于常规、明确任务的模型，最佳的排在前面。新任务从第一个可用模型开始。没有备用顺序时，用尽额度的线程会沿此列表继续，每个模型可用任何提供它的提供方，然后转到最难工作。项目可以覆盖此设置。",
   "Add model to everyday work": "将模型添加到日常工作",
-  "Your best models for architecture, design, deep debugging and open-ended work in this project, best first. Hard tasks and the coordinator start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work.":
-    "你在此项目中用于架构、设计、深度调试和开放式工作的最佳模型，最佳的排在前面。困难任务和协调者从第一个可用模型开始。没有备用顺序时，用尽额度的线程会沿此列表继续，然后转到日常工作。",
-  "Your best models for architecture, design, deep debugging and open-ended work, best first. Hard tasks and the coordinator start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work. Projects can override it.":
-    "你用于架构、设计、深度调试和开放式工作的最佳模型，最佳的排在前面。困难任务和协调者从第一个可用模型开始。没有备用顺序时，用尽额度的线程会沿此列表继续，然后转到日常工作。项目可以覆盖此设置。",
+  "Your best models for architecture, design, deep debugging and open-ended work in this project, best first. Hard tasks start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work.":
+    "你在此项目中用于架构、设计、深度调试和开放式工作的最佳模型，最佳的排在前面。困难任务从第一个可用模型开始。没有备用顺序时，用尽额度的线程会沿此列表继续，然后转到日常工作。",
+  "Your best models for architecture, design, deep debugging and open-ended work, best first. Hard tasks start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work. Projects can override it.":
+    "你用于架构、设计、深度调试和开放式工作的最佳模型，最佳的排在前面。困难任务从第一个可用模型开始。没有备用顺序时，用尽额度的线程会沿此列表继续，然后转到日常工作。项目可以覆盖此设置。",
   "Add model to hardest work": "将模型添加到最难工作",
   "Rules learned from your feedback in this project, or recorded by the coordinator. Matching prefer rules are tried first; avoid rules are skipped.":
     "从你在此项目中的反馈中学到的规则，或由协调者记录的规则。匹配的“优先”规则会先尝试；“避免”规则会被跳过。",

@@ -3732,10 +3732,10 @@ export const ja: PhraseCatalog = {
   "Your models for regular, well-specified tasks, best first. A new task starts on the first available one. With no fallback order, a thread that runs out continues down this list, each model on any provider that serves it, then hardest work. Projects can override it.":
     "通常の明確なタスクに使うモデル（良い順）。新しいタスクは最初に利用できるモデルで始まります。フォールバック順がない場合、上限に達したスレッドはこのリストを順に進み、各モデルを提供するどのプロバイダーでも使い、その後に最難関の作業へ進みます。プロジェクトで上書きできます。",
   "Add model to everyday work": "日常の作業にモデルを追加",
-  "Your best models for architecture, design, deep debugging and open-ended work in this project, best first. Hard tasks and the coordinator start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work.":
-    "このプロジェクトでアーキテクチャ、設計、詳細なデバッグ、自由度の高い作業に使う最良のモデル（良い順）。難しいタスクとコーディネーターは最初に利用できるモデルで始まります。フォールバック順がない場合、上限に達したスレッドはこのリストを順に進み、その後に日常の作業へ進みます。",
-  "Your best models for architecture, design, deep debugging and open-ended work, best first. Hard tasks and the coordinator start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work. Projects can override it.":
-    "アーキテクチャ、設計、詳細なデバッグ、自由度の高い作業に使う最良のモデル（良い順）。難しいタスクとコーディネーターは最初に利用できるモデルで始まります。フォールバック順がない場合、上限に達したスレッドはこのリストを順に進み、その後に日常の作業へ進みます。プロジェクトで上書きできます。",
+  "Your best models for architecture, design, deep debugging and open-ended work in this project, best first. Hard tasks start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work.":
+    "このプロジェクトでアーキテクチャ、設計、詳細なデバッグ、自由度の高い作業に使う最良のモデル（良い順）。難しいタスクは最初に利用できるモデルで始まります。フォールバック順がない場合、上限に達したスレッドはこのリストを順に進み、その後に日常の作業へ進みます。",
+  "Your best models for architecture, design, deep debugging and open-ended work, best first. Hard tasks start on the first available one. With no fallback order, a thread that runs out continues down this list, then everyday work. Projects can override it.":
+    "アーキテクチャ、設計、詳細なデバッグ、自由度の高い作業に使う最良のモデル（良い順）。難しいタスクは最初に利用できるモデルで始まります。フォールバック順がない場合、上限に達したスレッドはこのリストを順に進み、その後に日常の作業へ進みます。プロジェクトで上書きできます。",
   "Add model to hardest work": "最難関の作業にモデルを追加",
   "Rules learned from your feedback in this project, or recorded by the coordinator. Matching prefer rules are tried first; avoid rules are skipped.":
     "このプロジェクトでのフィードバックから学んだルール、またはコーディネーターが記録したルール。一致する「優先」ルールが先に試され、「回避」ルールはスキップされます。",
