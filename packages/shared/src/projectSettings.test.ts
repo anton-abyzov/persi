@@ -113,6 +113,39 @@ describe("resolveProjectSettings", () => {
     expect(resolveProjectSettings(settings, otherProjectId).settings.defaultAutoPull).toBe(true);
   });
 
+  it("keeps checkouts current unless the machine or the project turned it off", () => {
+    expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("keepCheckoutsCurrent");
+    expect(DEFAULT_SERVER_SETTINGS.keepCheckoutsCurrent).toBe(true);
+    expect(
+      resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId).settings.keepCheckoutsCurrent,
+    ).toBe(true);
+
+    const projectOff = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      projectSettingsOverrides: { [projectId]: { keepCheckoutsCurrent: false } },
+    });
+    const resolved = resolveProjectSettings(projectOff, projectId);
+    expect(resolved.settings.keepCheckoutsCurrent).toBe(false);
+    expect(resolved.sources.keepCheckoutsCurrent).toBe("project");
+    expect(resolveProjectSettings(projectOff, otherProjectId).settings.keepCheckoutsCurrent).toBe(
+      true,
+    );
+
+    const machineOff = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      keepCheckoutsCurrent: false,
+      projectSettingsOverrides: { [projectId]: { keepCheckoutsCurrent: true } },
+    });
+    expect(resolveProjectSettings(machineOff, projectId).settings.keepCheckoutsCurrent).toBe(true);
+    expect(resolveProjectSettings(machineOff, otherProjectId).settings.keepCheckoutsCurrent).toBe(
+      false,
+    );
+    expect(
+      applyProjectSettingsOverrideChange(
+        { keepCheckoutsCurrent: false, defaultAutoPull: true },
+        { clear: ["keepCheckoutsCurrent"] },
+      ),
+    ).toEqual({ defaultAutoPull: true });
+  });
+
   it("lets a project's single fallback model outrank an environment fallback order", () => {
     const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6" };
     const claude = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "opus" };

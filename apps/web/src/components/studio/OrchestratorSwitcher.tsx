@@ -38,6 +38,7 @@ import {
   machineReach,
   machineRowReason,
   machineRowState,
+  machineSyncWords,
   type MachineRelayState,
   type MachineReach,
   type MachineRowKind,
@@ -116,13 +117,20 @@ export interface MachineRowSync {
   readonly sync: MachineSyncFact | null;
   /** The machine's app is from before Sync; its version when the window knows it. */
   readonly needsUpdate?: { readonly version: string | null } | null;
+  /** Only for the machine shown: its own uncommitted files, a note on its own row. */
+  readonly uncommitted?: { readonly count: number | null } | null;
 }
 
 const NO_SYNC: MachineRowSync = { sync: null };
 
+/**
+ * A difference is information, not a fault: it reads in the neutral style. Only a scan
+ * that stopped at the project folder warns.
+ */
 const SYNC_PILL: Record<MachineSyncFact["tone"], string> = {
   same: "border-success/40 text-success-foreground",
-  differs: "border-warning/40 bg-warning/10 text-warning-foreground",
+  differs: "border-border text-foreground",
+  limited: "border-warning/40 bg-warning/10 text-warning-foreground",
   unknown: "border-border text-muted-foreground",
 };
 
@@ -309,6 +317,7 @@ export function OrchestratorSwitcher({
           lastSeen: reach.lastSeen ?? null,
           sync: copy.key === current ? null : files.sync,
           needsUpdate: files.needsUpdate ?? null,
+          uncommitted: files.uncommitted ?? null,
           reason: reasonOf(copy.key, reach.reach, name),
           window:
             windowEnvironmentId !== null &&
@@ -452,8 +461,16 @@ export function OrchestratorSwitcher({
                               <span
                                 className={`max-w-full rounded-full border px-1.5 text-xs ${SYNC_PILL[row.state.sync.tone]}`}
                                 data-row-sync={row.state.sync.tone}
+                                // Every repository and what it is on that machine, one a line.
+                                {...(row.state.sync.repositories?.length
+                                  ? {
+                                      title: row.state.sync.repositories
+                                        .map((line) => machineSyncWords(line, tx))
+                                        .join("\n"),
+                                    }
+                                  : {})}
                               >
-                                {tx(row.state.sync.text, row.state.sync.values)}
+                                {machineSyncWords(row.state.sync, tx)}
                               </span>
                             ) : null}
                           </span>

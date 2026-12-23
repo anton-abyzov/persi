@@ -541,6 +541,22 @@ work to continue on that machine. Merely viewing another server does not transfe
 
 **… folders are behind origin. Nothing was changed.** is normal: a thread's first turn
 fetches, and never moves a branch or a file. Click it for each folder's distance.
+Clean checkouts on origin's default branch are moved forward by themselves by
+**Keep checkouts up to date** in **Settings > Projects > Source Control**
+on that machine. It is on unless you turn it off. Every 15 minutes it fetches and
+moves forward only a checkout with no edits, no untracked files, no commits of its
+own and no thread running in it; everything else is only fetched. A clean checkout
+open in a terminal or editor outside Persi is still moved, so turn it off for a
+project you work on that way. See
+[Keep checkouts up to date](./moving-a-project.md#keep-checkouts-up-to-date).
+
+The machine menu compares every repository in the project folder, nested ones
+included. A row names what differs, for example **vskill: other commit** or
+**3 of 7 repositories differ**, and pointing at it lists each repository. A
+machine's own uncommitted files are a note on its own row and never mark another
+machine as different. **Only the project folder was checked** means the nested
+repositories were not compared, usually because the other machine runs an older
+Persi. See [What the machine menu says](./moving-a-project.md#what-the-machine-menu-says).
 
 **…: this machine can't reach its origin** means the automatic Git fetch failed. It can be a network, authentication or timeout problem; the warning alone does
 not distinguish them. The checkout is left in place and the thread can still start.

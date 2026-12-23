@@ -292,6 +292,7 @@ export const zh: PhraseCatalog = {
   "Reconnect the selected environment to change this setting.":
     "重新连接所选环境后才能更改此设置。",
   "Refresh upstreams at startup": "启动时刷新上游",
+  "Keep checkouts up to date": "保持检出为最新",
   "Regular and frontier models": "常规与前沿模型",
   "Remove agent credits when merging": "合并时移除智能体署名",
   "Resource History": "资源历史",
@@ -3639,6 +3640,10 @@ export const zh: PhraseCatalog = {
     "Persi 启动时获取此项目的上游引用。使用 Pull 更新检出。",
   "Fetches upstream refs when Persi starts. Use Pull to update checkouts. Projects can override it.":
     "Persi 启动时获取上游引用。使用 Pull 更新检出。项目可以覆盖此设置。",
+  "Every 15 minutes Persi fetches this project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed.":
+    "Persi 每 15 分钟获取此项目的仓库，当检出位于默认分支、没有自己的更改或提交且没有会话在其中运行时，将其向前移动。不会合并、重置或暂存任何内容。",
+  "Every 15 minutes Persi fetches each project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed. Projects can override it.":
+    "Persi 每 15 分钟获取每个项目的仓库，当检出位于默认分支、没有自己的更改或提交且没有会话在其中运行时，将其向前移动。不会合并、重置或暂存任何内容。项目可以覆盖此设置。",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets this repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed.":
     "当在自己 worktree 中的线程完成且队列为空时，其分支以此仓库的默认分支为目标。合并会等待必需检查和分支保护；不会强制推送任何内容。",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets the repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed. New projects start on Open PR and auto-merge.":

@@ -676,15 +676,16 @@ describe("project sync: status", () => {
     f.publish();
     const { run, commands } = recording();
     const head = git(f.a, "rev-parse", "HEAD");
-    expect(await statusOf(run, [root(f.a)])).toEqual([
-      { path: ".", branch: "main", head, clean: true },
+    expect(await statusOf(run, [root(f.a)])).toMatchObject([
+      { path: ".", branch: "main", head, clean: true, uncommitted: 0 },
     ]);
     write(f.a, "untracked.txt", "x\n");
-    expect((await statusOf(run, [root(f.a)]))[0]).toEqual({
+    expect((await statusOf(run, [root(f.a)]))[0]).toMatchObject({
       path: ".",
       branch: "main",
       head,
       clean: false,
+      uncommitted: 1,
     });
     expect(commands.some((args) => args[0] === "fetch")).toBe(false);
     expect(git(f.a, "rev-parse", "refs/remotes/origin/main")).toBe(head);

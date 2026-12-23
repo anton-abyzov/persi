@@ -20,7 +20,9 @@ Git keeps the copies current afterwards. When a thread starts, or a coordinator
 moves to a machine, Persi fetches every repository of the project. It leaves
 checked-out branches and files alone, and reports when a checkout has updates to pull
 or when it couldn't reach origin. An SSH origin that fails is retried over HTTPS with
-the machine's GitHub login, without changing the remote.
+the machine's GitHub login, without changing the remote. To have clean checkouts
+moved forward by themselves as well, turn on
+[Keep checkouts up to date](#keep-checkouts-up-to-date).
 
 Both machines must be in your private fleet. If they are not yet, follow
 [Add a machine](./add-a-machine.md) first.
@@ -48,7 +50,9 @@ result could not be read back, the row says it may have moved and to check it
 before working in it; it never counts as done.
 
 The dialog first shows what it would do, one row per repository with a cell for
-each machine. Nothing changes until you choose **Sync**. A cell says one of:
+each machine. The rows are the project folder and every repository nested in it,
+up to three folder levels down. A repository reached only through a link to a
+folder is not listed. Nothing changes until you choose **Sync**. A cell says one of:
 
 - **Up to date**, or **Moves forward N commits**.
 - **Clones it from &lt;remote&gt;**, when only the other machine has the repository.
@@ -91,6 +95,55 @@ ignored files, files over the size limit, and secrets.
 A window that can only read a machine sees whether the two machines match, and
 **Sync…** is greyed there. A machine whose app is older than Sync shows **Needs
 update**; **Compare all files…** works with it meanwhile.
+
+### What the machine menu says
+
+Each other machine's row in the machine menu has a chip that compares it with the
+machine shown. It compares the commit and branch of each repository: the project
+folder and the repositories nested in it, as Sync lists them.
+
+- **Same as &lt;machine&gt;** means every repository is on the same branch at the
+  same commit.
+- A difference has a neutral chip that names it. For one repository it gives the
+  repository and what differs, for example **vskill: other commit**. For several
+  it gives a count, for example **3 of 7 repositories differ**. A project with one
+  repository shows the difference alone, for example **Other branch**.
+- Point at the chip to see each repository with its difference.
+
+Uncommitted files are a note on the row of the machine that has them, for example
+**12 uncommitted files**. They never mark another machine's row as different.
+
+**Only the project folder was checked**, in the warning colour, means the nested
+repositories were not compared. The scan of a machine's folder was cut short, or
+the other machine runs an older Persi that lists only the project folder. Update
+that machine, then open the menu again. **Could not compare**, in the muted style,
+means a repository could not be read.
+
+## Keep checkouts up to date
+
+**Keep checkouts up to date**, in **Settings > Projects > Source Control**, lets
+Persi move clean checkouts forward by itself. It is on unless you turn it off.
+Each machine has its own value: set a default for the machine, or turn it on or
+off for one project.
+
+While it is on, Persi fetches every repository of the project every 15 minutes.
+It moves a checkout forward only when all of these hold:
+
+- It is on origin's default branch, such as `main`.
+- It is behind origin and has no commits of its own.
+- It has no changed or untracked files.
+- No thread is running in it.
+
+The move is the same guarded fast-forward as **Sync**. Persi never merges, resets,
+rebases, stashes, switches a branch, commits or pushes. Every other checkout is
+only fetched: a feature branch, a checkout with your edits, or one a thread is
+using stays as it is.
+
+Persi sees only its own threads. A clean checkout that is open in a terminal or an
+editor outside Persi is still moved. Git refuses to write over a file that
+changed, so no edit is lost, but a build running there can see its files change.
+If you work in a project's checkouts outside Persi, turn the setting off for that
+project.
 
 ## Copy a project
 
