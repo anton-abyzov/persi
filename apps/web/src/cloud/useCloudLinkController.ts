@@ -22,6 +22,7 @@ import {
   updatePrimaryEnvironmentPreferences as updatePrimaryEnvironmentPreferencesAtom,
 } from "./linkEnvironmentAtoms";
 import { isLinkedToAnotherAccount, LINKED_TO_ANOTHER_ACCOUNT_MESSAGE } from "./cloudLinkAccount";
+import { isClaimedConnectAccount, useClaimedConnectAccount } from "./connectAccountClaim";
 import { CONNECT_ACCOUNT_AUTH } from "./connectOnboarding";
 import type { RelayClientInstallConsent } from "./linkEnvironment";
 import { readCachedPrimaryCloudLinkState, usePrimaryCloudLinkState } from "./primaryCloudLinkState";
@@ -51,7 +52,10 @@ export interface CloudLinkDesiredState {
 export function useCloudLinkController() {
   // A pending sign-in still names its account: read as signed out, it would
   // pass the other-account check below.
-  const { getToken, isSignedIn, userId } = useAuth(CONNECT_ACCOUNT_AUTH);
+  const { getToken, isSignedIn: clerkSignedIn, userId } = useAuth(CONNECT_ACCOUNT_AUTH);
+  // Signed in here only once this window accepted the account (2005, AC-05).
+  const claimed = useClaimedConnectAccount();
+  const isSignedIn = clerkSignedIn === true && userId != null && claimed === userId;
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
@@ -141,6 +145,11 @@ export function useCloudLinkController() {
       return true;
     };
     if (linkedToAnotherAccount()) return false;
+    // A signed-in account this window has not accepted never reaches the link.
+    if (userId && !isClaimedConnectAccount(userId)) {
+      reportUpdateFailure(new Error("Wait until this window has finished signing in."));
+      return false;
+    }
     const tokenResult = await settlePromise(() => getToken(resolveRelayClerkTokenOptions()));
     if (!canManageLink()) return false;
     // The link may have been read again while the token was fetched.

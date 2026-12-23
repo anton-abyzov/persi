@@ -7,6 +7,7 @@ import { syncRu } from "./sync/ru";
 import { handoffRu } from "./handoff/ru";
 import { iphoneRu } from "./iphone/ru";
 import { machineLabelsRu } from "./machineLabels/ru";
+import { machineAccountsRu } from "./machineAccounts/ru";
 import { actionMachineRu } from "./actionMachine/ru";
 import { coordinatorMessagesRu } from "./coordinatorMessages/ru";
 import { providerSignInRu } from "./providerSignIn/ru";
@@ -31,6 +32,8 @@ import { connectAdminFiltersRu } from "./connectAdminFilters/ru";
 import { anotherAccountRu } from "./anotherAccount/ru";
 import { serverListRu } from "./serverList/ru";
 import { storageReclaimRu } from "./storageReclaim/ru";
+import { accountSwitcherRu } from "./accountSwitcher/ru";
+import { usageAccountsRu } from "./usageAccounts/ru";
 
 /** Russian Settings titles and labels. "тред" for thread, as in the message catalog. */
 export const ru: PhraseCatalog = {
@@ -55,9 +58,12 @@ export const ru: PhraseCatalog = {
   ...anotherAccountRu,
   ...serverListRu,
   ...storageReclaimRu,
+  ...accountSwitcherRu,
+  ...usageAccountsRu,
   ...handoffRu,
   ...iphoneRu,
   ...machineLabelsRu,
+  ...machineAccountsRu,
   ...actionMachineRu,
   ...coordinatorMessagesRu,
   ...providerSignInRu,

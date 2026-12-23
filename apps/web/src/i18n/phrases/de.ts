@@ -7,6 +7,7 @@ import { syncDe } from "./sync/de";
 import { handoffDe } from "./handoff/de";
 import { iphoneDe } from "./iphone/de";
 import { machineLabelsDe } from "./machineLabels/de";
+import { machineAccountsDe } from "./machineAccounts/de";
 import { actionMachineDe } from "./actionMachine/de";
 import { coordinatorMessagesDe } from "./coordinatorMessages/de";
 import { providerSignInDe } from "./providerSignIn/de";
@@ -31,6 +32,8 @@ import { connectAdminFiltersDe } from "./connectAdminFilters/de";
 import { anotherAccountDe } from "./anotherAccount/de";
 import { serverListDe } from "./serverList/de";
 import { storageReclaimDe } from "./storageReclaim/de";
+import { accountSwitcherDe } from "./accountSwitcher/de";
+import { usageAccountsDe } from "./usageAccounts/de";
 
 /** German Settings titles and labels, informal "du", as in the message catalog. */
 export const de: PhraseCatalog = {
@@ -55,9 +58,12 @@ export const de: PhraseCatalog = {
   ...anotherAccountDe,
   ...serverListDe,
   ...storageReclaimDe,
+  ...accountSwitcherDe,
+  ...usageAccountsDe,
   ...handoffDe,
   ...iphoneDe,
   ...machineLabelsDe,
+  ...machineAccountsDe,
   ...actionMachineDe,
   ...coordinatorMessagesDe,
   ...providerSignInDe,

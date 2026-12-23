@@ -14,6 +14,7 @@ import {
 import { useCallback, useState } from "react";
 
 import { isElectron } from "../../env";
+import { useTx } from "../../i18n";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { cn } from "../../lib/utils";
 import { usePrimaryEnvironment, usePullRequestsSupported } from "../../state/environments";
@@ -34,7 +35,14 @@ import {
 import { SidebarMenuButton, SidebarMenuItem, useSidebar } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { accountMenuPresentation, type ConnectAccount } from "./accountMenuModel";
-import { accountInitial } from "./signInAddress";
+import {
+  AccountAvatar,
+  accountLabel,
+  type AccountMenuSwitcher,
+  AccountSwitcherRows,
+  AccountSwitcherSignOutRows,
+  nextAccount,
+} from "./AccountSwitcherMenu";
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -59,6 +67,7 @@ export function AccountMenuView({
   onNavigate,
   onOpenPullRequests,
   onAddDevice,
+  switcher = null,
 }: {
   readonly compact: boolean;
   readonly machine: string;
@@ -71,21 +80,20 @@ export function AccountMenuView({
   readonly onOpenPullRequests: () => void;
   /** Opens the add dialog: a phone or a computer, each with its code. */
   readonly onAddDevice: () => void;
+  /** The Persi accounts on this computer or in this browser (2005); null without them. */
+  readonly switcher?: AccountMenuSwitcher | null;
 }) {
+  const tx = useTx();
   const { name, header, signIn, tone, avatarName } = accountMenuPresentation(
     connect?.account ?? { status: "unavailable" },
     machine,
   );
   const signedIn = connect?.account.status === "signedIn";
-
-  const avatar = (
-    <span
-      aria-hidden="true"
-      className="flex size-6 shrink-0 items-center justify-center rounded-full bg-sidebar-control-surface font-medium text-2xs text-sidebar-foreground ring-1 ring-sidebar-border"
-    >
-      {accountInitial(avatarName ?? name)}
-    </span>
-  );
+  const imageUrl =
+    connect?.account.status === "signedIn" ? (connect.account.imageUrl ?? null) : null;
+  const avatar = <AccountAvatar name={avatarName ?? name} imageUrl={imageUrl} />;
+  // With two accounts or more, one click on the small avatar opens the next one.
+  const next = switcher === null || compact ? null : nextAccount(switcher.state);
 
   const trigger = compact ? (
     <MenuTrigger
@@ -110,6 +118,7 @@ export function AccountMenuView({
           >
             {name}
           </span>
+          {next !== null ? <span aria-hidden="true" className="w-6 shrink-0" /> : null}
           <ChevronsUpDownIcon className="ms-auto size-3.5! opacity-70" />
         </SidebarMenuButton>
       }
@@ -128,6 +137,7 @@ export function AccountMenuView({
           trigger
         )}
         <MenuPopup align="start" className="min-w-64" side="top" sideOffset={6}>
+          {switcher !== null ? <AccountSwitcherRows switcher={switcher} /> : null}
           <MenuGroup>
             <MenuGroupLabel title={header}>
               <span className="block truncate">{header}</span>
@@ -185,11 +195,36 @@ export function AccountMenuView({
                   <LogOutIcon />
                   Sign out
                 </MenuItem>
+                {switcher !== null ? <AccountSwitcherSignOutRows switcher={switcher} /> : null}
               </MenuGroup>
             </>
           ) : null}
         </MenuPopup>
       </Menu>
+      {next !== null && switcher !== null ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                data-account-quick-switch={next.id}
+                aria-label={tx("Switch to {name}", { name: accountLabel(next) })}
+                className="absolute inset-y-0 end-7 my-auto flex size-6 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => switcher.onSwitch(next.id)}
+              >
+                <AccountAvatar
+                  name={accountLabel(next)}
+                  imageUrl={next.imageUrl}
+                  className="size-5 opacity-80 hover:opacity-100"
+                />
+              </button>
+            }
+          />
+          <TooltipPopup side="top">
+            {tx("Switch to {name}", { name: accountLabel(next) })}
+          </TooltipPopup>
+        </Tooltip>
+      ) : null}
     </SidebarMenuItem>
   );
 }
@@ -209,9 +244,11 @@ const AddDeviceDialog = lazyFeature(() =>
 export function AccountMenu({
   compact,
   connect,
+  switcher = null,
 }: {
   readonly compact: boolean;
   readonly connect: ConnectAccountActions | null;
+  readonly switcher?: AccountMenuSwitcher | null;
 }) {
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebar();
@@ -257,6 +294,7 @@ export function AccountMenu({
         onNavigate={go}
         onOpenPullRequests={openPullRequests}
         onAddDevice={addDeviceOrMachine}
+        switcher={switcher}
       />
       {addMounted ? (
         <FeatureSlot

@@ -39,6 +39,7 @@ import { resolveServerConfigVersionMismatch } from "../../versionSkew";
 import { useStudioConnectAuthPrompt } from "../clerk/useStudioConnectAuthPrompt";
 import { ENVIRONMENT_MACHINE_KIND_LABELS, EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Badge } from "../ui/badge";
+import { AnotherAccountActions } from "../account/AnotherAccountActions";
 import { Button } from "../ui/button";
 import { formatMachineHardware, formatMachineLoad } from "./machinesSettings.logic";
 import {
@@ -66,6 +67,8 @@ import { AddDeviceDialog, showMachinesTarget } from "./AddDeviceDialog";
 /** This machine's setup, read once for the page: its link, its phones and the one next step. */
 export interface MachineSetup {
   readonly connect: MachineConnect;
+  /** The account the machine is linked to, when its link state says (2005). */
+  readonly linkedUserId?: string | null;
   readonly connectLocked: boolean;
   /** The rule that keeps phones off this machine, or it off Persi. */
   readonly lock: TeamRulesLock | null;
@@ -198,6 +201,7 @@ function ConfiguredMachineSetupState({
 
   return children({
     connect,
+    linkedUserId: linkState.data?.cloudUserId ?? null,
     connectLocked: connectLock !== null,
     // A phone reaches the machine over Connect, so either rule stops the phone card.
     lock: phonesLock ?? connectLock,
@@ -373,7 +377,12 @@ export function MachineSummary({
             </li>
           ))}
         </ul>
-        {anotherAccountChoices ? <AnotherAccountChoices choices={anotherAccountChoices} /> : null}
+        {anotherAccountChoices ? (
+          <AnotherAccountChoices
+            choices={anotherAccountChoices}
+            linkedUserId={setup.linkedUserId ?? null}
+          />
+        ) : null}
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center">
         <Button type="button" variant="outline" size="xs" onClick={() => setAdding(true)}>
@@ -428,8 +437,10 @@ export function MachineSummary({
  */
 function AnotherAccountChoices({
   choices,
+  linkedUserId,
 }: {
   readonly choices: ReadonlyArray<LinkedToAnotherAccountChoice>;
+  readonly linkedUserId: string | null;
 }) {
   const tx = useTx();
   return (
@@ -458,6 +469,7 @@ function AnotherAccountChoices({
           </li>
         ))}
       </ul>
+      <AnotherAccountActions linkedUserId={linkedUserId} />
     </div>
   );
 }

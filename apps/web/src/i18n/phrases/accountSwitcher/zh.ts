@@ -1,0 +1,36 @@
+import type { PhraseCatalog } from "../../phrases";
+
+/** Simplified Chinese: several Persi accounts side by side (2005). */
+export const accountSwitcherZh: PhraseCatalog = {
+  "Current account": "当前账户",
+  "{count} unread": "{count} 条未读",
+  "Up to five accounts. Remove one to add another.": "最多五个账户。移除一个后才能再添加。",
+  "Remove an account": "移除账户",
+  "Sign out of all accounts": "退出所有账户",
+  "Remove {name} from this list?": "要从此列表移除 {name} 吗？",
+  "{name} signs out and leaves the account list. Its saved machines and drafts stay in this browser, and adding the account again shows them.":
+    "{name} 将退出登录并从账户列表中移除。它保存的电脑和草稿仍留在此浏览器中，再次添加该账户即可看到。",
+  "{name} signs out and leaves the account list. Its local workspace stays on this computer, and adding the account again opens it.":
+    "{name} 将退出登录并从账户列表中移除。它的本地工作区仍留在这台电脑上，再次添加该账户即可打开。",
+  "Switch to {name}": "切换到 {name}",
+  "Could not switch accounts": "无法切换账户",
+  "That account is no longer on the list.": "该账户已不在列表中。",
+  "The other account did not open. This window stays as it is.":
+    "另一个账户没有打开。此窗口保持不变。",
+  "Add a Persi account": "添加 Persi 账户",
+  "Sign in with the account to add. This browser keeps each account's machines and drafts apart.":
+    "请用要添加的账户登录。此浏览器会将每个账户的电脑和草稿分开保存。",
+  "Sign in with the account to add. It gets its own window and local workspace on this computer, and your other accounts stay signed in.":
+    "请用要添加的账户登录。它会在这台电脑上拥有自己的窗口和本地工作区，你的其他账户保持登录。",
+  "Back to {name}": "返回 {name}",
+  "This account": "此账户",
+  "{email} is already on this computer": "{email} 已在这台电脑上",
+  "{email} is a separate Persi account": "{email} 是另一个独立的 Persi 账户",
+  "This window belongs to another account, so it signed {email} out again. That account has a window of its own.":
+    "此窗口属于另一个账户，因此已再次退出 {email}。该账户有自己的窗口。",
+  "This window belongs to another account, so it signed {email} out again. Add it as an account of its own to use it, with its own local workspace.":
+    "此窗口属于另一个账户，因此已再次退出 {email}。请将它添加为独立账户再使用，它会有自己的本地工作区。",
+  "Stay here": "留在这里",
+  "Add {email} as its own account": "将 {email} 添加为独立账户",
+  "Add that account": "添加那个账户",
+};

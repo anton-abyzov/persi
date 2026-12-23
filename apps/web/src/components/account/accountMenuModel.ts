@@ -22,6 +22,8 @@ export type ConnectAccount =
       readonly status: "signedIn";
       readonly name: string | null;
       readonly email: string | null;
+      /** The account's picture; the initial shows without one. */
+      readonly imageUrl?: string | null;
       /**
        * Time left before Clerk ends this sign-in ("1h 40m"), from 24 hours
        * before and only when a saved machine depends on it (1417, AC-11).

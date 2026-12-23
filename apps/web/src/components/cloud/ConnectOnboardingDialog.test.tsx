@@ -30,6 +30,10 @@ vi.mock("@clerk/react", () => ({
   },
 }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => ({ _tag: "Success" }) }));
+// This window has accepted the signed-in account (2005, AC-05).
+vi.mock("~/cloud/connectAccountClaim", () => ({
+  useClaimedConnectAccount: () => runtime.auth.userId,
+}));
 vi.mock("~/cloud/publicConfig", () => ({ hasCloudPublicConfig: () => true }));
 vi.mock("~/cloud/useCloudLinkController", () => ({
   useCloudLinkController: () => ({

@@ -7,6 +7,7 @@ import { syncZh } from "./sync/zh";
 import { handoffZh } from "./handoff/zh";
 import { iphoneZh } from "./iphone/zh";
 import { machineLabelsZh } from "./machineLabels/zh";
+import { machineAccountsZh } from "./machineAccounts/zh";
 import { actionMachineZh } from "./actionMachine/zh";
 import { coordinatorMessagesZh } from "./coordinatorMessages/zh";
 import { providerSignInZh } from "./providerSignIn/zh";
@@ -31,6 +32,8 @@ import { connectAdminFiltersZh } from "./connectAdminFilters/zh";
 import { anotherAccountZh } from "./anotherAccount/zh";
 import { serverListZh } from "./serverList/zh";
 import { storageReclaimZh } from "./storageReclaim/zh";
+import { accountSwitcherZh } from "./accountSwitcher/zh";
+import { usageAccountsZh } from "./usageAccounts/zh";
 
 /** Simplified Chinese Settings titles and labels. "会话" for thread, as in the message catalog. */
 export const zh: PhraseCatalog = {
@@ -55,9 +58,12 @@ export const zh: PhraseCatalog = {
   ...anotherAccountZh,
   ...serverListZh,
   ...storageReclaimZh,
+  ...accountSwitcherZh,
+  ...usageAccountsZh,
   ...handoffZh,
   ...iphoneZh,
   ...machineLabelsZh,
+  ...machineAccountsZh,
   ...actionMachineZh,
   ...coordinatorMessagesZh,
   ...providerSignInZh,

@@ -1,0 +1,37 @@
+import type { PhraseCatalog } from "../../phrases";
+
+/** Korean: several Persi accounts side by side (2005). */
+export const accountSwitcherKo: PhraseCatalog = {
+  "Current account": "현재 계정",
+  "{count} unread": "읽지 않음 {count}개",
+  "Up to five accounts. Remove one to add another.":
+    "계정은 다섯 개까지입니다. 다른 계정을 추가하려면 하나를 제거하세요.",
+  "Remove an account": "계정 제거",
+  "Sign out of all accounts": "모든 계정에서 로그아웃",
+  "Remove {name} from this list?": "{name}을(를) 이 목록에서 제거할까요?",
+  "{name} signs out and leaves the account list. Its saved machines and drafts stay in this browser, and adding the account again shows them.":
+    "{name}은(는) 로그아웃되고 계정 목록에서 빠집니다. 저장한 컴퓨터와 초안은 이 브라우저에 남으며, 계정을 다시 추가하면 다시 보입니다.",
+  "{name} signs out and leaves the account list. Its local workspace stays on this computer, and adding the account again opens it.":
+    "{name}은(는) 로그아웃되고 계정 목록에서 빠집니다. 로컬 작업 공간은 이 컴퓨터에 남으며, 계정을 다시 추가하면 다시 열립니다.",
+  "Switch to {name}": "{name}(으)로 전환",
+  "Could not switch accounts": "계정을 전환하지 못했습니다",
+  "That account is no longer on the list.": "그 계정은 더 이상 목록에 없습니다.",
+  "The other account did not open. This window stays as it is.":
+    "다른 계정이 열리지 않았습니다. 이 창은 그대로 유지됩니다.",
+  "Add a Persi account": "Persi 계정 추가",
+  "Sign in with the account to add. This browser keeps each account's machines and drafts apart.":
+    "추가할 계정으로 로그인하세요. 이 브라우저는 계정마다 컴퓨터와 초안을 따로 보관합니다.",
+  "Sign in with the account to add. It gets its own window and local workspace on this computer, and your other accounts stay signed in.":
+    "추가할 계정으로 로그인하세요. 이 컴퓨터에 그 계정만의 창과 로컬 작업 공간이 생기고, 다른 계정은 로그인 상태로 유지됩니다.",
+  "Back to {name}": "{name}(으)로 돌아가기",
+  "This account": "이 계정",
+  "{email} is already on this computer": "{email}은(는) 이미 이 컴퓨터에 있습니다",
+  "{email} is a separate Persi account": "{email}은(는) 별도의 Persi 계정입니다",
+  "This window belongs to another account, so it signed {email} out again. That account has a window of its own.":
+    "이 창은 다른 계정의 창이라서 {email}을(를) 다시 로그아웃했습니다. 그 계정에는 자기 창이 있습니다.",
+  "This window belongs to another account, so it signed {email} out again. Add it as an account of its own to use it, with its own local workspace.":
+    "이 창은 다른 계정의 창이라서 {email}을(를) 다시 로그아웃했습니다. 사용하려면 자기 로컬 작업 공간을 갖는 별도 계정으로 추가하세요.",
+  "Stay here": "여기에 머무르기",
+  "Add {email} as its own account": "{email}을(를) 별도 계정으로 추가",
+  "Add that account": "그 계정 추가",
+};

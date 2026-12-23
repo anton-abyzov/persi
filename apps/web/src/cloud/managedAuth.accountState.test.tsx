@@ -4,6 +4,8 @@ import { create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import type { AccountClaim } from "./accountSwitcher";
+import { readClaimRefusal, setClaimedConnectAccount, setClaimRefusal } from "./connectAccountClaim";
 import { connectAccountStateAtom } from "./connectAccountState";
 import {
   clearConnectSessionRecord,
@@ -15,10 +17,38 @@ import { ManagedRelayAuthProvider } from "./managedAuth";
 const auth = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const clerkSession = vi.hoisted(() => ({ current: null as { expireAt: Date } | null }));
 const removeRelayEnvironments = vi.hoisted(() => vi.fn(async () => ({})));
+const signOut = vi.hoisted(() => vi.fn(async () => {}));
+const mounted = vi.hoisted(() => ({ reconciler: 0, guard: 0, link: 0 }));
+// null: an older desktop build without the accounts bridge.
+const switcher = vi.hoisted(() => ({
+  current: null as null | {
+    claim: ReturnType<typeof vi.fn>;
+    getState: () => { accounts: ReadonlyArray<{ id: string; name: string; email: string }> };
+    onSignOut: () => () => void;
+    signedOut: ReturnType<typeof vi.fn>;
+  },
+}));
 
 vi.mock("@clerk/react", () => ({
   useAuth: () => auth.current,
   useSession: () => ({ session: clerkSession.current }),
+  useUser: () => ({
+    user:
+      typeof auth.current.userId === "string"
+        ? {
+            id: auth.current.userId,
+            fullName: "Second Person",
+            primaryEmailAddress: { emailAddress: "second@example.com" },
+            hasImage: false,
+            imageUrl: "",
+          }
+        : null,
+  }),
+  useClerk: () => ({ signOut }),
+}));
+vi.mock("./accountSwitcher", () => ({
+  getAccountSwitcher: () => switcher.current,
+  setAccountSession: () => {},
 }));
 vi.mock("@specweave-studio/client-runtime/relay", () => ({
   ManagedRelay: { ManagedRelayClient: { pipe: () => ({}) } },
@@ -37,10 +67,25 @@ vi.mock("../lib/runtime", () => ({
   runtime: { runPromise: async () => null, runPromiseExit: async () => ({}) },
 }));
 vi.mock("../state/use-atom-command", () => ({ useAtomCommand: () => removeRelayEnvironments }));
-vi.mock("./CloudEnvironmentLinkDriver", () => ({ CloudEnvironmentLinkDriver: () => null }));
-vi.mock("./ConnectRouteReconciler", () => ({ ConnectRouteReconciler: () => null }));
-vi.mock("./ConnectMachineOwnersSync", () => ({ ConnectMachineOwnersSync: () => null }));
-vi.mock("./ConnectSessionGuard", () => ({ ConnectSessionGuard: () => null }));
+vi.mock("./CloudEnvironmentLinkDriver", () => ({
+  CloudEnvironmentLinkDriver: () => {
+    mounted.link += 1;
+    return null;
+  },
+}));
+vi.mock("./ConnectRouteReconciler", () => ({
+  ConnectRouteReconciler: () => {
+    mounted.reconciler += 1;
+    return null;
+  },
+}));
+vi.mock("./LegacyMachineOwnersUpgrade", () => ({ LegacyMachineOwnersUpgrade: () => null }));
+vi.mock("./ConnectSessionGuard", () => ({
+  ConnectSessionGuard: () => {
+    mounted.guard += 1;
+    return null;
+  },
+}));
 vi.mock("./ConnectRenewResume", () => ({ ConnectRenewResume: () => null }));
 vi.mock("./publicConfig", () => ({ resolveRelayClerkTokenOptions: () => ({}) }));
 
@@ -63,6 +108,11 @@ afterEach(async () => {
   clerkSession.current = null;
   clearConnectSessionRecord();
   removeRelayEnvironments.mockClear();
+  signOut.mockClear();
+  switcher.current = null;
+  setClaimedConnectAccount(null);
+  setClaimRefusal(null);
+  Object.assign(mounted, { reconciler: 0, guard: 0, link: 0 });
 });
 
 describe("the provider writes this window's Connect account state (1417)", () => {
@@ -157,6 +207,86 @@ describe("a sign-out keeps the machines reached through Connect only after an ex
   it("removes kept machines when the window opens signed in as another account", async () => {
     writeConnectSessionRecord({ accountId: "user-1", expireAt: Date.now() - HOUR });
     await show(signedIn("user-2", Date.now() + 7 * 24 * HOUR));
+    expect(removeRelayEnvironments).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("nothing uses the Clerk token before the account entry accepts the user (2005, AC-05)", () => {
+  function answering() {
+    let answer: (claim: AccountClaim) => void = () => {};
+    const claim = vi.fn(
+      () =>
+        new Promise<AccountClaim>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    switcher.current = {
+      claim,
+      getState: () => ({
+        accounts: [{ id: "main", name: "First Person", email: "first@example.com" }],
+      }),
+      onSignOut: () => () => {},
+      signedOut: vi.fn(),
+    };
+    return { claim, answer: (next: AccountClaim) => act(async () => answer(next)) };
+  }
+
+  it("mounts the reconciler, guard, link driver and session record only after an ok", async () => {
+    const { claim, answer } = answering();
+    const expireAt = Date.now() + 5 * HOUR;
+    await show(signedIn("user-2", expireAt));
+    expect(claim).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-2", email: "second@example.com" }),
+      null,
+    );
+    expect(account()).toBe("unknown");
+    expect(mounted).toEqual({ reconciler: 0, guard: 0, link: 0 });
+    expect(readConnectSessionRecord()).toBeNull();
+
+    await answer({ status: "ok" });
+    await show(signedIn("user-2", expireAt));
+    expect(account()).toBe("signed-in");
+    expect(mounted.reconciler).toBeGreaterThan(0);
+    expect(mounted.guard).toBeGreaterThan(0);
+    expect(mounted.link).toBeGreaterThan(0);
+    expect(readConnectSessionRecord()).toEqual({ accountId: "user-2", expireAt });
+  });
+
+  it("signs a user another account holds out again, with no account cleanup", async () => {
+    const { answer } = answering();
+    await show(signedIn("user-2", Date.now() + 5 * HOUR));
+    await answer({ status: "elsewhere", accountId: "main" });
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(readClaimRefusal()).toEqual({
+      kind: "elsewhere",
+      accountId: "main",
+      name: "First Person",
+      email: "first@example.com",
+    });
+    await show(signedOut());
+    expect(removeRelayEnvironments).not.toHaveBeenCalled();
+    expect(switcher.current?.signedOut).not.toHaveBeenCalled();
+    expect(mounted).toEqual({ reconciler: 0, guard: 0, link: 0 });
+  });
+
+  it("offers a separate account its own entry and leaves this window's data alone", async () => {
+    const { answer } = answering();
+    writeConnectSessionRecord({ accountId: "user-1", expireAt: Date.now() + HOUR });
+    await show(signedIn("user-2", Date.now() + 5 * HOUR));
+    await answer({ status: "separate" });
+    expect(readClaimRefusal()).toEqual({ kind: "separate", email: "second@example.com" });
+    await show(signedOut());
+    expect(removeRelayEnvironments).not.toHaveBeenCalled();
+    expect(readConnectSessionRecord()?.accountId).toBe("user-1");
+  });
+
+  it("reports a real sign-out of the accepted account", async () => {
+    const { answer } = answering();
+    await show(signedIn("user-2", Date.now() + 5 * HOUR));
+    await answer({ status: "ok" });
+    await show(signedIn("user-2", Date.now() + 5 * HOUR));
+    await show(signedOut());
+    expect(switcher.current?.signedOut).toHaveBeenCalledTimes(1);
     expect(removeRelayEnvironments).toHaveBeenCalledTimes(1);
   });
 });

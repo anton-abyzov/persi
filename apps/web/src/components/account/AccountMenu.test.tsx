@@ -41,9 +41,13 @@ vi.mock("../ui/menu", () => {
     Menu: Pass,
     MenuGroup: Pass,
     MenuGroupLabel: Pass,
+    MenuHint: Pass,
     MenuPopup: Pass,
     MenuSeparator: () => null,
     MenuShortcut: Pass,
+    MenuSub: Pass,
+    MenuSubPopup: Pass,
+    MenuSubTrigger: Pass,
     MenuTrigger: () => null,
     MenuItem: ({ children, onClick }: { children?: ReactNode; onClick?: () => void }) => (
       <button type="button" onClick={onClick}>
@@ -62,7 +66,9 @@ vi.mock("../ui/tooltip", () => {
   return { Tooltip: Pass, TooltipPopup: () => null, TooltipTrigger: Pass };
 });
 
-import { AccountMenu } from "./AccountMenu";
+import type { AccountSwitcherState } from "../../cloud/accountSwitcher";
+import { AccountMenu, AccountMenuView } from "./AccountMenu";
+import type { AccountMenuSwitcher } from "./AccountSwitcherMenu";
 
 function textOf(node: ReactTestInstance | string): string {
   return typeof node === "string" ? node : node.children.map(textOf).join("");
@@ -109,5 +115,97 @@ describe("the account menu's way to add a device or a machine", () => {
       to: "/settings/machines",
       hash: "phone-connect",
     });
+  });
+});
+
+describe("the account rows on top of the menu (2005)", () => {
+  const accounts: AccountSwitcherState["accounts"] = [
+    {
+      id: "main",
+      name: "Work",
+      email: "work@example.com",
+      imageUrl: null,
+      signedIn: true,
+      current: true,
+    },
+    {
+      id: "a1",
+      name: "Personal",
+      email: "me@example.com",
+      imageUrl: null,
+      signedIn: false,
+      current: false,
+    },
+    {
+      id: "a2",
+      name: null,
+      email: "side@example.com",
+      imageUrl: null,
+      signedIn: true,
+      current: false,
+    },
+  ];
+  function switcher(state: Partial<AccountSwitcherState> = {}): AccountMenuSwitcher {
+    return {
+      state: {
+        accounts,
+        canAdd: true,
+        adding: false,
+        returnTo: null,
+        switchSignsIn: false,
+        ...state,
+      },
+      shortcuts: ["⌥⌘1", "⌥⌘2", "⌥⌘3"],
+      onSwitch: vi.fn(),
+      onAdd: vi.fn(),
+      onRemove: vi.fn(),
+      onSignOutAll: vi.fn(),
+    };
+  }
+  const view = (menuSwitcher: AccountMenuSwitcher) => (
+    <AccountMenuView
+      compact={false}
+      machine="M4"
+      connect={{
+        account: { status: "signedIn", name: "Work", email: "work@example.com" },
+        onSignIn: () => {},
+        onManage: null,
+        onSignOut: () => {},
+      }}
+      usageShortcut={null}
+      pullRequestsSupported={false}
+      onNavigate={() => {}}
+      onOpenPullRequests={() => {}}
+      onAddDevice={() => {}}
+      switcher={menuSwitcher}
+    />
+  );
+  const row = (renderer: ReturnType<typeof create>, id: string) =>
+    renderer.root.find((node) => node.props["data-account-row"] === id);
+
+  it("lists each account with its state and switches with one click", async () => {
+    const menu = switcher();
+    const renderer = await mount(view(menu));
+    expect(textOf(row(renderer, "main"))).toContain("Work");
+    expect(row(renderer, "main").props["aria-current"]).toBe("true");
+    expect(textOf(row(renderer, "a1"))).toContain("Needs sign-in");
+    expect(textOf(row(renderer, "a2"))).toContain("side@example.com");
+    expect(textOf(row(renderer, "a2"))).not.toContain("Needs sign-in");
+    expect(textOf(row(renderer, "a2"))).toContain("⌥⌘3");
+
+    await act(async () => row(renderer, "a2").props.onClick());
+    expect(menu.onSwitch).toHaveBeenCalledExactlyOnceWith("a2");
+    expect(row(renderer, "main").props.onClick).toBeUndefined();
+    await act(async () => item(renderer, "Add account").props.onClick());
+    expect(menu.onAdd).toHaveBeenCalledOnce();
+    await act(async () => item(renderer, "Sign out of all accounts").props.onClick());
+    expect(menu.onSignOutAll).toHaveBeenCalledOnce();
+  });
+
+  it("says why Add account is gone at five, and a browser never says Needs sign-in", async () => {
+    const renderer = await mount(view(switcher({ canAdd: false, switchSignsIn: true })));
+    expect(textOf(renderer.root)).toContain("Up to five accounts. Remove one to add another.");
+    expect(textOf(renderer.root)).not.toContain("Add account");
+    expect(textOf(renderer.root)).not.toContain("Needs sign-in");
   });
 });

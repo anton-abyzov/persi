@@ -7,6 +7,7 @@ import { syncEs } from "./sync/es";
 import { handoffEs } from "./handoff/es";
 import { iphoneEs } from "./iphone/es";
 import { machineLabelsEs } from "./machineLabels/es";
+import { machineAccountsEs } from "./machineAccounts/es";
 import { actionMachineEs } from "./actionMachine/es";
 import { coordinatorMessagesEs } from "./coordinatorMessages/es";
 import { providerSignInEs } from "./providerSignIn/es";
@@ -31,6 +32,8 @@ import { connectAdminFiltersEs } from "./connectAdminFilters/es";
 import { anotherAccountEs } from "./anotherAccount/es";
 import { serverListEs } from "./serverList/es";
 import { storageReclaimEs } from "./storageReclaim/es";
+import { accountSwitcherEs } from "./accountSwitcher/es";
+import { usageAccountsEs } from "./usageAccounts/es";
 
 /** Spanish Settings titles and labels. "hilo" for thread, as in the message catalog. */
 export const es: PhraseCatalog = {
@@ -55,9 +58,12 @@ export const es: PhraseCatalog = {
   ...anotherAccountEs,
   ...serverListEs,
   ...storageReclaimEs,
+  ...accountSwitcherEs,
+  ...usageAccountsEs,
   ...handoffEs,
   ...iphoneEs,
   ...machineLabelsEs,
+  ...machineAccountsEs,
   ...actionMachineEs,
   ...coordinatorMessagesEs,
   ...providerSignInEs,

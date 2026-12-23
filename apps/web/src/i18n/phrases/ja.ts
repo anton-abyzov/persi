@@ -7,6 +7,7 @@ import { syncJa } from "./sync/ja";
 import { handoffJa } from "./handoff/ja";
 import { iphoneJa } from "./iphone/ja";
 import { machineLabelsJa } from "./machineLabels/ja";
+import { machineAccountsJa } from "./machineAccounts/ja";
 import { actionMachineJa } from "./actionMachine/ja";
 import { coordinatorMessagesJa } from "./coordinatorMessages/ja";
 import { providerSignInJa } from "./providerSignIn/ja";
@@ -31,6 +32,8 @@ import { connectAdminFiltersJa } from "./connectAdminFilters/ja";
 import { anotherAccountJa } from "./anotherAccount/ja";
 import { serverListJa } from "./serverList/ja";
 import { storageReclaimJa } from "./storageReclaim/ja";
+import { accountSwitcherJa } from "./accountSwitcher/ja";
+import { usageAccountsJa } from "./usageAccounts/ja";
 
 /** Japanese Settings titles and labels. "スレッド" for thread, as in the message catalog. */
 export const ja: PhraseCatalog = {
@@ -55,9 +58,12 @@ export const ja: PhraseCatalog = {
   ...anotherAccountJa,
   ...serverListJa,
   ...storageReclaimJa,
+  ...accountSwitcherJa,
+  ...usageAccountsJa,
   ...handoffJa,
   ...iphoneJa,
   ...machineLabelsJa,
+  ...machineAccountsJa,
   ...actionMachineJa,
   ...coordinatorMessagesJa,
   ...providerSignInJa,

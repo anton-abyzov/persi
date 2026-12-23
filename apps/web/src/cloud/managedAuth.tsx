@@ -1,4 +1,4 @@
-import { useAuth, useSession } from "@clerk/react";
+import { useAuth, useClerk, useSession, useUser } from "@clerk/react";
 import { ManagedRelay, setManagedRelaySession } from "@specweave-studio/client-runtime/relay";
 import {
   reportAtomCommandResult,
@@ -9,11 +9,21 @@ import * as Effect from "effect/Effect";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { RelayManagedTunnelPolicy } from "@specweave-studio/contracts/relay";
 
+import { resolveClerkSignOutRedirectUrl } from "../components/clerk/authRedirect";
+import { tabAccountIsCurrent } from "../connection/accountNamespace";
 import { environmentCatalog } from "../connection/catalog";
+import { isElectron } from "../env";
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useAtomCommand } from "../state/use-atom-command";
+import { getAccountSwitcher, setAccountSession } from "./accountSwitcher";
 import { setConnectAccountState } from "./connectAccountState";
+import {
+  readClaimedConnectAccount,
+  setClaimedConnectAccount,
+  setClaimRefusal,
+  useClaimedConnectAccount,
+} from "./connectAccountClaim";
 import {
   clearConnectSessionRecord,
   keepsConnectMachinesAtSignOut,
@@ -22,7 +32,8 @@ import {
   writeConnectSessionRecord,
 } from "./connectSessionRecord";
 import { ConnectRenewResume } from "./ConnectRenewResume";
-import { ConnectMachineOwnersSync } from "./ConnectMachineOwnersSync";
+import { LegacyMachineOwnersUpgrade } from "./LegacyMachineOwnersUpgrade";
+import { legacyDataOwner } from "./legacyMachineOwners";
 import { ConnectRouteReconciler } from "./ConnectRouteReconciler";
 import { ConnectSessionGuard } from "./ConnectSessionGuard";
 import { CloudEnvironmentLinkDriver } from "./CloudEnvironmentLinkDriver";
@@ -43,11 +54,102 @@ export function activateManagedRelayAuthentication(
   });
 }
 
+/** Signs this window's Clerk session out. Account cleanup runs only for a claimed account. */
+function signOutHere(clerk: ReturnType<typeof useClerk>): Promise<void> {
+  return clerk.signOut({
+    redirectUrl: resolveClerkSignOutRedirectUrl(window.location.href, isElectron),
+  });
+}
+
+/**
+ * Claim before use (2005, AC-05): the signed-in user is offered to this
+ * window's account entry, and only an `ok` for that same user lets anything
+ * use the Clerk token. Any other answer signs the window out again; the
+ * window's own data is left alone.
+ */
+function useAccountClaim(signedInUser: string | null) {
+  const { user } = useUser();
+  const clerk = useClerk();
+  const loaded = user != null && user.id === signedInUser;
+  const name = loaded ? (user.fullName ?? null) : null;
+  const email = loaded ? (user.primaryEmailAddress?.emailAddress ?? null) : null;
+  const imageUrl = loaded && user.hasImage ? user.imageUrl : null;
+  useEffect(() => {
+    if (signedInUser === null) {
+      setClaimedConnectAccount(null);
+      return;
+    }
+    if (readClaimedConnectAccount() === signedInUser) return;
+    setClaimedConnectAccount(null);
+    const switcher = getAccountSwitcher();
+    // An older desktop build holds one account: nothing to ask.
+    if (switcher === null) {
+      setClaimedConnectAccount(signedInUser);
+      return;
+    }
+    if (!loaded) return;
+    let cancelled = false;
+    const profile = { userId: signedInUser, name, email, imageUrl };
+    void switcher.claim(profile, legacyDataOwner()).then(
+      (claim) => {
+        if (cancelled) return;
+        if (claim.status === "ok") {
+          setClaimRefusal(null);
+          setClaimedConnectAccount(signedInUser);
+          return;
+        }
+        if (claim.status === "moving") return;
+        if (claim.status === "elsewhere") {
+          const known = switcher.getState().accounts.find((item) => item.id === claim.accountId);
+          setClaimRefusal({
+            kind: "elsewhere",
+            accountId: claim.accountId,
+            name: known?.name ?? profile.name,
+            email: known?.email ?? profile.email,
+          });
+        } else if (claim.status === "separate") {
+          setClaimRefusal({ kind: "separate", email: profile.email });
+        }
+        void signOutHere(clerk).catch(() => undefined);
+      },
+      () => {
+        // Unanswered: the window stays unclaimed, so nothing uses the token.
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [clerk, email, imageUrl, loaded, name, signedInUser]);
+
+  // The Clerk half of the switcher, and sign-outs other windows ask for.
+  useEffect(() => {
+    setAccountSession({ signOut: () => signOutHere(clerk) });
+    const unsubscribe = getAccountSwitcher()?.onSignOut(
+      () => void signOutHere(clerk).catch(() => undefined),
+    );
+    return () => {
+      unsubscribe?.();
+      setAccountSession(null);
+    };
+  }, [clerk]);
+}
+
 export function ManagedRelayAuthProvider({ children }: { readonly children: ReactNode }) {
-  const { getToken, isLoaded, isSignedIn, userId } = useAuth({
+  const {
+    getToken,
+    isLoaded,
+    isSignedIn,
+    userId: clerkUserId,
+  } = useAuth({
     treatPendingAsSignedOut: false,
   });
   const { session } = useSession();
+  const signedInUser = isLoaded && isSignedIn && clerkUserId ? clerkUserId : null;
+  useAccountClaim(signedInUser);
+  const claimed = useClaimedConnectAccount();
+  // Until this window accepted the account, it is neither signed in nor out.
+  const pendingClaim = signedInUser !== null && claimed !== signedInUser;
+  const userId = pendingClaim ? null : clerkUserId;
   const sessionExpireAt = session?.expireAt?.getTime() ?? null;
   const [accountPolicy, setAccountPolicy] = useState<{
     accountId: string;
@@ -62,7 +164,7 @@ export function ManagedRelayAuthProvider({ children }: { readonly children: Reac
   useEffect(() => {
     let cancelled = false;
     setAccountPolicy(null);
-    if (isLoaded && isSignedIn && userId) {
+    if (isLoaded && isSignedIn && userId && !pendingClaim) {
       void (async () => {
         try {
           const clerkToken = await getTokenRef.current(resolveRelayClerkTokenOptions());
@@ -81,7 +183,7 @@ export function ManagedRelayAuthProvider({ children }: { readonly children: Reac
     return () => {
       cancelled = true;
     };
-  }, [isLoaded, isSignedIn, userId]);
+  }, [isLoaded, isSignedIn, pendingClaim, userId]);
   const removeRelayEnvironments = useAtomCommand(environmentCatalog.removeRelayEnvironments, {
     reportFailure: false,
     reportDefect: false,
@@ -93,6 +195,14 @@ export function ManagedRelayAuthProvider({ children }: { readonly children: Reac
     if (!isLoaded) {
       // Not settled yet: a refusal now is never read as a sign-out (1417).
       setConnectAccountState("unknown");
+      return;
+    }
+    if (pendingClaim) {
+      // Settled, not signed out: a sign-out of an account never accepted here
+      // runs no cleanup (findings 10 and 15).
+      setConnectAccountState("unknown");
+      deactivateManagedRelayAuthentication();
+      observedAccountRef.current = null;
       return;
     }
 
@@ -128,7 +238,9 @@ export function ManagedRelayAuthProvider({ children }: { readonly children: Reac
     if (!isSignedIn || !userId) {
       setConnectAccountState("signed-out");
       deactivateManagedRelayAuthentication();
-      if (previousAccount !== null) {
+      if (typeof previousAccount === "string") getAccountSwitcher()?.signedOut();
+      // A tab about to reload into another account leaves this one's data alone.
+      if (previousAccount !== null && tabAccountIsCurrent()) {
         void queueAccountCleanup({
           keepMachines: keepsConnectMachinesAtSignOut(
             readConnectSessionRecord(),
@@ -170,11 +282,12 @@ export function ManagedRelayAuthProvider({ children }: { readonly children: Reac
     return () => {
       cancelled = true;
     };
-  }, [getToken, isLoaded, isSignedIn, removeRelayEnvironments, userId]);
+  }, [getToken, isLoaded, isSignedIn, pendingClaim, removeRelayEnvironments, userId]);
 
   // After the account effect, which reads the previous record first.
   useEffect(() => {
     if (!isLoaded || !isSignedIn || !userId || sessionExpireAt === null) return;
+    if (!tabAccountIsCurrent()) return;
     const record = readConnectSessionRecord();
     if (
       record?.accountId === userId &&
@@ -196,12 +309,12 @@ export function ManagedRelayAuthProvider({ children }: { readonly children: Reac
 
   return (
     <ManagedTunnelPolicyContext
-      value={isSignedIn && accountPolicy?.accountId === userId ? accountPolicy.policy : null}
+      value={
+        isSignedIn && userId && accountPolicy?.accountId === userId ? accountPolicy.policy : null
+      }
     >
       {children}
-      <ConnectMachineOwnersSync
-        account={isLoaded ? (isSignedIn && userId ? userId : null) : undefined}
-      />
+      {isLoaded && isSignedIn && userId ? <LegacyMachineOwnersUpgrade account={userId} /> : null}
       {isLoaded && isSignedIn && userId ? <ConnectRouteReconciler key={userId} /> : null}
       {isLoaded && isSignedIn && userId ? <ConnectSessionGuard key={`guard-${userId}`} /> : null}
       {isLoaded && isSignedIn && userId ? (
