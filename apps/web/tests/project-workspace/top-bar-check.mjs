@@ -455,6 +455,25 @@ async function moreMenu() {
       );
       check(back, `${step}: Escape puts focus back on More`);
     }
+  // A tooltip still showing does not keep focus from coming back; a press elsewhere does.
+  const files = async () => {
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("menuitem", { name: "Artifacts in this thread", exact: true }).click();
+    await opened["Artifacts in this thread"].waitFor({ timeout: 5000 });
+    await page.waitForTimeout(200);
+  };
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+  await files();
+  await page.locator(".sws-topbar .sws-overview-toggle").hover();
+  await page.waitForTimeout(700);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  check((await focused()) === "More project actions", "Escape under a tooltip returns to More");
+  await files();
+  await page.mouse.click(180, 300);
+  await page.waitForTimeout(500);
+  check((await focused()) !== "More project actions", "a press elsewhere pulls focus to More");
   // Last, as it swaps the open thread for the panel's Artifacts tab.
   await more.focus();
   await page.keyboard.press("Enter");
@@ -470,7 +489,11 @@ async function moreMenu() {
 /** Readings ticking between one digit and "100%" never switch the bar's form. */
 async function readingsHoldStill() {
   const { page, style } = await open(SCENES[0]);
-  for (let width = 560; width <= 860; width += 4) {
+  // A long name puts the switch at the least name width, where rounding would show.
+  await page.evaluate(() => {
+    document.querySelector(".sws-topbar h1").textContent = "A project with a long name";
+  });
+  for (let width = 690; width <= 740; width += 1) {
     await setWidth(page, style, width);
     const folds = [];
     for (const reading of [
@@ -500,7 +523,20 @@ try {
       (error) => check(false, `${label}: ${error.message.split("\n")[0]}`),
     );
   // The first load compiles the fixture; after it, four pages at a time.
-  await (await open(SCENES[0])).page.close();
+  // Settings loads its own code, and the server reloads every page when that first compiles.
+  const { page: warm } = await open(SCENES[0]);
+  for (let round = 0; round < 2; round += 1) {
+    await warm.locator('.sws-topbar [aria-label="Project settings"]').click();
+    await warm
+      .getByRole("dialog")
+      .filter({ hasText: "Project settings" })
+      .waitFor({ timeout: 60_000 })
+      .catch(() => undefined);
+    await warm.waitForTimeout(1500);
+    await warm.reload();
+    await warm.locator(".sws-topbar .mr-pill").waitFor({ timeout: 120_000 });
+  }
+  await warm.close();
   const jobs = [
     ...SCENES.map((scene) => () => run(scene.name, () => sweep(scene))),
     () => run("scroll", scrollBothEnds),

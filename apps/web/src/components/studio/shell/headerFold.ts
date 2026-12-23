@@ -112,38 +112,47 @@ export function subagentsNoun(entries: ReadonlyArray<{ readonly kind?: string }>
     .join(", ");
 }
 
+/** How long a pressed control has to open something (a dialog may load its code first). */
+const POPUP_OPENS_WITHIN_MS = 15_000;
+
 /**
  * Puts focus back on `fallback` once what a hidden trigger is about to open closes: the
  * trigger cannot take focus, so it would land on the page body. Call before pressing it.
- * It follows the popup's own nodes, not the trigger's `aria-expanded`, which flips before
- * a closing popup leaves the page and which a menu inside a tooltip never sets.
+ * It follows the one popup that takes focus, so a tooltip coming or going means nothing,
+ * and it ends as soon as the person presses or focuses anything else.
  */
 function returnFocusOnClose(fallback: HTMLElement | null) {
   if (!fallback || typeof MutationObserver === "undefined") return;
-  const opened = new Set<Node>();
-  const stop = () => {
-    watch.disconnect();
-    document.removeEventListener("focusin", onFocus);
-  };
-  const watch = new MutationObserver((records) => {
-    for (const record of records) for (const node of record.addedNodes) opened.add(node);
-    if (opened.size === 0 || [...opened].some((node) => node.isConnected)) return;
+  /** The popup's own child of the body, once it has focus. */
+  let popup: Element | null = null;
+  const closed = new MutationObserver(() => {
+    if (!popup || popup.isConnected) return;
     stop();
     requestAnimationFrame(() => {
       const active = document.activeElement;
       if (!active || active === document.body) fallback.focus();
     });
   });
-  // The person moved on: nothing to put back.
-  const onFocus = (event: FocusEvent) => {
-    const target = event.target as Node;
-    // The popup may take focus before the observer hears of it.
-    for (const record of watch.takeRecords())
-      for (const node of record.addedNodes) opened.add(node);
-    if (target !== fallback && ![...opened].some((node) => node.contains(target))) stop();
+  const onFocus = ({ target }: FocusEvent) => {
+    if (target === fallback || !(target instanceof Element) || popup?.contains(target)) return;
+    const portal = target.closest("body > *");
+    if (popup || !portal || portal.contains(fallback)) return stop();
+    popup = portal;
+    clearTimeout(expiry);
+    closed.observe(document.body, { childList: true });
   };
-  watch.observe(document.body, { childList: true });
+  const onPress = ({ target }: PointerEvent) => {
+    if (!popup || !(target instanceof Node) || !popup.contains(target)) stop();
+  };
+  const stop = () => {
+    clearTimeout(expiry);
+    closed.disconnect();
+    document.removeEventListener("focusin", onFocus);
+    document.removeEventListener("pointerdown", onPress, true);
+  };
+  const expiry = setTimeout(stop, POPUP_OPENS_WITHIN_MS);
   document.addEventListener("focusin", onFocus);
+  document.addEventListener("pointerdown", onPress, true);
 }
 
 /**

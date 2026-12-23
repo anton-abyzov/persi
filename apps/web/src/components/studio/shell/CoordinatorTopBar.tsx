@@ -54,7 +54,7 @@ export function topBarFits(bar: HTMLElement): boolean {
   const growth = bar.dataset.fold === "0" ? readingGrowth(bar) : 0;
   const taken = Math.max(0, growth - free);
   const whole = name.scrollWidth <= name.clientWidth && taken === 0;
-  return whole || name.clientWidth - taken >= TOP_BAR_NAME_MIN_PX;
+  return whole || name.getBoundingClientRect().width - taken >= TOP_BAR_NAME_MIN_PX;
 }
 
 /** Sets the least fold level at which the bar fits, and returns it. */
