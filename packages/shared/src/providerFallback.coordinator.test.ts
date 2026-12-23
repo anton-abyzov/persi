@@ -237,6 +237,24 @@ describe("the coordinator's next turn (1997)", () => {
     });
   });
 
+  it("a person's own pick of Fable runs while it has room, then leaves along Daily", () => {
+    const saved = (providers: ReadonlyArray<ServerProvider>) => {
+      const next = resolveCoordinatorTurnSelection({
+        saved: fable,
+        thread: fable,
+        providers,
+        rule: rule(),
+        nowMs: now,
+      });
+      return { selection: pick(next.selection), reason: next.reason };
+    };
+    expect(saved([claude(10), codex(10), copilot])).toEqual({ selection: fable, reason: "saved" });
+    expect(saved([claude(100), codex(10), copilot, second(10)])).toEqual({
+      selection: { instanceId: id("second"), model: OPUS },
+      reason: "fallback",
+    });
+  });
+
   it("still stays on a Daily fallback", () => {
     expect(turn(astra, [claude(100), codex(10), copilot])).toEqual({
       selection: astra,
