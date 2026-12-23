@@ -24,6 +24,7 @@ import { writingStyleZh } from "./writingStyle/zh";
 import { deviceStepsZh } from "./deviceSteps/zh";
 import { previewUnreachableZh } from "./previewUnreachable/zh";
 import { guidedAddZh } from "./guidedAdd/zh";
+import { newYearZh } from "./newYear/zh";
 import { starNoticeZh } from "./starNotice/zh";
 import { allowedDevicesZh } from "./allowedDevices/zh";
 import { phoneInstallsZh } from "./phoneInstalls/zh";
@@ -50,6 +51,7 @@ export const zh: PhraseCatalog = {
   ...deviceStepsZh,
   ...previewUnreachableZh,
   ...guidedAddZh,
+  ...newYearZh,
   ...starNoticeZh,
   ...allowedDevicesZh,
   ...phoneInstallsZh,

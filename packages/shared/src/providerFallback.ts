@@ -38,6 +38,7 @@ import {
   isHeldOffHome,
   namedFallbackOrder,
 } from "./modelTiers.ts";
+import { claudeFastOn, withoutRowClaudeFast } from "./claudeFastMode.ts";
 import { namedReviewSourceKeys, reviewerChain, usageNeverRead } from "./adversarialReview.ts";
 import {
   isHeldSource,
@@ -897,7 +898,7 @@ export function resolveProviderFallback(
   return withRunnableTrackOptions(
     input.rowUltracode === true
       ? withMovedRowUltracode(moved, input)
-      : withKeptUltracodeOff(moved, input),
+      : withKeptClaudeFastOff(withKeptUltracodeOff(moved, input), input),
     input.providers,
   );
 }
@@ -936,6 +937,26 @@ function withMovedEffort(
   const resolved = kept?.ok === true ? kept : resolveEffort(START_EFFORT, descriptors);
   if (!resolved.ok) return target;
   return { ...target, options: withEffortSelection(target.options, resolved) };
+}
+
+/**
+ * Claude Fast bills usage credits, so a row or fallback entry never turns it on
+ * for work that was not running with it: a routine, a coordinator or a thread
+ * moved by a limit (2006). A Claude thread already on Fast keeps the entry's.
+ */
+export function withKeptClaudeFastOff(
+  target: ModelSelection,
+  input: {
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly currentInstanceId: string;
+    readonly currentOptions?: ModelSelection["options"] | undefined;
+  },
+): ModelSelection {
+  const current = input.providers.find(({ instanceId }) => instanceId === input.currentInstanceId);
+  return current?.driver === "claudeAgent" &&
+    claudeFastOn(input.currentOptions === undefined ? {} : { options: input.currentOptions })
+    ? target
+    : withoutRowClaudeFast(target, input.providers);
 }
 
 /** An off the thread chose stays off on any model that offers the switch (1506). */

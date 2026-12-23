@@ -24,6 +24,7 @@ import { writingStyleFr } from "./writingStyle/fr";
 import { deviceStepsFr } from "./deviceSteps/fr";
 import { previewUnreachableFr } from "./previewUnreachable/fr";
 import { guidedAddFr } from "./guidedAdd/fr";
+import { newYearFr } from "./newYear/fr";
 import { starNoticeFr } from "./starNotice/fr";
 import { allowedDevicesFr } from "./allowedDevices/fr";
 import { phoneInstallsFr } from "./phoneInstalls/fr";
@@ -50,6 +51,7 @@ export const fr: PhraseCatalog = {
   ...deviceStepsFr,
   ...previewUnreachableFr,
   ...guidedAddFr,
+  ...newYearFr,
   ...starNoticeFr,
   ...allowedDevicesFr,
   ...phoneInstallsFr,

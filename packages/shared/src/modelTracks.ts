@@ -8,7 +8,7 @@
  *
  * @module modelTracks
  */
-import { fitCodexSpeed, withTrackEntryCodexSpeed } from "./codexSpeed.ts";
+import { fitModelSpeed, withTrackEntrySpeed } from "./codexSpeed.ts";
 import {
   findEffortDescriptor,
   isEffortSelection,
@@ -491,9 +491,7 @@ export function withTrackRowOptions<S extends ModelSelection>(
   const row = [...fitted.routine, ...fitted.complex].find(
     (entry) => entry.instanceId === selection.instanceId && entry.model === selection.model,
   );
-  return row === undefined
-    ? withUltracode
-    : withTrackEntryCodexSpeed(withUltracode, row, providers);
+  return row === undefined ? withUltracode : withTrackEntrySpeed(withUltracode, row, providers);
 }
 
 /**
@@ -521,7 +519,7 @@ export function withRunnableTrackOptions<S extends ModelSelection>(
   selection: S,
   providers: ReadonlyArray<ServerProvider>,
 ): S {
-  return withRunnableTrackUltracode(fitCodexSpeed(selection, providers), providers);
+  return withRunnableTrackUltracode(fitModelSpeed(selection, providers), providers);
 }
 
 /**
@@ -645,7 +643,7 @@ export function launchTrackLanes(
       out.push(selection);
     };
     for (const [at, entry] of entries.entries()) {
-      push(fitCodexSpeed(entry, providers));
+      push(fitModelSpeed(entry, providers));
       for (const { provider, slug } of providersForModel({
         providers,
         model: { slug: entry.model },
@@ -662,7 +660,7 @@ export function launchTrackLanes(
         if (provider.instanceId === entry.instanceId) continue;
         if (isHeldSource(provider as ServerProvider, slug)) continue;
         push(
-          fitCodexSpeed(
+          fitModelSpeed(
             trackAlternate(entry, { instanceId: provider.instanceId, model: slug }, providers),
             providers,
           ),
@@ -702,7 +700,7 @@ export function firstDailyTrackEntry(
     providers,
     settings.defaultModelProviders,
   ).lanes.routine.find(listed);
-  return entry === undefined ? null : fitCodexSpeed(entry, providers);
+  return entry === undefined ? null : fitModelSpeed(entry, providers);
 }
 
 /**

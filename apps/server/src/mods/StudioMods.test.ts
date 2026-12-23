@@ -58,7 +58,7 @@ const withMods = <A, E>(
 const reviewQueue = { "mod.json": JSON.stringify(MANIFEST), "register.js": MODULE };
 
 it.layer(NodeServices.layer)("StudioMods", (it) => {
-  it.effect("ships six inert starters and isolates approvals from same-name folders", () =>
+  it.effect("ships seven inert starters and isolates approvals from same-name folders", () =>
     withMods({}, (modsDir) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -67,7 +67,15 @@ it.layer(NodeServices.layer)("StudioMods", (it) => {
         const { mods } = yield* service.list;
         assert.deepEqual(
           mods.map((m) => m.name),
-          ["quota-gauge", "needs-me", "pr-radar", "headroom", "morning-brief", "focus-timer"],
+          [
+            "quota-gauge",
+            "needs-me",
+            "pr-radar",
+            "headroom",
+            "morning-brief",
+            "focus-timer",
+            "new-year",
+          ],
         );
         assert.deepEqual(yield* fs.readDirectory(modsDir), []);
         for (const [index, mod] of mods.entries()) {

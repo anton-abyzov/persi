@@ -30,6 +30,7 @@ import {
   isUnknownBillingAgent,
   providerUsedPercent,
   usageDeniesTurn,
+  withKeptClaudeFastOff,
 } from "@specweave-studio/shared/providerFallback";
 import { complexOnlyModel } from "@specweave-studio/shared/regularTrack";
 
@@ -133,7 +134,11 @@ export function limitCardExtras(input: {
  * in its first place.
  */
 export function limitCardOrder(
-  input: OrderInput & { readonly review?: boolean | undefined },
+  input: OrderInput & {
+    readonly review?: boolean | undefined;
+    /** The stopped thread's options: only a Claude thread on Fast keeps a row's Fast. */
+    readonly currentOptions?: ModelSelection["options"] | undefined;
+  },
 ): ReadonlyArray<FallbackOrderEntry> {
   const extras = limitCardExtras({
     providers: input.providers,
@@ -144,14 +149,15 @@ export function limitCardOrder(
   });
   const configured = limitTrackOrder(input);
   const seen = new Set<string>();
-  const order = [...extras.sameAccount, ...configured.order, ...extras.otherProviders].filter(
-    (entry) => {
+  const order = [...extras.sameAccount, ...configured.order, ...extras.otherProviders]
+    .filter((entry) => {
       const key = fallbackSelectionKey(entry.selection);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
-    },
-  );
+    })
+    // The card names a model, not a speed, so it adds no credit-billed Fast (2006).
+    .map((entry) => ({ ...entry, selection: withKeptClaudeFastOff(entry.selection, input) }));
   if (configured.crossed.size > 0) CROSSED_DAILY.set(order, configured.crossed);
   // The extras are not filtered by track, so a coordinator's card may list a
   // Complex-only model there; it stays a manual pick, never the main button (1997).

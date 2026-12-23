@@ -5,6 +5,8 @@ import type {
   ProviderOptionSelection,
 } from "@specweave-studio/contracts";
 
+import { fitClaudeFast, withTrackEntryClaudeFast } from "./claudeFastMode.ts";
+
 // Type-only imports keep this module free of runtime contracts code, so tests
 // that mock `@specweave-studio/contracts` can still load what imports it.
 const getModelSelectionStringOptionValue = (
@@ -76,6 +78,19 @@ export function requestedCodexSpeed(
   return typeof tier === "string" && tier !== "default" ? tier : undefined;
 }
 
+/** A row's speed, Codex tier or Claude Fast mode. The selection's own speed wins. */
+export function withTrackEntrySpeed<S extends ModelSelection>(
+  selection: S,
+  row: ModelSelection,
+  providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver" | "models">>,
+): S {
+  return withTrackEntryClaudeFast(
+    withTrackEntryCodexSpeed(selection, row, providers),
+    row,
+    providers,
+  );
+}
+
 /** A caller's explicit speed wins. A row contributes speed only to an eligible model. */
 export function withTrackEntryCodexSpeed<S extends ModelSelection>(
   selection: S,
@@ -142,4 +157,12 @@ export function fitCodexSpeed<S extends ModelSelection>(
   const { options, ...rest } = selection;
   const remaining = options?.filter(({ id }) => id !== "serviceTier");
   return (remaining?.length ? { ...rest, options: remaining } : rest) as S;
+}
+
+/** A saved speed, Codex tier or Claude Fast mode, kept only where the model that runs offers it. */
+export function fitModelSpeed<S extends ModelSelection>(
+  selection: S,
+  providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver" | "models">>,
+): S {
+  return fitClaudeFast(fitCodexSpeed(selection, providers), providers);
 }

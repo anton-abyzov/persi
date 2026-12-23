@@ -43,6 +43,7 @@
 
 /* The pill: .sws-top-button's size, with its own frame. */
 .mr-pill {
+  position: relative;
   -webkit-app-region: no-drag;
   height: 28px;
   padding: 0 9px;
@@ -104,14 +105,76 @@
   height: 100%;
 }
 
-/* The label folds where the Artifacts label does; the meter and dot stay. */
-@container sws-topbar (max-width: 480px) {
-  .mr-pill .mr-pill-label {
-    display: none;
-  }
+/* The coordinator's top bar measures its row (CoordinatorTopBar.tsx). From its first
+   fold level the meter and words give way to a chip with the CPU and a memory stick with
+   the RAM; from level 5 the two sit one over the other. */
+.mr-pill .mr-pill-label {
+  display: inline;
 }
+.mr-pill .mr-pill-widest {
+  position: absolute;
+  right: 0;
+  display: inline;
+  visibility: hidden;
+  pointer-events: none;
+}
+.mr-pill .mr-pill-compact {
+  display: none;
+  align-items: center;
+  gap: 8px;
+}
+.mr-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.mr-pill .mr-stat svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+}
+/* Room for "100%", so a reading never moves its neighbours or refolds the bar. A short one
+   stays by its own icon. */
+.mr-pill .mr-stat-value {
+  display: inline-grid;
+  justify-items: start;
+}
+.mr-pill .mr-stat-value::after {
+  content: "100%";
+  height: 0;
+  visibility: hidden;
+}
+/* The stacked form drops the dot: the pill's border and fill still mark a busy owner. */
+.sws-topbar[data-fold~="5"] .mr-dot {
+  display: none;
+}
+.sws-topbar[data-fold~="1"] .mr-pill {
+  gap: 5px;
+  padding: 0 7px;
+}
+.sws-topbar[data-fold~="1"] .mr-pill :is(.mr-mini, .mr-pill-label, .mr-pill-widest) {
+  display: none;
+}
+.sws-topbar[data-fold~="1"] .mr-pill-compact {
+  display: inline-flex;
+}
+.sws-topbar[data-fold~="5"] .mr-pill {
+  padding: 0 5px;
+}
+.sws-topbar[data-fold~="5"] .mr-pill-compact {
+  flex-direction: column;
+  gap: 0;
+  font-size: var(--text-2xs);
+  line-height: 12px;
+}
+.sws-topbar[data-fold~="5"] .mr-stat svg {
+  width: 11px;
+  height: 11px;
+}
+/* The Overview page's header has no measured fold: a phone keeps the meter alone. */
 @media (max-width: 760px) {
-  .mr-pill .mr-pill-label {
+  .mr-pill[data-placement="overview"] .mr-pill-label {
     display: none;
   }
 }

@@ -3,6 +3,7 @@ import {
   ProviderDriverKind,
   type ProviderOptionDescriptor,
 } from "@specweave-studio/contracts";
+import { CLAUDE_FAST_MODE_DESCRIPTION } from "@specweave-studio/shared/claudeFastMode";
 import {
   type CustomModelDefinition,
   createModelCapabilities,
@@ -38,6 +39,7 @@ export interface DescriptorPreset {
   readonly id: string;
   readonly label: string;
   readonly type: "select" | "boolean";
+  readonly description?: string;
   readonly choices?: ReadonlyArray<{ id: string; label: string; isDefault?: boolean }>;
 }
 
@@ -81,7 +83,12 @@ export const DESCRIPTOR_PRESETS_BY_KIND: Partial<
         { id: "max", label: "Max" },
       ],
     },
-    { id: "fastMode", label: "Fast Mode", type: "boolean" },
+    {
+      id: "fastMode",
+      label: "Fast Mode",
+      type: "boolean",
+      description: CLAUDE_FAST_MODE_DESCRIPTION,
+    },
     { id: "thinking", label: "Thinking", type: "boolean" },
     { id: "ultracode", label: "Ultracode", type: "boolean" },
   ],
@@ -144,6 +151,7 @@ export function descriptorFromPreset(preset: DescriptorPreset): EditorDescriptor
     id: preset.id,
     label: preset.label,
     choices: (preset.choices ?? []).map(choiceFromPreset),
+    ...(preset.description === undefined ? {} : { description: preset.description }),
   };
 }
 

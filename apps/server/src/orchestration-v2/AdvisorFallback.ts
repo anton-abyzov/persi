@@ -7,7 +7,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@specweave-studio/contracts";
 import { resolveAdvisor } from "@specweave-studio/shared/advisor";
-import { fitCodexSpeed } from "@specweave-studio/shared/codexSpeed";
+import { fitModelSpeed } from "@specweave-studio/shared/codexSpeed";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import { fallbackSelectionKey } from "@specweave-studio/shared/providerFallback";
 import * as Context from "effect/Context";
@@ -155,7 +155,7 @@ export const makeAdvisorFallback = Effect.gen(function* () {
           !sessions.replacementPending ||
           !(yield* sessions.replacementPending(advisor.instanceId))
         )
-          return fitCodexSpeed(advisor, providers);
+          return fitModelSpeed(advisor, providers);
         if (holds.limitedInstanceIds.has(advisor.instanceId)) return null;
         holds.limitedInstanceIds.add(advisor.instanceId);
       }

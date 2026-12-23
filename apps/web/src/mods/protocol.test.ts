@@ -45,6 +45,14 @@ describe("parseFrameMessage", () => {
     });
   });
 
+  it("draws only a scene the app knows; any other name clears it", () => {
+    const sceneOf = (scene: unknown) => parseFrameMessage({ type: "ui.scene", scene });
+    assert.deepEqual(sceneOf("winter"), { type: "ui.scene", scene: "winter" });
+    for (const other of ["summer", null, undefined, { name: "winter" }, "constructor"]) {
+      assert.deepEqual(sceneOf(other), { type: "ui.scene", scene: null });
+    }
+  });
+
   it("carries a mod's stats on its status message", () => {
     assert.deepEqual(
       parseFrameMessage({

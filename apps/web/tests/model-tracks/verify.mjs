@@ -95,6 +95,15 @@ try {
       const opus = card("review").getByRole("button", { name: "Ultracode for Claude Opus 5.5" });
       assert.equal(await opus.getAttribute("aria-pressed"), "true");
     });
+    await check("Claude rows name what pays for Fast, which starts off", async () => {
+      const speed = card("daily").getByRole("combobox", { name: "Speed for Claude Opus 5.5" });
+      assert.equal((await speed.innerText()).trim(), "Standard");
+      await speed.click();
+      await page.getByText("paid from usage credits, not your plan").waitFor();
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: join(output, "claude-fast-row.png") });
+      await page.keyboard.press("Escape");
+    });
     await check("no effort label is a bare level id", async () => {
       const labels = await page.locator('[aria-label^="Effort for"]').allInnerTexts();
       assert.ok(labels.length >= (emptyComplex ? 4 : 8), `effort pickers: ${labels.length}`);

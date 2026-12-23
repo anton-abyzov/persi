@@ -407,6 +407,30 @@ function withoutProviderHostedDocumentTools(expected: unknown, actual: unknown):
   };
 }
 
+/**
+ * Recordings made before Persi always said whether Claude Fast mode is on (2006)
+ * lack `fastMode`. Only an off is tolerated against such a recording; an on, or
+ * a recording that has the key, compares in full. claudeModelOptions.test.ts
+ * asserts the off is sent.
+ */
+function withoutFastModeOff(expected: unknown, actual: unknown): unknown {
+  const actualSettings = queryOpenSettings(actual);
+  if (actualSettings === undefined || actualSettings.fastMode !== false) return actual;
+  if (Object.hasOwn(queryOpenSettings(expected) ?? {}, "fastMode")) return actual;
+  const { fastMode: _fastMode, ...settings } = actualSettings;
+  const { settings: _settings, ...options } = Reflect.get(actual as object, "options") as Record<
+    string,
+    unknown
+  >;
+  return {
+    ...(actual as Record<string, unknown>),
+    options:
+      Object.keys(settings).length === 0 && queryOpenSettings(expected) === undefined
+        ? options
+        : { ...options, settings },
+  };
+}
+
 const LEGACY_READ_ONLY_TOOLS = ["Read", "Glob", "Grep"] as const;
 const CURRENT_READ_ONLY_TOOLS = ["Read", "Glob", "Grep", "ToolSearch"] as const;
 
@@ -1002,9 +1026,12 @@ function makeReplayQueryRunner(
             expected,
             withoutAgentSecretDenySettings(
               expected,
-              withoutProviderHostedDocumentTools(
+              withoutFastModeOff(
                 expected,
-                withoutReadOnlyToolSearch(expected, withoutPromptOfferUuid(actual)),
+                withoutProviderHostedDocumentTools(
+                  expected,
+                  withoutReadOnlyToolSearch(expected, withoutPromptOfferUuid(actual)),
+                ),
               ),
             ),
           ),

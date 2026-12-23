@@ -5,8 +5,9 @@ import {
   type TaskClass,
   OrchestratorMcpFailure,
 } from "@specweave-studio/contracts";
+import { withClaudeFast } from "@specweave-studio/shared/claudeFastMode";
 import {
-  fitCodexSpeed,
+  fitModelSpeed,
   requestedCodexSpeed,
   requestedCodexSpeedUnavailable,
 } from "@specweave-studio/shared/codexSpeed";
@@ -26,7 +27,7 @@ import { withProjectTrackRowOptions } from "./ProjectDelegation.ts";
  * model, including when the providers cannot be read (1570 AC-03). Any other
  * launch is kept as named when settings or providers are missing or unreadable.
  * With `fitSpeed` (a speed another machine inherited or picked, 1907 AC-06)
- * the speed is fitted with `fitCodexSpeed` instead, and dropped when the model
+ * the speed is fitted with `fitModelSpeed` instead, and dropped when the model
  * list cannot be read.
  */
 export const namedLaunchOnTrackRow = Effect.fn("project.namedLaunchOnTrackRow")(function* (input: {
@@ -45,15 +46,16 @@ export const namedLaunchOnTrackRow = Effect.fn("project.namedLaunchOnTrackRow")(
         Effect.orElseSucceed((): ReadonlyArray<ServerProvider> => []),
       );
   const selection =
-    input.fitSpeed === true ? fitCodexSpeed(input.selection, providers) : input.selection;
+    input.fitSpeed === true ? fitModelSpeed(input.selection, providers) : input.selection;
   if (providers.length === 0) {
     const tier = requestedCodexSpeed(selection.options);
-    if (tier === undefined) return selection;
     if (input.fitSpeed === true) {
+      if (tier === undefined) return withClaudeFast(selection, false);
       const { options, ...rest } = selection;
-      const remaining = options?.filter(({ id }) => id !== "serviceTier");
+      const remaining = options?.filter(({ id }) => id !== "serviceTier" && id !== "fastMode");
       return (remaining?.length ? { ...rest, options: remaining } : rest) as ModelSelection;
     }
+    if (tier === undefined) return selection;
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message: `Codex speed "${tier}" could not be confirmed for ${selection.model}: this machine's model list is unavailable. Launch with Standard or try again.`,

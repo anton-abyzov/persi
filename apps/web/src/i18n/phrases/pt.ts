@@ -24,6 +24,7 @@ import { writingStylePt } from "./writingStyle/pt";
 import { deviceStepsPt } from "./deviceSteps/pt";
 import { previewUnreachablePt } from "./previewUnreachable/pt";
 import { guidedAddPt } from "./guidedAdd/pt";
+import { newYearPt } from "./newYear/pt";
 import { starNoticePt } from "./starNotice/pt";
 import { allowedDevicesPt } from "./allowedDevices/pt";
 import { phoneInstallsPt } from "./phoneInstalls/pt";
@@ -50,6 +51,7 @@ export const pt: PhraseCatalog = {
   ...deviceStepsPt,
   ...previewUnreachablePt,
   ...guidedAddPt,
+  ...newYearPt,
   ...starNoticePt,
   ...allowedDevicesPt,
   ...phoneInstallsPt,

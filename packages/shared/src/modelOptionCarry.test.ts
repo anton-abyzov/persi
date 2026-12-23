@@ -100,14 +100,53 @@ describe("carryModelOptions", () => {
     expect(carried.dropped).toEqual([]);
   });
 
-  it("moves Codex's Fast tier back to Claude Fast mode", () => {
+  it("never turns Claude Fast mode on from a Codex tier", () => {
     const carried = carryModelOptions({
       previous: [{ id: "serviceTier", value: "priority" }],
       previousDescriptors: CODEX,
       nextDescriptors: CLAUDE,
     });
-    expect(carried.options).toEqual([{ id: "fastMode", value: true }]);
+    expect(carried.options).toEqual([]);
+    expect(describeCarriedOptions(carried, "Claude Opus 5.5")).toBe(
+      "Fast starts off on Claude Opus 5.5 because it can cost extra there.",
+    );
     expect(carried.dropped).toEqual([]);
+  });
+
+  it("still turns Cursor's own Fast on from a Codex tier or Claude Fast", () => {
+    for (const [previous, previousDescriptors] of [
+      [{ id: "serviceTier", value: "priority" }, CODEX],
+      [{ id: "fastMode", value: true }, CLAUDE],
+    ] as const) {
+      const carried = carryModelOptions({
+        previous: [previous],
+        previousDescriptors,
+        nextDescriptors: [{ id: "fastMode", label: "Fast", type: "boolean" }],
+        sameDriver: false,
+        nextDriver: "cursor",
+      });
+      expect(carried.options).toEqual([{ id: "fastMode", value: true }]);
+      expect(describeCarriedOptions(carried, "Composer")).toBeNull();
+    }
+  });
+
+  it("says nothing about Fast when a held Codex tier meets another Claude model", () => {
+    const carried = carryModelOptions({
+      previous: [{ id: "serviceTier", value: "priority" }],
+      previousDescriptors: CLAUDE,
+      nextDescriptors: CLAUDE,
+      sameDriver: true,
+    });
+    expect(carried.options).toEqual([]);
+    expect(describeCarriedOptions(carried, "Claude Fable 5.2")).toBeNull();
+    // Nor on a Claude model without Fast.
+    const without = carryModelOptions({
+      previous: [{ id: "serviceTier", value: "priority" }],
+      previousDescriptors: CLAUDE,
+      nextDescriptors: CLAUDE.filter(({ id }) => id !== "fastMode"),
+      sameDriver: true,
+    });
+    expect(describeCarriedOptions(without, "Claude Opus 5.6")).toBeNull();
   });
 
   it("keeps Extra High when a legacy Ultracode effort moves to a model without it", () => {
@@ -161,7 +200,7 @@ describe("carryModelOptions without a full catalog", () => {
     );
   });
 
-  it("maps effort and the Fast tier from a previous model that is no longer listed", () => {
+  it("names effort and the Fast tier from a previous model that is no longer listed", () => {
     const carried = carryModelOptions({
       previous: [
         { id: "reasoningEffort", value: "high" },
@@ -170,10 +209,8 @@ describe("carryModelOptions without a full catalog", () => {
       previousDescriptors: undefined,
       nextDescriptors: CLAUDE,
     });
-    expect(carried.options).toEqual([
-      { id: "effort", value: "high" },
-      { id: "fastMode", value: true },
-    ]);
+    expect(carried.options).toEqual([{ id: "effort", value: "high" }]);
+    expect(carried.fastStartsOff).toBe(true);
     expect(carried.dropped).toEqual([]);
   });
 
@@ -216,8 +253,8 @@ describe("carryModelOptions without a full catalog", () => {
       previousDescriptors: ultrafast,
       nextDescriptors: CLAUDE,
     });
-    expect(toClaude.options).toEqual([{ id: "fastMode", value: true }]);
-    expect(toClaude.adjusted).toEqual(["Ultrafast → Fast mode"]);
+    expect(toClaude.options).toEqual([]);
+    expect(toClaude.fastStartsOff).toBe(true);
   });
 });
 

@@ -1,6 +1,12 @@
 import { create } from "zustand";
 
-import { MAX_MOD_COMMANDS, MAX_MOD_PANES, type ModNode, type ModStat } from "./protocol";
+import {
+  MAX_MOD_COMMANDS,
+  MAX_MOD_PANES,
+  type ModNode,
+  type ModSceneName,
+  type ModStat,
+} from "./protocol";
 
 export interface ModCommand {
   readonly mod: string;
@@ -27,6 +33,7 @@ interface ModsState {
   readonly commands: ReadonlyArray<ModCommand>;
   readonly status: Readonly<Record<string, string>>;
   readonly stats: Readonly<Record<string, ReadonlyArray<ModStat>>>;
+  readonly scenes: Readonly<Record<string, ModSceneName>>;
   readonly panes: ReadonlyArray<ModPane>;
   readonly errors: Readonly<Record<string, string>>;
   readonly channels: Readonly<Record<string, ModChannel>>;
@@ -39,6 +46,7 @@ interface ModsState {
     text: string | null,
     stats: ReadonlyArray<ModStat> | null,
   ) => void;
+  readonly setScene: (mod: string, scene: ModSceneName | null) => void;
   readonly openPane: (mod: string, id: string, title: string) => void;
   readonly setPaneTree: (mod: string, id: string, tree: ModNode | null) => void;
   readonly closePane: (mod: string, id: string) => void;
@@ -54,6 +62,7 @@ export const useModsStore = create<ModsState>()((set) => ({
   commands: [],
   status: {},
   stats: {},
+  scenes: {},
   panes: [],
   errors: {},
   channels: {},
@@ -67,6 +76,7 @@ export const useModsStore = create<ModsState>()((set) => ({
       commands: state.commands.filter((command) => command.mod !== mod),
       status: without(state.status, mod),
       stats: without(state.stats, mod),
+      scenes: without(state.scenes, mod),
       panes: state.panes.filter((pane) => pane.mod !== mod),
       channels: without(state.channels, mod),
     })),
@@ -85,6 +95,10 @@ export const useModsStore = create<ModsState>()((set) => ({
     set((state) => ({
       status: text === null ? without(state.status, mod) : { ...state.status, [mod]: text },
       stats: stats === null ? without(state.stats, mod) : { ...state.stats, [mod]: stats },
+    })),
+  setScene: (mod, scene) =>
+    set((state) => ({
+      scenes: scene === null ? without(state.scenes, mod) : { ...state.scenes, [mod]: scene },
     })),
   openPane: (mod, id, title) =>
     set((state) => {

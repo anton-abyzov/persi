@@ -307,3 +307,29 @@ describe('the usage-limit card with "Use Daily when Complex has no model" off (1
     expect(models).toContain(OPUS);
   });
 });
+
+describe("a track row on Claude Fast, which bills usage credits (2006)", () => {
+  const fast = { id: "fastMode", value: true };
+  const listed = (current: string, currentOptions?: ReadonlyArray<typeof fast>) =>
+    limitCardOrder({
+      providers: [source("claudeAgent", "claudeAgent", [OPUS], [weekly(10)]), codex(100)],
+      currentInstanceId: id(current),
+      currentModel: current === "codex" ? "gpt-6-luna" : OPUS,
+      currentOptions,
+      lane: "routine",
+      rule: {
+        ...rule,
+        modelLanes: {
+          routine: [{ instanceId: id("claudeAgent"), model: OPUS, options: [fast] }],
+          complex: [],
+        },
+      },
+      nowMs: now,
+      belowPercent: 100,
+    }).find((entry) => entry.selection.model === OPUS)?.selection;
+
+  it("is offered without Fast unless the stopped Claude thread ran with it", () => {
+    expect(listed("codex")).toEqual({ instanceId: "claudeAgent", model: OPUS });
+    expect(listed("claudeAgent", [fast])?.options).toEqual([fast]);
+  });
+});

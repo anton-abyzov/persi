@@ -24,6 +24,7 @@ import { writingStyleJa } from "./writingStyle/ja";
 import { deviceStepsJa } from "./deviceSteps/ja";
 import { previewUnreachableJa } from "./previewUnreachable/ja";
 import { guidedAddJa } from "./guidedAdd/ja";
+import { newYearJa } from "./newYear/ja";
 import { starNoticeJa } from "./starNotice/ja";
 import { allowedDevicesJa } from "./allowedDevices/ja";
 import { phoneInstallsJa } from "./phoneInstalls/ja";
@@ -50,6 +51,7 @@ export const ja: PhraseCatalog = {
   ...deviceStepsJa,
   ...previewUnreachableJa,
   ...guidedAddJa,
+  ...newYearJa,
   ...starNoticeJa,
   ...allowedDevicesJa,
   ...phoneInstallsJa,

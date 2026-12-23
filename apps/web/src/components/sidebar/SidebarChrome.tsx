@@ -32,6 +32,8 @@ import { SidebarServerUpdate } from "./SidebarServerUpdate";
 import { SidebarWindowMachine, useWindowMachineName } from "./SidebarWindowMachine";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { ModStatusItems } from "../../mods/ModPanes";
+import { NewYearSuggestion } from "../../mods/scenes/NewYearSuggestion";
+import { WinterHat } from "../../mods/scenes/WinterScene";
 import { DesktopUpdateDownloadedToast } from "../desktopUpdate.toast";
 
 const isSettingsPath = (pathname: string) =>
@@ -140,7 +142,7 @@ export function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
     // The mark is the official two-tone one, its planet gold on every ground. On a backdrop its
     // orbit and prompt and "per" are white (iris has no contrast on stage artwork) and the gold
     // takes its dark-ground colour.
-    <span className="flex shrink-0 items-center gap-1.5" data-sidebar-brand-lockup="">
+    <span className="relative flex shrink-0 items-center gap-1.5" data-sidebar-brand-lockup="">
       <PersiMark
         className={cn("h-4 w-auto shrink-0", onBackdrop && "text-white")}
         ground={onBackdrop ? "artwork" : "theme"}
@@ -149,6 +151,7 @@ export function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
         className={cn("h-4 w-auto shrink-0", onBackdrop ? "text-white" : "text-foreground")}
         ground={onBackdrop ? "dark" : "theme"}
       />
+      <WinterHat />
     </span>
   );
 }
@@ -192,6 +195,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
       <SidebarProviderUpdatePill />
       <SidebarServerUpdate />
       <SidebarUpdateArchitectureWarning />
+      <NewYearSuggestion />
       <ModStatusItems />
       <SidebarRestartToUpdate machine={windowMachine} />
       <DesktopUpdateDownloadedToast />

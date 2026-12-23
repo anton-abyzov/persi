@@ -148,6 +148,7 @@ const RUNTIME = String.raw`(() => {
         send({ type: "ui.status", text: value ?? null });
         handlers.delete(STATUS_HANDLERS);
       },
+      scene: (name) => send({ type: "ui.scene", scene: name ?? null }),
       open: ({ id, title }) => { openPanes.add(id); send({ type: "ui.open", id, title }); return draw(id); },
       close: (id) => { openPanes.delete(id); handlers.delete(id); send({ type: "ui.close", id }); },
       redraw: (id) => (id === undefined ? Promise.all([...openPanes].map(draw)) : draw(id)),

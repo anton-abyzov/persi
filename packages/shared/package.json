@@ -112,6 +112,10 @@
       "types": "./src/projectIconLegacy.ts",
       "import": "./src/projectIconLegacy.ts"
     },
+    "./claudeFastMode": {
+      "types": "./src/claudeFastMode.ts",
+      "import": "./src/claudeFastMode.ts"
+    },
     "./codexSpeed": {
       "types": "./src/codexSpeed.ts",
       "import": "./src/codexSpeed.ts"

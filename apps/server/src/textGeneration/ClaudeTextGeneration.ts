@@ -156,14 +156,16 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       thinkingDescriptor?.type === "boolean"
         ? getModelSelectionBooleanOptionValue(resolvedModelSelection, "thinking")
         : undefined;
+    // Always said, so a person's own `fastMode` setting never bills credits from here.
     const fastMode =
-      fastModeDescriptor?.type === "boolean" ? fastModeDescriptor.currentValue : undefined;
+      fastModeDescriptor?.type === "boolean" &&
+      getModelSelectionBooleanOptionValue(resolvedModelSelection, "fastMode") === true;
     // A preset route pins its address over a user settings.json env block (1513).
     const openModelEnv = openModelSettingsEnvironment(claudeEnvironment);
     const settings = {
       disableAllHooks: true,
       ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
-      ...(fastMode ? { fastMode: true } : {}),
+      fastMode,
       ...(openModelEnv === undefined ? {} : { env: openModelEnv }),
     };
     const settingsJson = yield* encodeJsonForOperation(

@@ -24,6 +24,7 @@ import { writingStyleKo } from "./writingStyle/ko";
 import { deviceStepsKo } from "./deviceSteps/ko";
 import { previewUnreachableKo } from "./previewUnreachable/ko";
 import { guidedAddKo } from "./guidedAdd/ko";
+import { newYearKo } from "./newYear/ko";
 import { starNoticeKo } from "./starNotice/ko";
 import { allowedDevicesKo } from "./allowedDevices/ko";
 import { phoneInstallsKo } from "./phoneInstalls/ko";
@@ -50,6 +51,7 @@ export const ko: PhraseCatalog = {
   ...deviceStepsKo,
   ...previewUnreachableKo,
   ...guidedAddKo,
+  ...newYearKo,
   ...starNoticeKo,
   ...allowedDevicesKo,
   ...phoneInstallsKo,
