@@ -27,6 +27,7 @@ function place(window: Electron.BrowserWindow, placement: AccountWindowPlacement
 
 /** Shows and hides all windows of this process's account. */
 export function makeAccountWindows(deps: {
+  readonly platform: NodeJS.Platform;
   /** The main window first, then the project windows. */
   readonly appWindows: () => ReadonlyArray<Electron.BrowserWindow>;
   /** Opens the main window when it was closed; null while the app cannot open one yet. */
@@ -41,7 +42,7 @@ export function makeAccountWindows(deps: {
       setAccountWindowsShown(true);
       // Tests run without a visible window; the state still changes.
       if (isDesktopOffscreenTest()) return;
-      if (process.platform === "darwin") Electron.app.setActivationPolicy("regular");
+      if (deps.platform === "darwin") Electron.app.setActivationPolicy("regular");
       const main = await deps.ensureMain();
       for (const window of visibleBefore) {
         if (window !== main && !window.isDestroyed()) window.showInactive();
@@ -51,7 +52,7 @@ export function makeAccountWindows(deps: {
       if (placement !== null) place(main, placement);
       if (main.isMinimized()) main.restore();
       main.show();
-      if (process.platform === "darwin") Electron.app.focus({ steal: true });
+      if (deps.platform === "darwin") Electron.app.focus({ steal: true });
       main.focus();
       if (placement !== null && placement.fullScreen !== main.isFullScreen()) {
         main.setFullScreen(placement.fullScreen);
@@ -64,13 +65,13 @@ export function makeAccountWindows(deps: {
       const visible = deps.appWindows().filter((window) => window.isVisible());
       if (visible.length > 0) visibleBefore = visible;
       const finish = () => {
-        if (shown || process.platform !== "darwin") return;
+        if (shown || deps.platform !== "darwin") return;
         // Without a Dock icon until it is shown again: the Dock keeps one Persi.
         Electron.app.setActivationPolicy("accessory");
       };
       let leavingFullScreen = false;
       for (const window of visible) {
-        if (process.platform === "darwin" && window.isFullScreen()) {
+        if (deps.platform === "darwin" && window.isFullScreen()) {
           leavingFullScreen = true;
           // A hidden full-screen window would leave an empty black space behind.
           window.once("leave-full-screen", () => {

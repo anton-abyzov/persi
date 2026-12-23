@@ -44,6 +44,8 @@ export interface AccountHubDependencies {
   readonly newId: () => string;
   /** Deletes the sign-in kept in an extra account's home. The rest of the home stays. */
   readonly forgetSignIn: (id: string) => Promise<void>;
+  /** Resolves once no server runs on an extra account's home; rejects when one stays. */
+  readonly serverGone: (id: string) => Promise<void>;
   /** The stored port when it is free, else another free one not in `taken`. */
   readonly pickPort: (stored: number | null, taken: ReadonlySet<number>) => Promise<number>;
   readonly spawn: (input: {
@@ -438,6 +440,7 @@ export class AccountHub {
     try {
       // Two processes on one home would write one database.
       if (leaving !== undefined) await leaving.exited;
+      await this.deps.serverGone(id);
       const taken = new Set(
         this.entries.entries.flatMap((entry) =>
           entry.id !== id && entry.port !== null ? [entry.port] : [],

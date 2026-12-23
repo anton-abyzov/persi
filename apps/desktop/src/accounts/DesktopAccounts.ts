@@ -22,6 +22,7 @@ import { clerkTokenFilePath } from "../app/DesktopClerkTokenStorage.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import { isProcessAlive, parseServerRuntimeState } from "../backend/localServiceAttach.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { ACCOUNTS_SIGN_OUT_CHANNEL, ACCOUNTS_STATE_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
@@ -118,6 +119,7 @@ const make = Effect.gen(function* () {
   let windowsClosedListener: () => void = () => undefined;
 
   const windows = makeAccountWindows({
+    platform: environment.platform,
     appWindows: () => runSync(electronWindow.appWindows),
     ensureMain: () =>
       runPromise(
@@ -323,6 +325,29 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  /** A killed account process leaves its server a few seconds to stop by itself. */
+  const serverGone = async (id: string) => {
+    const file = environment.path.join(
+      accountHome(environment.baseDir, id),
+      "userdata",
+      "server-runtime.json",
+    );
+    const running = async () => {
+      const text = await NodeFSP.readFile(file, "utf8").catch(() => null);
+      const runtime = text === null ? null : parseServerRuntimeState(text);
+      // The port too: another program may have the process id by now.
+      return (
+        runtime !== null &&
+        isProcessAlive(runtime.pid) &&
+        !(await runPromise(net.isPortAvailableOnLoopback(runtime.port)))
+      );
+    };
+    for (let waitedMs = 0; await running(); waitedMs += 200) {
+      if (waitedMs > 20_000) throw new Error("the account's previous server still runs");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  };
+
   let hub: AccountHub | null = null;
   const entries = yield* Effect.promise(() =>
     loadAccountEntries(
@@ -339,6 +364,7 @@ const make = Effect.gen(function* () {
         { force: true },
       ),
     newId: () => NodeCrypto.randomBytes(4).toString("hex"),
+    serverGone,
     pickPort,
     spawn,
     own: {

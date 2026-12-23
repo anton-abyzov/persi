@@ -1,7 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Waits out a real restart delay.
-import { setTimeout as delay } from "node:timers/promises";
-
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { AccountHub } from "./AccountHub.ts";
 import { initialAccountEntries, type AccountEntries } from "./accountEntries.ts";
@@ -81,11 +78,13 @@ function harness(initial: AccountEntries = initialAccountEntries) {
     quit: vi.fn(),
   };
   const forgetSignIn = vi.fn(async (_id: string) => undefined);
+  const serverGone = vi.fn(async (_id: string) => undefined as void);
   let ids = 1;
   const hub = new AccountHub({
     initial,
     save: async (state) => void saved.push(state),
     forgetSignIn,
+    serverGone,
     newId: () => `n${(ids += 1)}`,
     pickPort: async (stored, taken) => {
       let port = stored ?? 9000;
@@ -111,10 +110,12 @@ function harness(initial: AccountEntries = initialAccountEntries) {
     },
   });
   const last = () => saved[saved.length - 1]!;
-  return { hub, processes, behaviour, own, saved, last, forgetSignIn };
+  return { hub, processes, behaviour, own, saved, last, forgetSignIn, serverGone };
 }
 
 describe("AccountHub", () => {
+  afterEach(() => vi.useRealTimers());
+
   it("adds an account, shows it at the same place and hides the current one after it", async () => {
     const { hub, processes, own, last } = harness();
     expect(await hub.handle("main", { _tag: "add" })).toEqual({ _tag: "switched", result: "ok" });
@@ -182,6 +183,7 @@ describe("AccountHub", () => {
   });
 
   it("goes back to the main account when the shown one crashes, and starts it again once", async () => {
+    vi.useFakeTimers();
     const { hub, processes, own } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
     await hub.switchTo("b");
     processes[0]!.exit(1);
@@ -189,8 +191,25 @@ describe("AccountHub", () => {
     expect(own.show).toHaveBeenCalled();
     await vi.waitFor(() => expect(processes).toHaveLength(2));
     processes[1]!.exit(1);
-    await delay(30);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(processes).toHaveLength(2);
+  });
+
+  it("never starts an account beside its previous server", async () => {
+    const { hub, processes, serverGone } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    let gone: () => void = () => undefined;
+    serverGone.mockImplementationOnce(() => new Promise<void>((resolve) => (gone = resolve)));
+    const switching = hub.switchTo("b");
+    await vi.waitFor(() => expect(serverGone).toHaveBeenCalledWith("b"));
+    expect(processes).toHaveLength(0);
+    gone();
+    expect(await switching).toBe("ok");
+    expect(processes).toHaveLength(1);
+
+    const stuck = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    stuck.serverGone.mockRejectedValueOnce(new Error("still runs"));
+    expect(await stuck.hub.switchTo("b")).toBe("failed");
+    expect(stuck.processes).toHaveLength(0);
   });
 
   it("opens an account again when it asked for a relaunch", async () => {
