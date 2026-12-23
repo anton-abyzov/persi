@@ -861,7 +861,14 @@ export const make = Effect.gen(function* () {
             if (options?.onServiceStartWait !== undefined) yield* options.onServiceStartWait;
           }
           // Not counted until a limit: the full grace still follows it.
-          if (now - startWaitStartedAt < SERVICE_START_WAIT_LIMIT_MS && !allDown) attempt = -1;
+          if (now - startWaitStartedAt < SERVICE_START_WAIT_LIMIT_MS) {
+            if (!allDown) attempt = -1;
+            // A run that began late is not cut off, nor does it start the grace over: a
+            // crash loop still uses it up between its runs.
+            else if (silentServices.some((silent) => jobOf(silent).state === "running")) {
+              attempt -= 1;
+            }
+          }
         }
         yield* Effect.sleep(UNRESPONSIVE_GRACE_INTERVAL_MS);
       }
@@ -869,6 +876,7 @@ export const make = Effect.gen(function* () {
         const job = jobOf(starting);
         if (
           starting.candidate.appMayServe === true &&
+          job.state !== "running" &&
           job.downSince !== null &&
           (starting.runtime === null || !isProcessAlive(starting.runtime.pid))
         ) {

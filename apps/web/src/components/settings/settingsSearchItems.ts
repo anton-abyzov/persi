@@ -370,6 +370,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/updates",
     searchTerms: ["login startup autostart auto start boot restart reboot launch mac"],
     desktopOnly: true,
+    macOnly: true,
   },
   {
     id: "keep-awake",

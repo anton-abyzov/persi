@@ -801,6 +801,11 @@ const startup = Effect.gen(function* () {
       Effect.catchCause((cause) =>
         logStartupError("could not remove an earlier app copy", { cause: Cause.pretty(cause) }),
       ),
+      // macOS looks the login item up by bundle, so the earlier copies are gone first.
+      Effect.andThen(reconcileOpenAtLoginAtLaunch),
+      Effect.catchCause((cause) =>
+        logStartupError("could not set Persi to open at sign-in", { cause: Cause.pretty(cause) }),
+      ),
       // Again once the earlier copies are gone, for a command, a launcher or a background job
       // that pointed into one of them.
       Effect.andThen(repairLaunchersAfterRename),
@@ -810,11 +815,6 @@ const startup = Effect.gen(function* () {
         logStartupError("could not repair the specwithcode command", {
           cause: Cause.pretty(cause),
         }),
-      ),
-      // Last: macOS looks the login item up by bundle, so the earlier copies are gone first.
-      Effect.andThen(reconcileOpenAtLoginAtLaunch),
-      Effect.catchCause((cause) =>
-        logStartupError("could not set Persi to open at sign-in", { cause: Cause.pretty(cause) }),
       ),
     ),
   );

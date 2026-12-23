@@ -1,5 +1,6 @@
 import type { DesktopOpenAtLoginState } from "@specweave-studio/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Electron from "electron";
 
@@ -106,8 +107,9 @@ export function openAtLoginState(input: {
   readonly record: OpenAtLoginRecord;
 }): DesktopOpenAtLoginState {
   if (input.status === "enabled") return "on";
-  if (input.record.optedOut || input.record.confirmedBundle === input.bundle) return "off";
-  return input.status === "requires-approval" ? "needs-approval" : "failed";
+  if (input.record.optedOut) return "off";
+  if (input.status === "requires-approval") return "needs-approval";
+  return input.record.confirmedBundle === input.bundle ? "off" : "failed";
 }
 
 const recordOf = (settings: DesktopAppSettings.DesktopSettings): OpenAtLoginRecord => ({
@@ -132,12 +134,12 @@ const currentTarget = Effect.gen(function* () {
 const register = Effect.fn("desktop.openAtLogin.register")(function* (bundle: string) {
   const loginItem = yield* LoginItem;
   const settings = yield* DesktopAppSettings.DesktopAppSettings;
-  loginItem.set(true);
+  // Blocked in macOS: only the person can allow it there.
+  if (loginItem.status() !== "requires-approval") loginItem.set(true);
   const status = loginItem.status();
-  yield* settings.setOpenAtLogin({
-    optedOut: false,
-    confirmedBundle: status === "enabled" ? bundle : null,
-  });
+  // An item waiting for approval is listed too, so removing it is an opt-out as well.
+  const listed = status === "enabled" || status === "requires-approval";
+  yield* settings.setOpenAtLogin({ optedOut: false, confirmedBundle: listed ? bundle : null });
   yield* status === "enabled"
     ? logInfo("Persi opens at sign-in", { bundle })
     : logWarning("macOS did not add Persi to its login items", { bundle, status });
@@ -167,9 +169,11 @@ export const reconcileOpenAtLogin = Effect.fn("desktop.openAtLogin.reconcile")(f
   }
 });
 
+const launchReconciled = Deferred.makeUnsafe<void>();
+
 export const reconcileOpenAtLoginAtLaunch = Effect.suspend(() =>
   Effect.flatMap(currentTarget, reconcileOpenAtLogin),
-);
+).pipe(Effect.ensuring(Deferred.succeed(launchReconciled, undefined)));
 
 /** The switch in Settings: reads the state, or changes it and reads it again. */
 export const applyOpenAtLogin = Effect.fn("desktop.openAtLogin.apply")(function* (
@@ -200,5 +204,10 @@ export const applyOpenAtLogin = Effect.fn("desktop.openAtLogin.apply")(function*
   });
 });
 
+/** Waits for the launch step first: before it, a first start would read as a refusal. */
 export const applyOpenAtLoginHere = (action: "read" | "on" | "off") =>
-  Effect.flatMap(currentTarget, (target) => applyOpenAtLogin(action, target));
+  Deferred.await(launchReconciled).pipe(
+    Effect.timeoutOption("30 seconds"),
+    Effect.andThen(currentTarget),
+    Effect.flatMap((target) => applyOpenAtLogin(action, target)),
+  );

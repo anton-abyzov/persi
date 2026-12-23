@@ -97,6 +97,18 @@ describe("open at sign-in", () => {
     }).pipe(layer, Effect.provide(DesktopAppSettings.layerTest()));
   });
 
+  it.effect("says so when macOS blocks an item it had confirmed", () => {
+    const { mac, layer } = makeMac();
+    return Effect.gen(function* () {
+      yield* reconcileOpenAtLogin(installed());
+      mac.status = "requires-approval";
+      yield* reconcileOpenAtLogin(installed());
+      assert.equal(yield* applyOpenAtLogin("read", installed()), "needs-approval");
+      assert.equal(yield* applyOpenAtLogin("on", installed()), "needs-approval");
+      assert.deepEqual(mac.sets, [true]);
+    }).pipe(layer, Effect.provide(DesktopAppSettings.layerTest()));
+  });
+
   it.effect("does not take a refused registration for a success or an opt-out", () => {
     const { mac, layer } = makeMac();
     mac.refuses = true;

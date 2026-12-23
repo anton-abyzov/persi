@@ -1479,13 +1479,13 @@ describe("DesktopLocalService.discover right after a restart", () => {
   it.effect("attaches to a `persi service install` service that starts beside the app", () =>
     withDescriptorServer((origin) => {
       const { home, runtimePath } = makeHomeWithBootAgent();
-      // launchd loads the agent a moment after the app asks.
+      // launchd loads the agent only after the limit for a service that stays down.
       let state: DesktopLocalService.LaunchdJobState = "absent";
       return Effect.gen(function* () {
         yield* TestClock.setTime(JUST_BOOTED + 20_000);
         const service = yield* DesktopLocalService.DesktopLocalService;
         const discovering = yield* Effect.forkChild(service.discover());
-        yield* TestClock.adjust("5 seconds");
+        yield* TestClock.adjust("17 seconds");
         state = "running";
         yield* TestClock.adjust("90 seconds");
         assert.isUndefined(discovering.pollUnsafe());
