@@ -179,6 +179,7 @@ import {
 } from "./composerContextUndo";
 import type { ThreadSyncPhase } from "../../threadSync";
 import { ComposerBanner } from "./ComposerBanner";
+import { WinterComposerTrim } from "../../mods/scenes/WinterScene";
 import { ComposerSurface } from "./ComposerSurface";
 import {
   ComposerBannerStack,
@@ -7672,6 +7673,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       </ComposerBanner.Dock>
       {!pendingRequestOnly ? (
         <div className="relative">
+          <WinterComposerTrim className="hidden group-has-data-[composer-banner-surface]/composer-surface:hidden! group-data-coordinator-chat/composer-stack:block" />
           <ComposerSurface.Main
             ref={composerMainSurfaceRef}
             data-inline-resting-controls={restingControlsHost === null ? "true" : undefined}

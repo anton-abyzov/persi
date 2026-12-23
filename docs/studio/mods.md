@@ -12,7 +12,7 @@ A mod belongs to a Persi host. Every client of that host (browser, desktop app) 
 
 A mod runs only after you approve its exact contents. Editing `mod.json` or the module afterwards pauses the mod ("Changed, paused") until you approve again. **Turn off** stops a mod without deleting it. Approvals are stored in `<studio home>/userdata/mod-approvals.json`, outside the mods folder, so a mod cannot approve itself.
 
-Twenty starter mods ship in [`examples/mods`](../../examples/mods). Each is one `mod.json` and one `register.js`, asks for the fewest permissions it can, and says something useful before any data arrives.
+Twenty-one starter mods ship in [`examples/mods`](../../examples/mods). Each is one `mod.json` and one `register.js`, asks for the fewest permissions it can, and says something useful before any data arrives.
 
 | Reads                | Mods                                                                                                                                                                                                      |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -22,7 +22,7 @@ Twenty starter mods ship in [`examples/mods`](../../examples/mods). Each is one 
 | SpecWeave            | `increment-standup`, `increment-progress`, `blocked-tasks`, `ready-to-close`, `verify-watch`, `ac-trace-lint`                                                                                             |
 | Several of the above | `morning-brief` (what needs you, failing checks, blocked tasks and usage in one pane), `project-pulse` (one row per project)                                                                              |
 | The open session     | `artifact-shelf` (what it produced, by kind)                                                                                                                                                              |
-| Nothing              | `focus-timer` (a 25 minute timer; it asks for no permissions)                                                                                                                                             |
+| Nothing              | `focus-timer` (a 25 minute timer; it asks for no permissions), `new-year` (New Year mode; it asks for no permissions)                                                                                     |
 
 A mod has no storage, so `quota-trend` and `checks-watch` keep what they have seen in memory and start over when the app restarts. `node scripts/studio-mods/verify-examples.mjs <report-dir>` validates every example, runs it headless in the sandbox with empty data, with a small fixture and with every list at its cap, saves a picture of each main pane, and runs the cases in `example-cases.mjs`: readings the host can send that a fixture does not hold (a signed-out provider that still carries its last readings, the same increment id in two projects) and behaviour over hours.
 
@@ -101,6 +101,7 @@ Open panes redraw after every event and after a button press.
 | `$.command.register({ name, description })`                      | Adds a palette entry (up to 16)                                          |
 | `$.ui.status(text)`                                              | Short sidebar status (40 characters); `undefined` clears it              |
 | `$.ui.status(stats)`                                             | Counts as sidebar icons; see Stats                                       |
+| `$.ui.scene(name)`                                               | Asks the app for a window decoration; see Scenes                         |
 | `$.ui.toast(text)`                                               | A toast; at most three per ten seconds                                   |
 | `$.ui.open({ id, title })`, `$.ui.close(id)`, `$.ui.redraw(id?)` | Panes (up to four per mod)                                               |
 | `$.threads.list()`                                               | Needs `threads:read`                                                     |
@@ -128,6 +129,16 @@ $.ui.status([
 ```
 
 A mod names a glyph and never ships artwork; the host picks its color and order. A mod sends up to eight stats, and one with an unknown glyph, no label or a count that is not a positive whole number is dropped. A list with nothing left clears the status.
+
+### Scenes
+
+`$.ui.scene("winter")` asks the app to decorate the window, and `$.ui.scene(undefined)` clears it. The app draws the scene: a mod names one and never supplies artwork, colors or styles. An unknown name draws nothing. `winter` is the only scene: falling snow, a Santa hat on the logo, and settled snow with lights on the input of a coordinator chat. A scene takes no clicks, focus or layout space.
+
+Snow stops under reduced motion and on a machine with two cores or 2 GB of memory. It is lighter on a phone or a modest machine, pauses while the window is not in front, and steps down when frames run slow.
+
+The app shows `winter` only in season. The dates are in `apps/web/src/mods/scenes/season.ts`; change `until` there to extend it. They are not in the `new-year` mod because an edited mod is paused until a person approves it again. During the season the sidebar offers `new-year` until it is turned on, turned off or dismissed.
+
+Call it as `$.ui.scene?.("winter")` if the mod must also run on an app from before scenes.
 
 ### UI trees
 

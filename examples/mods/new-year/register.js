@@ -1,0 +1,72 @@
+// New Year mode: asks the app for its winter scene and counts down to the new
+// year in the sidebar. The app draws the scene and decides when the season
+// ends, so this file needs no date and no permissions.
+export function register(on) {
+  const DAY = 86_400_000;
+  let shown = true;
+  let year = new Date().getFullYear();
+
+  // Whole local days, so a clock change does not shift the count.
+  const daysLeft = (now) =>
+    Math.round(
+      (Date.UTC(now.getFullYear() + 1, 0, 1) -
+        Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) /
+        DAY,
+    );
+
+  const greeting = (now) => {
+    if (now.getMonth() === 0 && now.getDate() <= 8) return `Happy ${now.getFullYear()}!`;
+    if (now.getMonth() !== 11) return undefined;
+    const days = daysLeft(now);
+    return `${days} ${days === 1 ? "day" : "days"} to ${now.getFullYear() + 1}`;
+  };
+
+  const show = ($) => {
+    // An app from before scenes has no such call; the countdown still works.
+    $.ui.scene?.(shown ? "winter" : undefined);
+    $.ui.status(shown ? greeting(new Date()) : undefined);
+  };
+
+  on("app.start", ($, e, next) => {
+    $.command.register({ name: "new-year", description: "Open New Year mode" });
+    $.command.register({ name: "winter-scene", description: "Show or hide the winter scene" });
+    show($);
+    setInterval(() => {
+      const now = new Date();
+      if (now.getFullYear() !== year) {
+        year = now.getFullYear();
+        if (shown && now.getMonth() === 0) $.ui.toast(`Happy New Year ${year}!`);
+      }
+      $.ui.status(shown ? greeting(now) : undefined);
+    }, 60_000);
+    return next(e);
+  });
+
+  const toggle = ($) => {
+    shown = !shown;
+    show($);
+  };
+
+  on("command.run", { name: "new-year" }, ($) =>
+    $.ui.open({ id: "new-year", title: "New Year mode" }),
+  );
+  on("command.run", { name: "winter-scene" }, ($) => toggle($));
+
+  on("ui.render", { component: "Pane", requestId: "new-year" }, ($) =>
+    h(
+      "Box",
+      { gap: 3 },
+      h("Text", { tone: "strong" }, greeting(new Date()) ?? "See you next December."),
+      h(
+        "Text",
+        { tone: "muted" },
+        "Snow, a Santa hat on the logo, and lights on the coordinator's input. Hiding them lasts until this window reloads.",
+      ),
+      h(
+        "Box",
+        { direction: "row" },
+        h("Button", { onPress: () => toggle($) }, shown ? "Hide the scene" : "Show the scene"),
+      ),
+    ),
+  );
+}

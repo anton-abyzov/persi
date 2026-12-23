@@ -20,6 +20,7 @@ import { useModDataFeeds } from "./ModDataFeeds";
 import { ModPanes } from "./ModPanes";
 import { useModsStore } from "./modsStore";
 import { decideModRequest, parseFrameMessage, ToastBudget } from "./protocol";
+import { WinterSnow } from "./scenes/WinterScene";
 import { buildModSrcdoc, MOD_FRAME_SANDBOX } from "./sandbox";
 
 /** What a mod with `threads:read` sees of each session: no messages, no paths. */
@@ -218,6 +219,9 @@ function ModFrame({ environmentId, mod }: { environmentId: EnvironmentId; mod: M
         case "ui.status":
           state.setStatus(name, message.text, message.stats);
           return;
+        case "ui.scene":
+          state.setScene(name, message.scene);
+          return;
         case "ui.open":
           state.openPane(name, message.id, message.title);
           return;
@@ -357,6 +361,7 @@ export function ModsHost() {
       {approved.map((mod) => (
         <ModFrame key={`${mod.name}:${mod.sha256}`} environmentId={environmentId} mod={mod} />
       ))}
+      <WinterSnow />
       <ModPanes />
     </>
   );

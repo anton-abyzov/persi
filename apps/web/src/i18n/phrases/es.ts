@@ -23,6 +23,7 @@ import { writingStyleEs } from "./writingStyle/es";
 import { deviceStepsEs } from "./deviceSteps/es";
 import { previewUnreachableEs } from "./previewUnreachable/es";
 import { guidedAddEs } from "./guidedAdd/es";
+import { newYearEs } from "./newYear/es";
 import { starNoticeEs } from "./starNotice/es";
 import { allowedDevicesEs } from "./allowedDevices/es";
 import { phoneInstallsEs } from "./phoneInstalls/es";
@@ -47,6 +48,7 @@ export const es: PhraseCatalog = {
   ...deviceStepsEs,
   ...previewUnreachableEs,
   ...guidedAddEs,
+  ...newYearEs,
   ...starNoticeEs,
   ...allowedDevicesEs,
   ...phoneInstallsEs,
