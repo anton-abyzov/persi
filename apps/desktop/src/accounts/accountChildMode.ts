@@ -6,6 +6,7 @@ import {
   accountHome,
   accountOfHome,
   isAccountHomeId,
+  MAIN_ACCOUNT_ID,
 } from "@specweave-studio/shared/accountHomes";
 
 /**
@@ -14,6 +15,10 @@ import {
  * would open the main account's home and profile.
  */
 export const ACCOUNT_ID_ENV = "STUDIO_ACCOUNT_ID";
+/** Set when the account opens on screen by itself instead of waiting for a switch. */
+export const ACCOUNT_SHOWN_ENV = "STUDIO_ACCOUNT_SHOWN";
+/** The profile whose look and language a new account starts with. */
+export const ACCOUNT_LOOK_PROFILE_ENV = "STUDIO_ACCOUNT_LOOK_PROFILE";
 /** Exit code that asks the hub to start this account again. */
 export const ACCOUNT_RELAUNCH_EXIT_CODE = 75;
 
@@ -27,8 +32,15 @@ export function resolveAccountProcessRole(input: {
   readonly hasPipe: boolean;
 }): AccountProcessRole {
   const id = input.env[ACCOUNT_ID_ENV]?.trim() ?? "";
-  if (id === "") return { role: "hub" };
   const refused = (reason: string) => ({ role: "refused", reason }) as const;
+  if (id === "") {
+    // Started from a terminal of an extra account: it would open that account's home with the
+    // main account's profile, beside the process that owns the home.
+    const home = input.env.STUDIO_HOME?.trim();
+    return home !== undefined && home !== "" && accountOfHome(home).id !== MAIN_ACCOUNT_ID
+      ? refused("the home belongs to an extra account")
+      : { role: "hub" };
+  }
   if (!isAccountHomeId(id)) return refused("invalid account id");
   const home = input.env.STUDIO_HOME?.trim() ?? "";
   if (!NodePath.isAbsolute(home)) return refused("no home for the account");
@@ -58,6 +70,8 @@ export function accountChildEnv(input: {
   readonly id: string;
   readonly baseDir: string;
   readonly port: number;
+  readonly shown: boolean;
+  readonly lookProfile: string;
 }): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = { ...input.env };
   for (const name of HUB_ONLY_ENV) delete env[name];
@@ -65,6 +79,8 @@ export function accountChildEnv(input: {
     ...env,
     [ACCOUNT_ID_ENV]: input.id,
     [ACCOUNT_HOME_MARKER_ENV]: input.id,
+    [ACCOUNT_SHOWN_ENV]: input.shown ? "1" : undefined,
+    [ACCOUNT_LOOK_PROFILE_ENV]: input.lookProfile,
     STUDIO_HOME: accountHome(input.baseDir, input.id),
     STUDIO_PORT: String(input.port),
     // The hub updates the app and owns the terminal command for all accounts.

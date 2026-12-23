@@ -7,7 +7,14 @@ import { AccountHub } from "./AccountHub.ts";
 import { initialAccountEntries, type AccountEntries } from "./accountEntries.ts";
 import type { ChildMessage, HubMessage } from "./hubProtocol.ts";
 
-const bounds = { x: 1, y: 2, width: 900, height: 700 };
+const placement = {
+  x: 1,
+  y: 2,
+  width: 900,
+  height: 700,
+  maximized: false,
+  fullScreen: false,
+};
 const person = (userId: string) => ({ userId, name: userId, email: null, imageUrl: null });
 const entry = (id: string, userId: string, signedIn = true) => ({
   id,
@@ -67,16 +74,18 @@ function harness(initial: AccountEntries = initialAccountEntries) {
   const own = {
     show: vi.fn(async () => undefined),
     hide: vi.fn(),
-    bounds: () => bounds,
+    placement: () => placement,
     publish: vi.fn(),
     signOut: vi.fn(),
-    setOthersBadge: vi.fn(),
+    windowsClosed: vi.fn(),
     quit: vi.fn(),
   };
+  const forgetSignIn = vi.fn(async (_id: string) => undefined);
   let ids = 1;
   const hub = new AccountHub({
     initial,
     save: async (state) => void saved.push(state),
+    forgetSignIn,
     newId: () => `n${(ids += 1)}`,
     pickPort: async (stored, taken) => {
       let port = stored ?? 9000;
@@ -90,10 +99,19 @@ function harness(initial: AccountEntries = initialAccountEntries) {
     },
     own,
     log: () => undefined,
-    limits: { readyMs: 30, shownMs: 30, stopMs: 30, idleMs: 30, restartDelayMs: 5, restarts: 1 },
+    limits: {
+      readyMs: 30,
+      shownMs: 30,
+      stopMs: 30,
+      idleMs: 30,
+      restartDelayMs: 5,
+      restarts: 1,
+      warmUpMs: 1,
+      signOutMs: 30,
+    },
   });
   const last = () => saved[saved.length - 1]!;
-  return { hub, processes, behaviour, own, saved, last };
+  return { hub, processes, behaviour, own, saved, last, forgetSignIn };
 }
 
 describe("AccountHub", () => {
@@ -101,7 +119,7 @@ describe("AccountHub", () => {
     const { hub, processes, own, last } = harness();
     expect(await hub.handle("main", { _tag: "add" })).toEqual({ _tag: "switched", result: "ok" });
     const [child] = processes;
-    expect(child!.sent).toContainEqual({ _tag: "show", bounds });
+    expect(child!.sent).toContainEqual({ _tag: "show", placement });
     expect(own.hide).toHaveBeenCalledOnce();
     expect(hub.stateFor(child!.id).adding).toBe(true);
     await hub.handle(child!.id, { _tag: "claim", profile: person("u2"), previousOwner: null });
@@ -215,6 +233,30 @@ describe("AccountHub", () => {
     expect(await hub.holdIdle()).toBe(false);
   });
 
+  it("opens the account used last and falls back to the main one", async () => {
+    const list = { ...listOf(entry("main", "u1"), entry("b", "u2")), activeId: "b" };
+    const good = harness(list);
+    expect(good.hub.shown).toBe("b");
+    await good.hub.restore();
+    expect(good.own.show).not.toHaveBeenCalled();
+    expect(good.processes[0]!.sent).toContainEqual({ _tag: "show", placement: null });
+
+    const bad = harness(list);
+    bad.behaviour.ready = false;
+    await bad.hub.restore();
+    expect(bad.hub.shown).toBe("main");
+    expect(bad.own.show).toHaveBeenCalled();
+  });
+
+  it("shows every window how much is unread in the other accounts", async () => {
+    const { hub, processes, own } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    await hub.startSignedIn();
+    processes[0]!.say({ _tag: "unread", count: 3 });
+    expect(own.publish.mock.lastCall?.[0].accounts[1]).toMatchObject({ id: "b", unread: 3 });
+    processes[0]!.exit(1);
+    expect(own.publish.mock.lastCall?.[0].accounts[1]).toMatchObject({ id: "b", unread: 0 });
+  });
+
   it("sends a sign-in link to the account that asked last", async () => {
     const { hub, processes } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
     await hub.startSignedIn();
@@ -228,9 +270,12 @@ describe("AccountHub", () => {
   });
 
   it("removes an account: signs it out, shows another one and stops its process", async () => {
-    const { hub, processes, last } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    const { hub, processes, last, forgetSignIn } = harness(
+      listOf(entry("main", "u1"), entry("b", "u2")),
+    );
     await hub.switchTo("b");
     await hub.handle("main", { _tag: "remove", accountId: "b" });
+    expect(forgetSignIn).toHaveBeenCalledExactlyOnceWith("b");
     expect(processes[0]!.tags()).toEqual(["show", "sign-out", "hide", "stop"]);
     expect(hub.shown).toBe("main");
     expect(last().entries[1]).toMatchObject({ removed: true, signedIn: false });

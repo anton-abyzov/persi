@@ -1,5 +1,6 @@
 import * as Electron from "electron";
 
+import { isExtraAccount } from "../accounts/accountRole.ts";
 import {
   type GlobalShortcutRegistry,
   makeGlobalShortcutRegistry,
@@ -29,7 +30,10 @@ export function appGlobalShortcuts(): GlobalShortcutRegistry {
       unregister: (accelerator) => Electron.globalShortcut.unregister(accelerator),
     },
     process.platform,
-    { appAccelerators: () => menuAccelerators(Electron.Menu.getApplicationMenu()) },
+    {
+      appAccelerators: () => menuAccelerators(Electron.Menu.getApplicationMenu()),
+      extraAccount: isExtraAccount,
+    },
   );
   return appRegistry;
 }

@@ -22,6 +22,8 @@ import { HostProcessArchitecture, HostProcessPlatform } from "@specweave-studio/
 import type { RemoteStudioRunnerOptions } from "@specweave-studio/ssh/tunnel";
 import serverPackageJson from "../../server/package.json" with { type: "json" };
 
+import * as DesktopAccounts from "./accounts/DesktopAccounts.ts";
+import { accountRole } from "./accounts/accountRole.ts";
 import * as DesktopIpc from "./ipc/DesktopIpc.ts";
 import * as ElectronApp from "./electron/ElectronApp.ts";
 import * as ElectronDialog from "./electron/ElectronDialog.ts";
@@ -99,6 +101,12 @@ import { installDesktopProcessErrorGuards } from "./electron/DesktopProcessError
 // Older desktops may launch this executable as a standalone pairing CLI.
 // Fail before starting a window or attempting another local service attach.
 if (process.argv[1] === "pair" && process.argv.includes("--base-dir")) {
+  Electron.app.exit(1);
+}
+
+// Without its home and the main account's process, an extra account would open the main data.
+if (accountRole.role === "refused") {
+  NodeFS.writeSync(process.stderr.fd, `Persi did not start: ${accountRole.reason}.\n`);
   Electron.app.exit(1);
 }
 
@@ -333,6 +341,7 @@ const layerDesktopApplication = Layer.mergeAll(
   Layer.provideMerge(DesktopLiveAgent.layer),
   Layer.provideMerge(layerDesktopQuickEntry),
   Layer.provideMerge(DesktopUpdates.layer),
+  Layer.provideMerge(DesktopAccounts.layer),
   Layer.provideMerge(layerDesktopWslBackend),
   Layer.provideMerge(layerDesktopLocalEnvironmentAuth),
 );

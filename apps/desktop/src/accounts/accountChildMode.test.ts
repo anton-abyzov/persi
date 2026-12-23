@@ -20,6 +20,8 @@ describe("account process role", () => {
     });
     const refused = [
       { env, hasPipe: false },
+      // The app started from a terminal of that account.
+      { env: { STUDIO_HOME: env.STUDIO_HOME }, hasPipe: false },
       { env: { STUDIO_ACCOUNT_ID: "b1" }, hasPipe: true },
       { env: { ...env, STUDIO_HOME: "/home/x/.specwithcode" }, hasPipe: true },
       { env: { ...env, STUDIO_HOME: accountHome("/home/x/.specwithcode", "c") }, hasPipe: true },
@@ -35,6 +37,8 @@ describe("account process role", () => {
       id: "b1",
       baseDir: "/main",
       port: 9001,
+      shown: false,
+      lookProfile: "/profile",
     });
     expect(child).toMatchObject({
       PATH: "/bin",

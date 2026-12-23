@@ -113,11 +113,13 @@ import {
   listArtifactApps,
   uninstallArtifactApp,
 } from "./methods/artifactApps.ts";
+import { installAccounts } from "./methods/accounts.ts";
 import { installVoice } from "./methods/voice.ts";
 import { getWslState, setWslBackendEnabled, setWslDistro, setWslOnly } from "./methods/wsl.ts";
 
 export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
+  yield* installAccounts();
   yield* installNotificationBadge();
   yield* installThreadNotifications();
   yield* installKeepAwake();

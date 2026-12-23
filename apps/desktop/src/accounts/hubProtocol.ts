@@ -12,13 +12,15 @@ import * as Schema from "effect/Schema";
  * over Node's IPC pipe. Both sides drop what they cannot read, so a message from a different
  * build is ignored instead of acted on.
  */
-export const AccountWindowBounds = Schema.Struct({
+export const AccountWindowPlacement = Schema.Struct({
   x: Schema.Int,
   y: Schema.Int,
   width: Schema.Int,
   height: Schema.Int,
+  maximized: Schema.Boolean,
+  fullScreen: Schema.Boolean,
 });
-export type AccountWindowBounds = typeof AccountWindowBounds.Type;
+export type AccountWindowPlacement = typeof AccountWindowPlacement.Type;
 
 export const AccountRequest = Schema.Union([
   Schema.TaggedStruct("switch", { accountId: Schema.String }),
@@ -30,6 +32,8 @@ export const AccountRequest = Schema.Union([
   Schema.TaggedStruct("signed-out", {}),
   Schema.TaggedStruct("remove", { accountId: Schema.String }),
   Schema.TaggedStruct("sign-out-all", {}),
+  /** Something in a hidden account needs its window: a clicked notification, a link. */
+  Schema.TaggedStruct("reveal", {}),
   /** The person quit the app from this account's process. */
   Schema.TaggedStruct("quit-all", {}),
 ]);
@@ -44,7 +48,8 @@ export type AccountResponse = typeof AccountResponse.Type;
 
 export const HubMessage = Schema.Union([
   Schema.TaggedStruct("state", { state: DesktopAccountsStateSchema }),
-  Schema.TaggedStruct("show", { bounds: Schema.NullOr(AccountWindowBounds) }),
+  /** Null leaves the window where it is. */
+  Schema.TaggedStruct("show", { placement: Schema.NullOr(AccountWindowPlacement) }),
   Schema.TaggedStruct("hide", {}),
   /** A `studio://` link the system gave to the hub. */
   Schema.TaggedStruct("link", { url: Schema.String }),
@@ -62,9 +67,11 @@ export const ChildMessage = Schema.Union([
   /** The account's window can be shown. */
   Schema.TaggedStruct("ready", {}),
   Schema.TaggedStruct("shown", {}),
-  Schema.TaggedStruct("bounds", { bounds: AccountWindowBounds }),
+  Schema.TaggedStruct("placed", { placement: AccountWindowPlacement }),
+  /** The account's last window was closed; off macOS the app then lives in the tray. */
+  Schema.TaggedStruct("windows-closed", {}),
   Schema.TaggedStruct("waiting-for-link", { waiting: Schema.Boolean }),
-  Schema.TaggedStruct("badge", { count: Schema.Int }),
+  Schema.TaggedStruct("unread", { count: Schema.Int }),
   Schema.TaggedStruct("idle-held", { request: Schema.Int, idle: Schema.Boolean }),
   Schema.TaggedStruct("request", { request: Schema.Int, body: AccountRequest }),
 ]);

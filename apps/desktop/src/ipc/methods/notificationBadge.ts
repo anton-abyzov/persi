@@ -4,6 +4,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 
+import { DesktopAccounts } from "../../accounts/DesktopAccounts.ts";
 import * as ElectronApp from "../../electron/ElectronApp.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
@@ -30,12 +31,16 @@ const NO_BADGE: NotificationBadgeReport = { count: 0, image: null };
 // Renderer ids start at 1, so this never collides with a real window's report.
 const ANONYMOUS_SENDER = -1;
 
+/** What the other accounts' processes report; the app has one badge for all of them. */
+let otherAccountsUnread = 0;
+
 export function applyNotificationBadge(
   platform: NodeJS.Platform,
   { count, image }: NotificationBadgeReport,
 ): void {
   try {
     if (Electron.BrowserWindow.getFocusedWindow()) count = 0;
+    count += otherAccountsUnread;
     if (platform === "win32") {
       const overlay = count > 0 && image ? Electron.nativeImage.createFromDataURL(image) : null;
       for (const window of Electron.BrowserWindow.getAllWindows()) {
@@ -110,9 +115,20 @@ export const installNotificationBadge = Effect.fn("desktop.ipc.installNotificati
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const platform = yield* HostProcessPlatform;
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
-    const controller = makeNotificationBadgeController((badge) =>
-      applyNotificationBadge(platform, badge),
-    );
+    const accounts = Option.getOrNull(yield* Effect.serviceOption(DesktopAccounts));
+    const controller = makeNotificationBadgeController((badge) => {
+      accounts?.setUnread(badge.count);
+      applyNotificationBadge(platform, badge);
+    });
+    accounts?.onState((state) => {
+      const others = state.accounts.reduce(
+        (sum, account) => (account.current ? sum : sum + (account.unread ?? 0)),
+        0,
+      );
+      if (others === otherAccountsUnread) return;
+      otherAccountsUnread = others;
+      applyNotificationBadge(platform, controller.current());
+    });
     const clear = () => {
       controller.clear();
       for (const window of Electron.BrowserWindow.getAllWindows()) {

@@ -29,6 +29,7 @@ import {
   installClerkOAuthTransport,
 } from "./DesktopClerkOAuthTransport.ts";
 import { clerkTokenFilePath, withOwnerOnlyTokenFile } from "./DesktopClerkTokenStorage.ts";
+import { DesktopAccounts } from "../accounts/DesktopAccounts.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { macInstanceLockTiming, macPrimaryBeforeReady } from "./macInstanceLock.ts";
@@ -146,7 +147,8 @@ export const make = Effect.gen(function* () {
     isPackaged: environment.isPackaged,
     execPath: process.execPath,
   });
-  const isPrimaryInstance = bridge.isPrimaryInstance && macPrimaryBeforeReady(macLock, Electron.app);
+  const isPrimaryInstance =
+    bridge.isPrimaryInstance && macPrimaryBeforeReady(macLock, Electron.app);
   if (!isPrimaryInstance && macLock === "early") {
     // Leave now, before the runtime layers, startup I/O or ready can run
     // beside the running Persi; it already got second-instance and comes forward.
@@ -168,6 +170,7 @@ export const make = Effect.gen(function* () {
       const desktopWindow = yield* DesktopWindow.DesktopWindow;
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
+      const accounts = Option.getOrNull(yield* Effect.serviceOption(DesktopAccounts));
 
       // The SDK bridge holds Electron's single-instance lock (acquired at
       // bridge creation) so OAuth deep-link callbacks on Windows/Linux are
@@ -221,6 +224,8 @@ export const make = Effect.gen(function* () {
               frontendApiHostname: desktopClerkFrontendApiHostname,
             }),
             stateChannel: CONNECT_SIGN_IN_STATE_CHANNEL,
+            routeElsewhere: (url) => accounts?.routeLink(url, "sign-in") === true,
+            onWaiting: (waiting) => accounts?.setWaitingForLink(waiting),
             log: ({ event, ...fields }) => {
               void runPromise(
                 Effect.logInfo(`Connect sign-in: ${event}`).pipe(Effect.annotateLogs(fields)),
@@ -261,6 +266,7 @@ export const make = Effect.gen(function* () {
         const destination = providerAuthReturnUrl(value);
         const expectedOrigin = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://app`;
         if (!destination?.startsWith(`${expectedOrigin}/`)) return false;
+        if (value !== undefined && accounts?.routeLink(value, "other") === true) return true;
         void runPromise(
           Effect.gen(function* () {
             const mainWindow = yield* electronWindow.currentMainOrFirst;
@@ -293,6 +299,7 @@ export const make = Effect.gen(function* () {
           return;
         void runPromise(
           Effect.gen(function* () {
+            if (accounts !== null && (yield* accounts.revealOther)) return;
             const mainWindow = yield* electronWindow.currentMainOrFirst;
             if (Option.isSome(mainWindow)) {
               yield* electronWindow.reveal(mainWindow.value);

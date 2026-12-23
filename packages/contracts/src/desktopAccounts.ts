@@ -23,6 +23,8 @@ export const DesktopAccountSchema = Schema.Struct({
   current: Schema.Boolean,
   /** The account whose process owns the app: its updates, shortcuts and background service. */
   main: Schema.Boolean,
+  /** Threads with new notifications in that account's process. */
+  unread: Schema.optionalKey(Schema.Int),
 });
 export type DesktopAccount = typeof DesktopAccountSchema.Type;
 

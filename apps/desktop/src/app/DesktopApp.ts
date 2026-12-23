@@ -51,6 +51,9 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
+import { isExtraAccount } from "../accounts/accountRole.ts";
+import { DesktopAccounts } from "../accounts/DesktopAccounts.ts";
+import { makeAccountIdleHold } from "../accounts/accountIdleHold.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import { updaterSettingsPath } from "../updates/prereleaseSetting.ts";
 import * as MacBundleName from "../updates/macBundleName.ts";
@@ -554,67 +557,12 @@ const bootstrap = Effect.gen(function* () {
   }
 }).pipe(Effect.withSpan("desktop.bootstrap"));
 
-const startup = Effect.gen(function* () {
-  const appIdentity = yield* DesktopAppIdentity.DesktopAppIdentity;
-  const applicationMenu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
-  const electronApp = yield* ElectronApp.ElectronApp;
-  const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-  const linuxUrlHandler = yield* DesktopLinuxUrlHandler.DesktopLinuxUrlHandler;
-  const clerk = yield* DesktopClerk.DesktopClerk;
-  const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
-  const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
-  const preReadyElectronOptions = yield* DesktopPreReadyPlatform.DesktopPreReadyElectronOptions;
-  const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
-  const updates = yield* DesktopUpdates.DesktopUpdates;
+/** Installs, renames and repairs around the app bundle, before anything runs from it. */
+const settleInstallation = Effect.fn("desktop.startup.settleInstallation")(function* (
+  userDataPath: string,
+) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-
-  // On macOS this applies the last probe's values and refreshes them in the
-  // background; bootstrap awaits the refresh before it spawns a backend.
-  yield* shellEnvironment.installIntoProcess;
-  const hasCommandLinePasswordStore =
-    preReadyElectronOptions.linuxPasswordStoreCommandLine !== null;
-  const linuxElectronOptions =
-    environment.platform === "linux" && !hasCommandLinePasswordStore
-      ? DesktopPreReadyPlatform.resolveEarlyLinuxElectronOptionsFromProcess()
-      : preReadyElectronOptions.linux;
-  if (linuxElectronOptions !== null && !hasCommandLinePasswordStore) {
-    if (
-      linuxElectronOptions.passwordStore !== null ||
-      preReadyElectronOptions.linux?.passwordStore !== null
-    ) {
-      yield* electronApp.removeCommandLineSwitch("password-store");
-    }
-    if (linuxElectronOptions.passwordStore !== null) {
-      yield* electronApp.appendCommandLineSwitch(
-        "password-store",
-        linuxElectronOptions.passwordStore,
-      );
-    }
-  }
-  const userDataPath = yield* appIdentity.resolveUserDataPath;
-  yield* electronApp.setPath("userData", userDataPath);
-  yield* logStartupInfo("runtime logging configured", { logDir: environment.logDir });
-  yield* desktopSettings.load;
-
-  if (linuxElectronOptions !== null) {
-    yield* logStartupInfo("linux password store configured", {
-      passwordStore: hasCommandLinePasswordStore
-        ? "command-line"
-        : (linuxElectronOptions.passwordStore ?? "electron-default"),
-      xdgCurrentDesktop: process.env.XDG_CURRENT_DESKTOP ?? null,
-      xdgSessionDesktop: process.env.XDG_SESSION_DESKTOP ?? null,
-    });
-  }
-
-  yield* appIdentity.configureBeforeReady;
-  yield* lifecycle.register;
-  yield* clerk.configure;
-
-  yield* electronApp.whenReady.pipe(
-    Effect.withSpan("desktop.electron.whenReady"),
-    Effect.catchCause((cause) => fatalStartupCause("whenReady", cause)),
-  );
-  yield* logStartupInfo("app ready");
+  const electronApp = yield* ElectronApp.ElectronApp;
   // Opened from the disk image (or a translocated copy): offer to install into
   // Applications before anything records this path, starts the backend or
   // checks for updates. Installing relaunches from Applications.
@@ -823,6 +771,72 @@ const startup = Effect.gen(function* () {
       ),
     ),
   );
+});
+
+const startup = Effect.gen(function* () {
+  const appIdentity = yield* DesktopAppIdentity.DesktopAppIdentity;
+  const applicationMenu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
+  const electronApp = yield* ElectronApp.ElectronApp;
+  const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+  const linuxUrlHandler = yield* DesktopLinuxUrlHandler.DesktopLinuxUrlHandler;
+  const clerk = yield* DesktopClerk.DesktopClerk;
+  const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
+  const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
+  const preReadyElectronOptions = yield* DesktopPreReadyPlatform.DesktopPreReadyElectronOptions;
+  const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
+  const updates = yield* DesktopUpdates.DesktopUpdates;
+  const accounts = yield* DesktopAccounts;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+
+  // On macOS this applies the last probe's values and refreshes them in the
+  // background; bootstrap awaits the refresh before it spawns a backend.
+  yield* shellEnvironment.installIntoProcess;
+  const hasCommandLinePasswordStore =
+    preReadyElectronOptions.linuxPasswordStoreCommandLine !== null;
+  const linuxElectronOptions =
+    environment.platform === "linux" && !hasCommandLinePasswordStore
+      ? DesktopPreReadyPlatform.resolveEarlyLinuxElectronOptionsFromProcess()
+      : preReadyElectronOptions.linux;
+  if (linuxElectronOptions !== null && !hasCommandLinePasswordStore) {
+    if (
+      linuxElectronOptions.passwordStore !== null ||
+      preReadyElectronOptions.linux?.passwordStore !== null
+    ) {
+      yield* electronApp.removeCommandLineSwitch("password-store");
+    }
+    if (linuxElectronOptions.passwordStore !== null) {
+      yield* electronApp.appendCommandLineSwitch(
+        "password-store",
+        linuxElectronOptions.passwordStore,
+      );
+    }
+  }
+  const userDataPath = yield* appIdentity.resolveUserDataPath;
+  yield* electronApp.setPath("userData", userDataPath);
+  yield* logStartupInfo("runtime logging configured", { logDir: environment.logDir });
+  yield* desktopSettings.load;
+
+  if (linuxElectronOptions !== null) {
+    yield* logStartupInfo("linux password store configured", {
+      passwordStore: hasCommandLinePasswordStore
+        ? "command-line"
+        : (linuxElectronOptions.passwordStore ?? "electron-default"),
+      xdgCurrentDesktop: process.env.XDG_CURRENT_DESKTOP ?? null,
+      xdgSessionDesktop: process.env.XDG_SESSION_DESKTOP ?? null,
+    });
+  }
+
+  yield* appIdentity.configureBeforeReady;
+  yield* lifecycle.register;
+  yield* clerk.configure;
+
+  yield* electronApp.whenReady.pipe(
+    Effect.withSpan("desktop.electron.whenReady"),
+    Effect.catchCause((cause) => fatalStartupCause("whenReady", cause)),
+  );
+  yield* logStartupInfo("app ready");
+  // The main account's process looks after the installed app for every account.
+  if (!isExtraAccount) yield* settleInstallation(userDataPath);
   if (environment.platform === "linux") {
     const selectedBackend = yield* safeStorage.selectedStorageBackend;
     yield* logStartupInfo("safe storage ready", {
@@ -908,6 +922,26 @@ const startup = Effect.gen(function* () {
   });
   const idleSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const idleConfig = yield* DesktopConfig.DesktopConfig;
+  const idleSession = Effect.gen(function* () {
+    // Every backend the updater stops needs an idle lease. Secondary/WSL
+    // backends currently have separate auth, so defer rather than stop them.
+    if ((yield* sleepPool.list).length > 1) return null;
+    const target = yield* localServer;
+    return {
+      prepare: (input: Parameters<IdleUpdateSession["prepare"]>[0]) =>
+        prepareIdleAppUpdate(target, input).pipe(
+          Effect.provideService(HttpClient.HttpClient, sleepHttpClient),
+        ),
+      current: Effect.gen(function* () {
+        if ((yield* sleepPool.list).length > 1) return false;
+        const current = yield* localServer;
+        return (
+          current.httpBaseUrl.href === target.httpBaseUrl.href &&
+          current.bearerToken === target.bearerToken
+        );
+      }).pipe(Effect.catchCause(() => Effect.succeed(false))),
+    };
+  }).pipe(Effect.catchCause(() => Effect.succeed(null)));
   const idleUpdater = makeIdleAppUpdate({
     preferences: idleSettings.get.pipe(
       Effect.map((value) => ({
@@ -917,34 +951,28 @@ const startup = Effect.gen(function* () {
     ),
     state: updates.getState,
     idleSeconds: powerMonitor.getSystemIdleTime,
-    session: Effect.gen(function* () {
-      // Every backend the updater stops needs an idle lease. Secondary/WSL
-      // backends currently have separate auth, so defer rather than stop them.
-      if ((yield* sleepPool.list).length > 1) return null;
-      const target = yield* localServer;
-      return {
-        prepare: (input: Parameters<IdleUpdateSession["prepare"]>[0]) =>
-          prepareIdleAppUpdate(target, input).pipe(
-            Effect.provideService(HttpClient.HttpClient, sleepHttpClient),
-          ),
-        current: Effect.gen(function* () {
-          if ((yield* sleepPool.list).length > 1) return false;
-          const current = yield* localServer;
-          return (
-            current.httpBaseUrl.href === target.httpBaseUrl.href &&
-            current.bearerToken === target.bearerToken
-          );
-        }).pipe(Effect.catchCause(() => Effect.succeed(false))),
-      };
-    }).pipe(Effect.catchCause(() => Effect.succeed(null))),
+    session: idleSession,
     install: (version, beforeQuit, afterFailure) =>
-      updates.installPrepared(version, { beforeQuit, afterFailure }),
+      updates.installPrepared(version, {
+        // The other accounts first: their answers take time, and nothing may wait after ours.
+        beforeQuit: accounts.holdOthersIdle.pipe(
+          Effect.flatMap((idle) => (idle ? beforeQuit : Effect.succeed(false))),
+          Effect.tap((ready) => (ready ? Effect.void : accounts.releaseOthersIdle)),
+        ),
+        afterFailure: Effect.ensuring(afterFailure, accounts.releaseOthersIdle),
+      }),
   });
-  yield* idleUpdater.tick.pipe(
-    Effect.andThen(Effect.sleep(Duration.seconds(30))),
-    Effect.forever,
-    Effect.forkScoped,
-  );
+  // An extra account never updates the app; it holds its own work when the hub asks.
+  if (isExtraAccount) {
+    accounts.registerIdleHold(
+      makeAccountIdleHold(idleSession, Effect.runPromiseWith(yield* Effect.context<never>())),
+    );
+  } else
+    yield* idleUpdater.tick.pipe(
+      Effect.andThen(Effect.sleep(Duration.seconds(30))),
+      Effect.forever,
+      Effect.forkScoped,
+    );
   // A sleep is only told to this Mac's server, so coordinator standbys never read it
   // as silence; it moves nothing (1390 AC-36). On wake or unlock (macOS) the server
   // settles a lid close an earlier release sent, and the wake card shows if work moved.
@@ -968,8 +996,11 @@ const startup = Effect.gen(function* () {
     );
   }
   yield* electronApp.on("browser-window-focus", checkIfStale("focus"));
-  yield* DesktopRemoteUpdates.listen;
-  yield* linuxUrlHandler.register;
+  if (!isExtraAccount) {
+    yield* DesktopRemoteUpdates.listen;
+    yield* linuxUrlHandler.register;
+  }
+  yield* Effect.forkScoped(accounts.start);
   yield* bootstrap.pipe(Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)));
 }).pipe(Effect.withSpan("desktop.startup"));
 

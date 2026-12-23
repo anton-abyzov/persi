@@ -25,7 +25,7 @@ import {
   readChildMessage,
   type AccountRequest,
   type AccountResponse,
-  type AccountWindowBounds,
+  type AccountWindowPlacement,
   type HubMessage,
 } from "./hubProtocol.ts";
 
@@ -42,17 +42,25 @@ export interface AccountHubDependencies {
   /** Resolves once the list is on disk. */
   readonly save: (state: AccountEntries) => Promise<void>;
   readonly newId: () => string;
+  /** Deletes the sign-in kept in an extra account's home. The rest of the home stays. */
+  readonly forgetSignIn: (id: string) => Promise<void>;
   /** The stored port when it is free, else another free one not in `taken`. */
   readonly pickPort: (stored: number | null, taken: ReadonlySet<number>) => Promise<number>;
-  readonly spawn: (input: { readonly id: string; readonly port: number }) => AccountProcess;
+  readonly spawn: (input: {
+    readonly id: string;
+    readonly port: number;
+    /** It opens on screen by itself, as the app does with one account. */
+    readonly shown: boolean;
+  }) => AccountProcess;
   /** The main account's own window. */
   readonly own: {
-    readonly show: (bounds: AccountWindowBounds | null) => Promise<void>;
+    readonly show: (placement: AccountWindowPlacement | null) => Promise<void>;
     readonly hide: () => void;
-    readonly bounds: () => AccountWindowBounds | null;
+    readonly placement: () => AccountWindowPlacement | null;
     readonly publish: (state: DesktopAccountsState) => void;
     readonly signOut: () => void;
-    readonly setOthersBadge: (count: number) => void;
+    /** Off macOS: the shown account closed its last window. */
+    readonly windowsClosed: () => void;
     readonly quit: () => void;
   };
   readonly log: (message: string, details?: Readonly<Record<string, unknown>>) => void;
@@ -60,11 +68,13 @@ export interface AccountHubDependencies {
 }
 
 export const ACCOUNT_HUB_LIMITS = {
-  readyMs: 30_000,
+  readyMs: 90_000,
   shownMs: 20_000,
-  stopMs: 15_000,
+  stopMs: 10_000,
+  signOutMs: 10_000,
   idleMs: 10_000,
   restartDelayMs: 5_000,
+  warmUpMs: 10_000,
   /** Crashes in a row before the hub leaves an account closed until it is opened again. */
   restarts: 3,
 };
@@ -73,12 +83,13 @@ interface RunningAccount {
   readonly process: AccountProcess;
   readonly ready: Promise<boolean>;
   readonly exited: Promise<void>;
-  bounds: AccountWindowBounds | null;
-  badge: number;
+  placement: AccountWindowPlacement | null;
+  unread: number;
   /** Set while this account's window waits for a sign-in link; the newest wins. */
   waitingSince: number | null;
   stopping: boolean;
   shown: (() => void) | null;
+  signedOut: (() => void) | null;
   idle: { readonly request: number; readonly answer: (idle: boolean) => void } | null;
 }
 
@@ -104,17 +115,21 @@ export class AccountHub {
   private readonly running = new Map<string, RunningAccount>();
   private readonly starting = new Map<string, Promise<RunningAccount | null>>();
   private readonly crashes = new Map<string, number>();
-  private shownId = MAIN_ACCOUNT_ENTRY_ID;
+  private shownId: string;
   private switching: Promise<unknown> = Promise.resolve();
   private saving: Promise<void> = Promise.resolve();
   private stopped = false;
   private counter = 0;
   private ownWaitingSince: number | null = null;
+  private ownUnread = 0;
 
   constructor(deps: AccountHubDependencies) {
     this.deps = deps;
     this.limits = { ...ACCOUNT_HUB_LIMITS, ...deps.limits };
     this.entries = deps.initial;
+    // The account last used opens first, and nothing of another one shows before it.
+    const last = findEntry(deps.initial, deps.initial.activeId);
+    this.shownId = last !== undefined && last.profile !== null ? last.id : MAIN_ACCOUNT_ENTRY_ID;
   }
 
   get shown(): string {
@@ -132,6 +147,10 @@ export class AccountHub {
         signedIn: entry.signedIn,
         current: entry.id === id,
         main: entry.id === MAIN_ACCOUNT_ENTRY_ID,
+        unread:
+          entry.id === MAIN_ACCOUNT_ENTRY_ID
+            ? this.ownUnread
+            : (this.running.get(entry.id)?.unread ?? 0),
       })),
       canAdd: canAddEntry(this.entries),
       adding: id !== MAIN_ACCOUNT_ENTRY_ID && self?.profile === null,
@@ -140,17 +159,24 @@ export class AccountHub {
 
   /** Opens the account last used, then starts the other signed-in ones one at a time. */
   async restore(): Promise<void> {
-    const last = this.entries.activeId;
-    if (last !== MAIN_ACCOUNT_ENTRY_ID && findEntry(this.entries, last)?.profile != null) {
-      await this.switchTo(last);
+    if (this.shownId !== MAIN_ACCOUNT_ENTRY_ID && (await this.reveal()) !== "ok") {
+      await this.switchTo(MAIN_ACCOUNT_ENTRY_ID);
     }
-    await this.startSignedIn();
+    await this.startSignedIn(this.limits.warmUpMs);
   }
 
-  async startSignedIn(): Promise<void> {
-    for (const entry of listedEntries(this.entries)) {
+  async startSignedIn(delayMs = 0): Promise<void> {
+    const waiting = listedEntries(this.entries).filter(
+      (entry) =>
+        entry.id !== MAIN_ACCOUNT_ENTRY_ID && entry.signedIn && !this.running.has(entry.id),
+    );
+    // The window on screen comes first; the others start behind it.
+    if (waiting.length > 0 && delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+    for (const entry of waiting) {
       if (this.stopped) return;
-      if (entry.id === MAIN_ACCOUNT_ENTRY_ID || !entry.signedIn) continue;
+      if (findEntry(this.entries, entry.id)?.signedIn !== true) continue;
       const account = await this.ensureRunning(entry.id);
       if (account !== null) await within(account.ready, this.limits.readyMs, false);
     }
@@ -169,6 +195,7 @@ export class AccountHub {
           result: await this.claim(from, request.profile, request.previousOwner),
         };
       case "signed-out":
+        this.running.get(from)?.signedOut?.();
         await this.update(signOutEntry(this.entries, from));
         return { _tag: "done" };
       case "remove":
@@ -177,6 +204,8 @@ export class AccountHub {
       case "sign-out-all":
         this.signOutAll();
         return { _tag: "done" };
+      case "reveal":
+        return { _tag: "switched", result: await this.switchTo(from) };
       case "quit-all":
         this.deps.own.quit();
         return { _tag: "done" };
@@ -199,15 +228,15 @@ export class AccountHub {
     const next = activateEntry(this.entries, id);
     if (next === null) return "not-found";
     const previousId = this.shownId;
-    const bounds =
+    const placement =
       previousId === id
         ? null
         : previousId === MAIN_ACCOUNT_ENTRY_ID
-          ? this.deps.own.bounds()
-          : (this.running.get(previousId)?.bounds ?? null);
+          ? this.deps.own.placement()
+          : (this.running.get(previousId)?.placement ?? null);
     if (id === MAIN_ACCOUNT_ENTRY_ID) {
-      await this.deps.own.show(bounds);
-    } else if (!(await this.showChild(id, bounds))) {
+      await this.deps.own.show(placement);
+    } else if (!(await this.showChild(id, placement))) {
       this.deps.log("account window did not open", { account: id });
       return "failed";
     }
@@ -223,7 +252,7 @@ export class AccountHub {
     return "ok";
   }
 
-  private async showChild(id: string, bounds: AccountWindowBounds | null): Promise<boolean> {
+  private async showChild(id: string, placement: AccountWindowPlacement | null): Promise<boolean> {
     const account = await this.ensureRunning(id);
     if (account === null || !(await within(account.ready, this.limits.readyMs, false)))
       return false;
@@ -231,7 +260,7 @@ export class AccountHub {
       account.shown = () => resolve(true);
       void account.exited.then(() => resolve(false));
     });
-    account.process.send({ _tag: "show", bounds });
+    account.process.send({ _tag: "show", placement });
     const answered = await within(shown, this.limits.shownMs, false);
     account.shown = null;
     // A late window must not come up over the account that stayed.
@@ -278,16 +307,38 @@ export class AccountHub {
   private async remove(id: string): Promise<void> {
     const next = removeEntry(this.entries, id);
     if (next === this.entries) return;
+    const account = this.running.get(id);
+    let signedOut: Promise<unknown> = Promise.resolve();
     if (id === MAIN_ACCOUNT_ENTRY_ID) this.deps.own.signOut();
-    else this.running.get(id)?.process.send({ _tag: "sign-out" });
+    else if (account !== undefined && findEntry(this.entries, id)?.signedIn === true) {
+      signedOut = Promise.race([
+        new Promise<void>((resolve) => (account.signedOut = resolve)),
+        account.exited,
+      ]);
+      account.process.send({ _tag: "sign-out" });
+    }
     if (this.shownId === id) await this.switchTo(next.activeId);
     await this.update(removeEntry(this.entries, id));
-    if (id !== MAIN_ACCOUNT_ENTRY_ID) await this.stopAccount(id);
+    if (id === MAIN_ACCOUNT_ENTRY_ID) return;
+    await within(signedOut, this.limits.signOutMs, undefined);
+    await this.stopAccount(id);
+    // Also when the account was offline, or its process was not running.
+    await this.deps.forgetSignIn(id);
   }
 
   private signOutAll(): void {
     for (const account of this.running.values()) account.process.send({ _tag: "sign-out" });
     this.deps.own.signOut();
+  }
+
+  get othersRunning(): boolean {
+    return this.running.size > 0;
+  }
+
+  setOwnUnread(count: number): void {
+    if (count === this.ownUnread) return;
+    this.ownUnread = count;
+    this.publish();
   }
 
   /** The main account's own window waits for a sign-in link, or no longer does. */
@@ -396,7 +447,7 @@ export class AccountHub {
       if (this.stopped) return null;
       await this.update(setEntryPort(this.entries, id, port));
       if (this.stopped) return null;
-      return this.supervise(id, this.deps.spawn({ id, port }));
+      return this.supervise(id, this.deps.spawn({ id, port, shown: this.shownId === id }));
     } catch (error) {
       this.deps.log("could not start an account process", { account: id, error: String(error) });
       return null;
@@ -410,11 +461,12 @@ export class AccountHub {
       process,
       ready: new Promise((resolve) => (markReady = resolve)),
       exited: new Promise((resolve) => (markExited = resolve)),
-      bounds: null,
-      badge: 0,
+      placement: null,
+      unread: 0,
       waitingSince: null,
       stopping: false,
       shown: null,
+      signedOut: null,
       idle: null,
     };
     this.running.set(id, account);
@@ -430,15 +482,19 @@ export class AccountHub {
           this.crashes.delete(id);
           account.shown?.();
           return;
-        case "bounds":
-          account.bounds = message.bounds;
+        case "placed":
+          account.placement = message.placement;
+          return;
+        case "windows-closed":
+          if (this.shownId === id) this.deps.own.windowsClosed();
           return;
         case "waiting-for-link":
           account.waitingSince = message.waiting ? this.nextNumber() : null;
           return;
-        case "badge":
-          account.badge = message.count;
-          this.publishBadge();
+        case "unread":
+          if (account.unread === message.count) return;
+          account.unread = message.count;
+          this.publish();
           return;
         case "idle-held":
           if (account.idle?.request === message.request) account.idle.answer(message.idle);
@@ -454,7 +510,7 @@ export class AccountHub {
       if (this.running.get(id) === account) this.running.delete(id);
       markReady(false);
       markExited();
-      this.publishBadge();
+      if (account.unread > 0) this.publish();
       if (account.stopping || this.stopped) return;
       this.recover(id, code);
     });
@@ -486,10 +542,12 @@ export class AccountHub {
     );
   }
 
-  private publishBadge(): void {
-    let count = 0;
-    for (const account of this.running.values()) count += account.badge;
-    this.deps.own.setOthersBadge(count);
+  /** Tells every window the list as it is now. */
+  private publish(): void {
+    this.deps.own.publish(this.stateFor(MAIN_ACCOUNT_ENTRY_ID));
+    for (const [id, account] of this.running) {
+      account.process.send({ _tag: "state", state: this.stateFor(id) });
+    }
   }
 
   private nextNumber(): number {
@@ -501,10 +559,7 @@ export class AccountHub {
   private update(state: AccountEntries): Promise<void> {
     if (state === this.entries) return this.saving;
     this.entries = state;
-    this.deps.own.publish(this.stateFor(MAIN_ACCOUNT_ENTRY_ID));
-    for (const [id, account] of this.running) {
-      account.process.send({ _tag: "state", state: this.stateFor(id) });
-    }
+    this.publish();
     this.saving = this.saving
       .then(() => this.deps.save(this.entries))
       .catch((error: unknown) =>

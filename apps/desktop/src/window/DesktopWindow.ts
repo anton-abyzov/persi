@@ -25,6 +25,7 @@ import {
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ExternalBrowsers from "../preview/ExternalBrowsers.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
+import { accountWindowsShown, reportMainWindowReady } from "../accounts/accountRole.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { isDesktopOffscreenTest } from "../electron/DesktopOffscreen.ts";
 import * as WindowPlacement from "./windowPlacement.ts";
@@ -1406,6 +1407,10 @@ export const make = Effect.gen(function* () {
       if (!isDesktopOffscreenTest() && !window.isDestroyed()) {
         window.webContents.setBackgroundThrottling(true);
       }
+      if (spec.role === "main") reportMainWindowReady();
+      // Another account is on screen. A switch places and shows this window; until then
+      // even a maximize would put it there.
+      if (!accountWindowsShown()) return;
       // Reveal the real window, then close the connecting splash (if any) so the
       // two don't overlap and there's no blank gap between them.
       if (maximizeOnReveal) {
@@ -1639,7 +1644,7 @@ export const make = Effect.gen(function* () {
       });
       splash.once("ready-to-show", () => {
         if (!splash.isDestroyed()) {
-          splash.show();
+          if (accountWindowsShown()) splash.show();
         }
       });
       void splash.loadURL(buildConnectingSplashDataUrl(shouldUseDarkColors, label));

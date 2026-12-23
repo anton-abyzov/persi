@@ -29,6 +29,8 @@ import { fingerprintKey } from "./usageMerge.ts";
 import type { OutsideResult, RecordedHour } from "./usageOutsideEstimate.ts";
 
 const HOUR_MS = 60 * 60 * 1000;
+/** The part of a bar other Persi accounts on the same machines used (2005). */
+const OTHER_ACCOUNTS = "otherAccounts";
 
 /** `unsplit`: from a usage summary, which cannot tell the app's sessions from others. */
 export type ShareOrigin = UsageMachineOrigin | "unsplit";
@@ -129,6 +131,11 @@ export interface SubscriptionShare {
   /** The weakest rule that named any of the account's cells, on any machine. */
   readonly identity: UsageAccountIdentityRule;
   readonly total: ShareTotals;
+  /**
+   * What other Persi accounts on these machines used of it (2005). Not in
+   * `total`, which is this account's; the outside estimate weighs both.
+   */
+  readonly otherAccounts: ShareTotals;
   /** Machines with use in the period or signed in to the account, most used first. */
   readonly machines: readonly SubscriptionMachine[];
   /** Names of machines that hold the account and did not report up to the period's end. */
@@ -340,7 +347,7 @@ function firstDayShares(
   report: ShareReport,
   usable: readonly boolean[],
   cut: NonNullable<MergeMachineShareOptions["firstDay"]>,
-): ((accountKey: string, origin: ShareOrigin) => number | null) | null {
+): ((accountKey: string, origin: ShareOrigin | typeof OTHER_ACCOUNTS) => number | null) | null {
   if (report.hourlySinceMs > cut.startMs) return null;
   const sums = new Map<
     string,
@@ -359,12 +366,23 @@ function firstDayShares(
     if (hour.source !== undefined && usable[hour.source] === false) continue;
     if (hour.hourStartMs < cut.startMs || hour.hourStartMs >= cut.endMs) continue;
     const inside = Math.min(1, Math.max(0, (hour.hourStartMs + HOUR_MS - cut.fromMs) / HOUR_MS));
+    // Other accounts' hours cut only their own cells.
+    if (hour.otherAccount !== undefined) {
+      add(`${hour.accountKey}\u0000${OTHER_ACCOUNTS}`, hour.costUsd, hour.tokens, inside);
+      continue;
+    }
     add(hour.accountKey, hour.costUsd, hour.tokens, inside);
     // One hour without an origin leaves the account's split that day unknown.
     if (hour.origin === undefined) whole.add(hour.accountKey);
     else add(`${hour.accountKey}\u0000${hour.origin}`, hour.costUsd, hour.tokens, inside);
   }
   return (accountKey, origin) => {
+    if (origin === OTHER_ACCOUNTS) {
+      const sum = sums.get(`${accountKey}\u0000${OTHER_ACCOUNTS}`);
+      if (sum === undefined) return null;
+      if (sum.cost > 0) return sum.costIn / sum.cost;
+      return sum.tokens > 0 ? sum.tokensIn / sum.tokens : null;
+    }
     const sum = sums.get(whole.has(accountKey) ? accountKey : `${accountKey}\u0000${origin}`);
     if (sum === undefined) return null;
     if (sum.cost > 0) return sum.costIn / sum.cost;
@@ -377,6 +395,7 @@ interface MutableSubscription {
   label: string | null;
   identity: UsageAccountIdentityRule;
   readonly machines: Map<string, { app: ShareTotals; native: ShareTotals; unsplit: ShareTotals }>;
+  otherAccounts: ShareTotals;
   readonly holders: Set<string>;
   readonly hours: Map<number, { costUsd: number; tokens: number }>;
   hoursSinceMs: number | null;
@@ -402,6 +421,7 @@ export function mergeMachineShare(
         label: null,
         identity: "recorded",
         machines: new Map(),
+        otherAccounts: ZERO,
         holders: new Set(),
         hours: new Map(),
         hoursSinceMs: null,
@@ -471,6 +491,24 @@ export function mergeMachineShare(
         ...totals,
       });
     }
+    for (const cell of (report.otherAccounts ?? []).flatMap((other) => other.cells)) {
+      if (cell.source !== undefined && usable[cell.source] === false) continue;
+      if (cell.day < options.sinceDay || cell.day > options.untilDay) continue;
+      let kept = 1;
+      if (cut !== null && cell.day === options.sinceDay) {
+        const share = firstDay === null ? null : firstDay(cell.accountKey, OTHER_ACCOUNTS);
+        if (share === null) subscription(cell.accountKey).firstDayWhole = true;
+        else kept = share;
+      }
+      if (kept <= 0) continue;
+      const entry = subscription(cell.accountKey);
+      entry.otherAccounts = plus(entry.otherAccounts, {
+        costUsd: cell.costUsd * kept,
+        tokens: cell.tokens * kept,
+        requests: cell.requests * kept,
+        unpricedRequests: cell.unpricedRequests * kept,
+      });
+    }
     for (const account of report.accounts) {
       const entry = subscriptions.get(account.accountKey);
       if (account.signedIn) subscription(account.accountKey).holders.add(input.machineId);
@@ -531,7 +569,14 @@ export function mergeMachineShare(
     );
     const total = machines.reduce((sum, machine) => plus(sum, machine.total), ZERO);
     // An account nobody holds any more and nobody used in the period is not shown.
-    if (total.requests === 0 && total.tokens === 0 && entry.holders.size === 0) continue;
+    if (
+      total.requests === 0 &&
+      total.tokens === 0 &&
+      entry.otherAccounts.requests === 0 &&
+      entry.otherAccounts.tokens === 0 &&
+      entry.holders.size === 0
+    )
+      continue;
     const hours = [...entry.hours]
       .map(([hourStartMs, hour]) => ({ hourStartMs, ...hour }))
       .sort((a, b) => a.hourStartMs - b.hourStartMs);
@@ -543,6 +588,7 @@ export function mergeMachineShare(
       unknown: isUnknownUsageAccountKey(entry.accountKey),
       identity: entry.identity,
       total,
+      otherAccounts: entry.otherAccounts,
       machines,
       silentHolders: [...entry.holders]
         .filter((machineId) => silent.has(machineId))
@@ -591,8 +637,8 @@ export function recordedHours(subscription: SubscriptionShare): readonly Recorde
 /** One part of a subscription's bar. */
 export interface ShareSegment {
   readonly key: string;
-  readonly kind: ShareOrigin | "outside";
-  /** Null for the outside estimate. */
+  readonly kind: ShareOrigin | "outside" | typeof OTHER_ACCOUNTS;
+  /** Null for the outside estimate and other accounts. */
   readonly machineId: string | null;
   /** In the measure asked for; null when the outside part has no rate to convert with. */
   readonly value: number | null;
@@ -608,7 +654,9 @@ function measurePerPoint(
 ): number | null {
   if (estimate === null || estimate.kind !== "estimate" || !estimate.detected) return null;
   if (estimate.explainedPoints <= 0) return null;
-  const recorded = measureOf(subscription.total, measure);
+  // The recorded hours that explain the points include other accounts' use.
+  const recorded =
+    measureOf(subscription.total, measure) + measureOf(subscription.otherAccounts, measure);
   return recorded > 0 ? recorded / estimate.explainedPoints : null;
 }
 
@@ -635,6 +683,10 @@ export function shareSegments(
         });
       }
     }
+  }
+  const others = measureOf(subscription.otherAccounts, measure);
+  if (others > 0) {
+    parts.push({ key: OTHER_ACCOUNTS, kind: OTHER_ACCOUNTS, machineId: null, value: others });
   }
   const recorded = parts.reduce((sum, part) => sum + (part.value ?? 0), 0);
   const perPoint = measurePerPoint(subscription, measure, estimate);

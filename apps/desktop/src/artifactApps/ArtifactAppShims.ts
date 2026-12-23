@@ -23,6 +23,7 @@ import * as Electron from "electron";
 
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import { isExtraAccount } from "../accounts/accountRole.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
@@ -441,7 +442,8 @@ const make = Effect.gen(function* () {
       ),
     ),
   );
-  yield* Effect.forkScoped(start);
+  // Launchers of installed pages connect to the main account's process, one server a computer.
+  if (!isExtraAccount) yield* Effect.forkScoped(start);
 });
 
 /** Starts the shim server on macOS when this build can make shim launchers; nothing elsewhere. */

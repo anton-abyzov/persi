@@ -1,5 +1,6 @@
 import type {
   DesktopArtifactAppPowerEvent,
+  DesktopAccountsState,
   DesktopBridge,
   DesktopLiveAgentBridge,
   DesktopLiveAgentResult,
@@ -787,6 +788,38 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return () => {
       ipcRenderer.removeListener(IpcChannels.CONNECT_SIGN_IN_STATE_CHANNEL, wrappedListener);
     };
+  },
+  accounts: {
+    getState: () => ipcRenderer.invoke(IpcChannels.ACCOUNTS_GET_STATE_CHANNEL),
+    onState: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, state: unknown) => {
+        listener(state as DesktopAccountsState);
+      };
+      ipcRenderer.on(IpcChannels.ACCOUNTS_STATE_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IpcChannels.ACCOUNTS_STATE_CHANNEL, wrappedListener);
+      };
+    },
+    switchTo: (accountId) => ipcRenderer.invoke(IpcChannels.ACCOUNTS_SWITCH_CHANNEL, accountId),
+    add: () => ipcRenderer.invoke(IpcChannels.ACCOUNTS_ADD_CHANNEL),
+    claim: (profile, previousOwner) =>
+      ipcRenderer.invoke(IpcChannels.ACCOUNTS_CLAIM_CHANNEL, { profile, previousOwner }),
+    signedOut: () => ipcRenderer.invoke(IpcChannels.ACCOUNTS_SIGNED_OUT_CHANNEL),
+    remove: (accountId) => ipcRenderer.invoke(IpcChannels.ACCOUNTS_REMOVE_CHANNEL, accountId),
+    signOutAll: () => ipcRenderer.invoke(IpcChannels.ACCOUNTS_SIGN_OUT_ALL_CHANNEL),
+    onSignOut: (listener) => {
+      const wrappedListener = () => listener();
+      ipcRenderer.on(IpcChannels.ACCOUNTS_SIGN_OUT_CHANNEL, wrappedListener);
+      // Asked while no window was open, or before this one listened.
+      void ipcRenderer
+        .invoke(IpcChannels.ACCOUNTS_SIGN_OUT_PENDING_CHANNEL)
+        .then((pending: unknown) => {
+          if (pending === true) listener();
+        });
+      return () => {
+        ipcRenderer.removeListener(IpcChannels.ACCOUNTS_SIGN_OUT_CHANNEL, wrappedListener);
+      };
+    },
   },
   onSnapShotEvent: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, event: unknown) => {
