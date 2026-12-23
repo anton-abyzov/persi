@@ -87,13 +87,18 @@ const syncGit: SyncGit = (cwd, args, options) =>
  * `refs/remotes/origin/HEAD`), or null when it is not known. A local read, no network.
  */
 async function originDefaultBranch(cwd: string): Promise<string | null> {
-  const head = await read(syncGit, cwd, [
-    "symbolic-ref",
-    "--short",
-    "refs/remotes/origin/HEAD",
-  ]).catch(() => null);
+  // The full ref: the short form would also read `refs/heads/origin/main` as `origin/main`.
+  const head = await read(syncGit, cwd, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]).catch(
+    () => null,
+  );
   if (head === null || !head.ok) return null;
-  return head.text.startsWith("origin/") && head.text.length > "origin/".length ? head.text : null;
+  const tracking = "refs/remotes/";
+  const ref = head.text;
+  return ref.startsWith(`${tracking}origin/`) &&
+    ref.length > `${tracking}origin/`.length &&
+    !ref.includes("\n")
+    ? ref.slice(tracking.length)
+    : null;
 }
 
 export const make = Effect.gen(function* () {
@@ -136,6 +141,10 @@ export const make = Effect.gen(function* () {
     }
     const paths = keepUpPaths(fetched.repositories, originDefaults);
     if (paths.length === 0 || fetched.fetchId === undefined) return;
+    // A fetch can take minutes. The setting is read again, so turning it off meanwhile
+    // leaves every checkout where it is.
+    const now = yield* serverSettings.getSettings;
+    if (!resolveProjectSettings(now, projectId).settings.keepCheckoutsCurrent) return;
     const run = yield* sync.run({
       projectId,
       fetchId: fetched.fetchId,

@@ -180,15 +180,20 @@ export async function syncRepositories(
   for (const path of relativePaths) if (!(await staging.has(path))) listed.push(path);
   for (const path of listed.slice(0, PROJECT_SYNC_MAX_REPOSITORIES)) {
     const cwd = path === "." ? root : NodePath.join(root, ...path.split("/"));
+    // Read only as a checkout whose top level Git names is this very folder: anything
+    // else would read, and could move, another repository under this path. Asked first:
+    // in a folder Git reads through to the repository above, "is it a linked worktree"
+    // would be answered for that repository, and the folder dropped instead of said.
+    const own = path === "." || (await gitFolders(git, cwd).catch(() => null)) !== null;
+    if (!own) {
+      out.push({ path, cwd, unread: true });
+      continue;
+    }
     const linked = path === "." ? false : await isLinkedWorktree(git, cwd);
     if (linked === true) continue;
-    // Read only as a checkout whose top level Git names is this very folder: anything
-    // else would read, and could move, another repository under this path.
-    const own =
-      path === "." || linked === null || (await gitFolders(git, cwd).catch(() => null)) !== null;
     // Git did not say what the folder is: it is neither dropped nor taken for a
     // repository to move. It is listed as unread, and the others are read as ever.
-    out.push(linked === null || !own ? { path, cwd, unread: true } : { path, cwd });
+    out.push(linked === null ? { path, cwd, unread: true } : { path, cwd });
   }
   return out;
 }

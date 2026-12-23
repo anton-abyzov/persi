@@ -213,7 +213,9 @@ export function machineSyncFact(input: {
       continue;
     }
     const difference: MachineRowText | null =
-      a.branch && b.branch && a.branch !== b.branch
+      // Null is a detached HEAD, which is another branch than any named one. Undefined is
+      // a status from before branches were sent, which says nothing.
+      a.branch !== undefined && b.branch !== undefined && a.branch !== b.branch
         ? { text: "Other branch" }
         : a.head === null || a.head !== b.head
           ? { text: "Other commit" }

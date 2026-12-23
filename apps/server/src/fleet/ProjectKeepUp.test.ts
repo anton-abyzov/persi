@@ -316,6 +316,28 @@ describe("the setting and the rounds (2002 AC-08, AC-09)", () => {
     }).pipe(Effect.provide(layerFor([project(projectA, f.b)], { keepCheckoutsCurrent: false })));
   });
 
+  it.effect("moves nothing when the setting is turned off while the round fetches", () => {
+    const f = checkouts();
+    const tip = publish(f, "app.ts", "export const a = 2;\n");
+    const before = snapshot(f.b);
+    let reads = 0;
+    let onRead = () => {};
+    return Effect.gen(function* () {
+      const settings = yield* Settings.ServerSettingsService;
+      const job = yield* ProjectKeepUp.make;
+      // The second read of the projects is Sync's own, at the start of its fetch.
+      onRead = () => {
+        reads += 1;
+        if (reads === 2) Effect.runFork(settings.updateSettings({ keepCheckoutsCurrent: false }));
+      };
+      expect(yield* job.round).toBe(true);
+      expect((yield* settings.getSettings).keepCheckoutsCurrent).toBe(false);
+      // Fetched, and left where it was.
+      expect(git(f.b, "rev-parse", "origin/main")).toBe(tip);
+      expect(snapshot(f.b)).toEqual(before);
+    }).pipe(Effect.provide(layerFor([project(projectA, f.b)], ON, () => onRead())));
+  });
+
   it.effect("follows the project's own setting over the machine's", () => {
     const on = checkouts();
     const off = checkouts();

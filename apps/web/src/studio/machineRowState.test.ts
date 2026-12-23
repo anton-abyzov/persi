@@ -176,6 +176,13 @@ describe("machineSyncFact", () => {
       "Other branch",
     ],
     [
+      "a detached HEAD at the same commit is another branch",
+      one,
+      status([repo(".", { branch: null })]),
+      "differs",
+      "Other branch",
+    ],
+    [
       "the other machine's uncommitted files, one repository",
       one,
       status([repo(".", { clean: false, uncommitted: 3 })]),

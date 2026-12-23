@@ -116,8 +116,8 @@ Uncommitted files are a note on the row of the machine that has them, for exampl
 **Only the project folder was checked**, in the warning colour, means the nested
 repositories were not compared. The scan of a machine's folder was cut short, or
 the other machine runs an older Persi that lists only the project folder. Update
-that machine, then open the menu again. **Could not compare** is the other warning:
-a repository could not be read.
+that machine, then open the menu again. **Could not compare**, in the muted style,
+means a repository could not be read.
 
 ## Keep checkouts up to date
 
