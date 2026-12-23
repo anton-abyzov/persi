@@ -8,9 +8,11 @@ import {
   SunriseIcon,
   TimerIcon,
   PuzzleIcon,
+  SnowflakeIcon,
 } from "lucide-react";
-import { useTx } from "../../i18n";
+import { useLocale, useTx } from "../../i18n";
 import { useModsStore } from "../../mods/modsStore";
+import { winterSeasonLastDay } from "../../mods/scenes/season";
 import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 
@@ -28,6 +30,7 @@ export function StarterMod({
   onDisable: () => void;
 }) {
   const tx = useTx();
+  const locale = useLocale();
   const items = new Map([
     [
       "quota-gauge",
@@ -79,6 +82,22 @@ export function StarterMod({
         icon: TimerIcon,
         title: tx("Focus timer"),
         detail: tx("Start a 25-minute focus session and track the time left in the sidebar."),
+      },
+    ],
+    [
+      "new-year",
+      {
+        icon: SnowflakeIcon,
+        title: tx("New Year mode"),
+        detail: tx(
+          "A Santa hat on the logo, falling snow, and lights on the coordinator’s input. Ends after {date}.",
+          {
+            date: winterSeasonLastDay().toLocaleDateString(locale, {
+              month: "long",
+              day: "numeric",
+            }),
+          },
+        ),
       },
     ],
   ]);

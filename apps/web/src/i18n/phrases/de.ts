@@ -23,6 +23,7 @@ import { writingStyleDe } from "./writingStyle/de";
 import { deviceStepsDe } from "./deviceSteps/de";
 import { previewUnreachableDe } from "./previewUnreachable/de";
 import { guidedAddDe } from "./guidedAdd/de";
+import { newYearDe } from "./newYear/de";
 import { starNoticeDe } from "./starNotice/de";
 import { allowedDevicesDe } from "./allowedDevices/de";
 import { phoneInstallsDe } from "./phoneInstalls/de";
@@ -47,6 +48,7 @@ export const de: PhraseCatalog = {
   ...deviceStepsDe,
   ...previewUnreachableDe,
   ...guidedAddDe,
+  ...newYearDe,
   ...starNoticeDe,
   ...allowedDevicesDe,
   ...phoneInstallsDe,

@@ -1,7 +1,15 @@
 // Regenerate after updating a starter. Keep both files as text, never import mod code.
 import * as NodeFS from "node:fs";
 
-const names = ["quota-gauge", "needs-me", "pr-radar", "headroom", "morning-brief", "focus-timer"];
+const names = [
+  "quota-gauge",
+  "needs-me",
+  "pr-radar",
+  "headroom",
+  "morning-brief",
+  "focus-timer",
+  "new-year",
+];
 const starters = names.map((name) => {
   const folder = new URL("../../examples/mods/" + name + "/", import.meta.url);
   return {

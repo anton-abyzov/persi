@@ -23,6 +23,7 @@ import { writingStyleRu } from "./writingStyle/ru";
 import { deviceStepsRu } from "./deviceSteps/ru";
 import { previewUnreachableRu } from "./previewUnreachable/ru";
 import { guidedAddRu } from "./guidedAdd/ru";
+import { newYearRu } from "./newYear/ru";
 import { starNoticeRu } from "./starNotice/ru";
 import { allowedDevicesRu } from "./allowedDevices/ru";
 import { phoneInstallsRu } from "./phoneInstalls/ru";
@@ -47,6 +48,7 @@ export const ru: PhraseCatalog = {
   ...deviceStepsRu,
   ...previewUnreachableRu,
   ...guidedAddRu,
+  ...newYearRu,
   ...starNoticeRu,
   ...allowedDevicesRu,
   ...phoneInstallsRu,
