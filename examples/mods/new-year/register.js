@@ -4,7 +4,7 @@
 export function register(on) {
   const DAY = 86_400_000;
   let shown = true;
-  let year = new Date().getFullYear();
+  let today = new Date().toDateString();
 
   // Whole local days, so a clock change does not shift the count.
   const daysLeft = (now) =>
@@ -34,9 +34,12 @@ export function register(on) {
     show($);
     setInterval(() => {
       const now = new Date();
-      if (now.getFullYear() !== year) {
-        year = now.getFullYear();
-        if (shown && now.getMonth() === 0) $.ui.toast(`Happy New Year ${year}!`);
+      if (now.toDateString() !== today) {
+        today = now.toDateString();
+        if (shown && now.getMonth() === 0 && now.getDate() === 1) {
+          $.ui.toast(`Happy New Year ${now.getFullYear()}!`);
+        }
+        $.ui.redraw("new-year");
       }
       $.ui.status(shown ? greeting(now) : undefined);
     }, 60_000);
