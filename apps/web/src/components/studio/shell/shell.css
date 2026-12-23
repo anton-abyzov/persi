@@ -1257,20 +1257,67 @@ html.dark[data-theme-id=""] [data-app-sidebar] {
   font-size: var(--text-sm);
 }
 .sws-topbar {
-  container: sws-topbar / inline-size;
+  position: relative;
   gap: 8px;
   border-bottom: 0;
 }
-/* The coordinator column narrows when a thread panel opens beside it, whatever the
-   window width: its labels fold by the column, not the viewport. */
-@container sws-topbar (max-width: 480px) {
-  .sws-top-actions .sws-overview-toggle > span:not(.sws-count) {
-    display: none;
-  }
+/* CoordinatorTopBar.tsx sets data-fold to the least level at which the row fits its own
+   pane, whatever the window's width. machineResources.css and artifacts.css fold the pill
+   and Artifacts, first. */
+.sws-topbar .sws-overview-toggle > span {
+  display: inline-flex;
 }
+.sws-topbar:is([data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"], [data-fold="7"])
+  :is(.sws-overview-toggle > span:not(.sws-count), .sws-window-machine-note) {
+  display: none;
+}
+/* The tag's name stays for a screen reader. */
+.sws-topbar:is([data-fold="4"], [data-fold="5"], [data-fold="6"], [data-fold="7"])
+  .sws-project-machine-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.sws-topbar:is([data-fold="4"], [data-fold="5"], [data-fold="6"], [data-fold="7"])
+  [data-thread-artifacts]
+  > span {
+  display: none;
+}
+/* Last, the row tightens and the machine tag is its icon alone, without the chip. */
+.sws-topbar[data-fold="7"],
+.sws-topbar[data-fold="7"] .sws-project-id {
+  gap: 4px;
+}
+.sws-topbar[data-fold="7"] .sws-project-machine {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.sws-top-fold {
+  display: inline-flex;
+  flex: none;
+}
+.sws-top-fold:empty {
+  display: none;
+}
+/* Moved into the More menu: laid out but unseen at the bar's end, so the popover the menu
+   opens for it anchors there. */
+.sws-topbar:is([data-fold="6"], [data-fold="7"]) .sws-top-fold[data-fold-tier="6"],
+.sws-topbar[data-fold="7"] .sws-top-fold[data-fold-tier="7"] {
+  position: absolute;
+  inset-inline-end: max(8px, var(--workspace-native-controls-inset));
+  top: 50%;
+  translate: 0 -50%;
+  visibility: hidden;
+  pointer-events: none;
+}
+/* The box is never narrower than its icon and tags, or they would run under the controls:
+   only the name gives way, to its ellipsis. */
 .sws-project-id {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: 1;
+  min-width: auto;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1297,6 +1344,10 @@ html.dark[data-theme-id=""] [data-app-sidebar] {
   opacity: var(--disabled-opacity);
 }
 .sws-project-id h1 {
+  /* Width 0 keeps the name out of its box's minimum; it still asks for its full width. */
+  flex: 0 1 max-content;
+  width: 0;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1331,6 +1382,7 @@ html.dark[data-theme-id=""] [data-app-sidebar] {
   color: var(--muted-foreground);
 }
 .sws-top-actions {
+  flex: none;
   gap: 2px;
   -webkit-app-region: no-drag;
 }
@@ -1358,11 +1410,6 @@ html.dark[data-theme-id=""] [data-app-sidebar] {
 .sws-top-button[aria-pressed="true"] {
   background: var(--accent);
   color: var(--foreground);
-}
-@media (max-width: 760px) {
-  .sws-top-actions .sws-overview-toggle > span:not(.sws-count) {
-    display: none;
-  }
 }
 
 /* Coordinator model and effort, under the composer. */

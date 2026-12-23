@@ -10,6 +10,7 @@ import type { EnvironmentId } from "@specweave-studio/contracts";
 
 import { MachineResourceLeaderboardView } from "../../src/components/machineResources/MachineResourceLeaderboard";
 import { MachineResourcePillView } from "../../src/components/machineResources/MachineResourcePill";
+import { CoordinatorTopBar } from "../../src/components/studio/shell/CoordinatorTopBar";
 import {
   hotAppSummary,
   hotThreadSummary,
@@ -198,8 +199,10 @@ if (params.get("view") === "by-work") {
   );
 } else {
   root.render(
-    <header className="sws-topbar fixture-bar">
-      <span className="fixture-title">my-app</span>
+    <CoordinatorTopBar>
+      <div className="project-workspace-identity sws-project-id">
+        <h1>my-app</h1>
+      </div>
       <div className="project-header-actions sws-top-actions">
         <MachineResourcePillView
           state={state}
@@ -218,6 +221,6 @@ if (params.get("view") === "by-work") {
           <span>Overview</span>
         </button>
       </div>
-    </header>,
+    </CoordinatorTopBar>,
   );
 }

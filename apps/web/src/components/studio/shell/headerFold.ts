@@ -50,8 +50,19 @@ export function fitHeaderFold(header: HTMLElement): number {
   return level;
 }
 
-/** Keeps the header's `data-fold` in step with its width and its contents. */
-export function useHeaderFold(header: HTMLElement | null): void {
+const THREAD_HEADER_ITEMS =
+  ".sws-thread-head-text, .sws-thread-head-text > *, .sws-thread-head > *";
+
+/**
+ * Keeps a header's `data-fold` in step with its width and its contents. `fit` sets the
+ * level; `items` selects what can change width without the header resizing. The
+ * coordinator's top bar passes its own (CoordinatorTopBar.tsx).
+ */
+export function useHeaderFold(
+  header: HTMLElement | null,
+  fit: (header: HTMLElement) => number = fitHeaderFold,
+  items: string = THREAD_HEADER_ITEMS,
+): void {
   useLayoutEffect(() => {
     if (!header) return;
     let queued = false;
@@ -61,17 +72,14 @@ export function useHeaderFold(header: HTMLElement | null): void {
       // A microtask still runs before the frame paints, so the first frame already fits.
       queueMicrotask(() => {
         queued = false;
-        if (header.isConnected) fitHeaderFold(header);
+        if (header.isConnected) fit(header);
       });
     };
-    fitHeaderFold(header);
+    fit(header);
     const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     const observeItems = () => {
       resize?.observe(header);
-      for (const item of header.querySelectorAll(
-        ".sws-thread-head-text, .sws-thread-head-text > *, .sws-thread-head > *",
-      ))
-        resize?.observe(item);
+      for (const item of header.querySelectorAll(items)) resize?.observe(item);
     };
     observeItems();
     // A count, a chip or a panel toggle can appear without the header resizing.
@@ -89,7 +97,7 @@ export function useHeaderFold(header: HTMLElement | null): void {
       mutations?.disconnect();
       document.fonts?.removeEventListener("loadingdone", measure);
     };
-  }, [header]);
+  }, [header, fit, items]);
 }
 
 /** The subagents chip's noun ("2 subagents", "1 workflow, 2 subagents") for its menu item. */
@@ -133,9 +141,10 @@ function returnFocusOnClose(trigger: HTMLElement, fallback: HTMLElement | null) 
 export function foldedHeaderPopovers(
   header: HTMLElement | null,
   returnFocusTo: HTMLElement | null = null,
+  folds: string = ".sws-thread-head-fold",
 ): ThreadMenuOverflowItem[] {
   if (!header) return [];
-  return [...header.querySelectorAll<HTMLElement>(".sws-thread-head-fold")]
+  return [...header.querySelectorAll<HTMLElement>(folds)]
     .filter((fold) => getComputedStyle(fold).visibility === "hidden")
     .flatMap((fold) => {
       const buttons = [...fold.querySelectorAll<HTMLButtonElement>("button")];

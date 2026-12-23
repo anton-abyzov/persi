@@ -12,6 +12,7 @@ const session = NodePath.join(fixture, "session-fixture.ts");
 const remoteWorkers = NodePath.join(fixture, "remote-workers-fixture.ts");
 const stubs = [
   "lib/archivedThreadsState",
+  "lib/machineResourcesState",
   "assets/assetUrls",
   "components/files/AttachmentFilePreview",
   "state/entities",
@@ -30,7 +31,6 @@ const stubs = [
   "studio/projectWorkspace",
   "env",
   "components/settings/useSettingsProjectGroups",
-  "components/WorkspacePageHeader",
   "components/ui/sidebar",
   "components/studio/ProjectModels",
   "hooks/useProviderQuickSetup",

@@ -71,6 +71,11 @@ function pill(tree: ReactTestRenderer) {
   );
 }
 
+/** The wide form's words, or the narrow bar's CPU and RAM values. */
+function shown(button: ReactTestInstance, form: "mr-pill-label" | "mr-pill-compact") {
+  return text(button.find((node) => String(node.props.className).startsWith(form)));
+}
+
 function buttonNamed(tree: ReactTestRenderer, name: string) {
   // The first match: owners are listed by CPU, so the hot one comes first.
   return tree.root.findAll((node) => node.type === "button" && text(node) === name)[0]!;
@@ -111,7 +116,8 @@ describe("MachineResourcePill (AC-09)", () => {
   it("is a quiet meter with cores and the memory metric in its accessible name", async () => {
     const button = pill(await render(quietSummary));
     expect(button.props["data-tone"]).toBe("quiet");
-    expect(text(button)).toBe("8% CPU · 31% RAM");
+    expect(shown(button, "mr-pill-label")).toBe("8% CPU · 31% RAM");
+    expect(shown(button, "mr-pill-compact")).toBe("8%31%");
     expect(button.props["aria-label"]).toBe(
       "Machine resources: 1.4 of 18 cores busy, 39.7 of 128 GB system RAM in use (physical footprint)",
     );
@@ -121,7 +127,7 @@ describe("MachineResourcePill (AC-09)", () => {
     const tree = await render(hotThreadSummary);
     const button = pill(tree);
     expect(button.props["data-tone"]).toBe("hot-persi");
-    expect(text(button)).toBe("Lighthouse Run preview · 12.4 cores");
+    expect(shown(button, "mr-pill-label")).toBe("Lighthouse Run preview · 12.4 cores");
     expect(button.props["aria-label"]).toBe(
       "Machine resources: Character demo with WebGL uses 12.4 of 18 cores",
     );
@@ -197,7 +203,7 @@ describe("MachineResourcePill (AC-09)", () => {
     const tree = await render(hotAppSummary);
     const button = pill(tree);
     expect(button.props["data-tone"]).toBe("hot-other");
-    expect(text(button)).toBe("Google Chrome · 6.0 cores · not Persi");
+    expect(shown(button, "mr-pill-label")).toBe("Google Chrome · 6.0 cores · not Persi");
     expect(button.props["aria-label"]).toContain("not started by Persi");
     await act(() => buttonNamed(tree, "Open leaderboard").props.onClick());
     expect(state.navigate).toHaveBeenCalledWith({

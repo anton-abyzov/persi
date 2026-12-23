@@ -379,7 +379,7 @@ export function ThreadArtifactsMenu(props: {
         }}
       >
         {/* The file stack and "in this thread" set it apart from the project's Artifacts. */}
-        <Tip label={tx("Artifacts in this thread")}>
+        <Tip label={`${tx("Artifacts in this thread")} (${visible})`}>
           <PopoverTrigger
             render={
               <Button
