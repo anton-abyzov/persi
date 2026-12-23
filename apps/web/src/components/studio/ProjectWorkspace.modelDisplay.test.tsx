@@ -131,6 +131,17 @@ describe("ProjectWorkspace actual coordinator picker", () => {
   });
 });
 
+describe("ProjectWorkspace coordinator pick held by the snapshot alone", () => {
+  it("still reads a run on another model as off the saved pick", async () => {
+    setup(running);
+    // The live project carries no settings yet; the project read does.
+    Object.assign(state.project, { workspaceSettings: undefined });
+    await render();
+    expect(modelButton()?.textContent).toContain("Copilot");
+    expect(container.querySelector('[data-model-state="fallback"]')).not.toBeNull();
+  });
+});
+
 describe("ProjectWorkspace coordinator picker wiring", () => {
   it("passes the limit reason and the way back to the picker while the limit holds", async () => {
     setup(running);

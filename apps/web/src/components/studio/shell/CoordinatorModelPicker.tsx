@@ -526,6 +526,13 @@ export function CoordinatorModelPicker(props: {
                       providers={providers}
                       modelOptionsByInstance={options}
                       coordinator={value ?? current}
+                      status={stateHeader}
+                      runningNow={
+                        value &&
+                        (value.instanceId !== current.instanceId || value.model !== current.model)
+                          ? label.full
+                          : null
+                      }
                       onChooseCoordinator={openPicker}
                       threads={props.threads!}
                       machines={props.machines ?? []}
