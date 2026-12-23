@@ -1,4 +1,4 @@
-import { withClaudeFast } from "@specweave-studio/shared/claudeFastMode";
+import { withoutRowClaudeFast } from "@specweave-studio/shared/claudeFastMode";
 import {
   type ModelSelection,
   ProviderInstanceId,
@@ -112,7 +112,10 @@ export function routineOrder(
     seen.add(key);
     // A routine runs unattended on the plan, so a row's credit-billed Claude Fast stays behind.
     choices.push(
-      withClaudeFast(withoutTrackUltracode(withRunnableTrackOptions(row, providers)), false),
+      withoutRowClaudeFast(
+        withoutTrackUltracode(withRunnableTrackOptions(row, providers)),
+        providers,
+      ),
     );
   }
   return choices;

@@ -158,12 +158,17 @@ export function carryModelOptions(input: {
   // A `fastMode` switch can bill extra, so only a choice made on the same provider turns it on.
   const choseFastMode = fastMode?.value === true && input.sameDriver !== false;
   const wantsFast = fastMode?.value === true || handled.has("serviceTier");
+  // A tier held from an earlier Codex model is not a speed this thread was just running at.
+  const ranFast =
+    fastMode?.value === true ||
+    !input.previousDescriptors ||
+    input.previousDescriptors.some((descriptor) => descriptor.id === "serviceTier");
   let fastStartsOff: true | undefined;
   if (wantsFast) {
     const nextTier = fastTierChoice(next, wantsUltrafast);
     if (hasBoolean(next, "fastMode")) {
       if (choseFastMode) options.push({ id: "fastMode", value: true });
-      else fastStartsOff = true;
+      else if (ranFast) fastStartsOff = true;
     } else if (nextTier) {
       options.push({ id: nextTier.optionId, value: nextTier.value });
       if (

@@ -113,6 +113,17 @@ describe("carryModelOptions", () => {
     expect(carried.dropped).toEqual([]);
   });
 
+  it("says nothing about Fast when a held Codex tier meets another Claude model", () => {
+    const carried = carryModelOptions({
+      previous: [{ id: "serviceTier", value: "priority" }],
+      previousDescriptors: CLAUDE,
+      nextDescriptors: CLAUDE,
+      sameDriver: true,
+    });
+    expect(carried.options).toEqual([]);
+    expect(describeCarriedOptions(carried, "Claude Fable 5.2")).toBeNull();
+  });
+
   it("keeps Extra High when a legacy Ultracode effort moves to a model without it", () => {
     const legacy: ReadonlyArray<ProviderOptionDescriptor> = [
       {

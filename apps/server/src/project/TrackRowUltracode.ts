@@ -5,6 +5,7 @@ import {
   type TaskClass,
   OrchestratorMcpFailure,
 } from "@specweave-studio/contracts";
+import { withClaudeFast } from "@specweave-studio/shared/claudeFastMode";
 import {
   fitModelSpeed,
   requestedCodexSpeed,
@@ -48,12 +49,13 @@ export const namedLaunchOnTrackRow = Effect.fn("project.namedLaunchOnTrackRow")(
     input.fitSpeed === true ? fitModelSpeed(input.selection, providers) : input.selection;
   if (providers.length === 0) {
     const tier = requestedCodexSpeed(selection.options);
-    if (tier === undefined) return selection;
     if (input.fitSpeed === true) {
+      if (tier === undefined) return withClaudeFast(selection, false);
       const { options, ...rest } = selection;
-      const remaining = options?.filter(({ id }) => id !== "serviceTier");
+      const remaining = options?.filter(({ id }) => id !== "serviceTier" && id !== "fastMode");
       return (remaining?.length ? { ...rest, options: remaining } : rest) as ModelSelection;
     }
+    if (tier === undefined) return selection;
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message: `Codex speed "${tier}" could not be confirmed for ${selection.model}: this machine's model list is unavailable. Launch with Standard or try again.`,

@@ -113,7 +113,7 @@ export function CustomModelEditor({
   const applyPresetId = (descriptor: EditorDescriptor, value: string | null) => {
     if (value === null) return;
     if (value === CUSTOM_ID_VALUE) {
-      updateDescriptor(descriptor.key, { id: "" });
+      updateDescriptor(descriptor.key, { id: "", description: undefined });
       return;
     }
     const preset = presets.find((candidate) => candidate.id === value);
@@ -279,6 +279,9 @@ export function CustomModelEditor({
           <XIcon className="size-3" />
         </Button>
       </div>
+      {descriptor.description ? (
+        <p className="pl-16 text-2xs text-muted-foreground">{descriptor.description}</p>
+      ) : null}
       {descriptor.type === "select" ? (
         <div className="flex flex-col gap-1.5 pl-16">
           {descriptor.choices.map((choice) => renderChoice(descriptor, choice))}

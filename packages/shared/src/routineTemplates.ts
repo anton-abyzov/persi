@@ -5,6 +5,7 @@ import type {
   ServerProvider,
 } from "@specweave-studio/contracts";
 
+import { withoutRowClaudeFast } from "./claudeFastMode.ts";
 import { isPaidModel, modelBilling } from "./modelBilling.ts";
 import {
   PROJECT_MEMORY_CORE_CHARACTER_LIMIT,
@@ -98,11 +99,13 @@ function hasSetOptions(provider: ServerProvider, selection: ModelSelection): boo
  */
 export function routineTemplateModel(
   template: Pick<RoutineTemplate, "modelTier">,
-  coordinator: ModelSelection | null,
+  coordinatorModel: ModelSelection | null,
   providers: ReadonlyArray<ServerProvider> | undefined,
   tiers: ProviderModelTiers | undefined,
 ): RoutineModelChoice {
-  if (coordinator === null) return { kind: "none" };
+  if (coordinatorModel === null) return { kind: "none" };
+  // A routine repeats unattended, so it never inherits Claude's credit-billed Fast mode.
+  const coordinator = withoutRowClaudeFast(coordinatorModel, providers ?? []);
   const provider = providers?.find((entry) => entry.instanceId === coordinator.instanceId);
   const ready = (selection: ModelSelection, note: string | null): RoutineModelChoice => ({
     kind: "ready",

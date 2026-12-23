@@ -296,3 +296,25 @@ describe("routine templates", () => {
         expect(decode(template.suggestedCadence)).toEqual(template.suggestedCadence);
   });
 });
+
+describe("a routine from a coordinator on Claude Fast", () => {
+  it("starts without the credit-billed switch and keeps the rest", () => {
+    const choice = routineTemplateModel(
+      {},
+      {
+        instanceId: "claudeAgent",
+        model: "claude-opus-5-5",
+        options: [
+          { id: "effort", value: "high" },
+          { id: "fastMode", value: true },
+        ],
+      } as never,
+      [{ instanceId: "claudeAgent", driver: "claudeAgent", auth: {}, models: [] }] as never,
+      undefined,
+    );
+    expect(choice).toMatchObject({
+      kind: "ready",
+      selection: { options: [{ id: "effort", value: "high" }] },
+    });
+  });
+});

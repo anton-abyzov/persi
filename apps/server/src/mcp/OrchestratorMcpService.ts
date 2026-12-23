@@ -1264,6 +1264,7 @@ import {
   withTrackEntrySpeed,
 } from "@specweave-studio/shared/codexSpeed";
 import { requestedOptionsRefusal } from "./requestedOptions.ts";
+import { withoutRowClaudeFast } from "@specweave-studio/shared/claudeFastMode";
 import { trackLaunchBaseline, withTrackEntryUltracode } from "@specweave-studio/shared/modelTracks";
 import { forwardedRequestKey, workerFollowUpText } from "../project/workerFollowUp.ts";
 import {
@@ -2481,7 +2482,11 @@ const make = Effect.gen(function* () {
       const decision = yield* routeWorkerTask({
         project: input.project,
         baseline: trackLaunchBaseline(
-          input.baseline.modelSelection,
+          tracks &&
+            input.appPicked &&
+            !input.requested?.options?.some((option) => option.id === "fastMode")
+            ? withoutRowClaudeFast(input.baseline.modelSelection, input.providers)
+            : input.baseline.modelSelection,
           tracks &&
             input.appPicked &&
             !input.baseline.ultracodeFromEffort &&

@@ -79,3 +79,17 @@ export function withTrackEntryClaudeFast<S extends ModelSelection>(
   if (selection.options?.some((option) => option.id === FAST_OPTION)) return selection;
   return offersClaudeFast(selection, providers) ? withClaudeFast(selection, true) : selection;
 }
+
+/**
+ * `selection` without a Claude Fast mode it took from a track row or an earlier
+ * routing pick, where nobody chose it for this run. Another provider's switch
+ * of the same id is left as it is.
+ */
+export function withoutRowClaudeFast<S extends ModelSelection>(
+  selection: S,
+  providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver">>,
+): S {
+  if (!claudeFastOn(selection)) return selection;
+  const provider = providers.find(({ instanceId }) => instanceId === selection.instanceId);
+  return provider?.driver === "claudeAgent" ? withClaudeFast(selection, false) : selection;
+}
