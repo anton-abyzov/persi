@@ -378,6 +378,7 @@ const PROJECT_PAGE_SEARCH_IDS: ReadonlySet<string> = new Set([
   "worktree-submodules",
   "start-from-origin",
   "automatic-pull",
+  "keep-checkouts-current",
   "remove-agent-credits-on-merge",
   "pull-request-merge-method",
   "thread-finish-action",

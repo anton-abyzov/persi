@@ -295,6 +295,7 @@ export const ja: PhraseCatalog = {
   "Reconnect the selected environment to change this setting.":
     "この設定を変更するには、選択した環境に再接続してください。",
   "Refresh upstreams at startup": "起動時にアップストリームを更新",
+  "Keep checkouts up to date": "チェックアウトを最新に保つ",
   "Regular and frontier models": "通常モデルと最先端モデル",
   "Remove agent credits when merging": "マージ時にエージェントのクレジット表記を削除",
   "Resource History": "リソース履歴",
@@ -2123,6 +2124,8 @@ export const ja: PhraseCatalog = {
   "Worktree submodules": "ワークツリーのサブモジュール",
   "startup upstream refresh": "起動時の upstream の更新",
   "Reset startup upstream refresh to off": "起動時の upstream の更新をオフに戻す",
+  "keeping checkouts up to date": "チェックアウトの最新化",
+  "Stop keeping checkouts up to date": "チェックアウトを最新に保つのをやめる",
   "agent credit removal": "エージェントのクレジットの削除",
   "Keep agent credits": "エージェントのクレジットを残す",
   "default merge method": "既定のマージ方法",
@@ -3772,6 +3775,10 @@ export const ja: PhraseCatalog = {
     "Persi の起動時にこのプロジェクトの upstream 参照を取得します。チェックアウトを更新するには Pull を使います。",
   "Fetches upstream refs when Persi starts. Use Pull to update checkouts. Projects can override it.":
     "Persi の起動時に upstream 参照を取得します。チェックアウトを更新するには Pull を使います。プロジェクトで上書きできます。",
+  "Every 15 minutes Persi fetches this project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed.":
+    "Persi は 15 分ごとにこのプロジェクトのリポジトリを取得し、チェックアウトがデフォルトブランチ上にあり、独自の変更やコミットがなく、その中でスレッドが実行されていないときに前へ進めます。マージ、リセット、stash は一切行いません。",
+  "Every 15 minutes Persi fetches each project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed. Projects can override it.":
+    "Persi は 15 分ごとに各プロジェクトのリポジトリを取得し、チェックアウトがデフォルトブランチ上にあり、独自の変更やコミットがなく、その中でスレッドが実行されていないときに前へ進めます。マージ、リセット、stash は一切行いません。プロジェクトで上書きできます。",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets this repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed.":
     "専用の worktree にあるスレッドがキューなしで終了すると、そのブランチはこのリポジトリの既定ブランチを対象にします。マージは必須チェックとブランチ保護を待ち、強制プッシュは一切行いません。",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets the repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed. New projects start on Open PR and auto-merge.":

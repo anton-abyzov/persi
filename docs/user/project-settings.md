@@ -150,8 +150,8 @@ your machine.
 ## Defaults and inheritance
 
 General contains the model and workspace for new threads. Integrations controls agent browser
-access. Source Control contains automatic pull, the default pull request merge method and text
-generation. The same rows edit environment defaults or project overrides depending on the
+access. Source Control contains automatic pull, **Keep checkouts up to date**, the default pull
+request merge method and text generation. The same rows edit environment defaults or project overrides depending on the
 project crumb.
 
 The Project category, shown while a project is selected, holds the project's name, icon, actions,
@@ -225,6 +225,14 @@ Choose an environment default or a project override. The mobile Source control s
 
 Background refresh never moves HEAD, modifies files, or merges branches. Use **Pull** to update a checkout;
 Pull remains fast-forward-only and refuses diverged history. The saved `defaultAutoPull` key remains for compatibility.
+
+**Keep checkouts up to date**, in the same section, is off unless you turn it on. Choose an environment
+default or a project override. While it is on, Persi fetches the project's repositories every 15 minutes
+and moves a checkout forward only when it is on origin's default branch, behind with no commits of its own,
+has no changed or untracked files, and no thread is running in it. It never merges, resets, rebases,
+stashes, switches a branch, commits or pushes; every other checkout is only fetched. A clean checkout open
+in a terminal or editor outside Persi is still moved, which is why the setting can be turned off. See
+[Keep checkouts up to date](./moving-a-project.md#keep-checkouts-up-to-date).
 See [Workspaces, branches and storage](../studio/workspaces-and-consolidation.md) for local mode, worktree costs and cleanup safeguards.
 
 ## Models for one project

@@ -294,6 +294,7 @@ export const ru: PhraseCatalog = {
   "Reconnect the selected environment to change this setting.":
     "Переподключите выбранное окружение, чтобы изменить эту настройку.",
   "Refresh upstreams at startup": "Обновлять upstream при запуске",
+  "Keep checkouts up to date": "Поддерживать рабочие копии в актуальном состоянии",
   "Regular and frontier models": "Обычные и передовые модели",
   "Remove agent credits when merging": "Убирать упоминания агентов при слиянии",
   "Resource History": "История ресурсов",
@@ -2120,6 +2121,9 @@ export const ru: PhraseCatalog = {
   "Worktree submodules": "Подмодули worktree",
   "startup upstream refresh": "обновление upstream при запуске",
   "Reset startup upstream refresh to off": "Сбросить обновление upstream при запуске на «выкл.»",
+  "keeping checkouts up to date": "поддержание рабочих копий в актуальном состоянии",
+  "Stop keeping checkouts up to date":
+    "Перестать поддерживать рабочие копии в актуальном состоянии",
   "agent credit removal": "удаление упоминания агента",
   "Keep agent credits": "Оставлять упоминание агентов",
   "default merge method": "способ слияния по умолчанию",
@@ -3766,6 +3770,10 @@ export const ru: PhraseCatalog = {
     "Загружает upstream-ссылки этого проекта при запуске Persi. Используйте Pull, чтобы обновить рабочую копию.",
   "Fetches upstream refs when Persi starts. Use Pull to update checkouts. Projects can override it.":
     "Загружает upstream-ссылки при запуске Persi. Используйте Pull, чтобы обновить рабочие копии. Проекты могут это переопределить.",
+  "Every 15 minutes Persi fetches this project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed.":
+    "Каждые 15 минут Persi загружает репозитории этого проекта и продвигает рабочую копию вперёд, если она на ветке по умолчанию, в ней нет своих изменений или коммитов и в ней не работает ни один тред. Ничего не сливается, не сбрасывается и не убирается в stash.",
+  "Every 15 minutes Persi fetches each project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed. Projects can override it.":
+    "Каждые 15 минут Persi загружает репозитории каждого проекта и продвигает рабочую копию вперёд, если она на ветке по умолчанию, в ней нет своих изменений или коммитов и в ней не работает ни один тред. Ничего не сливается, не сбрасывается и не убирается в stash. Проекты могут это переопределить.",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets this repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed.":
     "Когда тред в своём worktree завершается и в очереди ничего нет, его ветка нацеливается на ветку по умолчанию этого репозитория. Слияние ждёт обязательных проверок и защиты ветки; ничего не пушится принудительно.",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets the repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed. New projects start on Open PR and auto-merge.":

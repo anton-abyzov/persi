@@ -293,6 +293,7 @@ export const ko: PhraseCatalog = {
   "Reconnect the selected environment to change this setting.":
     "이 설정을 변경하려면 선택한 환경에 다시 연결하세요.",
   "Refresh upstreams at startup": "시작할 때 업스트림 새로 고침",
+  "Keep checkouts up to date": "체크아웃을 최신 상태로 유지",
   "Regular and frontier models": "일반 및 최첨단 모델",
   "Remove agent credits when merging": "병합 시 에이전트 크레딧 표기 제거",
   "Resource History": "리소스 기록",
@@ -2102,6 +2103,8 @@ export const ko: PhraseCatalog = {
   "Worktree submodules": "워크트리 하위 모듈",
   "startup upstream refresh": "시작 시 upstream 새로 고침",
   "Reset startup upstream refresh to off": "시작 시 upstream 새로 고침을 끔으로 재설정",
+  "keeping checkouts up to date": "체크아웃 최신 상태 유지",
+  "Stop keeping checkouts up to date": "체크아웃 최신 상태 유지 중지",
   "agent credit removal": "에이전트 크레딧 제거",
   "Keep agent credits": "에이전트 크레딧 유지",
   "default merge method": "기본 병합 방식",
@@ -3740,6 +3743,10 @@ export const ko: PhraseCatalog = {
     "Persi가 시작될 때 이 프로젝트의 upstream 참조를 가져옵니다. 체크아웃을 업데이트하려면 Pull을 사용하세요.",
   "Fetches upstream refs when Persi starts. Use Pull to update checkouts. Projects can override it.":
     "Persi가 시작될 때 upstream 참조를 가져옵니다. 체크아웃을 업데이트하려면 Pull을 사용하세요. 프로젝트에서 재정의할 수 있습니다.",
+  "Every 15 minutes Persi fetches this project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed.":
+    "Persi는 15분마다 이 프로젝트의 저장소를 가져오고, 체크아웃이 기본 브랜치에 있고 자체 변경이나 커밋이 없으며 그 안에서 실행 중인 스레드가 없을 때 앞으로 이동합니다. 병합, 재설정, stash는 하지 않습니다.",
+  "Every 15 minutes Persi fetches each project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed. Projects can override it.":
+    "Persi는 15분마다 각 프로젝트의 저장소를 가져오고, 체크아웃이 기본 브랜치에 있고 자체 변경이나 커밋이 없으며 그 안에서 실행 중인 스레드가 없을 때 앞으로 이동합니다. 병합, 재설정, stash는 하지 않습니다. 프로젝트에서 재정의할 수 있습니다.",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets this repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed.":
     "자체 worktree의 스레드가 대기열 없이 끝나면 해당 브랜치는 이 저장소의 기본 브랜치를 대상으로 합니다. 병합은 필수 검사와 브랜치 보호를 기다리며, 강제 푸시는 하지 않습니다.",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets the repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed. New projects start on Open PR and auto-merge.":

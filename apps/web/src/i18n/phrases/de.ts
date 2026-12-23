@@ -295,6 +295,7 @@ export const de: PhraseCatalog = {
   "Reconnect the selected environment to change this setting.":
     "Verbinde die ausgewählte Umgebung neu, um diese Einstellung zu ändern.",
   "Refresh upstreams at startup": "Upstreams beim Start aktualisieren",
+  "Keep checkouts up to date": "Checkouts aktuell halten",
   "Regular and frontier models": "Reguläre und Frontier-Modelle",
   "Remove agent credits when merging": "Agenten-Credits beim Mergen entfernen",
   "Resource History": "Ressourcenverlauf",
@@ -2133,6 +2134,8 @@ export const de: PhraseCatalog = {
   "startup upstream refresh": "Upstream-Aktualisierung beim Start",
   "Reset startup upstream refresh to off":
     "Upstream-Aktualisierung beim Start auf Aus zurücksetzen",
+  "keeping checkouts up to date": "Aktuellhalten der Checkouts",
+  "Stop keeping checkouts up to date": "Checkouts nicht mehr aktuell halten",
   "agent credit removal": "Entfernen der Agent-Nennung",
   "Keep agent credits": "Agent-Nennungen behalten",
   "default merge method": "Standard-Merge-Methode",
@@ -3789,6 +3792,10 @@ export const de: PhraseCatalog = {
     "Holt beim Start von Persi die Upstream-Refs dieses Projekts. Verwende Pull, um den Checkout zu aktualisieren.",
   "Fetches upstream refs when Persi starts. Use Pull to update checkouts. Projects can override it.":
     "Holt beim Start von Persi die Upstream-Refs. Verwende Pull, um Checkouts zu aktualisieren. Projekte können das überschreiben.",
+  "Every 15 minutes Persi fetches this project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed.":
+    "Alle 15 Minuten holt Persi die Repositorys dieses Projekts und bringt einen Checkout nach vorn, wenn er auf dem Standard-Branch ist, keine eigenen Änderungen oder Commits hat und kein Thread darin läuft. Nichts wird gemergt, zurückgesetzt oder gestasht.",
+  "Every 15 minutes Persi fetches each project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed. Projects can override it.":
+    "Alle 15 Minuten holt Persi die Repositorys jedes Projekts und bringt einen Checkout nach vorn, wenn er auf dem Standard-Branch ist, keine eigenen Änderungen oder Commits hat und kein Thread darin läuft. Nichts wird gemergt, zurückgesetzt oder gestasht. Projekte können das überschreiben.",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets this repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed.":
     "Wenn ein Thread in seinem eigenen Worktree fertig ist und nichts in der Warteschlange steht, zielt sein Branch auf den Standardbranch dieses Repositorys. Das Mergen wartet auf erforderliche Checks und Branch-Schutz; nichts wird force-gepusht.",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets the repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed. New projects start on Open PR and auto-merge.":

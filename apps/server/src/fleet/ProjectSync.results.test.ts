@@ -31,6 +31,7 @@ import {
 import { runGit } from "./folderTransfer/git.ts";
 import { fetchAll, runSync, type SyncContext, type SyncGit } from "./ProjectSync.ts";
 import { inventoryRepository } from "./ProjectSyncExtras.ts";
+import { readRepositoryStatus } from "./projectSyncFacts.ts";
 import { newFetchRecord } from "./projectSyncRecord.ts";
 
 beforeAll(isolateGit);
@@ -378,5 +379,98 @@ describe("project sync: a level checkout whose state could not be read (P2-37)",
     expect(plan({ ahead: 2 })).toBe("none:not-pushed null");
     expect(plan({ stateUnread: false })).toBe("none:up-to-date null");
     expect(plan({ ahead: 2, stateUnread: false })).toBe("none:not-pushed null");
+  });
+});
+
+describe("project sync: what status says of each checkout (2002 AC-03)", () => {
+  const status = (cwd: string) => readRepositoryStatus(real, { path: ".", cwd });
+
+  it("says a clean checkout on origin's default branch is level with its upstream", async () => {
+    const f = twoMachines();
+    const head = git(f.b, "rev-parse", "HEAD");
+    expect(await status(f.b)).toEqual({
+      path: ".",
+      branch: "main",
+      head,
+      clean: true,
+      uncommitted: 0,
+      upstream: "origin/main",
+      ahead: 0,
+      behind: 0,
+      defaultBranch: true,
+    });
+  });
+
+  it("counts behind and ahead against origin as last fetched, never fetching", async () => {
+    const f = twoMachines();
+    commit(f.a, "app.ts", "export const a = 2;\n");
+    git(f.a, "push", "-q", "origin", "main");
+    // This machine has not fetched: it is level with what it last saw of origin.
+    expect(await status(f.b)).toMatchObject({ ahead: 0, behind: 0 });
+    git(f.b, "fetch", "-q", "origin");
+    expect(await status(f.b)).toMatchObject({
+      clean: true,
+      upstream: "origin/main",
+      ahead: 0,
+      behind: 1,
+      defaultBranch: true,
+    });
+    commit(f.b, "own.ts", "export const own = 1;\n");
+    expect(await status(f.b)).toMatchObject({ clean: true, uncommitted: 0, ahead: 1, behind: 1 });
+  });
+
+  it("counts changed and untracked files", async () => {
+    const f = twoMachines();
+    write(f.b, "app.ts", "export const a = 3;\n");
+    expect(await status(f.b)).toMatchObject({ clean: false, uncommitted: 1, ahead: 0, behind: 0 });
+    write(f.b, "notes.txt", "notes\n");
+    expect(await status(f.b)).toMatchObject({ clean: false, uncommitted: 2 });
+  });
+
+  it("says another branch is not the default one, and counts nothing without an upstream", async () => {
+    const f = twoMachines();
+    const head = git(f.b, "rev-parse", "HEAD");
+    git(f.b, "checkout", "-q", "-b", "feature");
+    expect(await status(f.b)).toEqual({
+      path: ".",
+      branch: "feature",
+      head,
+      clean: true,
+      uncommitted: 0,
+      upstream: null,
+      defaultBranch: false,
+    });
+    git(f.b, "push", "-q", "-u", "origin", "feature");
+    expect(await status(f.b)).toMatchObject({
+      branch: "feature",
+      upstream: "origin/feature",
+      ahead: 0,
+      behind: 0,
+      defaultBranch: false,
+    });
+    git(f.b, "checkout", "-q", "--detach");
+    expect(await status(f.b)).toEqual({
+      path: ".",
+      branch: null,
+      head,
+      clean: true,
+      uncommitted: 0,
+      upstream: null,
+      defaultBranch: false,
+    });
+  });
+
+  it("names no upstream on another remote, and no default when origin's HEAD is unknown", async () => {
+    const f = twoMachines();
+    git(f.b, "remote", "set-head", "origin", "-d");
+    const read = await status(f.b);
+    expect(read).toMatchObject({ branch: "main", upstream: "origin/main", ahead: 0, behind: 0 });
+    expect("defaultBranch" in read).toBe(false);
+    git(f.b, "remote", "add", "mirror", f.remote);
+    git(f.b, "fetch", "-q", "mirror");
+    git(f.b, "branch", "-q", "--set-upstream-to=mirror/main");
+    const mirrored = await status(f.b);
+    expect(mirrored).toMatchObject({ branch: "main", upstream: null, clean: true });
+    expect("ahead" in mirrored || "behind" in mirrored).toBe(false);
   });
 });

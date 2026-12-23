@@ -48,11 +48,13 @@ A linked Git worktree shares the repository's Git object database. It is not ano
 
 Background refresh fetches remote refs; it never updates the checkout or index. **Refresh upstreams at startup** controls the optional startup fetch. Its saved configuration key remains `defaultAutoPull` for compatibility. Regular source-control polling also refreshes remote information.
 
+**Keep checkouts up to date** (Source Control, off unless turned on, per machine and per project) is the one background job that moves a checkout. Every 15 minutes it fetches the project's repositories and fast-forwards a checkout only when it is on origin's default branch, behind with no commits of its own, has no changed or untracked files, and no thread is running in it. It uses Sync's guarded fast-forward and never merges, resets, rebases, stashes, switches a branch, commits or pushes; every other checkout is only fetched. A clean checkout in use by a terminal or editor Persi cannot see is still moved. See [Keep checkouts up to date](../user/moving-a-project.md#keep-checkouts-up-to-date).
+
 Use **Pull** to update the current branch. Persi uses fast-forward-only pull: it does not create an implicit merge commit, reset local work or resolve divergence automatically. If the branch has diverged, inspect the commits and explicitly merge or rebase with the coding agent or Git, then run the relevant tests before publishing or merging a PR. A clean working tree does not prove another agent has stopped using it.
 
 New worktrees normally fetch and start from the selected remote base when **Start from origin** is enabled. Local-only repositories can start from a local ref. The chosen ref matters: Persi does not merge every branch or decide that unrelated work belongs together.
 
-Remote status is a periodically cached view. An unavailable remote can leave old divergence counts visible; those counts are not proof that the latest fetch succeeded. This release's background fetch-only policy prevents those cached counts from automatically changing checkout files. Refresh and confirm the remote before an integration decision.
+Remote status is a periodically cached view. An unavailable remote can leave old divergence counts visible; those counts are not proof that the latest fetch succeeded. Cached counts never change checkout files: background refresh only fetches, and **Keep checkouts up to date** decides from its own fresh fetch. Refresh and confirm the remote before an integration decision.
 
 ## Consolidating completed work
 

@@ -157,12 +157,14 @@ export function ProjectDefaultsSettings({
       : capabilities?.agentBrowserProfile === true;
   });
   const mixedAutoPull = useScopedSettingsMixed(["defaultAutoPull"]);
+  const mixedKeepCurrent = useScopedSettingsMixed(["keepCheckoutsCurrent"]);
   const mixedAgentCredits = useScopedSettingsMixed(["removeAgentCreditsOnMerge"]);
   const mixedMergeMethod = useScopedSettingsMixed(["pullRequestMergeMethod"]);
   const mixedFinishAction = useScopedSettingsMixed(["threadFinishAction"]);
   const mixedStartFromOrigin = useScopedSettingsMixed(["newWorktreesStartFromOrigin"]);
   const startFromOriginWords = useMixedSwitch((c) => c.newWorktreesStartFromOrigin);
   const autoPullWords = useMixedSwitch((c) => c.defaultAutoPull);
+  const keepCurrentWords = useMixedSwitch((c) => c.keepCheckoutsCurrent);
   const agentCreditsWords = useMixedSwitch((c) => c.removeAgentCreditsOnMerge);
   const browserWords = useMixedSwitch((c) => c.enableAgentBrowserAccess);
   const computerWords = useMixedSwitch((c) => c.enableAgentComputerAccess);
@@ -627,6 +629,35 @@ export function ProjectDefaultsSettings({
                 mixedWords={autoPullWords}
                 checked={mixedAutoPull ? false : settings.defaultAutoPull}
                 onCheckedChange={(enabled) => updateSettings({ defaultAutoPull: enabled })}
+              />
+            }
+          />
+          <SettingsRow
+            serverScoped
+            settingKeys={["keepCheckoutsCurrent"]}
+            mixed={mixedKeepCurrent}
+            {...searchableSetting("keep-checkouts-current")}
+            description={
+              isProjectScope
+                ? "Every 15 minutes Persi fetches this project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed."
+                : "Every 15 minutes Persi fetches each project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed. Projects can override it."
+            }
+            resetAction={
+              settings.keepCheckoutsCurrent ? (
+                <SettingResetButton
+                  label={tx("keeping checkouts up to date")}
+                  tooltip={tx("Stop keeping checkouts up to date")}
+                  onClick={() => updateSettings({ keepCheckoutsCurrent: false })}
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                aria-label={tx("Keep checkouts up to date")}
+                mixed={mixedKeepCurrent}
+                mixedWords={keepCurrentWords}
+                checked={mixedKeepCurrent ? false : settings.keepCheckoutsCurrent}
+                onCheckedChange={(enabled) => updateSettings({ keepCheckoutsCurrent: enabled })}
               />
             }
           />
