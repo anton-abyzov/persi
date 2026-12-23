@@ -126,11 +126,12 @@
   height: 14px;
   color: var(--muted-foreground);
 }
-/* Room for "100%", so a reading never moves its neighbours or refolds the bar. */
+/* Room for "100%", so a reading never moves its neighbours or refolds the bar. A short one
+   stays by its own icon. */
 .mr-pill .mr-stat-value {
   display: inline-block;
   min-width: 4.4ch;
-  text-align: end;
+  text-align: start;
 }
 .sws-topbar[data-fold]:not([data-fold="0"]) .mr-pill {
   gap: 5px;

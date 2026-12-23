@@ -1381,6 +1381,11 @@ html.dark[data-theme-id=""] [data-app-sidebar] {
   height: 12px;
   color: var(--muted-foreground);
 }
+.sws-project-machine-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .sws-top-actions {
   flex: none;
   gap: 2px;

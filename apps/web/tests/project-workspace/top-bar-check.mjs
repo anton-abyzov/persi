@@ -202,6 +202,18 @@ function measure() {
     .join(" ");
   const sideways =
     bar.scrollWidth > bar.clientWidth ? [`${bar.scrollWidth - bar.clientWidth}px`] : [];
+  // A value starts by its own icon, never nearer the other one.
+  const strays = [...bar.querySelectorAll(".mr-stat")].filter(visible).filter((stat) => {
+    const text = document.createRange();
+    text.selectNodeContents(stat.querySelector(".mr-stat-value"));
+    const icon = stat.querySelector("svg").getBoundingClientRect();
+    return text.getBoundingClientRect().left - icon.right > 6;
+  }).length;
+  const tag = bar.querySelector(".sws-project-machine-name");
+  const tagCut =
+    tag !== null &&
+    getComputedStyle(tag.parentElement).overflowX !== "visible" &&
+    tag.getBoundingClientRect().right > tag.parentElement.getBoundingClientRect().right;
   const artifacts = bar.querySelector(".sws-artifacts-button");
   const title = bar.querySelector("h1");
   return {
@@ -218,6 +230,8 @@ function measure() {
     unnamed: controls.filter(
       (node) => node.tagName === "BUTTON" && !node.getAttribute("aria-label"),
     ).length,
+    strays,
+    tagCut,
     overlaps,
     outside,
     cut,
@@ -424,6 +438,8 @@ for (const state of results) {
   for (const key of ["overlaps", "outside", "cut", "sideways"])
     check(state[key].length === 0, `${at} ${key}: ${state[key].join("; ")}`);
   check(state.unnamed === 0, `${at}: ${state.unnamed} controls without a name`);
+  check(state.strays === 0, `${at}: a value sits away from its icon`);
+  check(!state.tagCut, `${at}: the machine tag is cut without an ellipsis`);
   // A busy owner's name stands in for the percents only in the wide form.
   if (!(state.scene === "busy-owner" && state.fold === "0"))
     check(state.percents === 2, `${at}: CPU and RAM show "${state.values}"`);
