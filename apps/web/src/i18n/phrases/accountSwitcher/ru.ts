@@ -9,15 +9,9 @@ export const accountSwitcherRu: PhraseCatalog = {
   "Remove an account": "Убрать аккаунт",
   "Sign out of all accounts": "Выйти из всех аккаунтов",
   "Remove {name} from this list?": "Убрать {name} из этого списка?",
-  "{name} signs out and leaves the account list. Its saved machines and drafts stay in this browser, and adding the account again shows them.":
-    "{name} выйдет и пропадёт из списка аккаунтов. Сохранённые машины и черновики останутся в этом браузере и снова появятся, если добавить аккаунт ещё раз.",
-  "{name} signs out and leaves the account list. Its local workspace stays on this computer, and adding the account again opens it.":
-    "{name} выйдет и пропадёт из списка аккаунтов. Локальное рабочее пространство останется на этом компьютере и снова откроется, если добавить аккаунт ещё раз.",
   "Switch to {name}": "Перейти в {name}",
   "Could not switch accounts": "Не удалось сменить аккаунт",
   "That account is no longer on the list.": "Этого аккаунта больше нет в списке.",
-  "The other account did not open. This window stays as it is.":
-    "Другой аккаунт не открылся. Это окно остаётся как есть.",
   "Add a Persi account": "Добавить аккаунт Persi",
   "Sign in with the account to add. This browser keeps each account's machines and drafts apart.":
     "Войдите в аккаунт, который хотите добавить. Этот браузер хранит машины и черновики каждого аккаунта отдельно.",
@@ -34,4 +28,16 @@ export const accountSwitcherRu: PhraseCatalog = {
   "Stay here": "Остаться здесь",
   "Add {email} as its own account": "Добавить {email} как отдельный аккаунт",
   "Add that account": "Добавить этот аккаунт",
+  "{name} signs out and leaves the account list. Its data stays in this browser: adding the account again brings back its saved machines and drafts.":
+    "{name} выйдет и пропадёт из списка аккаунтов. Данные останутся в этом браузере: если добавить аккаунт ещё раз, сохранённые машины и черновики вернутся.",
+  "{name} signs out and leaves the account list. Its data stays on this computer: adding the account again brings back its chats, projects and settings.":
+    "{name} выйдет и пропадёт из списка аккаунтов. Данные останутся на этом компьютере: если добавить аккаунт ещё раз, чаты, проекты и настройки вернутся.",
+  "It did not open. This window stays as it is.": "Он не открылся. Это окно остаётся как есть.",
+  "Opening {name}…": "Открывается {name}…",
+  "Opening a window for the new account…": "Открывается окно для нового аккаунта…",
+  "Adding an account…": "Добавляется аккаунт…",
+  "Could not open {name}": "Не удалось открыть {name}",
+  "Could not add an account": "Не удалось добавить аккаунт",
+  "Sign out of {name}": "Выйти из {name}",
+  "{count} unread in other accounts": "Непрочитанных в других аккаунтах: {count}",
 };

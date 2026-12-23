@@ -86,7 +86,11 @@ import {
   type ScanCache,
 } from "./usageScanCache.ts";
 import type { UsageRecord } from "./usageTranscripts.ts";
-import { makeAccountUsageFiles, readOwnedSessionIds } from "./accountUsageShare.ts";
+import {
+  type AccountUsageSplit,
+  makeAccountUsageFiles,
+  readOwnedSessionIds,
+} from "./accountUsageShare.ts";
 import {
   claudeDirMayMatch,
   encodeClaudeProjectDir,
@@ -185,6 +189,8 @@ export interface UsageRecordSource {
 export interface UsageRecordVisitor {
   /** Use the same turn snapshot as the report consuming the transcripts. */
   readonly recordedTurns?: readonly RecordedTurn[];
+  /** The report's own read of the other accounts' files; the scan reads them when absent. */
+  readonly split?: AccountUsageSplit | null;
   /** `sourceIndex` names the folder `onSource` described just before its first record. */
   readonly onRecord: (
     record: UsageRecord,
@@ -990,9 +996,12 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
       rates,
       priceOverrides: createOverrideRateTable(settings.usagePriceOverrides),
       modelAliases: resolveModelAliases(settings.usageModelAliases),
+      // One set for this account's and other accounts' aggregators: a resumed
+      // session's copied records count once, wherever the scan meets them first.
+      seen: new Set<string>(),
     };
     const aggregator = new UsageAggregator(aggregatorOptions);
-    const split = yield* accountSplit;
+    const split = visit?.split !== undefined ? visit.split : yield* accountSplit;
     const otherAggregators = new Map<string, UsageAggregator>();
 
     const turns =

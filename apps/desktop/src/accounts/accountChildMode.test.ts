@@ -48,4 +48,32 @@ describe("account process role", () => {
     expect(child).not.toHaveProperty("NODE_CHANNEL_FD");
     expect(resolveAccountProcessRole({ env: child, hasPipe: true }).role).toBe("child");
   });
+
+  it("opens as the main account when a browser started from an account sends a link", () => {
+    const child = accountChildEnv({
+      env: { PATH: "/bin", STUDIO_PORT: "1" },
+      id: "b1",
+      baseDir: "/main",
+      port: 9001,
+      shown: false,
+      lookProfile: "/profile",
+    });
+    // What the account's process keeps, and so passes on to what it opens.
+    const inherited = {
+      ...child,
+      STUDIO_ACCOUNT_ID: undefined,
+      STUDIO_ACCOUNT_LOOK_PROFILE: undefined,
+    };
+    expect(resolveAccountProcessRole({ env: inherited, hasPipe: false })).toEqual({
+      role: "hub",
+      env: {
+        STUDIO_HOME: undefined,
+        STUDIO_PORT: "1",
+        SPECWITHCODE_DISABLE_AUTO_UPDATE: undefined,
+        SPECWITHCODE_TERMINAL_PATH: undefined,
+        SPECWEAVE_STUDIO_HOME_ID: undefined,
+        STUDIO_ACCOUNT_HUB_ENV: undefined,
+      },
+    });
+  });
 });

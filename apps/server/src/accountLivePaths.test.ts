@@ -55,6 +55,12 @@ describe("live paths of the other account homes", () => {
     publishLivePaths(root, [], NOW);
     expect(readOtherHomesLivePaths(b2, NOW)).toEqual({ ok: true, livePaths: [] });
 
+    // Stale while b2's server runs.
+    const record = { pid: process.pid };
+    NodeFS.writeFileSync(
+      NodePath.join(b2, "userdata", "server-runtime.json"),
+      JSON.stringify(record),
+    );
     expect(readOtherHomesLivePaths(root, NOW + LIVE_PATHS_STALE_MS).ok).toBe(false);
     NodeFS.writeFileSync(NodePath.join(root, "accounts", "live-paths", "b2.json"), "{");
     expect(readOtherHomesLivePaths(root, NOW).ok).toBe(false);
@@ -104,5 +110,40 @@ describe("live paths of the other account homes", () => {
     expect(otherHomeUses(others, worktree, false)).toBe(true);
     expect(otherHomeUses(others, NodePath.join(project, "wt", "b"), false)).toBe(false);
     expect(otherHomeUses({ ok: false, reason: "unknown" }, worktree, false)).toBe(true);
+  });
+
+  it("publishes the real path of a linked folder, which other homes' candidates use", () => {
+    const root = makeRoot(["b2"]);
+    const real = NodePath.join(root, "volume", "wt");
+    NodeFS.mkdirSync(NodePath.join(real, "feat-x"), { recursive: true });
+    const link = NodePath.join(root, "worktrees");
+    NodeFS.symlinkSync(real, link);
+    publishLivePaths(
+      NodePath.join(root, "accounts", "b2"),
+      [{ paths: [NodePath.join(link, "feat-x")], owner: "thread t1" }],
+      NOW,
+    );
+    const others = readOtherHomesLivePaths(root, NOW);
+    expect(otherHomeUses(others, NodePath.join(NodeFS.realpathSync(real), "feat-x"), false)).toBe(
+      true,
+    );
+  });
+
+  it("trusts a stale list of an extra account whose server is not running", () => {
+    const root = makeRoot(["b2"]);
+    const b2 = NodePath.join(root, "accounts", "b2");
+    publishLivePaths(b2, clone(root), NOW);
+    const later = NOW + LIVE_PATHS_STALE_MS;
+    // No runtime record: b2 stopped and cannot have changed what it keeps.
+    expect(readOtherHomesLivePaths(root, later)).toMatchObject({ ok: true });
+    // A record naming a live process: b2 runs and has not published.
+    const record = NodePath.join(b2, "userdata", "server-runtime.json");
+    NodeFS.writeFileSync(record, JSON.stringify({ pid: process.pid }));
+    expect(readOtherHomesLivePaths(root, later).ok).toBe(false);
+    NodeFS.writeFileSync(record, "{");
+    expect(readOtherHomesLivePaths(root, later).ok).toBe(false);
+    // The main account may be the installed service: its stale list never counts.
+    publishLivePaths(root, [], NOW);
+    expect(readOtherHomesLivePaths(b2, later).ok).toBe(false);
   });
 });

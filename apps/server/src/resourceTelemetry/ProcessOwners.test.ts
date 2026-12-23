@@ -327,6 +327,35 @@ describe("other Persi accounts on this computer", () => {
     assert.strictEqual(owners.get(410)?.ownerId, "persi");
     assert.strictEqual(owners.get(430)?.ownerId, "persi");
   });
+
+  it("account b puts the installed service's server and its helpers on the main account", () => {
+    const RUNTIME = "/Users/me/.specwithcode/runtime/node";
+    const serviceTree = [
+      row(1, 0, { name: "launchd", start: 0 }),
+      row(600, 1, { name: "node", start: T0, meta: { exePath: RUNTIME } }),
+      row(610, 600, { name: "resource-monitor", start: T0 + 10 }),
+      row(620, 600, { name: "mcp-server", start: T0 + 20 }),
+      // A later process that reused a pid the record names.
+      row(700, 1, { name: "node", start: T0 + 60_000, meta: { exePath: RUNTIME } }),
+      row(400, 1, { meta: { exePath: APP, homeId: "b" } }),
+      row(410, 400, { meta: { exePath: APP, homeId: "b" } }),
+    ];
+    const owners = attributeProcesses(serviceTree, {
+      roots: [],
+      threads: new Map(),
+      persi: { serverPid: 410, electronMainPid: 400 },
+      accountId: "b",
+      otherServers: [
+        { pid: 600, accountId: "main", startedAtMs: T0 + 500 },
+        { pid: 700, accountId: "main", startedAtMs: T0 + 500 },
+      ],
+    });
+    for (const pid of [600, 610, 620]) {
+      assert.strictEqual(owners.get(pid)?.ownerId, "account:main", `pid ${pid}`);
+    }
+    assert.notStrictEqual(owners.get(700)?.ownerId, "account:main");
+    assert.strictEqual(owners.get(410)?.ownerId, "persi");
+  });
 });
 
 describe("provider runtimes", () => {

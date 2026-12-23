@@ -143,7 +143,11 @@ export function restoreEntry(state: AccountEntries, id: string): AccountEntries 
   const entry = findEntry(state, id);
   if (entry === undefined) return null;
   if (!entry.removed) return state;
-  return canAddEntry(state) ? patchEntry(state, id, { removed: false }) : null;
+  // An open "Add account" keeps its place: its sign-in would go over the limit.
+  const adding = unclaimedEntry(state) === undefined ? 0 : 1;
+  return listedEntries(state).length + adding < MAX_ACCOUNT_ENTRIES
+    ? patchEntry(state, id, { removed: false })
+    : null;
 }
 
 export const signOutEntry = (state: AccountEntries, id: string): AccountEntries =>

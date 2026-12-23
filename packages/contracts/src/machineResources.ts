@@ -146,9 +146,12 @@ export const MachineResourceAccountRow = Schema.Struct({
   uid: Schema.optionalKey(NonNegativeInt),
   /** The account's name or the OS user name. */
   name: Schema.optionalKey(Schema.String),
+  /** Only on the current account's row: another account's address never travels. */
   email: Schema.optionalKey(Schema.String),
   /** The account whose server sent the frame. */
   current: Schema.optionalKey(Schema.Boolean),
+  /** An account whose processes still run but which the app's list no longer has. */
+  removed: Schema.optionalKey(Schema.Boolean),
   /** Read from `ps` (a running average and resident memory), not from the sample. */
   estimate: Schema.optionalKey(Schema.Boolean),
   cpuCores: NonNegativeNumber,

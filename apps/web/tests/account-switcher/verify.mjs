@@ -35,7 +35,31 @@ const browser = await chromium.launch({
   ...(executablePath ? { executablePath } : {}),
 });
 
+// `initials`: each row's avatar letters, so accounts that start alike are told apart.
+// `quick`: the account the one-click avatar opens. `dot`: a gold unread dot on the button.
 const SCENES = {
+  // One account: the menu it always had, plus "Add account" beside Sign out.
+  one: {
+    expect: ["Alex Rivera", "Add account", "Sign out"],
+    reject: ["Accounts", "Sign out of", "Remove an account"],
+    initials: {},
+    plain: true,
+    rows: 0,
+    quick: null,
+    dot: false,
+  },
+  two: {
+    expect: [
+      "Alex at Work",
+      "Needs sign-in",
+      "Sign out of Alex Rivera",
+      "Sign out of all accounts",
+    ],
+    reject: ["Opening"],
+    initials: { main: "AR", a1: "AW" },
+    quick: "a1",
+    dot: false,
+  },
   three: {
     expect: [
       "Accounts",
@@ -45,15 +69,37 @@ const SCENES = {
       "Needs sign-in",
       "side-project@example.com",
       "Add account",
-      "Sign out",
+      "Sign out of Alex Rivera",
       "Remove an account",
       "Sign out of all accounts",
     ],
     reject: ["Up to five accounts. Remove one to add another."],
+    initials: { main: "AR", a1: "AW", a2: "S" },
+    quick: "a1",
+    dot: true,
   },
   full: {
     expect: ["fifth@example.com", "Up to five accounts. Remove one to add another."],
     reject: ["Add account"],
+    initials: { main: "AR", a1: "AW", a2: "S", a3: "FO", a4: "FI" },
+    quick: "a1",
+    dot: true,
+  },
+  opening: {
+    expect: ["Opening Alex at Work…", "Opening…"],
+    reject: [],
+    initials: { main: "AR", a1: "AW", a2: "S" },
+    quick: "a1",
+    dot: true,
+    busy: "a1",
+  },
+  narrow: {
+    expect: ["Alex at Work", "Sign out of Alex Rivera"],
+    reject: [],
+    initials: { main: "AR", a1: "AW" },
+    quick: "a1",
+    dot: false,
+    quickDot: true,
   },
 };
 
@@ -66,27 +112,80 @@ for (const theme of ["light", "dark"]) {
     });
     const errors = [];
     page.on("pageerror", (error) => errors.push(String(error)));
+    const fail = (message) => problems.push(`${theme} ${scene}: ${message}`);
     await page.goto(`${origin}/?scene=${scene}&theme=${theme}`);
-    await page
-      .getByRole("button", { name: /^Account:/ })
-      .first()
-      .waitFor({ timeout: 15_000 });
-    await page
-      .getByRole("button", { name: /^Account:/ })
-      .first()
-      .click();
-    await page.locator("[data-account-rows]").waitFor({ timeout: 5_000 });
+    const button = page.getByRole("button", { name: /^Account:/ }).first();
+    await button.waitFor({ timeout: 15_000 });
+    const closed = await page.evaluate(() => ({
+      quick:
+        document.querySelector("[data-account-quick-switch]")?.dataset.accountQuickSwitch ?? null,
+      quickDot: !!document.querySelector("[data-account-quick-switch] [data-account-unread-dot]"),
+      dot: [...document.querySelectorAll("[data-account-unread-dot]")].some(
+        (dot) => !dot.closest("[data-account-quick-switch]"),
+      ),
+    }));
+    if (closed.quick !== spec.quick) fail(`quick switch ${closed.quick}, want ${spec.quick}`);
+    if (closed.dot !== spec.dot) fail(`button dot ${closed.dot}, want ${spec.dot}`);
+    if (closed.quickDot !== (spec.quickDot ?? false)) fail(`quick switch dot ${closed.quickDot}`);
+    await page.screenshot({
+      path: NodePath.join(output, `account-switcher-${scene}-${theme}-closed.png`),
+      clip: { x: 0, y: 680, width: 420, height: 80 },
+    });
+    await button.click();
+    await page.locator(spec.rows === 0 ? "[data-account-add]" : "[data-account-rows]").waitFor({
+      timeout: 5_000,
+    });
     await page.waitForTimeout(400);
     const text = await page.evaluate(() => document.body.innerText);
     for (const expected of spec.expect) {
-      if (!text.includes(expected)) problems.push(`${theme} ${scene}: missing "${expected}"`);
+      if (!text.includes(expected)) fail(`missing "${expected}"`);
     }
     for (const rejected of spec.reject) {
-      if (text.includes(rejected)) problems.push(`${theme} ${scene}: unexpected "${rejected}"`);
+      if (text.includes(rejected)) fail(`unexpected "${rejected}"`);
     }
-    const current = await page.locator('[data-account-row][aria-current="true"]').count();
-    if (current !== 1) problems.push(`${theme} ${scene}: ${current} current rows, want 1`);
-    if (errors.length) problems.push(`${theme} ${scene}: ${errors.join("; ")}`);
+    const rows = await page.evaluate(() =>
+      [...document.querySelectorAll("[data-account-row]")].map((row) => {
+        const avatar = row.querySelector("[data-account-initials]");
+        return {
+          id: row.dataset.accountRow,
+          initials: avatar?.dataset.accountInitials ?? null,
+          color: avatar?.dataset.machineColor ?? null,
+          busy: row.getAttribute("aria-busy") === "true",
+          current: row.getAttribute("aria-current") === "true",
+        };
+      }),
+    );
+    const current = rows.filter((row) => row.current).length;
+    if (current !== (spec.rows === 0 ? 0 : 1)) fail(`${current} current rows`);
+    const plainAvatar = await page
+      .locator("[data-account-initials]")
+      .first()
+      .getAttribute("data-account-initials");
+    if (spec.plain === true && plainAvatar !== "A") fail(`button avatar ${plainAvatar}, want A`);
+    const hues = await page.locator("[data-machine-color]").count();
+    if (spec.plain === true && hues !== 0) fail(`${hues} hued avatars with one account`);
+    for (const row of rows) {
+      const want = spec.initials[row.id];
+      if (want !== undefined && row.initials !== want)
+        fail(`${row.id} initials ${row.initials}, want ${want}`);
+      if (spec.plain === true && row.color !== null) fail(`${row.id} has a hue with one account`);
+    }
+    const colors = rows.map((row) => row.color).filter((color) => color !== null);
+    if (spec.plain !== true && new Set(colors).size !== rows.length)
+      fail(`hues ${colors.join(",")} are not one per account`);
+    const busy = rows.filter((row) => row.busy).map((row) => row.id);
+    if (busy.join() !== (spec.busy ?? "")) fail(`busy rows ${busy.join()}`);
+    // The menu stays inside the window and its rows never scroll sideways.
+    const box = await page
+      .locator("[data-account-add], [data-account-rows]")
+      .first()
+      .evaluate((node) => {
+        const popup = node.closest("[role=menu]") ?? node;
+        const rect = popup.getBoundingClientRect();
+        return { right: rect.right, overflow: popup.scrollWidth - popup.clientWidth };
+      });
+    if (box.right > 420 || box.overflow > 1) fail(`menu overflows: ${JSON.stringify(box)}`);
+    if (errors.length) fail(errors.join("; "));
     await page.screenshot({
       path: NodePath.join(output, `account-switcher-${scene}-${theme}.png`),
     });

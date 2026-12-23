@@ -114,11 +114,16 @@ const requestDesktopShutdownAndWait = Effect.fn("desktop.lifecycle.requestShutdo
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
     yield* desktopWindow.flushMainWindowBounds;
     yield* afterBoundsFlush;
-    // First, while this process can still end one that hangs.
+    // Beside this process's own shutdown, and joined before the quit, so it can still end an
+    // account that hangs. Homes, servers and pipes are separate.
     const state = yield* DesktopState.DesktopState;
-    yield* (yield* Ref.get(state.accountProcesses)).stop;
-    yield* shutdown.request;
-    yield* shutdown.awaitComplete;
+    yield* Effect.all(
+      [
+        (yield* Ref.get(state.accountProcesses)).stop,
+        shutdown.request.pipe(Effect.andThen(shutdown.awaitComplete)),
+      ],
+      { concurrency: "unbounded", discard: true },
+    );
   },
 );
 

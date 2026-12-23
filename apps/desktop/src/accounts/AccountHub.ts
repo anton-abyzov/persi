@@ -204,7 +204,7 @@ export class AccountHub {
         await this.remove(request.accountId);
         return { _tag: "done" };
       case "sign-out-all":
-        this.signOutAll();
+        await this.signOutAll();
         return { _tag: "done" };
       case "reveal":
         return { _tag: "switched", result: await this.switchTo(from) };
@@ -240,6 +240,7 @@ export class AccountHub {
       await this.deps.own.show(placement);
     } else if (!(await this.showChild(id, placement))) {
       this.deps.log("account window did not open", { account: id });
+      this.closeAbandonedAdd(id);
       return "failed";
     }
     this.shownId = id;
@@ -307,30 +308,52 @@ export class AccountHub {
   }
 
   private async remove(id: string): Promise<void> {
+    // In line with the switches, so none can show the account while it goes.
+    const removal = this.switching.then(() => this.takeOff(id));
+    this.switching = removal.catch(() => undefined);
+    const taken = await removal;
+    if (taken === null) return;
+    await within(taken.signedOut, this.limits.signOutMs, undefined);
+    // Signed in again meanwhile and put back: the process and its sign-in are in use.
+    if (findEntry(this.entries, id)?.removed !== true) return;
+    await this.stopAccount(id);
+    // Also when the account was offline, or its process was not running.
+    await this.deps.forgetSignIn(id);
+  }
+
+  /** Null when nothing is left to do: no such entry, or the main account's. */
+  private async takeOff(id: string): Promise<{ readonly signedOut: Promise<unknown> } | null> {
+    const entry = findEntry(this.entries, id);
+    if (entry === undefined || entry.removed) return null;
     const next = removeEntry(this.entries, id);
-    if (next === this.entries) return;
+    if (next === this.entries) return null;
     const account = this.running.get(id);
     let signedOut: Promise<unknown> = Promise.resolve();
     if (id === MAIN_ACCOUNT_ENTRY_ID) this.deps.own.signOut();
-    else if (account !== undefined && findEntry(this.entries, id)?.signedIn === true) {
+    else if (account !== undefined && entry.signedIn) {
       signedOut = Promise.race([
         new Promise<void>((resolve) => (account.signedOut = resolve)),
         account.exited,
       ]);
       account.process.send({ _tag: "sign-out" });
     }
-    if (this.shownId === id) await this.switchTo(next.activeId);
+    if (this.shownId === id && (await this.performSwitch(next.activeId)) !== "ok") {
+      await this.performSwitch(MAIN_ACCOUNT_ENTRY_ID);
+    }
     await this.update(removeEntry(this.entries, id));
-    if (id === MAIN_ACCOUNT_ENTRY_ID) return;
-    await within(signedOut, this.limits.signOutMs, undefined);
-    await this.stopAccount(id);
-    // Also when the account was offline, or its process was not running.
-    await this.deps.forgetSignIn(id);
+    return id === MAIN_ACCOUNT_ENTRY_ID ? null : { signedOut };
   }
 
-  private signOutAll(): void {
+  private async signOutAll(): Promise<void> {
     for (const account of this.running.values()) account.process.send({ _tag: "sign-out" });
     this.deps.own.signOut();
+    // Without a process no window signs them out: their sign-in ends here.
+    const idle = this.entries.entries.filter(
+      (entry) =>
+        entry.id !== MAIN_ACCOUNT_ENTRY_ID && entry.signedIn && !this.running.has(entry.id),
+    );
+    await this.update(idle.reduce((state, entry) => signOutEntry(state, entry.id), this.entries));
+    await Promise.all(idle.map((entry) => this.deps.forgetSignIn(entry.id)));
   }
 
   get othersRunning(): boolean {
@@ -396,7 +419,7 @@ export class AccountHub {
   /** Stops every extra account, for a quit or an update. `resume` undoes it. */
   async stopAll(): Promise<void> {
     this.stopped = true;
-    await Promise.all(this.starting.values());
+    // A start still on its way checks `stopped` before it spawns; one past it is running.
     await Promise.all([...this.running.keys()].map((id) => this.stopAccount(id)));
     await this.saving;
   }
@@ -447,14 +470,19 @@ export class AccountHub {
         ),
       );
       const port = await this.deps.pickPort(findEntry(this.entries, id)?.port ?? null, taken);
-      if (this.stopped) return null;
+      if (!this.mayStart(id)) return null;
       await this.update(setEntryPort(this.entries, id, port));
-      if (this.stopped) return null;
+      if (!this.mayStart(id)) return null;
       return this.supervise(id, this.deps.spawn({ id, port, shown: this.shownId === id }));
     } catch (error) {
       this.deps.log("could not start an account process", { account: id, error: String(error) });
       return null;
     }
+  }
+
+  /** Not while stopping everything, and never an account taken off the list meanwhile. */
+  private mayStart(id: string): boolean {
+    return !this.stopped && findEntry(this.entries, id)?.removed === false;
   }
 
   private supervise(id: string, process: AccountProcess): RunningAccount {

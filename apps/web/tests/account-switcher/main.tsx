@@ -1,6 +1,7 @@
 // The account switcher (increment 2005) on synthetic accounts: the account
 // menu with three accounts, one current, one that needs sign-in and one with
-// unread threads. Query: ?scene=three|full&theme=light|dark
+// unread threads. Query: ?scene=one|two|three|full|opening|narrow&theme=light|dark
+// ("opening": a cold account still starting; "narrow": a 13rem sidebar and a long email).
 // verify.mjs opens the menu, asserts the text and screenshots each scene.
 import { createRoot } from "react-dom/client";
 
@@ -45,13 +46,33 @@ const FULL: AccountSwitcherState["accounts"] = [
   { ...THREE[2]!, id: "a3", email: "fourth@example.com", unread: undefined },
   { ...THREE[2]!, id: "a4", email: "fifth@example.com", unread: undefined },
 ];
-const accounts = scene === "full" ? FULL : THREE;
+const LONG: AccountSwitcherState["accounts"] = [
+  THREE[0]!,
+  {
+    ...THREE[1]!,
+    signedIn: true,
+    unread: 12,
+    email: "alexandra.rivera-montgomery@engineering.subsidiary.example.com",
+  },
+];
+const accounts =
+  scene === "full"
+    ? FULL
+    : scene === "one"
+      ? THREE.slice(0, 1)
+      : scene === "two"
+        ? THREE.slice(0, 2)
+        : scene === "narrow"
+          ? LONG
+          : THREE;
 const noop = () => {};
 
 function App() {
   return (
     <SidebarProvider>
-      <div className="flex h-screen w-80 flex-col justify-end bg-sidebar p-2">
+      <div
+        className={`flex h-screen ${scene === "narrow" ? "w-52" : "w-80"} flex-col justify-end bg-sidebar p-2`}
+      >
         <SidebarMenu>
           <AccountMenuView
             compact={false}
@@ -80,6 +101,7 @@ function App() {
               onAdd: noop,
               onRemove: noop,
               onSignOutAll: noop,
+              pending: scene === "opening" ? { accountId: "a1", name: "Alex at Work" } : null,
             }}
           />
         </SidebarMenu>

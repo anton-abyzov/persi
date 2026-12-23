@@ -3,8 +3,9 @@
  * are left out of this account's figures; this line says how much they were,
  * under the same filters, so a shared plan's use adds up.
  */
-import type { UsageBucket, UsageSummary } from "@specweave-studio/contracts";
+import type { UsageBucket } from "@specweave-studio/contracts";
 import { formatTokens, formatUsd } from "@specweave-studio/shared/usageFormat";
+import { claimedBucketFilter, type EnvironmentUsage } from "@specweave-studio/shared/usageMerge";
 
 import { useTx } from "../../i18n";
 
@@ -21,17 +22,26 @@ const tokensOf = (bucket: UsageBucket) =>
   bucket.totals.cacheCreationTokens +
   bucket.totals.outputTokens;
 
-/** Other accounts' use across the given summaries, by account, most first. */
+/**
+ * Other accounts' use across the given environments, by account, most first. A transcript folder
+ * two environments read counts for the one the merge gives it to, as the page's own figures do.
+ */
 export function otherAccountUse(
-  summaries: readonly (UsageSummary | null)[],
+  selected: readonly (Omit<EnvironmentUsage, "summary"> & {
+    readonly summary: EnvironmentUsage["summary"] | null;
+  })[],
   keepBucket?: (bucket: UsageBucket) => boolean,
 ): readonly OtherAccountUse[] {
   const byAccount = new Map<
     string,
     { -readonly [K in keyof OtherAccountUse]: OtherAccountUse[K] }
   >();
-  for (const summary of summaries) {
-    for (const other of summary?.otherAccounts ?? []) {
+  const environments = selected.flatMap(({ summary, ...rest }): EnvironmentUsage[] =>
+    summary === null ? [] : [{ ...rest, summary }],
+  );
+  const claimed = claimedBucketFilter(environments);
+  for (const environment of environments) {
+    for (const other of environment.summary.otherAccounts ?? []) {
       const entry = byAccount.get(other.accountId) ?? {
         accountId: other.accountId,
         name: null,
@@ -40,6 +50,7 @@ export function otherAccountUse(
       };
       entry.name ??= other.name ?? null;
       for (const bucket of other.buckets) {
+        if (!claimed(environment, bucket)) continue;
         if (keepBucket !== undefined && !keepBucket(bucket)) continue;
         entry.costUsd += bucket.costUsd;
         entry.tokens += tokensOf(bucket);

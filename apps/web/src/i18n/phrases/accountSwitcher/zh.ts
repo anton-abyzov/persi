@@ -8,15 +8,9 @@ export const accountSwitcherZh: PhraseCatalog = {
   "Remove an account": "移除账户",
   "Sign out of all accounts": "退出所有账户",
   "Remove {name} from this list?": "要从此列表移除 {name} 吗？",
-  "{name} signs out and leaves the account list. Its saved machines and drafts stay in this browser, and adding the account again shows them.":
-    "{name} 将退出登录并从账户列表中移除。它保存的电脑和草稿仍留在此浏览器中，再次添加该账户即可看到。",
-  "{name} signs out and leaves the account list. Its local workspace stays on this computer, and adding the account again opens it.":
-    "{name} 将退出登录并从账户列表中移除。它的本地工作区仍留在这台电脑上，再次添加该账户即可打开。",
   "Switch to {name}": "切换到 {name}",
   "Could not switch accounts": "无法切换账户",
   "That account is no longer on the list.": "该账户已不在列表中。",
-  "The other account did not open. This window stays as it is.":
-    "另一个账户没有打开。此窗口保持不变。",
   "Add a Persi account": "添加 Persi 账户",
   "Sign in with the account to add. This browser keeps each account's machines and drafts apart.":
     "请用要添加的账户登录。此浏览器会将每个账户的电脑和草稿分开保存。",
@@ -33,4 +27,16 @@ export const accountSwitcherZh: PhraseCatalog = {
   "Stay here": "留在这里",
   "Add {email} as its own account": "将 {email} 添加为独立账户",
   "Add that account": "添加那个账户",
+  "{name} signs out and leaves the account list. Its data stays in this browser: adding the account again brings back its saved machines and drafts.":
+    "{name} 将退出登录并从账户列表中移除。它的数据仍留在此浏览器中，再次添加该账户即可找回它保存的电脑和草稿。",
+  "{name} signs out and leaves the account list. Its data stays on this computer: adding the account again brings back its chats, projects and settings.":
+    "{name} 将退出登录并从账户列表中移除。它的数据仍留在这台电脑上，再次添加该账户即可找回它的聊天、项目和设置。",
+  "It did not open. This window stays as it is.": "没有打开。此窗口保持不变。",
+  "Opening {name}…": "正在打开 {name}…",
+  "Opening a window for the new account…": "正在为新账户打开窗口…",
+  "Adding an account…": "正在添加账户…",
+  "Could not open {name}": "无法打开 {name}",
+  "Could not add an account": "无法添加账户",
+  "Sign out of {name}": "退出 {name}",
+  "{count} unread in other accounts": "其他账户有 {count} 条未读",
 };

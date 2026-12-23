@@ -136,16 +136,19 @@ const make = Effect.gen(function* () {
     for (const listener of stateListeners) listener(state);
     void runPromise(electronWindow.sendAll(ACCOUNTS_STATE_CHANNEL, state).pipe(Effect.ignoreCause));
   };
-  const signOut = () => {
+  /** True when a window was asked to sign out. */
+  const signOut = (): Promise<boolean> => {
     signOutPending = true;
-    void runPromise(
+    return runPromise(
       Effect.gen(function* () {
         // One window signs the account out; without one, the next to open does.
         const main = yield* electronWindow.main;
         const [first] = yield* electronWindow.appWindows;
         const target = Option.getOrUndefined(main) ?? first;
-        target?.webContents.send(ACCOUNTS_SIGN_OUT_CHANNEL);
-      }).pipe(Effect.ignoreCause),
+        if (target === undefined) return false;
+        target.webContents.send(ACCOUNTS_SIGN_OUT_CHANNEL);
+        return true;
+      }).pipe(Effect.catchCause(() => Effect.succeed(false))),
     );
   };
 
@@ -206,7 +209,16 @@ const make = Effect.gen(function* () {
         publish,
         // The listeners of the system's own links, on every platform.
         openLink: (url) => void Electron.app.emit("open-url", { preventDefault() {} }, url),
-        signOut,
+        signOut: () =>
+          void signOut().then(async (asked) => {
+            const kept = await NodeFSP.access(clerkTokenFilePath(environment.stateDir)).then(
+              () => true,
+              () => false,
+            );
+            if (!kept) signOutPending = false;
+            // No window will say so: none is open, or no sign-in is kept here. The hub waits.
+            if (!asked || !kept) await child.request({ _tag: "signed-out" });
+          }),
         holdIdle: () => idleHold?.hold() ?? Promise.resolve(false),
         releaseIdle: () => idleHold?.release(),
         quit: () => Electron.app.quit(),
@@ -376,7 +388,7 @@ const make = Effect.gen(function* () {
       },
       windowsClosed: () => windowsClosedListener(),
       publish,
-      signOut,
+      signOut: () => void signOut(),
       quit: () => Electron.app.quit(),
     },
     log,

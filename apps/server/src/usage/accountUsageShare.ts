@@ -208,7 +208,8 @@ export const makeAccountUsageFiles = Effect.fn("accountUsageFiles.make")(functio
     const files: OwnedUsage[] = [];
     for (const name of names) {
       const id = name.endsWith(".json") ? name.slice(0, -".json".length) : "";
-      if (!isAccountId(id)) continue;
+      // This home's own file never changes its split.
+      if (!isAccountId(id) || id === accountId) continue;
       const decoded = decodeOwnedUsage(
         yield* fs.readFileString(path.join(ownedDir, name)).pipe(Effect.orElseSucceed(() => "")),
       );
@@ -234,19 +235,22 @@ export const makeAccountUsageFiles = Effect.fn("accountUsageFiles.make")(functio
       Effect.map(decodeOwnedUsage),
       Effect.orElseSucceed(() => null),
     ),
-    /** Writes this home's file when another account has a home here. */
+    /** Writes this home's file when another account has a home here. Whether it wrote. */
     publish: (owned: Omit<OwnedUsage, "accountId">) =>
       Effect.gen(function* () {
-        if (!(yield* othersExist)) return;
+        if (!(yield* othersExist)) return false;
         yield* writeFileStringAtomically({
           filePath: (yield* paths).ownPath,
           contents: encodeOwnedUsage({ accountId, ...owned }),
         });
+        return true;
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
         Effect.catchCause((cause) =>
-          Effect.logWarning("could not publish this account's usage", { cause }),
+          Effect.logWarning("could not publish this account's usage", { cause }).pipe(
+            Effect.as(false),
+          ),
         ),
       ),
     /**
@@ -256,11 +260,7 @@ export const makeAccountUsageFiles = Effect.fn("accountUsageFiles.make")(functio
     split: <E, R>(readOwn: Effect.Effect<ReadonlySet<string>, E, R>) =>
       Effect.gen(function* () {
         const published = yield* readPublished;
-        if (
-          accountId === MAIN_ACCOUNT_ID &&
-          published.every((file) => file.accountId === accountId)
-        )
-          return null;
+        if (accountId === MAIN_ACCOUNT_ID && published.length === 0) return null;
         const own = yield* readOwn;
         return makeAccountUsageSplit({ accountId, own, published, names: yield* readNames });
       }),

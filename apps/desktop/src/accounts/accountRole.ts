@@ -11,6 +11,13 @@ export const accountRole = resolveAccountProcessRole({
   hasPipe: typeof process.send === "function",
 });
 export const isExtraAccount = accountRole.role === "child";
+// Started with an extra account's environment: the main account's app, with the hub's values.
+if (accountRole.role === "hub" && accountRole.env !== undefined) {
+  for (const [name, value] of Object.entries(accountRole.env)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+}
 
 const child = isExtraAccount;
 /** Null outside an extra account. */

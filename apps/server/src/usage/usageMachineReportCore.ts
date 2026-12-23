@@ -20,6 +20,10 @@ import type {
   UsageMachineSource,
   UsageTokenTotals,
 } from "@specweave-studio/contracts";
+import {
+  isUnknownUsageAccountKey,
+  usageAccountKeyDriver,
+} from "@specweave-studio/shared/usageAccountKey";
 
 import type { ResolvedAccount } from "./usageAccountSpans.ts";
 import { makeDayFormatter } from "./usageAggregation.ts";
@@ -97,6 +101,20 @@ export interface MachineReportTurn {
   readonly projectId: string | null;
   /** Groups turns of one conversation, for the session count. */
   readonly sessionKey: string;
+}
+
+/**
+ * The key another account's recorded hour travels under. A provider login this home knows (a
+ * span, a reading or a sign-in here) keeps its key; any other is that account's own and folds
+ * into `<driver>:other-account:<accountId>`, so its name never reaches this account's devices.
+ */
+export function otherAccountUsageKey(
+  accountKey: string,
+  accountId: string,
+  known: ReadonlySet<string>,
+): string {
+  if (known.has(accountKey) || isUnknownUsageAccountKey(accountKey)) return accountKey;
+  return `${usageAccountKeyDriver(accountKey)}:other-account:${accountId}`;
 }
 
 export interface MachineReportResult {

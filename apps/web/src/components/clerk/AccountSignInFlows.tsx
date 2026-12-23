@@ -17,7 +17,12 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { addAccount, switchToAccount } from "../account/accountSwitchActions";
+import { Spinner } from "../ui/spinner";
+import {
+  addAccount,
+  switchToAccount,
+  useAccountSwitchPending,
+} from "../account/accountSwitchActions";
 import { useStudioConnectAuthPrompt } from "./useStudioConnectAuthPrompt";
 
 /**
@@ -36,6 +41,8 @@ export function AddingAccountScreen({
   readonly onBack: (() => void) | null;
 }) {
   const tx = useTx();
+  // "Back" opens the other window, which can take a few seconds the first time.
+  const pending = useAccountSwitchPending();
   return (
     <div
       className="fixed inset-0 z-[120] flex items-center justify-center bg-background p-6"
@@ -61,9 +68,13 @@ export function AddingAccountScreen({
             {tx("Sign in")}
           </Button>
           {onBack !== null ? (
-            <Button variant="ghost" onClick={onBack}>
-              <ArrowLeftIcon />
-              {backName === null ? tx("Back") : tx("Back to {name}", { name: backName })}
+            <Button variant="ghost" onClick={onBack} disabled={pending !== null}>
+              {pending !== null ? <Spinner /> : <ArrowLeftIcon />}
+              {pending !== null
+                ? tx("Opening {name}…", { name: backName ?? tx("Persi account") })
+                : backName === null
+                  ? tx("Back")
+                  : tx("Back to {name}", { name: backName })}
             </Button>
           ) : null}
         </div>
@@ -105,23 +116,28 @@ function ClaimRefusalNotice() {
           </AlertDialogClose>
           {refusal?.kind === "elsewhere" ? (
             <Button
+              className="min-w-0 max-w-full"
               onClick={() => {
                 close();
                 switchToAccount(refusal.accountId);
               }}
             >
-              {tx("Switch to {name}", {
-                name: accountLabel({ name: refusal.name, email: refusal.email }),
-              })}
+              <span className="truncate">
+                {tx("Switch to {name}", {
+                  name: accountLabel({ name: refusal.name, email: refusal.email }),
+                })}
+              </span>
             </Button>
           ) : (
             <Button
+              className="min-w-0 max-w-full"
+              title={tx("Add {email} as its own account", { email })}
               onClick={() => {
                 close();
                 addAccount();
               }}
             >
-              {tx("Add {email} as its own account", { email })}
+              <span className="truncate">{tx("Add {email} as its own account", { email })}</span>
             </Button>
           )}
         </AlertDialogFooter>

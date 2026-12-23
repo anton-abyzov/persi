@@ -2,7 +2,7 @@
 
 The desktop app holds up to five Persi accounts at once. Each one is a process of its own.
 
-- **Hub.** The process people start. It is the main account (`main`), keeps the home and profile the app always had, and owns what exists once per computer: updates, tray, URL scheme, global shortcuts, capture, Quick ask, installed pages.
+- **Hub.** The process people start. It is the main account (`main`), keeps the home and profile the app always had, and owns what exists once per computer: updates, tray, URL scheme, global shortcuts, capture, Quick ask, installed pages, the WSL backend.
 - **Extra account.** A second process of the same app with the home `<home>/accounts/<id>` and its Chromium profile in `<that home>/electron`. The hub starts it with an IPC pipe. It has its own sign-in file, local server, port, database and settings, because it is a separate process with separate folders.
 
 With one account no extra process runs.
@@ -24,6 +24,7 @@ With one account no extra process runs.
 
 - An entry belongs to the first account that signs in to it, for good. A window asks `claim` before it uses a sign-in; any answer but `ok` signs it out. Tokens never move between entries.
 - A process with `STUDIO_ACCOUNT_ID` starts only on that account's home and with the hub's pipe. Anything else would open the main account's data, so it exits.
+- What an extra account's process starts inherits its `STUDIO_HOME` and `STUDIO_ACCOUNT_HUB_ENV`, the hub's own values. A launch with that home but no `STUDIO_ACCOUNT_ID` (a browser opened from the account handing back a link) puts the hub's values back and runs as the main account, so the link reaches the hub. Without the record it exits.
 - Never call `window.show()` on an app window directly. `ElectronWindow.reveal` asks the hub for a switch while another account is on screen.
 - A feature that can exist only once on a computer checks `isExtraAccount`.
 - Every process an extra account's server starts inherits `SPECWEAVE_STUDIO_HOME_ID`. A job that ends processes or deletes shared files must leave other homes alone.

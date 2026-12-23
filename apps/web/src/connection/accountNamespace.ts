@@ -36,6 +36,8 @@ export interface BrowserAccountsRecord {
   readonly returnTo?: string | null;
   /** A switch reloaded into this account and waits for its sign-in. */
   readonly signInAs?: string;
+  /** While switching: the account whose session the switch inherited, signed out once. */
+  readonly replacing?: string;
   /** While adding: the session that was there has been signed out. */
   readonly addingCleared?: true;
 }
@@ -91,12 +93,14 @@ function parseRecord(raw: string | null): BrowserAccountsRecord | null {
         })
       : [];
     const signInAs = text(value.signInAs);
+    const replacing = text(value.replacing);
     return {
       active: text(value.active),
       legacy: text(value.legacy),
       accounts: accounts.slice(0, MAX_BROWSER_ACCOUNTS),
       ...(value.returnTo === undefined ? {} : { returnTo: text(value.returnTo) }),
       ...(signInAs === null ? {} : { signInAs }),
+      ...(replacing === null ? {} : { replacing }),
       ...(value.addingCleared === true ? { addingCleared: true as const } : {}),
     };
   } catch {
@@ -143,6 +147,30 @@ const boot = isDesktopWindow ? null : readBrowserAccounts();
 /** The account this tab loaded with: null in a desktop window or before any account. */
 export const tabAccount: string | null = boot?.active ?? null;
 const tabSuffix = boot === null ? "" : accountNameSuffix(boot, tabAccount);
+let boundAccount = tabAccount;
+
+/**
+ * The account this tab's data belongs to. A tab that loaded before any account
+ * takes the first one to sign in, which gets today's names this tab already
+ * uses, without a reload.
+ */
+export function currentTabAccount(): string | null {
+  return boundAccount;
+}
+
+/** The first account signed in to a fresh browser now owns this tab's names. */
+export function bindTabAccount(account: string): void {
+  if (boot !== null && boundAccount === null && tabSuffix === "") boundAccount = account;
+}
+
+/**
+ * Whether this browser saved its record, and with it who owns today's names,
+ * so 1434's record, which also says it, may go. Always true in a desktop window.
+ */
+export function browserOwnerSaved(storage: StorageLike | null = browserStorage()): boolean {
+  if (boot === null) return true;
+  return storage !== null && parseRecord(storage.getItem(BROWSER_ACCOUNTS_KEY)) !== null;
+}
 
 /** True when this tab uses today's names: always in a desktop window. */
 export const tabUsesTodaysNames = tabSuffix === "";
@@ -158,5 +186,5 @@ export function accountScopedName(name: string): string {
  */
 export function tabAccountIsCurrent(storage: StorageLike | null = browserStorage()): boolean {
   if (boot === null || storage === null) return true;
-  return (parseRecord(storage.getItem(BROWSER_ACCOUNTS_KEY))?.active ?? null) === tabAccount;
+  return (parseRecord(storage.getItem(BROWSER_ACCOUNTS_KEY))?.active ?? null) === boundAccount;
 }

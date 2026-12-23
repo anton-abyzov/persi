@@ -16,6 +16,11 @@ import {
   accountOfHome,
   isAccountHomeId,
 } from "@specweave-studio/shared/accountHomes";
+import {
+  LEGACY_STUDIO_HOME_DIRECTORY,
+  STUDIO_HOME_DIRECTORY,
+  studioRootDirectory,
+} from "@specweave-studio/shared/studioIdentity";
 import * as Schema from "effect/Schema";
 
 /**
@@ -61,24 +66,51 @@ export function inheritedAccountHomeEnvironment(
 /** Written into the home of an installed background service, `<app root>/<identity>`. */
 const SERVICE_RECEIPT = "installation.json";
 
-/** The app's root when `baseDir` may be the installed service's home inside it. */
+const isStudioRootName = (name: string) =>
+  name === STUDIO_HOME_DIRECTORY || name === LEGACY_STUDIO_HOME_DIRECTORY;
+
+/**
+ * The app's root when `baseDir` may be the installed service's home inside it. A service in an
+ * unmigrated legacy root may sit beside the app's branded root, or the reverse, so below a
+ * Persi root the app's own root is the one the app picks for the same user home.
+ */
 export const serviceAppRoot = (baseDir: string): string | null => {
   const { id, root } = accountOfHome(baseDir);
   if (id !== MAIN_ACCOUNT_ID || !NodeFS.existsSync(NodePath.join(root, SERVICE_RECEIPT))) {
     return null;
   }
-  return NodePath.dirname(root);
+  const parent = NodePath.dirname(root);
+  return isStudioRootName(NodePath.basename(parent))
+    ? studioRootDirectory(NodePath.dirname(parent))
+    : parent;
 };
 
-/** The homes of installed services inside the app's root. */
-export function serviceHomesIn(root: string): ReadonlyArray<string> {
+/** `root` and the other Persi root beside it, when that one is a real folder and not a link. */
+function rootsBeside(root: string): ReadonlyArray<string> {
+  const name = NodePath.basename(root);
+  if (!isStudioRootName(name)) return [root];
+  const other = NodePath.join(
+    NodePath.dirname(root),
+    name === STUDIO_HOME_DIRECTORY ? LEGACY_STUDIO_HOME_DIRECTORY : STUDIO_HOME_DIRECTORY,
+  );
   try {
-    return NodeFS.readdirSync(root)
-      .map((name) => NodePath.join(root, name))
-      .filter((home) => NodeFS.existsSync(NodePath.join(home, SERVICE_RECEIPT)));
+    return NodeFS.lstatSync(other).isDirectory() ? [root, other] : [root];
   } catch {
-    return [];
+    return [root];
   }
+}
+
+/** The homes of installed services inside the app's root, or the other Persi root beside it. */
+export function serviceHomesIn(root: string): ReadonlyArray<string> {
+  return rootsBeside(root).flatMap((folder) => {
+    try {
+      return NodeFS.readdirSync(folder)
+        .map((name) => NodePath.join(folder, name))
+        .filter((home) => NodeFS.existsSync(NodePath.join(home, SERVICE_RECEIPT)));
+    } catch {
+      return [];
+    }
+  });
 }
 
 /**

@@ -64,7 +64,7 @@ class FakeProcess {
   }
 }
 
-function harness(initial: AccountEntries = initialAccountEntries) {
+function harness(initial: AccountEntries = initialAccountEntries, signOutMs = 30) {
   const processes: Array<FakeProcess> = [];
   const behaviour = { ready: true, shows: true, stops: true };
   const saved: Array<AccountEntries> = [];
@@ -106,7 +106,7 @@ function harness(initial: AccountEntries = initialAccountEntries) {
       restartDelayMs: 5,
       restarts: 1,
       warmUpMs: 1,
-      signOutMs: 30,
+      signOutMs,
     },
   });
   const last = () => saved[saved.length - 1]!;
@@ -298,5 +298,85 @@ describe("AccountHub", () => {
     expect(processes[0]!.tags()).toEqual(["show", "sign-out", "hide", "stop"]);
     expect(hub.shown).toBe("main");
     expect(last().entries[1]).toMatchObject({ removed: true, signedIn: false });
+  });
+
+  it("removes only an entry on the list", async () => {
+    const { hub, forgetSignIn } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    await hub.handle("main", { _tag: "remove", accountId: ".." });
+    expect(forgetSignIn).not.toHaveBeenCalled();
+  });
+
+  it("never leaves an account running that was removed while it started", async () => {
+    const { hub, processes, serverGone } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    let gone: () => void = () => undefined;
+    serverGone.mockImplementationOnce(() => new Promise<void>((resolve) => (gone = resolve)));
+    const starting = hub.startSignedIn();
+    await vi.waitFor(() => expect(serverGone).toHaveBeenCalledWith("b"));
+    await hub.handle("main", { _tag: "remove", accountId: "b" });
+    gone();
+    await starting;
+    expect(processes).toHaveLength(0);
+
+    // A switch on its way finishes first; the removal then takes the account off the screen.
+    const shown = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    let shownGone: () => void = () => undefined;
+    shown.serverGone.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (shownGone = resolve)),
+    );
+    const switching = shown.hub.switchTo("b");
+    await vi.waitFor(() => expect(shown.serverGone).toHaveBeenCalledWith("b"));
+    const removing = shown.hub.handle("main", { _tag: "remove", accountId: "b" });
+    shownGone();
+    await Promise.all([switching, removing]);
+    expect(shown.hub.shown).toBe("main");
+    expect(shown.hub.othersRunning).toBe(false);
+    expect(shown.last().activeId).toBe("main");
+  });
+
+  it("keeps an account that was signed in again while its removal waited", async () => {
+    const { hub, processes, forgetSignIn } = harness(
+      listOf(entry("main", "u1"), entry("b", "u2")),
+      5_000,
+    );
+    await hub.startSignedIn();
+    const removing = hub.handle("main", { _tag: "remove", accountId: "b" });
+    await vi.waitFor(() => expect(processes[0]!.tags()).toContain("sign-out"));
+    await hub.handle("main", { _tag: "claim", profile: person("u2"), previousOwner: null });
+    expect(await hub.switchTo("b")).toBe("ok");
+    processes[0]!.say({ _tag: "request", request: 1, body: { _tag: "signed-out" } });
+    await removing;
+    expect(processes[0]!.tags()).not.toContain("stop");
+    expect(forgetSignIn).not.toHaveBeenCalled();
+    expect(hub.shown).toBe("b");
+  });
+
+  it("signs out the accounts that do not run too", async () => {
+    const { hub, forgetSignIn } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    await hub.handle("main", { _tag: "sign-out-all" });
+    expect(forgetSignIn).toHaveBeenCalledExactlyOnceWith("b");
+    expect(hub.stateFor("main").accounts[1]).toMatchObject({ id: "b", signedIn: false });
+  });
+
+  it("stops an added account whose window did not open", async () => {
+    const { hub, processes, behaviour } = harness(listOf(entry("main", "u1")));
+    behaviour.shows = false;
+    expect(await hub.handle("main", { _tag: "add" })).toEqual({
+      _tag: "switched",
+      result: "failed",
+    });
+    await vi.waitFor(() => expect(processes[0]!.tags()).toContain("stop"));
+    expect(hub.othersRunning).toBe(false);
+  });
+
+  it("stops at once while a start waits for an old server", async () => {
+    const { hub, processes, serverGone } = harness(listOf(entry("main", "u1"), entry("b", "u2")));
+    let gone: () => void = () => undefined;
+    serverGone.mockImplementationOnce(() => new Promise<void>((resolve) => (gone = resolve)));
+    const starting = hub.startSignedIn();
+    await vi.waitFor(() => expect(serverGone).toHaveBeenCalledWith("b"));
+    await hub.stopAll();
+    gone();
+    await starting;
+    expect(processes).toHaveLength(0);
   });
 });

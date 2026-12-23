@@ -81,6 +81,9 @@ describe("account entries", () => {
     let full = removeEntry(withAccounts(5), "e2");
     full = claimEntry(addEntry(full, "e6")!.state, "e6", profile("u6")).state;
     expect(restoreEntry(full, "e2")).toBeNull();
+    // Four listed and an add open: the add's sign-in would make six.
+    const adding = addEntry(removeEntry(withAccounts(5), "e2"), "e6")!.state;
+    expect(restoreEntry(adding, "e2")).toBeNull();
   });
 
   it("moves on when the current account is removed and keeps the last one", () => {

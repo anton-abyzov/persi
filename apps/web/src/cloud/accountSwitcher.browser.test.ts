@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+const BROWSER_ACCOUNTS_KEY = "specwithcode.accounts.v1";
+const LEGACY_MACHINE_OWNERS_KEY = "specwithcode.connect.machine-owners.v1";
+
+const profile = (userId: string) => ({
+  userId,
+  name: userId.toUpperCase(),
+  email: `${userId}@example.com`,
+  imageUrl: null,
+});
+const stored = () => JSON.parse(localStorage.getItem(BROWSER_ACCOUNTS_KEY) ?? "null");
+
+/** A tab loading now: the names are fixed when the page loads. */
+async function loadTab() {
+  vi.resetModules();
+  const namespace = await import("../connection/accountNamespace");
+  const { createBrowserAccountSwitcher } = await import("./accountSwitcher");
+  const reload = vi.fn();
+  return { namespace, reload, switcher: createBrowserAccountSwitcher(reload) };
+}
+
+afterEach(() => localStorage.clear());
+
+describe("a browser tab's account (2005, AC-01, AC-06)", () => {
+  it("takes the first account signed in to a fresh browser without a reload", async () => {
+    const { namespace, reload, switcher } = await loadTab();
+    expect(await switcher.claim(profile("b"), null)).toEqual({ status: "ok" });
+    expect(reload).not.toHaveBeenCalled();
+    expect(namespace.currentTabAccount()).toBe("b");
+    expect(namespace.tabAccountIsCurrent()).toBe(true);
+    expect(switcher.getState().accounts.map((account) => account.current)).toEqual([true]);
+    // "Add account" comes back to it, and its inherited session is signed out once.
+    expect(await switcher.add()).toBe("ok");
+    expect(stored()).toMatchObject({ active: "+adding", returnTo: "b" });
+    expect(stored().addingCleared).toBeUndefined();
+  });
+
+  it("goes back from a cancelled Add account to an owner not remembered yet", async () => {
+    localStorage.setItem(
+      LEGACY_MACHINE_OWNERS_KEY,
+      JSON.stringify({ lastAccount: "a", machines: {} }),
+    );
+    const before = await loadTab();
+    // Signed out: no session to inherit, so signing in as "a" later is a choice.
+    expect(await before.switcher.add()).toBe("ok");
+    expect(stored()).toMatchObject({ active: "+adding", returnTo: "a", addingCleared: true });
+    const adding = await loadTab();
+    expect(await adding.switcher.switchTo("a")).toBe("ok");
+    expect(stored()).toMatchObject({ active: "a", signInAs: "a" });
+    expect(stored().returnTo).toBeUndefined();
+  });
+
+  it("keeps 1434's record while this browser could not save who owns today's names", async () => {
+    localStorage.setItem(
+      LEGACY_MACHINE_OWNERS_KEY,
+      JSON.stringify({ lastAccount: "a", machines: {} }),
+    );
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    try {
+      const { namespace } = await loadTab();
+      expect(namespace.browserOwnerSaved()).toBe(false);
+    } finally {
+      setItem.mockRestore();
+    }
+    const { namespace } = await loadTab();
+    expect(namespace.browserOwnerSaved()).toBe(true);
+    expect(stored()).toMatchObject({ active: "a", legacy: "a" });
+  });
+
+  it("refuses the first account when it cannot record that it owns today's names", async () => {
+    const { switcher } = await loadTab();
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    try {
+      expect(await switcher.claim(profile("b"), null)).toEqual({ status: "separate" });
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+});

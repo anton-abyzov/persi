@@ -293,6 +293,38 @@ function claimSources(environments: readonly EnvironmentUsage[]): {
   };
 }
 
+/**
+ * Whether a bucket an environment reported reads a transcript folder that environment owns
+ * after fingerprint claims, so buckets two environments read from one folder count once. For
+ * figures outside the merged totals, such as other Persi accounts' use (2005).
+ */
+export function claimedBucketFilter(
+  environments: readonly EnvironmentUsage[],
+): (environment: EnvironmentUsage, bucket: UsageBucket) => boolean {
+  const { ownerByFingerprint } = claimSources(environments);
+  const owned = new Map<EnvironmentId, { providers: Set<string>; sources: Set<string> }>();
+  for (const environment of environments) {
+    const entry = { providers: new Set<string>(), sources: new Set<string>() };
+    for (const source of environment.summary.sources) {
+      if (source.status === "missing") continue;
+      if (ownerByFingerprint.get(fingerprintKey(source.fingerprint)) !== environment.environmentId)
+        continue;
+      entry.providers.add(source.fingerprint.provider);
+      entry.sources.add(
+        `${source.fingerprint.provider}\u0000${source.fingerprint.resolvedHomePath}`,
+      );
+    }
+    owned.set(environment.environmentId, entry);
+  }
+  return (environment, bucket) => {
+    const entry = owned.get(environment.environmentId);
+    if (entry === undefined) return false;
+    return bucket.sourcePath === undefined
+      ? entry.providers.has(bucket.provider)
+      : entry.sources.has(`${bucket.provider}\u0000${bucket.sourcePath}`);
+  };
+}
+
 /** Sources this environment owns after fingerprint claims, plus their buckets. */
 function ownedContribution(
   environment: EnvironmentUsage,

@@ -9,15 +9,9 @@ export const accountSwitcherJa: PhraseCatalog = {
   "Remove an account": "アカウントを削除",
   "Sign out of all accounts": "すべてのアカウントからサインアウト",
   "Remove {name} from this list?": "{name} をこの一覧から削除しますか？",
-  "{name} signs out and leaves the account list. Its saved machines and drafts stay in this browser, and adding the account again shows them.":
-    "{name} はサインアウトし、アカウント一覧から外れます。保存したマシンと下書きはこのブラウザーに残り、アカウントをもう一度追加すると表示されます。",
-  "{name} signs out and leaves the account list. Its local workspace stays on this computer, and adding the account again opens it.":
-    "{name} はサインアウトし、アカウント一覧から外れます。ローカルのワークスペースはこのコンピューターに残り、アカウントをもう一度追加すると開きます。",
   "Switch to {name}": "{name} に切り替え",
   "Could not switch accounts": "アカウントを切り替えられませんでした",
   "That account is no longer on the list.": "そのアカウントは一覧にありません。",
-  "The other account did not open. This window stays as it is.":
-    "もう一方のアカウントが開きませんでした。このウィンドウはそのままです。",
   "Add a Persi account": "Persi アカウントを追加",
   "Sign in with the account to add. This browser keeps each account's machines and drafts apart.":
     "追加するアカウントでサインインしてください。このブラウザーはアカウントごとにマシンと下書きを分けて保存します。",
@@ -34,4 +28,17 @@ export const accountSwitcherJa: PhraseCatalog = {
   "Stay here": "このままにする",
   "Add {email} as its own account": "{email} を別のアカウントとして追加",
   "Add that account": "そのアカウントを追加",
+  "{name} signs out and leaves the account list. Its data stays in this browser: adding the account again brings back its saved machines and drafts.":
+    "{name} はサインアウトし、アカウント一覧から外れます。データはこのブラウザーに残り、アカウントをもう一度追加すると、保存したマシンと下書きが戻ります。",
+  "{name} signs out and leaves the account list. Its data stays on this computer: adding the account again brings back its chats, projects and settings.":
+    "{name} はサインアウトし、アカウント一覧から外れます。データはこのコンピューターに残り、アカウントをもう一度追加すると、チャット、プロジェクト、設定が戻ります。",
+  "It did not open. This window stays as it is.":
+    "開きませんでした。このウィンドウはそのままです。",
+  "Opening {name}…": "{name} を開いています…",
+  "Opening a window for the new account…": "新しいアカウントのウィンドウを開いています…",
+  "Adding an account…": "アカウントを追加しています…",
+  "Could not open {name}": "{name} を開けませんでした",
+  "Could not add an account": "アカウントを追加できませんでした",
+  "Sign out of {name}": "{name} からサインアウト",
+  "{count} unread in other accounts": "ほかのアカウントに未読 {count} 件",
 };

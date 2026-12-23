@@ -1,4 +1,10 @@
-import { CheckIcon, LogOutIcon, PlusIcon, UserRoundMinusIcon } from "lucide-react";
+import {
+  CheckIcon,
+  LogOutIcon,
+  PlusIcon,
+  UserRoundMinusIcon,
+  UserRoundPlusIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import type { AccountSwitcherState, SwitcherAccount } from "../../cloud/accountSwitcher";
@@ -25,6 +31,9 @@ import {
   MenuSubPopup,
   MenuSubTrigger,
 } from "../ui/menu";
+import { Spinner } from "../ui/spinner";
+import { type AccountMark, accountMarks } from "./accountMenuModel";
+import type { PendingAccountSwitch } from "./accountSwitchActions";
 import { accountInitial } from "./signInAddress";
 
 /** What the account menu needs to list and switch accounts (2005). */
@@ -36,29 +45,61 @@ export interface AccountMenuSwitcher {
   readonly onAdd: () => void;
   readonly onRemove: (account: SwitcherAccount) => void;
   readonly onSignOutAll: () => void;
+  /** The switch or "Add account" in flight; the menu shows it and takes no second click. */
+  readonly pending?: PendingAccountSwitch | null;
 }
 
 export function accountLabel(account: Pick<SwitcherAccount, "name" | "email">): string {
   return account.name ?? account.email ?? txNow("Persi account");
 }
 
-/** The account's picture, or its initial while there is none or it does not load. */
+/** Each listed account's avatar mark; empty with one account, which keeps its plain avatar. */
+export function switcherMarks(state: AccountSwitcherState): ReadonlyMap<string, AccountMark> {
+  return accountMarks(
+    state.accounts.map((account) => ({ id: account.id, label: accountLabel(account) })),
+  );
+}
+
+/** Threads with news in the other accounts, for the dot on the account button. */
+export function otherAccountsUnread(state: AccountSwitcherState): number {
+  return state.accounts.reduce(
+    (sum, account) => (account.current ? sum : sum + Math.max(0, account.unread ?? 0)),
+    0,
+  );
+}
+
+/**
+ * The account's picture, or its initial while there is none or it does not
+ * load. With two accounts or more, `mark` gives each its own hue and, where
+ * two start alike, two letters. `dot` is a gold dot for unread threads.
+ */
 export function AccountAvatar({
   name,
   imageUrl,
   className,
+  mark,
+  dot = false,
 }: {
   readonly name: string;
   readonly imageUrl: string | null;
   readonly className?: string;
+  readonly mark?: AccountMark | undefined;
+  readonly dot?: boolean;
 }) {
   const [failed, setFailed] = useState<string | null>(null);
   const showImage = imageUrl !== null && failed !== imageUrl;
-  return (
+  const initials = mark?.initials ?? accountInitial(name);
+  const avatar = (
     <span
       aria-hidden="true"
+      data-machine-color={mark?.color}
+      data-account-initials={initials}
       className={cn(
-        "flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-sidebar-control-surface font-medium text-2xs text-sidebar-foreground ring-1 ring-sidebar-border",
+        "flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-full font-medium text-2xs ring-1",
+        mark === undefined
+          ? "bg-sidebar-control-surface text-sidebar-foreground ring-sidebar-border"
+          : "bg-(--machine-surface) text-(--machine-text) ring-(--machine-edge)",
+        initials.length > 1 ? "tracking-tighter" : null,
         className,
       )}
     >
@@ -72,8 +113,18 @@ export function AccountAvatar({
           onError={() => setFailed(imageUrl)}
         />
       ) : (
-        accountInitial(name)
+        initials
       )}
+    </span>
+  );
+  if (!dot) return avatar;
+  return (
+    <span aria-hidden="true" className="relative inline-flex shrink-0">
+      {avatar}
+      <span
+        data-account-unread-dot
+        className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-gold ring-2 ring-sidebar"
+      />
     </span>
   );
 }
@@ -89,7 +140,10 @@ export function nextAccount(state: AccountSwitcherState): SwitcherAccount | null
 export function AccountSwitcherRows({ switcher }: { readonly switcher: AccountMenuSwitcher }) {
   const tx = useTx();
   const { state } = switcher;
-  if (state.accounts.length === 0 && !state.canAdd) return null;
+  const pending = switcher.pending ?? null;
+  // One account needs no list: the header names it, and "Add account" waits beside Sign out.
+  if (state.accounts.length < 2) return null;
+  const marks = switcherMarks(state);
   return (
     <>
       <MenuGroup data-account-rows>
@@ -97,36 +151,60 @@ export function AccountSwitcherRows({ switcher }: { readonly switcher: AccountMe
         {state.accounts.map((account, index) => {
           const label = accountLabel(account);
           const needsSignIn = !account.signedIn && !state.switchSignsIn;
+          const opening = pending !== null && pending.accountId === account.id;
+          const unread = account.unread !== undefined && account.unread > 0 && !account.current;
           return (
             <MenuItem
               key={account.id}
               data-account-row={account.id}
               aria-current={account.current ? "true" : undefined}
+              aria-busy={opening ? "true" : undefined}
               className="min-h-10 sm:min-h-10"
-              onClick={account.current ? undefined : () => switcher.onSwitch(account.id)}
+              // The menu stays open on the account being opened, with its spinner, and takes
+              // no second click; the window hides once the other one shows.
+              closeOnClick={account.current}
+              onClick={
+                account.current
+                  ? undefined
+                  : () => (pending === null ? switcher.onSwitch(account.id) : undefined)
+              }
             >
-              <AccountAvatar name={label} imageUrl={account.imageUrl} className="size-7" />
+              <AccountAvatar
+                name={label}
+                imageUrl={account.imageUrl}
+                mark={marks.get(account.id)}
+                className="size-7"
+              />
               <span className="flex min-w-0 flex-1 flex-col py-0.5">
-                <span className="truncate font-medium">{label}</span>
+                <span className="truncate font-medium" title={label}>
+                  {label}
+                </span>
                 {account.email !== null && account.email !== label ? (
-                  <span className="truncate text-muted-foreground text-xs">{account.email}</span>
+                  <span className="truncate text-muted-foreground text-xs" title={account.email}>
+                    {account.email}
+                  </span>
                 ) : null}
-                {needsSignIn ? (
+                {opening ? (
+                  <span className="truncate text-muted-foreground text-xs">{tx("Opening…")}</span>
+                ) : needsSignIn ? (
                   <span className="truncate font-medium text-warning-foreground text-xs">
                     {tx("Needs sign-in")}
                   </span>
                 ) : null}
               </span>
-              {account.unread !== undefined && account.unread > 0 && !account.current ? (
-                <span
-                  className="rounded-full bg-gold-fill px-1.5 font-medium text-2xs text-gold-fill-foreground"
-                  aria-label={tx("{count} unread", { count: account.unread })}
-                >
-                  {account.unread}
+              {unread ? (
+                <span className="rounded-full bg-gold-fill px-1.5 font-medium text-2xs text-gold-fill-foreground">
+                  <span aria-hidden="true">{account.unread}</span>
+                  <span className="sr-only">{tx("{count} unread", { count: account.unread })}</span>
                 </span>
               ) : null}
-              {account.current ? (
-                <CheckIcon aria-label={tx("Current account")} className="text-gold" />
+              {opening ? (
+                <Spinner size="sm" tone="muted" />
+              ) : account.current ? (
+                <>
+                  <CheckIcon aria-hidden="true" className="text-gold" />
+                  <span className="sr-only">{tx("Current account")}</span>
+                </>
               ) : switcher.shortcuts[index] ? (
                 <MenuShortcut>{switcher.shortcuts[index]}</MenuShortcut>
               ) : null}
@@ -134,8 +212,13 @@ export function AccountSwitcherRows({ switcher }: { readonly switcher: AccountMe
           );
         })}
         {state.canAdd ? (
-          <MenuItem onClick={switcher.onAdd} data-account-add>
-            <PlusIcon />
+          <MenuItem
+            onClick={pending === null ? switcher.onAdd : undefined}
+            aria-busy={pending !== null && pending.accountId === null ? "true" : undefined}
+            closeOnClick={false}
+            data-account-add
+          >
+            {pending !== null && pending.accountId === null ? <Spinner /> : <PlusIcon />}
             {tx("Add account")}
           </MenuItem>
         ) : (
@@ -154,8 +237,23 @@ export function AccountSwitcherSignOutRows({
   readonly switcher: AccountMenuSwitcher;
 }) {
   const tx = useTx();
-  const { accounts } = switcher.state;
-  if (accounts.length === 0) return null;
+  const { accounts, canAdd } = switcher.state;
+  const pending = switcher.pending ?? null;
+  if (accounts.length < 2) {
+    // With one account the menu looks as it did, plus this one row.
+    return canAdd ? (
+      <MenuItem
+        onClick={pending === null ? switcher.onAdd : undefined}
+        aria-busy={pending === null ? undefined : "true"}
+        closeOnClick={false}
+        data-account-add
+      >
+        {pending === null ? <UserRoundPlusIcon /> : <Spinner />}
+        {tx("Add account")}
+      </MenuItem>
+    ) : null;
+  }
+  const marks = switcherMarks(switcher.state);
   return (
     <>
       <MenuSub>
@@ -169,19 +267,20 @@ export function AccountSwitcherSignOutRows({
               <AccountAvatar
                 name={accountLabel(account)}
                 imageUrl={account.imageUrl}
+                mark={marks.get(account.id)}
                 className="size-5"
               />
-              <span className="truncate">{accountLabel(account)}</span>
+              <span className="truncate" title={account.email ?? undefined}>
+                {accountLabel(account)}
+              </span>
             </MenuItem>
           ))}
         </MenuSubPopup>
       </MenuSub>
-      {accounts.length > 1 ? (
-        <MenuItem onClick={switcher.onSignOutAll} data-account-sign-out-all>
-          <LogOutIcon />
-          {tx("Sign out of all accounts")}
-        </MenuItem>
-      ) : null}
+      <MenuItem onClick={switcher.onSignOutAll} data-account-sign-out-all>
+        <LogOutIcon />
+        {tx("Sign out of all accounts")}
+      </MenuItem>
     </>
   );
 }
@@ -209,11 +308,11 @@ export function RemoveAccountDialog({
           <AlertDialogDescription>
             {browser
               ? tx(
-                  "{name} signs out and leaves the account list. Its saved machines and drafts stay in this browser, and adding the account again shows them.",
+                  "{name} signs out and leaves the account list. Its data stays in this browser: adding the account again brings back its saved machines and drafts.",
                   { name },
                 )
               : tx(
-                  "{name} signs out and leaves the account list. Its local workspace stays on this computer, and adding the account again opens it.",
+                  "{name} signs out and leaves the account list. Its data stays on this computer: adding the account again brings back its chats, projects and settings.",
                   { name },
                 )}
           </AlertDialogDescription>

@@ -4,7 +4,8 @@
  * threads, projects and sessions in its own database, so a cleanup of a folder two accounts
  * share (a project's `scratch` clones) would see the other account's clones as unowned. Every
  * home therefore publishes what it keeps in `<root>/accounts/live-paths/<id>.json`, and a sweep
- * removes nothing while any other home's file is missing, unreadable or stale.
+ * removes nothing while any other home's file is missing or unreadable, or stale while that
+ * home's server may be running. A stopped extra account cannot change what it keeps.
  *
  * With one account there are no other homes: nothing is written or read.
  *
@@ -16,6 +17,7 @@ import * as NodePath from "node:path";
 import {
   ACCOUNT_HOMES_DIRECTORY,
   MAIN_ACCOUNT_ID,
+  accountHome,
   accountListPath,
   isAccountHomeId,
   readAccountList,
@@ -23,6 +25,7 @@ import {
 
 import { accountsOnComputer } from "./accountHome.ts";
 import { pathInside, type ScratchLivePath } from "./scratchPrune.ts";
+import { isProcessAlive } from "./serverRuntimeState.ts";
 import { MERGED_CLONE_SWEEP_INTERVAL_MS } from "./storageCleanupState.ts";
 
 const LIVE_PATHS_DIRECTORY = "live-paths";
@@ -62,6 +65,25 @@ export function otherAccountHomes(baseDir: string): ReadonlyArray<string> {
   return [...homes].toSorted();
 }
 
+/**
+ * `path` and, when a link leads elsewhere, its real path: other homes build their candidates
+ * from real roots, and a worktrees folder or the legacy root may be a link.
+ */
+function withRealPath(path: string): ReadonlyArray<string> {
+  let real: string;
+  try {
+    real = NodeFS.realpathSync.native(path);
+  } catch {
+    try {
+      const parent = NodeFS.realpathSync.native(NodePath.dirname(path));
+      real = NodePath.join(parent, NodePath.basename(path));
+    } catch {
+      return [path];
+    }
+  }
+  return real === path ? [path] : [path, real];
+}
+
 /** Writes what this home keeps, atomically, when another account home exists. */
 export function publishLivePaths(
   baseDir: string,
@@ -75,7 +97,7 @@ export function publishLivePaths(
   const temporary = `${target}.${process.pid}.tmp`;
   const contents = {
     writtenAtMs: nowMs,
-    livePaths: livePaths.map(({ paths, owner }) => ({ paths, owner })),
+    livePaths: livePaths.map(({ paths, owner }) => ({ paths: paths.flatMap(withRealPath), owner })),
   };
   NodeFS.writeFileSync(temporary, `${JSON.stringify(contents)}\n`, { mode: 0o600 });
   NodeFS.renameSync(temporary, target);
@@ -106,7 +128,24 @@ function decodeLivePaths(
   return { writtenAtMs, livePaths: decoded };
 }
 
-/** What the other homes keep; not ok when one of them has not said so recently. */
+/**
+ * Whether the server of account `id` may be running. The main account's always may: it may be
+ * the installed service. An extra account's runs while its runtime record names a live process;
+ * the server removes the record when it stops, and a crash leaves one whose process is gone.
+ */
+function homeServerMayRun(root: string, id: string): boolean {
+  if (id === MAIN_ACCOUNT_ID) return true;
+  const record = NodePath.join(accountHome(root, id), "userdata", "server-runtime.json");
+  let pid: unknown;
+  try {
+    pid = (JSON.parse(NodeFS.readFileSync(record, "utf8")) as { pid?: unknown } | null)?.pid;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+  return !(typeof pid === "number" && Number.isInteger(pid) && pid > 1) || isProcessAlive(pid);
+}
+
+/** What the other homes keep; not ok when a running one has not said so recently. */
 export function readOtherHomesLivePaths(baseDir: string, nowMs: number): OtherHomesLivePaths {
   const { root } = accountsOnComputer(baseDir);
   const livePaths: ScratchLivePath[] = [];
@@ -120,7 +159,7 @@ export function readOtherHomesLivePaths(baseDir: string, nowMs: number): OtherHo
     }
     const decoded = decodeLivePaths(text);
     if (decoded === null) return { ok: false, reason: `cannot read ${file}` };
-    if (!(nowMs - decoded.writtenAtMs < LIVE_PATHS_STALE_MS)) {
+    if (!(nowMs - decoded.writtenAtMs < LIVE_PATHS_STALE_MS) && homeServerMayRun(root, id)) {
       return {
         ok: false,
         reason: `the folders account ${id} uses were last published too long ago`,

@@ -44,12 +44,8 @@ import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import {
-  otherAccountHomes,
-  otherHomeUses,
-  publishLivePaths,
-  readOtherHomesLivePaths,
-} from "./accountLivePaths.ts";
+import { otherHomeUses, readOtherHomesLivePaths } from "./accountLivePaths.ts";
+import { makeLivePathsPublisher, publishesLivePathsAfter } from "./accountLivePublisher.ts";
 import * as ServerConfig from "./config.ts";
 import { elapsedMs, olderThan } from "./failClosedAge.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -369,19 +365,22 @@ export const make = Effect.gen(function* () {
 
   // Any owner keeps an orphan candidate: a thread in any state, session or live terminal using
   // the folder, in or around it, a project rooted in it, or another Persi account's home (2005).
-  const orphanOwned = Effect.fn("StorageCleanup.orphanOwned")(function* (worktreePath: string) {
-    if (otherHomeUses(yield* otherHomes, worktreePath, casesFoldOn(platform))) return true;
-    const bindings = yield* readBindings;
-    // Every stored thread, deleted ones included even after their cleanup
-    // settled: worktreeOnDelete decides those folders, never this sweep. Read
-    // without decoding, so a payload of another shape still keeps its folder.
-    const recorded = yield* sql<{ worktreePath: unknown }>`
+  // Every stored thread, deleted ones included even after their cleanup settled: worktreeOnDelete
+  // decides those folders, never this sweep. Undecoded, so a payload of another shape still counts.
+  const storedWorktrees = Effect.suspend(
+    () => sql<{ worktreePath: unknown }>`
       SELECT json_extract(payload_json, '$.worktreePath') AS "worktreePath"
       FROM orchestration_v2_projection_threads
       WHERE json_extract(payload_json, '$.worktreePath') IS NOT NULL
-    `;
+    `,
+  );
+  const orphanOwned = Effect.fn("StorageCleanup.orphanOwned")(function* (worktreePath: string) {
+    const others = yield* otherHomes;
+    const bindings = yield* readBindings;
+    const recorded = yield* storedWorktrees;
     return yield* Effect.gen(function* () {
       const spellings = yield* pathSpellings(worktreePath);
+      if (spellings.some((each) => otherHomeUses(others, each, casesFoldOn(platform)))) return true;
       for (const row of recorded) {
         if (typeof row.worktreePath !== "string") continue;
         for (const spelling of yield* pathSpellings(row.worktreePath))
@@ -904,17 +903,14 @@ export const make = Effect.gen(function* () {
       .map((t) => ({ paths: [path.resolve(t.cwd)], owner: `terminal of thread ${t.threadId}` }));
     return { bindings, terminalPaths };
   });
+  // What this home uses, for other accounts' sweeps of shared folders (2005).
+  const livePaths = yield* makeLivePathsPublisher(config.baseDir, ownLivePaths, storedWorktrees);
   const cleanMergedClones = Effect.fn("StorageCleanup.cleanMergedClones")(function* (
     serverSettings: ServerSettings,
     now: number,
   ) {
     if (now - lastMergedCloneSweepAt < MERGED_CLONE_SWEEP_INTERVAL_MS) return;
-    // What this home uses, for other accounts' sweeps of shared project folders (2005).
-    if (otherAccountHomes(config.baseDir).length > 0) {
-      const own = yield* ownLivePaths;
-      const published = [...cloneSweepLivePaths(own.bindings, []), ...own.terminalPaths];
-      yield* Effect.try(() => publishLivePaths(config.baseDir, published, now)).pipe(Effect.ignore);
-    }
+    yield* livePaths.publish;
     if (!serverSettings.storageCleanup.removeMergedClones) return;
     lastMergedCloneSweepAt = now;
     // As for orphan worktrees: another instance's or account's threads are not in this database.
@@ -1373,6 +1369,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     yield* forkParked(eventSweeps);
+    yield* forkParked(livePaths.run);
     yield* forkParked(
       Stream.runForEach(changes, (settings) => {
         if (
@@ -1400,7 +1397,8 @@ export const make = Effect.gen(function* () {
           mergedPullRequests,
           worktreeRulesOn(lastSettings),
         );
-        return threadId === null ? Effect.void : requestEventSweep(threadId);
+        const publish = publishesLivePathsAfter(event) ? livePaths.request : Effect.void;
+        return threadId === null ? publish : Effect.andThen(publish, requestEventSweep(threadId));
       }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Storage cleanup event stream failed", { cause }),

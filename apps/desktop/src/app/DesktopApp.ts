@@ -4,6 +4,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -552,8 +553,8 @@ const bootstrap = Effect.gen(function* () {
     // Bring up the WSL backend if the user previously enabled it. The
     // primary is already starting; reconcile fires off the WSL register
     // in parallel rather than blocking primary readiness on a possibly
-    // slow first wsl.exe spawn.
-    yield* Effect.forkScoped(wslBackend.reconcile);
+    // slow first wsl.exe spawn. The distro's home is one per computer: the main account's.
+    if (!isExtraAccount) yield* Effect.forkScoped(wslBackend.reconcile);
   }
 }).pipe(Effect.withSpan("desktop.bootstrap"));
 
@@ -953,14 +954,23 @@ const startup = Effect.gen(function* () {
     idleSeconds: powerMonitor.getSystemIdleTime,
     session: idleSession,
     install: (version, beforeQuit, afterFailure) =>
-      updates.installPrepared(version, {
-        // The other accounts first: their answers take time, and nothing may wait after ours.
-        beforeQuit: accounts.holdOthersIdle.pipe(
-          Effect.flatMap((idle) => (idle ? beforeQuit : Effect.succeed(false))),
-          Effect.tap((ready) => (ready ? Effect.void : accounts.releaseOthersIdle)),
+      updates
+        .installPrepared(version, {
+          // The other accounts first: their answers take time, and nothing may wait after ours.
+          beforeQuit: accounts.holdOthersIdle.pipe(
+            Effect.flatMap((idle) => (idle ? beforeQuit : Effect.succeed(false))),
+            Effect.tap((ready) => (ready ? Effect.void : accounts.releaseOthersIdle)),
+          ),
+          afterFailure: Effect.ensuring(afterFailure, accounts.releaseOthersIdle),
+        })
+        .pipe(
+          // Refused after the others agreed (a lost fence, a screen share): their holds end here.
+          Effect.onExit((exit) =>
+            Exit.isSuccess(exit) && exit.value.accepted && !exit.value.failed
+              ? Effect.void
+              : accounts.releaseOthersIdle,
+          ),
         ),
-        afterFailure: Effect.ensuring(afterFailure, accounts.releaseOthersIdle),
-      }),
   });
   // An extra account never updates the app; it holds its own work when the hub asks.
   if (isExtraAccount) {

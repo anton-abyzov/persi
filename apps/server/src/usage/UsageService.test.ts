@@ -276,6 +276,38 @@ describe("UsageService", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.live("counts a record copied into another account's resumed session once", () =>
+    Effect.gen(function* () {
+      const { home, transcript, settings } = yield* setup;
+      const root = NodePath.join(home, "persi");
+      const owned = NodePath.join(root, "accounts", "usage-owned");
+      yield* Effect.promise(async () => {
+        // The extra account owns session-1; a resume wrote session-2 with session-1's record.
+        await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+        await NodeFSP.writeFile(
+          NodePath.join(NodePath.dirname(transcript), "resumed.jsonl"),
+          claudeLine(1, 5).replace('"session-1"', '"session-2"') + claudeLine(2, 7),
+        );
+        await NodeFSP.mkdir(owned, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(owned, "acct2.json"),
+          JSON.stringify({ version: 1, accountId: "acct2", sessions: ["session-1"], hours: [] }),
+        );
+      });
+      const summary = yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        return yield* service.readSummary(WINDOW);
+      }).pipe(
+        Effect.provide(layerService({ prefix: "usage-copied", home, settings, baseDir: root })),
+      );
+      const others = (summary.otherAccounts ?? []).reduce(
+        (sum, other) => sum + totalOutputTokens({ buckets: other.buckets }),
+        0,
+      );
+      assert.strictEqual(totalOutputTokens(summary) + others, 12);
+    }).pipe(Effect.scoped),
+  );
+
   it.live.each([
     { explicitDefault: true, label: "explicit" },
     { explicitDefault: false, label: "legacy" },

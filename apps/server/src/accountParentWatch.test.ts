@@ -17,6 +17,8 @@ describe("accountParentWatch", () => {
   it("notices a gone parent on each platform", () => {
     assert.isTrue(parentIsGone(7, "darwin", probe({ parent: 1, alive: true })));
     assert.isFalse(parentIsGone(7, "darwin", probe({ parent: 7, alive: true })));
+    // The app died before the watch began: the server was already left to init.
+    assert.isTrue(parentIsGone(1, "linux", probe({ parent: 1, alive: true })));
     assert.isTrue(parentIsGone(7, "win32", probe({ parent: 7, alive: false })));
     assert.isFalse(parentIsGone(7, "win32", probe({ parent: 7, alive: true })));
   });

@@ -256,11 +256,7 @@ export function UsagePage({
     return keep ? mergeAnsweredUsage(selectedEnvironments, keep) : fullMerged;
   }, [filters, selectedEnvironments, fullMerged, otherDrivers]);
   const otherAccounts = useMemo(
-    () =>
-      otherAccountUse(
-        selectedEnvironments.map((environment) => environment.summary),
-        usageBucketFilter(filters, true, otherDrivers),
-      ),
+    () => otherAccountUse(selectedEnvironments, usageBucketFilter(filters, true, otherDrivers)),
     [filters, selectedEnvironments, otherDrivers],
   );
   const [billingNow, setBillingNow] = useState(Date.now);

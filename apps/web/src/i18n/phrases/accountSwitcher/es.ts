@@ -9,15 +9,9 @@ export const accountSwitcherEs: PhraseCatalog = {
   "Remove an account": "Quitar una cuenta",
   "Sign out of all accounts": "Cerrar sesión en todas las cuentas",
   "Remove {name} from this list?": "¿Quitar {name} de esta lista?",
-  "{name} signs out and leaves the account list. Its saved machines and drafts stay in this browser, and adding the account again shows them.":
-    "{name} cierra sesión y sale de la lista de cuentas. Sus equipos guardados y borradores se quedan en este navegador, y vuelven a aparecer si añades la cuenta de nuevo.",
-  "{name} signs out and leaves the account list. Its local workspace stays on this computer, and adding the account again opens it.":
-    "{name} cierra sesión y sale de la lista de cuentas. Su espacio de trabajo local se queda en esta computadora, y se vuelve a abrir si añades la cuenta de nuevo.",
   "Switch to {name}": "Cambiar a {name}",
   "Could not switch accounts": "No se pudo cambiar de cuenta",
   "That account is no longer on the list.": "Esa cuenta ya no está en la lista.",
-  "The other account did not open. This window stays as it is.":
-    "La otra cuenta no se abrió. Esta ventana se queda como está.",
   "Add a Persi account": "Añadir una cuenta de Persi",
   "Sign in with the account to add. This browser keeps each account's machines and drafts apart.":
     "Inicia sesión con la cuenta que quieres añadir. Este navegador mantiene separados los equipos y borradores de cada cuenta.",
@@ -34,4 +28,16 @@ export const accountSwitcherEs: PhraseCatalog = {
   "Stay here": "Quedarse aquí",
   "Add {email} as its own account": "Añadir {email} como cuenta propia",
   "Add that account": "Añadir esa cuenta",
+  "{name} signs out and leaves the account list. Its data stays in this browser: adding the account again brings back its saved machines and drafts.":
+    "{name} cierra sesión y sale de la lista de cuentas. Sus datos se quedan en este navegador: si añades la cuenta de nuevo, vuelven sus equipos guardados y borradores.",
+  "{name} signs out and leaves the account list. Its data stays on this computer: adding the account again brings back its chats, projects and settings.":
+    "{name} cierra sesión y sale de la lista de cuentas. Sus datos se quedan en esta computadora: si añades la cuenta de nuevo, vuelven sus chats, proyectos y ajustes.",
+  "It did not open. This window stays as it is.": "No se abrió. Esta ventana se queda como está.",
+  "Opening {name}…": "Abriendo {name}…",
+  "Opening a window for the new account…": "Abriendo una ventana para la cuenta nueva…",
+  "Adding an account…": "Añadiendo una cuenta…",
+  "Could not open {name}": "No se pudo abrir {name}",
+  "Could not add an account": "No se pudo añadir una cuenta",
+  "Sign out of {name}": "Cerrar sesión de {name}",
+  "{count} unread in other accounts": "{count} sin leer en otras cuentas",
 };

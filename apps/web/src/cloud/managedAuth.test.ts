@@ -34,6 +34,8 @@ vi.mock("./ConnectSessionGuard", () => ({
   ConnectSessionGuard: () => null,
 }));
 
+vi.mock("./homeLinkOwner", () => ({ useHomeLinkOwner: () => null }));
+
 vi.mock("../connection/catalog", () => ({
   environmentCatalog: {
     removeRelayEnvironments: {},

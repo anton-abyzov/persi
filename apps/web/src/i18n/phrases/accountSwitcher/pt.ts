@@ -9,15 +9,9 @@ export const accountSwitcherPt: PhraseCatalog = {
   "Remove an account": "Remover uma conta",
   "Sign out of all accounts": "Sair de todas as contas",
   "Remove {name} from this list?": "Remover {name} desta lista?",
-  "{name} signs out and leaves the account list. Its saved machines and drafts stay in this browser, and adding the account again shows them.":
-    "{name} sai e deixa a lista de contas. As máquinas salvas e os rascunhos dela ficam neste navegador e voltam a aparecer se você adicionar a conta de novo.",
-  "{name} signs out and leaves the account list. Its local workspace stays on this computer, and adding the account again opens it.":
-    "{name} sai e deixa a lista de contas. O espaço de trabalho local dela fica neste computador e volta a abrir se você adicionar a conta de novo.",
   "Switch to {name}": "Mudar para {name}",
   "Could not switch accounts": "Não foi possível trocar de conta",
   "That account is no longer on the list.": "Essa conta não está mais na lista.",
-  "The other account did not open. This window stays as it is.":
-    "A outra conta não abriu. Esta janela continua como está.",
   "Add a Persi account": "Adicionar uma conta do Persi",
   "Sign in with the account to add. This browser keeps each account's machines and drafts apart.":
     "Entre com a conta que você quer adicionar. Este navegador mantém separados as máquinas e os rascunhos de cada conta.",
@@ -34,4 +28,16 @@ export const accountSwitcherPt: PhraseCatalog = {
   "Stay here": "Ficar aqui",
   "Add {email} as its own account": "Adicionar {email} como conta própria",
   "Add that account": "Adicionar essa conta",
+  "{name} signs out and leaves the account list. Its data stays in this browser: adding the account again brings back its saved machines and drafts.":
+    "{name} sai e deixa a lista de contas. Os dados dela ficam neste navegador: se você adicionar a conta de novo, as máquinas salvas e os rascunhos voltam.",
+  "{name} signs out and leaves the account list. Its data stays on this computer: adding the account again brings back its chats, projects and settings.":
+    "{name} sai e deixa a lista de contas. Os dados dela ficam neste computador: se você adicionar a conta de novo, as conversas, os projetos e as configurações voltam.",
+  "It did not open. This window stays as it is.": "Não abriu. Esta janela continua como está.",
+  "Opening {name}…": "Abrindo {name}…",
+  "Opening a window for the new account…": "Abrindo uma janela para a nova conta…",
+  "Adding an account…": "Adicionando uma conta…",
+  "Could not open {name}": "Não foi possível abrir {name}",
+  "Could not add an account": "Não foi possível adicionar uma conta",
+  "Sign out of {name}": "Sair de {name}",
+  "{count} unread in other accounts": "{count} não lidas em outras contas",
 };

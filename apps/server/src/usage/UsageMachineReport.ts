@@ -98,7 +98,7 @@ import {
 } from "./usageAccountSpans.ts";
 import { makeDayFormatter, resolveModelAliases } from "./usageAggregation.ts";
 import { UsageLimitHistory } from "./UsageLimitHistory.ts";
-import { MachineReportBuilder } from "./usageMachineReportCore.ts";
+import { MachineReportBuilder, otherAccountUsageKey } from "./usageMachineReportCore.ts";
 import {
   type OwnedUsageHour,
   makeAccountUsageFiles,
@@ -166,21 +166,34 @@ export const make = Effect.gen(function* () {
   const filePath = path.join(config.stateDir, USAGE_ACCOUNT_SPANS_FILE);
   const accountFiles = yield* makeAccountUsageFiles(config.baseDir);
   // The hours of the last report, kept so a refresh of the sessions alone does not drop them.
-  let publishedHours: readonly OwnedUsageHour[] = (yield* accountFiles.readOwn)?.hours ?? [];
+  const lastOwn = yield* accountFiles.readOwn;
+  let publishedHours: readonly OwnedUsageHour[] = lastOwn?.hours ?? [];
+  // The sessions last written, so the ticker writes only when a thread gained one.
+  let publishedSessions = (lastOwn?.sessions ?? []).join("\n");
   const publishOwned = (sessions: Iterable<string>) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const since = now - USAGE_MACHINE_REPORT_HOURLY_DAYS * DAY_MS;
-      yield* accountFiles.publish({
+      const sorted = [...sessions].sort();
+      const wrote = yield* accountFiles.publish({
         updatedAtMs: now,
-        sessions: [...sessions].sort(),
+        sessions: sorted,
         hours: publishedHours.filter((hour) => hour.hourStartMs >= since),
       });
+      if (wrote) publishedSessions = sorted.join("\n");
     });
   // With one account this costs a folder read, never the database query.
   const republishOwned = accountFiles.othersExist.pipe(
     Effect.flatMap((others) =>
-      others ? readOwnedSessionIds(sql).pipe(Effect.flatMap(publishOwned)) : Effect.void,
+      others
+        ? readOwnedSessionIds(sql).pipe(
+            Effect.flatMap((sessions) =>
+              [...sessions].sort().join("\n") === publishedSessions
+                ? Effect.void
+                : publishOwned(sessions),
+            ),
+          )
+        : Effect.void,
     ),
     Effect.ignoreCause({ log: true }),
   );
@@ -355,8 +368,8 @@ export const make = Effect.gen(function* () {
             : Effect.void,
         ),
       ),
-      // Every ten minutes, so another account sees new threads without opening Usage here.
-      Effect.andThen(Effect.suspend(() => (ticks % 10 === 1 ? republishOwned : Effect.void))),
+      // Every minute, so another account's figures leave a new session within a minute.
+      Effect.andThen(republishOwned),
       Effect.andThen(flush),
     ),
   ).pipe(Effect.forkScoped);
@@ -560,11 +573,14 @@ export const make = Effect.gen(function* () {
       ownedSessions,
     });
 
+    // Read once: the scan and the other accounts' hours see the same files.
+    const split = yield* accountFiles.split(Effect.succeed(new Set(ownedSessions.keys())));
     const claudeSources = new Map<number, string>();
     yield* usage.visitRecords(
       { sinceDay: scanSinceDay, untilDay: input.untilDay, timeZone: input.timeZone },
       {
         recordedTurns: snapshot.turns,
+        split,
         onSource: (index, source) => {
           // Cursor's source is the vendor's account history, the same on every machine.
           if (source.provider === "cursor") return;
@@ -590,9 +606,23 @@ export const make = Effect.gen(function* () {
           builder.addOtherAccountRecord(record, sourceIndex, accountId, model, costUsd, unpriced),
       },
     );
-    const split = yield* accountFiles.split(Effect.succeed(new Set(ownedSessions.keys())));
+    // Another account's provider logins are its own: only those this home knows keep their keys.
+    const knownKeys = new Set<string>();
+    for (const list of spans.values()) for (const span of list) knownKeys.add(span.accountKey);
+    for (const list of readingsByDriver.values()) {
+      for (const reading of list) knownKeys.add(reading.accountKey);
+    }
+    for (const provider of current) {
+      const key = signedInKey(provider);
+      if (key !== null) knownKeys.add(key);
+    }
     for (const [accountId, other] of split?.others ?? []) {
-      for (const hour of other.hours) builder.addOtherAccountHour(accountId, hour);
+      for (const hour of other.hours) {
+        builder.addOtherAccountHour(accountId, {
+          ...hour,
+          accountKey: otherAccountUsageKey(hour.accountKey, accountId, knownKeys),
+        });
+      }
     }
 
     // Recorded turns of providers without transcripts, priced from the cached table.

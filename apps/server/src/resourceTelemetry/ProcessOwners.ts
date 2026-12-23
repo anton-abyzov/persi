@@ -292,6 +292,16 @@ export interface AttributionContext {
   readonly accountId?: string;
   /** Names of the accounts on this computer, for another account's owner. */
   readonly accountLabels?: ReadonlyMap<string, string>;
+  /** Other accounts' servers known by their runtime record; their trees are those accounts'. */
+  readonly otherServers?: ReadonlyArray<OtherAccountServer>;
+}
+
+/** Another account's server on this computer, from the runtime record its home keeps. */
+export interface OtherAccountServer {
+  readonly pid: number;
+  readonly accountId: string;
+  /** When the server wrote the record: a process that started later reused the pid. */
+  readonly startedAtMs: number;
 }
 
 /** Which rule of AC-02 decided the owner. */
@@ -427,9 +437,19 @@ export function attributeProcesses(
     ownAccount === MAIN_ACCOUNT_ID || context.persi.electronMainPid === undefined
       ? undefined
       : byPid.get(context.persi.electronMainPid)?.meta?.exePath;
+  const otherServers = new Map(
+    (context.otherServers ?? [])
+      .filter((server) => server.accountId !== ownAccount && server.pid !== context.persi.serverPid)
+      .map((server) => [server.pid, server]),
+  );
   const markedAccount = (row: AttributionRow): string | undefined => {
     const home = row.meta?.homeId;
     if (home !== undefined) return isAccountHomeId(home) && home !== ownAccount ? home : undefined;
+    // The installed service's server: another executable, under launchd, without a marker.
+    const server = otherServers.get(row.pid);
+    if (server !== undefined && row.startTimeMs <= server.startedAtMs + START_TIME_SLACK_MS) {
+      return server.accountId;
+    }
     if (ownAccount === MAIN_ACCOUNT_ID) return undefined;
     if (row.meta?.threadId !== undefined) return MAIN_ACCOUNT_ID;
     return appExePath !== undefined && row.meta?.exePath === appExePath

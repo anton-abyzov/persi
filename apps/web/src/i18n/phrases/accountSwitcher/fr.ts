@@ -9,15 +9,9 @@ export const accountSwitcherFr: PhraseCatalog = {
   "Remove an account": "Retirer un compte",
   "Sign out of all accounts": "Se déconnecter de tous les comptes",
   "Remove {name} from this list?": "Retirer {name} de cette liste ?",
-  "{name} signs out and leaves the account list. Its saved machines and drafts stay in this browser, and adding the account again shows them.":
-    "{name} est déconnecté et quitte la liste des comptes. Ses machines enregistrées et ses brouillons restent dans ce navigateur, et réapparaissent si tu ajoutes à nouveau le compte.",
-  "{name} signs out and leaves the account list. Its local workspace stays on this computer, and adding the account again opens it.":
-    "{name} est déconnecté et quitte la liste des comptes. Son espace de travail local reste sur cet ordinateur, et se rouvre si tu ajoutes à nouveau le compte.",
   "Switch to {name}": "Passer à {name}",
   "Could not switch accounts": "Impossible de changer de compte",
   "That account is no longer on the list.": "Ce compte n'est plus dans la liste.",
-  "The other account did not open. This window stays as it is.":
-    "L'autre compte ne s'est pas ouvert. Cette fenêtre reste telle quelle.",
   "Add a Persi account": "Ajouter un compte Persi",
   "Sign in with the account to add. This browser keeps each account's machines and drafts apart.":
     "Connecte-toi avec le compte à ajouter. Ce navigateur garde séparés les machines et les brouillons de chaque compte.",
@@ -34,4 +28,17 @@ export const accountSwitcherFr: PhraseCatalog = {
   "Stay here": "Rester ici",
   "Add {email} as its own account": "Ajouter {email} comme compte à part",
   "Add that account": "Ajouter ce compte",
+  "{name} signs out and leaves the account list. Its data stays in this browser: adding the account again brings back its saved machines and drafts.":
+    "{name} est déconnecté et quitte la liste des comptes. Ses données restent dans ce navigateur : si tu ajoutes à nouveau le compte, ses machines enregistrées et ses brouillons reviennent.",
+  "{name} signs out and leaves the account list. Its data stays on this computer: adding the account again brings back its chats, projects and settings.":
+    "{name} est déconnecté et quitte la liste des comptes. Ses données restent sur cet ordinateur : si tu ajoutes à nouveau le compte, ses discussions, projets et réglages reviennent.",
+  "It did not open. This window stays as it is.":
+    "Il ne s'est pas ouvert. Cette fenêtre reste telle quelle.",
+  "Opening {name}…": "Ouverture de {name}…",
+  "Opening a window for the new account…": "Ouverture d'une fenêtre pour le nouveau compte…",
+  "Adding an account…": "Ajout d'un compte…",
+  "Could not open {name}": "Impossible d'ouvrir {name}",
+  "Could not add an account": "Impossible d'ajouter un compte",
+  "Sign out of {name}": "Déconnecter {name}",
+  "{count} unread in other accounts": "{count} non lus dans d'autres comptes",
 };

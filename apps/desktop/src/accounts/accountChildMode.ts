@@ -22,8 +22,25 @@ export const ACCOUNT_LOOK_PROFILE_ENV = "STUDIO_ACCOUNT_LOOK_PROFILE";
 /** Exit code that asks the hub to start this account again. */
 export const ACCOUNT_RELAUNCH_EXIT_CODE = 75;
 
+/**
+ * The hub's own values of what an account's environment replaces, as JSON. A program started
+ * with that environment (a browser opened from the account, a terminal of it) can then open
+ * the app as the main account instead of being refused.
+ */
+export const ACCOUNT_HUB_ENV = "STUDIO_ACCOUNT_HUB_ENV";
+const REPLACED_ENV = [
+  "STUDIO_HOME",
+  "STUDIO_PORT",
+  "SPECWITHCODE_DISABLE_AUTO_UPDATE",
+  "SPECWITHCODE_TERMINAL_PATH",
+] as const;
+
 export type AccountProcessRole =
-  | { readonly role: "hub" }
+  /** `env` lists what to set (or, when undefined, remove) before anything reads it. */
+  | {
+      readonly role: "hub";
+      readonly env?: Readonly<Record<string, string | undefined>>;
+    }
   | { readonly role: "child"; readonly id: string; readonly home: string }
   | { readonly role: "refused"; readonly reason: string };
 
@@ -37,9 +54,11 @@ export function resolveAccountProcessRole(input: {
     // Started from a terminal of an extra account: it would open that account's home with the
     // main account's profile, beside the process that owns the home.
     const home = input.env.STUDIO_HOME?.trim();
-    return home !== undefined && home !== "" && accountOfHome(home).id !== MAIN_ACCOUNT_ID
-      ? refused("the home belongs to an extra account")
-      : { role: "hub" };
+    if (home === undefined || home === "" || accountOfHome(home).id === MAIN_ACCOUNT_ID) {
+      return { role: "hub" };
+    }
+    const env = hubEnvironment(input.env[ACCOUNT_HUB_ENV]);
+    return env === null ? refused("the home belongs to an extra account") : { role: "hub", env };
   }
   if (!isAccountHomeId(id)) return refused("invalid account id");
   const home = input.env.STUDIO_HOME?.trim() ?? "";
@@ -48,6 +67,30 @@ export function resolveAccountProcessRole(input: {
   if (accountOfHome(resolved).id !== id) return refused("the home is not this account's");
   if (!input.hasPipe) return refused("not started by the main account");
   return { role: "child", id, home: resolved };
+}
+
+/** The hub's values back, the account's marker gone. Null when the record cannot be read. */
+function hubEnvironment(
+  record: string | undefined,
+): Readonly<Record<string, string | undefined>> | null {
+  if (record === undefined) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(record);
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null) return null;
+  const saved = value as Record<string, unknown>;
+  const env: Record<string, string | undefined> = {
+    [ACCOUNT_HOME_MARKER_ENV]: undefined,
+    [ACCOUNT_HUB_ENV]: undefined,
+  };
+  for (const name of REPLACED_ENV) {
+    const kept = saved[name];
+    env[name] = typeof kept === "string" ? kept : undefined;
+  }
+  return env;
 }
 
 /** Electron's profile of an extra account. Never falls back to the main account's. */
@@ -75,8 +118,15 @@ export function accountChildEnv(input: {
 }): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = { ...input.env };
   for (const name of HUB_ONLY_ENV) delete env[name];
+  const hub = Object.fromEntries(
+    REPLACED_ENV.flatMap((name) => {
+      const value = input.env[name];
+      return value === undefined ? [] : [[name, value]];
+    }),
+  );
   return {
     ...env,
+    [ACCOUNT_HUB_ENV]: JSON.stringify(hub),
     [ACCOUNT_ID_ENV]: input.id,
     [ACCOUNT_HOME_MARKER_ENV]: input.id,
     [ACCOUNT_SHOWN_ENV]: input.shown ? "1" : undefined,

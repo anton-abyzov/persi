@@ -2,7 +2,11 @@ import type { UsageTokenTotals } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ResolvedAccount } from "./usageAccountSpans.ts";
-import { MachineReportBuilder, weakerRule } from "./usageMachineReportCore.ts";
+import {
+  MachineReportBuilder,
+  otherAccountUsageKey,
+  weakerRule,
+} from "./usageMachineReportCore.ts";
 
 const HOUR = 60 * 60_000;
 const noon = Date.parse("2026-11-18T12:00:00.000Z");
@@ -328,6 +332,15 @@ describe("MachineReportBuilder", () => {
 });
 
 describe("MachineReportBuilder with other accounts on the computer (2005)", () => {
+  it("folds another account's provider login this home does not know into the account", () => {
+    const known = new Set(["copilot:login:ada"]);
+    expect(otherAccountUsageKey("copilot:login:ada", "acct2", known)).toBe("copilot:login:ada");
+    expect(otherAccountUsageKey("copilot:login:bob", "acct2", known)).toBe(
+      "copilot:other-account:acct2",
+    );
+    expect(otherAccountUsageKey("copilot:unknown", "acct2", known)).toBe("copilot:unknown");
+  });
+
   it("keeps another account's records out of the cells and tags its hours", () => {
     const report = builder([["mine", null]]);
     report.setSource(0, { key: "host claude /home 1:2", provider: "claude", resolve: () => A });

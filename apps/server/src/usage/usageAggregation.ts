@@ -94,6 +94,13 @@ export interface AggregateOptions {
   readonly resolution?: UsageResolution;
   readonly sinceTimeMs?: number;
   readonly untilTimeMs?: number;
+  /**
+   * Dedupe keys already counted, shared by aggregators that split one scan
+   * (this account's and other accounts' sessions), so a record Claude copied
+   * into a session of another account counts once. Each aggregator keeps its
+   * own set without it.
+   */
+  readonly seen?: Set<string>;
 }
 
 /**
@@ -135,7 +142,7 @@ export interface AggregateResult {
  */
 export class UsageAggregator {
   readonly #buckets = new Map<string, MutableBucket>();
-  readonly #seen = new Set<string>();
+  readonly #seen: Set<string>;
   readonly #toDay: (timestampMs: number) => string;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
   readonly #options: AggregateOptions;
@@ -160,6 +167,7 @@ export class UsageAggregator {
 
   constructor(options: AggregateOptions) {
     this.#options = options;
+    this.#seen = options.seen ?? new Set<string>();
     this.#toDay = makeDayFormatter(options.timeZone);
     if (options.resolution === "hour") {
       if (options.sinceTimeMs === undefined || options.untilTimeMs === undefined) {

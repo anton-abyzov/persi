@@ -5,6 +5,7 @@
  * page of any account shows it alike. The rows add up to the machine's totals.
  */
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 
 import type {
   MachineProcessRow,
@@ -14,11 +15,13 @@ import type {
 import {
   type AccountListItem,
   accountListPath,
+  accountOfHome,
   MAIN_ACCOUNT_ID,
   readAccountList,
 } from "@specweave-studio/shared/accountHomes";
 
-import { accountsOnComputer } from "../accountHome.ts";
+import { accountsOnComputer, serviceHomesIn } from "../accountHome.ts";
+import type { OtherAccountServer } from "./ProcessOwners.ts";
 
 /** The app's list of accounts on this computer. No list gives an empty one. */
 export const readComputerAccounts = (baseDir: string): Promise<ReadonlyArray<AccountListItem>> =>
@@ -27,14 +30,53 @@ export const readComputerAccounts = (baseDir: string): Promise<ReadonlyArray<Acc
     () => [],
   );
 
-/** The name another account's owner shows: its name, else its email. */
+/**
+ * The main account's server, seen from an extra account's home: its pid from the runtime record
+ * in the root home (a server the app started) and in each installed service's home. Its
+ * processes carry no marker, and the service's runtime is not the app's executable, so this is
+ * how an extra account's page knows them. Empty in the main account's home.
+ */
+export async function readOtherAccountServers(
+  baseDir: string,
+): Promise<ReadonlyArray<OtherAccountServer>> {
+  const { id, root } = accountOfHome(baseDir);
+  if (id === MAIN_ACCOUNT_ID) return [];
+  const homes = [root, ...serviceHomesIn(root)];
+  const servers = await Promise.all(
+    homes.map((home) =>
+      NodeFSP.readFile(NodePath.join(home, "userdata", "server-runtime.json"), "utf8").then(
+        (json): ReadonlyArray<OtherAccountServer> => {
+          const record = JSON.parse(json) as {
+            readonly pid?: unknown;
+            readonly startedAt?: unknown;
+          };
+          const startedAtMs =
+            typeof record.startedAt === "string" ? Date.parse(record.startedAt) : Number.NaN;
+          return typeof record.pid === "number" &&
+            Number.isInteger(record.pid) &&
+            record.pid > 1 &&
+            Number.isFinite(startedAtMs)
+            ? [{ pid: record.pid, accountId: MAIN_ACCOUNT_ID, startedAtMs }]
+            : [];
+        },
+        () => [],
+      ),
+    ),
+  );
+  return servers.flat();
+}
+
+/**
+ * The name another account's owner shows. Names only: frames travel to this account's other
+ * devices, and another account's address must not.
+ */
 export function accountLabels(
   accounts: ReadonlyArray<AccountListItem>,
 ): ReadonlyMap<string, string> {
   const labels = new Map<string, string>();
   for (const entry of accounts) {
-    const label = entry.name ?? entry.email;
-    if (label !== null) labels.set(entry.id, label);
+    const label = entry.name?.trim();
+    if (label) labels.set(entry.id, label);
   }
   return labels;
 }
@@ -89,12 +131,15 @@ export function accountBreakdown(
     let part = accounts.get(accountId);
     if (part === undefined) {
       const listed = input.accounts.find((entry) => entry.id === accountId);
+      const current = accountId === input.accountId;
       part = {
         row: {
           accountId,
           ...(listed?.name ? { name: listed.name } : {}),
-          ...(listed?.email ? { email: listed.email } : {}),
-          ...(accountId === input.accountId ? { current: true } : {}),
+          // Only this account's own address: another account's must not reach this one's devices.
+          ...(current && listed?.email ? { email: listed.email } : {}),
+          ...(current ? { current: true } : {}),
+          ...(listed === undefined && !current ? { removed: true } : {}),
         },
         cpuCores: 0,
         memoryBytes: 0,

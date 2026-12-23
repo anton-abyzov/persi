@@ -32,6 +32,7 @@ import {
   writeConnectSessionRecord,
 } from "./connectSessionRecord";
 import { ConnectRenewResume } from "./ConnectRenewResume";
+import { useHomeLinkOwner } from "./homeLinkOwner";
 import { LegacyMachineOwnersUpgrade } from "./LegacyMachineOwnersUpgrade";
 import { legacyDataOwner } from "./legacyMachineOwners";
 import { ConnectRouteReconciler } from "./ConnectRouteReconciler";
@@ -74,6 +75,7 @@ function useAccountClaim(signedInUser: string | null) {
   const name = loaded ? (user.fullName ?? null) : null;
   const email = loaded ? (user.primaryEmailAddress?.emailAddress ?? null) : null;
   const imageUrl = loaded && user.hasImage ? user.imageUrl : null;
+  const linkOwner = useHomeLinkOwner();
   useEffect(() => {
     if (signedInUser === null) {
       setClaimedConnectAccount(null);
@@ -88,9 +90,13 @@ function useAccountClaim(signedInUser: string | null) {
       return;
     }
     if (!loaded) return;
+    // `main`'s older data: 1434's record, else the session record, else the
+    // home's Connect link, which the claim waits for. A browser decides alone.
+    const previousOwner = switcher.kind === "browser" ? null : (legacyDataOwner() ?? linkOwner);
+    if (previousOwner === undefined) return;
     let cancelled = false;
     const profile = { userId: signedInUser, name, email, imageUrl };
-    void switcher.claim(profile, legacyDataOwner()).then(
+    void switcher.claim(profile, previousOwner).then(
       (claim) => {
         if (cancelled) return;
         if (claim.status === "ok") {
@@ -119,7 +125,7 @@ function useAccountClaim(signedInUser: string | null) {
     return () => {
       cancelled = true;
     };
-  }, [clerk, email, imageUrl, loaded, name, signedInUser]);
+  }, [clerk, email, imageUrl, linkOwner, loaded, name, signedInUser]);
 
   // The Clerk half of the switcher, and sign-outs other windows ask for.
   useEffect(() => {

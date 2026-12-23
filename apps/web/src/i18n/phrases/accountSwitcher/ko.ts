@@ -9,15 +9,9 @@ export const accountSwitcherKo: PhraseCatalog = {
   "Remove an account": "계정 제거",
   "Sign out of all accounts": "모든 계정에서 로그아웃",
   "Remove {name} from this list?": "{name}을(를) 이 목록에서 제거할까요?",
-  "{name} signs out and leaves the account list. Its saved machines and drafts stay in this browser, and adding the account again shows them.":
-    "{name}은(는) 로그아웃되고 계정 목록에서 빠집니다. 저장한 컴퓨터와 초안은 이 브라우저에 남으며, 계정을 다시 추가하면 다시 보입니다.",
-  "{name} signs out and leaves the account list. Its local workspace stays on this computer, and adding the account again opens it.":
-    "{name}은(는) 로그아웃되고 계정 목록에서 빠집니다. 로컬 작업 공간은 이 컴퓨터에 남으며, 계정을 다시 추가하면 다시 열립니다.",
   "Switch to {name}": "{name}(으)로 전환",
   "Could not switch accounts": "계정을 전환하지 못했습니다",
   "That account is no longer on the list.": "그 계정은 더 이상 목록에 없습니다.",
-  "The other account did not open. This window stays as it is.":
-    "다른 계정이 열리지 않았습니다. 이 창은 그대로 유지됩니다.",
   "Add a Persi account": "Persi 계정 추가",
   "Sign in with the account to add. This browser keeps each account's machines and drafts apart.":
     "추가할 계정으로 로그인하세요. 이 브라우저는 계정마다 컴퓨터와 초안을 따로 보관합니다.",
@@ -34,4 +28,16 @@ export const accountSwitcherKo: PhraseCatalog = {
   "Stay here": "여기에 머무르기",
   "Add {email} as its own account": "{email}을(를) 별도 계정으로 추가",
   "Add that account": "그 계정 추가",
+  "{name} signs out and leaves the account list. Its data stays in this browser: adding the account again brings back its saved machines and drafts.":
+    "{name}은(는) 로그아웃되고 계정 목록에서 빠집니다. 데이터는 이 브라우저에 남으며, 계정을 다시 추가하면 저장한 컴퓨터와 초안이 돌아옵니다.",
+  "{name} signs out and leaves the account list. Its data stays on this computer: adding the account again brings back its chats, projects and settings.":
+    "{name}은(는) 로그아웃되고 계정 목록에서 빠집니다. 데이터는 이 컴퓨터에 남으며, 계정을 다시 추가하면 채팅, 프로젝트, 설정이 돌아옵니다.",
+  "It did not open. This window stays as it is.": "열리지 않았습니다. 이 창은 그대로 유지됩니다.",
+  "Opening {name}…": "{name} 여는 중…",
+  "Opening a window for the new account…": "새 계정의 창을 여는 중…",
+  "Adding an account…": "계정 추가 중…",
+  "Could not open {name}": "{name}을(를) 열지 못했습니다",
+  "Could not add an account": "계정을 추가하지 못했습니다",
+  "Sign out of {name}": "{name}에서 로그아웃",
+  "{count} unread in other accounts": "다른 계정에 읽지 않음 {count}개",
 };

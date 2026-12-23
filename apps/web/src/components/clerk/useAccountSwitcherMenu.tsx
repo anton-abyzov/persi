@@ -10,7 +10,12 @@ import {
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../../keybindings";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { type AccountMenuSwitcher, RemoveAccountDialog } from "../account/AccountSwitcherMenu";
-import { addAccount, reportFailure, switchToAccount } from "../account/accountSwitchActions";
+import {
+  addAccount,
+  reportFailure,
+  switchToAccount,
+  useAccountSwitchPending,
+} from "../account/accountSwitchActions";
 
 /**
  * The account menu's switcher (2005): the rows, Cmd/Ctrl+Alt+1 to 5, and the
@@ -25,6 +30,7 @@ export function useAccountSwitcherMenu(): {
   const state = useAccountSwitcherState();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [removing, setRemoving] = useState<SwitcherAccount | null>(null);
+  const pending = useAccountSwitchPending();
 
   useEffect(() => {
     if (accountSwitcher === null) return;
@@ -70,6 +76,7 @@ export function useAccountSwitcherMenu(): {
       onAdd: addAccount,
       onRemove: setRemoving,
       onSignOutAll: () => void accountSwitcher.signOutAll().catch(reportFailure),
+      pending,
     },
     dialogs: (
       <RemoveAccountDialog

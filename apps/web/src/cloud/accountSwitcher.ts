@@ -8,13 +8,15 @@ import { useSyncExternalStore } from "react";
 import {
   ADDING_ACCOUNT,
   BROWSER_ACCOUNTS_KEY,
+  bindTabAccount,
   type BrowserAccountsRecord,
+  currentTabAccount,
   MAX_BROWSER_ACCOUNTS,
   readBrowserAccounts,
   type RememberedAccount,
-  tabAccount,
   writeBrowserAccounts,
 } from "../connection/accountNamespace";
+import { isHostedStaticApp } from "../hostedPairing";
 import { hasCloudPublicConfig } from "./publicConfig";
 
 /**
@@ -193,6 +195,7 @@ export function browserAccountsState(
   };
 }
 
+/** The list with this account in it; null when it is new and five are there already. */
 function remember(record: BrowserAccountsRecord, profile: DesktopAccountProfile) {
   const entry: RememberedAccount = {
     userId: profile.userId,
@@ -201,9 +204,10 @@ function remember(record: BrowserAccountsRecord, profile: DesktopAccountProfile)
     imageUrl: profile.imageUrl,
   };
   const known = record.accounts.some((account) => account.userId === profile.userId);
-  return known
-    ? record.accounts.map((account) => (account.userId === profile.userId ? entry : account))
-    : [...record.accounts, entry].slice(-MAX_BROWSER_ACCOUNTS);
+  if (known) {
+    return record.accounts.map((account) => (account.userId === profile.userId ? entry : account));
+  }
+  return record.accounts.length >= MAX_BROWSER_ACCOUNTS ? null : [...record.accounts, entry];
 }
 
 /**
@@ -216,13 +220,18 @@ export function claimBrowserAccount(
   profile: DesktopAccountProfile,
 ): { readonly claim: AccountClaim; readonly next: BrowserAccountsRecord } {
   const user = profile.userId;
-  const accounts = remember(record, profile);
+  const remembered = remember(record, profile);
+  // A sixth account never pushes a remembered one off the list.
+  if (remembered === null) return { claim: { status: "separate" }, next: record };
+  const accounts = remembered;
   // No account ever used today's names: the first one to sign in owns them.
   if (tab === null && record.legacy === null) {
     return { claim: { status: "ok" }, next: { ...record, active: user, legacy: user, accounts } };
   }
   if (tab === user) {
-    const { signInAs: _done, ...rest } = record;
+    // A tab another tab switched away from keeps that switch's sign-in waiting.
+    if (record.active !== tab) return { claim: { status: "ok" }, next: { ...record, accounts } };
+    const { signInAs: _done, replacing: _gone, ...rest } = record;
     return { claim: { status: "ok" }, next: { ...rest, accounts } };
   }
   // "Add account" in a browser starts with the session of the account it came
@@ -233,13 +242,26 @@ export function claimBrowserAccount(
       next: { ...record, addingCleared: true },
     };
   }
-  if (tab !== null && tab !== ADDING_ACCOUNT && record.signInAs === tab) {
+  // Only the session the switch started from goes; any other sign-in is a choice.
+  if (
+    tab !== null &&
+    tab !== ADDING_ACCOUNT &&
+    record.signInAs === tab &&
+    record.replacing !== undefined &&
+    user === record.replacing
+  ) {
     const email = record.accounts.find((account) => account.userId === tab)?.email ?? null;
     return { claim: { status: "sign-in-as", accountId: tab, email }, next: record };
   }
   // Signed in through "Add account", Clerk's own page or another tab: that
   // account's own data opens, never this tab's.
-  const { returnTo: _back, signInAs: _wait, addingCleared: _cleared, ...rest } = record;
+  const {
+    returnTo: _back,
+    signInAs: _wait,
+    replacing: _from,
+    addingCleared: _cleared,
+    ...rest
+  } = record;
   return { claim: { status: "moving" }, next: { ...rest, active: user, accounts } };
 }
 
@@ -247,17 +269,24 @@ export function createBrowserAccountSwitcher(
   reload: () => void = () => window.location.reload(),
 ): AccountSwitcher {
   let claimed: string | null = null;
-  const store = createStore(browserAccountsState(readBrowserAccounts(), tabAccount, claimed));
-  const refresh = () => store.set(browserAccountsState(readBrowserAccounts(), tabAccount, claimed));
+  const state = () => browserAccountsState(readBrowserAccounts(), currentTabAccount(), claimed);
+  const store = createStore(state());
+  const refresh = () => store.set(state());
   // Every tab follows the account the browser shows (finding 16).
   window.addEventListener("storage", (event) => {
     if (event.key !== BROWSER_ACCOUNTS_KEY) return;
-    if ((readBrowserAccounts().active ?? null) !== tabAccount) reload();
+    if ((readBrowserAccounts().active ?? null) !== currentTabAccount()) reload();
     else refresh();
   });
   const show = (active: string, extra: Partial<BrowserAccountsRecord>): boolean => {
     const record = readBrowserAccounts();
-    const { returnTo: _back, signInAs: _wait, addingCleared: _cleared, ...rest } = record;
+    const {
+      returnTo: _back,
+      signInAs: _wait,
+      replacing: _from,
+      addingCleared: _cleared,
+      ...rest
+    } = record;
     if (!writeBrowserAccounts({ ...rest, ...extra, active })) return false;
     reload();
     return true;
@@ -270,15 +299,24 @@ export function createBrowserAccountSwitcher(
     // data, so the sign-out it takes runs no cleanup here (finding 15).
     switchTo: async (accountId) => {
       const record = readBrowserAccounts();
-      if (!record.accounts.some((account) => account.userId === accountId)) return "not-found";
-      if (accountId === tabAccount) return "ok";
-      return show(accountId, { signInAs: accountId }) ? "ok" : "failed";
+      // Today's owner and "Back" are known before their first sign-in here.
+      const known =
+        accountId === record.legacy ||
+        accountId === record.returnTo ||
+        record.accounts.some((account) => account.userId === accountId);
+      if (!known) return "not-found";
+      if (accountId === currentTabAccount()) return "ok";
+      const from = claimed === null || claimed === accountId ? {} : { replacing: claimed };
+      return show(accountId, { signInAs: accountId, ...from }) ? "ok" : "failed";
     },
     add: async () => {
       const record = readBrowserAccounts();
       if (record.accounts.length >= MAX_BROWSER_ACCOUNTS) return "full";
-      const back = tabAccount === ADDING_ACCOUNT ? (record.returnTo ?? null) : tabAccount;
-      return show(ADDING_ACCOUNT, { returnTo: back }) ? "ok" : "failed";
+      const tab = currentTabAccount();
+      const back = tab === ADDING_ACCOUNT ? (record.returnTo ?? null) : tab;
+      // No session here: nothing is inherited, so a sign-in as "Back" is a choice.
+      const cleared = claimed === null ? { addingCleared: true as const } : {};
+      return show(ADDING_ACCOUNT, { returnTo: back, ...cleared }) ? "ok" : "failed";
     },
     signOut: signOutSession,
     remove: async (accountId) => {
@@ -287,14 +325,20 @@ export function createBrowserAccountSwitcher(
         ...record,
         accounts: record.accounts.filter((account) => account.userId !== accountId),
       });
-      if (accountId === tabAccount) await signOutSession();
+      if (accountId === currentTabAccount()) await signOutSession();
       refresh();
     },
     signOutAll: signOutSession,
     claim: async (profile) => {
-      const { claim, next } = claimBrowserAccount(readBrowserAccounts(), tabAccount, profile);
-      // A move that could not be recorded would reload into this same tab again and again.
-      if (!writeBrowserAccounts(next) && claim.status === "moving") return { status: "separate" };
+      const record = readBrowserAccounts();
+      const { claim, next } = claimBrowserAccount(record, currentTabAccount(), profile);
+      const binds = record.legacy === null && next.legacy !== null;
+      // A move that could not be recorded would reload into this same tab again
+      // and again; an owner that could not be recorded would go to the next account.
+      if (!writeBrowserAccounts(next) && (claim.status === "moving" || binds)) {
+        return { status: "separate" };
+      }
+      if (binds) bindTabAccount(profile.userId);
       if (claim.status === "ok") claimed = profile.userId;
       if (claim.status === "moving") reload();
       refresh();
@@ -321,8 +365,10 @@ export function getAccountSwitcher(): AccountSwitcher | null {
   const bridge = window.desktopBridge;
   instance =
     bridge === undefined
-      ? // Without Connect a browser has no sign-in to switch with.
-        hasCloudPublicConfig()
+      ? // Without Connect a browser has no sign-in to switch with. A page a
+        // local server serves stays one account: its cookie opens that home
+        // whoever signs in, so separate names would not keep accounts apart.
+        hasCloudPublicConfig() && isHostedStaticApp()
         ? createBrowserAccountSwitcher()
         : null
       : bridge.accounts === undefined

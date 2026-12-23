@@ -10,6 +10,7 @@ import {
   type BrowserAccountsRecord,
 } from "../connection/accountNamespace";
 import { browserAccountsState, claimBrowserAccount } from "./accountSwitcher";
+import { homeLinkOwner } from "./homeLinkOwner";
 import { machinesOfOtherAccounts, readLegacyMachineOwners } from "./legacyMachineOwners";
 
 function memoryStorage(entries: Record<string, string> = {}) {
@@ -106,6 +107,7 @@ describe("a browser keeps each account's data under its own names (2005, AC-08)"
       legacy: "a",
       accounts: [profile("a"), profile("c")],
       signInAs: "c",
+      replacing: "a",
     };
     expect(claimBrowserAccount(record, "c", profile("a")).claim).toEqual({
       status: "sign-in-as",
@@ -115,6 +117,25 @@ describe("a browser keeps each account's data under its own names (2005, AC-08)"
     const signedIn = claimBrowserAccount(record, "c", profile("c"));
     expect(signedIn.claim).toEqual({ status: "ok" });
     expect(signedIn.next.signInAs).toBeUndefined();
+    expect(signedIn.next.replacing).toBeUndefined();
+    // Another account signing in meanwhile is a choice: it opens, nobody is locked out.
+    const other = claimBrowserAccount(record, "c", profile("d"));
+    expect(other.claim).toEqual({ status: "moving" });
+    expect(other.next).toMatchObject({ active: "d" });
+    expect(other.next.signInAs).toBeUndefined();
+    // A tab still on the account the switch left keeps the switch waiting.
+    const stale = claimBrowserAccount(record, "a", profile("a"));
+    expect(stale.claim).toEqual({ status: "ok" });
+    expect(stale.next).toMatchObject({ active: "c", signInAs: "c", replacing: "a" });
+  });
+
+  it("refuses a sixth account instead of dropping a remembered one", () => {
+    const accounts = ["a", "b", "c", "d", "e"].map(profile);
+    const record: BrowserAccountsRecord = { active: "a", legacy: "a", accounts };
+    const { claim, next } = claimBrowserAccount(record, "a", profile("f"));
+    expect(claim).toEqual({ status: "separate" });
+    expect(next).toBe(record);
+    expect(claimBrowserAccount(record, "a", profile("b")).claim).toEqual({ status: "moving" });
   });
 
   it("stops offering Add account at five", () => {
@@ -122,6 +143,19 @@ describe("a browser keeps each account's data under its own names (2005, AC-08)"
     expect(browserAccountsState({ active: "a", legacy: "a", accounts }, "a", "a").canAdd).toBe(
       false,
     );
+  });
+});
+
+describe("main's older data falls back to the home's Connect link (2005, Approach 5)", () => {
+  const base = { hasHome: true, access: "granted" as const, failed: false, timedOut: false };
+  it("names the linked account, waits for the server, and gives up on none", () => {
+    expect(homeLinkOwner({ ...base, link: { linked: true, cloudUserId: "a" } })).toBe("a");
+    expect(homeLinkOwner({ ...base, link: { linked: false, cloudUserId: null } })).toBeNull();
+    expect(homeLinkOwner({ ...base, link: null })).toBeUndefined();
+    expect(homeLinkOwner({ ...base, access: "unknown", link: null })).toBeUndefined();
+    expect(homeLinkOwner({ ...base, link: null, failed: true })).toBeNull();
+    expect(homeLinkOwner({ ...base, access: "unknown", link: null, timedOut: true })).toBeNull();
+    expect(homeLinkOwner({ ...base, hasHome: false, link: null })).toBeNull();
   });
 });
 

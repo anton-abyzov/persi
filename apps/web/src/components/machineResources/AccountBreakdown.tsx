@@ -32,7 +32,7 @@ function accountRowViews(
       return {
         key: `account:${row.accountId}`,
         kind: "account",
-        name: name ?? tx(row.accountId === "main" ? "Persi account" : "Removed account"),
+        name: name ?? tx(row.removed === true ? "Removed account" : "Persi account"),
         sub: row.name !== undefined && row.email !== undefined ? row.email : null,
         current: row.current === true,
         row,

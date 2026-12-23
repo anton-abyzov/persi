@@ -19,6 +19,8 @@ const clerkSession = vi.hoisted(() => ({ current: null as { expireAt: Date } | n
 const removeRelayEnvironments = vi.hoisted(() => vi.fn(async () => ({})));
 const signOut = vi.hoisted(() => vi.fn(async () => {}));
 const mounted = vi.hoisted(() => ({ reconciler: 0, guard: 0, link: 0 }));
+// The account the home's Connect link names; undefined while its server has not answered.
+const homeLink = vi.hoisted(() => ({ current: null as string | null | undefined }));
 // null: an older desktop build without the accounts bridge.
 const switcher = vi.hoisted(() => ({
   current: null as null | {
@@ -87,6 +89,7 @@ vi.mock("./ConnectSessionGuard", () => ({
   },
 }));
 vi.mock("./ConnectRenewResume", () => ({ ConnectRenewResume: () => null }));
+vi.mock("./homeLinkOwner", () => ({ useHomeLinkOwner: () => homeLink.current }));
 vi.mock("./publicConfig", () => ({ resolveRelayClerkTokenOptions: () => ({}) }));
 
 const getToken = async () => null;
@@ -110,6 +113,7 @@ afterEach(async () => {
   removeRelayEnvironments.mockClear();
   signOut.mockClear();
   switcher.current = null;
+  homeLink.current = null;
   setClaimedConnectAccount(null);
   setClaimRefusal(null);
   Object.assign(mounted, { reconciler: 0, guard: 0, link: 0 });
@@ -250,6 +254,16 @@ describe("nothing uses the Clerk token before the account entry accepts the user
     expect(mounted.guard).toBeGreaterThan(0);
     expect(mounted.link).toBeGreaterThan(0);
     expect(readConnectSessionRecord()).toEqual({ accountId: "user-2", expireAt });
+  });
+
+  it("waits for the home's Connect link when no record names the older data's owner", async () => {
+    const { claim } = answering();
+    homeLink.current = undefined;
+    await show(signedIn("user-2", Date.now() + 5 * HOUR));
+    expect(claim).not.toHaveBeenCalled();
+    homeLink.current = "user-1";
+    await show(signedIn("user-2", Date.now() + 5 * HOUR));
+    expect(claim).toHaveBeenCalledWith(expect.objectContaining({ userId: "user-2" }), "user-1");
   });
 
   it("signs a user another account holds out again, with no account cleanup", async () => {

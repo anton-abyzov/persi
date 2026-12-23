@@ -7,7 +7,12 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import type { MachineResourceOwner } from "@specweave-studio/contracts";
 import { accountHome, accountListPath } from "@specweave-studio/shared/accountHomes";
 
-import { accountBreakdown, readComputerAccounts } from "./MachineResourceAccounts.ts";
+import {
+  accountBreakdown,
+  accountLabels,
+  readComputerAccounts,
+  readOtherAccountServers,
+} from "./MachineResourceAccounts.ts";
 
 const owner = (
   id: string,
@@ -65,7 +70,6 @@ describe("CPU and memory by account (2005 AC-10)", () => {
       {
         accountId: "main",
         name: "Ada",
-        email: "ada@example.com",
         cpuCores: 2,
         memoryBytes: 2_000,
       },
@@ -79,6 +83,26 @@ describe("CPU and memory by account (2005 AC-10)", () => {
       { uid: 502, name: "grace", estimate: true, cpuCores: 1, memoryBytes: 4_000 },
       { cpuCores: 1, memoryBytes: 3_000 },
     ]);
+  });
+
+  it("never sends another account's address to this account's devices", () => {
+    const rows = accountBreakdown({
+      owners: [
+        owner("account:b", "persi", 1, 1_000, "b"),
+        owner("account:gone", "persi", 1, 1, "gone"),
+      ],
+      totalCores: 2,
+      totalMemoryBytes: 2_000,
+      accountId: "main",
+      accounts,
+      rows: [],
+      platform: "darwin",
+    });
+    expect(JSON.stringify(rows)).not.toContain("work@example.com");
+    expect(rows?.find((row) => row.accountId === "main")?.email).toBe("ada@example.com");
+    expect(rows?.find((row) => row.accountId === "gone")?.removed).toBe(true);
+    expect(rows?.find((row) => row.accountId === "b")?.removed).toBeUndefined();
+    expect([...accountLabels(accounts)]).toEqual([["main", "Ada"]]);
   });
 
   it("stays away for one account and no other user", () => {
@@ -118,5 +142,22 @@ describe("the account list a home reads", () => {
     NodeFS.mkdirSync(service);
     NodeFS.writeFileSync(NodePath.join(service, "installation.json"), "{}");
     expect(await readComputerAccounts(service)).toEqual(extra);
+  });
+
+  it("finds the installed service's server from an extra account's home only", async () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "persi-accounts-"));
+    temps.push(root);
+    const service = NodePath.join(root, "identity-a");
+    NodeFS.mkdirSync(NodePath.join(service, "userdata"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(service, "installation.json"), "{}");
+    const startedAt = "2026-12-23T10:00:00.000Z";
+    NodeFS.writeFileSync(
+      NodePath.join(service, "userdata", "server-runtime.json"),
+      JSON.stringify({ version: 1, pid: 4321, port: 1, origin: "x", startedAt }),
+    );
+    expect(await readOtherAccountServers(accountHome(root, "b"))).toEqual([
+      { pid: 4321, accountId: "main", startedAtMs: Date.parse(startedAt) },
+    ]);
+    expect(await readOtherAccountServers(service)).toEqual([]);
   });
 });

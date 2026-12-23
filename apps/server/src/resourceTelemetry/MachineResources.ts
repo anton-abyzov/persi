@@ -40,7 +40,11 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DesktopTelemetryReceiver from "./DesktopTelemetryReceiver.ts";
 import { readDiskSpace } from "./DiskSpace.ts";
-import { accountLabels, readComputerAccounts } from "./MachineResourceAccounts.ts";
+import {
+  accountLabels,
+  readComputerAccounts,
+  readOtherAccountServers,
+} from "./MachineResourceAccounts.ts";
 import {
   advanceMachineResources,
   emptyMachineResourcesState,
@@ -210,6 +214,7 @@ export const make = Effect.gen(function* () {
   let accountsReading: {
     readonly atMs: number;
     readonly value: ReadonlyArray<AccountListItem> | undefined;
+    readonly otherServers?: ReadonlyArray<ProcessOwners.OtherAccountServer>;
   } = { atMs: Number.NEGATIVE_INFINITY, value: undefined };
   let accountsRunning = false;
   const computerAccounts = Effect.gen(function* () {
@@ -221,15 +226,17 @@ export const make = Effect.gen(function* () {
     ) {
       accountsRunning = true;
       accountsReading = { ...accountsReading, atMs: nowMs };
-      yield* Effect.promise(() => readComputerAccounts(baseDir)).pipe(
-        Effect.map((value) => {
-          accountsReading = { atMs: nowMs, value };
+      yield* Effect.promise(() =>
+        Promise.all([readComputerAccounts(baseDir), readOtherAccountServers(baseDir)]),
+      ).pipe(
+        Effect.map(([value, otherServers]) => {
+          accountsReading = { atMs: nowMs, value, otherServers };
         }),
         Effect.ensuring(Effect.sync(() => (accountsRunning = false))),
         Effect.forkIn(serviceScope),
       );
     }
-    return accountsReading.value;
+    return accountsReading;
   });
 
   /**
@@ -410,7 +417,7 @@ export const make = Effect.gen(function* () {
       Option.getOrUndefined(Option.map(yield* desktop.latest, (snapshot) => snapshot.electronPid));
     const namedSystem = yield* namedSystemProcesses;
     const disk = yield* diskSpace;
-    const accounts = yield* computerAccounts;
+    const { value: accounts, otherServers } = yield* computerAccounts;
 
     const next = advanceMachineResources(
       accounting,
@@ -430,6 +437,7 @@ export const make = Effect.gen(function* () {
         ...(disk === undefined ? {} : { disk }),
         ...(accountId === undefined ? {} : { accountId }),
         ...(accounts === undefined ? {} : { accounts, accountLabels: accountLabels(accounts) }),
+        ...(otherServers === undefined || otherServers.length === 0 ? {} : { otherServers }),
       },
       rowsByPid,
     );
