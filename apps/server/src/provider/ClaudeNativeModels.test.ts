@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { ProviderInstanceId } from "@specweave-studio/contracts";
+import { CLAUDE_FAST_MODE_DESCRIPTION } from "@specweave-studio/shared/claudeFastMode";
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { createClaudeNativeCatalog, mergeClaudeNativeModels } from "./ClaudeNativeModels.ts";
 import {
@@ -91,12 +92,46 @@ describe("native Claude model discovery", () => {
       id: "fastMode",
       label: "Fast Mode",
       type: "boolean",
-      description: "Up to 2.5x faster at a higher cost per token",
+      description: CLAUDE_FAST_MODE_DESCRIPTION,
     });
     const slow = catalog.models.find((entry) => entry.model.slug === "claude-sonnet-5-5")!;
     expect(
       slow.model.capabilities?.optionDescriptors?.some((option) => option.id === "fastMode"),
     ).toBe(false);
+  });
+
+  it("offers fast mode only where Claude Code reports it", () => {
+    // The rows of Claude Code 2.1.355, which leaves the field out for the rest.
+    const reported = (slug: string, supported = false) =>
+      row(slug, slug, supported ? { supportsFastMode: true } : {});
+    const catalog = mergeClaudeNativeModels(BUNDLED_CLAUDE_MODEL_CATALOG, [
+      row("default", "claude-opus-5-6"),
+      row("opus", "claude-opus-5-6"),
+      reported("claude-fable-5-2", true),
+      reported("claude-opus-5-5", true),
+      reported("claude-opus-5", true),
+      reported("claude-opus-4-8", true),
+      reported("claude-opus-4-7"),
+      reported("claude-opus-4-6"),
+      reported("claude-sonnet-5-6"),
+    ]);
+    const fast = catalog.models
+      .filter((entry) =>
+        entry.model.capabilities?.optionDescriptors?.some((option) => option.id === "fastMode"),
+      )
+      .map((entry) => entry.model.slug);
+    // Opus 4.8 lost fast mode on November 30, 2026, though the CLI still reports it.
+    expect(fast.toSorted()).toEqual(["claude-fable-5-2", "claude-opus-5", "claude-opus-5-5"]);
+    expect(
+      compileClaudeModelSelection(selection("claude-opus-4-8"), catalog).settings,
+    ).toHaveProperty("fastMode", false);
+  });
+
+  it("keeps the manifest's fast mode when an older CLI never reports it", () => {
+    const catalog = mergeClaudeNativeModels(BUNDLED_CLAUDE_MODEL_CATALOG, [row("claude-opus-5-5")]);
+    expect(
+      compileClaudeModelSelection(selection("claude-opus-5-5"), catalog).settings,
+    ).toHaveProperty("fastMode", true);
   });
 
   it("discovers Haiku 5.5 and future models without a bundled release", () => {
@@ -118,7 +153,7 @@ describe("native Claude model discovery", () => {
       effort: "max",
       settings: { alwaysThinkingEnabled: true },
     });
-    expect(compiled.settings).not.toHaveProperty("fastMode");
+    expect(compiled.settings).toHaveProperty("fastMode", false);
   });
 
   it("deduplicates native default aliases and preserves older explicit selections", () => {
@@ -211,7 +246,7 @@ describe("native Claude model discovery", () => {
     expect(options.model).toBe("claude-haiku-5-5");
     expect(options.effort).toBe("max");
     expect(options.thinking).toEqual({ type: "adaptive", display: "summarized" });
-    expect(options.settings).not.toHaveProperty("fastMode");
+    expect(options.settings).toHaveProperty("fastMode", false);
   });
 
   it("does not send unsupported effort, thinking or fast mode for a new opaque model", () => {
@@ -228,8 +263,12 @@ describe("native Claude model discovery", () => {
     expect(options.model).toBe("opaque-future");
     expect(options.effort).toBeUndefined();
     expect(options.thinking).toBeUndefined();
-    // Only the model-independent default workflow policy; no fast mode or thinking settings.
-    expect(options.settings).toEqual({ enableWorkflows: true, ultracode: false });
+    // Only the model-independent default workflow policy, and fast mode held off.
+    expect(options.settings).toEqual({
+      enableWorkflows: true,
+      ultracode: false,
+      fastMode: false,
+    });
   });
 
   it("offers the Ultracode toggle only on models with xhigh effort", () => {

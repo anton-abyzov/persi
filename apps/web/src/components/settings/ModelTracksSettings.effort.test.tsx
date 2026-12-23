@@ -235,6 +235,44 @@ describe("ModelTracksSettings effort", () => {
     );
   });
 
+  it("saves Claude Fast on a row only when turned on, and only where the model offers it", () => {
+    const withFast = (fast: boolean) => ({
+      ...claude,
+      models: claude.models.map((model) =>
+        model.slug === "claude-opus-5-5" && fast
+          ? {
+              ...model,
+              capabilities: {
+                optionDescriptors: [
+                  ...(model.capabilities?.optionDescriptors ?? []),
+                  { id: "fastMode", label: "Fast Mode", type: "boolean" as const },
+                ],
+              },
+            }
+          : model,
+      ),
+    });
+    const speed = (root: ReactTestInstance) =>
+      track(root, "Daily").findAll(
+        (node) =>
+          node.type === "div" &&
+          node.props["data-on-change"] !== undefined &&
+          node.findAll((child) => child.props["aria-label"] === "Speed for Claude Opus 5.5")
+            .length > 0,
+      )[0];
+    state.providers = [withFast(false), codex, muse];
+    expect(speed(render())).toBeUndefined();
+    act(() => renderer?.unmount());
+    state.providers = [withFast(true), codex, muse];
+    const row = speed(render())!;
+    expect(row.props["data-effort-value"]).toBe("standard");
+    act(() => row.props["data-on-change"]("fast"));
+    const opus = state.update.mock.lastCall?.[0].modelLanes.routine.find(
+      (entry: ModelSelection) => entry.instanceId === claude.instanceId,
+    );
+    expect(opus.options).toContainEqual({ id: "fastMode", value: true });
+  });
+
   it("keeps Muse off built-in tracks and starts Review with Neon and Sol", () => {
     const root = render();
     const daily = rowNames(track(root, "Daily"));

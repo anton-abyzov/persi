@@ -1258,10 +1258,10 @@ import {
 } from "@specweave-studio/shared/effortLevel";
 import { upgradeLegacyUltracodeEffort } from "@specweave-studio/shared/model";
 import {
-  fitCodexSpeed,
+  fitModelSpeed,
   requestedCodexSpeed,
   withoutUnlistedCodexStandard,
-  withTrackEntryCodexSpeed,
+  withTrackEntrySpeed,
 } from "@specweave-studio/shared/codexSpeed";
 import { requestedOptionsRefusal } from "./requestedOptions.ts";
 import { trackLaunchBaseline, withTrackEntryUltracode } from "@specweave-studio/shared/modelTracks";
@@ -2259,7 +2259,7 @@ const make = Effect.gen(function* () {
           ? inheritedSelection
           : { instanceId, model, ...(options === undefined ? {} : { options }) };
       return {
-        modelSelection: fitCodexSpeed(selection, input.providers),
+        modelSelection: fitModelSpeed(selection, input.providers),
         ...(ultracodeFromEffort ? { ultracodeFromEffort } : {}),
         ...(parentStandsInFor === null ? {} : { launchFallbackFrom: parentStandsInFor }),
       };
@@ -2344,7 +2344,7 @@ const make = Effect.gen(function* () {
     readonly requested?: ReadonlyArray<ProviderOptionSelection> | undefined;
   }) => {
     // The entry's own options (its saved effort) travel with it; a named effort replaces them.
-    const fitted = fitCodexSpeed(input.selection, input.providers).options;
+    const fitted = fitModelSpeed(input.selection, input.providers).options;
     // An explicit speed replaces the row's and is validated against the picked
     // reviewer, so a policy pick never drops or silently downgrades it.
     const requestedSpeed = input.requested?.find(({ id }) => id === "serviceTier");
@@ -2532,7 +2532,7 @@ const make = Effect.gen(function* () {
       }
       const modelSelection = routedSelection(
         decision,
-        withTrackEntryCodexSpeed(
+        withTrackEntrySpeed(
           withTrackEntryUltracode(moved.value.modelSelection, decision.selection, input.providers),
           decision.selection,
           input.providers,

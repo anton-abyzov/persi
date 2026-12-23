@@ -201,7 +201,8 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
             body: "",
           },
         }),
-        argsMustContain: '--settings {"disableAllHooks":true,"alwaysThinkingEnabled":false}',
+        argsMustContain:
+          '--settings {"disableAllHooks":true,"alwaysThinkingEnabled":false,"fastMode":false}',
         argsMustNotContain: "--effort",
       },
       (textGeneration) =>

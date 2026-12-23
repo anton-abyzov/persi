@@ -12,6 +12,7 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@specweave-studio/contracts";
+import { claudeFastOn } from "@specweave-studio/shared/claudeFastMode";
 import {
   COORDINATOR_EFFORT_CAP_LABEL,
   coordinatorEffortIsCapped,
@@ -291,6 +292,9 @@ export function ProjectModelsPopover(props: {
                   ...(trackEntryUltracode(track) && hasBoolean(trackEntry, track.model, "ultracode")
                     ? ["Ultracode"]
                     : []),
+                  ...(claudeFastOn(track) && hasBoolean(trackEntry, track.model, "fastMode")
+                    ? ["Fast"]
+                    : []),
                 ].join(" · ")}
               </span>
             </span>
@@ -366,7 +370,18 @@ export function ProjectModelsPopover(props: {
         <Row
           row="effort"
           title="Effort for new threads"
-          note="Each thread can still change its own."
+          note={
+            effort.fast?.description ? (
+              <>
+                Each thread can still change its own.
+                <span className="block" data-project-models-fast-cost="">
+                  Fast: {effort.fast.description}
+                </span>
+              </>
+            ) : (
+              "Each thread can still change its own."
+            )
+          }
         >
           {effort.options.length > 0 ? (
             <div

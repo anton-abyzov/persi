@@ -8,6 +8,7 @@ import {
   type ServerProvider,
   type ServerSettings,
 } from "@specweave-studio/contracts";
+import { CLAUDE_FAST_MODE_DESCRIPTION } from "@specweave-studio/shared/claudeFastMode";
 
 const checkedAt = "2026-12-11T18:58:00.000Z";
 const copilotIcon = "https://cdn.agentclientprotocol.com/registry/v1/latest/github-copilot-cli.svg";
@@ -24,6 +25,12 @@ const claudeOptions = {
   optionDescriptors: [
     select("effort", ["low", "medium", "high", "xhigh", "max"], titled),
     { id: "ultracode", label: "Ultracode", type: "boolean" as const },
+    {
+      id: "fastMode",
+      label: "Fast Mode",
+      type: "boolean" as const,
+      description: CLAUDE_FAST_MODE_DESCRIPTION,
+    },
   ],
 };
 // GitHub Copilot over ACP names each level by its id.

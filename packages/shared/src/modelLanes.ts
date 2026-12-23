@@ -18,7 +18,7 @@
  *
  * @module modelLanes
  */
-import { fitCodexSpeed, withTrackEntryCodexSpeed } from "./codexSpeed.ts";
+import { fitModelSpeed, withTrackEntrySpeed } from "./codexSpeed.ts";
 import {
   isComplexTrackEmpty,
   type LearnedModelPreference,
@@ -669,7 +669,7 @@ export function resolveLaneRouting(input: ResolveLaneRoutingInput): LaneRoutingR
     // settings and takes saved speed and Ultracode where neither was selected.
     selection: moved
       ? movedTrackUltracode(
-          fitCodexSpeed(
+          fitModelSpeed(
             {
               instanceId: chosen.instanceId,
               model: model?.slug ?? chosen.model,
@@ -680,9 +680,9 @@ export function resolveLaneRouting(input: ResolveLaneRoutingInput): LaneRoutingR
           input.baseline,
           input.providers,
         )
-      : withTrackEntryCodexSpeed(
+      : withTrackEntrySpeed(
           withTrackEntryUltracode(
-            fitCodexSpeed(input.baseline, input.providers),
+            fitModelSpeed(input.baseline, input.providers),
             chosen,
             input.providers,
           ),

@@ -23,7 +23,11 @@ Claude's native aliases and default resolve to the current canonical model IDs.
 The same instance catalog drives the picker, chat execution and text generation,
 including effort, thinking and fast-mode options. New models receive only options
 the native provider reports; existing manifest entries supply known detailed
-runtime mappings and the offline fallback. Explicit model IDs in saved chats
+runtime mappings and the offline fallback. Claude Code leaves
+`supportsFastMode` out for a model without fast mode, so once any row reports it a
+missing one means no; only a CLI that never sends it falls back to the manifest.
+`FAST_MODE_REMOVED` in `ClaudeNativeModels.ts` names models Anthropic took fast mode
+from while the CLI still reports it. Explicit model IDs in saved chats
 remain unchanged. A failed Claude probe preserves the last usable catalog; a
 successful initialization with no model data returns to the manifest fallback.
 For native Codex instances, a failed model-list request can reuse the last good
