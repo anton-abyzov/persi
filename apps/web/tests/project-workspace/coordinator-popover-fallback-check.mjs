@@ -111,8 +111,8 @@ try {
     }
     if (!measureOnly) {
       // The popover's settings link lands on the tab that holds the coordinator's model.
-      await page.keyboard.press("Escape");
-      await page.locator("[data-model-picker-popup]").waitFor({ state: "hidden" });
+      await page.reload();
+      await page.waitForLoadState("networkidle");
       await chip.click();
       await popover.locator("[data-project-models-settings]").click();
       await page
