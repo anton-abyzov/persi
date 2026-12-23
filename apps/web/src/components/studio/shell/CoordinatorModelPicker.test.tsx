@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, type ComponentProps } from "react";
+import { act, type ComponentProps, type ReactElement } from "react";
 import { ModelStateTag, type ModelState } from "../../chat/ModelStateTag";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -105,6 +105,11 @@ vi.mock("../../chat/TraitsPicker", () => ({
           model: input.model,
         }
       : null,
+}));
+// The Models popover reads machine names from the store; no machine is listed here.
+vi.mock("../../../studio/machineIdentity", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  useMachineIdentities: () => (environmentId: string) => ({ environmentId }),
 }));
 vi.mock("./ModelBadge", () => ({
   ModelBadge: (props: { state?: ModelState | null }) => (
@@ -1049,5 +1054,110 @@ describe("CoordinatorModelPicker limit fallback", () => {
       ),
     );
     expect(onChange).toHaveBeenCalledExactlyOnceWith({ instanceId: "copilot", model: "gpt-6" });
+  });
+});
+
+describe("CoordinatorModelPicker Models popover", () => {
+  // The reported state: GPT-6.3-Astra saved, Fable 5.2 running, new threads on Tracks.
+  const saved = { instanceId: "codex", model: "gpt-6.3-astra" } as never;
+  const fable = { instanceId: "claudeAgent", model: "claude-fable-5-2" } as never;
+  const threads = {
+    value: null,
+    inherited: null,
+    track: null,
+    saving: false,
+    onChange: vi.fn(),
+  } as never;
+  const hosts: Array<{ root: Root; host: HTMLElement }> = [];
+
+  /** What the chip's popover shows first, rendered from the picker's own front view. */
+  async function front() {
+    const view = state.pickerProps!.frontView as {
+      render: (actions: { openPicker: () => void; close: () => void }) => ReactElement;
+    };
+    const actions = { openPicker: vi.fn(), close: vi.fn() };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const frontRoot = createRoot(host);
+    hosts.push({ root: frontRoot, host });
+    await act(async () => frontRoot.render(view.render(actions)));
+    return { host, actions };
+  }
+  beforeEach(() => {
+    state.entries = [
+      { ...entry("codex", true), models: [{ slug: "gpt-6.3-astra", name: "GPT-6.3-Astra" }] },
+      {
+        ...entry("claudeAgent", true),
+        models: [
+          { slug: "claude-fable-5-2", name: "Claude Fable 5.2" },
+          { slug: "claude-opus-5-5", name: "Claude Opus 5.5" },
+        ],
+      },
+    ];
+    state.options = new Map([
+      ["codex", [{ slug: "gpt-6.3-astra", name: "GPT-6.3-Astra" }]],
+      ["claudeAgent", [{ slug: "claude-fable-5-2", name: "Claude Fable 5.2" }]],
+    ]);
+  });
+  afterEach(async () => {
+    for (const { root: frontRoot, host } of hosts.splice(0)) {
+      await act(async () => frontRoot.unmount());
+      host.remove();
+    }
+  });
+
+  it("names the running fallback beside the saved pick, with the same way back", async () => {
+    const onSwitchBack = vi.fn();
+    const { onChange } = await mount(false, {
+      value: saved,
+      threads,
+      // No limit read on this client: the coordinator is on another machine.
+      running: { value: fable, returnsTo: null, offPick: true, reason: null, onSwitchBack },
+    });
+    const { host, actions } = await front();
+    const header = state.pickerProps!.stateHeader as { now: string; pick: { label: string } };
+    const status = host.querySelector("[data-fallback-status]")!;
+    expect(status.querySelector("[data-fallback-now]")!.textContent).toBe(header.now);
+    expect(status.querySelector("[data-fallback-pick]")!.textContent).toContain(header.pick.label);
+    // No reason was read here, so the return is the automatic one with the next message.
+    expect(
+      status.querySelector("[data-fallback-return]")!.getAttribute("data-fallback-return"),
+    ).toBe("auto");
+    const row = host.querySelector('[data-project-models-row="coordinator"]')!;
+    expect(row.querySelector('[data-coordinator-running="fallback"]')!.textContent).toContain(
+      "Fable 5.2",
+    );
+    const choose = row.querySelector<HTMLButtonElement>("[data-project-models-choose]")!;
+    expect(choose.textContent).toContain("GPT-6.3-Astra");
+    expect(choose.hasAttribute("data-coordinator-saved-pick")).toBe(true);
+    await act(async () => status.querySelector("button")!.click());
+    expect(onSwitchBack).toHaveBeenCalledOnce();
+    expect(onChange).not.toHaveBeenCalled();
+    await act(async () => choose.click());
+    expect(actions.openPicker).toHaveBeenCalledOnce();
+  });
+
+  it("names a run on another model without calling it a fallback", async () => {
+    await mount(false, {
+      value: { instanceId: "claudeAgent", model: "claude-opus-5-5" } as never,
+      threads,
+      running: { value: fable, returnsTo: null, offPick: false },
+    });
+    const { host } = await front();
+    expect(host.querySelector("[data-fallback-status]")).toBeNull();
+    expect(host.querySelector('[data-coordinator-running="run"]')!.textContent).toContain(
+      "Fable 5.2",
+    );
+    expect(host.querySelector("[data-coordinator-saved-pick]")).toBeNull();
+  });
+
+  it("adds nothing while the coordinator runs on its saved pick", async () => {
+    await mount(false, { value: saved, threads });
+    const { host } = await front();
+    expect(host.querySelector("[data-fallback-status]")).toBeNull();
+    expect(host.querySelector("[data-coordinator-running]")).toBeNull();
+    expect(host.querySelector("[data-project-models-choose]")!.textContent).toContain(
+      "GPT-6.3-Astra",
+    );
   });
 });

@@ -839,7 +839,9 @@ export function ProjectWorkspaceSettings({
                           />
                           <p className="project-muted">
                             {coordinator
-                              ? say("The coordinator runs on this model.")
+                              ? say(
+                                  "The coordinator's saved model. A turn runs on a fallback while this one has no room or is not set up; the model chip names what runs now.",
+                                )
                               : personal
                                 ? "No override saved: Persi keeps the model it runs on now, and a new Persi starts on the recommended model for topics, then the Settings > Models > Defaults model or, without either, this host's default (Opus 5.5 on a Claude subscription when it is signed in). Pick a model to pin it."
                                 : "No override saved: an existing coordinator keeps its thread model, and a new one starts on the recommended model for threads, then the Settings > Models > Defaults model or, without either, this host's default (Opus 5.5 on a Claude subscription when it is signed in). Pick a model to pin it."}
