@@ -775,12 +775,13 @@ export function describeFallbackOrder(input: {
   readonly limitedInstanceIds?: ReadonlySet<string> | undefined;
   readonly contextFit?: ContextFitRequirement | undefined;
   /**
-   * The thread is a project coordinator (1997): its chain is the Daily track
-   * from the top, and a model only the Complex track lists is never offered.
+   * The thread is a project coordinator on a Tracks project (1997): its chain
+   * is the Daily track from the top, and a model only the Complex track lists
+   * is never offered. Outside Tracks the person's own order stands.
    */
   readonly coordinator?: boolean | undefined;
 }): ReadonlyArray<FallbackOrderEntry> {
-  const coordinator = input.coordinator === true;
+  const coordinator = input.coordinator === true && input.rule.threadModelMode === "tracks";
   const lane = coordinator ? ("routine" satisfies ModelLane) : input.lane;
   const heavy = coordinator ? complexOnlyModel(input.rule) : null;
   const chain = effectiveFallbackOrder(input.rule, input.currentModel, input.providers, {
@@ -1027,13 +1028,12 @@ function resolveProviderFallbackPass(input: {
   readonly rowUltracode?: boolean;
   /**
    * The thread is a project coordinator (1997). It routes and tracks work, so
-   * it falls back along Daily from the top whatever model it runs on, and no
-   * automatic step puts it on a model only the Complex track lists.
+   * on a Tracks project it falls back along Daily from the top whatever model
+   * it runs on, and never onto a model only the Complex track lists.
    */
   readonly coordinator?: boolean;
 }): ModelSelection | null {
   const coordinator = input.coordinator === true;
-  const heavy = coordinator ? complexOnlyModel(input.rule) : () => false;
   const verifiedOnly = input.verifiedOnly === true;
   const reviewOnly = input.review === true ? () => false : reviewOnlyModel(input.rule);
   // Every step below skips what this stop already tried, not only the user's order,
@@ -1041,7 +1041,6 @@ function resolveProviderFallbackPass(input: {
   const excluded = (instanceId: ProviderInstanceId, model: string | undefined) =>
     model !== undefined &&
     ((input.excludedSelections?.has(fallbackSelectionKey({ instanceId, model })) ?? false) ||
-      heavy({ model }) ||
       isExcludedFallbackModel(input.rule.providerLimitExcludedModels, instanceId, model) ||
       !fitsContext(input.contextFit, { instanceId, model }));
   const usable = (
@@ -1230,8 +1229,7 @@ function resolveProviderFallbackPass(input: {
   // leave the model while another account or harness can run it.
   const rankedSources = input.rule.defaultModelProviders ?? [];
   const ranked = rankedSources.length > 0;
-  const holdsModel = input.currentModel !== undefined && !heavy({ model: input.currentModel });
-  if (explicitOrder && !listOnly && holdsModel && input.currentModel !== undefined) {
+  if (explicitOrder && !listOnly && input.currentModel !== undefined) {
     const elsewhere = resolveSameModelElsewhere({
       providers: ranked
         ? input.providers.filter((entry) => rankedSources.includes(entry.instanceId))
@@ -1280,7 +1278,7 @@ function resolveProviderFallbackPass(input: {
     if (listOnly) return lastResort ?? null;
   }
   const same =
-    input.currentModel === undefined || !holdsModel
+    input.currentModel === undefined
       ? null
       : resolveSameModelElsewhere({
           providers: input.providers,
@@ -1405,7 +1403,6 @@ function resolveProviderFallbackPass(input: {
   )?.driver;
   const sameModel = (provider: ServerProvider) =>
     provider.driver === driver &&
-    holdsModel &&
     input.currentModel !== undefined &&
     // Only the user's exclusion moves on to another model of this account; one
     // this stop already tried there rules the whole account out below.
@@ -1422,7 +1419,6 @@ function resolveProviderFallbackPass(input: {
     if (sameModel(provider)) return input.currentModel;
     const preferred = defaultModel(provider);
     const allowed = (slug: string | undefined) =>
-      !(slug !== undefined && heavy({ model: slug })) &&
       !isExcludedFallbackModel(input.rule.providerLimitExcludedModels, provider.instanceId, slug);
     if (preferred === undefined || allowed(preferred)) return preferred;
     return provider.models.find((model) => !model.isCustom && allowed(model.slug))?.slug;
@@ -1958,6 +1954,7 @@ export function resolveCoordinatorTurnSelection(input: {
       // A coordinator an earlier move left on a Complex-only model (Fable 5.2)
       // steps down to Daily as soon as a Daily model has room (1997).
       const lighter =
+        input.rule.threadModelMode === "tracks" &&
         input.rule.providerLimitAction === "switch" &&
         complexOnlyModel(input.rule)(thread) &&
         !isSameModel({ slug: thread.model }, { slug: input.saved.model })

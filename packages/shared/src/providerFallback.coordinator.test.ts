@@ -194,10 +194,12 @@ describe("a coordinator out of room on its Daily model (1997)", () => {
     });
   });
 
-  it("holds outside Tracks too: any ready source skips a Complex-only default", () => {
+  it("leaves a project outside Tracks on the order its person wrote", () => {
     const providers = [claude(100), provider("second", [FABLE], 10), codex(100)];
     const model = rule({ threadModelMode: "model" });
-    expect(resolve({ providers, current: opus, rule: model, coordinator: true })).toBeNull();
+    expect(resolve({ providers, current: opus, rule: model, coordinator: true })).toEqual(
+      resolve({ providers, current: opus, rule: model }),
+    );
   });
 });
 
