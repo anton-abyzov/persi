@@ -81,6 +81,12 @@ export interface ProviderFallbackRule {
   /** The project's default model: the way back when the thread already runs on the fallback. */
   readonly defaultModelSelection: ModelSelection | null;
   /**
+   * Set on the rule the server resolves for the project's coordinator thread,
+   * never saved: that thread falls back along Daily (1997), whichever sweep
+   * step reads the rule.
+   */
+  readonly coordinatorThread?: boolean | undefined;
+  /**
    * Other providers serving the default model, in the order to try them
    * before any other model (see `resolveSameModelElsewhere`). Absent or empty
    * tries every provider that lists it.
@@ -986,6 +992,7 @@ function resolveProviderFallbackPass(input: {
     | "modelLanes"
     | "threadModelMode"
     | "adversarialReview"
+    | "coordinatorThread"
   >;
   readonly nowMs: number;
   readonly belowPercent?: number | null;
@@ -1033,7 +1040,7 @@ function resolveProviderFallbackPass(input: {
    */
   readonly coordinator?: boolean;
 }): ModelSelection | null {
-  const coordinator = input.coordinator === true;
+  const coordinator = input.coordinator === true || input.rule.coordinatorThread === true;
   const verifiedOnly = input.verifiedOnly === true;
   const reviewOnly = input.review === true ? () => false : reviewOnlyModel(input.rule);
   // Every step below skips what this stop already tried, not only the user's order,

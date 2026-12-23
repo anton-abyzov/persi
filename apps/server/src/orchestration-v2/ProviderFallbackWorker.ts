@@ -27,7 +27,7 @@ import {
   type ServerSettings as ServerSettingsValue,
   ThreadId,
 } from "@specweave-studio/contracts";
-import { projectLimitRule } from "../project/ProjectDelegation.ts";
+import { projectLimitRule, threadLimitRule } from "../project/ProjectDelegation.ts";
 import { lockedProven, lockedRule, lockedStep } from "./reviewFallbackLock.ts";
 import {
   canTakeTurn,
@@ -1222,7 +1222,7 @@ export const makeSweep = Effect.gen(function* () {
             return;
           return yield* use(
             yield* withRequestDetail(current),
-            projectLimitRule(preferences, project.value),
+            threadLimitRule(preferences, project.value, current.id),
             project.value,
           );
         }),
@@ -2452,7 +2452,7 @@ export const makeSweep = Effect.gen(function* () {
       const providersFor = (current: FallbackThread, currentProject = project) =>
         compatible(current, currentProject, providers);
       const openFailure = openFailures.get(thread.id);
-      const resolved = projectLimitRule(preferences, project);
+      const resolved = threadLimitRule(preferences, project, thread.id);
       const routineStart =
         thread.latestRunId === null
           ? null

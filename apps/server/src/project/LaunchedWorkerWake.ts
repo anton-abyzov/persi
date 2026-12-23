@@ -37,6 +37,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { threadHasQueuedTurnStart } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ProjectCoordinatorService from "./ProjectCoordinatorService.ts";
 import * as ProjectService from "./ProjectService.ts";
 
 export const LAUNCHED_WORKER_WAKE_PREFIX = "launched-worker-wake:";
@@ -182,6 +183,9 @@ export function launchedWorkerWake(input: {
 export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
+  const coordinators = yield* Effect.serviceOption(
+    ProjectCoordinatorService.ProjectCoordinatorService,
+  );
 
   /** The thread that sent `threadId`'s first message, if an agent's thread did. */
   const launcherOf = (threadId: ThreadId) =>
@@ -230,6 +234,12 @@ export const make = Effect.gen(function* () {
       const message = launchedWorkerWake({ threadId: worker.id, title: worker.title, status });
       // One wake per run: the orchestrator ignores a command id it already took.
       const id = `${LAUNCHED_WORKER_WAKE_PREFIX}${run.id}`;
+      // A coordinator's wake picks its model like a person's message does, so
+      // it leaves a fallback once its saved model has room again (1997).
+      // Undefined for any other launcher: that thread keeps its own model.
+      const modelSelection = Option.isSome(coordinators)
+        ? yield* coordinators.value.nextTurnModel(launcher.projectId, launcher.id)
+        : undefined;
       yield* threads.sendToThread({
         projectId: launcher.projectId,
         commandId: CommandId.make(id),
@@ -238,6 +248,7 @@ export const make = Effect.gen(function* () {
         text: message.text,
         notification: message.notification,
         attachments: [],
+        ...(modelSelection === undefined ? {} : { modelSelection }),
         // Never interrupts what the launcher is doing.
         mode: "queue",
         // The orchestrator shows a server's queued agent-facing message as a notice.
