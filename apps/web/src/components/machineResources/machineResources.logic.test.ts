@@ -279,6 +279,7 @@ describe("by work (1920)", () => {
     thread("x1", "gone", 0.1, 10),
     owner("preview-shared:9", "thread", 4, 400, { shared: true, sharedThreadIds: [] }),
     owner("persi", "persi", 0.2, 20),
+    owner("account:b", "persi", 0.6, 60, { accountId: "b" }),
     owner("app:Chrome", "app", 5, 500),
     owner("system", "system", 1, 100, { label: "Windows and other users" }),
   ];
@@ -298,6 +299,7 @@ describe("by work (1920)", () => {
     ["other-threads", "Other threads", 0.1, 10, ["thread:x1"]],
     ["shared", "Shared by several threads", 4, 400, ["preview-shared:9"]],
     ["persi", "Persi app", 0.2, 20, ["persi"]],
+    ["accounts", "Other Persi accounts", 0.6, 60, ["account:b"]],
     ["apps", "Other apps", 5, 500, ["app:Chrome"]],
     ["system", "Windows and other users", 1, 100, ["system"]],
   ] as const)("%s: %s", (key, label, cpu, memory, ids) => {
@@ -317,6 +319,7 @@ describe("by work (1920)", () => {
       "other-threads",
       "shared",
       "persi",
+      "accounts",
       "apps",
       "system",
     ]);

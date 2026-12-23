@@ -1,0 +1,122 @@
+// @effect-diagnostics nodeBuiltinImport:off -- a temporary home on disk for the account list.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { afterEach, describe, expect, it } from "@effect/vitest";
+import type { MachineResourceOwner } from "@specweave-studio/contracts";
+import { accountHome, accountListPath } from "@specweave-studio/shared/accountHomes";
+
+import { accountBreakdown, readComputerAccounts } from "./MachineResourceAccounts.ts";
+
+const owner = (
+  id: string,
+  kind: MachineResourceOwner["kind"],
+  cpuCores: number,
+  memoryBytes: number,
+  accountId?: string,
+): MachineResourceOwner => ({
+  id,
+  kind,
+  label: id,
+  cpuCores,
+  memoryBytes,
+  processCount: 1,
+  flags: [],
+  actions: [],
+  ...(accountId === undefined ? {} : { accountId }),
+});
+
+const accounts = [
+  { id: "main", name: "Ada", email: "ada@example.com" },
+  { id: "b", name: null, email: "work@example.com" },
+];
+
+describe("CPU and memory by account (2005 AC-10)", () => {
+  it("adds up to the machine's totals, with other users' estimates inside what was unread", () => {
+    const rows = accountBreakdown({
+      owners: [
+        owner("thread:t", "thread", 1, 1_000),
+        owner("persi", "persi", 0.5, 500),
+        owner("account:main", "persi", 2, 2_000, "main"),
+        owner("app:Chrome", "app", 1, 3_000),
+        // The unread part: other users, root and the kernel.
+        owner("system", "system", 1, 4_000),
+      ],
+      totalCores: 5.5,
+      totalMemoryBytes: 10_500,
+      accountId: "b",
+      accounts,
+      rows: [
+        { pid: 10, readable: true, uid: 501 },
+        { pid: 20, readable: false, uid: 502 },
+        { pid: 21, readable: false, uid: 502 },
+        { pid: 30, readable: false, uid: 0 },
+      ],
+      otherUsers: new Map([
+        // ps says more than the sample left unread: the estimate is cut to fit.
+        [20, { uid: 502, user: "grace", cpuPercent: 150, residentBytes: 3_000 }],
+        [21, { uid: 502, user: "grace", cpuPercent: 50, residentBytes: 2_000 }],
+        [30, { uid: 0, user: "root", cpuPercent: 80, residentBytes: 9_000 }],
+      ]),
+      platform: "darwin",
+    });
+    expect(rows).toEqual([
+      {
+        accountId: "main",
+        name: "Ada",
+        email: "ada@example.com",
+        cpuCores: 2,
+        memoryBytes: 2_000,
+      },
+      {
+        accountId: "b",
+        email: "work@example.com",
+        current: true,
+        cpuCores: 1.5,
+        memoryBytes: 1_500,
+      },
+      { uid: 502, name: "grace", estimate: true, cpuCores: 1, memoryBytes: 4_000 },
+      { cpuCores: 1, memoryBytes: 3_000 },
+    ]);
+  });
+
+  it("stays away for one account and no other user", () => {
+    expect(
+      accountBreakdown({
+        owners: [owner("persi", "persi", 1, 1_000), owner("system", "system", 1, 1_000)],
+        totalCores: 2,
+        totalMemoryBytes: 2_000,
+        accountId: "main",
+        accounts: [accounts[0]!],
+        rows: [],
+        platform: "darwin",
+      }),
+    ).toBeUndefined();
+  });
+});
+
+describe("the account list a home reads", () => {
+  const temps: Array<string> = [];
+  afterEach(() => {
+    for (const dir of temps.splice(0)) NodeFS.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("finds the app's list from an extra account's home and from the installed service's", async () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "persi-accounts-"));
+    temps.push(root);
+    NodeFS.mkdirSync(NodePath.dirname(accountListPath(root)), { recursive: true });
+    NodeFS.writeFileSync(
+      accountListPath(root),
+      JSON.stringify({ entries: accounts.map(({ id, ...profile }) => ({ id, profile })) }),
+    );
+    const extra = await readComputerAccounts(accountHome(root, "b"));
+    expect(extra.map((entry) => entry.id)).toEqual(["main", "b"]);
+    // The main account served by the background service lives in `<root>/<identity>`.
+    const service = NodePath.join(root, "identity-a");
+    expect(await readComputerAccounts(service)).toEqual([]);
+    NodeFS.mkdirSync(service);
+    NodeFS.writeFileSync(NodePath.join(service, "installation.json"), "{}");
+    expect(await readComputerAccounts(service)).toEqual(extra);
+  });
+});

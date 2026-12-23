@@ -19,6 +19,7 @@ import type {
   MachineResourceOwnerKind,
   MachineResourceProcessRole,
 } from "@specweave-studio/contracts";
+import { isAccountHomeId, MAIN_ACCOUNT_ID } from "@specweave-studio/shared/accountHomes";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -287,12 +288,17 @@ export interface AttributionContext {
     readonly electronMainPid?: number;
     readonly sidecarPid?: number;
   };
+  /** This home's Persi account (2005); absent means the main account. */
+  readonly accountId?: string;
+  /** Names of the accounts on this computer, for another account's owner. */
+  readonly accountLabels?: ReadonlyMap<string, string>;
 }
 
 /** Which rule of AC-02 decided the owner. */
 export type AttributionRule =
   | "registered"
   | "persi-pin"
+  | "account"
   | "marker"
   | "shared-provider-cwd"
   | "ancestor"
@@ -302,7 +308,7 @@ export type AttributionRule =
   | "system";
 
 export interface ProcessOwnerAssignment {
-  /** "thread:<threadId>", "persi", "app:<name>", "system" or "preview-shared:<n>". */
+  /** "thread:<threadId>", "persi", "app:<name>", "system", "preview-shared:<n>", "account:<id>". */
   readonly ownerId: string;
   readonly kind: MachineResourceOwnerKind;
   /** The owner's name: thread title (or its id when unknown), app name, "Persi". */
@@ -316,6 +322,8 @@ export interface ProcessOwnerAssignment {
   /** This process serves several threads (shared provider or shared preview browser). */
   readonly shared?: boolean;
   readonly detail?: string;
+  /** Another Persi account on this computer started this process. */
+  readonly accountId?: string;
 }
 
 const PERSI_OWNER_ID = "persi";
@@ -325,6 +333,7 @@ const SYSTEM_OWNER_LABEL = "macOS and other users";
 const SHARED_PREVIEW_LABEL = "Shared preview browser";
 
 export const threadOwnerId = (threadId: string) => `thread:${threadId}`;
+export const accountOwnerId = (accountId: string) => `account:${accountId}`;
 
 /** The Codex app-server serves every Codex thread of a project from one process. */
 function isSharedProviderRow(row: AttributionRow): boolean {
@@ -390,9 +399,10 @@ const INHERITED_ROLES = new Set<MachineResourceProcessRole>(["preview-browser", 
 
 /**
  * One owner per row, decided in this order (AC-02): registered root; Persi's own server,
- * window and sidecar; the thread marker; a worktree cwd under a shared provider; the nearest
- * thread-owned ancestor; a worktree cwd; the Persi app tree; the app (by responsible process,
- * then .app bundle, then executable); otherwise `system`.
+ * window and sidecar; another Persi account on this computer (2005); the thread marker; a
+ * worktree cwd under a shared provider; the nearest thread-owned ancestor; a worktree cwd; the
+ * Persi app tree; the app (by responsible process, then .app bundle, then executable);
+ * otherwise `system`.
  *
  * `rows` must carry their meta (see `mergeProcessMeta`). A parent that started after its
  * child is a reused pid and is ignored.
@@ -410,6 +420,22 @@ export function attributeProcesses(
     pins.set(context.persi.electronMainPid, "window");
   }
   if (context.persi.sidecarPid !== undefined) pins.set(context.persi.sidecarPid, "monitor");
+  const ownAccount = context.accountId ?? MAIN_ACCOUNT_ID;
+  // Every process of an extra account carries its home marker. The main account's carry none,
+  // so from an extra account they are known by a thread marker or by being this same app.
+  const appExePath =
+    ownAccount === MAIN_ACCOUNT_ID || context.persi.electronMainPid === undefined
+      ? undefined
+      : byPid.get(context.persi.electronMainPid)?.meta?.exePath;
+  const markedAccount = (row: AttributionRow): string | undefined => {
+    const home = row.meta?.homeId;
+    if (home !== undefined) return isAccountHomeId(home) && home !== ownAccount ? home : undefined;
+    if (ownAccount === MAIN_ACCOUNT_ID) return undefined;
+    if (row.meta?.threadId !== undefined) return MAIN_ACCOUNT_ID;
+    return appExePath !== undefined && row.meta?.exePath === appExePath
+      ? MAIN_ACCOUNT_ID
+      : undefined;
+  };
 
   const results = new Map<number, Resolved>();
   const visiting = new Set<number>();
@@ -441,6 +467,18 @@ export function attributeProcesses(
     rule,
     ...extra,
   });
+
+  const accountAssignment = (accountId: string): ProcessOwnerAssignment => {
+    const name = context.accountLabels?.get(accountId);
+    return {
+      ownerId: accountOwnerId(accountId),
+      kind: "persi",
+      label: name === undefined ? "Another Persi account" : `Persi · ${name}`,
+      role: "other",
+      rule: "account",
+      accountId,
+    };
+  };
 
   const fromRoot = (root: ProcessOwnerRoot, row: AttributionRow): Resolved => {
     const owner = root.owner;
@@ -516,6 +554,27 @@ export function attributeProcesses(
 
     const parentRow = parentOf(row);
     const parent = parentRow === undefined ? undefined : resolve(parentRow);
+
+    const account = markedAccount(row);
+    if (account !== undefined) {
+      return { assignment: accountAssignment(account), sharedLineage: false };
+    }
+    // A process without markers of its own belongs to the account its parent belongs to. Only
+    // an orphan asks the process macOS names responsible: the hub's window is responsible for
+    // every account window it started, and for everything under them.
+    if (row.meta?.homeId === undefined && row.meta?.threadId === undefined) {
+      const responsiblePid = row.meta?.responsiblePid;
+      const responsibleRow =
+        parent !== undefined || responsiblePid === undefined || responsiblePid === row.pid
+          ? undefined
+          : byPid.get(responsiblePid);
+      const inherited =
+        parent?.assignment.accountId ??
+        (responsibleRow === undefined ? undefined : resolve(responsibleRow)?.assignment.accountId);
+      if (inherited !== undefined) {
+        return { assignment: accountAssignment(inherited), sharedLineage: false };
+      }
+    }
 
     const marker = row.meta?.threadId;
     if (marker !== undefined) {

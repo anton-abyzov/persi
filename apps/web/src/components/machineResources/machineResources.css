@@ -580,6 +580,52 @@
   margin-inline-start: -12px;
   color: var(--muted-foreground);
 }
+/* CPU and memory by account on this computer (2005). */
+.mr-acct {
+  margin: 4px 0 12px;
+}
+.mr-acct h3 {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.mr-acct > p {
+  margin-top: 2px;
+  font-size: var(--text-xs);
+}
+.mr-acct-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mr-acct-avatar {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+}
+.mr-acct-row[data-kind="account"] .mr-acct-avatar {
+  background: color-mix(in oklab, var(--mr-series-app) 16%, var(--background));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--mr-series-app) 55%, transparent);
+}
+.mr-acct-row[data-kind="rest"] .mr-acct-avatar {
+  background: var(--mr-series-other);
+  background-image: var(--mr-hatch);
+}
+.mr-acct-row .mr-lb-sub,
+.mr-acct-row .mr-lb-share {
+  margin-left: 26px;
+}
+.mr-acct-row .mr-lb-share {
+  max-width: calc(100% - 26px);
+}
 .mr-history {
   font-size: var(--text-xs);
   color: var(--muted-foreground);

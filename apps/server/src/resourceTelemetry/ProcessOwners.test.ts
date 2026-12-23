@@ -275,6 +275,60 @@ describe("Persi as the responsible process", () => {
   });
 });
 
+// 2005: each extra Persi account is a second app process whose tree carries its home marker.
+describe("other Persi accounts on this computer", () => {
+  const APP = "/Applications/Persi.app/Contents/MacOS/Persi";
+  // The hub's window starts account b's window; b's server starts an agent, whose dev server
+  // outlives it and is reparented to launchd with the hub named responsible.
+  const accountTree = [
+    row(1, 0, { name: "launchd", start: 0 }),
+    row(ELECTRON, 1, { name: "Persi", start: T0, meta: { exePath: APP } }),
+    row(SERVER, ELECTRON, { name: "Persi", start: T0, meta: { exePath: APP } }),
+    row(210, SERVER, { meta: { threadId: "main-thread" } }),
+    row(211, 1, { meta: { threadId: "main-thread", responsiblePid: ELECTRON } }),
+    row(400, ELECTRON, { meta: { exePath: APP, homeId: "b" } }),
+    row(410, 400, { meta: { exePath: APP, homeId: "b" } }),
+    row(420, 410, { meta: { threadId: "b-thread", homeId: "b" } }),
+    row(421, 1, { meta: { threadId: "b-thread", homeId: "b", responsiblePid: ELECTRON } }),
+    row(422, 420, { name: "esbuild" }),
+    // A helper of b's window that lost its marker: the hub is still named responsible for it.
+    row(430, 400, { name: "Persi Helper", meta: { responsiblePid: ELECTRON } }),
+    row(431, 1, { name: "orphan", meta: { responsiblePid: ELECTRON } }),
+  ];
+
+  it("the main account puts account b's whole tree on one Persi owner and keeps its own", () => {
+    const owners = attributeProcesses(accountTree, {
+      ...context(),
+      accountLabels: new Map([["b", "Work"]]),
+    });
+    for (const pid of [400, 410, 420, 421, 422, 430]) {
+      assert.strictEqual(owners.get(pid)?.ownerId, "account:b", `pid ${pid}`);
+      assert.strictEqual(owners.get(pid)?.kind, "persi");
+    }
+    assert.strictEqual(owners.get(400)?.label, "Persi · Work");
+    assert.strictEqual(owners.get(210)?.ownerId, "thread:main-thread");
+    assert.strictEqual(owners.get(211)?.ownerId, "thread:main-thread");
+    assert.strictEqual(owners.get(SERVER)?.ownerId, "persi");
+    assert.strictEqual(owners.get(431)?.ownerId, "persi");
+  });
+
+  it("account b puts the main account's window, server and agents on the main account", () => {
+    const owners = attributeProcesses(accountTree, {
+      roots: [],
+      threads: new Map(),
+      persi: { serverPid: 410, electronMainPid: 400 },
+      accountId: "b",
+    });
+    for (const pid of [ELECTRON, SERVER, 210, 211, 431]) {
+      assert.strictEqual(owners.get(pid)?.ownerId, "account:main", `pid ${pid}`);
+    }
+    assert.strictEqual(owners.get(420)?.ownerId, "thread:b-thread");
+    assert.strictEqual(owners.get(422)?.ownerId, "thread:b-thread");
+    assert.strictEqual(owners.get(410)?.ownerId, "persi");
+    assert.strictEqual(owners.get(430)?.ownerId, "persi");
+  });
+});
+
 describe("provider runtimes", () => {
   it.effect("records the runtime's thread until its reservation closes, on every platform", () =>
     Effect.gen(function* () {

@@ -510,7 +510,7 @@ describe("December 17 replay through the service (AC-03, AC-06, AC-08)", () => {
     },
     previewRoots,
     threads,
-    psOutput: "90001 42.0 102400 /System/Library/WindowServer\n",
+    psOutput: "90001 88 _windowserver 42.0 102400 /System/Library/WindowServer\n",
   });
   const cores = (pids: ReadonlyArray<number>) =>
     fixture.processes
@@ -561,7 +561,12 @@ describe("December 17 replay through the service (AC-03, AC-06, AC-08)", () => {
         const named = snapshot.processes.find((entry) => entry.pid === 90_001)!;
         expect(named.ownerId).toBe("system");
         expect(named.cpuCores).toBeCloseTo(0.42, 6);
-        expect(run.psCalls[0]).toEqual(["ps", "-axo", "pid=,pcpu=,rss=,comm=", "LC_ALL=C"]);
+        expect(run.psCalls[0]).toEqual([
+          "ps",
+          "-axo",
+          "pid=,uid=,user=,pcpu=,rss=,comm=",
+          "LC_ALL=C",
+        ]);
         // At most once per 10 s over 17 s of a held leaderboard.
         expect(run.psCalls.length).toBeLessThanOrEqual(2);
 
@@ -590,7 +595,7 @@ describe("December 17 replay through the service (AC-03, AC-06, AC-08)", () => {
   );
 
   it.effect("does not run ps for summary subscribers", () => {
-    const quiet = harness({ psOutput: "1 1.0 1 x\n" });
+    const quiet = harness({ psOutput: "1 501 ada 1.0 1 x\n" });
     return Effect.gen(function* () {
       const held = yield* hold("summary");
       yield* advance(1_000);

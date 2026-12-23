@@ -233,6 +233,8 @@ export const MachineProcessMeta = Schema.Struct({
   cwd: Schema.optionalKey(Schema.String),
   /** Value of `SPECWEAVE_STUDIO_THREAD_ID` in the process environment. */
   threadId: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Value of `SPECWEAVE_STUDIO_HOME_ID`: the extra Persi account that started the process. */
+  homeId: Schema.optionalKey(TrimmedNonEmptyString),
   responsiblePid: Schema.optionalKey(PositiveInt),
 });
 export type MachineProcessMeta = typeof MachineProcessMeta.Type;
