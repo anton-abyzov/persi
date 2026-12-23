@@ -170,6 +170,8 @@ function limitTrackOrder(input: OrderInput & { readonly review?: boolean | undef
 } {
   const own = describeFallbackOrder(input);
   if (
+    // A coordinator's own order is Daily already (1997).
+    input.coordinator === true ||
     !crossesToDaily({
       threadModelMode: input.rule.threadModelMode,
       modelLanes: input.rule.modelLanes,

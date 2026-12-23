@@ -201,6 +201,7 @@ import {
   type WorktreeSetupSnapshot,
   isInlineRunTerminalId,
   isPersonOnlyPendingUserInput,
+  isProjectCoordinatorThreadId,
   isUnreadablePagePaymentCard,
   projectDisplayTitle,
 } from "@specweave-studio/contracts";
@@ -3187,6 +3188,11 @@ function useChatViewState(props: ChatViewProps) {
     : undefined;
   // A worker that runs out of room may continue where its coordinator runs.
   const activeCoordinatorThreadId = activeProject?.workspaceSettings?.coordinatorThreadId ?? null;
+  // The coordinator falls back along Daily, never onto a Complex-only model (1997).
+  const activeIsCoordinator =
+    activeThread != null &&
+    activeProject != null &&
+    isProjectCoordinatorThreadId(activeThread.id, activeProject);
   const activeCoordinatorTarget = useMemo(
     () =>
       activeThread && activeCoordinatorThreadId && activeCoordinatorThreadId !== activeThread.id
@@ -9916,6 +9922,7 @@ function useChatViewActions(
           proven: provenFallbackSelection(activeThreadShell, activeCoordinatorShell),
           lane: activeThreadShell.routing?.lane,
           review: isReviewWork(activeThreadShell),
+          coordinator: activeIsCoordinator,
         })
       : null;
   // Only the switch rule moves by itself. Under Ask or Wait the main button is
@@ -9949,6 +9956,7 @@ function useChatViewActions(
           rule: recoveryRule,
           nowMs: renderNowMs,
           belowPercent: 100,
+          coordinator: activeIsCoordinator,
         })
       : [];
   // With no automatic fallback the card still preselects one: never a silent wait (1579).
@@ -11297,6 +11305,7 @@ export default function ChatView(props: ChatViewProps) {
           // The worker's reading of the thread: review work never moves to Daily (1579).
           review: activeThreadShell != null && isReviewWork(activeThreadShell),
           lane: activeThreadShell?.routing?.lane,
+          coordinator: activeIsCoordinator,
         })
       : null;
   const approachingResetMs =
@@ -11547,6 +11556,7 @@ export default function ChatView(props: ChatViewProps) {
                   rule: activeProjectSettings.settings,
                   nowMs: approachingNowMs,
                   belowPercent: 100,
+                  coordinator: activeIsCoordinator,
                 })
               : []
             ).map((step) => ({
@@ -16403,6 +16413,7 @@ export default function ChatView(props: ChatViewProps) {
         // The worker's own reading of the thread, so the chip never names a move it declines.
         review: isReviewWork(activeThreadShell),
         lane: activeThreadShell.routing?.lane,
+        coordinator: activeIsCoordinator,
       });
       if (target === null) return null;
       if (target.instanceId === from.instanceId && target.model === from.model) return null;
