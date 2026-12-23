@@ -172,9 +172,7 @@ describe("a nested folder that is not a repository of its own (2002 AC-02)", () 
       const sync = yield* ProjectSync.ProjectSync;
       const status = yield* sync.status(input);
       expect(status.scanLimited).toBe(false);
-      expect(
-        status.repositories.map((entry) => `${entry.path} ${entry.unread ?? false}`),
-      ).toEqual([
+      expect(status.repositories.map((entry) => `${entry.path} ${entry.unread ?? false}`)).toEqual([
         ". false",
         "repositories/owner/a false",
         "repositories/owner/b false",

@@ -126,9 +126,9 @@ describe("resolveProjectSettings", () => {
     const resolved = resolveProjectSettings(projectOn, projectId);
     expect(resolved.settings.keepCheckoutsCurrent).toBe(true);
     expect(resolved.sources.keepCheckoutsCurrent).toBe("project");
-    expect(
-      resolveProjectSettings(projectOn, otherProjectId).settings.keepCheckoutsCurrent,
-    ).toBe(false);
+    expect(resolveProjectSettings(projectOn, otherProjectId).settings.keepCheckoutsCurrent).toBe(
+      false,
+    );
 
     const machineOn = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       keepCheckoutsCurrent: true,

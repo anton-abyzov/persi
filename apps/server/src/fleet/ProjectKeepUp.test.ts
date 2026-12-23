@@ -134,9 +134,7 @@ const read = (folder: string, name: string) =>
   NodeFS.readFileSync(NodePath.join(folder, name), "utf8");
 
 describe("which fetched checkouts the job may move", () => {
-  const facts = (
-    change: Partial<ProjectSyncRepositoryFacts> = {},
-  ): ProjectSyncRepositoryFacts => ({
+  const facts = (change: Partial<ProjectSyncRepositoryFacts> = {}): ProjectSyncRepositoryFacts => ({
     path: ".",
     branch: "main",
     head: "a".repeat(40),
