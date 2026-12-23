@@ -1,8 +1,8 @@
-// Run against serve.mjs. With the coordinator off its saved model (`?fallback`: Claude
-// Opus 5.5 saved, Codex running), the chip names what runs now and the Models popover
-// it opens names the saved pick. The popover must say both: the fallback status first
-// (now, meant for, the way back), then the Coordinator row marked as the saved pick
-// with the running model beside it.
+// Run against serve.mjs. With the coordinator off its saved model (`?fallback=picker`:
+// Claude Opus 5.5 saved, Codex running, the host's providers in), the chip names what
+// runs now and the Models popover it opens names the saved pick. The popover must say
+// both: the fallback status first (now, meant for, the way back), then the Coordinator
+// row marked as the saved pick with the running model beside it.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -43,7 +43,7 @@ try {
     });
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.goto(`http://127.0.0.1:${port}/?fallback`);
+    await page.goto(`http://127.0.0.1:${port}/?fallback=picker`);
     await page.waitForLoadState("networkidle");
     await page.locator('[aria-label="Coordinator conversation"]:visible').waitFor();
     const chip = page.locator('button[aria-label^="Coordinator model:"]:visible').first();

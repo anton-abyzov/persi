@@ -448,6 +448,7 @@ export const useThreadLinkTargets = (environmentId: string | null) => {
     [all, environmentId],
   );
 };
+const fallbackPicker = new URLSearchParams(window.location.search).get("fallback") === "picker";
 if (fallbackFixture) {
   project.workspaceSettings = {
     ...settings,
@@ -571,9 +572,25 @@ export const useEnvironment = (environmentId) => ({
           ].filter((entry) => recovery !== "alone" || entry.instanceId === "claudeAgent"),
         },
       }
-    : legacy === null || legacy === "loading"
-      ? {}
-      : {
+    : fallbackPicker
+      ? {
+          // `?fallback=picker`: the host's providers are in, so the chip opens its popover.
+          serverConfig: {
+            settings: DEFAULT_SERVER_SETTINGS,
+            environment: { capabilities: {} },
+            providers: [
+              fixtureProvider("claudeAgent", {
+                models: [{ slug: "claude-opus-5-5", name: "Opus 5.5", isDefault: true }],
+              }),
+              fixtureProvider("codex", {
+                models: [{ slug: "gpt-6.1-sol", name: "GPT-6.1 Sol", isDefault: true }],
+              }),
+            ],
+          },
+        }
+      : legacy === null || legacy === "loading"
+        ? {}
+        : {
           serverConfig: {
             environment: { capabilities: {} },
             providers: [
