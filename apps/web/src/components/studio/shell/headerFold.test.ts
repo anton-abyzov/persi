@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { foldedHeaderPopovers } from "./headerFold";
 
@@ -28,7 +28,8 @@ function header(opens: boolean) {
   foldedHeaderPopovers(document.querySelector("header"), more)[0]!.onSelect();
   return more;
 }
-const settle = () => new Promise((done) => setTimeout(done, 40));
+/** Lets the observers run, then the frame in which focus returns. */
+const settle = () => vi.advanceTimersByTimeAsync(40);
 const tooltip = () => {
   const node = document.createElement("div");
   document.body.append(node);
@@ -37,11 +38,13 @@ const tooltip = () => {
 
 describe("focus after a folded control's popup closes", () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     document.body.innerHTML = "";
   });
   afterEach(() => {
     // A press ends any watch a test left waiting.
     document.dispatchEvent(new Event("pointerdown"));
+    vi.useRealTimers();
   });
 
   it("returns to the menu, even while a tooltip is still on the page", async () => {
