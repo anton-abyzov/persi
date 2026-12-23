@@ -8,6 +8,7 @@ import {
 import {
   type ShareMachineInput,
   type ShareMeasure,
+  type ShareSegment,
   type SubscriptionMachine,
   measureOf,
   shareBreakdown,
@@ -16,11 +17,19 @@ import type { OutsideResult } from "@specweave-studio/shared/usageOutsideEstimat
 import { usageAccountKeyDriver } from "@specweave-studio/shared/usageAccountKey";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useMemo, useState } from "react";
+import {
+  type ProviderAccountFilter,
+  keepsProviderAccount,
+} from "@specweave-studio/shared/usageProviderAccounts";
+
+import { useTx } from "../../../i18n";
+import { ProviderAccountGroups, ProviderAccountSelect } from "./ProviderAccounts";
 
 import { Button } from "../../ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../ui/table";
 import { Toggle, ToggleGroup } from "../../ui/toggle-group";
 import {
+  OTHER_ACCOUNTS_LABEL,
   OUTSIDE_LABEL,
   type ShareIdentityOf,
   ShareBar,
@@ -373,6 +382,7 @@ function ShareTable({
     view.subscription.machines.some((machine) => measureOf(machine.unsplit, view.measure) > 0),
   );
   const columns = unsplit ? 6 : 5;
+  const tx = useTx();
   return (
     <Table data-share-table aria-label="Each subscription by machine">
       <TableHeader>
@@ -468,7 +478,32 @@ function ShareTable({
               </TableCell>
             </TableRow>
           ) : null;
-          return [heading, ...rows, ...(estimate ? [estimate] : [])];
+          const others = view.segments.find((segment) => segment.kind === "otherAccounts");
+          const otherRow = others ? (
+            <TableRow key={`${view.accountKey}:other-accounts`} data-share-other-accounts>
+              <TableCell className="whitespace-normal">
+                <span className="flex items-center gap-1.5">
+                  <ShareSwatch kind="otherAccounts" machineId={null} identityOf={identityOf} />
+                  {tx(OTHER_ACCOUNTS_LABEL)}
+                </span>
+              </TableCell>
+              <TableCell />
+              <TableCell />
+              {unsplit ? <TableCell /> : null}
+              <TableCell className="text-right tabular-nums">
+                {others.value === null ? "" : formatMeasure(others.value, measure)}
+              </TableCell>
+              <TableCell className="text-right tabular-nums">
+                {formatPercent(others.share, 0)}
+              </TableCell>
+            </TableRow>
+          ) : null;
+          return [
+            heading,
+            ...rows,
+            ...(otherRow ? [otherRow] : []),
+            ...(estimate ? [estimate] : []),
+          ];
         })}
       </TableBody>
     </Table>
@@ -539,11 +574,13 @@ function ShareKey({
   readonly views: readonly SubscriptionView[];
   readonly identityOf: ShareIdentityOf;
 }) {
+  const tx = useTx();
   const kinds = new Set(views.flatMap((view) => view.segments.map((segment) => segment.kind)));
-  const items: Array<{ kind: "app" | "native" | "unsplit" | "outside"; text: string }> = [
+  const items: Array<{ kind: ShareSegment["kind"]; text: string }> = [
     { kind: "app", text: "In Persi, in the machine's colour" },
     { kind: "native", text: "Outside the app on that machine" },
     { kind: "unsplit", text: "From an older version that does not split the two" },
+    { kind: "otherAccounts", text: tx(OTHER_ACCOUNTS_LABEL) },
     { kind: "outside", text: OUTSIDE_LABEL },
   ];
   const shown = items.filter((item) => kinds.has(item.kind));
@@ -586,6 +623,7 @@ export function UsageMachines({
   const [measure, setMeasure] = useState<ShareMeasure>("cost");
   const [layout, setLayout] = useState<"chart" | "table">("chart");
   const [opened, setOpened] = useState<ReadonlySet<string> | null>(null);
+  const [accountFilter, setAccountFilter] = useState<ProviderAccountFilter>(null);
   const views = useMemo(
     () =>
       buildSubscriptionViews({
@@ -625,9 +663,10 @@ export function UsageMachines({
       })
       .flatMap((input) => input.heldAccountKeys),
   );
-  const kept = views.filter((view) =>
+  const byProvider = views.filter((view) =>
     keepsProviderKey(drivers, providerKeyOf(view.accountKey, view.provider)),
   );
+  const kept = byProvider.filter((view) => keepsProviderAccount(accountFilter, view.accountKey));
   const used = kept.filter((view) => view.segments.length > 0);
   // Idle only when every holder reported for the whole period and nothing at all was used:
   // a holder seen only in an old or summary report, or requests with no price, rule it out.
@@ -678,6 +717,11 @@ export function UsageMachines({
                 </Toggle>
               ))}
             </ToggleGroup>
+            <ProviderAccountSelect
+              views={byProvider}
+              value={accountFilter}
+              onChange={setAccountFilter}
+            />
             <ToggleGroup
               aria-label="View"
               variant="segmented"
@@ -765,6 +809,7 @@ export function UsageMachines({
             states={machineStates}
             rangeLabel={rangeLabel}
           />
+          <ProviderAccountGroups views={used} measure={measure} />
           <div className="flex flex-col gap-3">
             <h3 className="text-sm font-medium text-foreground">Each subscription by machine</h3>
             {layout === "chart" ? <ShareKey views={used} identityOf={identityOf} /> : null}

@@ -326,3 +326,47 @@ describe("MachineReportBuilder", () => {
     expect(built.hourly.map((hour) => hour.accountKey)).toEqual([A.accountKey, B.accountKey]);
   });
 });
+
+describe("MachineReportBuilder with other accounts on the computer (2005)", () => {
+  it("keeps another account's records out of the cells and tags its hours", () => {
+    const report = builder([["mine", null]]);
+    report.setSource(0, { key: "host claude /home 1:2", provider: "claude", resolve: () => A });
+    const record = (sessionId: string, at: number) => ({
+      timestampMs: at,
+      sessionId,
+      totals: totals(10, 0),
+    });
+    report.addRecord(record("mine", noon), 0, "m1", 1, false);
+    report.addRecord(record("terminal", noon + 1), 0, "m1", 2, false);
+    report.addOtherAccountRecord(record("theirs", noon + 2), 0, "acct2", "m1", 4, false);
+    report.addOtherAccountHour("acct2", {
+      hourStartMs: noon,
+      accountKey: "acpRegistry:login:octo",
+      model: "gpt",
+      tokens: 30,
+      costUsd: 0,
+      requests: 3,
+    });
+
+    const built = report.finish();
+    expect(built.cells.map((cell) => [cell.origin, cell.costUsd])).toEqual([
+      ["app", 1],
+      ["native", 2],
+    ]);
+    const others = built.otherAccounts.get("acct2") ?? [];
+    expect(others.map((cell) => [cell.accountKey, cell.costUsd, cell.requests])).toEqual([
+      ["acpRegistry:login:octo", 0, 3],
+      ["claudeAgent:a@example.com", 4, 1],
+    ]);
+    expect(others.every((cell) => cell.origin === "native" && cell.projectId === undefined)).toBe(
+      true,
+    );
+    // Every hour stays in the series, so the outside estimate still weighs the other account.
+    const tagged = built.hourly.filter((hour) => hour.otherAccount === "acct2");
+    expect(tagged.map((hour) => [hour.accountKey, hour.origin, hour.requests])).toEqual([
+      ["acpRegistry:login:octo", "native", 3],
+      ["claudeAgent:a@example.com", "native", 1],
+    ]);
+    expect(built.hourly.reduce((sum, hour) => sum + hour.costUsd, 0)).toBe(7);
+  });
+});

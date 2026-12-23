@@ -167,7 +167,10 @@ it.effect("a registry sighting saves the configured home's owner without a repor
       streamChanges: Stream.fromEffect(Deferred.succeed(seen, undefined)).pipe(Stream.drain),
     } as unknown as ProviderRegistry["Service"];
     yield* make.pipe(
-      Effect.provideService(ServerConfig, { stateDir } as ServerConfig["Service"]),
+      Effect.provideService(ServerConfig, {
+        stateDir,
+        baseDir: stateDir,
+      } as ServerConfig["Service"]),
       Effect.provideService(ProviderRegistry, registry),
       Effect.provideService(ServerSettingsService, {
         getSettings: Effect.succeed({

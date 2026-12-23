@@ -777,6 +777,10 @@
       "types": "./src/usageMachineShare.ts",
       "import": "./src/usageMachineShare.ts"
     },
+    "./usageProviderAccounts": {
+      "types": "./src/usageProviderAccounts.ts",
+      "import": "./src/usageProviderAccounts.ts"
+    },
     "./usageMachineShareView": {
       "types": "./src/usageMachineShareView.ts",
       "import": "./src/usageMachineShareView.ts"

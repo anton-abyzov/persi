@@ -32,6 +32,7 @@ import {
   type UsageProviderKind,
   type UsageSource,
   type UsagePricing,
+  type UsageOtherAccount,
   type UsageSummary,
   type UsageSummaryInput,
   UsageReadError,
@@ -85,6 +86,7 @@ import {
   type ScanCache,
 } from "./usageScanCache.ts";
 import type { UsageRecord } from "./usageTranscripts.ts";
+import { makeAccountUsageFiles, readOwnedSessionIds } from "./accountUsageShare.ts";
 import {
   claudeDirMayMatch,
   encodeClaudeProjectDir,
@@ -192,6 +194,15 @@ export interface UsageRecordVisitor {
     unpriced: boolean,
   ) => void;
   readonly onSource: (sourceIndex: number, source: UsageRecordSource) => void;
+  /** A record of another Persi account's session on this computer, left out of the summary. */
+  readonly onOtherAccountRecord?: (
+    record: UsageRecord,
+    sourceIndex: number,
+    accountId: string,
+    model: string,
+    costUsd: number,
+    unpriced: boolean,
+  ) => void;
 }
 
 export class UsageService extends Context.Service<
@@ -275,6 +286,18 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
   const platform = yield* HostProcessPlatform;
   // Read here, not in a scan: scans run detached and would see the default access.
   const cursorAccess = yield* CursorAccess;
+
+  const accountFiles = yield* makeAccountUsageFiles(config.baseDir);
+  // Null with one account; read for each scan, so a new account's file counts at once.
+  const accountSplit = accountFiles
+    .split(
+      Effect.suspend(() => (sql ? readOwnedSessionIds(sql) : Effect.succeed(new Set<string>()))),
+    )
+    .pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("could not read other accounts' usage", { cause }).pipe(Effect.as(null)),
+      ),
+    );
 
   const fileCache: ScanCache = new Map();
   const sourceCache = new Map<string, typeof CachedSource.Type>();
@@ -958,7 +981,7 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
       { concurrency: 2 },
     );
 
-    const aggregator = new UsageAggregator({
+    const aggregatorOptions = {
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
       untilDay: input.untilDay,
@@ -967,7 +990,10 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
       rates,
       priceOverrides: createOverrideRateTable(settings.usagePriceOverrides),
       modelAliases: resolveModelAliases(settings.usageModelAliases),
-    });
+    };
+    const aggregator = new UsageAggregator(aggregatorOptions);
+    const split = yield* accountSplit;
+    const otherAggregators = new Map<string, UsageAggregator>();
 
     const turns =
       visit?.recordedTurns ??
@@ -1060,6 +1086,22 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
             codexEventOccurrences.set(key, occurrence);
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
           }
+          const other = split?.otherOf(record.sessionId) ?? null;
+          if (other !== null) {
+            let into = otherAggregators.get(other);
+            if (into === undefined)
+              otherAggregators.set(other, (into = new UsageAggregator(aggregatorOptions)));
+            if (into.add(usageRecord, dir))
+              visit?.onOtherAccountRecord?.(
+                record,
+                index,
+                other,
+                into.lastModel,
+                into.lastCostUsd,
+                into.lastUnpriced,
+              );
+            continue;
+          }
           // Only sessions contributing in-window count; the mtime slack can
           // admit boundary files whose records fall outside the range.
           if (aggregator.add(usageRecord, dir)) {
@@ -1112,6 +1154,18 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
       sources,
       pricing: pricing(),
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
+      ...(otherAggregators.size === 0
+        ? {}
+        : {
+            otherAccounts: [...otherAggregators].map(([accountId, other]) => {
+              const name = split?.others.get(accountId)?.name?.trim();
+              return {
+                accountId: accountId as UsageOtherAccount["accountId"],
+                ...(name ? { name: name as NonNullable<UsageOtherAccount["name"]> } : {}),
+                buckets: other.finish().buckets,
+              };
+            }),
+          }),
     } satisfies UsageSummary;
   });
 
@@ -1218,6 +1272,12 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
     );
     const roots = input.roots;
     const excluded = input.excludeRoots ?? [];
+    // Another Persi account's sessions in the same folder are its own, not this project's.
+    const split = yield* accountSplit;
+    const ownRecords = <R extends { readonly sessionId: string }>(records: readonly R[]) =>
+      split === null
+        ? records
+        : records.filter((record) => split.otherOf(record.sessionId) === null);
     const inProject = (cwd: string | null) =>
       cwd !== null && isWithinAnyRoot(cwd, roots) && !isWithinAnyRoot(cwd, excluded);
     const out: FolderSessionFile[] = [];
@@ -1277,7 +1337,7 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
       );
       for (const { path: filePath, records, update } of read) {
         storeRead(filePath, update);
-        out.push({ provider, path: filePath, records });
+        out.push({ provider, path: filePath, records: ownRecords(records) });
       }
     }
     const copilotHome = hostEnvironment["COPILOT_HOME"]?.trim();
@@ -1291,7 +1351,7 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
         input.sinceMs,
       ),
     );
-    out.push(...copilot);
+    out.push(...copilot.map((file) => ({ ...file, records: ownRecords(file.records) })));
     yield* persistScanCache();
     return out as readonly FolderSessionFile[];
   });

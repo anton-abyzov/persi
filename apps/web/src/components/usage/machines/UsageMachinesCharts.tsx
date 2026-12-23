@@ -110,8 +110,9 @@ export function ShareBar({
   readonly selectedMachineId: string | null;
   readonly onSelectMachine: (machineId: string | null) => void;
 }) {
+  const tx = useTx();
   const describe = (segment: ShareSegment) =>
-    `${partName(segment, identityOf)}: ${
+    `${partName(segment, identityOf, tx)}: ${
       segment.value === null ? "" : `${formatMeasure(segment.value, measure)}, `
     }${formatPercent(segment.share, 0)}`;
   if (view.segments.length === 0) {
@@ -157,7 +158,12 @@ export function ShareBar({
               }
             >
               <span className="usage-machines-part-label">
-                {identity === null ? "Est." : identity.short} {formatPercent(segment.share, 0)}
+                {identity !== null
+                  ? identity.short
+                  : segment.kind === "otherAccounts"
+                    ? tx("Other accounts")
+                    : "Est."}{" "}
+                {formatPercent(segment.share, 0)}
               </span>
             </TooltipTrigger>
             <TooltipPopup side="top">

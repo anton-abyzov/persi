@@ -1,4 +1,4 @@
-import type { UsageDay, UsageSummary } from "@specweave-studio/contracts";
+import type { UsageDay, UsageMachineCell, UsageSummary } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -591,5 +591,58 @@ describe("shareMachineInput", () => {
     expect(shareMachineInput({ ...source, canReport: false, summary, kept })).toMatchObject({
       state: "summary",
     });
+  });
+});
+
+describe("other Persi accounts on the same machine (2005)", () => {
+  it("keeps their use apart from this account's and still weighs it against the limit", () => {
+    const hour = Date.parse("2026-11-18T10:00:00.000Z");
+    const share = mergeMachineShare(
+      [
+        machine("desk", {
+          heldAccountKeys: [A],
+          report: report({
+            accounts: [account(A)],
+            cells: [cell({ costUsd: 3 })],
+            hourly: [
+              {
+                hourStartMs: hour,
+                accountKey: A,
+                origin: "app",
+                tokens: 100,
+                costUsd: 3,
+                requests: 1,
+              },
+              {
+                hourStartMs: hour,
+                accountKey: A,
+                origin: "native",
+                otherAccount: "acct2",
+                tokens: 50,
+                costUsd: 1,
+                requests: 1,
+              },
+            ],
+            otherAccounts: [
+              {
+                accountId: "acct2",
+                cells: [cell({ origin: "native", costUsd: 1, tokens: 50 }) as UsageMachineCell],
+              },
+            ],
+          }),
+        }),
+      ],
+      options,
+    );
+    const subscription = share.subscriptions[0]!;
+    expect(subscription.total.costUsd).toBe(3);
+    expect(subscription.otherAccounts.costUsd).toBe(1);
+    expect(recordedHours(subscription)).toEqual([{ hourStartMs: hour, weight: 4 }]);
+    expect(
+      shareSegments(subscription, "cost", null).map((part) => [part.kind, part.share]),
+    ).toEqual([
+      ["app", 0.75],
+      ["otherAccounts", 0.25],
+    ]);
   });
 });

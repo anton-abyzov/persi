@@ -106,6 +106,7 @@ import {
 
 import { RecordedUsageCoverage } from "./RecordedUsageCoverage";
 import { UsageCostBasis } from "./UsageCostBasis";
+import { UsageOtherAccounts, otherAccountUse } from "./UsageOtherAccounts";
 import { UsageScopeBar } from "./UsageScopeBar";
 import { UsageEnvironmentFilter } from "./UsageEnvironmentFilter";
 import { UsageRangeControl } from "./UsageRangeControl";
@@ -254,6 +255,14 @@ export function UsagePage({
     const keep = usageBucketFilter(filters, true, otherDrivers);
     return keep ? mergeAnsweredUsage(selectedEnvironments, keep) : fullMerged;
   }, [filters, selectedEnvironments, fullMerged, otherDrivers]);
+  const otherAccounts = useMemo(
+    () =>
+      otherAccountUse(
+        selectedEnvironments.map((environment) => environment.summary),
+        usageBucketFilter(filters, true, otherDrivers),
+      ),
+    [filters, selectedEnvironments, otherDrivers],
+  );
   const [billingNow, setBillingNow] = useState(Date.now);
   useEffect(() => {
     const timer = globalThis.setInterval(() => setBillingNow(Date.now()), 60_000);
@@ -1064,6 +1073,10 @@ export function UsagePage({
                     onOpenLimits={() => selectMetric("limits")}
                   />
                 ) : null}
+                <UsageOtherAccounts
+                  use={otherAccounts}
+                  metric={metric === "tokens" ? "tokens" : "cost"}
+                />
                 <RecordedUsageCoverage
                   environments={selectedEnvironments}
                   selected={selectedKinds}

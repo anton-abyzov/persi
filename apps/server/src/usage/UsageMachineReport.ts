@@ -13,6 +13,8 @@
  * file rather than a table: it is small and costs only attribution detail to
  * lose. Claude sessions name their owner in the session file; which account
  * each owner is lives in `<stateDir>/usage-claude-session-owners.json`.
+ * With several Persi accounts on the computer, this home also publishes its
+ * own sessions and recorded hours (see accountUsageShare.ts).
  *
  * @module usage/UsageMachineReport
  */
@@ -97,6 +99,11 @@ import {
 import { makeDayFormatter, resolveModelAliases } from "./usageAggregation.ts";
 import { UsageLimitHistory } from "./UsageLimitHistory.ts";
 import { MachineReportBuilder } from "./usageMachineReportCore.ts";
+import {
+  type OwnedUsageHour,
+  makeAccountUsageFiles,
+  readOwnedSessionIds,
+} from "./accountUsageShare.ts";
 import { createOverrideRateTable, parseRateTable, type RateTable } from "./usagePricing.ts";
 import * as UsageService from "./UsageService.ts";
 
@@ -157,6 +164,26 @@ export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const sql = yield* SqlClient.SqlClient;
   const filePath = path.join(config.stateDir, USAGE_ACCOUNT_SPANS_FILE);
+  const accountFiles = yield* makeAccountUsageFiles(config.baseDir);
+  // The hours of the last report, kept so a refresh of the sessions alone does not drop them.
+  let publishedHours: readonly OwnedUsageHour[] = (yield* accountFiles.readOwn)?.hours ?? [];
+  const publishOwned = (sessions: Iterable<string>) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const since = now - USAGE_MACHINE_REPORT_HOURLY_DAYS * DAY_MS;
+      yield* accountFiles.publish({
+        updatedAtMs: now,
+        sessions: [...sessions].sort(),
+        hours: publishedHours.filter((hour) => hour.hourStartMs >= since),
+      });
+    });
+  // With one account this costs a folder read, never the database query.
+  const republishOwned = accountFiles.othersExist.pipe(
+    Effect.flatMap((others) =>
+      others ? readOwnedSessionIds(sql).pipe(Effect.flatMap(publishOwned)) : Effect.void,
+    ),
+    Effect.ignoreCause({ log: true }),
+  );
 
   const spansRaw = yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
   const spans = decodeSpansFile(spansRaw);
@@ -328,6 +355,8 @@ export const make = Effect.gen(function* () {
             : Effect.void,
         ),
       ),
+      // Every ten minutes, so another account sees new threads without opening Usage here.
+      Effect.andThen(Effect.suspend(() => (ticks % 10 === 1 ? republishOwned : Effect.void))),
       Effect.andThen(flush),
     ),
   ).pipe(Effect.forkScoped);
@@ -557,8 +586,14 @@ export const make = Effect.gen(function* () {
         },
         onRecord: (record, sourceIndex, model, costUsd, unpriced) =>
           builder.addRecord(record, sourceIndex, model, costUsd, unpriced),
+        onOtherAccountRecord: (record, sourceIndex, accountId, model, costUsd, unpriced) =>
+          builder.addOtherAccountRecord(record, sourceIndex, accountId, model, costUsd, unpriced),
       },
     );
+    const split = yield* accountFiles.split(Effect.succeed(new Set(ownedSessions.keys())));
+    for (const [accountId, other] of split?.others ?? []) {
+      for (const hour of other.hours) builder.addOtherAccountHour(accountId, hour);
+    }
 
     // Recorded turns of providers without transcripts, priced from the cached table.
     const rates: RateTable = yield* fs
@@ -571,6 +606,10 @@ export const make = Effect.gen(function* () {
     const priceOverrides = createOverrideRateTable(currentSettings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(currentSettings.usageModelAliases);
     const turnResolvers = new Map<string, ReturnType<typeof makeAccountResolver>>();
+    const ownHours = new Map<
+      string,
+      { -readonly [K in keyof OwnedUsageHour]: OwnedUsageHour[K] }
+    >();
     for (const row of uniqueTurns(snapshot.turns)) {
       const instanceId = row.instance;
       const at = Date.parse(row.at);
@@ -595,18 +634,36 @@ export const make = Effect.gen(function* () {
       const selected = Option.getOrUndefined(decodeSelection(row.selection ?? ""));
       const selection = selected?.instanceId === instanceId ? selected : undefined;
       const totals = totalsForTurn(turnUsage, selection, rates, priceOverrides, modelAliases);
+      const account = resolve(at);
+      const model =
+        selection === undefined
+          ? "unknown"
+          : (modelAliases.get(selection.model) ?? selection.model);
       builder.addTurn({
         atMs: at,
-        account: resolve(at),
-        model:
-          selection === undefined
-            ? "unknown"
-            : (modelAliases.get(selection.model) ?? selection.model),
+        account,
+        model,
         tokens: totals.totalTokens,
         costUsd: totals.equivalentCostUsd,
         projectId: row.project ?? null,
         sessionKey: row.thread,
       });
+      if (at >= hourlySinceMs) {
+        const hourStartMs = Math.floor(at / HOUR_MS) * HOUR_MS;
+        const key = `${hourStartMs}\u0000${account.accountKey}\u0000${model}`;
+        const hour = ownHours.get(key) ?? {
+          hourStartMs,
+          accountKey: account.accountKey,
+          model,
+          tokens: 0,
+          costUsd: 0,
+          requests: 0,
+        };
+        hour.tokens += totals.totalTokens;
+        hour.costUsd += totals.equivalentCostUsd ?? 0;
+        hour.requests += 1;
+        ownHours.set(key, hour);
+      }
     }
 
     // Claude sessions name their owner; learn which account each owner is.
@@ -680,6 +737,14 @@ export const make = Effect.gen(function* () {
       });
     }
 
+    // Hours past the turns this report read (a past range) are kept from the last write.
+    const turnsUntilMs = Date.parse(input.untilDay + "T00:00:00Z") + 2 * DAY_MS;
+    publishedHours = [
+      ...ownHours.values(),
+      ...publishedHours.filter((hour) => hour.hourStartMs >= turnsUntilMs),
+    ];
+    yield* publishOwned(ownedSessions.keys());
+
     const usedProjects = new Set(built.cells.flatMap((cell) => cell.projectId ?? []));
     const readAt = yield* DateTime.now;
     return {
@@ -696,6 +761,14 @@ export const make = Effect.gen(function* () {
       cells: built.cells,
       hourly: built.hourly,
       hourlySinceMs,
+      ...(built.otherAccounts.size === 0
+        ? {}
+        : {
+            otherAccounts: [...built.otherAccounts].map(([accountId, cells]) => {
+              const name = split?.others.get(accountId)?.name?.trim();
+              return { accountId, ...(name ? { name } : {}), cells };
+            }),
+          }),
     } satisfies UsageMachineReportResult;
   });
 

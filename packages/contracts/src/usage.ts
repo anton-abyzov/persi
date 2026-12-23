@@ -239,6 +239,21 @@ export const UsageSummaryInput = Schema.Struct({
 });
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;
 
+/**
+ * Another Persi account's use of the transcripts on this computer (2005). Every account's home
+ * reads the same provider folders, so a summary counts only its own sessions in `buckets` and
+ * names the rest here: sessions another home publishes as its own, and, in an extra account,
+ * sessions no home owns (those stay with the first account).
+ */
+export const UsageOtherAccount = Schema.Struct({
+  /** The account's id on this computer; `main` for the first account. */
+  accountId: TrimmedNonEmptyString,
+  /** As the desktop app's account list names it; absent when the list does not. */
+  name: Schema.optional(TrimmedNonEmptyString),
+  buckets: ForwardCompatibleArray(UsageBucket),
+});
+export type UsageOtherAccount = typeof UsageOtherAccount.Type;
+
 export const UsageSummary = Schema.Struct({
   contractVersion: Schema.Number,
   readAt: Schema.String,
@@ -250,6 +265,8 @@ export const UsageSummary = Schema.Struct({
   pricing: UsagePricing,
   /** Wall-clock cost of the scan, surfaced in diagnostics. */
   scanDurationMs: NonNegativeInt,
+  /** Absent unless several Persi accounts share this computer. */
+  otherAccounts: Schema.optional(ForwardCompatibleArray(UsageOtherAccount)),
 });
 export type UsageSummary = typeof UsageSummary.Type;
 
