@@ -88,6 +88,45 @@ const SCENES = [
     inset: "windows",
     closed: true,
   },
+  {
+    name: "personal",
+    query: "?personal&artifacts&report&resources=full",
+    waiting: "128",
+    inset: "none",
+  },
+  {
+    name: "personal-macos",
+    query: "?personal&artifacts&report&resources=full",
+    waiting: "128",
+    inset: "macos",
+  },
+  {
+    name: "worst-macos",
+    query: "?fallback&artifacts&report&resources=hot",
+    files: "128",
+    waiting: "1288",
+    inset: "macos",
+  },
+  // The same panes either side of the 760px window width, where the layout is a phone's.
+  {
+    name: "closed-large",
+    query: "?artifacts&report&resources=full",
+    artifacts: "1288",
+    files: "128",
+    inset: "none",
+    closed: true,
+    until: 700,
+  },
+  {
+    name: "closed-small",
+    query: "?artifacts&report&resources=full",
+    artifacts: "1288",
+    files: "128",
+    inset: "none",
+    closed: true,
+    until: 700,
+    window: 720,
+  },
 ];
 const SHOTS = new Set([300, 360, 420, 480, 580, 680, 800, 1000]);
 
@@ -209,15 +248,16 @@ function measure() {
     const icon = stat.querySelector("svg").getBoundingClientRect();
     return text.getBoundingClientRect().left - icon.right > 6;
   }).length;
-  const tag = bar.querySelector(".sws-project-machine-name");
-  const tagCut =
-    tag !== null &&
-    getComputedStyle(tag.parentElement).overflowX !== "visible" &&
-    tag.getBoundingClientRect().right > tag.parentElement.getBoundingClientRect().right;
+  const tagCut = [...bar.querySelectorAll(".sws-project-machine-name, .sws-project-machine")]
+    .filter((node) => visible(node) && node.scrollWidth > node.clientWidth + 1)
+    .some((node) => getComputedStyle(node).textOverflow !== "ellipsis" || node.children.length > 0);
+  const wrapped = [...bar.querySelectorAll(".sws-tag, h1")].some(
+    (node) => visible(node) && node.getBoundingClientRect().height > 26,
+  );
   const artifacts = bar.querySelector(".sws-artifacts-button");
   const title = bar.querySelector("h1");
   return {
-    fold: bar.dataset.fold ?? null,
+    fold: bar.dataset.fold?.split(" ").at(-1) ?? null,
     values,
     percents: (values.match(/\d+%/g) ?? []).length,
     name: Math.round(title.getBoundingClientRect().width),
@@ -232,6 +272,7 @@ function measure() {
     ).length,
     strays,
     tagCut,
+    wrapped,
     overlaps,
     outside,
     cut,
@@ -243,7 +284,7 @@ const results = [];
 async function sweep(scene) {
   const { page, style } = await open(scene);
   for (let width = INSETS[scene.inset].from; width <= 1200; width += scene.step ?? 20) {
-    if (scene.window && width > 700) break;
+    if (width > (scene.until ?? (scene.window ? 700 : 1200))) break;
     await setWidth(page, style, width);
     const state = { scene: scene.name, width, ...(await page.evaluate(measure)) };
     results.push(state);
@@ -373,39 +414,80 @@ async function keyboardAndNames() {
 }
 
 async function moreMenu() {
-  const { page, style } = await open(SCENES[6]);
+  const { page, style } = await open(SCENES.find((scene) => scene.name === "macos"));
   await setWidth(page, style, 360);
+  const more = page.locator('.sws-topbar [aria-label="More project actions"]');
   const opened = {
-    "Artifacts in this thread": () =>
-      page.locator("[data-artifact-shelf-heading], [data-thread-artifacts-project]").first(),
-    "Agent replies": () => page.getByRole("menu").filter({ hasNotText: "Routines" }).last(),
-    "Project settings": () => page.getByRole("dialog").last(),
+    "Artifacts in this thread": page.locator("[data-thread-artifacts-project]").first(),
+    "Agent replies": page.locator('[role="menuitemradio"]').first(),
+    "Project settings": page.getByRole("dialog").filter({ hasText: "Project settings" }),
   };
-  for (const [label, target] of Object.entries(opened)) {
-    await page.locator('.sws-topbar [aria-label="More project actions"]').focus();
-    await page.keyboard.press("Enter");
-    const item = page.getByRole("menuitem", { name: label, exact: true });
-    await item.waitFor({ timeout: 3000 });
-    if (label === "Agent replies")
-      await page.screenshot({ path: NodePath.join(out, "macos-360-more.png") });
-    await item.focus();
-    await page.keyboard.press("Enter");
-    const shown = await target()
-      .waitFor({ timeout: 15_000 })
-      .then(
-        () => true,
-        () => false,
-      );
-    check(shown, `More > ${label} opens it`);
-    await page.waitForTimeout(300);
-    check(shown && (await target().isVisible()), `More > ${label} stays open`);
-    await page.screenshot({
-      path: NodePath.join(out, `macos-360-${label.toLowerCase().replaceAll(" ", "-")}.png`),
-    });
-    if (label !== "Project settings") {
+  const became = (promise) =>
+    promise.then(
+      () => true,
+      () => false,
+    );
+  for (const [label, target] of Object.entries(opened))
+    for (const how of ["keyboard", "mouse"]) {
+      const step = `More > ${label} by ${how}`;
+      const press = async (control) => {
+        if (how === "mouse") return control.click();
+        await control.focus();
+        await page.keyboard.press("Enter");
+      };
+      await press(more);
+      const item = page.getByRole("menuitem", { name: label, exact: true });
+      await item.waitFor({ timeout: 5000 });
+      if (label === "Agent replies" && how === "mouse")
+        await page.screenshot({ path: NodePath.join(out, "macos-360-more.png") });
+      await press(item);
+      const shown = await became(target.waitFor({ timeout: 15_000 }));
+      check(shown, `${step} opens it`);
+      await page.waitForTimeout(300);
+      check(shown && (await target.isVisible()), `${step} stays open`);
       await page.keyboard.press("Escape");
-      await page.waitForTimeout(250);
+      const back = await became(
+        page.waitForFunction(
+          () => document.activeElement?.getAttribute("aria-label") === "More project actions",
+          null,
+          { timeout: 3000 },
+        ),
+      );
+      check(back, `${step}: Escape puts focus back on More`);
     }
+  // Last, as it swaps the open thread for the panel's Artifacts tab.
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitem", { name: "Artifacts", exact: true }).click();
+  const tab = page.locator('#sws-pane-tab-artifacts[aria-selected="true"]');
+  check(
+    await became(tab.waitFor({ timeout: 5000 })),
+    "More > Artifacts opens the project's Artifacts tab",
+  );
+  await page.close();
+}
+
+/** Readings ticking between one digit and "100%" never switch the bar's form. */
+async function readingsHoldStill() {
+  const { page, style } = await open(SCENES[0]);
+  for (let width = 560; width <= 860; width += 4) {
+    await setWidth(page, style, width);
+    const folds = [];
+    for (const reading of [
+      ["8%", "31%"],
+      ["100%", "100%"],
+      ["8%", "31%"],
+    ]) {
+      await page.evaluate(([cpu, ram]) => {
+        document.querySelector(".mr-pill-label").firstChild.data = `${cpu} CPU · ${ram} RAM`;
+        document.querySelectorAll(".mr-stat-value").forEach((node, index) => {
+          node.textContent = index === 0 ? cpu : ram;
+        });
+      }, reading);
+      await settle(page);
+      folds.push(await page.evaluate(() => document.querySelector(".sws-topbar").dataset.fold));
+    }
+    check(new Set(folds).size === 1, `readings at ${width}px switch folds ${folds.join(" / ")}`);
   }
   await page.close();
 }
@@ -423,12 +505,18 @@ try {
     ...SCENES.map((scene) => () => run(scene.name, () => sweep(scene))),
     () => run("scroll", scrollBothEnds),
     () => run("divider", dragDivider).then((seen) => (divider = seen)),
-    ...(recordOnly ? [] : [() => run("keyboard", keyboardAndNames), () => run("more", moreMenu)]),
+    ...(recordOnly
+      ? []
+      : [
+          () => run("keyboard", keyboardAndNames),
+          () => run("more", moreMenu),
+          () => run("readings", readingsHoldStill),
+        ]),
   ];
   const worker = async () => {
     for (let job = jobs.shift(); job; job = jobs.shift()) await job();
   };
-  await Promise.all([worker(), worker(), worker(), worker()]);
+  await Promise.all(Array.from({ length: Number(process.env.TOP_BAR_PAGES ?? 4) }, worker));
 } finally {
   await browser.close();
 }
@@ -440,8 +528,10 @@ for (const state of results) {
   check(state.unnamed === 0, `${at}: ${state.unnamed} controls without a name`);
   check(state.strays === 0, `${at}: a value sits away from its icon`);
   check(!state.tagCut, `${at}: the machine tag is cut without an ellipsis`);
+  check(!state.wrapped, `${at}: a tag wraps onto a second line`);
+  check(state.name >= 28, `${at}: the project name has ${state.name}px`);
   // A busy owner's name stands in for the percents only in the wide form.
-  if (!(state.scene === "busy-owner" && state.fold === "0"))
+  if (!(["busy-owner", "worst-macos"].includes(state.scene) && state.fold === "0"))
     check(state.percents === 2, `${at}: CPU and RAM show "${state.values}"`);
 }
 const at = (scene, width) =>
@@ -451,11 +541,25 @@ check(
   wide?.values === "8% CPU · 31% RAM" && wide.artifacts === "Artifacts 288" && !wide.nameCut,
   `the wide layout changed: ${JSON.stringify(wide)}`,
 );
-for (const state of results.filter((entry) => entry.scene === "small-window"))
-  check(
-    at("full", state.width)?.fold === state.fold,
-    `${state.width}px folds ${state.fold} in a small window, ${at("full", state.width)?.fold} in a large one`,
+for (const [small, large] of [
+  ["small-window", "full"],
+  ["closed-small", "closed-large"],
+])
+  for (const state of results.filter((entry) => entry.scene === small))
+    check(
+      at(large, state.width)?.fold === state.fold,
+      `${state.width}px folds ${state.fold} in a small window, ${at(large, state.width)?.fold} in a large one`,
+    );
+// The dragged divider lands between two swept widths; its fold is one of theirs, both ways.
+for (const state of divider ?? []) {
+  const near = [Math.floor(state.width / 10) * 10, Math.ceil(state.width / 10) * 10].map(
+    (width) => at("full", width)?.fold,
   );
+  check(
+    state.width > 1200 || near.includes(state.fold),
+    `the divider at ${state.width}px folds ${state.fold}, the sweep ${near.join(" or ")}`,
+  );
+}
 await NodeFSP.writeFile(
   NodePath.join(out, "probe.json"),
   JSON.stringify({ failures, divider, results }, null, 2),

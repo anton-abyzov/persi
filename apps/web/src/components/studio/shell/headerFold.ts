@@ -112,25 +112,38 @@ export function subagentsNoun(entries: ReadonlyArray<{ readonly kind?: string }>
     .join(", ");
 }
 
-/** Puts focus back on `fallback` once a popover opened from a hidden trigger closes. */
-function returnFocusOnClose(trigger: HTMLElement, fallback: HTMLElement | null) {
-  // Only a popover trigger reports when it closes; a plain button needs no watch.
-  if (
-    !fallback ||
-    !trigger.hasAttribute("aria-expanded") ||
-    typeof MutationObserver === "undefined"
-  )
-    return;
-  const watch = new MutationObserver(() => {
-    if (trigger.getAttribute("aria-expanded") === "true") return;
+/**
+ * Puts focus back on `fallback` once what a hidden trigger is about to open closes: the
+ * trigger cannot take focus, so it would land on the page body. Call before pressing it.
+ * It follows the popup's own nodes, not the trigger's `aria-expanded`, which flips before
+ * a closing popup leaves the page and which a menu inside a tooltip never sets.
+ */
+function returnFocusOnClose(fallback: HTMLElement | null) {
+  if (!fallback || typeof MutationObserver === "undefined") return;
+  const opened = new Set<Node>();
+  const stop = () => {
     watch.disconnect();
-    // Focus that went nowhere (a hidden trigger cannot take it) comes back to the menu.
+    document.removeEventListener("focusin", onFocus);
+  };
+  const watch = new MutationObserver((records) => {
+    for (const record of records) for (const node of record.addedNodes) opened.add(node);
+    if (opened.size === 0 || [...opened].some((node) => node.isConnected)) return;
+    stop();
     requestAnimationFrame(() => {
       const active = document.activeElement;
-      if (!active || active === document.body || trigger.contains(active)) fallback.focus();
+      if (!active || active === document.body) fallback.focus();
     });
   });
-  watch.observe(trigger, { attributes: true, attributeFilter: ["aria-expanded"] });
+  // The person moved on: nothing to put back.
+  const onFocus = (event: FocusEvent) => {
+    const target = event.target as Node;
+    // The popup may take focus before the observer hears of it.
+    for (const record of watch.takeRecords())
+      for (const node of record.addedNodes) opened.add(node);
+    if (target !== fallback && ![...opened].some((node) => node.contains(target))) stop();
+  };
+  watch.observe(document.body, { childList: true });
+  document.addEventListener("focusin", onFocus);
 }
 
 /**
@@ -162,7 +175,7 @@ export function foldedHeaderPopovers(
           ...(labelled && fold.dataset.foldIcon ? { icon: fold.dataset.foldIcon } : {}),
           disabled: button.disabled || button.getAttribute("aria-disabled") === "true",
           onSelect: () => {
-            returnFocusOnClose(button, returnFocusTo);
+            returnFocusOnClose(returnFocusTo);
             button.click();
           },
         }));

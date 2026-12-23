@@ -180,6 +180,12 @@ export function MachineResourcePillView(props: {
             <span className="mr-pill-label mr-num" aria-hidden>
               {state.text}
             </span>
+            {/* Unseen: the room the top bar keeps for a reading (CoordinatorTopBar.tsx). */}
+            {state.tone === "quiet" ? (
+              <span className="mr-pill-widest mr-num" aria-hidden>
+                100% CPU · 100% RAM
+              </span>
+            ) : null}
             {/* The narrow top bar's form (data-fold in machineResources.css). */}
             <span className="mr-pill-compact mr-num" aria-hidden>
               <span className="mr-stat" data-metric="cpu">

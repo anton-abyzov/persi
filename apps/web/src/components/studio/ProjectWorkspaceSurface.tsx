@@ -2081,7 +2081,7 @@ export function ProjectWorkspaceSurface({
                 />
                 {snapshot?.settings.kind === "personal" ? (
                   <Tip label={PERSONAL_ASSISTANT_DESCRIPTION}>
-                    <span className="sws-tag">
+                    <span className="sws-tag sws-personal-tag">
                       {PERSONAL_ASSISTANT_LABEL}
                       <span className="sr-only">: {PERSONAL_ASSISTANT_DESCRIPTION}</span>
                     </span>

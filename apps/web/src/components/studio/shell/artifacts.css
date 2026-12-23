@@ -66,7 +66,7 @@
 .sws-top-actions .sws-artifacts-button > span {
   display: inline-flex;
 }
-.sws-topbar[data-fold]:not([data-fold="0"], [data-fold="1"]) .sws-artifacts-button > span {
+.sws-topbar[data-fold~="2"] .sws-artifacts-button > span {
   display: none;
 }
 
