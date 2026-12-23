@@ -140,6 +140,20 @@ describe("ProjectWorkspace coordinator pick held by the snapshot alone", () => {
     expect(modelButton()?.textContent).toContain("Copilot");
     expect(container.querySelector('[data-model-state="fallback"]')).not.toBeNull();
   });
+
+  it("leaves a pick the live settings cleared out of the fallback, whatever an older read holds", async () => {
+    setup(running);
+    try {
+      Object.assign(state.project, {
+        workspaceSettings: { revision: 2, coordinatorModelSelection: null },
+      });
+      await render();
+      expect(modelButton()?.textContent).toContain("Copilot");
+      expect(container.querySelector('[data-model-state="fallback"]')).toBeNull();
+    } finally {
+      Object.assign(state.project, { workspaceSettings: undefined });
+    }
+  });
 });
 
 describe("ProjectWorkspace coordinator picker wiring", () => {

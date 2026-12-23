@@ -71,10 +71,15 @@ function Row(props: {
   readonly note: ReactNode;
   readonly children: ReactNode;
   readonly row: string;
+  /** The row sits under a block that draws its own bottom edge. */
+  readonly flush?: boolean;
 }) {
   return (
     <div
-      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/70 px-3 py-2.5 first:border-t-0"
+      className={cn(
+        "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/70 px-3 py-2.5 first:border-t-0",
+        props.flush && "border-t-0",
+      )}
       data-project-models-row={props.row}
     >
       <div className="min-w-0 flex-1 basis-32">
@@ -199,6 +204,7 @@ export function ProjectModelsPopover(props: {
       {status ? <FallbackStatusCard header={status} /> : null}
       <Row
         row="coordinator"
+        flush={status !== null}
         title="Coordinator"
         note={
           <>
@@ -228,7 +234,7 @@ export function ProjectModelsPopover(props: {
           className="inline-flex h-8 max-w-56 min-w-0 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-sm font-medium outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-(--disabled-opacity)"
           aria-label={
             runningNow
-              ? `Coordinator model: ${coordinatorName.full} saved, running now on ${runningNow}. Change`
+              ? `Coordinator model: ${coordinatorName.full}${status ? " saved" : ""}, running now on ${runningNow}. Change`
               : `Coordinator model: ${coordinatorName.full}. Change`
           }
           {...(status ? { "data-coordinator-saved-pick": "" } : {})}

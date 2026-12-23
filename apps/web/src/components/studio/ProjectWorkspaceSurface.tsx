@@ -861,8 +861,10 @@ export function ProjectWorkspaceSurface({
   });
   const providerEntries = useProviderEntries(project.environmentId);
   // The limit rule moved the coordinator off its saved model; it returns once that has room.
-  // The same read as the chip's own model, so a pick only the snapshot holds still counts.
-  const savedCoordinatorModel = savedModel ?? null;
+  // The project read stands in only until the live settings arrive: once they are
+  // here, a pick they cleared stays cleared, whatever an older read still holds.
+  const savedCoordinatorModel =
+    (liveSettings ? liveSettings.coordinatorModelSelection : savedModel) ?? null;
   // Only a saved provider that really has no room is a limit: a coordinator a
   // scheduled run moved, or one whose limit has reset, goes back to the saved
   // model with the next message, so the line must not claim a limit then.
