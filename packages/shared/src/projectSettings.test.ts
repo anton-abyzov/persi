@@ -113,34 +113,34 @@ describe("resolveProjectSettings", () => {
     expect(resolveProjectSettings(settings, otherProjectId).settings.defaultAutoPull).toBe(true);
   });
 
-  it("keeps checkouts current only where the machine or the project turned it on", () => {
+  it("keeps checkouts current unless the machine or the project turned it off", () => {
     expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("keepCheckoutsCurrent");
-    expect(DEFAULT_SERVER_SETTINGS.keepCheckoutsCurrent).toBe(false);
+    expect(DEFAULT_SERVER_SETTINGS.keepCheckoutsCurrent).toBe(true);
     expect(
       resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId).settings.keepCheckoutsCurrent,
-    ).toBe(false);
+    ).toBe(true);
 
-    const projectOn = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      projectSettingsOverrides: { [projectId]: { keepCheckoutsCurrent: true } },
-    });
-    const resolved = resolveProjectSettings(projectOn, projectId);
-    expect(resolved.settings.keepCheckoutsCurrent).toBe(true);
-    expect(resolved.sources.keepCheckoutsCurrent).toBe("project");
-    expect(resolveProjectSettings(projectOn, otherProjectId).settings.keepCheckoutsCurrent).toBe(
-      false,
-    );
-
-    const machineOn = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      keepCheckoutsCurrent: true,
+    const projectOff = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       projectSettingsOverrides: { [projectId]: { keepCheckoutsCurrent: false } },
     });
-    expect(resolveProjectSettings(machineOn, projectId).settings.keepCheckoutsCurrent).toBe(false);
-    expect(resolveProjectSettings(machineOn, otherProjectId).settings.keepCheckoutsCurrent).toBe(
+    const resolved = resolveProjectSettings(projectOff, projectId);
+    expect(resolved.settings.keepCheckoutsCurrent).toBe(false);
+    expect(resolved.sources.keepCheckoutsCurrent).toBe("project");
+    expect(resolveProjectSettings(projectOff, otherProjectId).settings.keepCheckoutsCurrent).toBe(
       true,
+    );
+
+    const machineOff = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      keepCheckoutsCurrent: false,
+      projectSettingsOverrides: { [projectId]: { keepCheckoutsCurrent: true } },
+    });
+    expect(resolveProjectSettings(machineOff, projectId).settings.keepCheckoutsCurrent).toBe(true);
+    expect(resolveProjectSettings(machineOff, otherProjectId).settings.keepCheckoutsCurrent).toBe(
+      false,
     );
     expect(
       applyProjectSettingsOverrideChange(
-        { keepCheckoutsCurrent: true, defaultAutoPull: true },
+        { keepCheckoutsCurrent: false, defaultAutoPull: true },
         { clear: ["keepCheckoutsCurrent"] },
       ),
     ).toEqual({ defaultAutoPull: true });

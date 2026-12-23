@@ -226,7 +226,7 @@ Choose an environment default or a project override. The mobile Source control s
 Background refresh never moves HEAD, modifies files, or merges branches. Use **Pull** to update a checkout;
 Pull remains fast-forward-only and refuses diverged history. The saved `defaultAutoPull` key remains for compatibility.
 
-**Keep checkouts up to date**, in the same section, is off unless you turn it on. Choose an environment
+**Keep checkouts up to date**, in the same section, is on unless you turn it off. Choose an environment
 default or a project override. While it is on, Persi fetches the project's repositories every 15 minutes
 and moves a checkout forward only when it is on origin's default branch, behind with no commits of its own,
 has no changed or untracked files, and no thread is running in it. It never merges, resets, rebases,

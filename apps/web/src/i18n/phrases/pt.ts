@@ -2126,8 +2126,6 @@ export const pt: PhraseCatalog = {
   "startup upstream refresh": "atualização do upstream na inicialização",
   "Reset startup upstream refresh to off":
     "Voltar a atualização do upstream na inicialização para desligada",
-  "keeping checkouts up to date": "manter as cópias de trabalho atualizadas",
-  "Stop keeping checkouts up to date": "Parar de manter as cópias de trabalho atualizadas",
   "agent credit removal": "remoção do crédito dos agentes",
   "Keep agent credits": "Manter crédito dos agentes",
   "default merge method": "método de merge padrão",

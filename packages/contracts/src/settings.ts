@@ -2140,9 +2140,10 @@ export const ServerSettings = Schema.Struct({
   /**
    * Every 15 minutes, fetch each project's repositories and move a checkout
    * forward when it sits on origin's default branch with no changes or commits
-   * of its own and no thread running in it. Off unless the user turns it on.
+   * of its own and no thread running in it. On unless the user turns it off
+   * for the machine or for a project.
    */
-  keepCheckoutsCurrent: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  keepCheckoutsCurrent: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   defaultProjectScripts: Schema.Array(ProjectScript).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),

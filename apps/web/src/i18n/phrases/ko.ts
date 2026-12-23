@@ -2103,8 +2103,6 @@ export const ko: PhraseCatalog = {
   "Worktree submodules": "워크트리 하위 모듈",
   "startup upstream refresh": "시작 시 upstream 새로 고침",
   "Reset startup upstream refresh to off": "시작 시 upstream 새로 고침을 끔으로 재설정",
-  "keeping checkouts up to date": "체크아웃 최신 상태 유지",
-  "Stop keeping checkouts up to date": "체크아웃 최신 상태 유지 중지",
   "agent credit removal": "에이전트 크레딧 제거",
   "Keep agent credits": "에이전트 크레딧 유지",
   "default merge method": "기본 병합 방식",

@@ -2043,8 +2043,6 @@ export const zh: PhraseCatalog = {
   "Worktree submodules": "工作树子模块",
   "startup upstream refresh": "启动时刷新上游",
   "Reset startup upstream refresh to off": "将启动时刷新上游重置为关闭",
-  "keeping checkouts up to date": "保持检出为最新",
-  "Stop keeping checkouts up to date": "停止保持检出为最新",
   "agent credit removal": "移除智能体署名",
   "Keep agent credits": "保留智能体署名",
   "default merge method": "默认合并方式",

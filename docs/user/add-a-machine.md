@@ -541,9 +541,9 @@ work to continue on that machine. Merely viewing another server does not transfe
 
 **… folders are behind origin. Nothing was changed.** is normal: a thread's first turn
 fetches, and never moves a branch or a file. Click it for each folder's distance.
-To have clean checkouts on origin's default branch moved forward by themselves,
-turn on **Keep checkouts up to date** in **Settings > Projects > Source Control**
-on that machine. It is off unless you turn it on. Every 15 minutes it fetches and
+Clean checkouts on origin's default branch are moved forward by themselves by
+**Keep checkouts up to date** in **Settings > Projects > Source Control**
+on that machine. It is on unless you turn it off. Every 15 minutes it fetches and
 moves forward only a checkout with no edits, no untracked files, no commits of its
 own and no thread running in it; everything else is only fetched. A clean checkout
 open in a terminal or editor outside Persi is still moved, so turn it off for a

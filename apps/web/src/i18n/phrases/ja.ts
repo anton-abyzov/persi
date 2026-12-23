@@ -2124,8 +2124,6 @@ export const ja: PhraseCatalog = {
   "Worktree submodules": "ワークツリーのサブモジュール",
   "startup upstream refresh": "起動時の upstream の更新",
   "Reset startup upstream refresh to off": "起動時の upstream の更新をオフに戻す",
-  "keeping checkouts up to date": "チェックアウトの最新化",
-  "Stop keeping checkouts up to date": "チェックアウトを最新に保つのをやめる",
   "agent credit removal": "エージェントのクレジットの削除",
   "Keep agent credits": "エージェントのクレジットを残す",
   "default merge method": "既定のマージ方法",

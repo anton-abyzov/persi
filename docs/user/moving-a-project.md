@@ -122,7 +122,7 @@ a repository could not be read.
 ## Keep checkouts up to date
 
 **Keep checkouts up to date**, in **Settings > Projects > Source Control**, lets
-Persi move clean checkouts forward by itself. It is off unless you turn it on.
+Persi move clean checkouts forward by itself. It is on unless you turn it off.
 Each machine has its own value: set a default for the machine, or turn it on or
 off for one project.
 

@@ -2121,9 +2121,6 @@ export const ru: PhraseCatalog = {
   "Worktree submodules": "Подмодули worktree",
   "startup upstream refresh": "обновление upstream при запуске",
   "Reset startup upstream refresh to off": "Сбросить обновление upstream при запуске на «выкл.»",
-  "keeping checkouts up to date": "поддержание рабочих копий в актуальном состоянии",
-  "Stop keeping checkouts up to date":
-    "Перестать поддерживать рабочие копии в актуальном состоянии",
   "agent credit removal": "удаление упоминания агента",
   "Keep agent credits": "Оставлять упоминание агентов",
   "default merge method": "способ слияния по умолчанию",

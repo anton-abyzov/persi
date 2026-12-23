@@ -642,15 +642,6 @@ export function ProjectDefaultsSettings({
                 ? "Every 15 minutes Persi fetches this project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed."
                 : "Every 15 minutes Persi fetches each project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed. Projects can override it."
             }
-            resetAction={
-              settings.keepCheckoutsCurrent ? (
-                <SettingResetButton
-                  label={tx("keeping checkouts up to date")}
-                  tooltip={tx("Stop keeping checkouts up to date")}
-                  onClick={() => updateSettings({ keepCheckoutsCurrent: false })}
-                />
-              ) : null
-            }
             control={
               <Switch
                 aria-label={tx("Keep checkouts up to date")}

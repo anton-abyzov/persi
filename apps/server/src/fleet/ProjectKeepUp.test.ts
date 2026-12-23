@@ -313,7 +313,7 @@ describe("the setting and the rounds (2002 AC-08, AC-09)", () => {
       // Not fetched either: origin's branch reads as it did before the publish.
       expect(git(f.b, "rev-parse", "origin/main")).toBe(known);
       expect(known).not.toBe(tip);
-    }).pipe(Effect.provide(layerFor([project(projectA, f.b)], {})));
+    }).pipe(Effect.provide(layerFor([project(projectA, f.b)], { keepCheckoutsCurrent: false })));
   });
 
   it.effect("follows the project's own setting over the machine's", () => {
