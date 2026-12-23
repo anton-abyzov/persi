@@ -591,33 +591,33 @@ export const useEnvironment = (environmentId) => ({
       : legacy === null || legacy === "loading"
         ? {}
         : {
-          serverConfig: {
-            environment: { capabilities: {} },
-            providers: [
-              fixtureProvider("claudeAgent", {
-                // Right after a restart the host sends its config before Claude's first check.
-                ...(legacy === "checking"
-                  ? {
-                      installed: false,
-                      version: null,
-                      status: "warning",
-                      auth: { status: "unknown" },
-                      message: "Claude provider status has not been checked in this session yet.",
-                    }
-                  : {}),
-                models: [
-                  {
-                    slug: "claude-sonnet-5-5",
-                    name: "Sonnet 5.5",
-                    isCustom: false,
-                    isDefault: true,
-                  },
-                  { slug: "claude-opus-5-5", name: "Opus 5.5", isCustom: false },
-                ],
-              }),
-            ],
-          },
-        }),
+            serverConfig: {
+              environment: { capabilities: {} },
+              providers: [
+                fixtureProvider("claudeAgent", {
+                  // Right after a restart the host sends its config before Claude's first check.
+                  ...(legacy === "checking"
+                    ? {
+                        installed: false,
+                        version: null,
+                        status: "warning",
+                        auth: { status: "unknown" },
+                        message: "Claude provider status has not been checked in this session yet.",
+                      }
+                    : {}),
+                  models: [
+                    {
+                      slug: "claude-sonnet-5-5",
+                      name: "Sonnet 5.5",
+                      isCustom: false,
+                      isDefault: true,
+                    },
+                    { slug: "claude-opus-5-5", name: "Opus 5.5", isCustom: false },
+                  ],
+                }),
+              ],
+            },
+          }),
   ...(knowledgeServerConfig ? { serverConfig: knowledgeServerConfig } : {}),
 });
 export const useEnvironmentScope = () => true;

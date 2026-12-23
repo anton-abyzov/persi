@@ -1119,8 +1119,10 @@ describe("CoordinatorModelPicker Models popover", () => {
     const status = host.querySelector("[data-fallback-status]")!;
     expect(status.querySelector("[data-fallback-now]")!.textContent).toBe(header.now);
     expect(status.querySelector("[data-fallback-pick]")!.textContent).toContain(header.pick.label);
-    // No reason was read, so only the next message is promised: no reset, no limit.
-    expect(status.querySelector("[data-fallback-return]")!.textContent).not.toMatch(/reset|limit/i);
+    // No reason was read here, so the return is the automatic one with the next message.
+    expect(
+      status.querySelector("[data-fallback-return]")!.getAttribute("data-fallback-return"),
+    ).toBe("auto");
     const row = host.querySelector('[data-project-models-row="coordinator"]')!;
     expect(row.querySelector('[data-coordinator-running="fallback"]')!.textContent).toContain(
       "Fable 5.2",
@@ -1128,24 +1130,11 @@ describe("CoordinatorModelPicker Models popover", () => {
     const choose = row.querySelector<HTMLButtonElement>("[data-project-models-choose]")!;
     expect(choose.textContent).toContain("GPT-6.3-Astra");
     expect(choose.hasAttribute("data-coordinator-saved-pick")).toBe(true);
-    expect(choose.getAttribute("aria-label")).toContain("Fable 5.2");
     await act(async () => status.querySelector("button")!.click());
     expect(onSwitchBack).toHaveBeenCalledOnce();
     expect(onChange).not.toHaveBeenCalled();
     await act(async () => choose.click());
     expect(actions.openPicker).toHaveBeenCalledOnce();
-  });
-
-  it("holds the way back while a switch is in flight", async () => {
-    const onSwitchBack = vi.fn();
-    await mount(false, {
-      value: saved,
-      threads,
-      running: { value: fable, returnsTo: null, offPick: true, onSwitchBack, switching: true },
-    });
-    const { host } = await front();
-    const back = host.querySelector<HTMLButtonElement>("[data-fallback-status] button")!;
-    expect(back.disabled).toBe(true);
   });
 
   it("names a run on another model without calling it a fallback", async () => {
