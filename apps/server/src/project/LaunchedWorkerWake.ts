@@ -186,12 +186,16 @@ export function launchedWorkerWake(input: {
  * like a person's message does, so it leaves a fallback once its saved model
  * has room again (1997). Undefined for any other thread, which keeps its own.
  */
-export const wakeModelPicker = Effect.map(
-  Effect.serviceOption(ProjectCoordinatorService.ProjectCoordinatorService),
-  (coordinators) => (projectId: ProjectId, threadId: ThreadId) =>
-    Option.isSome(coordinators)
-      ? coordinators.value.nextTurnModel(projectId, threadId)
-      : Effect.succeed(undefined),
+export const wakeModelPicker = Effect.suspend(() =>
+  // Read when a reactor is built, not when this module loads: the service's
+  // module reaches this one through its imports.
+  Effect.map(
+    Effect.serviceOption(ProjectCoordinatorService.ProjectCoordinatorService),
+    (coordinators) => (projectId: ProjectId, threadId: ThreadId) =>
+      Option.isSome(coordinators)
+        ? coordinators.value.nextTurnModel(projectId, threadId)
+        : Effect.succeed(undefined),
+  ),
 );
 
 export const make = Effect.gen(function* () {
