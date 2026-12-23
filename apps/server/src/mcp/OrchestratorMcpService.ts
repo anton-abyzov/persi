@@ -1258,12 +1258,13 @@ import {
 } from "@specweave-studio/shared/effortLevel";
 import { upgradeLegacyUltracodeEffort } from "@specweave-studio/shared/model";
 import {
-  fitCodexSpeed,
+  fitModelSpeed,
   requestedCodexSpeed,
   withoutUnlistedCodexStandard,
-  withTrackEntryCodexSpeed,
+  withTrackEntrySpeed,
 } from "@specweave-studio/shared/codexSpeed";
 import { requestedOptionsRefusal } from "./requestedOptions.ts";
+import { withoutRowClaudeFast } from "@specweave-studio/shared/claudeFastMode";
 import { trackLaunchBaseline, withTrackEntryUltracode } from "@specweave-studio/shared/modelTracks";
 import { forwardedRequestKey, workerFollowUpText } from "../project/workerFollowUp.ts";
 import {
@@ -2259,7 +2260,7 @@ const make = Effect.gen(function* () {
           ? inheritedSelection
           : { instanceId, model, ...(options === undefined ? {} : { options }) };
       return {
-        modelSelection: fitCodexSpeed(selection, input.providers),
+        modelSelection: fitModelSpeed(selection, input.providers),
         ...(ultracodeFromEffort ? { ultracodeFromEffort } : {}),
         ...(parentStandsInFor === null ? {} : { launchFallbackFrom: parentStandsInFor }),
       };
@@ -2344,7 +2345,7 @@ const make = Effect.gen(function* () {
     readonly requested?: ReadonlyArray<ProviderOptionSelection> | undefined;
   }) => {
     // The entry's own options (its saved effort) travel with it; a named effort replaces them.
-    const fitted = fitCodexSpeed(input.selection, input.providers).options;
+    const fitted = fitModelSpeed(input.selection, input.providers).options;
     // An explicit speed replaces the row's and is validated against the picked
     // reviewer, so a policy pick never drops or silently downgrades it.
     const requestedSpeed = input.requested?.find(({ id }) => id === "serviceTier");
@@ -2481,7 +2482,11 @@ const make = Effect.gen(function* () {
       const decision = yield* routeWorkerTask({
         project: input.project,
         baseline: trackLaunchBaseline(
-          input.baseline.modelSelection,
+          tracks &&
+            input.appPicked &&
+            !input.requested?.options?.some((option) => option.id === "fastMode")
+            ? withoutRowClaudeFast(input.baseline.modelSelection, input.providers)
+            : input.baseline.modelSelection,
           tracks &&
             input.appPicked &&
             !input.baseline.ultracodeFromEffort &&
@@ -2530,10 +2535,15 @@ const make = Effect.gen(function* () {
           },
         };
       }
+      // Landing on the parent's own model copies its options; its credit-billed
+      // Claude Fast stays behind unless the request named it (2006).
+      const landed = input.requested?.options?.some((option) => option.id === "fastMode")
+        ? moved.value.modelSelection
+        : withoutRowClaudeFast(moved.value.modelSelection, input.providers);
       const modelSelection = routedSelection(
         decision,
-        withTrackEntryCodexSpeed(
-          withTrackEntryUltracode(moved.value.modelSelection, decision.selection, input.providers),
+        withTrackEntrySpeed(
+          withTrackEntryUltracode(landed, decision.selection, input.providers),
           decision.selection,
           input.providers,
         ),
@@ -3361,10 +3371,11 @@ const make = Effect.gen(function* () {
         }
         // Recorded for a fresh thread's first run only; unless the caller pins
         // it, runs follow the thread's next-turn model instead.
+        // An inherited model leaves Claude's credit-billed Fast behind: runs are unattended (2006).
+        const inherited =
+          parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
         const modelSelection =
-          input.modelSelection ??
-          parent?.thread.modelSelection ??
-          (yield* projectDefaultModelSelection(project));
+          input.modelSelection ?? withoutRowClaudeFast(inherited, yield* loadProviders);
         const derivedTitle = input.prompt.split("\n")[0]?.trim() ?? "";
         const title =
           input.title ?? (derivedTitle.length > 0 ? derivedTitle.slice(0, 80) : "Scheduled task");

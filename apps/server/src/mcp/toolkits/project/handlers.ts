@@ -15,6 +15,7 @@ import {
   type ThreadEnvMode,
 } from "@specweave-studio/contracts";
 import { launchTier, launchTierModel } from "../../launchTier.ts";
+import { withoutRowClaudeFast } from "@specweave-studio/shared/claudeFastMode";
 import { movedTrackUltracode, trackLaunchBaseline } from "@specweave-studio/shared/modelTracks";
 import { sameRunModel } from "@specweave-studio/shared/threadModelIdentity";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
@@ -1190,7 +1191,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           routes && project !== undefined
             ? yield* routeWorkerTask({
                 project,
-                baseline: trackLaunchBaseline(modelSelection, tracks && appPicks),
+                baseline: trackLaunchBaseline(
+                  tracks && appPicks
+                    ? withoutRowClaudeFast(modelSelection, providers)
+                    : modelSelection,
+                  tracks && appPicks,
+                ),
                 providers,
                 task: {
                   text: input.message ?? "",

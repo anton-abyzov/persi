@@ -6,6 +6,7 @@ import {
   ProviderInstanceId,
   ScheduledTaskId,
   type ScheduledTaskUpsertInput,
+  type ServerProvider,
   type ServerSettings as ServerSettingsValue,
 } from "@specweave-studio/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -68,7 +69,13 @@ const local: McpInvocationContext.McpInvocationScope = {
   capabilities: new Set(["orchestration"]),
 };
 
-const world = (settings: ServerSettingsValue) => {
+const world = (
+  settings: ServerSettingsValue,
+  over: {
+    readonly project?: typeof project;
+    readonly providers?: ReadonlyArray<ServerProvider>;
+  } = {},
+) => {
   const saved: Array<ScheduledTaskUpsertInput> = [];
   const existing = {
     id: ScheduledTaskId.make("task-1"),
@@ -88,9 +95,12 @@ const world = (settings: ServerSettingsValue) => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           listProjectThreads: () => Effect.succeed([]),
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed(over.providers ?? []),
+        }),
         Layer.mock(ProjectService.ProjectService)({
-          getById: (id) => Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
+          getById: (id) =>
+            Effect.succeed(id === projectId ? Option.some(over.project ?? project) : Option.none()),
         }),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(ServerSettings.ServerSettingsService)({
@@ -150,6 +160,23 @@ describe("routines scheduled over MCP", () => {
       modelTrack: "lightweight",
       modelPinned: false,
     });
+  });
+
+  it("leave an inherited Claude Fast behind and keep one the caller named", async () => {
+    const opus = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+      options: [{ id: "fastMode", value: true }],
+    };
+    const { run, saved } = world(withProjectMode(null), {
+      project: projectFixture(projectId, { defaultModelSelection: opus as never }),
+      providers: [{ instanceId: "claudeAgent", driver: "claudeAgent", models: [] } as never],
+    });
+    const input = { projectId, prompt: "Check", schedule };
+    await run((service) => service.scheduleTask(local, input));
+    expect(saved[0]?.modelSelection).toEqual({ instanceId: opus.instanceId, model: opus.model });
+    await run((service) => service.scheduleTask(local, { ...input, modelSelection: opus }));
+    expect(saved[1]?.modelSelection).toEqual(opus);
   });
 
   it("keep a stored strategy on an update that does not rebind, and start in the folder on unbind", async () => {

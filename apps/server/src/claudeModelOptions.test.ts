@@ -212,11 +212,16 @@ describe("compileClaudeModelSelection", () => {
 
   it("compiles fast mode only for models that expose it", () => {
     expect(
-      compileClaudeModelSelection(selection("claude-opus-4-6", [{ id: "fastMode", value: true }]))
+      compileClaudeModelSelection(selection("claude-opus-5-5", [{ id: "fastMode", value: true }]))
         .settings,
     ).toEqual({ fastMode: true });
     expect(
-      compileClaudeModelSelection(selection("claude-opus-4-6", [{ id: "fastMode", value: false }]))
+      compileClaudeModelSelection(selection("claude-opus-5-5", [{ id: "fastMode", value: false }]))
+        .settings,
+    ).toEqual({ fastMode: false });
+    // A model without it says so too, over a personal setting that turned it on.
+    expect(
+      compileClaudeModelSelection(selection("claude-opus-4-8", [{ id: "fastMode", value: true }]))
         .settings,
     ).toEqual({ fastMode: false });
   });
@@ -233,6 +238,6 @@ describe("compileClaudeModelSelection", () => {
     expect(
       compileClaudeModelSelection(selection("claude-haiku-4-5", [{ id: "thinking", value: false }]))
         .settings,
-    ).toEqual({ alwaysThinkingEnabled: false });
+    ).toEqual({ alwaysThinkingEnabled: false, fastMode: false });
   });
 });

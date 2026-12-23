@@ -6,17 +6,10 @@ import {
   INCOGNITO_BROWSER_PROFILE_ID,
   type ModelSelection,
   type ProviderInstanceId,
-  type ProviderOptionSelection,
   type WorktreeSubmodules,
 } from "@specweave-studio/contracts";
 import { createModelSelection, resolveSelectableModel } from "@specweave-studio/shared/model";
-import {
-  carryModelOptions,
-  heldModelOptions,
-  describeCarriedOptions,
-  joinLabels,
-  missingCommonOptions,
-} from "@specweave-studio/shared/modelOptionCarry";
+import { joinLabels, missingCommonOptions } from "@specweave-studio/shared/modelOptionCarry";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 
@@ -74,6 +67,10 @@ import {
 import { useFolderTeamRulesSummary } from "../../teamRules/useFolderTeamRules";
 import { TeamRulesInert } from "./TeamRulesLock";
 import { useMemo, useRef } from "react";
+import {
+  carriedProjectModelSelection,
+  type HeldProjectModelOptions,
+} from "../studio/projectModelCarry";
 import { useMixedSwitch } from "./useMixedSwitch";
 import {
   useScopedSettings,
@@ -246,7 +243,7 @@ export function ProjectDefaultsSettings({
       : name;
   };
   // Options left off on the way through a model without them, until a model can run them again.
-  const heldOptions = useRef<ReadonlyArray<ProviderOptionSelection>>([]);
+  const heldOptions = useRef<HeldProjectModelOptions | null>(null);
   // A new provider or model keeps the options it can run; the rest are named, not lost.
   const changeModel = (instanceId: ProviderInstanceId, model: string) => {
     // Several machines with different defaults: no one machine's options speak for the rest.
@@ -254,20 +251,17 @@ export function ProjectDefaultsSettings({
       setModel(createModelSelection(instanceId, model));
       return;
     }
-    const previousDescriptors = descriptorsFor(selection?.instanceId, selection?.model);
-    const current = selection?.options ?? [];
-    const previous = [
-      ...current,
-      ...heldModelOptions(heldOptions.current, current, previousDescriptors),
-    ];
-    const carried = carryModelOptions({
-      previous,
-      previousDescriptors,
-      nextDescriptors: descriptorsFor(instanceId, model),
+    const carried = carriedProjectModelSelection({
+      previous: selection,
+      instanceId,
+      model,
+      entries,
+      planModeEnabled: settings.planModeEnabled,
+      held: heldOptions.current,
     });
-    if (!setModel(createModelSelection(instanceId, model, carried.options))) return;
-    heldOptions.current = previous;
-    const note = describeCarriedOptions(carried, modelLabel(instanceId, model));
+    if (!setModel(carried.selection)) return;
+    heldOptions.current = carried.held;
+    const { note } = carried;
     if (note) toastManager.add({ type: "info", title: "Default model options", description: note });
   };
   const selectionDescriptors =

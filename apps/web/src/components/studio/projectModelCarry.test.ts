@@ -187,6 +187,70 @@ describe("carriedProjectModelSelection", () => {
     expect(next.selection.options).toEqual([{ id: "effort", value: "low" }]);
   });
 
+  it("never turns Claude Fast on from Codex's or Cursor's own speed, not even by way of another model", () => {
+    const claudeEntry: ModelCarryEntry = {
+      ...entries[0]!,
+      models: [...entries[0]!.models, model("claude-opus-5-6", "Claude Opus 5.6", [])],
+    };
+    const codex = ProviderInstanceId.make("codex");
+    const cursor = ProviderInstanceId.make("cursor");
+    const all: ReadonlyArray<ModelCarryEntry> = [
+      claudeEntry,
+      {
+        instanceId: codex,
+        driverKind: ProviderDriverKind.make("codex"),
+        displayName: "Codex",
+        models: [
+          model("gpt-6.3-astra", "GPT-6.3-Astra", [
+            {
+              id: "serviceTier",
+              label: "Speed",
+              type: "select",
+              options: [level("default", "Standard"), level("priority", "Fast")],
+            },
+          ]),
+        ],
+      },
+      {
+        instanceId: cursor,
+        driverKind: ProviderDriverKind.make("cursor"),
+        displayName: "Cursor",
+        models: [
+          model("composer", "Composer", [{ id: "fastMode", label: "Fast", type: "boolean" }]),
+        ],
+      },
+    ];
+    for (const previous of [
+      {
+        instanceId: codex,
+        model: "gpt-6.3-astra",
+        options: [{ id: "serviceTier", value: "priority" }],
+      },
+      { instanceId: cursor, model: "composer", options: [{ id: "fastMode", value: true }] },
+    ]) {
+      const pick = (
+        from: ModelSelection,
+        slug: string,
+        held?: ReturnType<typeof carriedProjectModelSelection>["held"],
+      ) =>
+        carriedProjectModelSelection({
+          previous: from,
+          instanceId: claude,
+          model: slug,
+          entries: all,
+          held: held ?? null,
+        });
+      const direct = pick(previous, "claude-opus-5-5");
+      expect(direct.selection.options ?? []).toEqual([]);
+      expect(direct.note).toContain("Fast starts off on Claude Opus 5.5");
+      const through = pick(previous, "claude-opus-5-6");
+      const after = pick(through.selection, "claude-opus-5-5", through.held);
+      expect(after.selection.options ?? []).toEqual([]);
+      const next = pick(after.selection, "claude-fable-5-2", after.held);
+      expect(next.selection.options ?? []).toEqual([]);
+    }
+  });
+
   it("says so when the new model has not listed its options", () => {
     const carried = carriedProjectModelSelection({
       previous: opusWithUltracode,

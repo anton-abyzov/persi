@@ -9953,6 +9953,7 @@ function useChatViewActions(
           providers: providerStatuses,
           currentInstanceId: limitSource.providerInstanceId,
           currentModel: limitSource.modelSelection.model,
+          currentOptions: limitSource.modelSelection.options,
           lane: activeThreadShell.routing?.lane,
           review: isReviewWork(activeThreadShell),
           rule: recoveryRule,

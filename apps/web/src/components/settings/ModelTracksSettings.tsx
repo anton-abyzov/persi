@@ -1,3 +1,4 @@
+import { TrackClaudeFast } from "./TrackClaudeFast";
 import { TrackCodexSpeed } from "./TrackCodexSpeed";
 import { projectThreadModel } from "@specweave-studio/shared/projectSettings";
 import {
@@ -897,6 +898,14 @@ function TrackCard(props: {
               onChange={(selection) => saveRow(row, index, selection)}
             />
             <TrackCodexSpeed
+              selection={row.selection}
+              providers={providers}
+              sources={row.sources}
+              name={row.name}
+              disabled={props.mixed}
+              onChange={(selection) => saveRow(row, index, selection)}
+            />
+            <TrackClaudeFast
               selection={row.selection}
               providers={providers}
               sources={row.sources}

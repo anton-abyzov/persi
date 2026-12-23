@@ -7,6 +7,7 @@ import type {
   ServerProvider,
   TaskRoutingDecision,
 } from "@specweave-studio/contracts";
+import { withoutRowClaudeFast } from "@specweave-studio/shared/claudeFastMode";
 import { isHeldSource, withoutTrackUltracode } from "@specweave-studio/shared/modelTracks";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import { providerEnforcesNoShell } from "@specweave-studio/contracts";
@@ -84,9 +85,12 @@ export const routeUnnamedLaunch = Effect.fn("project.routeUnnamedLaunch")(functi
     resolveProjectSettings(preferences, project.id, project).settings.threadModelMode !== "tracks"
   )
     return kept;
+  // Neither a row's Ultracode nor its credit-billed Claude Fast is a choice for this launch.
+  const withoutRowSwitches = (selection: ModelSelection) =>
+    withoutRowClaudeFast(withoutTrackUltracode(selection), input.providers);
   const baseline =
     input.seededFromTrack === true
-      ? withoutTrackUltracode(input.modelSelection)
+      ? withoutRowSwitches(input.modelSelection)
       : input.modelSelection;
   // A tracked launch is a conversation of its own: in a narrow project the
   // tracks only consider providers that enforce the no-shell mode (1687 AC-05).
@@ -152,7 +156,7 @@ export const routeUnnamedLaunch = Effect.fn("project.routeUnnamedLaunch")(functi
   const modelSelection =
     input.rowUltracode === false
       ? routed.moved
-        ? routedSelection(routed, withoutTrackUltracode(routed.selection), input.providers)
+        ? routedSelection(routed, withoutRowSwitches(routed.selection), input.providers)
         : // Its own model, as it was: an Ultracode the routine saved itself stays.
           input.modelSelection
       : routed.moved
@@ -163,7 +167,7 @@ export const routeUnnamedLaunch = Effect.fn("project.routeUnnamedLaunch")(functi
     ...(launchFallbackFrom ? { launchFallbackFrom } : {}),
     routing:
       input.rowUltracode === false
-        ? { ...routed, selection: withoutTrackUltracode(routed.selection) }
+        ? { ...routed, selection: withoutRowSwitches(routed.selection) }
         : routed,
     refused: null,
   } satisfies UnnamedLaunchModel;

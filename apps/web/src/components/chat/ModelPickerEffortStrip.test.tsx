@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { CLAUDE_FAST_MODE_DESCRIPTION } from "@specweave-studio/shared/claudeFastMode";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -61,7 +62,7 @@ describe("useTraitsEffortControl", () => {
             label: "Fast Mode",
             type: "boolean",
             currentValue: false,
-            description: "Up to 2.5x faster at a higher cost per token",
+            description: CLAUDE_FAST_MODE_DESCRIPTION,
           },
         ],
       },
@@ -102,7 +103,7 @@ describe("useTraitsEffortControl", () => {
     expect(latest?.options.map((option) => option.id)).toEqual(["low", "high"]);
     expect(latest?.value).toBe("high");
     expect(latest?.fast?.on).toBe(false);
-    expect(latest?.fast?.description).toBe("Up to 2.5x faster at a higher cost per token");
+    expect(latest?.fast?.description).toBe(CLAUDE_FAST_MODE_DESCRIPTION);
     latest!.select("low");
     expect(onModelOptionsChange).toHaveBeenLastCalledWith(
       expect.arrayContaining([{ id: "reasoningEffort", value: "low" }]),
