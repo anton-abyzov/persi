@@ -225,6 +225,16 @@ export const ja: PhraseCatalog = {
   Interface: "インターフェース",
   "Interface font": "インターフェースのフォント",
   "Keep active chats per project": "プロジェクトごとのアクティブなチャット数",
+  "Open Persi when you sign in": "サインイン時にPersiを開く",
+  "Persi starts when you sign in to this Mac, so threads, routines and remote access come back after a restart.":
+    "このMacにサインインするとPersiが起動し、再起動後もスレッド、ルーチン、リモートアクセスが戻ります。",
+  "macOS is blocking this. Allow Persi in Login Items.":
+    "macOSがブロックしています。「ログイン項目」でPersiを許可してください。",
+  "macOS did not add Persi to Login Items. Try again, or add Persi there yourself.":
+    "macOSがPersiを「ログイン項目」に追加しませんでした。もう一度試すか、そこで自分で追加してください。",
+  "Move Persi to the Applications folder first.":
+    "先にPersiを「アプリケーション」フォルダに移動してください。",
+  "Open Login Items": "「ログイン項目」を開く",
   "Keep awake while sessions work": "セッションの実行中はスリープしない",
   "Keep this project's threads ready to move":
     "このプロジェクトのスレッドをいつでも移動できるようにする",

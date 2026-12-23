@@ -37,6 +37,7 @@ import {
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { KEEP_AWAKE_BATTERY_OPTIONS, keepAwakeBatteryOption } from "../desktop/keepAwake.logic";
 import { Switch } from "../ui/switch";
+import { OpenAtLoginRow } from "./OpenAtLoginRow";
 import { UpdatePreferencesSection } from "./UpdatePreferencesSection";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -503,6 +504,7 @@ export function UpdatesSettingsPanel() {
         </SettingsSection>
 
         <SettingsSection id="power" title="Power and background work">
+          {isElectron && onThisMachine ? <OpenAtLoginRow /> : null}
           {isElectron && onThisMachine ? (
             <SettingsRow
               {...searchableSetting("keep-awake")}

@@ -30,7 +30,13 @@ describe("parseServerRuntimeState", () => {
           serviceManaged: true,
         }),
       ),
-    ).toEqual({ pid: 4242, port: 8319, origin: "http://127.0.0.1:8319", serviceManaged: true });
+    ).toEqual({
+      pid: 4242,
+      port: 8319,
+      origin: "http://127.0.0.1:8319",
+      serviceManaged: true,
+      startedAt: Date.parse("2026-10-09T10:00:00.000Z"),
+    });
   });
 
   it("rejects malformed or unsafe records", () => {

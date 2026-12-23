@@ -365,6 +365,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["notification toast popup completion input approval failure"],
   },
   {
+    id: "open-at-login",
+    title: "Open Persi when you sign in",
+    to: "/settings/updates",
+    searchTerms: ["login startup autostart auto start boot restart reboot launch mac"],
+    desktopOnly: true,
+  },
+  {
     id: "keep-awake",
     title: "Keep awake while sessions work",
     to: "/settings/updates",

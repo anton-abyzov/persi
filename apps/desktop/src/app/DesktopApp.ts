@@ -20,6 +20,7 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 import { repairCommandLineToolAtLaunch } from "../ipc/methods/commandLineTool.ts";
+import { reconcileOpenAtLoginAtLaunch } from "./openAtLogin.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
@@ -809,6 +810,11 @@ const startup = Effect.gen(function* () {
         logStartupError("could not repair the specwithcode command", {
           cause: Cause.pretty(cause),
         }),
+      ),
+      // Last: macOS looks the login item up by bundle, so the earlier copies are gone first.
+      Effect.andThen(reconcileOpenAtLoginAtLaunch),
+      Effect.catchCause((cause) =>
+        logStartupError("could not set Persi to open at sign-in", { cause: Cause.pretty(cause) }),
       ),
     ),
   );

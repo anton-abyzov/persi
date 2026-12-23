@@ -262,6 +262,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       : {}),
     keysToMachine: (on) => ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_KEYS_TO_MACHINE_CHANNEL, on),
   },
+  openAtLogin: (action) => ipcRenderer.invoke(IpcChannels.OPEN_AT_LOGIN_CHANNEL, action),
   commandLineTool: (action) => ipcRenderer.invoke(IpcChannels.COMMAND_LINE_TOOL_CHANNEL, action),
   // Ask Persi settings: the main process asks this computer's server; no key reaches this page.
   ...(liveAgentHere

@@ -530,6 +530,23 @@ export const DesktopCommandLineToolResultSchema = Schema.Struct({
 });
 export type DesktopCommandLineToolResult = typeof DesktopCommandLineToolResultSchema.Type;
 
+export const DesktopOpenAtLoginActionSchema = Schema.Literals(["read", "on", "off"]);
+export type DesktopOpenAtLoginAction = typeof DesktopOpenAtLoginActionSchema.Type;
+
+/**
+ * Whether macOS opens the app at sign-in. `needs-approval`: switched off in
+ * System Settings, where only the person can allow it. `failed`: wanted, but
+ * macOS did not add it. `not-installed`: the app runs outside Applications.
+ */
+export const DesktopOpenAtLoginStateSchema = Schema.Literals([
+  "on",
+  "off",
+  "needs-approval",
+  "failed",
+  "not-installed",
+]);
+export type DesktopOpenAtLoginState = typeof DesktopOpenAtLoginStateSchema.Type;
+
 export interface PickFolderOptions {
   initialPath?: string | null;
   // When set, the desktop dialog opens against the named backend's
@@ -1143,6 +1160,7 @@ export const SystemSettingsPaneSchema = Schema.Literals([
   "accessibility",
   "automation",
   "sharing",
+  "login-items",
 ]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
@@ -1610,6 +1628,12 @@ export interface DesktopBridge extends DesktopUpdateBridge, DesktopArtifactAppsB
   ) => Promise<AuthWebSocketTicketResult>;
   onSshPasswordPrompt: (listener: (request: DesktopSshPasswordPromptRequest) => void) => () => void;
   resolveSshPasswordPrompt: (requestId: string, password: string | null) => Promise<void>;
+  /**
+   * Reads or changes whether macOS opens the app at sign-in (2004). Resolves
+   * null where it does not apply: other systems, development, a separate
+   * STUDIO_HOME. Absent on desktop builds predating it.
+   */
+  openAtLogin?: (action: DesktopOpenAtLoginAction) => Promise<DesktopOpenAtLoginState | null>;
   /** Optional: older desktop builds have no command-line tool action. */
   commandLineTool?: (action: DesktopCommandLineToolAction) => Promise<DesktopCommandLineToolResult>;
   getServerExposureState: () => Promise<DesktopServerExposureState>;

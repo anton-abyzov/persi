@@ -22,6 +22,24 @@ so a newer desktop never writes an older server's database. An installed
 service that is still starting gets a few seconds' grace. Only when no server
 answers does the desktop start its own backend on its own home.
 
+## Opening at sign-in (macOS)
+
+The installed app registers itself as a macOS login item (`SMAppService.mainApp`), so it
+opens once after each sign-in (`apps/desktop/src/app/openAtLogin.ts`). It registers only
+from `/Applications` or `~/Applications` and only on the default home: development runs,
+disk images, translocated copies and a custom `STUDIO_HOME` never do.
+
+macOS reports an item someone removed exactly like one that was never added. So the app
+records the bundle path macOS confirmed as enabled. If that bundle is no longer enabled,
+the person turned it off, and the app does not register again until they use the switch.
+A new bundle path, for example after a rename, registers again. A denial in System
+Settings is never registered over.
+
+At sign-in the app can start beside a `persi service install` agent. It waits for that
+agent and attaches to it. If the agent stays down for 15 seconds, the app starts its own
+server on the same home. A `server-runtime.json` from before the restart is ignored when
+its server does not answer, because its process id may belong to another program.
+
 ## Build on a Mac
 
 Prerequisites: Node 22.20, pnpm 11.10.0, Xcode Command Line Tools and a current

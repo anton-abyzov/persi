@@ -15,6 +15,7 @@ export const SYSTEM_SETTINGS_PANE_URLS: Readonly<Record<SystemSettingsPane, stri
     "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AppData",
   automation: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
   sharing: "x-apple.systempreferences:com.apple.Sharing-Settings.extension",
+  "login-items": "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
 };
 
 export interface SystemSettingsLinkDescriptor {
@@ -62,6 +63,12 @@ export const SYSTEM_SETTINGS_PANE_DESCRIPTORS: Readonly<
     url: SYSTEM_SETTINGS_PANE_URLS.sharing,
     title: "Sharing",
     macPath: "System Settings > General > Sharing",
+  },
+  "login-items": {
+    pane: "login-items",
+    url: SYSTEM_SETTINGS_PANE_URLS["login-items"],
+    title: "Login Items",
+    macPath: "System Settings > General > Login Items",
   },
 };
 
