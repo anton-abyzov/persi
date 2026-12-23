@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- checks the database file exists before the read-only open, as scratch prune does.
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- checks the database file exists before the read-only open, as scratch prune does; the synchronous apply guard reads the time.
 /**
  * `specweave-studio clones sweep`: list, and with `--apply` remove, review
  * and scratch clones of registered projects' repositories whose work is
@@ -32,6 +32,7 @@ import {
   WORKTREE_OWNER_THREADS_SQL,
   type WorktreeOwnerRows,
 } from "../git/worktreeOwnership.ts";
+import { readOtherHomesLivePaths } from "../accountLivePaths.ts";
 import { listProcessCwds } from "../homeUsage/processCwds.ts";
 import {
   CLONE_SWEEP_PROJECTS_SQL,

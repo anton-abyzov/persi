@@ -90,6 +90,7 @@ import { RpcClient } from "effect/rpc";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
+import { isExtraAccountHome } from "../accountHome.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSelfUpdate from "../cloud/selfUpdate.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -804,6 +805,8 @@ export const makeFleetUpdateWorker = (deps: FleetUpdateWorkerDeps) =>
 
 /** The machine's identity as its update agent names it: the folder above its state dir. */
 export function agentIdentityOf(path: Path.Path, stateDir: string): string | null {
+  // An extra Persi account's home is named by its account id, not a fleet identity (2005).
+  if (isExtraAccountHome(path.dirname(stateDir))) return null;
   const identity = path.basename(path.dirname(stateDir));
   return /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(identity) ? identity : null;
 }

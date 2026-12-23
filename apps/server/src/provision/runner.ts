@@ -35,6 +35,7 @@ import {
 } from "./context.ts";
 
 export { ProvisionRunError, type ProvisionOptions } from "./context.ts";
+import { extraAccountServiceRefusal, isExtraAccountHome } from "../accountHome.ts";
 import { emptyService, probeAll, readTargetFacts, resolvePaths, stripTarget } from "./probe.ts";
 import {
   SETUP_GIT_COMMAND,
@@ -62,6 +63,9 @@ export async function runProvision(
   const emit = (event: ProvisionEvent) => options.onEvent?.(event);
   const target = checkTarget(await readTargetFacts(host));
   const paths = await resolvePaths(host, options);
+  // install.sh would write installation.json and a launch agent into an extra account's home (2005).
+  if (isExtraAccountHome(paths.home))
+    throw new ProvisionRunError("unsupported", extraAccountServiceRefusal(paths.home));
   const runId = `${host.now().toISOString().replace(/[-:.]/gu, "").slice(0, 15)}-${process.pid}`;
 
   const base = {

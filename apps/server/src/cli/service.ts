@@ -581,6 +581,8 @@ export const recoverServiceOnboardingOffer = <R>(
       QuitError: () => Effect.succeed(false),
       BootServiceUnsupportedError: (error) =>
         Console.log(`Skipping background setup: ${error.message}`).pipe(Effect.as(false)),
+      ExtraAccountHomeServiceError: (error) =>
+        Console.log(`Skipping background setup: ${error.message}`).pipe(Effect.as(false)),
       BootServiceCommandError: (error) =>
         Console.warn(`Background setup did not finish: ${error.message}`).pipe(Effect.as(false)),
       BootServiceInstallError: (error) =>

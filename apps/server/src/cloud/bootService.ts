@@ -29,6 +29,7 @@ import {
   replaceLogIfOpenToOthers,
   replaceWithPrivateCopy,
 } from "../config.ts";
+import { ExtraAccountHomeServiceError, isExtraAccountHome } from "../accountHome.ts";
 import { INSTANCE_SETTINGS_FILE, readInstanceSettingsFile } from "../instanceSettings.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { windowsPowerShellPath, windowsSystem32Path } from "../process/windowsSystemTools.ts";
@@ -853,6 +854,7 @@ export class BootServiceRestartRefusedError extends Schema.TaggedError<BootServi
 }
 
 export type BootServiceError =
+  | ExtraAccountHomeServiceError
   | BootServiceUnsupportedError
   | BootServiceCommandError
   | BootServiceInstallError
@@ -1220,6 +1222,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     readonly start?: boolean;
     readonly beforeStop?: Effect.Effect<void, BootServiceError>;
   }) {
+    // One unit per OS user: an extra account's home would replace the first account's (2005).
+    if (isExtraAccountHome(input.baseDir))
+      return yield* new ExtraAccountHomeServiceError({ baseDir: input.baseDir });
     const manager = yield* requireManager;
     const plan = yield* readPlan;
     // A log another user could read is replaced, not chmodded: a chmod leaves open what
@@ -1445,6 +1450,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   );
 
   const uninstall: BootService["Service"]["uninstall"] = Effect.gen(function* () {
+    if (isExtraAccountHome(input.baseDir))
+      return yield* new ExtraAccountHomeServiceError({ baseDir: input.baseDir });
     const manager = yield* requireManager;
     if (
       !(yield* fs

@@ -21,7 +21,6 @@ import type {
   StorageReclaimRunInput,
   StorageReclaimRunResult,
   TerminalSummary,
-  WorktreeCleanupRules,
 } from "@specweave-studio/contracts";
 import { resolveWorktreeCleanup } from "@specweave-studio/shared/projectSettings";
 import { makeDrainableWorker } from "@specweave-studio/shared/DrainableWorker";
@@ -45,6 +44,12 @@ import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import {
+  otherAccountHomes,
+  otherHomeUses,
+  publishLivePaths,
+  readOtherHomesLivePaths,
+} from "./accountLivePaths.ts";
 import * as ServerConfig from "./config.ts";
 import { elapsedMs, olderThan } from "./failClosedAge.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -121,8 +126,10 @@ import {
   LowDiskBackoff,
   MERGED_PULL_REQUESTS_REMEMBERED,
   MergedPullRequests,
+  sameProjectWorktreePolicies,
   SweepScope,
   sweepThreadAfterEvent,
+  worktreeRulesOn,
 } from "./storageCleanupTriggers.ts";
 
 import {
@@ -154,17 +161,6 @@ export const STARTUP_SWEEP_DELAY_MS = 5 * 60_000;
  */
 export const EVENT_SWEEP_INTERVAL_MS = 2 * 60_000;
 
-const worktreeCleanupEnabled = (rules: WorktreeCleanupRules) =>
-  rules.worktreeAfterDays !== null ||
-  rules.worktreeOnMerge ||
-  rules.worktreeOnDelete ||
-  rules.worktreeUnchanged;
-
-/** Whether any switched-on rule can remove a chat's worktree, so a sweep has that work to do. */
-const worktreeRulesOn = (settings: ServerSettings) =>
-  settings.storageCleanup.removeResolvedWorktrees ||
-  anyWorktreePolicy(settings, worktreeCleanupEnabled);
-
 /** A folder or leftover file a sweep removed, with its size outside dependency installs. */
 interface RemovedItem {
   readonly path: string;
@@ -181,20 +177,6 @@ type SweepRequest =
   | { readonly kind: "plan"; readonly done: Deferred.Deferred<StorageCleanupPlan> }
   /** A Reclaim check or run (storageReclaim.ts): it answers its own caller. */
   | { readonly kind: "job"; readonly run: Effect.Effect<void> };
-
-function sameProjectWorktreePolicies(left: ServerSettings, right: ServerSettings): boolean {
-  return [
-    ...new Set([
-      ...Object.keys(left.projectSettingsOverrides),
-      ...Object.keys(right.projectSettingsOverrides),
-    ]),
-  ].every((projectId) =>
-    Equal.equals(
-      left.projectSettingsOverrides[projectId as ProjectId]?.worktreeCleanup,
-      right.projectSettingsOverrides[projectId as ProjectId]?.worktreeCleanup,
-    ),
-  );
-}
 
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -385,9 +367,10 @@ export const make = Effect.gen(function* () {
     return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY;
   });
 
-  // Any owner keeps an orphan candidate: a thread in any state, session or live
-  // terminal using the folder, inside it or around it, or a project rooted in it.
+  // Any owner keeps an orphan candidate: a thread in any state, session or live terminal using
+  // the folder, in or around it, a project rooted in it, or another Persi account's home (2005).
   const orphanOwned = Effect.fn("StorageCleanup.orphanOwned")(function* (worktreePath: string) {
+    if (otherHomeUses(yield* otherHomes, worktreePath, casesFoldOn(platform))) return true;
     const bindings = yield* readBindings;
     // Every stored thread, deleted ones included even after their cleanup
     // settled: worktreeOnDelete decides those folders, never this sweep. Read
@@ -520,6 +503,9 @@ export const make = Effect.gen(function* () {
     );
     return r.ok ? r.otherDb : r.reason;
   });
+  const otherHomes = Effect.flatMap(Clock.currentTimeMillis, (at) =>
+    Effect.sync(() => readOtherHomesLivePaths(config.baseDir, at)),
+  );
   const homeUsage = yield* makeHomeUsageGuard({
     baseDir: config.baseDir,
     stateDir: config.stateDir,
@@ -910,15 +896,30 @@ export const make = Effect.gen(function* () {
    * lookup. Every clone is logged with what happened to it and why.
    */
   let lastMergedCloneSweepAt = Number.NEGATIVE_INFINITY;
+  const ownLivePaths = Effect.gen(function* () {
+    const bindings = yield* readBindings;
+    const terminalPaths = [...liveTerminals.values()]
+      .flatMap((entries) => [...entries.values()])
+      .filter((t) => t.status === "starting" || t.status === "running")
+      .map((t) => ({ paths: [path.resolve(t.cwd)], owner: `terminal of thread ${t.threadId}` }));
+    return { bindings, terminalPaths };
+  });
   const cleanMergedClones = Effect.fn("StorageCleanup.cleanMergedClones")(function* (
     serverSettings: ServerSettings,
     now: number,
   ) {
-    if (!serverSettings.storageCleanup.removeMergedClones) return;
     if (now - lastMergedCloneSweepAt < MERGED_CLONE_SWEEP_INTERVAL_MS) return;
+    // What this home uses, for other accounts' sweeps of shared project folders (2005).
+    if (otherAccountHomes(config.baseDir).length > 0) {
+      const own = yield* ownLivePaths;
+      const published = [...cloneSweepLivePaths(own.bindings, []), ...own.terminalPaths];
+      yield* Effect.try(() => publishLivePaths(config.baseDir, published, now)).pipe(Effect.ignore);
+    }
+    if (!serverSettings.storageCleanup.removeMergedClones) return;
     lastMergedCloneSweepAt = now;
-    // As for orphan worktrees: another instance's threads are not in this database.
-    const otherInstance = yield* anotherInstanceDatabase;
+    // As for orphan worktrees: another instance's or account's threads are not in this database.
+    const others = yield* otherHomes;
+    const otherInstance = others.ok ? yield* anotherInstanceDatabase : others.reason;
     if (otherInstance !== null) {
       yield* Effect.logInfo("storage cleanup skipped merged clones: another instance", {
         database: otherInstance,
@@ -939,18 +940,20 @@ export const make = Effect.gen(function* () {
     ).filter((root) => isSafeManagedWorktreeRoot(root, config.baseDir, foldCase));
     const canApply = Effect.gen(function* () {
       if (!(yield* settingsService.getSettings).storageCleanup.removeMergedClones) return false;
+      if (!(yield* otherHomes).ok) return false;
       return (yield* anotherInstanceDatabase) === null;
     });
     const readContext = Effect.gen(function* () {
-      const bindings = yield* readBindings;
-      const terminalPaths = [...liveTerminals.values()]
-        .flatMap((entries) => [...entries.values()])
-        .filter((t) => t.status === "starting" || t.status === "running")
-        .map((t) => ({ paths: [path.resolve(t.cwd)], owner: `terminal of thread ${t.threadId}` }));
+      const { bindings, terminalPaths } = yield* ownLivePaths;
+      const others = yield* otherHomes;
       return {
         registeredRemotes: registered.remotes,
         sourceTreeNames: registered.sourceTreeNames,
-        livePaths: [...cloneSweepLivePaths(bindings, registered.checkouts), ...terminalPaths],
+        livePaths: [
+          ...cloneSweepLivePaths(bindings, registered.checkouts),
+          ...terminalPaths,
+          ...(others.ok ? others.livePaths : []),
+        ],
         processCwds: yield* listProcessCwds(platform),
         now: yield* Clock.currentTimeMillis,
         foldCase,

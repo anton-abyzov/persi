@@ -1,0 +1,155 @@
+// @effect-diagnostics nodeBuiltinImport:off - small synchronous files read by the CLI and the storage cleanup alike.
+/**
+ * Paths the other Persi accounts on this computer use (2005). Each account's server keeps its
+ * threads, projects and sessions in its own database, so a cleanup of a folder two accounts
+ * share (a project's `scratch` clones) would see the other account's clones as unowned. Every
+ * home therefore publishes what it keeps in `<root>/accounts/live-paths/<id>.json`, and a sweep
+ * removes nothing while any other home's file is missing, unreadable or stale.
+ *
+ * With one account there are no other homes: nothing is written or read.
+ *
+ * @module accountLivePaths
+ */
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import {
+  ACCOUNT_HOMES_DIRECTORY,
+  MAIN_ACCOUNT_ID,
+  accountListPath,
+  isAccountHomeId,
+  readAccountList,
+} from "@specweave-studio/shared/accountHomes";
+
+import { accountsOnComputer } from "./accountHome.ts";
+import { pathInside, type ScratchLivePath } from "./scratchPrune.ts";
+import { MERGED_CLONE_SWEEP_INTERVAL_MS } from "./storageCleanupState.ts";
+
+const LIVE_PATHS_DIRECTORY = "live-paths";
+/** Homes publish on every hourly sweep; three missed ones means the home's list may be out of date. */
+export const LIVE_PATHS_STALE_MS = 3 * MERGED_CLONE_SWEEP_INTERVAL_MS;
+
+const livePathsFile = (root: string, id: string) =>
+  NodePath.join(root, ACCOUNT_HOMES_DIRECTORY, LIVE_PATHS_DIRECTORY, `${id}.json`);
+
+/**
+ * The other accounts' ids: the main account and every account home on disk, less this one. An
+ * account removed from the desktop's list keeps its home but no longer runs, so it is left out
+ * when the list is readable; when it is not, every home on disk counts.
+ */
+export function otherAccountHomes(baseDir: string): ReadonlyArray<string> {
+  const { id, root } = accountsOnComputer(baseDir);
+  let names: ReadonlyArray<string>;
+  try {
+    names = NodeFS.readdirSync(NodePath.join(root, ACCOUNT_HOMES_DIRECTORY), {
+      withFileTypes: true,
+    })
+      .filter((entry) => entry.isDirectory() && isAccountHomeId(entry.name))
+      .map((entry) => entry.name);
+  } catch {
+    names = [];
+  }
+  let listed: ReadonlySet<string> | null = null;
+  try {
+    const accounts = readAccountList(NodeFS.readFileSync(accountListPath(root), "utf8"));
+    if (accounts.length > 0) listed = new Set(accounts.map((account) => account.id));
+  } catch {
+    listed = null;
+  }
+  const homes = new Set(names.filter((name) => listed === null || listed.has(name)));
+  if (id !== MAIN_ACCOUNT_ID) homes.add(MAIN_ACCOUNT_ID);
+  homes.delete(id);
+  return [...homes].toSorted();
+}
+
+/** Writes what this home keeps, atomically, when another account home exists. */
+export function publishLivePaths(
+  baseDir: string,
+  livePaths: ReadonlyArray<ScratchLivePath>,
+  nowMs: number,
+): void {
+  if (otherAccountHomes(baseDir).length === 0) return;
+  const { id, root } = accountsOnComputer(baseDir);
+  const target = livePathsFile(root, id);
+  NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true, mode: 0o700 });
+  const temporary = `${target}.${process.pid}.tmp`;
+  const contents = {
+    writtenAtMs: nowMs,
+    livePaths: livePaths.map(({ paths, owner }) => ({ paths, owner })),
+  };
+  NodeFS.writeFileSync(temporary, `${JSON.stringify(contents)}\n`, { mode: 0o600 });
+  NodeFS.renameSync(temporary, target);
+}
+
+export type OtherHomesLivePaths =
+  | { readonly ok: true; readonly livePaths: ReadonlyArray<ScratchLivePath> }
+  | { readonly ok: false; readonly reason: string };
+
+function decodeLivePaths(
+  text: string,
+): { writtenAtMs: number; livePaths: ScratchLivePath[] } | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const { writtenAtMs, livePaths } = (value ?? {}) as Record<string, unknown>;
+  if (typeof writtenAtMs !== "number" || !Array.isArray(livePaths)) return null;
+  const decoded: ScratchLivePath[] = [];
+  for (const entry of livePaths as ReadonlyArray<unknown>) {
+    const { paths, owner } = (entry ?? {}) as Record<string, unknown>;
+    if (typeof owner !== "string" || !Array.isArray(paths)) return null;
+    if (!paths.every((path) => typeof path === "string" && NodePath.isAbsolute(path))) return null;
+    decoded.push({ paths: paths as string[], owner });
+  }
+  return { writtenAtMs, livePaths: decoded };
+}
+
+/** What the other homes keep; not ok when one of them has not said so recently. */
+export function readOtherHomesLivePaths(baseDir: string, nowMs: number): OtherHomesLivePaths {
+  const { root } = accountsOnComputer(baseDir);
+  const livePaths: ScratchLivePath[] = [];
+  for (const id of otherAccountHomes(baseDir)) {
+    const file = livePathsFile(root, id);
+    let text: string;
+    try {
+      text = NodeFS.readFileSync(file, "utf8");
+    } catch {
+      return { ok: false, reason: `account ${id} has not published the folders it uses (${file})` };
+    }
+    const decoded = decodeLivePaths(text);
+    if (decoded === null) return { ok: false, reason: `cannot read ${file}` };
+    if (!(nowMs - decoded.writtenAtMs < LIVE_PATHS_STALE_MS)) {
+      return {
+        ok: false,
+        reason: `the folders account ${id} uses were last published too long ago`,
+      };
+    }
+    for (const entry of decoded.livePaths) {
+      livePaths.push({ paths: entry.paths, owner: `account ${id}: ${entry.owner}` });
+    }
+  }
+  return { ok: true, livePaths };
+}
+
+/** `cloneSweepLivePaths`' project owners, as readOtherHomesLivePaths labels them. */
+const PROJECT_OWNER = /^account [a-z0-9]+: project /u;
+
+/**
+ * Whether another home uses `folder`, or may: unknown, a live path in it, or a thread, session
+ * or terminal around it. A project counts only from inside, as for this home's own projects.
+ */
+export const otherHomeUses = (
+  others: OtherHomesLivePaths,
+  folder: string,
+  foldCase: boolean,
+): boolean =>
+  !others.ok ||
+  others.livePaths.some(({ paths, owner }) =>
+    paths.some(
+      (live) =>
+        pathInside(folder, live, foldCase) ||
+        (!PROJECT_OWNER.test(owner) && pathInside(live, folder, foldCase)),
+    ),
+  );

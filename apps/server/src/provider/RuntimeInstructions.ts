@@ -1,6 +1,7 @@
 import type { ResponseStyle } from "@specweave-studio/contracts";
 
 import type * as Redacted from "effect/Redacted";
+import { inheritedAccountHomeEnvironment } from "../accountHome.ts";
 import { withGitHubSpawnEnvironment } from "../sourceControl/gitHubSpawnEnvironment.ts";
 
 /**
@@ -43,11 +44,15 @@ export function specweaveAgentEnvironment(identity: SpecweaveAgentIdentity): {
   readonly SPECWEAVE_STUDIO_THREAD_ID: string;
   readonly SPECWEAVE_TOOL: string;
   readonly SPECWEAVE_MODEL: string;
+  readonly [name: string]: string;
 } {
   return {
     SPECWEAVE_STUDIO_THREAD_ID: identity.threadId,
     SPECWEAVE_TOOL: identity.tool,
     SPECWEAVE_MODEL: identity.model ?? "",
+    // An extra account's home and marker (2005), so a Codex `inherit = "core"` shell or an
+    // instance environment cannot send `specweave-studio` to the main account's server.
+    ...inheritedAccountHomeEnvironment(),
   };
 }
 
