@@ -315,6 +315,8 @@ const sweepCommand = Command.make("sweep", {
             return `cannot check for sibling app instances, so nothing is removed: ${sibling.reason}`;
           if (sibling.otherDb !== null)
             return `another Persi instance keeps a database at ${sibling.otherDb}, so nothing is removed.`;
+          const others = readOtherHomesLivePaths(home, Date.now());
+          if (!others.ok) return `${others.reason}, so nothing is removed.`;
           return null;
         };
         if (flags.apply) {
@@ -330,12 +332,20 @@ const sweepCommand = Command.make("sweep", {
           paths.worktreesDir,
           path,
         ).filter((root) => isSafeManagedWorktreeRoot(root, home, foldCase));
+        // Other accounts on this computer keep their own folders in a shared project (2005).
+        const othersLivePaths = (nowMs: number) => {
+          const others = readOtherHomesLivePaths(home, nowMs);
+          return others.ok ? others.livePaths : [];
+        };
         const readContext = Effect.gen(function* () {
           const bindings = yield* decodeWorktreeBindings(yield* readStore(paths.dbPath));
           return {
             registeredRemotes: registered.remotes,
             sourceTreeNames: registered.sourceTreeNames,
-            livePaths: cloneSweepLivePaths(bindings, registered.checkouts),
+            livePaths: [
+              ...cloneSweepLivePaths(bindings, registered.checkouts),
+              ...othersLivePaths(yield* Clock.currentTimeMillis),
+            ],
             processCwds: yield* listProcessCwds(platform),
             now: yield* Clock.currentTimeMillis,
             graceMs,
