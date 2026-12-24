@@ -85,7 +85,10 @@ describe("account entries", () => {
     const adding = addEntry(removeEntry(withAccounts(5), "e2"), "e6")!.state;
     expect(restoreEntry(adding, "e2")).toBeNull();
     // Unless the account signed in to that add: it leaves the add for its own entry.
-    expect(listedEntries(restoreEntry(adding, "e2", "e6")!)).toHaveLength(5);
+    const restored = restoreEntry(adding, "e2", "e6")!;
+    expect(listedEntries(restored)).toHaveLength(5);
+    // The add is still open, but a sixth account cannot sign in to it.
+    expect(claimEntry(restored, "e6", profile("u6")).outcome).toEqual({ status: "separate" });
   });
 
   it("moves on when the current account is removed and keeps the last one", () => {

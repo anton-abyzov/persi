@@ -135,6 +135,10 @@ export function claimEntry(
       outcome: { status: "separate" },
     };
   }
+  // An open "Add account" whose place a restored account took: a sign-in would make six.
+  if (entryId !== MAIN_ACCOUNT_ENTRY_ID && !canAddEntry(state)) {
+    return { state, outcome: { status: "separate" } };
+  }
   return accept();
 }
 
