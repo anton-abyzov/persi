@@ -77,6 +77,10 @@ const openLowering = Effect.fn("openLowering")(function* (input: {
   readonly abortFails?: boolean;
   /** The old session has one user message, so a rewind to thread start forks it. */
   readonly history?: boolean;
+  /** session.get of the old session answers with this HTTP status. */
+  readonly getFails?: 404 | 502;
+  /** The server leaves `permission` out of every session it returns. */
+  readonly omitPermission?: boolean;
 }) {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const calls = {
@@ -91,7 +95,9 @@ const openLowering = Effect.fn("openLowering")(function* (input: {
   const nativeSession = (id: string) => ({
     id,
     time: { created: 1, updated: 1 },
-    ...(sessions.get(id) === undefined ? {} : { permission: sessions.get(id) }),
+    ...(sessions.get(id) === undefined || input.omitPermission === true
+      ? {}
+      : { permission: sessions.get(id) }),
   });
   const client = {
     event: {
@@ -109,7 +115,11 @@ const openLowering = Effect.fn("openLowering")(function* (input: {
       }),
     },
     session: {
-      get: async ({ sessionID }: { sessionID: string }) => ({ data: nativeSession(sessionID) }),
+      get: async ({ sessionID }: { sessionID: string }) => {
+        if (sessionID === OLD_SESSION && input.getFails !== undefined)
+          throw { status: input.getFails };
+        return { data: nativeSession(sessionID) };
+      },
       create: async (body: { permission?: PermissionRuleset }) => {
         calls.create.push(body);
         const id = `ses_new_${calls.create.length}`;
@@ -595,6 +605,79 @@ describe("OpenCode 1.x session after its thread's mode changes", () => {
       assert.equal(rewound.providerThread.nativeThreadRef?.nativeId, "ses_fork_1");
       assert.deepEqual(harness.calls.abort, []);
       assert.deepEqual(yield* harness.noticesOfTurn(rewound.providerThread, 1), []);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("stops an old session it could not read when the turn start skips the resume", () =>
+    Effect.gen(function* () {
+      const harness = yield* openLowering({
+        suffix: "skipped-unreadable",
+        sessionRules: rulesOf("full-access"),
+        turnPolicy: policy("approval-required"),
+        children: ["ses_task_child"],
+        getFails: 502,
+      });
+      const replacement = yield* harness.replace();
+      assert.equal(replacement.nativeThreadRef?.nativeId, "ses_new_1");
+      assert.deepEqual(harness.calls.abort, [OLD_SESSION, "ses_task_child"]);
+      const [notice] = yield* harness.noticesOfTurn(replacement, 1);
+      assert.include(notice, "could not read the old session's permissions");
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("stops an old session it could not read when a rewind forks it", () =>
+    Effect.gen(function* () {
+      const harness = yield* openLowering({
+        suffix: "rewind-unreadable",
+        sessionRules: rulesOf("full-access"),
+        turnPolicy: policy("approval-required"),
+        history: true,
+        getFails: 502,
+      });
+      yield* harness.runtime.rollbackThread({
+        providerThread: harness.row,
+        target: { type: "thread_start", checkpointId: CheckpointId.make("cp-0"), appRunOrdinal: 0 },
+        providerThreadTurns: [],
+      });
+      assert.deepEqual(harness.calls.abort, [OLD_SESSION]);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("leaves an old session OpenCode no longer has alone", () =>
+    Effect.gen(function* () {
+      const harness = yield* openLowering({
+        suffix: "skipped-gone",
+        sessionRules: rulesOf("full-access"),
+        turnPolicy: policy("approval-required"),
+        getFails: 404,
+      });
+      const replacement = yield* harness.replace();
+      assert.deepEqual(harness.calls.abort, []);
+      assert.deepEqual(yield* harness.noticesOfTurn(replacement, 1), []);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("resumes its own fork on a server that omits a session's rules", () =>
+    Effect.gen(function* () {
+      const harness = yield* openLowering({
+        suffix: "fork-omits-rules",
+        sessionRules: rulesOf("approval-required"),
+        turnPolicy: policy("approval-required"),
+        omitPermission: true,
+      });
+      const fork = yield* harness.runtime.forkThread({
+        sourceProviderThread: harness.row,
+        targetThreadId: ThreadId.make("thread-opencode-fork-omits-rules"),
+        runtimePolicy: policy("approval-required"),
+      });
+      const resumed = yield* harness.runtime.resumeThread({
+        providerThread: fork,
+        threadId: ThreadId.make("thread-opencode-fork-omits-rules"),
+        modelSelection: { instanceId: harness.row.providerInstanceId, model: "a/b", options: [] },
+        runtimePolicy: policy("approval-required"),
+      });
+      assert.equal(resumed.nativeThreadRef?.nativeId, fork.nativeThreadRef?.nativeId);
+      assert.deepEqual(harness.calls.abort, []);
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 });

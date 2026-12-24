@@ -1173,6 +1173,7 @@ export function makeOpenCodeAdapterV2(
           driver: OPENCODE_PROVIDER,
           rulesFor: openCodePermissionRules,
           abortSessionTree: (rootId) => abortDescendants(rootId, true),
+          isNotFound: isOpenCodeNotFound,
           turnItemId: idAllocator.derive.turnItemFromProviderItem,
           itemOrdinal: (turn: ActiveOpenCodeTurn, id: string) => itemOrdinal(turn, id),
         });
@@ -3827,6 +3828,7 @@ export function makeOpenCodeAdapterV2(
               yield* sdkCall("session.update", { sessionID: nativeSession.id }, () =>
                 client.session.update({ sessionID: nativeSession.id, permission }),
               );
+              lowering.remember(nativeSession.id, permission);
               const forkedAt = yield* DateTime.now;
               const providerThread = makeProviderThread({
                 idAllocator,

@@ -11,6 +11,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 
 import { ProviderAdapterV2RuntimePolicy } from "../ProviderAdapter.ts";
 import { openCodePermissionRules } from "./OpenCodeAdapterV2.ts";
@@ -58,10 +60,10 @@ describe("OpenCode 1.x session tier", () => {
     assert.equal(openCodeSessionTier(workspaceWrite), "auto-accept-edits");
   });
 
-  it("does not depend on rule order", () => {
+  it("reads the rules in order: OpenCode applies the last rule that matches", () => {
     assert.equal(openCodeSessionTier(rules("full-access").toReversed()), "full-access");
     const edits = rules("auto-accept-edits");
-    assert.equal(openCodeSessionTier(edits.toReversed()), "auto-accept-edits");
+    assert.equal(openCodeSessionTier(edits.toReversed()), "approval-required");
   });
 
   it("reads a session without rules as Full access: OpenCode's default agent allows", () => {
@@ -195,11 +197,12 @@ describe("OpenCode 1.x lowering notice", () => {
     providerTurnId: ProviderTurnId.make("provider-turn-notice"),
     startedAt: DateTime.makeUnsafe(0),
   };
-  const make = (abortSessionTree: () => Effect.Effect<void, string>) =>
+  const make = (abortSessionTree: (rootId: string) => Effect.Effect<void, string>) =>
     makeOpenCodeSessionLowering({
       driver: ProviderDriverKind.make("opencode"),
       rulesFor: openCodePermissionRules,
       abortSessionTree,
+      isNotFound: (cause) => cause === "404",
       turnItemId: ({ nativeItemId }) => TurnItemId.make(nativeItemId),
       itemOrdinal: () => 0,
     });
@@ -266,6 +269,98 @@ describe("OpenCode 1.x lowering notice", () => {
       assert.isUndefined(lowering.takeNotice(turn, "ses_old"));
       // A later replacement for another reason must not claim a lowering.
       assert.isUndefined(lowering.takeNotice(turn, "ses_later"));
+    }),
+  );
+
+  const supervisedPolicy = ProviderAdapterV2RuntimePolicy.make({
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    cwd: "/workspace",
+  });
+  const unreadable = (
+    lowering: ReturnType<typeof make>,
+    getSession: () => Effect.Effect<never, string>,
+    path: "replaced" | "rewound",
+  ) =>
+    path === "replaced"
+      ? lowering.windDownReplaced({
+          providerThreadId,
+          replacedSessionId: "ses_old",
+          runtimePolicy: supervisedPolicy,
+          getSession,
+        })
+      : lowering.windDownRewound({
+          providerThreadId,
+          sessionId: "ses_old",
+          runtimePolicy: supervisedPolicy,
+          getSession,
+        });
+
+  for (const path of ["replaced", "rewound"] as const) {
+    it.effect(`stops a ${path} session whose rules could not be read`, () =>
+      Effect.gen(function* () {
+        const aborted: Array<string> = [];
+        const lowering = make((rootId) => Effect.sync(() => void aborted.push(rootId)));
+        yield* unreadable(lowering, () => Effect.fail("session.get 502"), path);
+        assert.deepEqual(aborted, ["ses_old"]);
+        const notice = message(lowering.takeNotice(turn, "ses_new"));
+        assert.include(notice, "could not read the old session's permissions");
+        assert.include(notice, "the old session and its background tasks were stopped");
+      }),
+    );
+
+    it.effect(`warns when a ${path} session could be neither read nor stopped`, () =>
+      Effect.gen(function* () {
+        const lowering = make(() => Effect.fail("session.abort 502"));
+        yield* unreadable(lowering, () => Effect.fail("session.get 502"), path);
+        const notice = message(lowering.takeNotice(turn, "ses_new"));
+        assert.include(notice, "could not read the old session's permissions");
+        assert.include(notice, "could not be stopped and may still be running");
+      }),
+    );
+
+    it.effect(`stops a ${path} session whose read timed out`, () =>
+      Effect.gen(function* () {
+        const aborted: Array<string> = [];
+        const lowering = make((rootId) => Effect.sync(() => void aborted.push(rootId)));
+        const fiber = yield* Effect.forkChild(unreadable(lowering, () => Effect.never, path));
+        yield* TestClock.adjust("16 seconds");
+        yield* Fiber.join(fiber);
+        assert.deepEqual(aborted, ["ses_old"]);
+        assert.include(
+          message(lowering.takeNotice(turn, "ses_new")),
+          "could not read the old session's permissions",
+        );
+      }),
+    );
+
+    it.effect(`leaves a ${path} session alone when OpenCode no longer has it`, () =>
+      Effect.gen(function* () {
+        const aborted: Array<string> = [];
+        const lowering = make((rootId) => Effect.sync(() => void aborted.push(rootId)));
+        yield* unreadable(lowering, () => Effect.fail("404"), path);
+        assert.deepEqual(aborted, []);
+        assert.isUndefined(lowering.takeNotice(turn, "ses_new"));
+      }),
+    );
+  }
+
+  it.effect("leaves an unreadable session alone for a Full access turn", () =>
+    Effect.gen(function* () {
+      const aborted: Array<string> = [];
+      const lowering = make((rootId) => Effect.sync(() => void aborted.push(rootId)));
+      yield* lowering.windDownReplaced({
+        providerThreadId,
+        replacedSessionId: "ses_old",
+        runtimePolicy: ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: "/workspace",
+        }),
+        getSession: () => Effect.fail("session.get 502"),
+      });
+      assert.deepEqual(aborted, []);
+      assert.isUndefined(lowering.takeNotice(turn, "ses_new"));
     }),
   );
 });
