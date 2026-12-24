@@ -42,7 +42,15 @@ enum class FixtureScenario(val rawValue: String) {
 
     /** Like [Default], but every chat shows diagrams, a table, pictures and a thread link after a long history ([FixtureArtifacts]). */
     Artifacts("artifacts"),
+
+    /** One Persi linked on Studio and Laptop, and Desktop's assistant that never joined ([FixtureOnePercy]). */
+    OnePercy("one-percy"),
+
+    /** [OnePercy] with Laptop offline: its chats wait for it. */
+    OnePercyAway("one-percy-away"),
     ;
+
+    val isOnePercy: Boolean get() = this == OnePercy || this == OnePercyAway
 
     companion object {
         fun fromRaw(raw: String?): FixtureScenario = entries.firstOrNull { it.rawValue == raw } ?: Default
@@ -91,6 +99,9 @@ class FixtureEngine(
 
     /** When the phone last had each offline machine connected. */
     private val lastSeen = mutableMapOf<String, Instant>()
+
+    /** The linked Persi's chosen and automatic seats, for the one-percy scenarios. */
+    private var aideChoice = AideLink.Choice()
     private var counter = 0
 
     private fun requireModel(): AppModel = model ?: throw FixtureFailure("Persi isn't ready yet. Try again in a moment.")
@@ -100,7 +111,9 @@ class FixtureEngine(
     override fun start(model: AppModel) {
         this.model = model
         model.update { it.copy(aideEnabled = aideEnabled) }
-        if (scenario != FixtureScenario.Empty) {
+        if (scenario.isOnePercy) {
+            startOnePercy(model)
+        } else if (scenario != FixtureScenario.Empty) {
             val now = clock()
             unreachable += FixtureSample.TRAVEL
             lastSeen[FixtureSample.TRAVEL] = now.minusSeconds(26 * 3600)
@@ -128,6 +141,40 @@ class FixtureEngine(
     }
 
     override fun setActive(active: Boolean) = Unit
+
+    private fun startOnePercy(model: AppModel) {
+        val now = clock()
+        val away = scenario == FixtureScenario.OnePercyAway
+        if (away) {
+            unreachable += FixtureOnePercy.LAPTOP
+            lastSeen[FixtureOnePercy.LAPTOP] = now.minusSeconds(3 * 3600)
+        }
+        val output = FixtureOnePercy.output(now, away, aideEnabled, aideChoice)
+        aideChoice = aideChoice.remembering(output.aideTalk)
+        model.update { state ->
+            state.copy(
+                machines = FixtureOnePercy.machines(away),
+                aide = output.aide,
+                aideSeats = output.aideSeats,
+                aideSeatPicks = aideChoice.picks,
+                projects = output.projects,
+                threadsByProject = output.threadsByProject,
+                modelChoices = FixtureOnePercy.machines(away).associate { it.id to FixtureSample.modelChoices },
+            )
+        }
+        recompute()
+    }
+
+    override fun chooseAideSeat(seat: ProjectRef?, link: String) {
+        val model = model ?: return
+        if (!scenario.isOnePercy) return
+        aideChoice = aideChoice.picking(seat, link)
+        // Only Persi's rows change: the chats each seat lists stay as they are.
+        val output = FixtureOnePercy.output(clock(), scenario == FixtureScenario.OnePercyAway, aideEnabled, aideChoice)
+        aideChoice = aideChoice.remembering(output.aideTalk)
+        model.update { it.copy(aide = output.aide, aideSeats = output.aideSeats, aideSeatPicks = aideChoice.picks) }
+        recompute()
+    }
 
     override suspend fun hostFileURL(path: String, thumbnail: Boolean, target: ChatTarget): String? =
         if (scenario == FixtureScenario.Artifacts) FixtureArtifacts.localURL(path) else null
@@ -482,8 +529,9 @@ class FixtureEngine(
         val model = requireModel()
         if (!aideEnabled) throw SyncError.AideDisabled
         model.aide?.let { return it.ref }
-        // Every client puts Persi on the machine with the lowest environment id, offline ones
-        // included, and creates nothing while a machine is offline: that machine may hold Persi.
+        // A new Persi goes on the machine with the lowest environment id, offline ones included,
+        // and nothing is created while a machine is offline: that machine may hold Persi. Which
+        // seat of a linked Persi the phone talks to is another rule ([AideLink.talkSeat]).
         val machine = model.machines.minByOrNull { it.id } ?: throw FixtureFailure("Connect a machine before setting up Persi.")
         if (!model.machines.all { it.status.isOnline }) {
             throw FixtureFailure("Persi may already be on a machine that's offline. Reconnect your machines, then try again.")
@@ -625,7 +673,9 @@ class FixtureEngine(
             // A merged row lists the same threads under each of its members.
             val all = threadsByProject.values.flatten().distinctBy { it.ref }
             val recent = all.sortedWith(compareBy<ThreadSummary> { !it.isPinned }.thenByDescending { it.updatedAt }).take(10)
-            state.copy(threadsByProject = threadsByProject, projects = projects, aide = state.aide?.let(::refreshed), recentThreads = recent)
+            val aide = state.aide?.let(::refreshed)
+            val seats = state.aideSeats.map(::refreshed)
+            state.copy(threadsByProject = threadsByProject, projects = projects, aide = aide, aideSeats = seats, recentThreads = recent)
         }
         for (target in openSessions.keys.toList()) refresh(target)
     }
@@ -815,7 +865,11 @@ class FixtureEngine(
         val model = model
         return when (target) {
             is ChatTarget.Aide -> {
-                val rows = if (scenario == FixtureScenario.Long) FixtureSample.longAideTranscript else FixtureSample.aideTranscript
+                val rows = when {
+                    scenario.isOnePercy -> FixtureOnePercy.transcript
+                    scenario == FixtureScenario.Long -> FixtureSample.longAideTranscript
+                    else -> FixtureSample.aideTranscript
+                }
                 rows.map { row("a", it) }
             }
             is ChatTarget.Project -> {
