@@ -556,11 +556,14 @@ export function useInboxSidebarEnabled(): boolean {
  * Stays off until the primary's saved value arrives, and where primary settings
  * have nowhere to live, so a machine that turned it off never sees it flash in.
  */
+/** Whether a machine's config arrived, for a reader that needs nothing else from it. */
+const isLoaded = (config: unknown): boolean => config !== null;
+
 export function useAideEnabled(): boolean {
   const aideEnabled = usePrimarySettings((settings) => settings.aideEnabled);
-  const config = useAtomValue(primaryServerConfigAtom);
+  const loaded = useAtomValue(primaryServerConfigAtom, isLoaded);
   const available = usePrimarySettingsAvailable();
-  return available && config !== null && aideEnabled;
+  return available && loaded && aideEnabled;
 }
 
 /**
@@ -569,9 +572,9 @@ export function useAideEnabled(): boolean {
  * so nothing should be sent away for it.
  */
 export function useAideSettingSettled(): boolean {
-  const config = useAtomValue(primaryServerConfigAtom);
+  const loaded = useAtomValue(primaryServerConfigAtom, isLoaded);
   const available = usePrimarySettingsAvailable();
-  return !available || config !== null;
+  return !available || loaded;
 }
 
 /** Read current settings for one environment, merged with client-local preferences. */
@@ -631,13 +634,13 @@ export const PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE =
  * to go. Desktop and server-served web always have one.
  */
 export function usePrimarySettingsAvailable(): boolean {
-  const primaryEnvironment = usePrimaryEnvironment();
+  const primaryEnvironment = usePrimaryEnvironment({ providers: false });
   return primaryEnvironment !== null || !isHostedStaticApp();
 }
 
 /** Connected sync targets, excluding grants already known to forbid settings writes. */
 function useSharedSettingsSyncTargetIds(includePending = false): ReadonlyArray<EnvironmentId> {
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
   const writableTargetsAtom = useMemo(
     () =>
       Atom.make((get) =>
@@ -676,7 +679,7 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
     serverEnvironment.updateSettings,
     "server settings update",
   );
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
   const sharedSettingsSyncTargetIds = useSharedSettingsSyncTargetIds(true);
   const updateSettings = useCallback(
     (patch: UnifiedSettingsPatch) => {
@@ -775,7 +778,9 @@ export function useUpdateEnvironmentSettings(environmentId: EnvironmentId) {
 }
 
 export function useUpdatePrimarySettings() {
-  return useUpdateSettingsTarget(usePrimaryEnvironment()?.environmentId ?? null);
+  return useUpdateSettingsTarget(
+    usePrimaryEnvironment({ providers: false })?.environmentId ?? null,
+  );
 }
 
 export function useUpdateClientSettings() {

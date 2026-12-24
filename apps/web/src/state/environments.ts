@@ -5,6 +5,7 @@ import {
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@specweave-studio/client-runtime/connection";
 import { Discovery } from "@specweave-studio/client-runtime/relay";
+import type { EnvironmentFacts as BaseEnvironmentFacts } from "@specweave-studio/client-runtime/state/presentation";
 import type { EnvironmentId } from "@specweave-studio/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
@@ -21,20 +22,25 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { txNow, useLocale } from "../i18n";
 import { translateDeviceRefusal } from "../studio/connectDevices.logic";
 import {
+  environmentFacts,
   environmentPresentations,
   environmentSummaries,
   useEnvironmentPresentation,
+  type WithoutProviders,
 } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { relayEnvironmentDiscovery } from "./relay";
 import { usePreparedConnection } from "./session";
 
-export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
+interface EnvironmentLabels {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly displayUrl: string | null;
   readonly relayManaged: boolean;
 }
+
+export interface EnvironmentPresentation extends BaseEnvironmentPresentation, EnvironmentLabels {}
+export interface EnvironmentFacts extends BaseEnvironmentFacts, EnvironmentLabels {}
 
 const deviceRefusalText = (message: string) => translateDeviceRefusal(message, txNow);
 
@@ -57,11 +63,13 @@ export function gateConnectSignIn<
   ) as T;
 }
 
-export function projectEnvironmentPresentation(
+export function projectEnvironmentPresentation<
+  T extends Pick<BaseEnvironmentPresentation, "entry" | "connection">,
+>(
   environmentId: EnvironmentId,
-  presentation: BaseEnvironmentPresentation,
+  presentation: T,
   account: ConnectAccountState,
-): EnvironmentPresentation {
+): T & EnvironmentLabels {
   const gated = gateConnectSignIn(presentation.connection, account);
   const error = gated.error;
   return {
@@ -75,10 +83,35 @@ export function projectEnvironmentPresentation(
   };
 }
 
-export function useEnvironments() {
+interface Environments<Projected, Base> {
+  readonly isReady: boolean;
+  readonly networkStatus: Atom.Type<typeof environmentCatalog.networkStatusValueAtom>;
+  readonly environments: ReadonlyArray<Projected>;
+  readonly presentationById: ReadonlyMap<EnvironmentId, Base>;
+}
+
+export function useEnvironments(): Environments<
+  EnvironmentPresentation,
+  BaseEnvironmentPresentation
+>;
+export function useEnvironments(
+  options: WithoutProviders,
+): Environments<EnvironmentFacts, BaseEnvironmentFacts>;
+export function useEnvironments(
+  options?: WithoutProviders,
+): Environments<
+  EnvironmentPresentation | EnvironmentFacts,
+  BaseEnvironmentPresentation | BaseEnvironmentFacts
+> {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const networkStatus = useAtomValue(environmentCatalog.networkStatusValueAtom);
-  const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
+  const source: Atom.Atom<
+    ReadonlyMap<EnvironmentId, BaseEnvironmentPresentation | BaseEnvironmentFacts>
+  > =
+    options === undefined
+      ? environmentPresentations.presentationsAtom
+      : environmentFacts.factsByIdAtom;
+  const presentationById = useAtomValue(source);
   const account = useAtomValue(connectAccountStateAtom);
   // A refusal is said in the window's language, so a language change redraws it.
   const locale = useLocale();
@@ -166,10 +199,20 @@ export function readPrimaryEnvironmentId(): EnvironmentId | null {
   return appAtomRegistry.get(primaryEnvironmentIdAtom);
 }
 
+export function useEnvironment(environmentId: EnvironmentId | null): EnvironmentPresentation | null;
 export function useEnvironment(
   environmentId: EnvironmentId | null,
-): EnvironmentPresentation | null {
-  const { presentation } = useEnvironmentPresentation(environmentId);
+  options: WithoutProviders,
+): EnvironmentFacts | null;
+export function useEnvironment(
+  environmentId: EnvironmentId | null,
+  options?: WithoutProviders,
+): EnvironmentPresentation | EnvironmentFacts | null;
+export function useEnvironment(
+  environmentId: EnvironmentId | null,
+  options?: WithoutProviders,
+): EnvironmentPresentation | EnvironmentFacts | null {
+  const { presentation } = useEnvironmentPresentation(environmentId, options);
   const account = useAtomValue(connectAccountStateAtom);
   return useMemo(
     () =>
@@ -180,8 +223,12 @@ export function useEnvironment(
   );
 }
 
-export function usePrimaryEnvironment(): EnvironmentPresentation | null {
-  return useEnvironment(usePrimaryEnvironmentId());
+export function usePrimaryEnvironment(): EnvironmentPresentation | null;
+export function usePrimaryEnvironment(options: WithoutProviders): EnvironmentFacts | null;
+export function usePrimaryEnvironment(
+  options?: WithoutProviders,
+): EnvironmentPresentation | EnvironmentFacts | null {
+  return useEnvironment(usePrimaryEnvironmentId(), options);
 }
 
 export function useEnvironmentHttpBaseUrl(environmentId: EnvironmentId | null): string | null {

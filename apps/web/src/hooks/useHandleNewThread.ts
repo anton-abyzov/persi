@@ -36,6 +36,7 @@ import {
 } from "../lib/chatThreadActions";
 import { readStudioProjectFile } from "../lib/studioProjectFileDefaults";
 import { environmentServerConfigsAtom } from "../state/server";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { useUiStateStore } from "../uiStateStore";
 import { followNewestModels } from "./followNewestModels";
@@ -72,7 +73,6 @@ function pickExplicitWorkspaceOptions(options: NewThreadWorkspaceOptions | undef
 
 export function useNewThreadHandler() {
   const legacySidebarEnabled = useLegacySidebarEnabled();
-  const environmentServerConfigs = useAtomValue(environmentServerConfigsAtom);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const modelFollowLatest = useClientSettings((settings) => settings.modelFollowLatest);
   const providerModelPreferences = useClientSettings(
@@ -105,6 +105,8 @@ export function useNewThreadHandler() {
       // up again and finding whichever draft it happens to hold.
     ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
       const projects = readProjects();
+      // Read when a chat is opened: provider checks must not render every caller.
+      const environmentServerConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
       const targetServerSettings =
         environmentServerConfigs.get(projectRef.environmentId)?.settings ?? DEFAULT_SERVER_SETTINGS;
       const targetProviders =
@@ -503,7 +505,6 @@ export function useNewThreadHandler() {
       })();
     },
     [
-      environmentServerConfigs,
       getCurrentRouteTarget,
       modelFollowLatest,
       providerModelPreferences,

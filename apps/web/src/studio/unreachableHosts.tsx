@@ -48,7 +48,7 @@ export const HostDownNoteContext = createContext<ReadonlyMap<string, HostDownNot
 export function UnreachableHostsProvider({ children }: { children: ReactNode }) {
   const unreachable = useUnreachableEnvironmentIds();
   const states = useMachineReachStates();
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
   // The same list the shell already reads for automatic connects; kept stable between reads.
   const fleet = usePrimaryFleetSnapshot(usePrimaryEnvironmentId());
   const mismatched = useMemo(() => identityMismatchedEnvironmentIds(fleet), [fleet]);
@@ -66,7 +66,12 @@ export function UnreachableHostsProvider({ children }: { children: ReactNode }) 
     return next.size === 0 ? NO_NOTES : next;
   }, [reachable, environments]);
   // Mounted for the whole shell, so it sees every machine leave "connected".
-  useEffect(() => recordMachinePhases(environments), [environments]);
+  useEffect(() => {
+    recordMachinePhases(environments);
+    // A machine that stays connected publishes nothing new, and its time must not grow old.
+    const timer = setInterval(() => recordMachinePhases(environments), 60_000);
+    return () => clearInterval(timer);
+  }, [environments]);
   return (
     <UnreachableHostsContext.Provider value={unreachable}>
       <MachineReachContext.Provider value={states}>

@@ -13,6 +13,7 @@ import {
 import { CONNECTION_WARNING_GRACE_MS } from "../connection/presentation.ts";
 import { machineReach, RECONNECT_GRACE_MS } from "../connection/reach.ts";
 import {
+  createEnvironmentFactsAtoms,
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
 } from "./presentation.ts";
@@ -111,6 +112,51 @@ describe("environment summary subscriptions", () => {
       expect(h.registry.get(h.environmentsAtom)[0]?.environmentLabel).toBe("Renamed");
       expect(counts.labels).toBe(1);
       expect(counts.ids).toBe(0);
+    } finally {
+      stops.forEach((stop) => stop());
+      h.registry.dispose();
+    }
+  });
+
+  it("keeps a machine's facts while only its providers move, and publishes any other change", () => {
+    const h = harness();
+    const facts = createEnvironmentFactsAtoms({
+      catalogValueAtom: h.catalog,
+      presentationAtom: h.full.presentationAtom,
+      serverConfigValueAtom: h.configs,
+    });
+    const kept = h.registry.get(facts.factsByIdAtom);
+    const configs = h.registry.get(facts.configFactsByIdAtom);
+    const published = { facts: 0, configs: 0 };
+    const stops = [
+      h.registry.subscribe(facts.factsByIdAtom, () => published.facts++),
+      h.registry.subscribe(facts.configFactsByIdAtom, () => published.configs++),
+    ];
+    // Every event brings a new config object, whatever moved in it.
+    const report = (checkedAt: string, pullRequests = false) =>
+      h.registry.set(h.configs(FIRST), {
+        ...config(pullRequests),
+        providers: [{ instanceId: "codex", checkedAt }],
+        usageLimitSources: [{ checkedAt }],
+      } as unknown as ServerConfig);
+    try {
+      for (let check = 0; check < 20; check++) report(`check-${check}`);
+      expect(h.registry.get(facts.factsByIdAtom)).toBe(kept);
+      expect(h.registry.get(facts.configFactsByIdAtom)).toBe(configs);
+      expect(published).toEqual({ facts: 0, configs: 0 });
+
+      report("check-20", true);
+      expect(
+        h.registry.get(facts.factsByIdAtom).get(FIRST)?.serverConfig?.environment.capabilities
+          .pullRequests,
+      ).toBe(true);
+      h.registry.set(
+        h.state,
+        AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connected", generation: 1 }),
+      );
+      expect(h.registry.get(facts.factsByIdAtom).get(FIRST)?.connection.phase).toBe("connected");
+      expect(published.configs).toBe(1);
+      expect(published.facts).toBeGreaterThanOrEqual(2);
     } finally {
       stops.forEach((stop) => stop());
       h.registry.dispose();

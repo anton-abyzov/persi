@@ -136,7 +136,7 @@ import {
 import { finderThreadKey } from "../../finderSearch";
 import { useFinderThreadKeys } from "../../useFinderThreadKeys";
 import { useTx } from "../../../i18n";
-import type { ProviderInstanceEntry } from "../../../providerInstances";
+import type { ProviderLabel } from "../../../providerInstances";
 import {
   useHostReachStates,
   useHostDownNotes,
@@ -242,13 +242,13 @@ function threadPullRequest(thread: EnvironmentThreadShell) {
 
 interface PaneAgent {
   readonly name: string;
-  readonly entry: ProviderInstanceEntry | null;
+  readonly entry: ProviderLabel | null;
   readonly instanceId: string;
 }
 
 /** Names the agent behind a thread. It depends on the provider instance alone, not on the model. */
 function agentReader(
-  entriesByEnvironment: ReadonlyMap<string, ReadonlyMap<string, ProviderInstanceEntry>>,
+  entriesByEnvironment: ReadonlyMap<string, ReadonlyMap<string, ProviderLabel>>,
 ) {
   const known = new Map<string, Map<string, PaneAgent>>();
   return (thread: EnvironmentThreadShell): PaneAgent => {

@@ -79,7 +79,10 @@ vi.mock("../../../studio/useProjectAttention", async (importOriginal) => {
     },
   };
 });
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => state.keybindings }));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: (_atom: unknown, select?: (value: unknown) => unknown) =>
+    select ? select(state.keybindings) : state.keybindings,
+}));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({
     children,

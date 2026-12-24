@@ -79,7 +79,7 @@ export function NextNeedsYouShortcut() {
     },
   });
   const unreachable = useUnreachableHosts();
-  const configs = useServerConfigs();
+  const configs = useServerConfigs({ providers: false });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const savedMachines = useClientSettings((settings) => settings.projectCoordinatorMachines);
 
@@ -124,7 +124,7 @@ export function NextNeedsYouShortcut() {
     string | null,
   ];
   const projects = useProjects();
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
   const pageGroup = projectKey === null ? undefined : findProjectGroup(projectGroups, projectKey);
   const savedChoice: string | undefined = pageGroup
     ? savedMachines?.[pageGroup.projectKey]

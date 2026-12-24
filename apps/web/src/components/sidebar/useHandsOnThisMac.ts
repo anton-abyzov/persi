@@ -9,7 +9,7 @@ import { readLiveAgentBridge } from "../settings/liveAgentBridge";
  * the Windows build switch (`windows`, `LIVE_AGENT_WINDOWS` unless a test injects it).
  */
 export function useHandsOnThisMac(windows: boolean = LIVE_AGENT_WINDOWS): boolean {
-  const primary = usePrimaryEnvironment();
+  const primary = usePrimaryEnvironment({ providers: false });
   return (
     !!readLiveAgentBridge(windows) &&
     primary?.entry?.target._tag === "PrimaryConnectionTarget" &&

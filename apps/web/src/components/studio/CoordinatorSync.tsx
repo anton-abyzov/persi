@@ -47,7 +47,7 @@ export function CoordinatorSync() {
   const preview = useAtomCommand(projectLink.preview, { reportFailure: false });
   const replicate = useAtomCommand(projectLink.replicate, { reportFailure: false });
   const syncMembers = useAtomCommand(projectLink.syncMembers, { reportFailure: false });
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
   const membersCapable = (environmentId: string) =>
     environments.find((item) => item.environmentId === environmentId)?.serverConfig?.environment
       .capabilities.linkedMembersSync === true;

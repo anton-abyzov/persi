@@ -632,7 +632,9 @@ export function ProjectWorkspaceSurface({
       onPeekSubagent: peekSubagent,
     });
   // A thread renames on its own machine, which need not be the viewed project's.
-  const selectedThreadEnvironment = useEnvironment(selectedThread?.environmentId ?? null);
+  const selectedThreadEnvironment = useEnvironment(selectedThread?.environmentId ?? null, {
+    providers: false,
+  });
   // Each pane wears the machine that runs it on its leading edge: the coordinator's here,
   // the open thread's beside it, so two machines on screen never share one color.
   const selectedThreadMachine = useMachineIdentity(
@@ -864,7 +866,7 @@ export function ProjectWorkspaceSurface({
     projectCwd: project.workspaceRoot,
     onStartRename: noRowRename,
   });
-  const providerEntries = useProviderEntries(project.environmentId);
+  const providerEntries = useProviderEntries(project.environmentId, { status: true });
   // The limit rule moved the coordinator off its saved model; it returns once that has room.
   // The project read stands in only until the live settings arrive: once they are
   // here, a pick they cleared stays cleared, whatever an older read still holds.

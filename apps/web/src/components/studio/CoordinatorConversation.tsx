@@ -12,7 +12,7 @@ import { relaySender, sameRelaySenders } from "../../studio/relaySenders";
 import { sameThreadRows } from "../../studio/threadRows";
 import { useTx } from "../../i18n";
 import { limitContinuationNote } from "../../studio/runIdentity";
-import { modelLabel, sameProviderLabels } from "../../studio/shellModel";
+import { modelLabel } from "../../studio/shellModel";
 import { useConnectedEnvironmentIds, useMachinePlaces } from "../../state/environments";
 import { useProviderEntries } from "./shell/ModelBadge";
 import {
@@ -344,11 +344,7 @@ export function CoordinatorConversation({
           },
     [coordinatorId, coordinatorRuntimeMode, project.environmentId, project.workspaceRoot],
   );
-  // Provider checks arrive many times a minute; only a name changes what a message says.
-  const executionProviders = useStructuralValue(
-    useProviderEntries(project.environmentId),
-    sameProviderLabels,
-  );
+  const executionProviders = useProviderEntries(project.environmentId);
   const working = progress !== null && failure === null;
   // A thread the coordinator started this turn is announced by a card under its message;
   // a thread that already existed is a link. Both open the thread in the right pane.

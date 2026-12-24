@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
-import type { ProviderInstanceEntry } from "../../providerInstances";
+import type { ProviderLabel } from "../../providerInstances";
 import { cn } from "~/lib/utils";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProjectSkillRowMenu, type SkillSheetFocus } from "../settings/ProjectSkillRowMenu";
@@ -176,7 +176,7 @@ function SourceCell({ row }: { row: ProjectSkillRow }) {
   );
 }
 
-export type ProviderEntries = ReadonlyMap<string, ProviderInstanceEntry>;
+export type ProviderEntries = ReadonlyMap<string, ProviderLabel>;
 
 /** The provider's own mark, the same one the model picker and thread headers draw. */
 export function SkillProviderMark({

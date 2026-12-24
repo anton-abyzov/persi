@@ -148,7 +148,7 @@ function readNewChatMachines(confirmed: ReadonlySet<EnvironmentId>): NewChatMach
  */
 export function useScratchProject() {
   const router = useRouter();
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
   const handleNewThread = useNewThreadHandler();
 

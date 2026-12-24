@@ -181,7 +181,7 @@ export function ProjectWorkspace({
   }, [projectKey, requestedKey, onProjectKeyMoved]);
   const members = group?.memberProjects ?? [];
   const shellsBootstrapped = useAllEnvironmentShellsBootstrapped();
-  const { isReady: environmentCatalogReady, environments } = useEnvironments();
+  const { isReady: environmentCatalogReady, environments } = useEnvironments({ providers: false });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const savedMachines = useClientSettings((settings) => settings.projectCoordinatorMachines);
   const grouping = useClientSettings(selectProjectGroupingSettings);

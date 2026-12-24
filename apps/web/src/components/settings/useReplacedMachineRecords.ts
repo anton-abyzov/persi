@@ -55,7 +55,7 @@ function useOldRecordInput(
   fleet: StudioFleetSnapshot | null,
   primaryEnvironmentId: string | null,
 ): Parameters<typeof replacedMachineRecords>[0] {
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
   const discovery = useRelayEnvironmentDiscovery();
   const sameComputerAccounts = useSameComputerAccounts();
   return useMemo(() => {

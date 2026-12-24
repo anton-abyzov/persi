@@ -236,7 +236,7 @@ export default function StudioSidebar() {
     [aideEnabled, allProjectGroups, allThreads],
   );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const { environments } = useEnvironments();
+  const { environments } = useEnvironments({ providers: false });
   const nickname = useMachineNicknames();
   const machineIdentity = useMachineIdentities();
   const machineLabels = useMemo(
@@ -292,7 +292,7 @@ export default function StudioSidebar() {
   const saveProjectOrder = (next: SidebarProjectOrder) =>
     saveOrder(rememberPinnedMembers(next, projectGroups));
   const [showAllProjects, setShowAllProjects] = useState(false);
-  const serverConfigs = useServerConfigs();
+  const serverConfigs = useServerConfigs({ providers: false });
   const updateProject = useAtomCommand(projectEnvironment.update, { reportFailure: false });
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,

@@ -5,6 +5,7 @@ import type {
   EnvironmentThread,
   EnvironmentThreadShell,
 } from "@specweave-studio/client-runtime/state/shell";
+import type { ServerConfigFacts } from "@specweave-studio/client-runtime/state/presentation";
 import {
   EMPTY_THREAD_HISTORY_META,
   type EnvironmentThreadStatus,
@@ -20,6 +21,7 @@ import { useContext } from "react";
 import { SelectedThreadShell, resolveSelectedThreadShell } from "./selectedThreadShell";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useProjectionReader } from "./pageRetention";
+import { environmentFacts, type WithoutProviders } from "./presentation";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom } from "./server";
 import {
@@ -98,8 +100,16 @@ export function useProjects(): ReadonlyArray<EnvironmentProject> {
   return useAtomValue(environmentProjects.projectsAtom);
 }
 
-export function useServerConfigs(): ReadonlyMap<EnvironmentId, ServerConfig> {
-  return useAtomValue(environmentServerConfigsAtom);
+export function useServerConfigs(): ReadonlyMap<EnvironmentId, ServerConfig>;
+export function useServerConfigs(
+  options: WithoutProviders,
+): ReadonlyMap<EnvironmentId, ServerConfigFacts>;
+export function useServerConfigs(
+  options?: WithoutProviders,
+): ReadonlyMap<EnvironmentId, ServerConfig | ServerConfigFacts> {
+  const source: Atom.Atom<ReadonlyMap<EnvironmentId, ServerConfig | ServerConfigFacts>> =
+    options === undefined ? environmentServerConfigsAtom : environmentFacts.configFactsByIdAtom;
+  return useAtomValue(source);
 }
 
 /** Every thread shell. Pass `enabled: false` to read a stable empty list and

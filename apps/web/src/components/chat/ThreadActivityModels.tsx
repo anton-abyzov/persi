@@ -3,7 +3,7 @@ import type {
   ThreadActivityModel,
   ThreadActivitySource,
 } from "@specweave-studio/contracts";
-import type { ProviderInstanceEntry } from "../../providerInstances";
+import type { ProviderLabel } from "../../providerInstances";
 import { modelLabel } from "../../studio/shellModel";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ModelBadgeMark } from "../studio/shell/ModelBadge";
@@ -56,7 +56,7 @@ export function ThreadActivityModels({
   providers,
 }: {
   readonly activity: ThreadActivity | undefined;
-  readonly providers: ReadonlyMap<string, ProviderInstanceEntry> | undefined;
+  readonly providers: ReadonlyMap<string, ProviderLabel> | undefined;
 }) {
   if (!activity?.sources.length) {
     return <p className="px-3 py-2 text-muted-foreground text-xs">Model history unavailable</p>;
