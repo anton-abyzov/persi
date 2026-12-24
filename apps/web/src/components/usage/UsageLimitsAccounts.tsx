@@ -15,6 +15,7 @@ import { cn } from "../../lib/utils";
 import { AccountHeader } from "./AccountHeader";
 import { usageTone, usageToneTextClass } from "../../studio/usageIndicatorModel";
 import { instanceLabel, limitAccountLabel } from "./usageAccountLabel";
+import { ringGroups } from "./usageRingGroups";
 
 /** `someone@example.com` → `SE`: enough to tell accounts apart, too little to identify one. */
 export function accountInitials(email: string): string {
@@ -57,11 +58,6 @@ export function AccountChip({
 
 const WINDOW_ORDER: Record<string, number> = { session: 0, weekly: 1, monthly: 2, other: 3 };
 
-/** "Session", "Weekly", "Fable": the scoped weekly is named by its model alone. */
-function ringLabel(window: Pick<ServerProviderUsageWindow, "label" | "modelScope">): string {
-  return window.modelScope ?? window.label;
-}
-
 /**
  * One window of one account as a radial meter: the arc is what is left, the
  * track the same hue lighter, so the whole ring reads as one quota. The
@@ -73,6 +69,7 @@ function LimitRing({
   leftPercent,
   color,
   label,
+  spoken = label,
   caption,
   size = 64,
   muted = false,
@@ -80,6 +77,8 @@ function LimitRing({
   readonly leftPercent: number;
   readonly color: string;
   readonly label: string;
+  /** The label with its group, for a reader that cannot see the heading above. */
+  readonly spoken?: string;
   readonly caption: string | null;
   readonly size?: number;
   readonly muted?: boolean;
@@ -105,7 +104,7 @@ function LimitRing({
     <div
       className="flex min-w-0 flex-col items-center gap-1"
       role="img"
-      aria-label={`${label}: ${leftPercent}% left${caption ? `, ${caption}` : ""}`}
+      aria-label={`${spoken}: ${leftPercent}% left${caption ? `, ${caption}` : ""}`}
       data-limit-ring=""
     >
       {/* Sized in rem so the percent inside still fits when the text is made larger. */}
@@ -216,6 +215,10 @@ function MachineChips({ account, now }: { readonly account: LimitAccount; readon
   );
 }
 
+/** Under a card whose provider does not say which account is signed in. */
+export const UNNAMED_ACCOUNT_NOTE =
+  "The provider does not say which account this is, so it is shown for this machine alone.";
+
 /**
  * One subscription: who it is, where it is signed in, and a ring per window
  * with its own reset countdown. The ring order matches every other account,
@@ -251,7 +254,8 @@ function AccountCard({
             label={account.displayName ?? instanceLabel(account)}
             maskNumber={account.maskNumber}
             plan={account.plan}
-            email={account.email}
+            // A provider with no email may still name the account (a GitHub login).
+            email={account.email ?? account.login}
             subscription={account.plan !== undefined || account.email !== undefined}
             size="md"
           />
@@ -267,27 +271,49 @@ function AccountCard({
         ) : null}
       </header>
       <MachineChips account={account} now={now} />
-      <div
-        className="grid gap-2"
-        style={{
-          gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr))`,
-        }}
-      >
-        {windows.map((window) => {
-          const at = resetAt(window);
-          const passed = at !== null && at <= now;
-          return (
-            <LimitRing
-              key={`${window.kind}:${window.id}`}
-              leftPercent={passed ? 100 : remainingPercent(window)}
-              color={color}
-              label={ringLabel(window)}
-              caption={resetCaption(at, now)}
-              muted={account.offline && !passed}
-            />
-          );
-        })}
-      </div>
+      {account.unidentified ? (
+        <p className="text-2xs text-muted-foreground" data-limit-account-unnamed="">
+          {UNNAMED_ACCOUNT_NOTE}
+        </p>
+      ) : null}
+      {ringGroups(windows).map((group) => (
+        <div
+          key={group.scope ?? ""}
+          className="flex min-w-0 flex-col gap-1.5"
+          role={group.scope ? "group" : undefined}
+          aria-label={group.scope ?? undefined}
+          data-limit-ring-group={group.scope ?? ""}
+        >
+          {group.scope ? (
+            <span className="text-2xs font-medium text-muted-foreground [overflow-wrap:anywhere]">
+              {group.scope}
+            </span>
+          ) : null}
+          <div
+            className="grid gap-2"
+            style={{
+              gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr))`,
+            }}
+          >
+            {group.rings.map(({ window, label: ring }) => {
+              const at = resetAt(window);
+              const passed = at !== null && at <= now;
+              return (
+                <LimitRing
+                  key={`${window.kind}:${window.id}`}
+                  leftPercent={passed ? 100 : remainingPercent(window)}
+                  color={color}
+                  label={ring}
+                  // Read aloud with its group: "Gemini Models, Weekly: 40% left".
+                  spoken={group.scope ? `${group.scope}, ${ring}` : ring}
+                  caption={resetCaption(at, now)}
+                  muted={account.offline && !passed}
+                />
+              );
+            })}
+          </div>
+        </div>
+      ))}
     </article>
   );
 }
@@ -437,20 +463,31 @@ export function AccountCards({
   );
 }
 
-/** "3 accounts on 2 machines", the census a provider heading carries. */
+/**
+ * "3 accounts pooled · 2 machines", the census a provider heading carries. A
+ * sign-in whose provider names no account is not counted as one: five machines
+ * on one such provider may be one account or five, and the heading says so.
+ */
 export function accountCensus(
   pool: LimitPool | null,
   unreported: readonly UnreportedLimitAccount[],
 ): string | null {
-  const accounts = pool?.accounts.length ?? 0;
+  const all = pool?.accounts ?? [];
+  const unnamed = all.filter((account) => account.unidentified).length;
+  const accounts = all.length - unnamed;
   const machines = new Set([
-    ...(pool?.accounts ?? []).flatMap((account) =>
-      account.environments.map((environment) => environment.label),
-    ),
+    ...all.flatMap((account) => account.environments.map((environment) => environment.label)),
     ...unreported.map((entry) => entry.environmentLabel),
   ]);
-  if (accounts === 0 && unreported.length === 0) return null;
-  const counted = `${accounts} ${accounts === 1 ? "account" : "accounts"} pooled`;
+  if (all.length === 0 && unreported.length === 0) return null;
+  const counted = [
+    accounts === 1 ? "1 account" : accounts > 1 || unnamed === 0 ? `${accounts} accounts pooled` : null,
+    unnamed === 0
+      ? null
+      : `${unnamed} ${unnamed === 1 ? "sign-in" : "sign-ins"} with no account named`,
+  ]
+    .filter((part) => part !== null)
+    .join(", ");
   return machines.size > 0
     ? `${counted} · ${machines.size} ${machines.size === 1 ? "machine" : "machines"}`
     : counted;

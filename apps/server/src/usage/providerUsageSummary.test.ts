@@ -65,6 +65,73 @@ describe("accountPoolKey", () => {
   });
 });
 
+describe("accountPoolKey for providers that report no email", () => {
+  const digest = `copilot:sha256:${"a".repeat(64)}`;
+  const reading = (extra: object) =>
+    ({ checkedAt: iso(now), windows: [], ...extra }) as ServerProvider["usageLimits"];
+  const copilot = (subscriptionKey: string) =>
+    provider({
+      driver: ProviderDriverKind.make("acpRegistry"),
+      auth: { status: "authenticated", login: "octo" },
+      usageLimits: reading({ subscriptionKey }),
+    });
+
+  it("pools Copilot by its login and plan digest, in the Usage page's words", () => {
+    expect(accountPoolKey(copilot(digest))).toBe(`acpRegistry:subscription:${digest}`);
+    expect(accountPoolKey(copilot(digest))).toBe(accountPoolKey(copilot(digest)));
+    expect(accountPoolKey(copilot(`copilot:sha256:${"b".repeat(64)}`))).not.toBe(
+      accountPoolKey(copilot(digest)),
+    );
+  });
+
+  it("pools a key-billed plan by its key fingerprint and keeps a login alone unknown", () => {
+    const go = provider({
+      driver: ProviderDriverKind.make("opencode"),
+      auth: { status: "authenticated" },
+      usageLimits: reading({ credentialFingerprint: "f".repeat(64) }),
+    });
+    expect(accountPoolKey(go)).toBe(`opencode:credential:${"f".repeat(64)}`);
+    const loginOnly = provider({
+      driver: ProviderDriverKind.make("acpRegistry"),
+      auth: { status: "authenticated", login: "octo" },
+      usageLimits: reading({}),
+    });
+    expect(accountPoolKey(loginOnly)).toBeNull();
+  });
+
+  it("leaves another provider's subscription digest out of the key", () => {
+    const claude = provider({
+      auth: { status: "authenticated" },
+      usageLimits: reading({ subscriptionKey: `claude:sha256:${"c".repeat(64)}` }),
+    });
+    expect(accountPoolKey(claude)).toBeNull();
+  });
+
+  it("keeps the email and the Codex pool id ahead of the new fallbacks", () => {
+    const both = provider({
+      usageLimits: reading({ subscriptionKey: digest, credentialFingerprint: "f".repeat(64) }),
+    });
+    expect(accountPoolKey(both)).toBe("claudeAgent:anton@example.com");
+    const pooled = provider({
+      auth: { status: "authenticated" },
+      usageLimits: reading({
+        quotaPoolId: `codex:sha256:${"d".repeat(64)}`,
+        credentialFingerprint: "f".repeat(64),
+      }),
+    });
+    expect(accountPoolKey(pooled)).toBe(`claudeAgent:pool:codex:sha256:${"d".repeat(64)}`);
+  });
+
+  it("never gives an open model its home's key fingerprint", () => {
+    const open = provider({
+      auth: { status: "authenticated" },
+      openModelPreset: "deepseek",
+      usageLimits: reading({ credentialFingerprint: "f".repeat(64) }),
+    } as Partial<ServerProvider>);
+    expect(accountPoolKey(open)).toBeNull();
+  });
+});
+
 describe("providerUsageSummary", () => {
   it("shares a salted hash, the fullest live window and when it resets", () => {
     const summary = providerUsageSummary(provider(), now, {});

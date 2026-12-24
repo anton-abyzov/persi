@@ -7,6 +7,7 @@ import {
   usageDeniesTurn,
   usageResetAt,
 } from "@specweave-studio/shared/providerFallback";
+import { limitAccountKey } from "@specweave-studio/shared/usageLimits";
 import { isLiveWindow, windowModelScope } from "@specweave-studio/shared/usageWindows";
 
 const isoAt = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
@@ -15,15 +16,24 @@ const FINGERPRINT_SALT = "specwithcode-account-pool:v1:";
 
 /**
  * The account pool key this provider's usage is billed to, or null when the
- * provider names no account. Only identities, never credentials: the
- * signed-in email first, then the provider's own hashed account id. Two
- * machines with the same key share one allowance.
+ * provider names no account. Only identities and one-way digests, never a
+ * credential: the signed-in email first, then the provider's own hashed
+ * account id, then the digests the Usage page pools by (Copilot's login and
+ * plan, a key's fingerprint). Two machines with the same key share one
+ * allowance.
+ *
+ * The first two are what every released machine already hashes; the rest only
+ * fill a key that was null, in the Usage page's own words
+ * (`limitAccountKey`), so both surfaces agree on who shares an account.
  */
 export function accountPoolKey(provider: ServerProvider): string | null {
   const email = provider.auth.email?.trim().toLowerCase();
   if (email) return `${provider.driver}:${email}`;
-  const pool = provider.usageLimits?.quotaPoolId;
-  return pool ? `${provider.driver}:pool:${pool}` : null;
+  const limits = provider.usageLimits;
+  if (limits?.quotaPoolId) return `${provider.driver}:pool:${limits.quotaPoolId}`;
+  // An open model bills its vendor's key: it never shares its home's account.
+  if (provider.openModelPreset) return null;
+  return limitAccountKey(provider.driver, undefined, limits);
 }
 
 export const accountFingerprint = (key: string) =>

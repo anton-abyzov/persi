@@ -166,8 +166,33 @@ for (const theme of ["light", "dark"]) {
         "Travel Laptop With A Long Name",
         "No machine reports it now",
         "Build Server In The Back Room With A Long Nickname",
+        // Five machines on one account are one card and one account in the count.
+        "3 accounts pooled, 1 sign-in with no account named · 7 machines",
+        "Lab Mini",
+        "does not say which account this is",
       ])
         if (!text.includes(expected)) problems.push(`${tag}: missing "${expected}"`);
+      // A card never shows two rings with one name under one heading.
+      const repeats = await page.evaluate(() =>
+        [...document.querySelectorAll("[data-limit-account]")].flatMap((card, index) =>
+          [...card.querySelectorAll("[data-limit-ring-group]")].flatMap((group) => {
+            const names = [...group.querySelectorAll("[data-limit-ring]")].map((ring) =>
+              ring.getAttribute("aria-label").split(":")[0],
+            );
+            return new Set(names).size === names.length
+              ? []
+              : [`card ${index} repeats a ring name: ${names.join(" | ")}`];
+          }),
+        ),
+      );
+      for (const p of repeats) problems.push(`${tag}: ${p}`);
+      const pooled = await page.evaluate(
+        () =>
+          [...document.querySelectorAll("[data-limit-account]")].filter((card) =>
+            card.textContent.includes("Lab Mini"),
+          ).length,
+      );
+      if (pooled !== 1) problems.push(`${tag}: the five-machine account shows ${pooled} cards`);
       if (errors.length) problems.push(`${tag}: ${errors.join("; ")}`);
       await page.screenshot({
         path: NodePath.join(output, `accounts-${theme}-${width}-${size}.png`),

@@ -211,6 +211,13 @@ export interface LimitAccount {
     readonly input: ProviderConsumeResetCreditInput;
   } | null;
   readonly limits: ServerProviderUsageLimits;
+  /**
+   * The provider names no account for this sign-in (no email, login digest or
+   * key fingerprint), so it is one machine's reading and is never pooled with
+   * another: it may be an account listed beside it. An open model is not one:
+   * it is its own key on its own machine.
+   */
+  readonly unidentified?: true;
   /** When the reading that supplied `limits.resetCredits` was taken; it may be older than `limits`. */
   readonly creditsCheckedAt?: string | undefined;
 }
@@ -311,11 +318,12 @@ export function collectLimitAccounts(
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
       // An open model keys per machine: two machines' `claudeAgent_deepseek` are separate keys.
+      const identity = provider.openModelPreset ? null : providerAccountKey(provider);
       merge(
-        (provider.openModelPreset ? null : providerAccountKey(provider)) ??
-          `${environmentId}:${provider.instanceId}`,
+        identity ?? `${environmentId}:${provider.instanceId}`,
         {
           key: `${environmentId}:${provider.instanceId}`,
+          ...(identity === null && !provider.openModelPreset ? { unidentified: true } : {}),
           driver: provider.driver,
           ...(provider.openModelPreset ? { openModelPreset: provider.openModelPreset } : {}),
           displayName: provider.displayName?.trim() || null,

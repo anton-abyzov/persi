@@ -7,7 +7,7 @@ import type { LimitAccount, LimitPool } from "@specweave-studio/shared/usageLimi
 import type { RecentLimitAccount } from "@specweave-studio/shared/usageLimitForecast";
 import { createRoot } from "react-dom/client";
 
-import { AccountCards } from "../../src/components/usage/UsageLimitsAccounts";
+import { AccountCards, accountCensus } from "../../src/components/usage/UsageLimitsAccounts";
 import { MachineLimitBlocksView } from "../../src/components/studio/shell/HostLimits";
 import type { HostLimitBlock, HostProviderRow } from "../../src/studio/hostLimitsModel";
 import "./fixture.css";
@@ -56,6 +56,25 @@ const weekly = (used: number, hours: number) => ({
   resetsAt: iso(hours),
 });
 
+const bucket = (group: string, name: string, used: number, hours: number | null) => {
+  const weekly = name === "Weekly";
+  return {
+    id: `${encodeURIComponent(group)}/${encodeURIComponent(name)}`,
+    kind: weekly ? ("weekly" as const) : ("session" as const),
+    windowDurationMins: weekly ? 10_080 : 300,
+    modelScope: group,
+    label: `${group}: ${name}`,
+    usedPercent: used,
+    ...(hours === null ? {} : { resetsAt: iso(hours) }),
+  };
+};
+const antigravityWindows = [
+  bucket("Claude and GPT models", "Five Hour", 0, null),
+  bucket("Claude and GPT models", "Weekly", 0, null),
+  bucket("Gemini Models", "Weekly", 100, 0.4),
+  bucket("Gemini Models", "Five Hour", 1, 3.75),
+];
+
 const accounts: LimitAccount[] = [
   account("codex:robin", "codex", {
     displayName: "Codex",
@@ -85,6 +104,24 @@ const accounts: LimitAccount[] = [
         modelScope: "Fable",
       },
     ],
+  }),
+  // One Google account read on five machines: one card, the freshest reading.
+  account("antigravity:jordan", "antigravity", {
+    displayName: "Antigravity",
+    email: "jordan.example@example.test",
+    plan: "Example AI Ultra",
+    environments: ["Studio Mac", "Travel Laptop", "Desk Tower", "Render Box", "Lab Mini"].map(
+      (label, index) => ({ environmentId: `env-a${index}` as EnvironmentId, label }),
+    ),
+    windows: antigravityWindows,
+  }),
+  // A sign-in whose provider names no account stays on its machine and says so.
+  account("env-m9:antigravity", "antigravity", {
+    displayName: "Antigravity",
+    plan: "Google account",
+    unidentified: true,
+    environments: [{ environmentId: "env-m9" as EnvironmentId, label: "Guest Laptop" }],
+    windows: antigravityWindows.slice(0, 3),
   }),
 ];
 const pool: LimitPool = { driver: "codex" as ProviderDriverKind, accounts, windows: [] };
@@ -209,6 +246,10 @@ createRoot(document.getElementById("root")!).render(
     {scene === "machine" ? (
       <MachineLimitBlocksView blocks={[block]} now={NOW} />
     ) : (
+      <>
+      <p className="text-sm text-muted-foreground" data-fixture-census>
+        {accountCensus(pool, [])}
+      </p>
       <AccountCards
         pool={pool}
         unreported={[
@@ -227,6 +268,7 @@ createRoot(document.getElementById("root")!).render(
         color="var(--foreground)"
         now={NOW}
       />
+      </>
     )}
   </main>,
 );

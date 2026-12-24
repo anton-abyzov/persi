@@ -22,7 +22,9 @@ import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment
 import {
   loginFileMark,
   museAccountConfigPath,
+  museLoginEmail,
   museLoginIdentity,
+  readLoginIdentity,
   watchLoginChanges,
 } from "../loginWatch.ts";
 import { makeManagedServerProvider } from "../makeManagedServerProvider.ts";
@@ -293,6 +295,7 @@ export const MuseDriver: ProviderDriver<MuseSettings, MuseDriverEnv> = {
           { concurrency: "unbounded", discard: true },
         );
       }).pipe(Effect.scoped, Effect.timeoutOption("30 seconds"), Effect.ignoreCause({ log: true }));
+      const accountConfigPath = yield* museAccountConfigPath({ ...process.env, ...environment });
       const checkProvider = Effect.gen(function* () {
         if (!input.enabled) return initial();
         const probe = Effect.result(
@@ -342,7 +345,19 @@ export const MuseDriver: ProviderDriver<MuseSettings, MuseDriverEnv> = {
         const { usage, version } = probed.success;
         const apiKey = Boolean(metaApiKey(environment));
         // An API key is its own route: the subscription's sign-in says nothing about it.
+        // The login file is read on both sides of the account read: a
+        // `muse login` in between must not pair one account's address with
+        // another's usage.
+        const readEmail = readLoginIdentity(accountConfigPath, museLoginEmail).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+        );
+        const emailBefore = apiKey ? undefined : yield* readEmail;
         const account = apiKey ? undefined : yield* readCliAccount;
+        const emailAfter = apiKey ? undefined : yield* readEmail;
+        const email =
+          emailBefore !== undefined && emailBefore.toLowerCase() === emailAfter?.toLowerCase()
+            ? emailAfter
+            : undefined;
         const limits =
           apiKey || account?.noPlan ? undefined : (museUsage(usage) ?? account?.limits);
         // A cached catalog can outlive a plan. Do not launch or fetch a new
@@ -367,14 +382,13 @@ export const MuseDriver: ProviderDriver<MuseSettings, MuseDriverEnv> = {
           ...initial(),
           installed: true,
           version,
-          ...museReadiness({ models, limits, account, apiKey }),
+          ...museReadiness({ models, limits, account, apiKey, email }),
           models,
           skills: museMachineSkills(yield* listSkills(serverConfig.cwd)),
           ...(limits ? { usageLimits: limits } : {}),
         };
         return ready;
       });
-      const accountConfigPath = yield* museAccountConfigPath({ ...process.env, ...environment });
       const snapshot = yield* makeManagedServerProvider({
         getSettings: Effect.succeed(settings),
         streamSettings: Stream.empty,
