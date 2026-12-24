@@ -151,6 +151,9 @@ impl Card {
         let _ = card.release_master_lock();
         card.set_client_capability(ClientCapability::UniversalPlanes, true)?;
         card.set_client_capability(ClientCapability::Atomic, true)?;
+        // The cards of virtual machines name their pointer's plane only to who asks for this. The
+        // others know nothing of it and refuse.
+        let _ = card.set_client_capability(ClientCapability::CursorPlaneHotspot, true);
         Ok(card)
     }
 
@@ -187,6 +190,11 @@ impl Card {
                 .open(format!("/dev/dri/{name}")),
             None => self.file.try_clone(),
         }
+    }
+
+    /// The card itself, opened anew: what draws with it then shares no buffer handles with this.
+    pub fn card_node(&self) -> io::Result<File> {
+        Ok(Self::open(&self.name)?.file)
     }
 
     fn values<T: drm::control::ResourceHandle>(&self, object: T) -> io::Result<Values> {

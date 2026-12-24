@@ -369,7 +369,14 @@ impl Thread {
             return Ok(());
         }
         let node = eye.card.render_node().map_err(|error| error.to_string())?;
-        let painter = Painter::open(node);
+        let mut painter = Painter::open(node);
+        if painter.as_ref().is_ok_and(Painter::is_software) {
+            // To draw on the processor Mesa maps the picture's memory, which the kernel allows only
+            // through the card. Through the render node it gets none and crashes reading it.
+            drop(painter);
+            let node = eye.card.card_node().map_err(|error| error.to_string());
+            painter = node.and_then(Painter::open);
+        }
         if self.broken != painter.is_err() {
             self.broken = painter.is_err();
             self.tried = Instant::now();
