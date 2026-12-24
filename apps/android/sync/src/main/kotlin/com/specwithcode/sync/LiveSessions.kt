@@ -453,7 +453,11 @@ internal class SessionHub(private val engine: LiveEngine) {
                     // One long turn is windowed too, as on the web; older rows page in below its start.
                     boundLongTurns = true,
                 )
+                // A snapshot seeded over HTTP waits for the marker on a server that sends one, so
+                // that frame redraws the chat; without the marker the open stream is live at once.
+                if (marker && controller.sync.isSynchronized) controller.sync.begin(threadId, awaitsMarker = true)
                 controller.streaming = true
+                render(controller)
                 socket.stream(RpcMethod.SubscribeThread.tag, WireJson.encodeToJsonElement(SubscribeThreadInputSerializer, input)).collect { values ->
                     val update = controller.sync.apply(values)
                     if (update != null) {
@@ -466,6 +470,7 @@ internal class SessionHub(private val engine: LiveEngine) {
                 controller.streaming = false
                 ended = true
             } catch (e: CancellationException) {
+                controller.streaming = false
                 throw e
             } catch (e: Exception) {
                 // Every end of the stream, typed or not, leaves the chat stale until it is open again.
