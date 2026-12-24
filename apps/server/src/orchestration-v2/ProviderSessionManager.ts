@@ -86,6 +86,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as RunLiveness from "./RunLiveness.ts";
 import { sessionScopedRuntimeRequestThreadId } from "./SessionScopedRuntimeRequests.ts";
+import { CHECKOUT_TRUST_BUSY, sessionPolicyChange } from "./checkoutTrustSessions.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = DEFAULT_PROVIDER_SESSION_IDLE_MINUTES * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
@@ -2532,20 +2533,26 @@ export const layerWithOptions = (
               // takes the new mode on its next turn; only one that fixes it for the
               // whole session is restarted to pick it up. Checkout trust is fixed
               // the same way (Cursor, Claude and Gemini load settings at start).
+              const policyChange = existing && sessionPolicyChange(existing, input.runtimePolicy);
               if (
                 existing &&
-                (existing.runtimeMode !== input.runtimePolicy.runtimeMode ||
-                  existing.projectSettingsUntrusted !==
-                    (input.runtimePolicy.projectSettingsUntrusted === true)) &&
+                policyChange &&
                 !existing.runtime.providerSession.capabilities.sessions
                   .supportsRuntimeModeSwitchInSession
               ) {
-                if (existing.busyTurns.size > 0)
+                // A mode change waits for turns, as before; a trust change for background work too.
+                if (
+                  policyChange === "runtime_mode"
+                    ? existing.busyTurns.size > 0
+                    : yield* entryBusy(existing)
+                )
                   return yield* new ProviderSessionOpenError({
                     instanceId: input.modelSelection.instanceId,
                     providerSessionId: input.providerSessionId,
                     cause:
-                      "Project permissions changed. The active turn must finish before this session can restart.",
+                      policyChange === "runtime_mode"
+                        ? "Project permissions changed. The active turn must finish before this session can restart."
+                        : CHECKOUT_TRUST_BUSY,
                   });
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,

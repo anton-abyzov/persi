@@ -70,6 +70,7 @@ import { planProjectCommand } from "./ProjectCommands.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import {
+  type ProviderAdapterV2Shape,
   ProviderAdapterV2RuntimePolicy,
   type ProviderAdapterV2RuntimePolicy as RuntimePolicyType,
 } from "./ProviderAdapter.ts";
@@ -257,6 +258,30 @@ describe("checkout trust in the runtime policy", () => {
       }),
     );
 
+    // Only Claude, Cursor and ACP agents act on the switch. Any other driver's
+    // policy stays as before, so a trust change never restarts its sessions.
+    it.effect("marks the policy only for drivers the switch covers", () =>
+      Effect.gen(function* () {
+        for (const covered of ["claudeAgent", "cursor", "acpRegistry"]) {
+          assert.isTrue(
+            (yield* resolve(untrustedId, ProviderInstanceId.make(covered)))
+              .projectSettingsUntrusted,
+            covered,
+          );
+        }
+        for (const uncovered of ["grok", "pi", "opencode", "codex", "muse", "antigravity"]) {
+          const policy = yield* resolve(untrustedId, ProviderInstanceId.make(uncovered));
+          assert.notProperty(policy, "projectSettingsUntrusted", uncovered);
+          const failed = yield* resolve(
+            unreadableId,
+            ProviderInstanceId.make(uncovered),
+            "/project-worktree",
+          );
+          assert.notProperty(failed, "projectSettingsUntrusted", uncovered);
+        }
+      }),
+    );
+
     it.effect("never tells Gemini to trust an untrusted project's folder", () =>
       Effect.gen(function* () {
         assert.equal((yield* resolve(trustedId, geminiInstance)).userProjectRoot, "/project-root");
@@ -441,6 +466,8 @@ describe("a Cursor session through the session manager", () => {
   interface Recorded {
     readonly opened: Array<{ readonly operation: string; readonly options: AgentOptions }>;
     closed: number;
+    /** Background work (a shell or subagent) still running on the live agent. */
+    backgroundWork?: boolean;
   }
 
   const fakeHttpServer = HttpServer.HttpServer.of({
@@ -464,6 +491,21 @@ describe("a Cursor session through the session manager", () => {
     Layer.provide(NodeServices.layer),
   );
 
+  /** The Cursor adapter, reporting `recorded.backgroundWork` as the session's background work. */
+  const withBackgroundWork = (
+    adapter: ProviderAdapterV2Shape,
+    recorded: Recorded,
+  ): ProviderAdapterV2Shape => ({
+    ...adapter,
+    openSession: (input) =>
+      adapter.openSession(input).pipe(
+        Effect.map((runtime) => ({
+          ...runtime,
+          hasPendingBackgroundWork: Effect.sync(() => recorded.backgroundWork === true),
+        })),
+      ),
+  });
+
   const layerManager = (recorded: Recorded) => {
     const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
       Layer.provide(SqlitePersistence.layerMemory),
@@ -475,30 +517,33 @@ describe("a Cursor session through the session manager", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         return [
-          makeCursorAdapterV2({
-            instanceId,
-            settings: yield* Schema.decodeEffect(CursorSettings)({}),
-            environment: { HOME: process.cwd() },
-            fileSystem,
-            path: yield* Path.Path,
-            idAllocator: yield* IdAllocator.IdAllocatorV2,
-            serverConfig: yield* ServerConfig.ServerConfig,
-            runner: {
-              assertComplete: Effect.void,
-              open: (input) =>
-                Effect.sync(() => {
-                  recorded.opened.push({ operation: input.operation, options: input.options });
-                  return {
-                    agentId: "native-cursor-trust",
-                    listMessages: Effect.succeed([]),
-                    close: Effect.sync(() => {
-                      recorded.closed += 1;
-                    }),
-                    send: () => Effect.die("unused"),
-                  };
-                }),
-            },
-          }),
+          withBackgroundWork(
+            makeCursorAdapterV2({
+              instanceId,
+              settings: yield* Schema.decodeEffect(CursorSettings)({}),
+              environment: { HOME: process.cwd() },
+              fileSystem,
+              path: yield* Path.Path,
+              idAllocator: yield* IdAllocator.IdAllocatorV2,
+              serverConfig: yield* ServerConfig.ServerConfig,
+              runner: {
+                assertComplete: Effect.void,
+                open: (input) =>
+                  Effect.sync(() => {
+                    recorded.opened.push({ operation: input.operation, options: input.options });
+                    return {
+                      agentId: "native-cursor-trust",
+                      listMessages: Effect.succeed([]),
+                      close: Effect.sync(() => {
+                        recorded.closed += 1;
+                      }),
+                      send: () => Effect.die("unused"),
+                    };
+                  }),
+              },
+            }),
+            recorded,
+          ),
         ];
       }),
     ).pipe(
@@ -646,6 +691,41 @@ describe("a Cursor session through the session manager", () => {
       yield* open(lowered);
       assert.equal(recorded.closed, 2);
       assert.include(recorded.opened[2]?.options.local?.settingSources ?? [], "project");
+    }).pipe(Effect.provide(layerManager(recorded)));
+  });
+
+  it.effect("keeps an agent with background work running until it is idle", () => {
+    const recorded: Recorded = { opened: [], closed: 0 };
+    return Effect.gen(function* () {
+      const { open, lowered } = yield* scenario(recorded);
+      const untrustedPolicy = { ...lowered, projectSettingsUntrusted: true } as RuntimePolicyType;
+      yield* open(lowered);
+      recorded.backgroundWork = true;
+      // No turn runs, but a shell or subagent does: the agent is not closed under it.
+      const waiting = yield* Effect.flip(open(untrustedPolicy));
+      assert.include(JSON.stringify(waiting), "background work");
+      assert.equal(recorded.closed, 0);
+      assert.lengthOf(recorded.opened, 1);
+      // Once it ends, the next turn restarts the agent without the project layer.
+      recorded.backgroundWork = false;
+      yield* open(untrustedPolicy);
+      assert.equal(recorded.closed, 1);
+      assert.lengthOf(recorded.opened, 2);
+      assert.notInclude(recorded.opened[1]?.options.local?.settingSources ?? [], "project");
+    }).pipe(Effect.provide(layerManager(recorded)));
+  });
+
+  // A Full access change on main restarts an agent whose turns are done, background
+  // work or not; a trust change waiting for background work leaves that alone.
+  it.effect("still reopens a lowered agent with background work, as before", () => {
+    const recorded: Recorded = { opened: [], closed: 0 };
+    return Effect.gen(function* () {
+      const { open, fullAccess, lowered } = yield* scenario(recorded);
+      yield* open(fullAccess);
+      recorded.backgroundWork = true;
+      yield* open(lowered);
+      assert.equal(recorded.closed, 1);
+      assert.lengthOf(recorded.opened, 2);
     }).pipe(Effect.provide(layerManager(recorded)));
   });
 

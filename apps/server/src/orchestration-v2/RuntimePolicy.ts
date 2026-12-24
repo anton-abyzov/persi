@@ -38,6 +38,7 @@ import {
   type ProviderAdapterV2RuntimePolicy as ProviderAdapterV2RuntimePolicyType,
 } from "./ProviderAdapter.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { checkoutTrustCoversDriver } from "./checkoutTrustSessions.ts";
 import * as ServerConfig from "../config.ts";
 import { ensureProjectRuntimeRoot } from "../project/ProjectRuntimeRoot.ts";
 import {
@@ -335,16 +336,18 @@ export const layerFromProjectStore: Layer.Layer<
         // "Trust this checkout's agent settings" off: Cursor, Claude and Gemini
         // load none of the checkout's own agent settings. A project that could
         // not be read is treated as untrusted, like the narrow check above.
-        const projectSettingsUntrusted = projectSettingsUntrustedOf({
+        const checkoutUntrusted = projectSettingsUntrustedOf({
           project: coordinatorProject,
           failed: threadFolderProjectRead.failed,
         });
+        // Set only for drivers that act on it, so a trust change leaves others' sessions alone.
+        const projectSettingsUntrusted = checkoutUntrusted && checkoutTrustCoversDriver(driver);
         // Folder trust can start local programs. Exclude conversations the
         // owner restricted even when the selected provider cannot enforce no-shell.
         const mayTrustProjectRoot =
           driver === "acpRegistry" &&
           !advisorChild &&
-          !projectSettingsUntrusted &&
+          !checkoutUntrusted &&
           !threadFolderProjectRead.failed &&
           coordinatorProject?.workspaceRoot === cwd &&
           !isAutomatedProject(coordinatorProject) &&

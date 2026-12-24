@@ -1,5 +1,6 @@
 import { backgroundCopilotSpawn } from "./CopilotMcpSignInGuard.ts";
 import { withUntrustedCheckoutSpawn } from "./geminiCheckoutTrust.ts";
+import { acpCheckoutTrustRefusal } from "./acpCheckoutTrustRefusal.ts";
 import {
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
@@ -697,6 +698,11 @@ const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.makeManagem
     const runtimeCoordinator = yield* Effect.serviceOption(
       AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
     );
+    // Claude Agent and Cursor sessions are refused in an untrusted checkout; so is every other start there.
+    const refused = acpCheckoutTrustRefusal(input.settings, input.untrustedCheckout === true);
+    if (refused !== null) {
+      return yield* new AcpRegistryOperationError({ reason: "probe_failed", message: refused });
+    }
     const resolved = yield* catalog
       .resolve(input.settings, input.cwd, input.environment)
       .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));

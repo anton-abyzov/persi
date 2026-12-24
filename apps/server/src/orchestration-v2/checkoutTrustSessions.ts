@@ -1,0 +1,35 @@
+/**
+ * Live sessions and "Trust this checkout's agent settings". Only Claude,
+ * Cursor and ACP agents act on the switch: Claude and Cursor leave the
+ * checkout's settings unloaded, every ACP agent is told the folder is
+ * untrusted for Gemini, and Claude Agent and Cursor over ACP are refused.
+ * Other drivers never see the flag, so a trust change leaves their sessions
+ * and load keys alone.
+ */
+import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
+
+const COVERED_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "cursor", "acpRegistry"]);
+
+/** Whether `driver` acts on the checkout trust switch. */
+export const checkoutTrustCoversDriver = (driver: string): boolean => COVERED_DRIVERS.has(driver);
+
+/**
+ * Why a reused session that fixes its settings at start must restart:
+ * its access mode changed, only its checkout trust changed, or neither.
+ */
+export const sessionPolicyChange = (
+  live: {
+    readonly runtimeMode: ProviderAdapterV2RuntimePolicy["runtimeMode"];
+    readonly projectSettingsUntrusted: boolean;
+  },
+  policy: ProviderAdapterV2RuntimePolicy,
+): "runtime_mode" | "checkout_trust" | null =>
+  live.runtimeMode !== policy.runtimeMode
+    ? "runtime_mode"
+    : live.projectSettingsUntrusted !== (policy.projectSettingsUntrusted === true)
+      ? "checkout_trust"
+      : null;
+
+/** A trust change waits for background work as well as turns, so a shell or subagent is not cut. */
+export const CHECKOUT_TRUST_BUSY =
+  "This checkout's agent settings trust changed. Persi restarts the session when the turns and background work still running on it finish. Send this message again then.";
