@@ -9,8 +9,8 @@
  * as keys, a line under the bar says when the same keys type other characters on the Mac.
  */
 import { SCREEN_SHARE_FEATURES, type ScreenShareAction } from "@specweave-studio/contracts";
-import { ChevronDownIcon, KeyboardIcon } from "lucide-react";
-import { useRef, type RefObject } from "react";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, KeyboardIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 
 import { useTx } from "../../i18n";
 import { Button } from "../ui/button";
@@ -28,9 +28,11 @@ import {
 } from "../ui/menu";
 import {
   screenViewerActionNote,
+  screenViewerCanSendAction,
   screenViewerKeyItems,
   type ScreenViewerModel,
 } from "./screenViewer.logic";
+import { SpaceSwipe } from "./screenViewerSpaces.logic";
 import {
   screenViewerKeysMenuFocus,
   type ScreenViewerKeysMenuClose,
@@ -70,6 +72,40 @@ export function ScreenViewerActions({
   const menuClose = useRef<ScreenViewerKeysMenuClose>("plain");
   const menuReason = useRef<string | undefined>(undefined);
   const actions = model.actions;
+  const spaces = actions !== undefined && screenViewerCanSendAction(model, "space_left");
+  const barRef = useRef<HTMLDivElement>(null);
+  const switchSpace = useEffectEvent((name: "space_left" | "space_right") => {
+    if (spaces) onAction({ name });
+  });
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!spaces || !bar) return;
+    const swipe = new SpaceSwipe();
+    const cancel = () => swipe.cancel();
+    const wheel = (event: WheelEvent) => {
+      // The open apps scroll horizontally. The picture has its own wheel and pinch handling.
+      if (
+        event.defaultPrevented ||
+        document.hidden ||
+        !document.hasFocus() ||
+        (event.target instanceof Element && event.target.closest("[data-screen-apps]"))
+      ) {
+        swipe.cancel(event.timeStamp);
+        return;
+      }
+      const direction = swipe.take(event);
+      if (event.deltaX !== 0 && !event.ctrlKey && event.cancelable) event.preventDefault();
+      if (direction) switchSpace(direction);
+    };
+    bar.addEventListener("wheel", wheel, { passive: false });
+    window.addEventListener("blur", cancel);
+    document.addEventListener("visibilitychange", cancel);
+    return () => {
+      bar.removeEventListener("wheel", wheel);
+      window.removeEventListener("blur", cancel);
+      document.removeEventListener("visibilitychange", cancel);
+    };
+  }, [spaces]);
   if (actions === undefined) return null;
   const note = screenViewerActionNote(model);
   const phase = model.phase;
@@ -91,8 +127,43 @@ export function ScreenViewerActions({
     <>
       <div
         className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-3 py-1 sm:px-4"
+        ref={barRef}
         data-screen-actions=""
       >
+        {spaces ? (
+          <div
+            role="group"
+            aria-label={tx("Spaces on {machine}", { machine })}
+            title={tx(
+              "Swipe with two fingers over the shortcut buttons to switch Spaces on {machine}",
+              { machine },
+            )}
+            className="flex h-7 shrink-0 items-center rounded-md border border-input bg-popover text-xs font-medium dark:bg-input/32"
+            data-screen-spaces=""
+          >
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={tx("Move one Space left on {machine}", { machine })}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => onAction({ name: "space_left" })}
+              data-screen-action="space_left"
+            >
+              <ChevronLeftIcon />
+            </Button>
+            <span className="select-none px-1">{tx("Spaces")}</span>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={tx("Move one Space right on {machine}", { machine })}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => onAction({ name: "space_right" })}
+              data-screen-action="space_right"
+            >
+              <ChevronRightIcon />
+            </Button>
+          </div>
+        ) : null}
         {items.buttons.map((button) => (
           <Button
             key={button.name}

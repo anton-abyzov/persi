@@ -972,6 +972,27 @@ describe("Keys bar and Apps strip (1519 actions)", () => {
       expect(SCREEN_SHARE_ACTION_NAMES).toContain(item.name);
   });
 
+  it("offers and sends Space switches only during unlocked control of a capable Mac", () => {
+    const on = controllingWith({ ...LIVE, features: ["control", "actions", "space_keys"] }).model;
+    const off = [
+      controllingWith({ ...LIVE, features: ["control", "actions", "window_keys"] }).model,
+      controllingWith({ ...LIVE, features: ["control", "space_keys"] }).model,
+      run([state({ phase: "locked" })], on).model,
+      run([control({ mode: "controlling", blocked: "locked" })], on).model,
+      run([control({ mode: "viewing" })], on).model,
+      run([{ t: "end_here" }], on).model,
+    ];
+    for (const name of ["space_left", "space_right"] as const) {
+      const event = { t: "action", action: { name } } as const;
+      expect(sent(run([event], on).effects)).toEqual([{ type: SCREEN_SHARE_RECORD.action, name }]);
+      expect(screenViewerKeyItems(on).menu.map((item) => item.name)).toContain(name);
+      for (const model of off) {
+        expect(sent(run([event], model).effects)).toEqual([]);
+        expect(screenViewerKeyItems(model).menu.map((item) => item.name)).not.toContain(name);
+      }
+    }
+  });
+
   describe("the front app's windows (1975 window_keys)", () => {
     const withWindows = {
       ...LIVE,
