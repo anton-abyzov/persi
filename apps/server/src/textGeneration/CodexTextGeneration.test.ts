@@ -1,13 +1,17 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import { ChildProcessSpawner } from "effect/process";
+import * as TestClock from "effect/testing/TestClock";
 import { createModelSelection } from "@specweave-studio/shared/model";
 import { parse as parseToml } from "smol-toml";
 import { expect } from "vite-plus/test";
@@ -19,8 +23,10 @@ import {
 } from "@specweave-studio/contracts";
 
 import * as ServerConfig from "../config.ts";
+import { CODEX_TEXT_GENERATION_FEATURES_OFF } from "../provider/codexLaunchArgs.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import { makeCodexTextGeneration } from "./CodexTextGeneration.ts";
+import { CODEX_MCP_LIST_TIMEOUT } from "./codexMcpOff.ts";
 import { writeFakeCli } from "../testUtils/fakeCli.ts";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
@@ -49,6 +55,12 @@ interface FakeCodexInput {
   argsLogPath?: string;
   /** Where the stub writes the CODEX_HOME it was given. */
   codexHomeLogPath?: string;
+  /** Where the stub appends one JSON line per call: argv, cwd and environment. */
+  callLogPath?: string;
+  /** What `codex mcp list --json` reports, before the run's `mcp_servers` overrides. */
+  mcpServers?: ReadonlyArray<{ readonly name: string; readonly enabled?: boolean }>;
+  /** How `codex mcp list` misbehaves; by default it applies the overrides and answers. */
+  mcpList?: "fails" | "hangs" | "not-json" | "wrong-shape" | "ignores-overrides";
 }
 
 // The stub walks argv the way the shell script it replaced did: `--image`,
@@ -67,6 +79,9 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     stdinMustNotContain: input.stdinMustNotContain ?? null,
     argsLogPath: input.argsLogPath ?? null,
     codexHomeLogPath: input.codexHomeLogPath ?? null,
+    callLogPath: input.callLogPath ?? null,
+    mcpServers: input.mcpServers ?? [],
+    mcpList: input.mcpList ?? null,
     stderr: input.stderr ?? null,
     output: input.output,
     exitCode: input.exitCode ?? 0,
@@ -80,6 +95,38 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         'import * as NodeFS from "node:fs";',
         `const check = ${check};`,
         "const args = process.argv.slice(2);",
+        "if (check.callLogPath !== null) {",
+        "  NodeFS.appendFileSync(",
+        "    check.callLogPath,",
+        '    JSON.stringify({ args, cwd: process.cwd(), env: process.env }) + "\\n",',
+        "  );",
+        "}",
+        // `codex mcp list --json`: the servers, each named in a `mcp_servers=`
+        // override turned off unless the case says Codex ignores it.
+        'if (args[0] === "mcp") {',
+        '  if (check.mcpList === "hangs") setTimeout(() => process.exit(3), 600_000);',
+        '  else if (check.mcpList === "fails") {',
+        '    process.stderr.write("Error: failed to load bootstrap configuration\\n");',
+        "    process.exitCode = 1;",
+        '  } else if (check.mcpList === "not-json") process.stdout.write("No MCP servers configured yet.\\n");',
+        '  else if (check.mcpList === "wrong-shape") process.stdout.write(JSON.stringify({ servers: [] }));',
+        "  else {",
+        "    const off = new Set();",
+        "    for (let index = 0; index < args.length; index += 1) {",
+        '      const value = args[index - 1] === "--config" ? args[index] : "";',
+        '      if (!value.startsWith("mcp_servers=")) continue;',
+        '      for (const match of value.matchAll(/"([^"]+)"=\\{enabled=false\\}/g)) off.add(match[1]);',
+        "    }",
+        "    const servers = check.mcpServers.map((server) => ({",
+        "      name: server.name,",
+        "      enabled:",
+        "        server.enabled !== false &&",
+        '        (check.mcpList === "ignores-overrides" || !off.has(server.name)),',
+        '      transport: { type: "stdio", command: "server", args: [] },',
+        "    }));",
+        "    process.stdout.write(JSON.stringify(servers, null, 2));",
+        "  }",
+        "} else {",
         "if (check.argsLogPath !== null) NodeFS.writeFileSync(check.argsLogPath, JSON.stringify(args));",
         "if (check.codexHomeLogPath !== null) NodeFS.writeFileSync(check.codexHomeLogPath, process.env.CODEX_HOME ?? '');",
         'const originalArgs = ` ${args.join(" ")} `;',
@@ -142,6 +189,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         'if (check.stderr !== null) process.stderr.write(check.stderr + "\\n");',
         'if (outputPath !== null) NodeFS.writeFileSync(outputPath, check.output + "\\n");',
         "process.exitCode = check.exitCode;",
+        "}",
         "",
       ].join("\n"),
     });
@@ -707,7 +755,17 @@ interface CodexConfigCase {
   /** CODEX_HOME as given to the server; relative values stay relative. Default `<root>/home`. */
   readonly codexHome?: (root: string) => string;
   readonly homePath?: (root: string) => string;
+  /** More environment for the server, such as Windows-style keys. */
+  readonly environment?: (root: string) => NodeJS.ProcessEnv;
   readonly launchArgs?: string;
+  readonly mcpServers?: FakeCodexInput["mcpServers"];
+  readonly mcpList?: FakeCodexInput["mcpList"];
+}
+
+interface CodexCall {
+  readonly args: ReadonlyArray<string>;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
 }
 
 const runWithCodexConfig = (input: CodexConfigCase) =>
@@ -729,17 +787,18 @@ const runWithCodexConfig = (input: CodexConfigCase) =>
     }
     const cwd = path.join(root, input.cwd ?? "work");
     yield* fs.makeDirectory(cwd, { recursive: true });
-    const argsLogPath = path.join(root, "args.json");
-    const codexHomeLogPath = path.join(root, "codex-home.txt");
-    yield* withFakeCodexEnv(
+    const callLogPath = path.join(root, "calls.jsonl");
+    const result = yield* withFakeCodexEnv(
       {
         output: JSON.stringify({ subject: "Update the config", body: "" }),
-        argsLogPath,
-        codexHomeLogPath,
+        callLogPath,
+        ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+        ...(input.mcpList === undefined ? {} : { mcpList: input.mcpList }),
         ...(input.launchArgs === undefined ? {} : { launchArgs: input.launchArgs }),
         ...(input.homePath === undefined ? {} : { homePath: input.homePath(root) }),
         environment: {
           CODEX_HOME: input.codexHome?.(root) ?? path.join(root, "home"),
+          ...input.environment?.(root),
         },
       },
       (textGeneration) =>
@@ -750,34 +809,92 @@ const runWithCodexConfig = (input: CodexConfigCase) =>
           stagedPatch: "diff --git a/config.ts b/config.ts",
           modelSelection: DEFAULT_TEST_MODEL_SELECTION,
         }),
+    ).pipe(Effect.result);
+    const calls: ReadonlyArray<CodexCall> = (yield* fs.exists(callLogPath))
+      ? (yield* fs.readFileString(callLogPath))
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line))
+      : [];
+    const exec = calls.find((call) => call.args[0] === "exec");
+    const execArgs = exec?.args ?? [];
+    // exec's own flags: the launch args, then the features text generation
+    // keeps off; the MCP and notify overrides follow, up to `--ephemeral`.
+    const featuresAt = execArgs.findIndex((_, index) =>
+      CODEX_TEXT_GENERATION_FEATURES_OFF.every((arg, offset) => execArgs[index + offset] === arg),
     );
-    const args: Array<string> = JSON.parse(yield* fs.readFileString(argsLogPath));
-    const configValues = args.filter((_, index) => args[index - 1] === "--config");
-    // The overrides sit right before `--ephemeral`, after the launch args and
-    // the features text generation keeps off.
-    const ephemeral = args.indexOf("--ephemeral");
+    const flagsEnd = featuresAt + CODEX_TEXT_GENERATION_FEATURES_OFF.length;
     return {
-      args,
-      configValues,
-      overrides: args.slice(ephemeral - 4, ephemeral),
-      codexHome: yield* fs.readFileString(codexHomeLogPath),
+      result,
+      lists: calls.filter((call) => call.args[0] === "mcp"),
+      exec,
+      execArgs,
+      flags: execArgs.slice(1, flagsEnd),
+      overrides: execArgs.slice(flagsEnd, execArgs.indexOf("--ephemeral")),
       root,
+      cwd,
       readFile: (file: string) => fs.readFileString(path.join(root, file)),
     };
   });
 
-const offOverrides = (servers: string) => [
-  "--config",
-  `mcp_servers={${servers}}`,
+const offOverrides = (...names: ReadonlyArray<string>) => [
+  ...(names.length === 0
+    ? []
+    : ["--config", `mcp_servers={${names.map((name) => `"${name}"={enabled=false}`).join(",")}}`]),
   "--config",
   "notify=[]",
 ];
-// Fixed transport values: nothing from a config file reaches argv but the name.
-const commandOff = (name: string) => `"${name}"={command="mcp-server-off",enabled=false}`;
-const urlOff = (name: string) => `"${name}"={url="http://127.0.0.1:9/",enabled=false}`;
+const LIST = ["mcp", "list", "--json"];
+
+const expectFailedClosed = (run: Effect.Success<ReturnType<typeof runWithCodexConfig>>) => {
+  expect(run.exec).toBeUndefined();
+  expect(Result.isFailure(run.result)).toBe(true);
+  if (Result.isFailure(run.result)) {
+    expect(run.result.failure).toBeInstanceOf(TextGenerationError);
+    expect(run.result.failure.message).toContain(
+      "Codex MCP servers could not be turned off for text generation",
+    );
+  }
+};
 
 it.layer(layerCodexTextGenerationTest)("CodexTextGeneration MCP servers and notify", (it) => {
-  it.effect("turns off every MCP server and notify while the user's config still applies", () =>
+  it.effect("asks codex mcp list with exec's cwd, environment and launch flags", () =>
+    Effect.gen(function* () {
+      const run = yield* runWithCodexConfig({
+        launchArgs: [
+          "--strict-config",
+          `-c 'project_root_markers=[".hg"]'`,
+          `--config='model_verbosity="low"'`,
+          "--enable web_search --disable=shell_tool --enable plugins",
+        ].join(" "),
+        homePath: (root) => `${root}/setting-home`,
+        mcpServers: [{ name: "usersrv" }],
+      });
+
+      expect(run.flags.slice(0, 7)).toEqual([
+        "--strict-config",
+        "-c",
+        'project_root_markers=[".hg"]',
+        '--config=model_verbosity="low"',
+        "--enable",
+        "web_search",
+        "--disable=shell_tool",
+      ]);
+      // `codex mcp list` takes every flag exec gets but `--strict-config`.
+      const listFlags = run.flags.filter((arg) => arg !== "--strict-config");
+      expect(run.lists.map((call) => call.args)).toEqual([
+        [...LIST, ...listFlags],
+        [...LIST, ...listFlags, ...run.overrides],
+      ]);
+      for (const list of run.lists) {
+        expect(list.cwd).toBe(run.exec?.cwd);
+        expect(list.env).toEqual(run.exec?.env);
+      }
+      expect(run.exec?.env.CODEX_HOME).toBe(`${run.root}/setting-home`);
+    }),
+  );
+
+  it.effect("turns off each server Codex lists and notify, then checks they are off", () =>
     Effect.gen(function* () {
       const userConfig = [
         'model_provider = "azure"',
@@ -787,225 +904,223 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration MCP servers and noti
         'name = "Azure"',
         'base_url = "https://example.invalid/openai"',
         "",
-        "[mcp_servers.usersrv]",
-        'command = "/bin/sh"',
-        'args = ["mcp.sh"]',
-        "",
-        '[mcp_servers."dotted.name"]',
-        'command = "node"',
-        "",
         "[mcp_servers.hosted]",
         'url = "https://mcp.example.invalid/mcp/secret-token"',
         "",
       ].join("\n");
-      const run = yield* runWithCodexConfig({ files: { "home/config.toml": userConfig } });
+      const run = yield* runWithCodexConfig({
+        files: { "home/config.toml": userConfig },
+        mcpServers: [
+          { name: "usersrv" },
+          { name: "hosted" },
+          { name: "dotted.name" },
+          { name: "a:b@c/d.e-f_0" },
+          { name: "already-off", enabled: false },
+        ],
+      });
 
       expect(run.overrides).toEqual(
-        offOverrides(
-          [commandOff("dotted.name"), urlOff("hosted"), commandOff("usersrv")].join(","),
-        ),
+        offOverrides("a:b@c/d.e-f_0", "dotted.name", "hosted", "usersrv"),
       );
       expect(parseToml(`v = ${run.overrides[1]!.slice("mcp_servers=".length)}`)).toEqual({
         v: {
-          "dotted.name": { command: "mcp-server-off", enabled: false },
-          hosted: { url: "http://127.0.0.1:9/", enabled: false },
-          usersrv: { command: "mcp-server-off", enabled: false },
+          "a:b@c/d.e-f_0": { enabled: false },
+          "dotted.name": { enabled: false },
+          hosted: { enabled: false },
+          usersrv: { enabled: false },
         },
       });
-      expect(run.args.join(" ")).not.toContain("secret-token");
-      expect(run.args).not.toContain("--ignore-user-config");
-      expect(run.configValues.filter((value) => value.startsWith("model_provider"))).toEqual([]);
-      expect(run.codexHome).toBe(`${run.root}/home`);
+      // No placeholder transport and nothing a config file holds but the name.
+      expect(run.execArgs.join(" ")).not.toMatch(/command=|url=|secret-token|mcp-server-off/);
+      expect(run.lists).toHaveLength(2);
+      expect(run.lists[1]?.args.slice(-run.overrides.length)).toEqual(run.overrides);
+      expect(run.execArgs).not.toContain("--ignore-user-config");
+      expect(run.execArgs.filter((arg) => arg.startsWith("model_provider"))).toEqual([]);
       expect(yield* run.readFile("home/config.toml")).toBe(userConfig);
     }),
   );
 
-  it.effect("passes a config with forced_login_method through untouched", () =>
+  it.effect("turns off only notify, with one list call, when Codex lists no running server", () =>
     Effect.gen(function* () {
       const userConfig =
         'forced_login_method = "chatgpt"\nforced_chatgpt_workspace_id = "ws_enterprise"\n';
-      const run = yield* runWithCodexConfig({ files: { "home/config.toml": userConfig } });
+      const run = yield* runWithCodexConfig({
+        files: { "home/config.toml": userConfig },
+        mcpServers: [{ name: "already-off", enabled: false }],
+      });
 
-      expect(run.overrides).toEqual(offOverrides(""));
-      expect(run.configValues.filter((value) => value.includes("forced_"))).toEqual([]);
-      expect(run.args).not.toContain("--ignore-user-config");
-      expect(run.codexHome).toBe(`${run.root}/home`);
+      expect(run.overrides).toEqual(offOverrides());
+      expect(run.lists).toHaveLength(1);
+      expect(run.execArgs.filter((arg) => arg.includes("forced_"))).toEqual([]);
       expect(yield* run.readFile("home/config.toml")).toBe(userConfig);
-    }),
-  );
-
-  it.effect("turns off project servers from the git root down to cwd, not above it", () =>
-    Effect.gen(function* () {
-      const run = yield* runWithCodexConfig({
-        folders: ["repo/.git"],
-        files: {
-          "repo/.git/HEAD": "ref: refs/heads/main\n",
-          ".codex/config.toml": '[mcp_servers.outsidesrv]\ncommand = "outside"\n',
-          "repo/.codex/config.toml": '[mcp_servers.projsrv]\ncommand = "proj"\n',
-          "repo/packages/app/.codex/config.toml":
-            '[mcp_servers.appsrv]\nurl = "https://app.example.invalid/mcp"\n',
-        },
-        cwd: "repo/packages/app",
-      });
-
-      expect(run.overrides).toEqual(offOverrides(`${urlOff("appsrv")},${commandOff("projsrv")}`));
-    }),
-  );
-
-  it.effect("reads the repository's project config through a symlinked cwd", () =>
-    Effect.gen(function* () {
-      const run = yield* runWithCodexConfig({
-        folders: ["repo/.git", "repo/packages/app"],
-        files: { "repo/.codex/config.toml": '[mcp_servers.projsrv]\ncommand = "proj"\n' },
-        links: { "link-app": "repo/packages/app" },
-        cwd: "link-app",
-      });
-
-      expect(run.overrides).toEqual(offOverrides(commandOff("projsrv")));
-    }),
-  );
-
-  it.effect("outside a repository only cwd's project config counts", () =>
-    Effect.gen(function* () {
-      const run = yield* runWithCodexConfig({
-        files: {
-          "outer/.codex/config.toml": '[mcp_servers.outersrv]\ncommand = "outer"\n',
-          "outer/work/.codex/config.toml": '[mcp_servers.worksrv]\ncommand = "work"\n',
-        },
-        cwd: "outer/work",
-      });
-
-      expect(run.overrides).toEqual(offOverrides(commandOff("worksrv")));
-    }),
-  );
-
-  it.effect("finds the project root by the user's project_root_markers", () =>
-    Effect.gen(function* () {
-      const run = yield* runWithCodexConfig({
-        folders: ["repo/.hg"],
-        files: {
-          "home/config.toml": 'project_root_markers = [".hg"]\n',
-          "repo/.codex/config.toml": '[mcp_servers.projsrv]\ncommand = "proj"\n',
-        },
-        cwd: "repo/sub",
-      });
-
-      expect(run.overrides).toEqual(offOverrides(commandOff("projsrv")));
-    }),
-  );
-
-  it.effect("resolves a relative CODEX_HOME against the run's cwd, as codex exec does", () =>
-    Effect.gen(function* () {
-      const run = yield* runWithCodexConfig({
-        files: { "work/rel-home/config.toml": '[mcp_servers.relsrv]\ncommand = "rel"\n' },
-        codexHome: () => "rel-home",
-      });
-
-      expect(run.overrides).toEqual(offOverrides(commandOff("relsrv")));
-      expect(run.codexHome).toBe("rel-home");
-    }),
-  );
-
-  it.effect("reads the instance home path over the environment's CODEX_HOME", () =>
-    Effect.gen(function* () {
-      const run = yield* runWithCodexConfig({
-        files: {
-          "setting-home/config.toml": '[mcp_servers.settingsrv]\ncommand = "setting"\n',
-          "home/config.toml": '[mcp_servers.envsrv]\ncommand = "env"\n',
-        },
-        homePath: (root) => `${root}/setting-home`,
-      });
-
-      expect(run.overrides).toEqual(offOverrides(commandOff("settingsrv")));
-      expect(run.codexHome).toBe(`${run.root}/setting-home`);
     }),
   );
 
   it.effect("puts the overrides after launch args that define a server", () =>
     Effect.gen(function* () {
-      const run = yield* runWithCodexConfig({ launchArgs: '-c mcp_servers.clisrv.command="cli"' });
+      const run = yield* runWithCodexConfig({
+        launchArgs: '-c mcp_servers.clisrv.command="cli"',
+        mcpServers: [{ name: "clisrv" }],
+      });
 
-      expect(run.overrides).toEqual(offOverrides(""));
-      expect(run.args.indexOf('mcp_servers.clisrv.command="cli"')).toBeLessThan(
-        run.args.indexOf("mcp_servers={}"),
+      expect(run.overrides).toEqual(offOverrides("clisrv"));
+      expect(run.execArgs.indexOf('mcp_servers.clisrv.command="cli"')).toBeLessThan(
+        run.execArgs.indexOf('mcp_servers={"clisrv"={enabled=false}}'),
       );
     }),
   );
 
-  it.effect("leaves out names Codex never starts, so no shell metacharacter reaches argv", () =>
-    Effect.gen(function* () {
-      const run = yield* runWithCodexConfig({
-        files: {
-          "work/.codex/config.toml": [
-            "[mcp_servers.'evil&calc']",
-            'command = "x"',
-            "[mcp_servers.'we\"ird']",
-            'url = "https://x.example.invalid"',
-            "[mcp_servers.plain]",
-            'command = "x& calc.exe &rem "',
-            "",
-          ].join("\n"),
-        },
-      });
-
-      expect(run.overrides).toEqual(offOverrides(commandOff("plain")));
-      expect(run.args.join(" ")).not.toContain("calc");
-    }),
-  );
-
   it.effect.each([
-    ["is not TOML", { "work/.codex/config.toml": "[mcp_servers\n" }],
-    [
-      "has an mcp_servers value that is not a table",
-      { "work/.codex/config.toml": "mcp_servers = 1\n" },
-    ],
-    ["is a folder", { "work/.codex/config.toml/x": "" }],
-    [
-      "gives a user server the other transport",
-      { "work/.codex/config.toml": '[mcp_servers.usersrv]\nurl = "https://x.example.invalid"\n' },
-    ],
-    [
-      "has a server entry that is not a table",
-      { "work/.codex/config.toml": 'mcp_servers.x = "on"\n' },
-    ],
-  ] as const)("still turns off the user's servers when a project config %s", ([, files]) =>
+    ["codex mcp list fails", { mcpList: "fails" }],
+    ["codex mcp list prints text that is not JSON", { mcpList: "not-json" }],
+    ["codex mcp list prints JSON that is not a server list", { mcpList: "wrong-shape" }],
+    ["a server is still on after the overrides", { mcpList: "ignores-overrides" }],
+    ["a running server's name cannot go on the command line", { name: "evil&calc" }],
+  ] as const)("fails closed without running codex exec when %s", ([, testCase]) =>
     Effect.gen(function* () {
       const run = yield* runWithCodexConfig({
-        files: { "home/config.toml": '[mcp_servers.usersrv]\ncommand = "user"\n', ...files },
+        mcpServers: [{ name: "usersrv" }, ...("name" in testCase ? [{ name: testCase.name }] : [])],
+        ...("mcpList" in testCase ? { mcpList: testCase.mcpList } : {}),
       });
 
-      expect(run.overrides).toEqual(offOverrides(commandOff("usersrv")));
+      expectFailedClosed(run);
+      expect(run.lists.length).toBeGreaterThan(0);
     }),
   );
 
-  it.effect("keeps a broken project layer's good neighbours", () =>
+  it.effect("lets a turned-off server with any name stay as it is", () =>
     Effect.gen(function* () {
       const run = yield* runWithCodexConfig({
+        mcpServers: [{ name: "usersrv" }, { name: "evil&calc", enabled: false }],
+      });
+
+      expect(run.overrides).toEqual(offOverrides("usersrv"));
+      expect(run.execArgs.join(" ")).not.toContain("calc");
+    }),
+  );
+
+  it.effect("fails closed without running codex exec when codex mcp list does not answer", () =>
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const listStarted = yield* Deferred.make<void>();
+      const watched = ChildProcessSpawner.make((command) =>
+        spawner
+          .spawn(command)
+          .pipe(
+            Effect.tap(() =>
+              (command as unknown as { readonly args: ReadonlyArray<string> }).args.includes("mcp")
+                ? Deferred.succeed(listStarted, undefined)
+                : Effect.void,
+            ),
+          ),
+      );
+      const fiber = yield* runWithCodexConfig({
+        mcpServers: [{ name: "usersrv" }],
+        mcpList: "hangs",
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, watched),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(listStarted);
+      yield* TestClock.adjust(CODEX_MCP_LIST_TIMEOUT);
+      const run = yield* Fiber.join(fiber);
+
+      // `listStarted` shows the list call ran; the timeout may kill it before it logs.
+      expectFailedClosed(run);
+      expect(Result.isFailure(run.result) && run.result.failure.message).toContain("timed out");
+    }),
+  );
+
+  // Round 2 of the review found config layouts the server's own walk of the
+  // config files missed. Codex now names the servers itself, from the same
+  // cwd, environment and flags as exec, so each layout turns its server off.
+  it.effect.each([
+    [
+      "a Windows HOME beside USERPROFILE and lower-case env keys",
+      {
+        environment: (root: string) => ({
+          HOME: "/c/Users/alice",
+          USERPROFILE: `${root}/profile`,
+          codex_home: `${root}/profile/.codex`,
+          PROGRAMDATA: `${root}/programdata`,
+        }),
+        mcpServers: [{ name: "usersrv" }],
+      },
+      ["usersrv"],
+    ],
+    [
+      "a relative CODEX_HOME through a symlinked cwd",
+      {
+        folders: ["real/packages/app"],
+        files: { "real/packages/my-codex/config.toml": '[mcp_servers.usersrv]\ncommand = "u"\n' },
+        links: { "link-app": "real/packages/app" },
+        cwd: "link-app",
+        codexHome: () => "../my-codex",
+        mcpServers: [{ name: "usersrv" }],
+      },
+      ["usersrv"],
+    ],
+    [
+      "a .git folder without HEAD under a trusted repository",
+      {
+        folders: ["repo/.git", "repo/sub/.git"],
+        files: {
+          "repo/.git/HEAD": "ref: refs/heads/main\n",
+          "repo/.codex/config.toml": '[mcp_servers.projsrv]\ncommand = "p"\n',
+        },
+        cwd: "repo/sub",
+        mcpServers: [{ name: "projsrv" }],
+      },
+      ["projsrv"],
+    ],
+    [
+      "project_root_markers set by the launch args",
+      {
+        folders: ["repo/.hg"],
+        files: { "repo/.codex/config.toml": '[mcp_servers.projsrv]\ncommand = "p"\n' },
+        cwd: "repo/sub",
+        launchArgs: `-c 'project_root_markers=[".hg"]'`,
+        mcpServers: [{ name: "projsrv" }],
+      },
+      ["projsrv"],
+    ],
+    [
+      "an enterprise server with auth = ema_auth",
+      {
+        files: {
+          "home/config.toml":
+            '[mcp_servers.corp]\nurl = "https://mcp.corp.example/mcp"\nauth = "ema_auth"\n',
+        },
+        mcpServers: [{ name: "corp" }],
+      },
+      ["corp"],
+    ],
+    [
+      "an untrusted child giving a trusted parent's server the other transport",
+      {
         folders: ["repo/.git"],
         files: {
-          "repo/.codex/config.toml": '[mcp_servers.rootsrv]\nurl = "https://x.example.invalid"\n',
-          "repo/app/.codex/config.toml": "[mcp_servers\n",
+          "repo/.git/HEAD": "ref: refs/heads/main\n",
+          "repo/.codex/config.toml": '[mcp_servers.shared]\ncommand = "s"\n',
+          "repo/sub/.codex/config.toml":
+            '[mcp_servers.shared]\nurl = "https://x.example.invalid"\n',
         },
-        cwd: "repo/app",
-      });
-
-      expect(run.overrides).toEqual(offOverrides(urlOff("rootsrv")));
-    }),
-  );
-
-  it.effect.each([
-    ["a user config that is not TOML", { "home/config.toml": "model = = 1\n" }],
-    ["a server entry that is not a table", { "home/config.toml": 'mcp_servers.x = "on"\n' }],
-    [
-      "a user server with both a command and a url",
-      { "home/config.toml": '[mcp_servers.x]\ncommand = "x"\nurl = "https://x.example.invalid"\n' },
+        cwd: "repo/sub",
+        mcpServers: [{ name: "shared" }],
+      },
+      ["shared"],
     ],
-  ] as const)("keeps today's arguments with %s", ([, files]) =>
+  ] as const)("turns off the server Codex loads with %s", ([, testCase, names]) =>
     Effect.gen(function* () {
-      const run = yield* runWithCodexConfig({ files });
+      const run = yield* runWithCodexConfig(testCase);
 
-      expect(run.configValues.filter((value) => value.startsWith("mcp_servers="))).toEqual([]);
-      expect(run.configValues).not.toContain("notify=[]");
+      expect(run.overrides).toEqual(offOverrides(...names));
+      expect(run.lists).toHaveLength(2);
+      for (const list of run.lists) {
+        expect(list.cwd).toBe(run.exec?.cwd);
+        expect(list.env).toEqual(run.exec?.env);
+        expect(list.args.slice(LIST.length, LIST.length + run.flags.length)).toEqual(run.flags);
+      }
     }),
   );
 });
