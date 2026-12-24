@@ -397,6 +397,9 @@ class ChatViewModel(
     val chatEvents: Flow<ChatEvent> = events.receiveAsFlow()
 
     private val dictation = SpeechDictation(viewModelScope, makeEngine = speech)
+
+    /** Run before the mic starts: the screen sets it to end a Talk turn that listens. */
+    var beforeMicrophone: () -> Unit = {}
     private val draftForDictation = DictationDraft({ draft.text }, { text -> updateDraft { it.copy(text = text) } })
     private val dictationState = combine(dictation.phase, dictation.error) { phase, error -> phase to error }
 
@@ -723,6 +726,7 @@ class ChatViewModel(
     /** Starts or stops the mic. [cursor] is where the words go, in UTF-16 offsets; null puts them at the end. */
     fun toggleDictation(cursor: Int?) {
         local.update { it.copy(error = null) }
+        if (dictation.phase.value == SpeechDictation.Phase.Idle) beforeMicrophone()
         dictation.toggle(language = dictationLanguage(), draft = draftForDictation, cursor = cursor)
     }
 

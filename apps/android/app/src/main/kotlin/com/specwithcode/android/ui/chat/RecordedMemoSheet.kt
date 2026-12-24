@@ -125,7 +125,11 @@ fun RecordedMemoSheet(
         flow.select(recorder.stop(), RecordedMemo.AUDIO_MIME)
     }
 
+    val talk = com.specwithcode.android.ui.voice.LocalTalk.current
+
     fun record() {
+        // A Talk turn that listens ends first, so the recorder and Talk never share the microphone.
+        talk?.microphoneWanted()
         if (recorder.start(onLimit = { scope.launch { finishRecording() } })) flow.recordingStarted() else flow.failed(RecordedMemo.MICROPHONE_FAILED)
     }
 

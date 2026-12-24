@@ -193,12 +193,23 @@ class VoiceTalkHost(
         dictationStops.toList().forEach { it() }
     }
 
-    /** One Talk turn, or the tap rules of the one running. */
+    /**
+     * One Talk turn, or the tap rules of the one running. Dictation and memos stop on every tap,
+     * as on the iPhone: a tap during a built-in reply opens the recognizer for a new phrase too.
+     */
     fun talk() {
         notice.value = null
         val current = talk ?: return
-        if (!current.isRunning) stopDictation()
+        stopDictation()
         scope.launch { current.talk() }
+    }
+
+    /**
+     * A screen is about to open the microphone (composer or search dictation, a voice memo): a
+     * Talk turn that listens ends first, so the two never overlap. A typed question keeps going.
+     */
+    fun microphoneWanted() {
+        talk?.yieldMicrophone()
     }
 
     /** "What needs me": asks Persi without listening. */

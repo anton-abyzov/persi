@@ -11,7 +11,8 @@ import com.specwithcode.android.ui.voice.LocalTalk
 /**
  * A screen's own use of the microphone (search dictation, a voice memo): stopped when the app
  * leaves the screen, as Android gives a background app only silence and the person no sign it
- * still listens, and before a Talk turn starts, so two microphone users never overlap.
+ * still listens, and before a Talk turn starts, so two microphone users never overlap. The
+ * other way round, each screen calls the Talk host's `microphoneWanted` before it starts.
  */
 object MicrophoneUser {
     /**

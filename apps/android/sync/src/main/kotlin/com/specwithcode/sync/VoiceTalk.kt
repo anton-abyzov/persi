@@ -315,6 +315,15 @@ class VoiceTalk(
         if (isRunning && !capturing) stop()
     }
 
+    /**
+     * A screen is about to open the microphone (dictation, a voice memo): a turn that listens, or
+     * is starting to, ends first, so two microphone users never overlap. A typed question opens no
+     * microphone and keeps going.
+     */
+    fun yieldMicrophone() {
+        if ((isRunning && capturing) || (starting != null && asking == null) || openingLive != null || liveTurn != null) stop()
+    }
+
     /** The model is going away (sample data on or off): stop, and let Persi's chat go. */
     fun end() {
         stop()

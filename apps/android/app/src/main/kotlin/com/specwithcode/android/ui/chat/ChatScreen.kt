@@ -245,11 +245,16 @@ fun ChatScreen(
     // Held by the view model, so the sheet and its camera result survive a rotation.
     val memo by viewModel.memo.collectAsStateWithLifecycle()
     val memoParts = LocalMemoParts.current
-    // Talk started from anywhere (the sidebar, a shortcut) stops this chat's dictation first.
+    // Talk started from anywhere (the sidebar, a shortcut) stops this chat's dictation first, and
+    // dictation started here ends a Talk turn that listens.
     val talkHost = com.specwithcode.android.ui.voice.LocalTalk.current
     DisposableEffect(talkHost, viewModel) {
         val unregister = talkHost?.stopsDictation(viewModel::stopDictation)
-        onDispose { unregister?.invoke() }
+        viewModel.beforeMicrophone = { talkHost?.microphoneWanted() }
+        onDispose {
+            unregister?.invoke()
+            viewModel.beforeMicrophone = {}
+        }
     }
     // Toasts and leaving after an action, each once.
     LaunchedEffect(viewModel) {

@@ -651,6 +651,7 @@ internal fun rememberFinder(content: suspend (String) -> List<ThreadContentMatch
 internal fun FinderMic(finder: Finder, read: () -> String, write: (String) -> Unit, language: () -> String) {
     val phase by finder.dictation.phase.collectAsState()
     val active = phase != SpeechDictation.Phase.Idle
+    val talk = com.specwithcode.android.ui.voice.LocalTalk.current
     Box(Modifier.testTag("finder.mic").semantics { contentDescription = if (active) "Stop dictation" else "Dictate search" }) {
         MicButton(
             enabled = true,
@@ -659,7 +660,11 @@ internal fun FinderMic(finder: Finder, read: () -> String, write: (String) -> Un
                 dictating = active,
                 cursor = { null },
                 actions = ComposerInputActions(
-                    onToggleDictation = { finder.dictation.toggle(language(), DictationDraft(read, write)) },
+                    onToggleDictation = {
+                        // Starting the mic ends a Talk turn that listens, so the two never overlap.
+                        if (finder.dictation.phase.value == SpeechDictation.Phase.Idle) talk?.microphoneWanted()
+                        finder.dictation.toggle(language(), DictationDraft(read, write))
+                    },
                     onDictationDenied = { finder.dictation.denied() },
                 ),
             ),

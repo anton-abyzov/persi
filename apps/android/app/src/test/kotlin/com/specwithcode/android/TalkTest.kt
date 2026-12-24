@@ -359,6 +359,55 @@ class TalkTest {
         settle()
     }
 
+    /**
+     * A tap during a built-in reply stops the reply and listens for a new phrase, so it stops a
+     * screen's dictation or memo first too, as the iPhone's Talk tap always does.
+     */
+    @Test fun talkDuringAReplyStopsDictationBeforeListeningAgain() = runTest {
+        val setup = setup(sample = true)
+        var stops = 0
+        val unregister = setup.host.stopsDictation { stops += 1 }
+        setup.host.talk()
+        runCurrent()
+        assertEquals(1, stops)
+        var waited = 0L
+        while (setup.host.ui.value.phase != VoicePhase.Talking && waited < 30_000) {
+            advanceTimeBy(50)
+            runCurrent()
+            waited += 50
+        }
+        assertTrue(setup.host.ui.value.isRunning && setup.host.ui.value.phase == VoicePhase.Talking, "the reply is read")
+        setup.host.talk()
+        runCurrent()
+        assertEquals(2, stops, "the new phrase's recognizer starts with no other microphone user")
+        settle()
+        unregister()
+    }
+
+    /**
+     * Composer or search dictation, or a memo, about to open the microphone ends a turn that
+     * listens, so the two never overlap; a typed question opens no microphone and keeps going.
+     */
+    @Test fun aScreenMicrophoneEndsATurnThatListensButNotATypedQuestion() = runTest {
+        val setup = setup(sample = true)
+        setup.host.talk()
+        runCurrent()
+        assertTrue(setup.host.ui.value.isRunning)
+        setup.host.microphoneWanted()
+        runCurrent()
+        assertFalse(setup.host.ui.value.isRunning, "the listening turn ended")
+        settle()
+        assertTrue(setup.engine.spokenSends.isEmpty(), "the ended turn sent nothing")
+        setup.host.askWhatNeedsMe()
+        runCurrent()
+        assertTrue(setup.host.ui.value.isRunning)
+        setup.host.microphoneWanted()
+        runCurrent()
+        assertTrue(setup.host.ui.value.isRunning, "a typed question keeps going")
+        settle()
+        assertEquals(PersiVoiceController.WHAT_NEEDS_ME, setup.engine.spokenSends.single().text)
+    }
+
     /** As the iPhone's drawer Talk button: the waveform animates only while Persi listens. */
     @Test fun theWaveformAnimatesOnlyWhileListening() {
         assertTrue(TalkUi(isRunning = true, phase = VoicePhase.Listening).animatesWaveform)
