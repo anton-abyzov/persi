@@ -93,7 +93,16 @@ class RpcLiveRelayChannel(
     override fun send(message: LiveUplink) {
         val id = sessionId ?: return
         if (ended || closing) return
-        if (message == LiveUplink.Close) closing = true
+        if (message == LiveUplink.Close) {
+            // A hang-up: audio still waiting here is dropped, and a batch in flight is not tried
+            // again, so nothing said is sent after Stop. The close goes up alone.
+            closing = true
+            queue.clear()
+            flush?.cancel()
+            flush = null
+            queue.add(message)
+            return pump()
+        }
         if (message == LiveUplink.Interrupt) {
             // Ahead of queued audio, and never behind a send in flight (1886 AC-04).
             if (sending) return sendInterrupt(id)
@@ -271,6 +280,11 @@ class RpcLiveRelayChannel(
                     sending = false
                     return
                 }
+                // Hung up meanwhile: media is not tried again; the close waiting behind it goes.
+                if (closing && LiveUplink.Close !in batch) {
+                    sending = false
+                    return pump()
+                }
                 if (now() - started >= timing.graceMs) {
                     sending = false
                     return deliver(LiveDownlink.Ended(LiveUnavailable.Unreachable.rawValue))
@@ -284,6 +298,10 @@ class RpcLiveRelayChannel(
                 if (sessionId != id || ended) {
                     sending = false
                     return
+                }
+                if (closing && LiveUplink.Close !in batch) {
+                    sending = false
+                    return pump()
                 }
             }
         }

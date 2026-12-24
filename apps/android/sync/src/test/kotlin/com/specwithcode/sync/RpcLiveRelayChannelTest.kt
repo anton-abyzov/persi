@@ -419,10 +419,45 @@ class RpcLiveRelayChannelTest {
         channel.send(frame(0))
         channel.send(LiveUplink.Close)
         runCurrent()
-        assertEquals(listOf(frame(0), LiveUplink.Close), rpc.sends.single())
+        // Audio still waiting at the hang-up is dropped: the close goes up alone.
+        assertEquals(listOf<LiveUplink>(LiveUplink.Close), rpc.sends.single())
         channel.send(frame(1))
         runCurrent()
         assertEquals(1, rpc.sends.size)
+    }
+
+    /** Stop with one to four frames waiting for the 100 ms flush: none of them goes up, only the close. */
+    @Test fun aHangUpDropsTheAudioWaitingForTheFlush() = runTest {
+        for (waiting in 1..4) {
+            val rpc = FakeVoiceRpc.scripted()
+            val transport = RelayLiveTransport(channel(rpc))
+            transport.start(request("turn-drop0$waiting"))
+            repeat(waiting) { transport.send(ByteArray(960) { 7 }) }
+            transport.stop()
+            runCurrent()
+            assertEquals(listOf(listOf<LiveUplink>(LiveUplink.Close)), rpc.sends, "$waiting frames waiting")
+        }
+    }
+
+    /** A batch failing when Stop comes is not tried again through the grace window: the close goes up alone. */
+    @Test fun aHangUpStopsRetryingTheBatchInFlight() = runTest {
+        val rpc = FakeVoiceRpc.scripted()
+        val normal = rpc.answer
+        rpc.answer = { method, payload ->
+            val input = if (method == VoiceMethod.LIVE_SEND) WireJson.decodeFromJsonElement(LiveSendInput.serializer(), payload) else null
+            if (input != null && input.messages.any { it is LiveUplink.Audio }) throw TransportException.Closed()
+            normal(method, payload)
+        }
+        val channel = RpcLiveRelayChannel(rpc, backgroundScope, RpcLiveRelayChannel.Timing(flushAfterMs = 3_600_000), now = { testScheduler.currentTime })
+        channel.open(request("turn-retry02")) {}
+        (0 until 5).forEach { channel.send(frame(it)) }
+        runCurrent()
+        assertEquals(1, rpc.sends.size, "the batch went once and failed")
+        channel.send(LiveUplink.Close)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(1, rpc.sends.count { batch -> batch.any { it is LiveUplink.Audio } }, "the audio was tried again after Stop: ${rpc.sends}")
+        assertEquals(listOf<LiveUplink>(LiveUplink.Close), rpc.sends.last())
     }
 
     @Test fun theOldestAudioIsDroppedWhileTheLineIsDown() = runTest {
