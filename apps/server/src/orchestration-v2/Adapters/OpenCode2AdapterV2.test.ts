@@ -964,6 +964,13 @@ describe("OpenCode2 adapter", () => {
           permissions: [...supervisedRules.slice(0, 3), ...mcpRules],
         }),
         reply("session.update", null),
+        // The Full access asking rule leaves the instructions with the mode.
+        out("session.instructions.entry.put", {
+          sessionID: SESSION,
+          key: "studio-code",
+          value: "<any>",
+        }),
+        reply("session.instructions.entry.put", null),
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
         promptAccepted,
         event("session.execution.succeeded", { sessionID: SESSION }),
@@ -2167,6 +2174,13 @@ describe("OpenCode2 adapter", () => {
         reply("agent.list", agentList),
         out("session.update", { sessionID: SESSION, permissions: supervisedRules }),
         reply("session.update", null),
+        // The Full access asking rule leaves the instructions with the mode.
+        out("session.instructions.entry.put", {
+          sessionID: SESSION,
+          key: "studio-code",
+          value: "<any>",
+        }),
+        reply("session.instructions.entry.put", null),
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
         promptAccepted,
         event("session.execution.started", { sessionID: SESSION }),
