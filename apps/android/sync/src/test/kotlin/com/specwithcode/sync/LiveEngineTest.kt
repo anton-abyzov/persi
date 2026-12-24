@@ -929,7 +929,11 @@ class LiveEngineTest {
         // Next launch: the machine's saved address no longer answers.
         val gone = MachineRoute("http://127.0.0.1:9/", "ws://127.0.0.1:9/")
         val (_, again) = start(fleetCache = FleetCache(cacheDir), route = gone)
-        val state = eventually { again.value.takeIf { it.projects.isNotEmpty() && it.recentThreads.isNotEmpty() } }
+        // The saved list shows at once; inside the connecting grace its rows still read as
+        // reached, and they turn unknown when the first attempt fails or the grace ends.
+        val state = eventually {
+            again.value.takeIf { it.projects.isNotEmpty() && it.recentThreads.firstOrNull()?.placement?.unknown != null }
+        }
         assertEquals("SpecWeave", state.projects.single().title)
         val thread = state.recentThreads.first()
         assertNotNull(thread.placement.unknown, "an unreachable machine's thread is unknown, not idle")
