@@ -243,7 +243,7 @@ describe("buildRuntimeInstructions", () => {
     expect(presentation).toContain("animate the diagram in an HTML page");
     expect(presentation).toContain("narrated explainer video when asked");
     expect(presentation).toContain(
-      "Its viewer has no context and watches once, quickly: 2-3 ideas, told as to a friend",
+      "Its viewer has no context and watches once, quickly: 2-3 ideas, told as to a friend, punchy lines only for a few big moments.",
     );
     expect(presentation).toContain(
       "Check every arrow, number and label in a visual against its source.",
