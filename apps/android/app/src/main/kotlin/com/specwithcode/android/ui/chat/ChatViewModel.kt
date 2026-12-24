@@ -31,6 +31,11 @@ import com.specwithcode.sync.TimelineDetail
 import com.specwithcode.sync.TranscriptFolding
 import com.specwithcode.sync.TranscriptAttachment
 import com.specwithcode.sync.TranscriptRow
+import com.specwithcode.android.app.ChatDraft
+import com.specwithcode.android.app.ComposerDrafts
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -87,36 +92,113 @@ data class ChatUi(
     val dictationError: String? = null,
     /** Dictation is off because the microphone permission was refused: the notice offers Settings. */
     val microphoneDenied: Boolean = false,
+    /** The chat this is; null only in previews. */
+    val target: ChatTarget? = null,
+    /** A coordinator model change is being saved. */
+    val savingModel: Boolean = false,
+    /** The machine waiting to allow this phone, by name, when this chat's machine is one. */
+    val approvalMachine: String? = null,
+    /** What Team rules say about this chat, with the way down when the phone can take it. */
+    val teamRulesNotice: ChatTeamRulesNotice? = null,
 ) {
     /** Whether the model chip shows above the composer. */
     val showsModelOptions: Boolean get() = composer?.showsOptions(chat.sendBlockedReason != null) == true && chat.machineOnline
 
-    /** Send is on when there is text or a photo, nothing is still being prepared, and the chat takes messages. */
-    val canSend: Boolean
-        get() = (draft.isNotBlank() || photos.isNotEmpty()) && preparingPhotos == 0 &&
-            chat.sendBlockedReason == null && !sending && chat.loadError == null
+    /** Why sending is off, in the line above the field. Typing and the mic stay on, so the draft is kept. */
+    val composerLine: String?
+        get() = ComposerRules.line(
+            savingModel = savingModel,
+            machineOnline = chat.machineOnline,
+            sendBlockedReason = chat.sendBlockedReason,
+            preparingPhotos = preparingPhotos > 0,
+            settling = chat.machineSettling,
+            approvalMachine = approvalMachine,
+        )
 
-    /** Attach and the mic are on when the chat takes messages. */
-    val canCompose: Boolean get() = chat.sendBlockedReason == null && chat.loadError == null
+    private val isEmpty: Boolean get() = draft.isBlank() && photos.isEmpty()
+
+    /** Send is on when there is text or a photo and nothing blocks it. */
+    val canSend: Boolean get() = !isEmpty && composerLine == null && !sending && chat.loadError == null
+
+    /** Attach is off while sending is blocked; the mic never is. */
+    val canAttach: Boolean get() = chat.sendBlockedReason == null && chat.loadError == null && !sending
 
     val isDictating: Boolean get() = dictation != SpeechDictation.Phase.Idle
 
-    /** Stop shows while a run is active; it is off while the content is stale. */
-    val showsStop: Boolean get() = chat.isRunning
-    val canStop: Boolean get() = chat.isRunning && !chat.isStale
+    /** Content from the cache is not running, whatever its last run said. */
+    val showsRunning: Boolean get() = chat.isRunning && !chat.isStale
 
-    /** The line above the composer: an error first, then why sending is blocked. */
-    val notice: String? get() = error ?: dictationError ?: chat.lastError ?: chat.sendBlockedReason
+    /** Stop takes Send's place while a run works and the field is empty; typing brings Send back to queue. */
+    val showsStop: Boolean get() = ComposerRules.showsStop(chat.isRunning, chat.isStale, isEmpty)
+
+    /** The predicted next prompt, offered while the field is empty and the chat idle. */
+    val suggestion: String?
+        get() = chat.promptSuggestion?.takeIf { !chat.isStale && isEmpty && !chat.isRunning && composerLine == null && it.isNotBlank() }
+
+    /** The dismissable notice above the composer: a failed action, then why dictation stopped. */
+    val notice: String? get() = error ?: dictationError
 
     /** The notice is one the person can dismiss. */
-    val noticeDismissable: Boolean get() = error != null || dictationError != null
+    val noticeDismissable: Boolean get() = notice != null
 
-    val composerHint: String
-        get() = when {
-            chat.queuedCount > 0 -> "${chat.queuedCount} queued · add another message"
-            chat.isRunning -> "Message (queues after this run)"
-            else -> "Message"
-        }
+    /** "Change model" beside a usage limit: only while the machine is online and a model can be chosen. */
+    val canChangeModel: Boolean
+        get() = chat.machineOnline && !savingModel &&
+            (chat.canEditCoordinatorModel || (composer?.canChooseModel == true && chat.sendBlockedReason == null))
+
+    val composerHint: String get() = ComposerRules.placeholder(target, showsRunning)
+
+    /** Typing dots under the rows: a run works and nothing streams into the last row yet. */
+    val showsTyping: Boolean get() = TranscriptFolding.showsTyping(rows, chat.isRunning, chat.isStale)
+
+    /** Access requests waiting for an answer here, oldest first; the newest is answered above the composer. */
+    val pendingAccesses: List<AccessRequestRow>
+        get() = chat.rows.mapNotNull { (it.kind as? TranscriptRow.Kind.Access)?.request?.takeIf { r -> r.awaitsAnswerHere } }
+}
+
+/** Something the chat screen shows once: a toast, or leaving a thread that is gone. */
+sealed interface ChatEvent {
+    data class Toast(val text: String) : ChatEvent
+    data object Leave : ChatEvent
+}
+
+/** The composer's rules, kept apart from Compose so they can be tested. Ported from the iPhone `ChatView` and `ComposerBar`. */
+internal object ComposerRules {
+    /**
+     * The line above the field, in the iPhone's order: a model being saved, then (online) why
+     * sending is blocked or that photos are still being prepared, then a machine still on its
+     * first attempt, then a machine waiting to allow this phone, else an unavailable machine.
+     */
+    fun line(
+        savingModel: Boolean,
+        machineOnline: Boolean,
+        sendBlockedReason: String?,
+        preparingPhotos: Boolean,
+        settling: Boolean,
+        approvalMachine: String?,
+    ): String? = when {
+        savingModel -> "Saving model…"
+        machineOnline -> sendBlockedReason ?: if (preparingPhotos) "Preparing photos…" else null
+        settling -> "Connecting…"
+        approvalMachine != null -> "Waiting for $approvalMachine to allow this phone. Your draft is kept."
+        else -> "Machine unavailable. Your draft is kept."
+    }
+
+    fun showsStop(running: Boolean, stale: Boolean, empty: Boolean): Boolean = running && !stale && empty
+
+    /** "Queue a message…" while a run works; otherwise what this kind of chat is for. */
+    fun placeholder(target: ChatTarget?, running: Boolean): String = when {
+        running -> "Queue a message…"
+        target is ChatTarget.Aide -> "Ask Persi anything…"
+        target is ChatTarget.Project -> "Message the coordinator…"
+        else -> "Message…"
+    }
+
+    /** A reader scrolled up keeps their place when sending with the keyboard up. */
+    fun followsSend(nearBottom: Boolean, composerFocused: Boolean): Boolean = nearBottom || !composerFocused
+
+    /** Whether Ctrl+Enter (or Meta+Enter on ChromeOS and Mac keyboards) sends. Plain Enter stays a newline. */
+    fun sendsOnKey(enter: Boolean, ctrl: Boolean, meta: Boolean): Boolean = enter && (ctrl || meta)
 }
 
 /** A withheld tool output the person asked to see. */
@@ -141,6 +223,8 @@ class ChatViewModel(
     speech: () -> SpeechEngine = { UnavailableSpeechEngine },
     /** The mic's language from Settings, read at each start; "" follows the phone. */
     private val dictationLanguage: () -> String = { "" },
+    /** Every chat's unsent words, photos and model picks; the app passes the one that outlives this screen. */
+    private val drafts: ComposerDrafts = ComposerDrafts(),
 ) : ViewModel() {
     private val session: ChatSession = model.session(target)
     private val local = MutableStateFlow(Local())
@@ -149,23 +233,30 @@ class ChatViewModel(
     val detailKey: String = TimelineDetailPrefs.key(target)
 
     private data class Local(
-        val draft: String = "",
-        val draftEdit: Long = 0,
         val busy: Set<String> = emptySet(),
         val error: String? = null,
         val sending: Boolean = false,
         /** Fold rows the person opened. View state only. */
         val expandedFolds: Set<String> = emptySet(),
         val savingReplyStyle: Boolean = false,
-        val modelDraft: ModelDraft = ModelDraft(),
         val increment: IncrementProgress? = null,
         val withheld: Map<String, WithheldView> = emptyMap(),
-        val photos: List<OutgoingImage> = emptyList(),
         val preparingPhotos: Int = 0,
+        val savingModel: Boolean = false,
     )
 
+    /** This chat's draft, which belongs to [drafts] and outlives the screen. */
+    private val draft: ChatDraft get() = drafts[target]
+
+    private fun updateDraft(change: (ChatDraft) -> ChatDraft) = drafts.update(target, change)
+
+    private val events = Channel<ChatEvent>(Channel.BUFFERED)
+
+    /** Toasts and leaving, each shown once. */
+    val chatEvents: Flow<ChatEvent> = events.receiveAsFlow()
+
     private val dictation = SpeechDictation(viewModelScope, makeEngine = speech)
-    private val draftForDictation = DictationDraft({ local.value.draft }, { text -> local.update { it.copy(draft = text) } })
+    private val draftForDictation = DictationDraft({ draft.text }, { text -> updateDraft { it.copy(text = text) } })
     private val dictationState = combine(dictation.phase, dictation.error) { phase, error -> phase to error }
 
     /** The thread this chat shows and its machine's models; null for a coordinator or Persi chat. */
@@ -176,18 +267,38 @@ class ChatViewModel(
     private fun threadModels(state: com.specwithcode.sync.AppState): ThreadModels? =
         threadRef?.let { ThreadModels(state.thread(it), state.modelChoices[it.environmentId].orEmpty()) }
 
-    private data class Extras(val style: ProjectReplyStyle?, val models: ThreadModels?, val recent: List<String>)
+    /** What the chat reads from the app state besides its session: Team rules and a machine waiting to allow this phone. */
+    private data class Machine(val approval: String?, val teamRules: ChatTeamRulesNotice?)
+
+    private data class Extras(val style: ProjectReplyStyle?, val models: ThreadModels?, val recent: List<String>, val machine: Machine)
 
     private val replyStyle = model.state.map { it.projectOf(target)?.let(it::replyStyle) }.distinctUntilChanged()
 
-    private val extras = combine(replyStyle, model.state.map(::threadModels).distinctUntilChanged(), recentModels.ids, ::Extras)
+    private fun machine(state: com.specwithcode.sync.AppState): Machine {
+        val summary = state.machine(target.environmentId)
+        val approval = summary?.takeIf { it.deviceApprovalCode != null && !it.isDisconnected }?.displayName
+        val notice = ChatTeamRulesNotice.make(summary?.teamRules, threadRef?.let { state.thread(it)?.runtimeMode }, threadRef)
+        return Machine(approval, notice)
+    }
 
-    val ui: StateFlow<ChatUi> = combine(session.state, local, detailPrefs.state, extras, dictationState, ::build)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, current())
+    private val extras = combine(
+        replyStyle,
+        model.state.map(::threadModels).distinctUntilChanged(),
+        recentModels.ids,
+        model.state.map(::machine).distinctUntilChanged(),
+        ::Extras,
+    )
+
+    private val localAndDraft = combine(local, drafts.state.map { it[target] ?: ChatDraft() }.distinctUntilChanged()) { l, d -> l to d }
+
+    val ui: StateFlow<ChatUi> = combine(session.state, localAndDraft, detailPrefs.state, extras, dictationState) { chat, ld, details, extras, speech ->
+        build(chat, ld.first, ld.second, details, extras, speech)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, current())
 
     private fun build(
         chat: ChatState,
         l: Local,
+        d: ChatDraft,
         details: TimelineDetailState,
         extras: Extras,
         speech: Pair<SpeechDictation.Phase, String?> = dictation.phase.value to dictation.error.value,
@@ -198,8 +309,8 @@ class ChatViewModel(
         val running = chat.isRunning && !chat.isStale
         return ChatUi(
             chat = chat,
-            draft = l.draft,
-            draftEdit = l.draftEdit,
+            draft = d.text,
+            draftEdit = d.edit,
             busyRequests = l.busy,
             error = l.error,
             sending = l.sending,
@@ -209,15 +320,19 @@ class ChatViewModel(
             defaultDetail = details.default,
             replyStyle = style,
             savingReplyStyle = l.savingReplyStyle,
-            composer = extras.models?.let { ComposerModel(it.thread, it.choices, l.modelDraft) },
+            composer = extras.models?.let { ComposerModel(it.thread, it.choices, d.modelDraft) },
             recentModelIds = extras.recent,
             increment = l.increment,
             withheld = l.withheld,
-            photos = l.photos,
+            photos = d.photos,
             preparingPhotos = l.preparingPhotos,
             dictation = speech.first,
             dictationError = speech.second,
             microphoneDenied = speech.second != null && dictation.deniedMicrophone,
+            target = target,
+            savingModel = l.savingModel,
+            approvalMachine = extras.machine.approval,
+            teamRulesNotice = extras.machine.teamRules,
         )
     }
 
@@ -225,8 +340,9 @@ class ChatViewModel(
     private fun current(): ChatUi = build(
         session.value,
         local.value,
+        draft,
         detailPrefs.value,
-        Extras(model.value.projectOf(target)?.let(model.value::replyStyle), threadModels(model.value), recentModels.ids.value),
+        Extras(model.value.projectOf(target)?.let(model.value::replyStyle), threadModels(model.value), recentModels.ids.value, machine(model.value)),
     )
 
     /** Signs a URL for one of this chat's attachments on its machine; null when it can't be reached. */
@@ -316,17 +432,17 @@ class ChatViewModel(
     fun setModel(choice: ModelChoice) {
         val composer = composer() ?: return
         recentModels.remember(choice.id)
-        local.update { it.copy(modelDraft = ComposerModel(composer.thread, composer.choices, it.modelDraft).settingModel(choice)) }
+        updateDraft { it.copy(modelDraft = ComposerModel(composer.thread, composer.choices, it.modelDraft).settingModel(choice)) }
     }
 
     /** Sets one of the next model's options, sent with the next message. */
     fun setOption(id: String, value: ModelOption.Value) {
         val composer = composer() ?: return
-        local.update { it.copy(modelDraft = ComposerModel(composer.thread, composer.choices, it.modelDraft).settingOption(id, value)) }
+        updateDraft { it.copy(modelDraft = ComposerModel(composer.thread, composer.choices, it.modelDraft).settingOption(id, value)) }
     }
 
     /** Drops the unsent pick; the next message runs on the model under it. */
-    fun dropModelPick() = local.update { it.copy(modelDraft = it.modelDraft.copy(pick = null, options = emptyList())) }
+    fun dropModelPick() = updateDraft { it.copy(modelDraft = it.modelDraft.copy(pick = null, options = emptyList())) }
 
     /** Changes the thread's access (runtime mode) on its machine. */
     fun setAccess(mode: RuntimeModeChoice) {
@@ -353,14 +469,21 @@ class ChatViewModel(
     }
 
     /** The person typed [text]; [edit] numbers the field's edits so the field can skip drafts older than its own. */
-    fun setDraft(text: String, edit: Long = -1) = local.update {
-        it.copy(draft = text, error = null, draftEdit = if (edit >= 0) edit else it.draftEdit)
+    fun setDraft(text: String, edit: Long = -1) {
+        updateDraft { it.copy(text = text, edit = if (edit >= 0) edit else it.edit) }
+        if (local.value.error != null) local.update { it.copy(error = null) }
     }
 
     fun dismissError() {
         local.update { it.copy(error = null) }
         dictation.clearError()
     }
+
+    /** Puts away the failed send's line above the composer. */
+    fun dismissLastError() = session.update { it.copy(lastError = null) }
+
+    /** Stops the mic, as leaving the chat or covering it with another screen does. */
+    fun stopDictation() = dictation.stop()
 
     /** Shows [message] above the composer, as a failed action does. */
     fun showError(message: String) = local.update { it.copy(error = message) }
@@ -374,16 +497,15 @@ class ChatViewModel(
             local.update { it.copy(error = if (failed == 1) "A photo could not be loaded. Try again." else "$failed photos could not be loaded. Try again.") }
         }
         if (loaders.isEmpty()) return
-        val first = local.value.photos.size + local.value.preparingPhotos
+        val first = draft.photos.size + local.value.preparingPhotos
         local.update { it.copy(preparingPhotos = it.preparingPhotos + loaders.size) }
         viewModelScope.launch {
             for ((offset, load) in loaders.withIndex()) {
                 val result = runCatching { load(first + offset + 1) }
+                result.getOrNull()?.let { photo -> updateDraft { it.copy(photos = it.photos + photo) } }
                 local.update { state ->
-                    val photo = result.getOrNull()
                     state.copy(
                         preparingPhotos = (state.preparingPhotos - 1).coerceAtLeast(0),
-                        photos = if (photo != null) state.photos + photo else state.photos,
                         error = result.exceptionOrNull()?.let { e -> if (e is kotlinx.coroutines.CancellationException) state.error else e.readable() } ?: state.error,
                     )
                 }
@@ -392,7 +514,7 @@ class ChatViewModel(
         }
     }
 
-    fun removePhoto(id: String) = local.update { state -> state.copy(photos = state.photos.filterNot { it.id == id }) }
+    fun removePhoto(id: String) = updateDraft { state -> state.copy(photos = state.photos.filterNot { it.id == id }) }
 
     /** Starts or stops the mic. [cursor] is where the words go, in UTF-16 offsets; null puts them at the end. */
     fun toggleDictation(cursor: Int?) {
@@ -414,12 +536,12 @@ class ChatViewModel(
         if (!current.canSend) return
         dictation.stop()
         val text = current.draft.trim()
-        val images = local.value.photos
+        val images = draft.photos
         val sendId = ++sendCount
         val outgoing = current.composer?.sending(sendId)
-        local.update {
-            it.copy(draft = "", photos = emptyList(), sending = true, error = null, modelDraft = outgoing?.draft ?: it.modelDraft)
-        }
+        updateDraft { it.copy(text = "", photos = emptyList(), modelDraft = outgoing?.draft ?: it.modelDraft) }
+        local.update { it.copy(sending = true, error = null) }
+        session.update { it.copy(lastError = null) }
         viewModelScope.launch {
             try {
                 if (outgoing?.selection != null) {
@@ -429,20 +551,19 @@ class ChatViewModel(
                 }
                 local.update { it.copy(sending = false) }
             } catch (error: Exception) {
-                local.update {
+                updateDraft {
                     it.copy(
-                        sending = false,
-                        error = error.readable(),
-                        draft = when {
-                            it.draft.isEmpty() -> text
-                            text.isEmpty() -> it.draft
-                            else -> "$text\n${it.draft}"
+                        text = when {
+                            it.text.isEmpty() -> text
+                            text.isEmpty() -> it.text
+                            else -> "$text\n${it.text}"
                         },
                         // Photos added while the upload ran stay, after the ones that failed to send.
                         photos = images + it.photos,
                         modelDraft = outgoing?.let { sent -> ComposerModel.restoring(it.modelDraft, sent, sendCount == sendId) } ?: it.modelDraft,
                     )
                 }
+                local.update { it.copy(sending = false, error = error.readable()) }
             }
         }
     }
@@ -457,10 +578,39 @@ class ChatViewModel(
         model.engine.answerAccess(request, target, answer)
     }
 
-    /** Pin, resolve, rename, archive or change the runtime mode of this thread. */
+    /**
+     * Pin, resolve, rename, archive, delete or change the runtime mode of this thread. Archive and
+     * Delete leave the chat once done; Mark unread and Resolve say so in a toast.
+     */
     fun perform(action: ThreadAction) {
         val thread = (target as? ChatTarget.Thread)?.thread ?: return
-        run { model.engine.perform(action, thread) }
+        run {
+            model.engine.perform(action, thread)
+            ChatRules.after(action)?.let { events.trySend(it) }
+        }
+    }
+
+    /** Lowers the thread's access to what Team rules allow. */
+    fun lowerMode(notice: ChatTeamRulesNotice) {
+        val thread = notice.thread ?: return
+        val mode = notice.switchTo ?: return
+        viewModelScope.launch {
+            try {
+                model.engine.perform(ThreadAction.SetRuntimeMode(mode), thread)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                session.update { it.copy(lastError = error.readable()) }
+            }
+        }
+    }
+
+    /**
+     * Writes the drafts now, as the chat leaves the screen. Drafts of machines no longer paired
+     * go, but only once the machine list has loaded.
+     */
+    fun flushDrafts() {
+        val state = model.value
+        drafts.flush(if (state.isLoading) null else state.machines.map { it.id }.toSet())
     }
 
     fun reload() = model.engine.reload(session)
@@ -483,7 +633,18 @@ class ChatViewModel(
     fun setCoordinatorModel(settings: com.specwithcode.sync.ProjectSettingsDraft, choice: ModelChoice) {
         val project = coordinatorProject ?: return
         if (settings.selectedCoordinator == choice) return
-        run { model.engine.saveProjectSettings(settings.copy(pickedCoordinator = choice), project) }
+        if (local.value.savingModel) return
+        local.update { it.copy(savingModel = true) }
+        viewModelScope.launch {
+            try {
+                model.engine.saveProjectSettings(settings.copy(pickedCoordinator = choice), project)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                local.update { it.copy(error = error.readable()) }
+            } finally {
+                local.update { it.copy(savingModel = false) }
+            }
+        }
     }
 
     /** A URL this chat's machine signs for a picture a reply names by absolute path. */
