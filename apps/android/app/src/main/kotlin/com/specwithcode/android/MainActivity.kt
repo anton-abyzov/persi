@@ -88,6 +88,9 @@ class AppGraph(context: Context) {
 
     private val http = MachineHttp()
 
+    /** Persi's seat on this phone, coordinator defaults, the last opened chat. */
+    val phonePreferences = com.specwithcode.android.app.SharedPreferencesPhonePreferences(appContext)
+
     /** One live engine for the app's lifetime; switching to sample data and back reuses it. */
     val liveEngine: LiveEngine by lazy {
         LiveEngine(
@@ -119,6 +122,7 @@ class AppGraph(context: Context) {
                 flags = com.specwithcode.android.app.connect.PrefsConnectFlagStore(appContext),
                 onSignedOut = { AgentAlerts.clearAll(appContext) },
             ),
+            preferences = phonePreferences,
         )
     }
 
@@ -182,7 +186,7 @@ class MainActivity : ComponentActivity() {
     private val app: AppViewModel by viewModels {
         viewModelFactory {
             initializer {
-                AppViewModel(graph.sessions, graph.settings, graph.connect, draftStore = ComposerDraftStore(File(applicationContext.noBackupFilesDir, "composer-drafts.json")))
+                AppViewModel(graph.sessions, graph.settings, graph.connect, draftStore = ComposerDraftStore(File(applicationContext.noBackupFilesDir, "composer-drafts.json")), phonePreferences = graph.phonePreferences)
             }
         }
     }

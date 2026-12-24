@@ -54,7 +54,12 @@ class AppViewModel(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** Where unsent chat text is saved; null keeps drafts in memory only. */
     draftStore: ComposerDraftStore? = null,
+    /** This phone's Persi seat, coordinator defaults and last chat; null keeps them in memory. */
+    phonePreferences: com.specwithcode.sync.PhonePreferences? = null,
 ) : ViewModel() {
+    /** Where the live engine's screens keep this phone's choices; sample data uses its own, in memory. */
+    val phonePreferences: com.specwithcode.sync.PhonePreferences = phonePreferences ?: com.specwithcode.sync.MemoryPhonePreferences()
+
     val session: StateFlow<AppSession> = holder.session
 
     private val mutablePrefs = MutableStateFlow(DisplayPrefs(settings.appearance, settings.dynamicColor))
