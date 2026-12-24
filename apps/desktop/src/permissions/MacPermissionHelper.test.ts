@@ -153,19 +153,19 @@ describe("macAppBundlePath", () => {
 });
 it("never asks Electron for a large file icon, which aborts the app on macOS", async () => {
   const icon = { toDataURL: () => "data:image/png;base64,abc" };
-  mocks.getFileIcon.mockResolvedValue({ isEmpty: () => false, resize: () => icon });
-  const show = (path: string) =>
+  mocks.getFileIcon.mockResolvedValueOnce({ isEmpty: () => false, resize: () => icon });
+  const show = (path: string, name: string) =>
     helper.show("full-disk-access", "/bundle/preload.cjs", null, iconPaths, () => false, {
       path,
-      name: "node",
+      name,
     });
-  await show("/opt/node/bin/node");
+  await show("/opt/node/bin/node", "node");
   expect(mocks.getFileIcon.mock.calls).toEqual([["/opt/node/bin/node", { size: "normal" }]]);
   expect(windows).toHaveLength(1);
 
   // The app's own bundle keeps its packaged icon; Finder's lookup is not asked.
   mocks.getFileIcon.mockClear();
-  await show("/Applications/SpecWeave Studio (Nightly).app");
+  await show("/Applications/SpecWeave Studio (Nightly).app", "SpecWeave Studio (Nightly)");
   expect(mocks.getFileIcon).not.toHaveBeenCalled();
   expect(windows).toHaveLength(2);
 });
