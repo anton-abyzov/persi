@@ -821,6 +821,7 @@ import {
 } from "../lib/attachmentUploadQueue";
 import { sanitizeThreadErrorMessage } from "~/rpc/transportError";
 import { RightPanelSheet } from "./RightPanelSheet";
+import { useRightPanelMaximizeStore } from "../rightPanelMaximizeStore";
 import { previewEnvironment } from "../state/preview";
 import { clampFileAttachmentUploadBytes } from "@specweave-studio/client-runtime/state/attachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -2426,8 +2427,11 @@ function useChatViewState(props: ChatViewProps) {
   const isRevertingCheckpoint = useComposerDraftStore((store) =>
     store.rewindingThreadKeys.has(routeThreadKey),
   );
-  const [maximizedRightPanelThreadKey, setMaximizedRightPanelThreadKey] = useState<string | null>(
-    null,
+  const maximizedRightPanelThreadKey = useRightPanelMaximizeStore(
+    (state) => state.maximizedThreadKey,
+  );
+  const setMaximizedRightPanelThreadKey = useRightPanelMaximizeStore(
+    (state) => state.setMaximizedThreadKey,
   );
   const userInputResponsesInFlight = useRef(new Set<string>());
   const [respondingRequestIds, setRespondingRequestIds] = useState<RuntimeRequestId[]>([]);
@@ -3080,6 +3084,9 @@ function useChatViewState(props: ChatViewProps) {
   const canMaximizeRightPanel = rightPanelOpen && !shouldUsePlanSidebarSheet;
   const rightPanelMaximized =
     canMaximizeRightPanel && maximizedRightPanelThreadKey === routeThreadKey;
+  // The sheet has no Maximize control; a browser tab's Full size button fills it.
+  const rightPanelSheetMaximized =
+    rightPanelOpen && shouldUsePlanSidebarSheet && maximizedRightPanelThreadKey === routeThreadKey;
   useFileReaderLayoutReport(
     inViewerOverlay ? null : activeThreadTarget,
     workspaceLayoutWidth,
@@ -17456,6 +17463,7 @@ export default function ChatView(props: ChatViewProps) {
         <RightPanelSheet
           animationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
           open={rightPanelOpen}
+          maximized={rightPanelSheetMaximized}
           onClose={closePreviewPanel}
         >
           <RightPanelTabs
