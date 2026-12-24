@@ -240,10 +240,60 @@ export const screenViewerLockHint = (model: ScreenViewerModel): string | null =>
     !phase.features.includes(SCREEN_SHARE_FEATURES.lockScreenAvailable)
   )
     return null;
-  return model.installedApp
-    ? "Turn on Can unlock at {machine} in Settings > Machines > Screen sharing."
-    : "Use the Persi desktop app with a verified machine link to unlock {machine}.";
+  switch (phase.lockScreenWhy) {
+    case "no_control_grant":
+      return "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.";
+    case "no_unlock_grant":
+      return "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.";
+    case "not_linked":
+      return "Someone at {machine} must unlock it and verify this device’s link.";
+    case "not_app":
+      return "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.";
+    default:
+      return model.installedApp
+        ? "Someone at {machine} must unlock it and check this device in Settings > Machines > Screen sharing."
+        : "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.";
+  }
 };
+
+export function screenViewerRefusalHint(why: ScreenViewerModel["control"]["why"]) {
+  switch (why) {
+    case "locked_no_grant":
+      return "Someone at {machine} must unlock it and approve control.";
+    case "hard_lock":
+      return "Someone must unlock this screen at {machine}.";
+    case "relock_pending":
+      return "Wait for {machine} to lock again, then retry.";
+    case "helper_blocked":
+      return "Someone at {machine} must check the control helper.";
+    case "live_control_busy":
+      return "Control of {machine} is busy. Try again shortly.";
+    case "store_unwritable":
+      return "Someone at {machine} must restore write access to the screen sharing file.";
+    case "not_opted_in":
+      return "Reconnect in the Persi desktop app to request lock-screen access to {machine}.";
+    default:
+      return null;
+  }
+}
+
+export function screenViewerUnlockExpiry({ phase, installedApp }: ScreenViewerModel, now: number) {
+  if (
+    !installedApp ||
+    phase.kind !== "live" ||
+    !phase.features.includes(SCREEN_SHARE_FEATURES.lockScreen) ||
+    phase.unlockEndsAt === undefined ||
+    phase.lockScreenWhy
+  )
+    return null;
+  // The first prerequisite to expire limits unattended access.
+  const until = Math.min(
+    phase.viewEndsAt ?? Infinity,
+    phase.controlEndsAt ?? Infinity,
+    phase.unlockEndsAt,
+  );
+  return until > now && until <= 8.64e15 ? { until, warn: until - now < 7 * 86_400_000 } : null;
+}
 
 /** After a re-lock that did not take: the Mac may still be unlocked. */
 export const screenViewerRelockWords = (model: ScreenViewerModel): string | null =>

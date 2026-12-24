@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, type RefObject, useState } from "react";
 
-import { useTx } from "../../i18n";
+import { useLocale, useTx } from "../../i18n";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -31,6 +31,7 @@ import { ScreenViewerActions } from "./ScreenViewerActions";
 import { ScreenViewerLockPanel } from "./ScreenViewerLockPanel";
 import {
   screenViewerLockHint,
+  screenViewerUnlockExpiry,
   screenViewerLockInputReady,
   screenViewerOffersLeaveUnlocked,
   screenViewerRelockWords,
@@ -268,6 +269,8 @@ export function ScreenViewerView({
     live && !phase.locked && model.hasPicture && (!atLock || phase.lockScreen.picture);
   const locked = live && (phase.locked || atLock);
   const words = screenViewerPhaseWords(phase);
+  const locale = useLocale();
+  const expiry = screenViewerUnlockExpiry(model, now);
   const lockHint = screenViewerLockHint(model);
   const relockWarning = screenViewerRelockWords(model);
   const end = phase.kind === "ended" ? phase.end : null;
@@ -421,6 +424,21 @@ export function ScreenViewerView({
         )}
       </header>
 
+      {expiry ? (
+        <p
+          className={`shrink-0 border-b border-border px-4 py-1 text-xs ${expiry.warn ? "text-warning-foreground" : "text-muted-foreground"}`}
+          role="status"
+        >
+          {tx("Remote unlock of {machine} works until {date}", {
+            machine,
+            date: new Date(expiry.until).toLocaleString(locale, {
+              dateStyle: "medium",
+              timeStyle: "short",
+            }),
+          })}
+          {expiry.warn ? <> {tx("Less than 7 days left.")}</> : null}
+        </p>
+      ) : null}
       {relockWarning ? (
         <p className="border-b border-border px-4 py-2 text-sm text-error-foreground" role="alert">
           {tx(relockWarning, { machine })}

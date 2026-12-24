@@ -54,6 +54,7 @@ import { screenShareCodeMatches } from "@specweave-studio/shared/screenShareChan
 import * as Schema from "effect/Schema";
 import {
   screenViewerCanUnlock,
+  screenViewerRefusalHint,
   screenViewerLockInput,
   screenViewerLockOf,
   screenViewerLockOptIn,
@@ -109,6 +110,10 @@ export type ScreenViewerPhase =
     }
   | {
       readonly kind: "live";
+      readonly lockScreenWhy?: Extract<ScreenShareSessionState, { phase: "live" }>["lockScreenWhy"];
+      readonly viewEndsAt?: number;
+      readonly controlEndsAt?: number;
+      readonly unlockEndsAt?: number;
       readonly displays: ReadonlyArray<ScreenShareDisplay>;
       readonly displayId: string;
       /** Epoch milliseconds at which the machine ends the session. */
@@ -234,6 +239,7 @@ export interface ScreenViewerControl {
   readonly text?: true;
   /** Back to viewing: why. */
   readonly reason?: ScreenShareControlReason;
+  readonly why?: Extract<ScreenShareControlState, { mode: "viewing" }>["why"];
 }
 
 export interface ScreenViewerViewport {
@@ -601,6 +607,10 @@ function onState(
             displays: state.displays,
             displayId: state.displayId,
             endsAt: state.endsAt,
+            ...(state.lockScreenWhy === undefined ? {} : { lockScreenWhy: state.lockScreenWhy }),
+            ...(state.viewEndsAt === undefined ? {} : { viewEndsAt: state.viewEndsAt }),
+            ...(state.controlEndsAt === undefined ? {} : { controlEndsAt: state.controlEndsAt }),
+            ...(state.unlockEndsAt === undefined ? {} : { unlockEndsAt: state.unlockEndsAt }),
             locked: placard,
             lockScreen,
             relock: screenViewerRelockOf(model, state, features),
@@ -679,6 +689,7 @@ function onRecord(
           : {
               mode: "viewing",
               requested: true,
+              ...(state.why === undefined ? {} : { why: state.why }),
               ...(state.reason === undefined ? {} : { reason: state.reason }),
             };
     const next: ScreenViewerModel = { ...model, control };
@@ -1240,7 +1251,9 @@ export const screenViewerControlWords = (control: ScreenViewerControl): string |
     case "no_permission":
       return "{machine} cannot be controlled yet: turn on Persi there, in System Settings > Privacy & Security > {permission}.";
     case "unavailable":
-      return "Control is not available on {machine} right now.";
+      return (
+        screenViewerRefusalHint(control.why) ?? "Control is not available on {machine} right now."
+      );
     case "asked_too_often":
       return "Control was asked for too often. Try again later.";
     default:
