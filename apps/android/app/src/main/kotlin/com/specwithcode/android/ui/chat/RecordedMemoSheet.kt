@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,6 +105,10 @@ fun RecordedMemoSheet(
     val speaker = remember { AndroidVoiceSpeaker(context) }
     var captureUri by rememberSaveable { mutableStateOf<String?>(null) }
     val keepsOpen by rememberUpdatedState(state.keepsOpenOnSwipe)
+    // A video left behind when the app was gone while the camera recorded is deleted now.
+    LaunchedEffect(Unit) {
+        if (captureUri == null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MemoFiles.sweep(context) }
+    }
     DisposableEffect(flow) {
         flow.onChange = { state = it }
         onDispose {
