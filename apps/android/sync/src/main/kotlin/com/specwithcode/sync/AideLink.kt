@@ -336,3 +336,22 @@ object TextOrder {
         return if (rest != 0) rest else a.compareTo(b)
     }
 }
+
+/** The two tones of the Persi mark. */
+enum class PersiMarkTone { Lavender, Gold }
+
+/**
+ * A personal assistant's bell and sparkles icons draw as the Persi mark, as on the web and the
+ * iPhone (`PersiMark.tone(forAssistantIcon:)`); any other icon it chose, and every project's
+ * icon, is its own. Null when the row draws its own icon.
+ */
+val ProjectSummary.persiMarkTone: PersiMarkTone?
+    get() {
+        if (kind != ProjectKind.Personal) return null
+        val symbol = icon as? ProjectIcon.Symbol ?: return null
+        return when (symbol.name.lowercase()) {
+            "concierge-bell" -> PersiMarkTone.Lavender
+            "sparkles" -> PersiMarkTone.Gold
+            else -> null
+        }
+    }
