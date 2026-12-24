@@ -102,6 +102,18 @@ describe("asking the user on a Full access thread (2027)", () => {
         expect(text, `${provider} ${other.runtimeMode}`).not.toContain("<decisions>");
   });
 
+  it("changes the Codex mode text on Full access only", () => {
+    const card = "use `ask_user` when it is listed";
+    const before = "ask the user directly with a concise plain-text question";
+    expect(buildCodexDeveloperInstructions("default", true)).toContain(card);
+    expect(buildCodexDeveloperInstructions("default", true)).not.toContain(before);
+    expect(buildCodexDeveloperInstructions("default", false)).toContain(before);
+    expect(buildCodexDeveloperInstructions("default", false)).not.toContain(card);
+    expect(buildCodexDeveloperInstructions("plan", true)).toBe(
+      buildCodexDeveloperInstructions("plan", false),
+    );
+  });
+
   it("is passed by every adapter that builds the shared prompt", () => {
     // A new adapter, or one that drops the argument, would ask as before.
     const missing = NodeFS.readdirSync(adapters)
@@ -126,7 +138,9 @@ describe("asking the user on a Full access thread (2027)", () => {
 
   it("says the same on the question card tool", () => {
     const ask = OrchestratorToolkit.tools.ask_user.description ?? "";
-    expect(ask).toContain("On a Full access thread also take the recommended option");
+    expect(ask).toContain(
+      "On a Full access thread outside plan mode also take the recommended option",
+    );
     expect(ask).toContain("finish everything that does not need the answer before asking");
     expect(ask).toContain("rotating a password, in the final report as a recommended follow-up");
     // The approvals the user holds are still named there.
@@ -148,7 +162,7 @@ describe("asking the user on a Full access thread (2027)", () => {
       ...promptsFor(policy("full-access")),
       worker: studioOrchestrationInstructionsForRole(false),
       coordinator: studioOrchestrationInstructionsForRole(true),
-      codexDefault: buildCodexDeveloperInstructions("default"),
+      codexDefault: buildCodexDeveloperInstructions("default", true),
     };
     for (const [name, text] of Object.entries(texts))
       expect(text, name).not.toMatch(

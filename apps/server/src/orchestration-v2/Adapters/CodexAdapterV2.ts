@@ -838,7 +838,10 @@ export function buildCodexTurnStartParams(input: {
     const developerInstructions =
       input.hasStudioMcp !== true
         ? undefined
-        : buildCodexDeveloperInstructions(input.runtimePolicy.interactionMode);
+        : buildCodexDeveloperInstructions(
+            input.runtimePolicy.interactionMode,
+            takesRecommendedOptions(input.runtimePolicy),
+          );
     const additionalContext =
       input.hasStudioMcp === true
         ? buildCodexAdditionalContext(

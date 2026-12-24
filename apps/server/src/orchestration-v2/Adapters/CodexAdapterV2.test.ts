@@ -545,6 +545,26 @@ describe("CodexAdapterV2 runtime policy", () => {
       }),
   );
 
+  it.effect("points Codex at the question card on Full access only", () =>
+    Effect.gen(function* () {
+      const modeText = (runtimeMode: "approval-required" | "full-access") =>
+        CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: "native-mode-text",
+          codexInput: [{ type: "text", text: "fix the bug" }],
+          runtimePolicy: { runtimeMode, interactionMode: "default", cwd: null },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          hasStudioMcp: true,
+        }).pipe(
+          Effect.map((params) => params.collaborationMode?.settings.developer_instructions ?? ""),
+        );
+      const card = "use `ask_user` when it is listed";
+      assert.include(yield* modeText("full-access"), card);
+      const supervised = yield* modeText("approval-required");
+      assert.notInclude(supervised, card);
+      assert.include(supervised, "ask the user directly with a concise plain-text question");
+    }),
+  );
+
   it.effect("sends the advisor guidance only with the studio-code tools and the advisor on", () =>
     Effect.gen(function* () {
       const advisorContext = (input: { advisorGuidance?: string; hasStudioMcp: boolean }) =>

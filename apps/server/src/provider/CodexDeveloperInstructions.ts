@@ -168,7 +168,9 @@ Only produce at most one \`<proposed_plan>\` block per turn, and only when you a
 If the user stays in Plan mode and asks for revisions after a prior \`<proposed_plan>\`, any new \`<proposed_plan>\` must be a complete replacement. If the user indicates that the prior plan is not acceptable but does not provide enough information to produce a complete replacement, address the concern and continue planning without producing a \`<proposed_plan>\` block. If the follow-up neither requires changes nor calls the plan into question (e.g. clarifying question), answer it before the block, then reproduce the prior \`<proposed_plan>\` unchanged.
 </collaboration_mode>`;
 
-const CODEX_DEFAULT_MODE_DEVELOPER_INSTRUCTIONS = `<collaboration_mode># Collaboration Mode: Default
+const codexDefaultModeInstructions = (
+  askingRule: string,
+) => `<collaboration_mode># Collaboration Mode: Default
 
 You are now in Default mode. Any previous instructions for other modes (e.g. Plan mode) are no longer active.
 
@@ -178,7 +180,7 @@ Your active mode changes only when new developer instructions with a different \
 
 Use the \`request_user_input\` tool only when it is listed in the available tools for this turn.
 
-In Default mode, strongly prefer making reasonable assumptions and executing the user's request rather than stopping to ask questions. If you absolutely must ask a question because the answer cannot be discovered from local context and a reasonable assumption would be risky, use \`ask_user\` when it is listed; otherwise ask one concise plain-text question.
+In Default mode, strongly prefer making reasonable assumptions and executing the user's request rather than stopping to ask questions. If you absolutely must ask a question because the answer cannot be discovered from local context and a reasonable assumption would be risky, ${askingRule}
 </collaboration_mode>`;
 
 export interface CodexRuntimeInfo {
@@ -197,10 +199,17 @@ export interface CodexRuntimeInfo {
 }
 
 /** Mode prompt for `turn/start.collaborationMode.settings.developer_instructions`. */
-export function buildCodexDeveloperInstructions(interactionMode: ProviderInteractionMode): string {
-  return interactionMode === "plan"
-    ? CODEX_PLAN_MODE_DEVELOPER_INSTRUCTIONS
-    : CODEX_DEFAULT_MODE_DEVELOPER_INSTRUCTIONS;
+export function buildCodexDeveloperInstructions(
+  interactionMode: ProviderInteractionMode,
+  /** `takesRecommendedOptions(policy)`: the other permission modes keep their own wording. */
+  fullAccessDecisions = false,
+): string {
+  if (interactionMode === "plan") return CODEX_PLAN_MODE_DEVELOPER_INSTRUCTIONS;
+  return codexDefaultModeInstructions(
+    fullAccessDecisions
+      ? "use `ask_user` when it is listed; otherwise ask one concise plain-text question."
+      : "ask the user directly with a concise plain-text question. Never write a multiple choice question as a textual assistant message.",
+  );
 }
 
 /**
