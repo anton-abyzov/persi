@@ -77,13 +77,14 @@ import { RpcInstrumentation } from "../observability/RpcInstrumentation.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Projects from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { providerUsageSummary } from "../usage/providerUsageSummary.ts";
+import { providerUsageSummary, withAccountKeysMark } from "../usage/providerUsageSummary.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import type { PeerCheckRequest } from "../handoff/handoffPlan.ts";
 import { isBlockingRuntimeRequest, type PendingRequestSummary } from "./blockingRuntimeRequest.ts";
 import {
   type JudgedTrackMachine,
   judgeTrackMachine,
+  MAX_FINGERPRINTS,
   type ThreadTrackState,
   type TrackCheckAnswer,
   trackDecision,
@@ -950,7 +951,9 @@ export const make = Effect.gen(function* () {
                     modelSelection: thread.modelSelection,
                     track: tracked.track,
                     driverKind: source?.driver ?? "",
-                    accountFingerprints: [...tracked.fingerprints],
+                    accountFingerprints: [
+                      ...withAccountKeysMark(tracked.fingerprints, MAX_FINGERPRINTS),
+                    ],
                     ...(tracked.allowDailyFallback === true ? { allowDailyFallback: true } : {}),
                   },
                 ],

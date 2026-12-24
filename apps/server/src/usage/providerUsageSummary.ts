@@ -7,7 +7,6 @@ import {
   usageDeniesTurn,
   usageResetAt,
 } from "@specweave-studio/shared/providerFallback";
-import { limitAccountKey } from "@specweave-studio/shared/usageLimits";
 import { isLiveWindow, windowModelScope } from "@specweave-studio/shared/usageWindows";
 
 const isoAt = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
@@ -18,26 +17,71 @@ const FINGERPRINT_SALT = "specwithcode-account-pool:v1:";
  * The account pool key this provider's usage is billed to, or null when the
  * provider names no account. Only identities and one-way digests, never a
  * credential: the signed-in email first, then the provider's own hashed
- * account id, then the digests the Usage page pools by (Copilot's login and
- * plan, a key's fingerprint). Two machines with the same key share one
- * allowance.
+ * account id, then the login its CLI is signed in as (Copilot), then a key's
+ * fingerprint. Two machines with the same key share one allowance.
  *
- * The first two are what every released machine already hashes; the rest only
- * fill a key that was null, in the Usage page's own words
- * (`limitAccountKey`), so both surfaces agree on who shares an account.
+ * Copilot is keyed by its login alone, never by the Usage page's login and
+ * plan digest: a reading that omits the plan would hash differently, and two
+ * readings of one spent account must never pass for two accounts.
+ *
+ * `legacy` is the key as machines before the later fallbacks computed it, for
+ * answering one of them (see `ACCOUNT_KEYS_V2`).
  */
-export function accountPoolKey(provider: ServerProvider): string | null {
+export function accountPoolKey(
+  provider: ServerProvider,
+  options: { readonly legacy?: boolean } = {},
+): string | null {
   const email = provider.auth.email?.trim().toLowerCase();
-  if (email) return `${provider.driver}:${email}`;
+  if (email && !(options.legacy && LATER_EMAIL_DRIVERS.has(provider.driver)))
+    return `${provider.driver}:${email}`;
   const limits = provider.usageLimits;
   if (limits?.quotaPoolId) return `${provider.driver}:pool:${limits.quotaPoolId}`;
   // An open model bills its vendor's key: it never shares its home's account.
-  if (provider.openModelPreset) return null;
-  return limitAccountKey(provider.driver, undefined, limits);
+  if (options.legacy || provider.openModelPreset) return null;
+  const login = provider.auth.login?.trim().toLowerCase();
+  if (login) return `${provider.driver}:login:${login}`;
+  return limits?.credentialFingerprint
+    ? `${provider.driver}:credential:${limits.credentialFingerprint}`
+    : null;
 }
+
+/** Drivers that began reporting an email together with the later fallbacks. */
+const LATER_EMAIL_DRIVERS: ReadonlySet<string> = new Set(["muse"]);
 
 export const accountFingerprint = (key: string) =>
   `sha256:${NodeCrypto.createHash("sha256").update(`${FINGERPRINT_SALT}${key}`).digest("hex")}`;
+
+/**
+ * Sent among a thread's source fingerprints by a machine that names every
+ * account `accountPoolKey` can. A machine without it left some of its spent
+ * accounts unnamed (it had no key for them), so a fingerprint only this
+ * version computes is no proof of another account: the answer to such a
+ * machine uses `legacyAccountFingerprint` instead.
+ */
+export const ACCOUNT_KEYS_V2 = accountFingerprint("capability:account-keys:v2");
+
+/** The fingerprint a machine before `ACCOUNT_KEYS_V2` would compare against. */
+export function legacyAccountFingerprint(provider: ServerProvider): string | null {
+  const key = accountPoolKey(provider, { legacy: true });
+  return key === null ? null : accountFingerprint(key);
+}
+
+/**
+ * The fingerprints of the accounts a thread ran out on, as another machine is
+ * told them. The capability mark rides along only when there is an account to
+ * name: an empty list already reads as "unknown" on every version.
+ */
+export function withAccountKeysMark(
+  fingerprints: ReadonlyArray<string>,
+  max: number,
+): ReadonlyArray<string> {
+  // A full list has no room for the mark, and is then answered as an older machine's.
+  return fingerprints.length === 0 ||
+    fingerprints.length >= max ||
+    fingerprints.includes(ACCOUNT_KEYS_V2)
+    ? fingerprints
+    : [...fingerprints, ACCOUNT_KEYS_V2];
+}
 
 /**
  * `STUDIO_SIMULATE_PROVIDER_USAGE` lists `instanceId=percent@account`

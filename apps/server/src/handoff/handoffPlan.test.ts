@@ -29,6 +29,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { unscopedGrant } from "../fleet/workGrantPolicy.ts";
+import { ACCOUNT_KEYS_V2 } from "../usage/providerUsageSummary.ts";
 import { handoffRef } from "./checkpointGit.ts";
 import {
   buildHandoffPlan,
@@ -166,6 +167,41 @@ describe("the receiver confirms its own track, account and usage (AC-38)", () =>
       accountFingerprint: poolB,
       usedPercent: 40,
       observedAt: fresh,
+    });
+  });
+
+  it("does not call a sign-in another account when the source could not have named it", () => {
+    // An older source ran out on Copilot and Claude and named only Claude:
+    // it has no key for Copilot. This machine's Copilot fingerprint is new,
+    // so it proves nothing about that source's Copilot account.
+    const copilot: ModelSelection = {
+      instanceId: ProviderInstanceId.make("acpRegistry_copilot"),
+      model: "auto",
+    };
+    const thread = {
+      modelSelection: copilot,
+      track: "complex" as const,
+      driverKind: "acpRegistry",
+      accountFingerprints: [poolA],
+    };
+    const target = {
+      ...signIn(copilot, "acpRegistry", "Copilot", { accountFingerprint: poolB }),
+      legacyAccountFingerprint: null,
+    };
+    const older = confirm({ thread, trackEntries: [copilot], signIns: [target] });
+    expect(older.evidence).toMatchObject({ automatic: false, accountFingerprint: null });
+    expect(older.evidence?.kind).not.toBe("different-account");
+
+    // A source that names every account it can has said its Copilot is not this one.
+    const current = confirm({
+      thread: { ...thread, accountFingerprints: [poolA, ACCOUNT_KEYS_V2] },
+      trackEntries: [copilot],
+      signIns: [target],
+    });
+    expect(current.evidence).toMatchObject({
+      kind: "different-account",
+      automatic: true,
+      accountFingerprint: poolB,
     });
   });
 

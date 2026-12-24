@@ -37,7 +37,7 @@ import * as Effect from "effect/Effect";
 import { handoffActivity } from "../away/AwayPlanner.ts";
 import { gitText } from "../fleet/folderTransfer/git.ts";
 import { limitHandoffTrackState, MAX_FINGERPRINTS } from "../orchestration-v2/limitHandoffTrack.ts";
-import { providerUsageSummary } from "../usage/providerUsageSummary.ts";
+import { providerUsageSummary, withAccountKeysMark } from "../usage/providerUsageSummary.ts";
 import { originOf, repositoryPathFor } from "./bundleGit.ts";
 import {
   buildHandoffPlan,
@@ -320,7 +320,7 @@ export const makeHandoffPlanRead =
             modelSelection: candidate.shell.modelSelection,
             track: track.track,
             driverKind: driver.slice(0, 64),
-            accountFingerprints: fingerprintsOf(driver),
+            accountFingerprints: [...withAccountKeysMark(fingerprintsOf(driver), MAX_FINGERPRINTS)],
             ...("allowDailyFallback" in track && track.allowDailyFallback
               ? { allowDailyFallback: true }
               : {}),

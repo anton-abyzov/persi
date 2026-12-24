@@ -36,6 +36,8 @@ import {
 import { judgeAccountEvidence } from "@specweave-studio/shared/machineFallback";
 import * as Schema from "effect/Schema";
 
+import { ACCOUNT_KEYS_V2 } from "../usage/providerUsageSummary.ts";
+
 import { runGit } from "../fleet/folderTransfer/git.ts";
 import {
   createBundle,
@@ -160,6 +162,12 @@ export type PeerCheckResponse = typeof PeerCheckResponse.Type;
 export interface CheckSignIn {
   readonly provider: PreflightProvider;
   readonly usage: OrchestratorMcpProviderUsage;
+  /**
+   * The fingerprint a source that does not send `ACCOUNT_KEYS_V2` could have
+   * computed for this sign-in, null when it had no key for it. Left out, the
+   * sign-in is compared by `usage.accountFingerprint` whatever the source.
+   */
+  readonly legacyAccountFingerprint?: string | null;
 }
 
 /**
@@ -273,12 +281,20 @@ export function confirmTarget(input: {
       continue;
     }
     const name = providerName(provider);
+    // A source that does not send the mark named only the accounts it had a
+    // key for. A fingerprint it could never have computed proves no other
+    // account, so this sign-in is compared as that source would compute it.
+    const marked = thread.accountFingerprints.includes(ACCOUNT_KEYS_V2);
+    const usage =
+      marked || signIn.legacyAccountFingerprint === undefined
+        ? signIn.usage
+        : { ...signIn.usage, accountFingerprint: signIn.legacyAccountFingerprint };
     const evidence = judgeAccountEvidence({
       providerName: name,
       sourceLabel: input.sourceLabel,
       sameDriver: provider.driver === thread.driverKind,
       sourceFingerprints: thread.accountFingerprints,
-      usage: signIn.usage,
+      usage,
       thresholdPercent: input.thresholdPercent,
       nowMs: input.nowMs,
     });
@@ -289,7 +305,7 @@ export function confirmTarget(input: {
       line: evidence.line,
       percentLeft: evidence.percentLeft,
       automatic: evidence.automatic,
-      accountFingerprint: signIn.usage.accountFingerprint,
+      accountFingerprint: usage.accountFingerprint,
       usedPercent: signIn.usage.usedPercent,
       resetsAt: signIn.usage.resetsAt,
       observedAt: signIn.usage.observedAt,

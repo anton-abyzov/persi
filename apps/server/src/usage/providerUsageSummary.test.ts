@@ -7,10 +7,13 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  ACCOUNT_KEYS_V2,
   accountFingerprint,
   accountPoolKey,
+  legacyAccountFingerprint,
   providerUsageSummary,
   simulatedProviderUsage,
+  withAccountKeysMark,
   withSimulatedUsage,
 } from "./providerUsageSummary.ts";
 
@@ -66,54 +69,48 @@ describe("accountPoolKey", () => {
 });
 
 describe("accountPoolKey for providers that report no email", () => {
-  const digest = `copilot:sha256:${"a".repeat(64)}`;
+  const digest = (fill: string) => `copilot:sha256:${fill.repeat(64)}`;
   const reading = (extra: object) =>
     ({ checkedAt: iso(now), windows: [], ...extra }) as ServerProvider["usageLimits"];
-  const copilot = (subscriptionKey: string) =>
+  const copilot = (login: string | undefined, extra: object = {}) =>
     provider({
       driver: ProviderDriverKind.make("acpRegistry"),
-      auth: { status: "authenticated", login: "octo" },
-      usageLimits: reading({ subscriptionKey }),
+      auth: { status: "authenticated", ...(login ? { login } : {}) },
+      usageLimits: reading(extra),
     });
 
-  it("pools Copilot by its login and plan digest, in the Usage page's words", () => {
-    expect(accountPoolKey(copilot(digest))).toBe(`acpRegistry:subscription:${digest}`);
-    expect(accountPoolKey(copilot(digest))).toBe(accountPoolKey(copilot(digest)));
-    expect(accountPoolKey(copilot(`copilot:sha256:${"b".repeat(64)}`))).not.toBe(
-      accountPoolKey(copilot(digest)),
+  it("pools Copilot by its login, whatever plan a reading names", () => {
+    // One spent account read twice, once without its plan: the Usage page's
+    // login and plan digest differs, and the two must still be one account.
+    const withPlan = copilot(" Alex ", { subscriptionKey: digest("a") });
+    const withoutPlan = copilot("alex", { subscriptionKey: digest("b") });
+    expect(accountPoolKey(withPlan)).toBe("acpRegistry:login:alex");
+    expect(accountPoolKey(withoutPlan)).toBe(accountPoolKey(withPlan));
+    expect(accountPoolKey(copilot("alex"))).toBe(accountPoolKey(withPlan));
+    expect(accountPoolKey(copilot("sam", { subscriptionKey: digest("a") }))).not.toBe(
+      accountPoolKey(withPlan),
     );
+    // A digest with no login names no one.
+    expect(accountPoolKey(copilot(undefined, { subscriptionKey: digest("a") }))).toBeNull();
   });
 
-  it("pools a key-billed plan by its key fingerprint and keeps a login alone unknown", () => {
+  it("pools a key-billed plan by its key fingerprint", () => {
     const go = provider({
       driver: ProviderDriverKind.make("opencode"),
       auth: { status: "authenticated" },
       usageLimits: reading({ credentialFingerprint: "f".repeat(64) }),
     });
     expect(accountPoolKey(go)).toBe(`opencode:credential:${"f".repeat(64)}`);
-    const loginOnly = provider({
-      driver: ProviderDriverKind.make("acpRegistry"),
-      auth: { status: "authenticated", login: "octo" },
-      usageLimits: reading({}),
-    });
-    expect(accountPoolKey(loginOnly)).toBeNull();
   });
 
-  it("leaves another provider's subscription digest out of the key", () => {
-    const claude = provider({
-      auth: { status: "authenticated" },
-      usageLimits: reading({ subscriptionKey: `claude:sha256:${"c".repeat(64)}` }),
-    });
-    expect(accountPoolKey(claude)).toBeNull();
-  });
-
-  it("keeps the email and the Codex pool id ahead of the new fallbacks", () => {
+  it("keeps the email and the Codex pool id ahead of the later fallbacks", () => {
     const both = provider({
-      usageLimits: reading({ subscriptionKey: digest, credentialFingerprint: "f".repeat(64) }),
+      auth: { status: "authenticated", email: " Anton@Example.com ", login: "anton" },
+      usageLimits: reading({ credentialFingerprint: "f".repeat(64) }),
     });
     expect(accountPoolKey(both)).toBe("claudeAgent:anton@example.com");
     const pooled = provider({
-      auth: { status: "authenticated" },
+      auth: { status: "authenticated", login: "anton" },
       usageLimits: reading({
         quotaPoolId: `codex:sha256:${"d".repeat(64)}`,
         credentialFingerprint: "f".repeat(64),
@@ -122,13 +119,35 @@ describe("accountPoolKey for providers that report no email", () => {
     expect(accountPoolKey(pooled)).toBe(`claudeAgent:pool:codex:sha256:${"d".repeat(64)}`);
   });
 
-  it("never gives an open model its home's key fingerprint", () => {
+  it("never gives an open model its home's login or key fingerprint", () => {
     const open = provider({
-      auth: { status: "authenticated" },
+      auth: { status: "authenticated", login: "anton" },
       openModelPreset: "deepseek",
       usageLimits: reading({ credentialFingerprint: "f".repeat(64) }),
     } as Partial<ServerProvider>);
     expect(accountPoolKey(open)).toBeNull();
+  });
+
+  it("answers an older machine with only the keys it could compute", () => {
+    // Email and the Codex pool id are what every released machine hashes.
+    expect(legacyAccountFingerprint(provider())).toBe(
+      accountFingerprint("claudeAgent:anton@example.com"),
+    );
+    expect(legacyAccountFingerprint(copilot("alex"))).toBeNull();
+    const muse = provider({
+      driver: ProviderDriverKind.make("muse"),
+      auth: { status: "authenticated", email: "person@example.com" },
+    });
+    expect(accountPoolKey(muse)).toBe("muse:person@example.com");
+    expect(legacyAccountFingerprint(muse)).toBeNull();
+  });
+
+  it("marks a list of spent accounts only when there is one to name and room for it", () => {
+    const one = accountFingerprint("claudeAgent:anton@example.com");
+    expect(withAccountKeysMark([], 16)).toEqual([]);
+    expect(withAccountKeysMark([one], 16)).toEqual([one, ACCOUNT_KEYS_V2]);
+    expect(withAccountKeysMark([one, ACCOUNT_KEYS_V2], 16)).toEqual([one, ACCOUNT_KEYS_V2]);
+    expect(withAccountKeysMark([one], 1)).toEqual([one]);
   });
 });
 

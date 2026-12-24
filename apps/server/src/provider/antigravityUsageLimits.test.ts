@@ -280,6 +280,33 @@ describe("Antigravity usage", () => {
     );
   });
 
+  it("keeps two buckets of one group apart when they share a name", () => {
+    const limits = parseAntigravityUsageJson(
+      JSON.stringify({
+        command: {
+          data: {
+            groups: [
+              {
+                name: "Group",
+                models: ["Model"],
+                buckets: [
+                  { id: "g-5h", name: "Quota", window: "5h", remaining_fraction: 0 },
+                  { id: "g-weekly", name: "Quota", window: "weekly", remaining_fraction: 1 },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+      checkedAt,
+    );
+    // The spent 5-hour bucket is still there beside the untouched weekly one.
+    expect(limits.windows.map((window) => [window.id, window.kind, window.usedPercent])).toEqual([
+      ["Group/Quota", "session", 100],
+      ["Group/Quota/g-weekly", "weekly", 0],
+    ]);
+  });
+
   it("binds a CLI group that lists no members to no model", () => {
     const [group] = cliUsage.command.data.groups.slice(1);
     const limits = parseAntigravityUsageJson(

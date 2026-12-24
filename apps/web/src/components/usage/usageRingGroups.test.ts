@@ -62,6 +62,17 @@ describe("ringGroups", () => {
     ).toEqual([[null, ["Session", "Weekly", "Fable"]]]);
   });
 
+  it("does not give a second ring a name a third already carries", () => {
+    const labels = ringGroups(
+      ["Weekly", "Weekly", "Weekly 2"].map((label, index) => ({
+        id: String(index),
+        kind: "weekly" as const,
+        label,
+      })),
+    ).flatMap((group) => group.rings.map((ring) => ring.label));
+    expect(labels).toEqual(["Weekly", "Weekly 3", "Weekly 2"]);
+  });
+
   it("never repeats a label inside a group", () => {
     const labels = ringGroups([
       { id: "a", kind: "other", label: "Bucket", modelScope: "Model" },

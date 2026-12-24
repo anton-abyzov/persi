@@ -171,7 +171,13 @@ export function parseAntigravityUsageJson(
       // The bucket's name, as the agent's `/usage` report keys it: one bucket
       // has one id whichever launcher read it, so the two readings of an
       // account are one ring and one history.
-      const id = [group, name].map((part) => encodeURIComponent(part.toWellFormed())).join("/");
+      const named = [group, name].map((part) => encodeURIComponent(part.toWellFormed())).join("/");
+      // Two buckets of a group with one name stay two windows: the later one
+      // adds its own id, so a spent 5-hour bucket is never overwritten.
+      const own = usageText(bucket.id, 120) ?? usageText(bucket.window, 40) ?? String(windows.size);
+      const id = windows.has(named)
+        ? `${named}/${encodeURIComponent(own.toWellFormed())}`
+        : named;
       const short = name.replace(/\s+limit remaining$/iu, "").trim() || name;
       windows.set(id, {
         id,

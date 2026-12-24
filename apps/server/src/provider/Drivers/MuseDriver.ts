@@ -298,6 +298,11 @@ export const MuseDriver: ProviderDriver<MuseSettings, MuseDriverEnv> = {
       const accountConfigPath = yield* museAccountConfigPath({ ...process.env, ...environment });
       const checkProvider = Effect.gen(function* () {
         if (!input.enabled) return initial();
+        const readEmail = readLoginIdentity(accountConfigPath, museLoginEmail).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+        );
+        // Read before anything asks Muse Code for usage (see `email` below).
+        const emailBefore = yield* readEmail;
         const probe = Effect.result(
           Effect.tryPromise({
             try: async () => {
@@ -345,14 +350,11 @@ export const MuseDriver: ProviderDriver<MuseSettings, MuseDriverEnv> = {
         const { usage, version } = probed.success;
         const apiKey = Boolean(metaApiKey(environment));
         // An API key is its own route: the subscription's sign-in says nothing about it.
-        // The login file is read on both sides of the account read: a
-        // `muse login` in between must not pair one account's address with
-        // another's usage.
-        const readEmail = readLoginIdentity(accountConfigPath, museLoginEmail).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-        );
-        const emailBefore = apiKey ? undefined : yield* readEmail;
         const account = apiKey ? undefined : yield* readCliAccount;
+        // The address names the account only when the login file said the same
+        // before the host was asked for usage and after the command line
+        // answered: a `muse login` anywhere in between must not pair one
+        // account's address with another's usage.
         const emailAfter = apiKey ? undefined : yield* readEmail;
         const email =
           emailBefore !== undefined && emailBefore.toLowerCase() === emailAfter?.toLowerCase()

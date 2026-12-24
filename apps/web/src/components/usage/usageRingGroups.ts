@@ -80,10 +80,16 @@ export function ringGroups<W extends RingWindow>(
 
 /** Two rings that still share a name are told apart by their place: `Weekly`, `Weekly 2`. */
 function distinct<R extends { readonly label: string }>(rings: ReadonlyArray<R>): R[] {
-  const seen = new Map<string, number>();
+  // A made-up name is never one another ring carries or one already given out.
+  const own = new Set(rings.map((ring) => ring.label));
+  const taken = new Set<string>();
   return rings.map((ring) => {
-    const count = (seen.get(ring.label) ?? 0) + 1;
-    seen.set(ring.label, count);
-    return count === 1 ? ring : { ...ring, label: `${ring.label} ${count}` };
+    let label = ring.label;
+    for (let place = 2; taken.has(label); place += 1) {
+      const next = `${ring.label} ${place}`;
+      if (!own.has(next) && !taken.has(next)) label = next;
+    }
+    taken.add(label);
+    return label === ring.label ? ring : { ...ring, label };
   });
 }
