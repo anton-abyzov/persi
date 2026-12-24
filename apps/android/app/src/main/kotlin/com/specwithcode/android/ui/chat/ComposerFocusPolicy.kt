@@ -71,6 +71,13 @@ object ComposerFocusPolicy {
         keyboard == android.content.res.Configuration.KEYBOARD_QWERTY &&
             hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO
 
+    /** A test's fixed answer for whether a hardware keyboard is attached: `yes`, `no`, else none. */
+    fun fixedHardwareKeyboard(raw: String?): Boolean? = when (raw?.lowercase()) {
+        "yes", "true" -> true
+        "no", "false" -> false
+        else -> null
+    }
+
     /** Unplugging the keyboard would raise the software one over a chat that was only being read. */
     fun resignsOnDisconnect(hasDraft: Boolean): Boolean = !hasDraft
 }

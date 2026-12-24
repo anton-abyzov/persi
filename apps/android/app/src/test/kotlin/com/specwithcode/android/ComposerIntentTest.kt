@@ -131,4 +131,12 @@ class ComposerIntentTest {
         assertNull(ComposerRules.sendFailureNotice(sessionError = "Usage limit reached", failure = "Usage limit reached"))
         assertEquals("Machine refused the message", ComposerRules.sendFailureNotice(sessionError = null, failure = "Machine refused the message"))
     }
+
+    /** As the iPhone's `-SWCHardwareKeyboard YES|NO`: a UI test fixes the answer, anything else reads the phone. */
+    @Test fun aTestCanFixWhetherAHardwareKeyboardIsAttached() {
+        assertEquals(true, ComposerFocusPolicy.fixedHardwareKeyboard("yes"))
+        assertEquals(false, ComposerFocusPolicy.fixedHardwareKeyboard("no"))
+        assertNull(ComposerFocusPolicy.fixedHardwareKeyboard(null))
+        assertNull(ComposerFocusPolicy.fixedHardwareKeyboard("maybe"))
+    }
 }

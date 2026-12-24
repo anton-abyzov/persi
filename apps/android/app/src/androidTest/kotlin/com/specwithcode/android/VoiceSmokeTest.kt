@@ -62,7 +62,7 @@ class VoiceSmokeTest {
         }
         // The microphone is granted so the fake recorder starts without a system dialog.
         InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(app.packageName, android.Manifest.permission.RECORD_AUDIO)
-        return ActivityScenario.launch(Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_FIXTURE, "default"))
+        return ActivityScenario.launch(Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_FIXTURE, "default").putExtra(MainActivity.EXTRA_HARDWARE_KEYBOARD, "no"))
     }
 
     @After fun restoreParts() = onMain { app.graph.memoParts = MemoParts() }

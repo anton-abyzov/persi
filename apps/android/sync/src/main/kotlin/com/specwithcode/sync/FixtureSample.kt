@@ -7,6 +7,10 @@ import java.time.Instant
 
 /** Sample machines, projects, threads and transcripts for [FixtureEngine]. Shared with the iOS app. */
 internal object FixtureSample {
+    /** The next prompt a finished sample thread suggests, so the composer's suggestion chip has data. */
+    fun promptSuggestion(target: ChatTarget): String? =
+        if ((target as? ChatTarget.Thread)?.thread?.threadId == "t-dedupe") "Merge it and delete the branch" else null
+
     val modelChoices: List<ModelChoice> get() = FixtureModels.choices
 
     const val STUDIO = "env-studio-mac"

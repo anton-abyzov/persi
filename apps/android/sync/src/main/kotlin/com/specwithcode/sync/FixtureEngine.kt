@@ -782,6 +782,7 @@ class FixtureEngine(
                 machineOnline = online,
                 isStale = !online,
                 sendBlockedReason = if (online) null else "${machine?.label ?: "This machine"} is offline. You can send again when it reconnects.",
+                promptSuggestion = FixtureSample.promptSuggestion(target),
             )
             when (target) {
                 is ChatTarget.Aide, is ChatTarget.Project -> {

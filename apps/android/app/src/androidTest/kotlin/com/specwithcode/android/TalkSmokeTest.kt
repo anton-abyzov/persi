@@ -45,7 +45,7 @@ class TalkSmokeTest {
     private fun launch(link: String? = null, shortcut: Boolean = false, browser: Boolean = false): ActivityScenario<MainActivity> {
         // A new sample session per test: its sends, voice choices and turn start empty.
         onMain { app.graph.sessions.switchTo(EngineMode.Sample(FixtureScenario.Empty), persist = false) }
-        val intent = Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_FIXTURE, "default")
+        val intent = Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_FIXTURE, "default").putExtra(MainActivity.EXTRA_HARDWARE_KEYBOARD, "no")
         if (shortcut) intent.setClassName(app, com.specwithcode.android.app.DeepLink.SHORTCUT_ACTIVITY)
         if (browser) intent.addCategory(Intent.CATEGORY_BROWSABLE)
         if (link != null) intent.setAction(Intent.ACTION_VIEW).setData(Uri.parse(link))
