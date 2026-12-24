@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 
 import type {
   DesktopAccountClaimResult,
@@ -35,6 +36,8 @@ import { AccountChild } from "./AccountChild.ts";
 import { accountChildEnv } from "./accountChildMode.ts";
 import { othersMayStart, waitForAccountServerGone } from "./accountServerChecks.ts";
 import { AccountHub, type AccountProcess } from "./AccountHub.ts";
+import { readEnvironmentId, writeAccountMachineSeed } from "./accountMachineSeed.ts";
+import { makeAccountProcessOutput, type AccountProcessOutput } from "./accountProcessOutput.ts";
 import { loadAccountEntries, saveAccountEntries } from "./accountListFile.ts";
 import {
   accountWindowsShown,
@@ -49,6 +52,8 @@ const { logInfo, logWarning } = makeComponentLogger("desktop-accounts");
 
 /** How long another account's start waits for startup to find the main account's server. */
 const SERVER_KNOWN_WAIT_MS = 15_000;
+/** How long an exit waits for the rest of the process's error output. */
+const STDERR_DRAIN_MS = 500;
 
 /** A hold on new work in this process's own server, for an update that waits for idle. */
 export interface AccountIdleHold {
@@ -135,8 +140,20 @@ const make = Effect.gen(function* () {
   const context = yield* Effect.context<never>();
   const runSync = Effect.runSyncWith(context);
   const runPromise = Effect.runPromiseWith(context);
-  const log = (message: string, details: Readonly<Record<string, unknown>> = {}) =>
-    void runPromise(logInfo(message, { ...details }));
+  // Inside a span of its own, so the line reaches desktop.trace.ndjson: the trace logger
+  // drops a log with no span, and the layer's own span ended long ago.
+  const log = (
+    message: string,
+    details: Readonly<Record<string, unknown>> = {},
+    level?: "warning",
+  ) =>
+    void runPromise(
+      (level === "warning" ? logWarning : logInfo)(message, { ...details }).pipe(
+        Effect.withSpan("desktop.accounts.process", {
+          attributes: { account: details["account"] ?? null },
+        }),
+      ),
+    );
 
   let idleHold: AccountIdleHold | null = null;
   let signOutPending = false;
@@ -306,6 +323,19 @@ const make = Effect.gen(function* () {
   }
 
   const listPath = environment.path.join(environment.stateDir, "accounts.json");
+  const outputs = new Map<string, AccountProcessOutput>();
+  /** One file per account, so a restart appends to the same one. */
+  const outputOf = (id: string) => {
+    let output = outputs.get(id);
+    if (output === undefined) {
+      output = makeAccountProcessOutput({
+        filePath: environment.path.join(environment.logDir, `account-${id}.stderr.log`),
+        homeDir: NodeOS.homedir(),
+      });
+      outputs.set(id, output);
+    }
+    return output;
+  };
   const spawn = (input: {
     readonly id: string;
     readonly port: number;
@@ -321,11 +351,17 @@ const make = Effect.gen(function* () {
           baseDir: environment.baseDir,
           lookProfile: Electron.app.getPath("userData"),
         }) as NodeJS.ProcessEnv,
-        stdio: ["ignore", "ignore", "ignore", "ipc"],
+        stdio: ["ignore", "ignore", "pipe", "ipc"],
       },
     );
-    log("account process started", { account: input.id, pid: child.pid ?? null });
+    const output = outputOf(input.id);
+    output.started(child.pid ?? null);
+    // Always read, so a full pipe never blocks the process's own writes.
+    child.stderr?.on("data", (chunk: Buffer) => output.write(chunk));
+    child.stderr?.on("error", () => undefined);
     return {
+      pid: child.pid ?? null,
+      errorTail: () => output.tail(),
       send: (message) => {
         // The exit event is what reports a process that is gone.
         if (child.connected) child.send(message, () => undefined);
@@ -333,15 +369,34 @@ const make = Effect.gen(function* () {
       onMessage: (listener) => void child.on("message", listener),
       onExit: (listener) => {
         let ended = false;
-        const end = (code: number | null) => {
+        const end = (code: number | null, signal: NodeJS.Signals | null) => {
           if (ended) return;
           ended = true;
-          listener(code);
+          listener({ code, signal });
         };
-        child.once("exit", end);
+        // Node reports the exit before the pipe is drained, and the last lines are the ones
+        // that say why it ended: wait for them, briefly, then write out what is left.
+        child.once("exit", (code, signal) => {
+          const stderr = child.stderr;
+          const done = () => {
+            output.flush();
+            end(code, signal);
+          };
+          if (stderr === null || stderr.readableEnded || stderr.destroyed) return done();
+          const cap = setTimeout(done, STDERR_DRAIN_MS);
+          stderr.once("close", () => {
+            clearTimeout(cap);
+            done();
+          });
+        });
         // A process that could not start has no exit event.
-        child.once("error", () => {
-          if (child.pid === undefined) end(null);
+        child.once("error", (error: NodeJS.ErrnoException) => {
+          if (child.pid !== undefined) return;
+          log("account process could not start", {
+            account: input.id,
+            error: error.code ?? "spawn-failed",
+          });
+          end(null, null);
         });
       },
       kill: () => void child.kill("SIGKILL"),
@@ -396,6 +451,15 @@ const make = Effect.gen(function* () {
       },
     });
 
+  /** The main account's server keeps its state in the attached service's home, if any. */
+  const serverStateDir = async (id: string) => {
+    if (id !== "main")
+      return environment.path.join(accountHome(environment.baseDir, id), "userdata");
+    const attached = Option.getOrNull(await runPromise(localService.attached));
+    if (attached === null) return environment.stateDir;
+    return attached.stateDir ?? environment.path.join(attached.baseDir, "userdata");
+  };
+
   let hub: AccountHub | null = null;
   const entries = yield* Effect.promise(() =>
     loadAccountEntries(
@@ -416,6 +480,20 @@ const make = Effect.gen(function* () {
     pickPort,
     spawn,
     othersAllowed,
+    seedNewAccount: async ({ id, from }) => {
+      const source = await serverStateDir(from);
+      const fallback = from === "main" ? null : await serverStateDir("main");
+      const target = await serverStateDir(id);
+      // An account whose server never ran has nothing to copy: the main account's name then.
+      const written = await writeAccountMachineSeed({
+        sourceStateDir: source,
+        targetStateDir: target,
+      });
+      if (!written && fallback !== null) {
+        await writeAccountMachineSeed({ sourceStateDir: fallback, targetStateDir: target });
+      }
+    },
+    environmentIdOf: async (id) => readEnvironmentId(await serverStateDir(id)),
     own: {
       show: windows.show,
       hide: windows.hide,

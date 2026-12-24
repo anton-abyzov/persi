@@ -76,6 +76,9 @@ vi.mock("../../studio/fleet", () => ({
     refresh: vi.fn(),
   }),
 }));
+vi.mock("../../cloud/accountSwitcherSiblings", () => ({
+  useSameComputerAccounts: () => new Map(),
+}));
 vi.mock("../../confirmDialog", () => ({ requestConfirmDialog: runtime.confirm }));
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("./AddDeviceWithCodeRow", () => ({

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- Supervises processes with deadlines outside any Effect fiber.
+// @effect-diagnostics globalTimers:off globalDate:off -- Supervises processes with deadlines outside any Effect fiber.
 import type {
   DesktopAccountClaimResult,
   DesktopAccountProfile,
@@ -29,12 +29,21 @@ import {
   type HubMessage,
 } from "./hubProtocol.ts";
 
+/** How an account process ended. */
+export interface AccountProcessExit {
+  readonly code: number | null;
+  readonly signal: string | null;
+}
+
 /** One running account process, as far as the hub uses it. */
 export interface AccountProcess {
+  readonly pid?: number | null;
   readonly send: (message: HubMessage) => void;
   readonly onMessage: (listener: (raw: unknown) => void) => void;
-  readonly onExit: (listener: (code: number | null) => void) => void;
+  readonly onExit: (listener: (exit: AccountProcessExit) => void) => void;
   readonly kill: () => void;
+  /** The redacted end of its error output, for the trace line of an exit nobody asked for. */
+  readonly errorTail?: () => string;
 }
 
 export interface AccountHubDependencies {
@@ -65,13 +74,29 @@ export interface AccountHubDependencies {
     readonly windowsClosed: () => void;
     readonly quit: () => void;
   };
-  readonly log: (message: string, details?: Readonly<Record<string, unknown>>) => void;
+  /** Only ids, numbers, signal names and redacted output: never a path, env value or token. */
+  readonly log: (
+    message: string,
+    details?: Readonly<Record<string, unknown>>,
+    level?: "warning",
+  ) => void;
   /**
    * False while the main account's server is an older build that does not know other
    * accounts: its cleanup could stop their processes or delete their homes. Asked before
    * every start, so an updated service lets them start without an app restart. Omitted: true.
    */
   readonly othersAllowed?: () => Promise<boolean>;
+  /**
+   * Copies this computer's name, color and icon from the account the add came from into a
+   * new account's home, once. A failure never fails the add.
+   */
+  readonly seedNewAccount?: (input: {
+    readonly id: string;
+    readonly from: string;
+  }) => Promise<void>;
+  /** The environment id of an account's own server, null before it first ran. */
+  readonly environmentIdOf?: (id: string) => Promise<string | null>;
+  readonly now?: () => number;
   readonly limits?: Partial<typeof ACCOUNT_HUB_LIMITS>;
 }
 
@@ -85,14 +110,22 @@ export const ACCOUNT_HUB_LIMITS = {
   warmUpMs: 10_000,
   /** How often a refused start looks again at the main account's server. */
   serviceCheckMs: 15_000,
-  /** Crashes in a row before the hub leaves an account closed until it is opened again. */
+  /**
+   * Exits nobody asked for within `crashWindowMs` after which the hub leaves an account
+   * closed until the person chooses it or the app restarts. A clean code 0 counts too: a
+   * process that fails to start and quits by itself would otherwise loop.
+   */
   restarts: 3,
+  crashWindowMs: 10 * 60_000,
+  /** Relaunches the account asked for within `crashWindowMs` before it is left closed too. */
+  relaunches: 5,
 };
 
 interface RunningAccount {
   readonly process: AccountProcess;
   readonly ready: Promise<boolean>;
   readonly exited: Promise<void>;
+  readonly startedAt: number;
   placement: AccountWindowPlacement | null;
   unread: number;
   /** Set while this account's window waits for a sign-in link; the newest wins. */
@@ -124,7 +157,14 @@ export class AccountHub {
   private entries: AccountEntries;
   private readonly running = new Map<string, RunningAccount>();
   private readonly starting = new Map<string, Promise<RunningAccount | null>>();
-  private readonly crashes = new Map<string, number>();
+  /** When each account's process ended by itself, within the crash window. */
+  private readonly crashTimes = new Map<string, Array<number>>();
+  private readonly relaunchTimes = new Map<string, Array<number>>();
+  /** Left closed after repeated crashes; only the person's switch or an app restart clears it. */
+  private readonly crashed = new Set<string>();
+  private readonly environmentIds = new Map<string, string>();
+  /** Reads under way; true when another was asked for meanwhile. */
+  private readonly environmentReads = new Map<string, boolean>();
   private shownId: string;
   private switching: Promise<unknown> = Promise.resolve();
   private saving: Promise<void> = Promise.resolve();
@@ -143,6 +183,31 @@ export class AccountHub {
     // The account last used opens first, and nothing of another one shows before it.
     const last = findEntry(deps.initial, deps.initial.activeId);
     this.shownId = last !== undefined && last.profile !== null ? last.id : MAIN_ACCOUNT_ENTRY_ID;
+    for (const entry of deps.initial.entries) void this.learnEnvironmentId(entry.id);
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  /** Published so each window can tell this computer's other accounts in its machine list. */
+  private async learnEnvironmentId(id: string): Promise<void> {
+    const read = this.deps.environmentIdOf;
+    if (read === undefined) return;
+    // One read at a time per account; an ask meanwhile reads once more after it.
+    if (this.environmentReads.has(id)) {
+      this.environmentReads.set(id, true);
+      return;
+    }
+    this.environmentReads.set(id, false);
+    const environmentId = await read(id).catch(() => null);
+    const again = this.environmentReads.get(id) === true;
+    this.environmentReads.delete(id);
+    if (environmentId !== null && this.environmentIds.get(id) !== environmentId) {
+      this.environmentIds.set(id, environmentId);
+      this.publish();
+    }
+    if (again) await this.learnEnvironmentId(id);
   }
 
   get shown(): string {
@@ -164,6 +229,10 @@ export class AccountHub {
           entry.id === MAIN_ACCOUNT_ENTRY_ID
             ? this.ownUnread
             : (this.running.get(entry.id)?.unread ?? 0),
+        ...(this.crashed.has(entry.id) ? { stopped: "crashed" as const } : {}),
+        ...(this.environmentIds.has(entry.id)
+          ? { environmentId: this.environmentIds.get(entry.id)! }
+          : {}),
       })),
       canAdd: canAddEntry(this.entries),
       adding: id !== MAIN_ACCOUNT_ENTRY_ID && self?.profile === null,
@@ -208,6 +277,8 @@ export class AccountHub {
 
   /** Opens the account last used, then starts the other signed-in ones one at a time. */
   async restore(): Promise<void> {
+    // The hub was made before the app attached to its service, whose folder holds main's id.
+    void this.learnEnvironmentId(MAIN_ACCOUNT_ENTRY_ID);
     if (this.shownId !== MAIN_ACCOUNT_ENTRY_ID && (await this.reveal()) !== "ok") {
       await this.switchTo(MAIN_ACCOUNT_ENTRY_ID);
     }
@@ -217,7 +288,10 @@ export class AccountHub {
   async startSignedIn(delayMs = 0): Promise<void> {
     const waiting = listedEntries(this.entries).filter(
       (entry) =>
-        entry.id !== MAIN_ACCOUNT_ENTRY_ID && entry.signedIn && !this.running.has(entry.id),
+        entry.id !== MAIN_ACCOUNT_ENTRY_ID &&
+        entry.signedIn &&
+        !this.running.has(entry.id) &&
+        !this.crashed.has(entry.id),
     );
     // The window on screen comes first; the others start behind it.
     if (waiting.length > 0 && delayMs > 0) {
@@ -225,7 +299,9 @@ export class AccountHub {
     }
     for (const entry of waiting) {
       if (this.stopped) return;
-      if (findEntry(this.entries, entry.id)?.signedIn !== true) continue;
+      if (findEntry(this.entries, entry.id)?.signedIn !== true || this.crashed.has(entry.id)) {
+        continue;
+      }
       const account = await this.ensureRunning(entry.id);
       if (account !== null) await within(account.ready, this.limits.readyMs, false);
     }
@@ -235,9 +311,11 @@ export class AccountHub {
   async handle(from: string, request: AccountRequest): Promise<AccountResponse> {
     switch (request._tag) {
       case "switch":
+        // The person chose it: an account left closed after crashes gets another try.
+        this.clearCrashes(request.accountId);
         return { _tag: "switched", result: await this.switchTo(request.accountId) };
       case "add":
-        return { _tag: "switched", result: await this.add() };
+        return { _tag: "switched", result: await this.add(from) };
       case "claim":
         return {
           _tag: "claimed",
@@ -331,10 +409,25 @@ export class AccountHub {
     }
   }
 
-  private async add(): Promise<DesktopAccountSwitchResult> {
+  private clearCrashes(id: string): void {
+    this.crashTimes.delete(id);
+    this.relaunchTimes.delete(id);
+    if (this.crashed.delete(id)) this.publish();
+  }
+
+  private async add(from: string): Promise<DesktopAccountSwitchResult> {
     const added = addEntry(this.entries, this.deps.newId());
     if (added === null) return "full";
     if (!(await this.othersAllowed())) return "service-outdated";
+    // An add that reuses a home nobody signed in to is the person's choice too.
+    this.clearCrashes(added.id);
+    // Before its first start, so its server finds the copy when it opens.
+    await this.deps.seedNewAccount?.({ id: added.id, from }).catch((error: unknown) => {
+      this.deps.log("could not copy this computer's name to a new account", {
+        account: added.id,
+        error: error instanceof Error ? error.name : "unknown",
+      });
+    });
     await this.update(added.state);
     return this.switchTo(added.id);
   }
@@ -533,7 +626,14 @@ export class AccountHub {
       if (!this.mayStart(id)) return null;
       return this.supervise(id, this.deps.spawn({ id, port, shown: this.shownId === id }));
     } catch (error) {
-      this.deps.log("could not start an account process", { account: id, error: String(error) });
+      // The message can hold a path, and this line reaches the trace.
+      this.deps.log("could not start an account process", {
+        account: id,
+        error: error instanceof Error ? error.name : "unknown",
+        ...(typeof (error as { code?: unknown } | null)?.code === "string"
+          ? { code: (error as { code: string }).code }
+          : {}),
+      });
       return null;
     }
   }
@@ -550,6 +650,7 @@ export class AccountHub {
       process,
       ready: new Promise((resolve) => (markReady = resolve)),
       exited: new Promise((resolve) => (markExited = resolve)),
+      startedAt: this.now(),
       placement: null,
       unread: 0,
       waitingSince: null,
@@ -559,6 +660,7 @@ export class AccountHub {
       idle: null,
     };
     this.running.set(id, account);
+    this.deps.log("account process started", { account: id, pid: process.pid ?? null });
     process.onMessage((raw) => {
       const message = readChildMessage(raw);
       if (message === null) return;
@@ -566,9 +668,13 @@ export class AccountHub {
         case "ready":
           process.send({ _tag: "state", state: this.stateFor(id) });
           markReady(true);
+          // Its server has written its id by now, the first time included. Main's is read
+          // again too: the service the app attached to can have changed.
+          void this.learnEnvironmentId(id);
+          void this.learnEnvironmentId(MAIN_ACCOUNT_ENTRY_ID);
           return;
         case "shown":
-          this.crashes.delete(id);
+          // The crash count stays: a process that ends a minute after each open must stop.
           account.shown?.();
           return;
         case "placed":
@@ -595,22 +701,59 @@ export class AccountHub {
           return;
       }
     });
-    process.onExit((code) => {
+    process.onExit(({ code, signal }) => {
       if (this.running.get(id) === account) this.running.delete(id);
       markReady(false);
       markExited();
+      const expected = account.stopping || this.stopped;
+      const tail = expected ? "" : (process.errorTail?.() ?? "");
+      this.deps.log(
+        "account process ended",
+        {
+          account: id,
+          pid: process.pid ?? null,
+          code,
+          signal,
+          uptimeMs: this.now() - account.startedAt,
+          expected,
+          ...(tail === "" ? {} : { stderrTail: tail }),
+        },
+        expected ? undefined : "warning",
+      );
       if (account.unread > 0) this.publish();
-      if (account.stopping || this.stopped) return;
+      if (expected) return;
       this.recover(id, code);
     });
     return account;
+  }
+
+  /** Records one more exit in `times` and returns how many fall within the crash window. */
+  private countExit(times: Map<string, Array<number>>, id: string): number {
+    const now = this.now();
+    const kept = (times.get(id) ?? []).filter((at) => now - at < this.limits.crashWindowMs);
+    kept.push(now);
+    times.set(id, kept);
+    return kept.length;
   }
 
   /** An account process ended by itself: a relaunch it asked for, or a crash. */
   private recover(id: string, code: number | null): void {
     const wasShown = this.shownId === id;
     const relaunch = code === ACCOUNT_RELAUNCH_EXIT_CODE;
-    this.deps.log("account process ended", { account: id, code, relaunch });
+    const count = relaunch
+      ? this.countExit(this.relaunchTimes, id)
+      : this.countExit(this.crashTimes, id);
+    if (count >= (relaunch ? this.limits.relaunches : this.limits.restarts)) {
+      this.crashed.add(id);
+      this.deps.log(
+        "account process stopped after repeated exits",
+        { account: id, exits: count, relaunch, windowMs: this.limits.crashWindowMs },
+        "warning",
+      );
+      this.publish();
+      if (wasShown) void this.switchTo(MAIN_ACCOUNT_ENTRY_ID);
+      return;
+    }
     if (relaunch && wasShown) {
       void this.switchTo(id).then((result) => {
         if (result !== "ok") void this.switchTo(MAIN_ACCOUNT_ENTRY_ID);
@@ -618,12 +761,14 @@ export class AccountHub {
       return;
     }
     if (wasShown) void this.switchTo(MAIN_ACCOUNT_ENTRY_ID);
-    const crashes = relaunch ? 0 : (this.crashes.get(id) ?? 0) + 1;
-    this.crashes.set(id, crashes);
-    if (crashes > this.limits.restarts || findEntry(this.entries, id)?.signedIn !== true) return;
+    if (findEntry(this.entries, id)?.signedIn !== true) return;
     setTimeout(
       () => {
-        if (!this.stopped && findEntry(this.entries, id)?.signedIn === true) {
+        if (
+          !this.stopped &&
+          !this.crashed.has(id) &&
+          findEntry(this.entries, id)?.signedIn === true
+        ) {
           void this.ensureRunning(id);
         }
       },
@@ -633,6 +778,10 @@ export class AccountHub {
 
   /** Tells every window the list as it is now. */
   private publish(): void {
+    // An id not written yet (a first launch) is asked for again on the next change.
+    for (const entry of listedEntries(this.entries)) {
+      if (!this.environmentIds.has(entry.id)) void this.learnEnvironmentId(entry.id);
+    }
     this.deps.own.publish(this.stateFor(MAIN_ACCOUNT_ENTRY_ID));
     for (const [id, account] of this.running) {
       account.process.send({ _tag: "state", state: this.stateFor(id) });
