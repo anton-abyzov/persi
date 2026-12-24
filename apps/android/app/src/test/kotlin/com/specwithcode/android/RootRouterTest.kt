@@ -90,14 +90,56 @@ class RootRouterTest {
     @Test fun aSavedThreadThatIsGoneIsForgottenAndPersiOpens() = runTest {
         val (model, _) = fixture()
         val preferences = MemoryPhonePreferences()
-        val first = RootRouter(preferences, live = true)
-        first.coldStart(model.value, onHomeOnly = true)
-        first.save(RootPlace.of(ChatTarget.Thread(ThreadRef(FixtureOnePercy.STUDIO, "t-week")), null), model.value)
+        // A thread saved on its own, as a phone with no landing saves it.
+        com.specwithcode.sync.LastOpenedStore(preferences).save(com.specwithcode.sync.LastOpened(ChatTarget.Thread(ThreadRef(FixtureOnePercy.STUDIO, "t-week"))))
 
         val relaunch = RootRouter(preferences, live = true)
         val step = relaunch.coldStart(model.value, onHomeOnly = true, exists = { false })
         assertEquals(LandingStep.Go(ChatTarget.Aide(studio)), step)
         assertNull(relaunch.saved())
+    }
+
+    /**
+     * As the iPhone's `saveLastOpened`: a thread with no chat under it (opened from Home or a
+     * notification) is saved over the default landing, so the next launch opens Persi with the
+     * thread on top and Back leads to Persi, not to the Home list.
+     */
+    @Test fun aThreadOverHomeIsSavedOverTheDefaultLanding() = runTest {
+        val (model, _) = fixture()
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        router.coldStart(model.value, onHomeOnly = true)
+        val thread = ThreadRef(FixtureOnePercy.STUDIO, "t-week")
+        router.save(RootPlace.of(ChatTarget.Thread(thread), null), model.value)
+        val landing = com.specwithcode.sync.PersiRouting.defaultLanding(model.value.aide, model.value.projects)!!
+        assertEquals(com.specwithcode.sync.LastOpened(landing, thread), router.saved())
+    }
+
+    /**
+     * As the iPhone's restore: a saved chat whose machine has not listed its chats yet is kept
+     * for the next launch. The default landing shown meanwhile is not the person's navigation, so
+     * it does not overwrite it; going somewhere else does.
+     */
+    @Test fun theLandingShownForAChatNotListedYetKeepsItSaved() = runTest {
+        val (model, _) = fixture()
+        val preferences = MemoryPhonePreferences()
+        val kept = com.specwithcode.sync.LastOpened(ChatTarget.Project(ProjectRef(FixtureOnePercy.LAPTOP, "not-listed-yet")))
+        com.specwithcode.sync.LastOpenedStore(preferences).save(kept)
+        val state = model.value.copy(isLoading = false, unloadedShells = setOf(FixtureOnePercy.LAPTOP))
+        val saver = RootRouter.saver(preferences, live = true)
+        val router = RootRouter(preferences, live = true)
+        val step = router.coldStart(state, onHomeOnly = true)
+        assertIs<LandingStep.Go>(step)
+        assertNull(step.push)
+        router.save(null, state)
+        router.save(RootPlace(step.open), state)
+        assertEquals(kept, router.saved(), "the landing overwrote the place kept for the next launch")
+        // Through a rotation too.
+        val rotated = saver.restore(with(saver) { SaverScope { true }.save(router) }!!)!!
+        rotated.save(RootPlace(step.open), state)
+        assertEquals(kept, rotated.saved())
+        // The person going somewhere else is navigation, and it is saved.
+        rotated.save(RootPlace(ChatTarget.Aide(laptop)), state)
+        assertEquals(com.specwithcode.sync.LastOpened(ChatTarget.Aide(laptop)), rotated.saved())
     }
 
     @Test fun openingSomethingFirstKeepsTheSavedChatForTheNextLaunch() = runTest {

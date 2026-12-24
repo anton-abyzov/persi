@@ -138,6 +138,7 @@ class RootRouter(
     private fun snapshot(): ArrayList<Any?> = arrayListOf(
         landingPending, pendingRestore == null, showAllProjects, panes.name,
         chosenBeside?.environmentId, chosenBeside?.projectId,
+        keptUntilMoved?.let { LastOpenedStore.encode(LastOpened(it, null)) },
     )
 
     private fun restore(saved: List<Any?>) {
@@ -148,6 +149,7 @@ class RootRouter(
         val environment = saved.getOrNull(4) as? String
         val project = saved.getOrNull(5) as? String
         chosenBeside = if (environment != null && project != null) ProjectRef(environment, project) else null
+        keptUntilMoved = (saved.getOrNull(6) as? String)?.let { LastOpenedStore.decode(it)?.root }
     }
 
     companion object {
@@ -215,6 +217,9 @@ class RootRouter(
                     pendingRestore = null
                     if (step.store == PersiRouting.StoreAction.Forget) lastOpened.save(null)
                     val open = step.open ?: PersiRouting.landing(null, null, state, remembered)
+                    // The default landing is not the person's navigation: a place kept for the
+                    // next launch stays saved until they go somewhere else.
+                    if (step.store == PersiRouting.StoreAction.Keep && step.open == null) keptUntilMoved = open
                     landingPending = false
                     return if (open == null) LandingStep.Stay else LandingStep.Go(open, step.push)
                 }
@@ -243,10 +248,30 @@ class RootRouter(
     fun isRootChat(target: ChatTarget, overHome: Boolean): Boolean =
         live && !landingPending && overHome && target !is ChatTarget.Thread
 
-    /** Saves where the phone is ([place]; null on Home), never while the cold start still waits. */
+    /**
+     * The default landing shown in place of a saved chat whose machine has not listed its chats
+     * yet: that chat stays saved while the phone is still here, on the landing or on Home.
+     */
+    private var keptUntilMoved by mutableStateOf<ChatTarget?>(null)
+
+    /**
+     * Saves where the phone is ([place]; null on Home), never while the cold start still waits.
+     * A thread with no chat under it (opened from Home or a notification) stands over the default
+     * landing, as on the iPhone, where a thread is always pushed over a root chat.
+     */
     fun save(place: RootPlace?, state: AppState) {
         if (!live || landingPending || pendingRestore != null) return
-        lastOpened.save(place?.let { PersiRouting.lastOpenedToSave(it.root, it.threadOnTop, state) })
+        keptUntilMoved?.let { landed ->
+            if (place == null || place == RootPlace(landed)) return
+            keptUntilMoved = null
+        }
+        lastOpened.save(
+            place?.let {
+                val bareThread = (it.root as? ChatTarget.Thread)?.takeIf { _ -> it.threadOnTop == null }
+                if (bareThread != null) PersiRouting.lastOpenedToSave(null, bareThread.thread, state)
+                else PersiRouting.lastOpenedToSave(it.root, it.threadOnTop, state)
+            },
+        )
     }
 
     /** The saved place, for tests and a relaunch. */
