@@ -2,6 +2,13 @@ import type { Messages } from "./en";
 
 /** Japanese. "スレッド" for thread, "プロバイダー" for provider, "フォールバック" for fallback. */
 export const ja: Messages = {
+  "Check that Persi opens at sign-in.": "サインイン時に Persi が開くことを確認してください。",
+  "Keep the lid open if this Mac has one.": "ノート型 Mac の場合は蓋を開けたままにしてください。",
+  "Check whether macOS logs you out after inactivity.":
+    "操作しない状態が続くと macOS からログアウトされるか確認してください。",
+  "Caps Lock is on at {machine}.": "{machine} で Caps Lock がオンになっています。",
+  "Someone at {machine} must unlock it and allow this device to view the screen.":
+    "{machine} の前にいる人がロックを解除し、このデバイスからの画面の表示を許可する必要があります。",
   "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
     "このデバイスからの {machine} の操作期限が切れました。{machine} でロックを解除し、ここから操作をリクエストして、現地で「ロック解除を許可」にチェックを入れ「常に許可」を選んでください。",
   "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":

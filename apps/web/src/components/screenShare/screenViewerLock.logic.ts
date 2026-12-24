@@ -33,6 +33,7 @@ export interface ScreenViewerLockScreen {
   readonly picture: boolean;
   /** With `paused`: until when, epoch milliseconds on the machine's clock. */
   readonly pausedUntil?: number;
+  readonly capsLock?: true;
 }
 
 type LiveState = Extract<ScreenShareSessionState, { readonly phase: "live" }>;
@@ -67,6 +68,7 @@ export const screenViewerLockOf = (
     lockScreen: {
       state: known,
       picture: sent.picture === true,
+      ...(sent.capsLock ? { capsLock: true as const } : {}),
       ...(known === "paused" && sent.pausedUntil !== undefined
         ? { pausedUntil: sent.pausedUntil }
         : {}),
@@ -218,10 +220,12 @@ export const screenViewerLockWords = (
     case "busy":
       return { title, status: "Unlocking {machine}…" };
     case "too_soon":
+      if (lock.capsLock) return { title, status: "Caps Lock is on at {machine}." };
       return lock.state === "still_locked"
         ? { title, status: "{machine} is still locked. Try again in a few seconds." }
         : { title, status: "Wait a few seconds before the next try." };
     default:
+      if (lock.capsLock) return { title, status: "Caps Lock is on at {machine}." };
       return lock.state === "still_locked"
         ? { title, status: "{machine} is still locked. Check the password and try again." }
         : { title, status: "Enter the login password for {machine}." };

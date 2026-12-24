@@ -34,7 +34,7 @@ interface ConsentOwner {
   goLive(session: Session): void;
   sendControl(session: Session, state: ScreenShareControlState): void;
   sendState(session: Session, state: ScreenShareSessionState): void;
-  end(session: Session, reason: ScreenShareEndReason): void;
+  end(session: Session, reason: ScreenShareEndReason, why?: "locked_no_grant"): void;
   start(session: Session, unlock: boolean): Promise<void>;
   changed(thumbprint: string, on: boolean): void;
 }
@@ -220,6 +220,9 @@ export class ScreenShareConsent {
       session.outcome = "allowed_by_grant";
       return this.owner.goLive(session);
     }
+    // Proof succeeded, but nobody has seen a prompt. Stay in proof so there is no strike.
+    if (this.deps.capture.lockState?.() === "locked")
+      return this.owner.end(session, "denied", "locked_no_grant");
     session.phase = "prompt";
     const expiresAt = this.deps.now() + SCREEN_SHARE_PROMPT_MS;
     session.cancelStage = this.deps.after(SCREEN_SHARE_PROMPT_MS, () =>

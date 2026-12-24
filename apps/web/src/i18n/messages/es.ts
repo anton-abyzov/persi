@@ -2,6 +2,13 @@ import type { Messages } from "./en";
 
 /** Spanish (neutral). "Hilo" for thread, "proveedor" for provider, "respaldo" for fallback. */
 export const es: Messages = {
+  "Check that Persi opens at sign-in.": "Comprueba que Persi se abre al iniciar sesión.",
+  "Keep the lid open if this Mac has one.": "Si este Mac tiene tapa, déjala abierta.",
+  "Check whether macOS logs you out after inactivity.":
+    "Comprueba si macOS cierra tu sesión por inactividad.",
+  "Caps Lock is on at {machine}.": "Bloq Mayús está activado en {machine}.",
+  "Someone at {machine} must unlock it and allow this device to view the screen.":
+    "Alguien en {machine} debe desbloquear el equipo y permitir que este dispositivo vea la pantalla.",
   "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
     "El permiso para controlar {machine} desde este dispositivo caducó. Con {machine} desbloqueado, solicita el control desde aquí y elige allí Permitir siempre con Puede desbloquear marcado.",
   "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":

@@ -5,6 +5,13 @@ import type { Messages } from "./en";
  * provider, "fallback" for fallback. Both machine nouns (Mac, computador) are masculine.
  */
 export const pt: Messages = {
+  "Check that Persi opens at sign-in.": "Verifique se o Persi abre ao iniciar sessão.",
+  "Keep the lid open if this Mac has one.": "Se este Mac tiver tampa, deixe-a aberta.",
+  "Check whether macOS logs you out after inactivity.":
+    "Verifique se o macOS encerra sua sessão por inatividade.",
+  "Caps Lock is on at {machine}.": "Caps Lock está ativado em {machine}.",
+  "Someone at {machine} must unlock it and allow this device to view the screen.":
+    "Alguém precisa desbloquear {machine} no local e permitir que este dispositivo veja a tela.",
   "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
     "O controle de {machine} por este dispositivo expirou. Com {machine} desbloqueado, solicite o controle daqui e escolha lá Sempre permitir com Pode desbloquear marcado.",
   "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":

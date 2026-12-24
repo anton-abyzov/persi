@@ -77,7 +77,11 @@ export const SCREEN_VIEWER_CLOSE_SIGNED_OUT = 4401;
 
 /** Why a view is over, when the machine did not say so in its own words. */
 export type ScreenViewerEnd =
-  | { readonly kind: "reason"; readonly reason: ScreenShareEndReason }
+  | {
+      readonly kind: "reason";
+      readonly reason: ScreenShareEndReason;
+      readonly why?: "locked_no_grant";
+    }
   /** The machine answered with another key than the one saved on this device. */
   | { readonly kind: "machine_key_changed" }
   /** The server named a different machine than the one whose card was pressed. */
@@ -510,7 +514,11 @@ function onState(
   const { phase } = model;
   switch (state.phase) {
     case "ended":
-      return ended(model, { kind: "reason", reason: state.reason });
+      return ended(model, {
+        kind: "reason",
+        reason: state.reason,
+        ...(state.why ? { why: state.why } : {}),
+      });
     case "waiting_for_approval":
       return phase.kind === "connecting"
         ? stay({ ...model, phase: { kind: "waiting_for_approval" } })
@@ -1093,7 +1101,10 @@ export const screenViewerEndWords = (
           end.reason === "viewer_ended" || end.reason === "stopped_at_machine"
             ? "The view has ended"
             : "The screen is not being shown",
-        detail: REASON_WORDS[end.reason],
+        detail:
+          end.why === "locked_no_grant"
+            ? "Someone at {machine} must unlock it and allow this device to view the screen."
+            : REASON_WORDS[end.reason],
       };
     case "machine_key_changed":
       return {

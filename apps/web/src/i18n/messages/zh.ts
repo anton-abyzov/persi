@@ -2,6 +2,13 @@ import type { Messages } from "./en";
 
 /** Simplified Chinese. "会话" for thread, "提供方" for provider, "备用模型" for fallback. */
 export const zh: Messages = {
+  "Check that Persi opens at sign-in.": "检查 Persi 是否在登录时打开。",
+  "Keep the lid open if this Mac has one.": "如果是 Mac 笔记本电脑，请保持机盖打开。",
+  "Check whether macOS logs you out after inactivity.":
+    "检查 macOS 是否会在闲置一段时间后自动将你登出。",
+  "Caps Lock is on at {machine}.": "{machine} 已开启大写锁定。",
+  "Someone at {machine} must unlock it and allow this device to view the screen.":
+    "需要有人在 {machine} 旁解锁并允许此设备查看屏幕。",
   "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
     "此设备对 {machine} 的控制权限已到期。请在 {machine} 上解锁后，从这里请求控制，然后在该机上勾选“可解锁”并选择“始终允许”。",
   "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":

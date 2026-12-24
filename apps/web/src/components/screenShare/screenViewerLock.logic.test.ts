@@ -436,3 +436,20 @@ describe("away details from the host", () => {
     expect(screenViewerUnlockExpiry(step(start(false).model, state(grant)).model, now)).toBeNull();
   });
 });
+
+it("distinguishes a missing view grant on a locked host and a Caps Lock refusal", () => {
+  const ended = step(
+    start().model,
+    state({ phase: "ended", reason: "denied", why: "locked_no_grant" }),
+  ).model;
+  expect(ended.phase).toMatchObject({
+    kind: "ended",
+    end: { kind: "reason", why: "locked_no_grant" },
+  });
+  const model = control(start().model);
+  const atLock = step(
+    model,
+    state({ ...live, lockScreen: { state: "locked", picture: false, capsLock: true } }),
+  ).model;
+  expect(screenViewerLockWords(atLock, now)?.status).toBe("Caps Lock is on at {machine}.");
+});

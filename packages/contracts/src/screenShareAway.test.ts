@@ -5,6 +5,7 @@ import {
   ScreenShareControlState,
   ScreenShareDisplay,
   ScreenShareControlReason,
+  ScreenShareEndReason,
 } from "./screenShare.ts";
 
 it("old readers discard optional details without losing the session or control reason", () => {
@@ -26,4 +27,11 @@ it("old readers discard optional details without losing the session or control r
   expect(Schema.decodeUnknownSync(ScreenShareControlState)(refused)).toEqual(refused);
   expect(Schema.decodeUnknownSync(oldLive)(next)).toEqual(live);
   expect(Schema.decodeUnknownSync(oldViewing)(refused)).toEqual(viewing);
+});
+
+it("keeps the old end reason for readers without locked refusal detail", () => {
+  const old = Schema.Struct({ phase: Schema.Literal("ended"), reason: ScreenShareEndReason });
+  const value = { phase: "ended", reason: "denied", why: "locked_no_grant" };
+  expect(Schema.decodeUnknownSync(ScreenShareSessionState)(value)).toEqual(value);
+  expect(Schema.decodeUnknownSync(old)(value)).toEqual({ phase: "ended", reason: "denied" });
 });

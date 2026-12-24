@@ -5,6 +5,13 @@ import type { Messages } from "./en";
  * fallback. Both machine nouns (Mac, poste) are masculine and take "ce".
  */
 export const fr: Messages = {
+  "Check that Persi opens at sign-in.": "Vérifiez que Persi s’ouvre à la connexion.",
+  "Keep the lid open if this Mac has one.": "Si ce Mac a un capot, laissez-le ouvert.",
+  "Check whether macOS logs you out after inactivity.":
+    "Vérifiez si macOS ferme votre session en cas d’inactivité.",
+  "Caps Lock is on at {machine}.": "Le verrouillage des majuscules est activé sur {machine}.",
+  "Someone at {machine} must unlock it and allow this device to view the screen.":
+    "Quelqu’un doit déverrouiller {machine} sur place et autoriser cet appareil à voir l’écran.",
   "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
     "Le contrôle de {machine} depuis cet appareil a expiré. Une fois {machine} déverrouillé sur place, demandez le contrôle ici et choisissez sur place Toujours autoriser en cochant Peut déverrouiller.",
   "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":

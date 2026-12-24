@@ -998,6 +998,7 @@ export const ScreenShareSessionState = Schema.Union([
       Schema.Struct({
         state: Schema.String,
         picture: Schema.Boolean,
+        capsLock: Schema.optionalKey(Schema.Literal(true)),
         pausedUntil: Schema.optionalKey(Schema.Number),
       }),
     ),
@@ -1009,7 +1010,11 @@ export const ScreenShareSessionState = Schema.Union([
     relock: Schema.optionalKey(Schema.Literals(["armed", "failed"])),
   }),
   Schema.Struct({ phase: Schema.Literal("locked") }),
-  Schema.Struct({ phase: Schema.Literal("ended"), reason: ScreenShareEndReason }),
+  Schema.Struct({
+    phase: Schema.Literal("ended"),
+    reason: ScreenShareEndReason,
+    why: Schema.optionalKey(Schema.Literal("locked_no_grant")),
+  }),
 ]);
 export type ScreenShareSessionState = typeof ScreenShareSessionState.Type;
 

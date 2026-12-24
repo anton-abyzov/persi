@@ -600,7 +600,10 @@ export function ScreenViewerView({
                   ) : null}
                   <h3 className="text-sm font-semibold">{tx(endWords.title, { machine })}</h3>
                   <p className="mt-1.5 text-sm text-muted-foreground">
-                    {tx(endWords.detail, { machine })}
+                    {endWords.detail ===
+                    "Someone at {machine} must unlock it and allow this device to view the screen."
+                      ? t(endWords.detail, { machine })
+                      : tx(endWords.detail, { machine })}
                   </p>
                   <div className="mt-4 flex flex-wrap justify-center gap-2">
                     {end.kind === "machine_key_changed" ? (

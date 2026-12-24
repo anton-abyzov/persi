@@ -10,6 +10,13 @@ export type PluralMessage = Readonly<Partial<Record<Intl.LDMLPluralRule, string>
 export type Message = string | PluralMessage;
 
 export const en = {
+  "Check that Persi opens at sign-in.": "Check that Persi opens at sign-in.",
+  "Keep the lid open if this Mac has one.": "Keep the lid open if this Mac has one.",
+  "Check whether macOS logs you out after inactivity.":
+    "Check whether macOS logs you out after inactivity.",
+  "Caps Lock is on at {machine}.": "Caps Lock is on at {machine}.",
+  "Someone at {machine} must unlock it and allow this device to view the screen.":
+    "Someone at {machine} must unlock it and allow this device to view the screen.",
   "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
     "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.",
   "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":
