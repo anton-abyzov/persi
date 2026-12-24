@@ -3158,6 +3158,17 @@ export function makeOpenCodeAdapterV2(
                 );
                 if (resumed !== null) return resumed;
               }
+              const replaced = threadInput.replacedNativeThreadRef?.nativeId;
+              if (replaced != null && threadInput.existingProviderThread !== undefined)
+                yield* lowering.windDownReplaced({
+                  providerThreadId: threadInput.existingProviderThread.id,
+                  replacedSessionId: replaced,
+                  runtimePolicy: threadInput.runtimePolicy,
+                  getSession: (id) =>
+                    sdkCall("session.get", { sessionID: id }, () =>
+                      client.session.get({ sessionID: id }),
+                    ).pipe(Effect.map((response) => unwrapData("session.get", response))),
+                });
               // No title: OpenCode generates one from the first prompt only when
               // session.create leaves it unset (SessionPrompt.ensureTitle).
               const response = yield* sdkCall(
@@ -3797,6 +3808,14 @@ export function makeOpenCodeAdapterV2(
                   }),
               );
               const nativeSession = unwrapData("session.fork", response);
+              // The fork is marked loaded, so no resume checks it: write the
+              // target's rules, as a rewind does.
+              const permission = openCodePermissionRules(
+                forkInput.runtimePolicy ?? input.runtimePolicy,
+              );
+              yield* sdkCall("session.update", { sessionID: nativeSession.id }, () =>
+                client.session.update({ sessionID: nativeSession.id, permission }),
+              );
               const forkedAt = yield* DateTime.now;
               const providerThread = makeProviderThread({
                 idAllocator,

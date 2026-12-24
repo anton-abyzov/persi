@@ -1110,8 +1110,10 @@ function makeLocalCommandHarness(input: {
         ),
   );
   const fallbackEnsureThread = vi.fn(
-    (_input: { readonly existingProviderThread?: { readonly nativeThreadRef: unknown } }) =>
-      Effect.succeed(providerThread),
+    (_input: {
+      readonly existingProviderThread?: { readonly nativeThreadRef: unknown };
+      readonly replacedNativeThreadRef?: { readonly nativeId: string } | null;
+    }) => Effect.succeed(providerThread),
   );
   const resumeFallbackSession = {
     driver: providerThread.driver,
@@ -1871,6 +1873,10 @@ effectIt.effect(
       expect(
         full.fallbackEnsureThread.mock.calls[0]?.[0].existingProviderThread?.nativeThreadRef,
       ).toBeNull();
+      // The skipped resume still names the session it replaces (AC-06).
+      expect(full.fallbackEnsureThread.mock.calls[0]?.[0].replacedNativeThreadRef?.nativeId).toBe(
+        "native-resume-thread",
+      );
 
       // A session with room is resumed as before.
       const roomy = makeLocalCommandHarness({

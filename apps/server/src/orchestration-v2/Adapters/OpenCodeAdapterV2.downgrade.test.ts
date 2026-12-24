@@ -74,9 +74,15 @@ const openLowering = Effect.fn("openLowering")(function* (input: {
   readonly sessionRules: PermissionRuleset | undefined;
   readonly turnPolicy: ProviderAdapterV2RuntimePolicy;
   readonly children?: ReadonlyArray<string>;
+  readonly abortFails?: boolean;
 }) {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
-  const calls = { create: [] as Array<unknown>, abort: [] as Array<string>, fork: 0 };
+  const calls = {
+    create: [] as Array<unknown>,
+    abort: [] as Array<string>,
+    update: [] as Array<unknown>,
+    fork: 0,
+  };
   const sessions = new Map<string, PermissionRuleset | undefined>([
     [OLD_SESSION, input.sessionRules],
   ]);
@@ -116,7 +122,12 @@ const openLowering = Effect.fn("openLowering")(function* (input: {
       }),
       abort: async ({ sessionID }: { sessionID: string }) => {
         calls.abort.push(sessionID);
+        if (input.abortFails === true) throw new Error("abort timed out");
         return { data: true };
+      },
+      update: async (body: { sessionID: string; permission?: PermissionRuleset }) => {
+        calls.update.push(body);
+        return { data: nativeSession(body.sessionID) };
       },
       messages: async () => ({ data: [] }),
       fork: async () => {
@@ -176,13 +187,14 @@ const openLowering = Effect.fn("openLowering")(function* (input: {
       modelSelection,
       runtimePolicy: input.turnPolicy,
     });
-  /** The fallback after a failed resume: the same row, without its native ref. */
+  /** The fallback after a failed or skipped resume: the same row, without its native ref. */
   const replace = () =>
     runtime.ensureThread({
       threadId,
       modelSelection,
       runtimePolicy: input.turnPolicy,
       existingProviderThread: { ...row, nativeThreadRef: null },
+      replacedNativeThreadRef: row.nativeThreadRef,
     });
   /** A `/compact` turn: it ends without native events. Returns its system notices. */
   const noticesOfTurn = (providerThread: OrchestrationV2ProviderThread, ordinal: number) =>
@@ -265,27 +277,30 @@ describe("OpenCode 1.x session after its thread's mode changes", () => {
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 
-  it.effect("refuses an Auto-accept edits session for Supervised but keeps it for Auto", () =>
-    Effect.gen(function* () {
-      const supervised = yield* openLowering({
-        suffix: "edits-to-supervised",
-        sessionRules: rulesOf("auto-accept-edits"),
-        turnPolicy: policy("approval-required"),
-      });
-      assert.isTrue(Exit.isFailure(yield* Effect.exit(supervised.resume())));
+  it.effect(
+    "refuses an Auto-accept edits session for Supervised and Auto, keeps it for Full access",
+    () =>
+      Effect.gen(function* () {
+        // OpenCode 1.x has no reviewer for Auto: its rules ask before every edit.
+        for (const mode of ["approval-required", "auto"] as const) {
+          const lowered = yield* openLowering({
+            suffix: `edits-to-${mode}`,
+            sessionRules: rulesOf("auto-accept-edits"),
+            turnPolicy: policy(mode),
+          });
+          const resumed = yield* Effect.exit(lowered.resume());
+          assert.isTrue(Exit.isFailure(resumed), `${mode} resumed the Auto-accept edits session`);
+        }
 
-      // Auto ranks above Auto-accept edits even though its rules allow no edit.
-      for (const mode of ["auto", "full-access"] as const) {
         const raised = yield* openLowering({
-          suffix: `edits-to-${mode}`,
+          suffix: "edits-to-full-access",
           sessionRules: rulesOf("auto-accept-edits"),
-          turnPolicy: policy(mode),
+          turnPolicy: policy("full-access"),
         });
         const resumed = yield* raised.resume();
         assert.equal(resumed.nativeThreadRef?.nativeId, OLD_SESSION);
         assert.deepEqual(raised.calls.create, []);
-      }
-    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+      }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 
   it.effect("keeps the session on a raise, on the same mode and between Auto and Supervised", () =>
@@ -355,6 +370,10 @@ describe("OpenCode 1.x session after its thread's mode changes", () => {
       assert.equal(fork.nativeThreadRef?.nativeId, "ses_fork_1");
       assert.deepEqual(harness.calls.create, []);
       assert.deepEqual(harness.calls.abort, []);
+      assert.deepEqual(
+        harness.calls.update.map((call) => (call as { sessionID: string }).sessionID),
+        ["ses_fork_1"],
+      );
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 
@@ -416,6 +435,87 @@ describe("OpenCode 1.x session after its thread's mode changes", () => {
       });
       assert.isTrue(Exit.isFailure(yield* Effect.exit(harness.resume())));
       assert.deepEqual(harness.calls.abort, ["ses_task_child"]);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("writes the target thread's rules on a native fork", () =>
+    Effect.gen(function* () {
+      // A fork is marked loaded, so no resume checks it before its first turn.
+      const harness = yield* openLowering({
+        suffix: "fork-rules",
+        sessionRules: rulesOf("full-access"),
+        turnPolicy: policy("approval-required"),
+      });
+      const fork = yield* harness.runtime.forkThread({
+        sourceProviderThread: harness.row,
+        targetThreadId: ThreadId.make("thread-opencode-fork-rules"),
+        runtimePolicy: policy("approval-required"),
+      });
+      assert.deepEqual(harness.calls.update, [
+        { sessionID: fork.nativeThreadRef?.nativeId, permission: rulesOf("approval-required") },
+      ]);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("stops the old session's tasks and notes it when the turn start skips the resume", () =>
+    Effect.gen(function* () {
+      // A full session, an uncertain handoff or an idle coordinator go
+      // straight to a fresh session without resumeThread.
+      const harness = yield* openLowering({
+        suffix: "skipped-resume",
+        sessionRules: rulesOf("full-access"),
+        turnPolicy: policy("approval-required"),
+        children: ["ses_task_child"],
+      });
+      const replacement = yield* harness.replace();
+      assert.equal(replacement.nativeThreadRef?.nativeId, "ses_new_1");
+      assert.deepEqual(harness.calls.abort, ["ses_task_child"]);
+      assert.equal((yield* harness.noticesOfTurn(replacement, 1)).length, 1);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("stops the old session's tasks once when a refused resume falls back", () =>
+    Effect.gen(function* () {
+      const harness = yield* openLowering({
+        suffix: "refused-then-replaced",
+        sessionRules: rulesOf("full-access"),
+        turnPolicy: policy("approval-required"),
+        children: ["ses_task_child"],
+      });
+      yield* Effect.exit(harness.resume());
+      yield* harness.replace();
+      assert.deepEqual(harness.calls.abort, ["ses_task_child"]);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("leaves the old session's tasks alone when a skipped resume was not a lowering", () =>
+    Effect.gen(function* () {
+      const harness = yield* openLowering({
+        suffix: "skipped-same-mode",
+        sessionRules: rulesOf("full-access"),
+        turnPolicy: policy("full-access"),
+        children: ["ses_task_child"],
+      });
+      const replacement = yield* harness.replace();
+      assert.deepEqual(harness.calls.abort, []);
+      assert.deepEqual(yield* harness.noticesOfTurn(replacement, 1), []);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("says the old session's tasks may still run when stopping them failed", () =>
+    Effect.gen(function* () {
+      const harness = yield* openLowering({
+        suffix: "abort-fails",
+        sessionRules: rulesOf("full-access"),
+        turnPolicy: policy("approval-required"),
+        children: ["ses_task_child"],
+        abortFails: true,
+      });
+      yield* Effect.exit(harness.resume());
+      const replacement = yield* harness.replace();
+      const [notice] = yield* harness.noticesOfTurn(replacement, 1);
+      assert.include(notice, "could not be stopped and may still be running");
+      assert.notInclude(notice ?? "", "were stopped");
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 });
