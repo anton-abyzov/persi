@@ -100,3 +100,93 @@ class ProjectOriginTest {
         assertFalse(ProjectOrigin.isAutomatedWorkspaceRoot("/Users/x/Projects/sw-easychamp"))
     }
 }
+
+class ProjectWorkspaceErrorTextTest {
+    private fun error(vararg fields: Pair<String, String>): ServerError = ServerError.from(
+        listOf(RpcCause.Fail(obj("_tag" to JsonPrimitive("ProjectWorkspaceError"), *fields.map { it.first to JsonPrimitive(it.second) }.toTypedArray()))),
+    )
+
+    @Test fun showsTheReasonTheServerSent() {
+        val refused = error("code" to "provider_unavailable", "detail" to "Copilot is not installed on this machine.")
+        assertEquals(ServerError.Kind.ProjectWorkspace("provider_unavailable"), refused.kind)
+        assertEquals("Copilot is not installed on this machine.", refused.message)
+    }
+
+    @Test fun aServerWithoutDetailStillGetsASentence() {
+        val refused = error("code" to "provider_unavailable")
+        assertTrue(refused.message.startsWith("The coordinator's model can't run on that machine."))
+        assertFalse(refused.message.contains("provider_unavailable"))
+    }
+}
+
+class ActiveWorkPhraseTest {
+    private fun work(label: String, kind: String? = null) = ActiveWork(label, java.time.Instant.EPOCH, kind = kind)
+
+    /** A row never shows the raw command line or prompt, only what kind of step it is. */
+    @Test fun eachKindHasItsPhrase() {
+        assertEquals("Running a command", work("pnpm test --filter x", "command").phrase)
+        assertEquals("Using a tool", work("mcp__x__y", "tool").phrase)
+        assertEquals("Waiting on a subagent", work("Review the diff", "subagent").phrase)
+        assertEquals("Waiting on another thread", work("thr_9", "thread").phrase)
+        assertEquals("Waiting on a delegated task", work("Port the tests", "task").phrase)
+    }
+
+    /** An older machine sends no kind, but its fixed labels still name one. */
+    @Test fun olderMachinesFixedLabelsNameTheirKind() {
+        assertEquals("Waiting on another thread", work("another thread").phrase)
+        assertEquals("Waiting on a delegated task", work("a delegated task").phrase)
+        assertEquals("Waiting on a subagent", work("a subagent").phrase)
+        assertEquals("Using a tool", work("a tool").phrase)
+        assertEquals("Using a tool", work("rm -rf build").phrase)
+    }
+
+    @Test fun anUnknownKindFallsBackToTheLabel() {
+        assertEquals("Waiting on a subagent", work("a subagent", "hologram").phrase)
+        assertEquals("Using a tool", work("whatever", "hologram").phrase)
+    }
+}
+
+class OpeningChoicesTest {
+    private val options = listOf(
+        UserInputQuestion.Option("Alpha", "Reachable.", value = "a", recommended = true),
+        UserInputQuestion.Option("Beta", "Reachable.", recommended = true),
+        UserInputQuestion.Option("Gamma", "Stays off."),
+    )
+
+    private fun question(multiSelect: Boolean? = null, required: Boolean? = null) =
+        UserInputQuestion(id = "q", question = "Which?", options = options, multiSelect = multiSelect, required = required)
+
+    @Test fun onlyAnOptionalMultiSelectOpensWithItsRecommendedOptionsTicked() {
+        assertEquals(listOf("a", "Beta"), question(multiSelect = true, required = false).openingChoices)
+        // Recommended is only a label on every other card: a first tap ticks what was tapped.
+        assertTrue(question(multiSelect = true).openingChoices.isEmpty())
+        assertTrue(question(multiSelect = true, required = true).openingChoices.isEmpty())
+        assertTrue(question(required = false).openingChoices.isEmpty())
+    }
+}
+
+class SearchThreadsWireTest {
+    @Test fun shortOrOversizedQueriesKeepTheServerBounds() {
+        assertNull(SearchThreadsInput.query(" a "))
+        assertEquals("ci", SearchThreadsInput.query("ci"))
+        assertEquals(200, SearchThreadsInput.query("x".repeat(250))?.length)
+        assertEquals("the thread", SearchThreadsInput.query("  the thread  "))
+    }
+
+    /** A malformed match is dropped, not the whole answer. */
+    @Test fun aMatchThisBuildCannotReadIsDropped() {
+        val result = decodeJSON<SearchThreadsResult>(
+            """{"matches":[{"threadId":"thr_9","projectId":"p1","source":"user","snippet":"Fixed the iPhone push alerts","messageCreatedAt":"2026-12-02T10:00:00.000Z"},{"threadId":"thr_8","source":"assistant"},null]}""",
+        )
+        assertEquals(
+            listOf(SearchThreadsResult.Match("thr_9", "Fixed the iPhone push alerts", WireDates.parse("2026-12-02T10:00:00.000Z"))),
+            result.matches,
+        )
+        assertTrue(decodeJSON<SearchThreadsResult>("{}").matches.isEmpty())
+        assertTrue(decodeJSON<SearchThreadsResult>("""{"matches":"soon"}""").matches.isEmpty())
+    }
+
+    @Test fun inputEncodesQueryAndLimit() {
+        assertEquals(obj("query" to JsonPrimitive("push alerts"), "limit" to JsonPrimitive(30)), encodeToJSON(SearchThreadsInput("push alerts")))
+    }
+}
