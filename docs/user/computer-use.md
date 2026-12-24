@@ -201,12 +201,17 @@ step that needs your approval still asks you.
 
 ### Set it up
 
-Everything you need is set up in this one window, in five steps: welcome,
-model, access, voice and the summary. Nothing opens Settings.
+Everything you need is set up in this one window. It shows only the steps that
+still need you. On a Mac where Codex is signed in with ChatGPT and access is
+allowed, that is one click on **Turn on Persi Jarvis** and one on **Agree**.
+Otherwise it asks for a model or for access first. Nothing opens Settings.
 
 1. Select **Turn on Persi Jarvis** or **Continue**. A setup that already has a
    model goes straight to the summary, or to access when macOS took some away.
-2. Choose a model.
+2. Choose a model, if the window asks. A ChatGPT plan that works is chosen for
+   you with its recommended model and speed, and the summary names it with
+   **Change** beside it. A plan at its limit, or one that is not ready, shows
+   this page instead. A choice that bills an API key is never made for you.
    - **Your ChatGPT plan** needs no API key. It plans through Codex, signed in
      with ChatGPT, and uses your ChatGPT plan allowance, shared by ChatGPT
      and Codex, never bought credits.
@@ -314,7 +319,9 @@ model, access, voice and the summary. Nothing opens Settings.
    reopen**. If Accessibility cannot watch for Esc, a **Stop keys** row asks
    for Input Monitoring.
 
-4. Press **Control+Option+H** on the voice page to test the talk shortcut.
+4. On the summary, select **Change** beside **Voice** for the talk shortcut,
+   speech to text and spoken replies. Setup works without opening it. Press
+   **Control+Option+H** there to test the talk shortcut.
    The keys light up as you hold them. **Shortcut works** confirms the test.
    While setup is open, the shortcut cannot start a session or turn on the
    microphone. If another app uses the shortcut, select **Change** and
@@ -704,6 +711,12 @@ A message for the Persi assistant opens in the bar too. Edit it, then click
 **Send**. A message for a project shows as it will be sent. You can send or
 cancel it, not change it. A request you were typing waits under the section and
 comes back after your answer.
+
+If the assistant has a question, the bar says it with its choices. Say or type
+your answer within 2 minutes. It opens in the bar the same way, and only
+**Send** sends it. **Cancel** leaves the question in the assistant's chat, and
+what you say next is an ordinary request. Approvals, forms and questions about
+payments, messages or secrets are answered in the chat.
 
 ### Choose the model and speed in the bar
 
@@ -1145,8 +1158,7 @@ PC](#limits-on-a-pc) lists.
 
 ### Set it up on a PC
 
-Setup has the same five steps as on a Mac: welcome, model, access, voice
-and the summary. On a PC the access step shows four rows:
+Setup shows only the steps that still need you, as on a Mac. On a PC the access step shows four rows:
 
 | Row                | What it says                                                                       | What you do                                                                                                                                                    |
 | ------------------ | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
