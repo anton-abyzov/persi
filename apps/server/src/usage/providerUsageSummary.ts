@@ -25,7 +25,7 @@ const FINGERPRINT_SALT = "specwithcode-account-pool:v1:";
  * readings of one spent account must never pass for two accounts.
  *
  * `legacy` is the key as machines before the later fallbacks computed it, for
- * answering one of them (see `ACCOUNT_KEYS_V2`).
+ * answering one of them (see `legacyAccountFingerprint`).
  */
 export function accountPoolKey(
   provider: ServerProvider,

@@ -1299,6 +1299,29 @@ it.layer(
         );
       });
 
+      it("keeps the account's email through a restart, but not onto another sign-in", () => {
+        const named = {
+          ...signedIn,
+          auth: { ...signedIn.auth, email: "person@example.com", signOut: "app" },
+        } as const satisfies ServerProvider;
+        const sameSignIn = {
+          ...restartProbe,
+          auth: { status: "unknown", type: "oauth-personal", signOut: "app" },
+        } as const satisfies ServerProvider;
+        assert.equal(
+          ProviderRegistry.mergeProviderSnapshot(named, sameSignIn).auth.email,
+          "person@example.com",
+        );
+        // Rebuilt on the CLI: the machine's sign-in, which may be another account.
+        const cli = {
+          ...restartProbe,
+          auth: { status: "unknown", type: "oauth-personal", signOut: "external" },
+        } as const satisfies ServerProvider;
+        const merged = ProviderRegistry.mergeProviderSnapshot(named, cli);
+        assert.equal(merged.auth.status, "authenticated");
+        assert.equal(merged.auth.email, undefined);
+      });
+
       it("carries the account through the boot probe and a failed probe without hiding them", () => {
         const booting = {
           ...restartProbe,
