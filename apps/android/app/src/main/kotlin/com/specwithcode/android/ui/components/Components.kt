@@ -141,7 +141,8 @@ fun ProjectAvatar(icon: ProjectIcon, title: String, modifier: Modifier = Modifie
         is ProjectIcon.Emoji -> icon.emoji to null
         is ProjectIcon.Monogram -> icon.text.take(2) to icon.color
         is ProjectIcon.Symbol -> initials(title) to icon.color
-        ProjectIcon.None -> initials(title) to null
+        // No icon: the desktop's initials and colour for this name, so a project looks the same everywhere.
+        ProjectIcon.None -> initials(title) to com.specwithcode.android.ui.project.ProjectGlyphs.tintName(title)
     }
     val fg = colors.tint(tint)
     Box(
@@ -161,14 +162,7 @@ fun ProjectAvatar(icon: ProjectIcon, title: String, modifier: Modifier = Modifie
     }
 }
 
-internal fun initials(title: String): String {
-    val words = title.split(' ', '-', '_').filter { it.isNotBlank() }
-    return when {
-        words.isEmpty() -> "?"
-        words.size == 1 -> words[0].take(1).uppercase()
-        else -> (words[0].take(1) + words[1].take(1)).uppercase()
-    }
-}
+internal fun initials(title: String): String = com.specwithcode.android.ui.project.ProjectGlyphs.identityMonogram(title)
 
 /** An inline notice with an optional action. */
 @Composable
