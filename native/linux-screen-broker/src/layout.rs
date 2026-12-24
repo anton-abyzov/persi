@@ -17,6 +17,8 @@ pub struct Output {
     pub label: String,
     pub width: u32,
     pub height: u32,
+    /// The desktop uses it. One that is only plugged in is not part of the arrangement.
+    pub lit: bool,
 }
 
 /// One display of the desktop's arrangement, as the session agent reports it.
@@ -59,11 +61,26 @@ pub struct Layout {
     pub displays: Vec<Display>,
     /// `None` when it is not known where the displays are: then no pointer event is sent.
     pub extent: Option<Extent>,
+    /// A display is connected that cannot be copied here.
+    pub unsupported: bool,
+}
+
+/// What the graphics side knows of the displays.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Outputs {
+    pub shown: Vec<Output>,
+    /// Another graphics card has a display too. It is not in `shown`.
+    pub elsewhere: bool,
+    pub unsupported: bool,
 }
 
 impl Layout {
     pub fn message(&self) -> serde_json::Value {
-        let reason = self.displays.is_empty().then_some("no_display");
+        let reason = match (self.unsupported, self.displays.is_empty()) {
+            (true, _) => Some("unsupported"),
+            (false, true) => Some("no_display"),
+            (false, false) => None,
+        };
         serde_json::json!({"displays": self.displays, "reason": reason})
     }
 }
@@ -114,32 +131,54 @@ fn overlap(a: &Display, b: &Display) -> bool {
     a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
 
+fn same_place(a: &Display, b: &Display) -> bool {
+    (a.x, a.y, a.width, a.height) == (b.x, b.y, b.width, b.height)
+}
+
 fn reported(outputs: &[Output], placed: &[Placed]) -> Option<Vec<Display>> {
-    let displays: Vec<_> = placed
+    let mut displays: Vec<Display> = Vec::new();
+    for placed in placed {
+        let mut new = place(outputs, placed)?;
+        if displays.iter().any(|other| other.id == new.id) {
+            return None;
+        }
+        // Mirrored displays share one place. Only the first of them is called the primary one.
+        let mirror = displays.iter().find(|other| same_place(other, &new));
+        if mirror.is_some_and(|other| other.primary == new.primary) {
+            new.primary = false;
+        } else if displays.iter().any(|other| overlap(other, &new)) {
+            return None;
+        }
+        displays.push(new);
+    }
+    // A report from before a display was switched on would put the pointer in the wrong place.
+    let whole = outputs
         .iter()
-        .map(|placed| place(outputs, placed))
-        .collect::<Option<_>>()?;
-    let sound = !displays.is_empty()
-        && displays.iter().filter(|display| display.primary).count() == 1
-        && displays.iter().enumerate().all(|(at, a)| {
-            displays[..at]
-                .iter()
-                .all(|b| a.id != b.id && !overlap(a, b))
-        });
-    sound.then_some(displays)
+        .all(|output| !output.lit || displays.iter().any(|display| display.id == output.id));
+    let one = displays.iter().filter(|display| display.primary).count() == 1;
+    (whole && one).then_some(displays)
 }
 
 /// The layout from the kernel's displays and the agent's report, when there is one.
 ///
-/// Without a usable report one display needs none: any unit that covers it is right. Several are
-/// shown side by side, and no pointer event is sent, because a guess would click the wrong place.
-pub fn arrange(outputs: &[Output], placed: Option<&[Placed]>) -> Layout {
-    if let Some(displays) = placed.and_then(|placed| reported(outputs, placed)) {
+/// Without a report one display needs none: any unit that covers it is right. A report that does
+/// not fit says that something is not known here, and several displays without one could be anywhere.
+/// Then no pointer event is sent, because a guess would click the wrong place.
+pub fn arrange(outputs: &Outputs, placed: Option<&[Placed]>) -> Layout {
+    let unsupported = outputs.unsupported;
+    let known = placed.and_then(|placed| reported(&outputs.shown, placed));
+    if let Some(displays) = known {
         let extent = extent(&displays);
-        return Layout { displays, extent };
+        return Layout {
+            displays,
+            extent,
+            unsupported,
+        };
     }
+    let alone = placed.is_none() && !outputs.elsewhere;
     let mut x = 0;
     let displays: Vec<_> = outputs
+        .shown
         .iter()
         .enumerate()
         .map(|(at, output)| {
@@ -157,8 +196,12 @@ pub fn arrange(outputs: &[Output], placed: Option<&[Placed]>) -> Layout {
             }
         })
         .collect();
-    let extent = extent(&displays).filter(|_| displays.len() == 1);
-    Layout { displays, extent }
+    let extent = extent(&displays).filter(|_| alone && displays.len() == 1);
+    Layout {
+        displays,
+        extent,
+        unsupported,
+    }
 }
 
 /// One axis: the smallest value that the desktop reads back as this position or a hair past it,
@@ -187,12 +230,20 @@ pub fn neighbour(value: i32) -> i32 {
 mod tests {
     use super::*;
 
+    fn shown(outputs: &[Output]) -> Outputs {
+        Outputs {
+            shown: outputs.to_vec(),
+            ..Outputs::default()
+        }
+    }
+
     fn output(id: &str, width: u32, height: u32) -> Output {
         Output {
             id: id.into(),
             label: format!("{id} label"),
             width,
             height,
+            lit: true,
         }
     }
 
@@ -210,7 +261,7 @@ mod tests {
 
     #[test]
     fn one_display_needs_no_report() {
-        let layout = arrange(&[output("HDMI-A-1", 3840, 2160)], None);
+        let layout = arrange(&shown(&[output("HDMI-A-1", 3840, 2160)]), None);
         assert_eq!(
             layout.extent,
             Some(Extent {
@@ -233,7 +284,7 @@ mod tests {
             placed("DP-2", 0, 0, 1.0, false),
             placed("HDMI-1", 1920, 100, 2.0, true),
         ];
-        let layout = arrange(&outputs, Some(&report));
+        let layout = arrange(&shown(&outputs), Some(&report));
         let main = &layout.displays[1];
         assert_eq!(
             (main.x, main.width, main.scale, main.primary),
@@ -257,7 +308,7 @@ mod tests {
             placed("DP-1", 0, 0, 1.0, true),
             placed("DP-2", 1920, 0, 1.0, false),
         ];
-        assert!(arrange(&outputs, Some(&good)).extent.is_some());
+        assert!(arrange(&shown(&outputs), Some(&good)).extent.is_some());
         let mut bad = vec![vec![], vec![placed("DP-9", 0, 0, 1.0, true)]];
         for change in [
             |p: &mut Placed| p.x = 1000,
@@ -274,18 +325,69 @@ mod tests {
             bad.push(report.into());
         }
         for report in bad {
-            let layout = arrange(&outputs, Some(&report));
+            let layout = arrange(&shown(&outputs), Some(&report));
             assert_eq!(layout.displays.len(), 2);
             assert_eq!(layout.extent, None, "{report:?}");
         }
     }
 
     #[test]
+    fn a_report_must_name_every_display_in_use() {
+        let mut outputs = shown(&[output("DP-1", 1920, 1080), output("DP-2", 1920, 1080)]);
+        let report = [placed("DP-1", 0, 0, 1.0, true)];
+        assert_eq!(arrange(&outputs, Some(&report)).extent, None);
+        outputs.shown[1].lit = false;
+        assert!(arrange(&outputs, Some(&report)).extent.is_some());
+    }
+
+    #[test]
+    fn mirrored_displays_share_a_place() {
+        let outputs = shown(&[output("DP-1", 1920, 1080), output("DP-2", 1920, 1080)]);
+        let both = |second: bool| {
+            [
+                placed("DP-1", 0, 0, 1.0, true),
+                placed("DP-2", 0, 0, 1.0, second),
+            ]
+        };
+        let layout = arrange(&outputs, Some(&both(true)));
+        assert_eq!(layout.extent.map(|extent| extent.width), Some(1920));
+        let primary: Vec<_> = layout.displays.iter().map(|d| d.primary).collect();
+        assert_eq!(primary, [true, false]);
+        // Two places that are the same but do not agree make no sense.
+        assert_eq!(arrange(&outputs, Some(&both(false))).extent, None);
+    }
+
+    #[test]
     fn no_display_says_so() {
         assert_eq!(
-            arrange(&[], None).message().to_string(),
+            arrange(&shown(&[]), None).message().to_string(),
             r#"{"displays":[],"reason":"no_display"}"#
         );
+        let unusable = Outputs {
+            unsupported: true,
+            ..shown(&[])
+        };
+        assert_eq!(
+            arrange(&unusable, None).message().to_string(),
+            r#"{"displays":[],"reason":"unsupported"}"#
+        );
+    }
+
+    #[test]
+    fn one_display_with_a_report_that_does_not_fit_gets_no_pointer() {
+        let one = shown(&[output("DP-1", 1920, 1080)]);
+        let mut turned = placed("DP-1", 0, 0, 1.0, true);
+        turned.transform = 1;
+        let elsewhere = placed("DP-9", 1920, 0, 1.0, false);
+        let both = vec![placed("DP-1", 0, 0, 1.0, true), elsewhere];
+        for report in [vec![turned], both, vec![]] {
+            assert_eq!(arrange(&one, Some(&report)).extent, None, "{report:?}");
+        }
+        let another_card = Outputs {
+            elsewhere: true,
+            ..one
+        };
+        assert_eq!(arrange(&another_card, None).extent, None);
     }
 
     /// The desktop turns a value back into a position as `value * size / (max + 1)`.

@@ -35,9 +35,12 @@ impl Seat {
         let terminal = terminal.as_deref().map(str::trim);
         let changed = now.update(session::read(facts.as_ref(), terminal, self.enrolled));
         let snapshot = now.clone();
+        if changed {
+            // Before anyone else can read the new state, or it could be used without being acted on.
+            self.changed.store(true, Ordering::Release);
+        }
         drop(now);
         if changed {
-            self.changed.store(true, Ordering::Release);
             (self.wake)();
         }
         snapshot
@@ -58,13 +61,16 @@ impl Seat {
 
     /// Reads the seat whenever logind says that something changed. The caller also reads it every
     /// second, so a lost signal costs a second at most.
+    ///
+    /// Signals have a connection of their own. When too many wait, a connection stops reading, and
+    /// on a shared one the answers to our own calls would be stuck behind them.
     pub fn follow(self: &Arc<Self>) -> zbus::Result<()> {
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .sender("org.freedesktop.login1")?
             .path_namespace("/org/freedesktop/login1")?
             .build();
-        let signals = MessageIterator::for_match_rule(rule, self.logind.bus(), Some(64))?;
+        let signals = MessageIterator::for_match_rule(rule, Logind::connect()?.bus(), Some(64))?;
         let seat = Arc::clone(self);
         thread::spawn(move || {
             for signal in signals {

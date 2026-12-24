@@ -12,16 +12,16 @@ use super::store::{ArmedFile, AttemptsFile};
 use super::systemd::{Systemd, notify};
 use super::{setup, users};
 use crate::approval::Outcome;
-use crate::armed::Armed;
 use crate::conf::{self, Conf};
-use crate::control::{Effect, Run, World};
+use crate::control::{Effect, Run, World, may_sign_in};
 use crate::desk::Role;
 use crate::frame::{self, Frame};
 use crate::gate;
 use crate::inbound::{self, Id, Inbound, Question};
-use crate::layout::{self, Layout, Output, Placed};
+use crate::layout::{self, Layout, Outputs, Placed};
+use crate::owed::Owed;
 use crate::session::{Reading, Snapshot, Who};
-use crate::unlock::{self, Checked, Reason, Secret};
+use crate::unlock::{self, Attempts, Checked, Reason, Secret};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::path::Path;
@@ -44,13 +44,15 @@ const LOCK_AGAIN: Duration = Duration::from_secs(5);
 const LAST_LOCK: Duration = Duration::from_secs(5);
 /// The viewer waits 2 seconds for a lock it asked for, but it must not fail while it is under way.
 const RELOCK: Duration = Duration::from_secs(5);
+/// How long the graphics card may take to be closed at the end.
+const GRAPHICS: Duration = Duration::from_secs(2);
 const PLACED_MAX: usize = 16;
 
 pub enum Event {
     Rules(Frame, Instant),
     RulesGone,
-    Outputs(Vec<Output>),
-    Desk(u32, News),
+    Outputs(Outputs),
+    Desk(Id, News),
     Answered(Outcome),
     /// Something finished or changed that the loop looks at anyway.
     Wake,
@@ -64,17 +66,18 @@ enum End {
 }
 
 enum Job {
-    /// Checking a password for this session.
-    Check(String),
+    /// Checking a password for this session, already charged. With the count to go back to.
+    Check(String, Attempts),
     Unlock,
-    Relock,
-    /// Locking after a run.
-    LockAfter,
+    /// Locking these sessions because the viewer asked.
+    Relock(Vec<String>),
+    /// Locking these sessions after a run.
+    LockAfter(Vec<String>),
 }
 
 struct Asked {
     id: Id,
-    conn: u32,
+    conn: Id,
     session: String,
     since: Instant,
     question: polkit::Question,
@@ -93,18 +96,18 @@ struct Broker {
     events: SyncSender<Event>,
     run: Option<(Run, Pads)>,
     work: Option<(Job, Work)>,
-    /// When an unlock was asked for that was not seen to happen.
-    unsettled: Option<Instant>,
     leave_unlocked: bool,
+    owed: Owed,
     armed: ArmedFile,
     attempts: AttemptsFile,
-    desk: HashMap<u32, Connection>,
+    desk: HashMap<Id, Connection>,
     /// `None` until the displays were looked at once.
-    outputs: Option<Vec<Output>>,
+    outputs: Option<Outputs>,
     layout: Layout,
     told_layout: Option<Value>,
     told_session: Option<Value>,
     question: Option<Asked>,
+    questions: u64,
     keep_awake: bool,
     awake: Option<Awake>,
     awake_tried: Option<Instant>,
@@ -116,7 +119,12 @@ struct Broker {
 
 fn host_name() -> String {
     let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
-    name.trim().to_owned()
+    let name: String = name.trim().chars().take(255).collect();
+    if name.is_empty() {
+        "localhost".into()
+    } else {
+        name
+    }
 }
 
 fn enrolled() -> Result<Conf, String> {
@@ -148,7 +156,11 @@ fn start(app: &Path, rules: &Path) -> Result<(), String> {
         current: Some(0),
         maximum: Some(0),
     };
+    // The second is needed as well: the limit does not stop a program that collects crashes.
     rustix::process::setrlimit(rustix::process::Resource::Core, nothing)
+        .and_then(|()| {
+            rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
+        })
         .map_err(|error| error.to_string())?;
     let conf = enrolled()?;
     let service = users::by_name("persi-screen")
@@ -173,6 +185,7 @@ fn start(app: &Path, rules: &Path) -> Result<(), String> {
     desktop::listen(&seat, conf.uid, &events).map_err(text)?;
     let capture = Capture::start(Arc::clone(&seat), link.clone(), events.clone());
     let now = Instant::now();
+    let armed = ArmedFile::open();
     let mut broker = Broker {
         link,
         seat,
@@ -180,9 +193,9 @@ fn start(app: &Path, rules: &Path) -> Result<(), String> {
         events,
         run: None,
         work: None,
-        unsettled: Some(now),
         leave_unlocked: false,
-        armed: ArmedFile::open(),
+        owed: Owed::new(armed.get(), now),
+        armed,
         attempts: AttemptsFile::open(),
         desk: HashMap::new(),
         outputs: None,
@@ -190,6 +203,7 @@ fn start(app: &Path, rules: &Path) -> Result<(), String> {
         told_layout: None,
         told_session: None,
         question: None,
+        questions: 0,
         keep_awake: false,
         awake: None,
         awake_tried: None,
@@ -263,7 +277,7 @@ impl Broker {
             Inbound::KeepAwake(on) => {
                 self.keep_awake = on;
                 // Asking again wakes the display again.
-                if let Some(awake) = &mut self.awake {
+                if let Some(awake) = self.awake.as_mut().filter(|_| on) {
                     awake.nudger.nudge();
                     awake.last = Instant::now();
                 }
@@ -306,13 +320,15 @@ impl Broker {
         if self.work.as_ref().is_some_and(|(_, work)| work.finished())
             && let Some((job, work)) = self.work.take()
         {
-            self.worked(&job, work.result());
+            let since = work.since;
+            self.worked(job, work.result(), since);
         }
         if self.run.as_ref().is_some_and(|(run, _)| run.silent(now)) {
             self.end_run();
         }
         if let Some(asked) = &self.question
             && now.duration_since(asked.since) > polkit::LONGEST
+            && !asked.question.is_cancelled()
         {
             asked.question.cancel();
         }
@@ -332,19 +348,21 @@ impl Broker {
 
     // The session.
 
+    /// Reads the seat now, and acts on a change before anything is decided from it.
+    fn look(&mut self) -> Reading {
+        let reading = self.seat.fresh().reading;
+        if self.seat.take_change() {
+            self.session_changed();
+        }
+        reading
+    }
+
     fn session_changed(&mut self) {
         let snapshot = self.seat.last();
         let reading = snapshot.reading.clone();
-        // A sign-in after something was typed at the login screen from another device.
-        if reading.who == Who::User
-            && self.armed.get() == Some(&Armed::Login)
-            && let Some(id) = &reading.session
-        {
-            self.arm(Armed::Session(id.clone()));
-            if let Some((run, _)) = &mut self.run {
-                run.used_login = false;
-            }
-        }
+        self.arm_sign_in(&reading);
+        self.arm_duty(&reading);
+        let reading = self.shown(reading);
         self.capture.look();
         self.with_run(|run, pads, say| run.observe(&reading, pads, say));
         if !gate::wake_allowed(&reading) {
@@ -354,8 +372,41 @@ impl Broker {
         self.tell_session(&snapshot);
     }
 
+    /// Arms the session of a sign-in that follows what was typed at the login screen from another
+    /// device, whoever signed in.
+    fn arm_sign_in(&mut self, reading: &Reading) {
+        let Some(id) = reading.session.as_ref().filter(|_| reading.desktop) else {
+            return;
+        };
+        if self.armed.get().login {
+            self.owed.signed_in(self.run.is_some(), Instant::now());
+            if !self.arm(|armed| armed.arm_session(id)) {
+                self.end_run();
+            }
+        }
+    }
+
+    /// Writes down at once what the rules want locked when the run ends, or a crash would forget it.
+    fn arm_duty(&mut self, reading: &Reading) {
+        let duty = |(run, _): &(Run, Pads)| run.config.relock_on_exit;
+        if !reading.user_unlocked() || !self.run.as_ref().is_some_and(duty) {
+            return;
+        }
+        if let Some(id) = &reading.session
+            && !self.arm(|armed| armed.arm_session(id))
+        {
+            self.end_run();
+        }
+    }
+
+    /// The session as the run may see it. What an earlier run left open is not open for this one.
+    fn shown(&self, reading: Reading) -> Reading {
+        let locked = reading.locked.filter(|locked| *locked || !self.owed.open());
+        Reading { locked, ..reading }
+    }
+
     fn tell_session(&mut self, snapshot: &Snapshot) {
-        let message = snapshot.message(self.armed.get().is_some());
+        let message = snapshot.message(!self.armed.get().is_empty());
         if self.told_session.as_ref() != Some(&message) {
             self.link.json(frame::SESSION, &message);
             self.told_session = Some(message);
@@ -420,10 +471,18 @@ impl Broker {
         if self.run.is_none() {
             return;
         }
-        let reading = self.seat.fresh().reading;
-        if self.seat.take_change() {
-            self.session_changed();
+        let reading = self.look();
+        if self
+            .run
+            .as_ref()
+            .is_some_and(|(run, _)| may_sign_in(line, &reading, &run.config))
+            && !self.arm(ArmedFile::arm_login)
+            && let Some((run, _)) = &mut self.run
+        {
+            // What cannot be undone later must not be done.
+            run.config.login = false;
         }
+        let reading = self.shown(reading);
         let (extent, busy) = (self.layout.extent, self.work.is_some());
         let effect = self.with_run(|run, pads, say| {
             let world = World {
@@ -435,20 +494,18 @@ impl Broker {
             };
             run.handle(line, at, &world, pads, say)
         });
-        let used_login = self.run.as_ref().is_some_and(|(run, _)| run.used_login);
-        if used_login && reading.who == Who::Greeter && !self.arm_login() {
-            // What cannot be undone later must not be done.
-            if let Some((run, _)) = &mut self.run {
-                run.config.login = false;
-            }
-        }
         match effect.flatten() {
             Some(Effect::Relock) => self.relock(&reading),
             Some(Effect::LeaveUnlocked) => {
-                self.leave_unlocked = true;
+                // What an earlier run left open is not this one's to leave. No answer: not done.
+                self.leave_unlocked = !self.owed.any();
                 self.settle_leaving();
             }
-            Some(Effect::Configured) | None => {}
+            Some(Effect::Configured) => {
+                let reading = self.seat.last().reading;
+                self.arm_duty(&reading);
+            }
+            None => {}
         }
     }
 
@@ -462,29 +519,23 @@ impl Broker {
         drop(pads);
         self.link.json(frame::RUN_ENDED, &json!({"code": 0}));
         self.stop_unlocking(None);
-        let reading = self.seat.fresh().reading;
-        if run.config.relock_on_exit
-            && reading.user_unlocked()
-            && let Some(id) = reading.session
-        {
-            self.arm(Armed::Session(id));
-        }
+        // It goes on, but nobody is left who asked.
+        self.work = self.work.take().map(|(job, work)| match job {
+            Job::Relock(sessions) => (Job::LockAfter(sessions), work),
+            job => (job, work),
+        });
+        self.owed.run_ended(self.armed.get());
+        self.leave_unlocked = false;
         self.run_ended = Instant::now();
         self.locked_last = None;
     }
 
     // Unlocking and locking.
 
-    fn arm(&mut self, armed: Armed) -> bool {
-        self.armed
-            .arm(armed)
+    fn arm(&mut self, write: impl FnOnce(&mut ArmedFile) -> std::io::Result<()>) -> bool {
+        write(&mut self.armed)
             .inspect_err(|error| eprintln!("cannot arm: {error}"))
             .is_ok()
-    }
-
-    fn arm_login(&mut self) -> bool {
-        // An unlocked session behind the login screen keeps its place: it is the one to lock.
-        self.armed.get().is_some() || self.arm(Armed::Login)
     }
 
     fn waker(&self) -> impl Fn() + Send + 'static {
@@ -506,93 +557,116 @@ impl Broker {
         if let Some((run, _)) = &mut self.run {
             run.heard(Instant::now());
         }
-        let reading = self.seat.fresh().reading;
-        let refused = if secret.is_none() {
-            Some(Reason::Malformed)
-        } else if !self.may_unlock(&reading) {
-            Some(Reason::NotLockScreen)
-        } else if self.work.is_some() {
-            Some(Reason::Busy)
-        } else if !self.attempts.allowed() {
-            Some(Reason::Unavailable)
-        } else {
-            None
+        let reading = self.look();
+        let ready = match (secret, reading.session.clone()) {
+            (None, _) => Err(Reason::Malformed),
+            _ if !self.may_unlock(&reading) => Err(Reason::NotLockScreen),
+            _ if self.work.is_some() || self.owed.any() => Err(Reason::Busy),
+            (Some(secret), Some(session)) => {
+                // Charged before it is checked, so nothing that happens meanwhile makes it free.
+                let before = self.attempts.charge().ok_or(Reason::Unavailable);
+                before.map(|before| (secret, session, before))
+            }
+            _ => Err(Reason::NotLockScreen),
         };
-        match (refused, secret, reading.session) {
-            (None, Some(secret), Some(session)) => {
+        match ready {
+            Ok((secret, session, before)) => {
                 let work = Work::check(&self.seat, self.waker(), secret);
-                self.work = Some((Job::Check(session), work));
+                self.work = Some((Job::Check(session, before), work));
             }
-            (reason, ..) => {
-                let reason = reason.unwrap_or(Reason::NotLockScreen);
-                self.say(&unlock::reply(Err(reason)));
-            }
+            Err(reason) => self.say(&unlock::reply(Err(reason))),
         }
     }
 
-    fn worked(&mut self, job: &Job, done: Option<Done>) {
+    fn worked(&mut self, job: Job, done: Option<Done>, since: Instant) {
         match (job, done) {
-            (Job::Check(session), Some(Done::Checked(checked))) => {
-                self.attempts.record(checked);
+            (Job::Check(session, before), Some(Done::Checked(checked))) => {
+                self.attempts.settle(checked, before);
                 match checked {
-                    Checked::Right => self.unlock_now(session),
+                    Checked::Right => self.unlock_now(&session),
                     Checked::Wrong => self.say(&unlock::reply(Err(Reason::WrongPassword))),
-                    Checked::Unavailable => self.say(&unlock::reply(Err(Reason::Unavailable))),
+                    Checked::Unavailable | Checked::NotAsked => {
+                        self.say(&unlock::reply(Err(Reason::Unavailable)));
+                    }
                 }
             }
             (Job::Unlock, Some(Done::Unlocked(result))) => {
                 if result.is_ok() {
-                    self.unsettled = None;
+                    self.owed.confirmed(since);
                 }
                 self.say(&unlock::reply(result));
             }
-            (Job::Relock | Job::LockAfter, Some(Done::Locked(ok))) => {
-                if ok {
-                    self.armed.disarm();
-                    self.unsettled = None;
-                } else {
-                    eprintln!("the session could not be locked");
-                }
-                if matches!(job, Job::Relock) {
-                    self.say(&json!({"t": "relocked", "ok": ok}));
-                }
+            (Job::Relock(sessions), done) => {
+                let ok = self.locked(&sessions, done, since);
+                self.say(&json!({"t": "relocked", "ok": ok}));
+            }
+            (Job::LockAfter(sessions), done) => {
+                self.locked(&sessions, done, since);
             }
             // The thread broke. Nothing was confirmed.
-            (Job::Relock, _) => self.say(&json!({"t": "relocked", "ok": false})),
-            (Job::LockAfter, _) => {}
-            (Job::Check(_) | Job::Unlock, _) => {
+            (Job::Check(..) | Job::Unlock, _) => {
                 self.say(&unlock::reply(Err(Reason::Unavailable)));
             }
         }
         self.settle_leaving();
     }
 
+    fn locked(&mut self, sessions: &[String], done: Option<Done>, since: Instant) -> bool {
+        let ok = matches!(done, Some(Done::Locked(true))) && self.owed.confirmed(since);
+        if ok {
+            self.armed.done(sessions, false);
+            if self.armed.get().sessions.is_empty() {
+                self.unblock();
+            }
+        } else {
+            eprintln!("the session could not be locked");
+        }
+        ok
+    }
+
+    /// Nothing is owed any more: tells an open run what it may do now.
+    fn unblock(&mut self) {
+        if self.owed.paid() {
+            let reading = self.seat.last().reading;
+            self.with_run(|run, pads, say| run.observe(&reading, pads, say));
+        }
+    }
+
     /// The password was right. Everything else is looked at again before the lock is opened.
     fn unlock_now(&mut self, session: &str) {
-        let now = self.seat.fresh();
+        self.look();
+        // The run may have ended with it.
+        if self.run.is_none() {
+            return;
+        }
+        // An earlier run's sign-in came through while the password was checked.
+        if self.owed.any() {
+            return self.say(&unlock::reply(Err(Reason::Busy)));
+        }
+        let now = self.seat.last();
         let same = locker::is_locked_on_display(&now, session);
         if !same || !self.may_unlock(&now.reading) {
             return self.say(&unlock::reply(Err(Reason::NotLockScreen)));
         }
-        if !self.arm(Armed::Session(session.to_owned())) {
+        if !self.arm(|armed| armed.arm_session(session)) {
             return self.say(&unlock::reply(Err(Reason::Unavailable)));
         }
         self.tell_session(&now);
-        self.unsettled = Some(Instant::now());
+        self.owed.unlocking(Instant::now());
         let work = Work::unlock(&self.seat, self.waker(), session.to_owned());
         self.work = Some((Job::Unlock, work));
     }
 
     /// Stops an unlock that is under way, and says so when a reason is given.
     fn stop_unlocking(&mut self, reason: Option<Reason>) {
-        if !matches!(self.work, Some((Job::Check(_) | Job::Unlock, _))) {
+        if !matches!(self.work, Some((Job::Check(..) | Job::Unlock, _))) {
             return;
         }
-        let Some((_, work)) = self.work.take() else {
+        let Some((job, work)) = self.work.take() else {
             return;
         };
-        if let Some(Done::Checked(checked)) = work.cancel() {
-            self.attempts.record(checked);
+        if let (Job::Check(_, before), Some(Done::Checked(checked))) = (job, work.cancel()) {
+            self.attempts.settle(checked, before);
         }
         if let Some(reason) = reason {
             self.say(&unlock::reply(Err(reason)));
@@ -601,30 +675,39 @@ impl Broker {
 
     /// How long a lock has to hold: an unlock that was not seen to happen may still arrive.
     fn settle(&self) -> Duration {
-        match self.unsettled {
-            Some(_) => SETTLE,
-            None => Duration::ZERO,
+        if self.owed.unsure() {
+            SETTLE
+        } else {
+            Duration::ZERO
         }
     }
 
     fn relock(&mut self, reading: &Reading) {
         self.stop_unlocking(Some(Reason::StillLocked));
         self.leave_unlocked = false;
-        if let Some((job, _)) = &mut self.work {
-            // Already locking: this answer goes to the one who asked.
-            *job = Job::Relock;
-            return;
+        // Locking after an earlier run has more time than the viewer waits, so it starts over.
+        let mut sessions = match self.work.take() {
+            Some((job, work)) => {
+                work.cancel();
+                if matches!(job, Job::Relock(_)) {
+                    self.say(&json!({"t": "relocked", "ok": false}));
+                }
+                self.armed.get().sessions.clone()
+            }
+            None => self.armed.get().sessions.clone(),
+        };
+        // Also what is open now: an armed session may have ended since, and another been opened.
+        if let Some(id) = reading.session.as_ref().filter(|_| reading.desktop)
+            && !sessions.contains(id)
+        {
+            sessions.push(id.clone());
         }
-        let session = match self.armed.get() {
-            Some(Armed::Session(id)) => Some(id.clone()),
-            _ => reading.session.clone().filter(|_| reading.who == Who::User),
-        };
-        let Some(session) = session else {
+        if sessions.is_empty() {
             return self.say(&json!({"t": "relocked", "ok": false}));
-        };
-        let settle = self.settle();
-        let work = Work::lock(&self.seat, self.waker(), session, RELOCK, settle);
-        self.work = Some((Job::Relock, work));
+        }
+        let (list, settle) = (sessions.clone(), self.settle());
+        let work = Work::lock(&self.seat, self.waker(), list, RELOCK, settle);
+        self.work = Some((Job::Relock(sessions), work));
     }
 
     /// Forgets what was armed, once nothing is under way that could change it.
@@ -632,31 +715,29 @@ impl Broker {
         if self.leave_unlocked && self.work.is_none() {
             self.leave_unlocked = false;
             self.armed.disarm();
+            self.unblock();
             self.say(&json!({"t": "left_unlocked"}));
         }
     }
 
-    /// Locks what a run that is over left open. Tried until it worked.
+    /// Locks what a run that is over left open. Tried until it worked, also when a new run is open.
     fn lock_what_is_armed(&mut self, now: Instant) {
-        if self.run.is_some() || self.work.is_some() {
+        // Nobody signed in after all. What an open run typed since stays.
+        if self.owed.login() && now.duration_since(self.run_ended) > SIGN_IN {
+            self.owed.give_up_login();
+            if self.run.is_none() {
+                self.armed.done(&[], true);
+            }
+        }
+        let waiting = |at: Instant| now.duration_since(at) < LOCK_AGAIN;
+        if !self.owed.open() || self.work.is_some() || self.locked_last.is_some_and(waiting) {
             return;
         }
-        self.leave_unlocked = false;
-        let waiting = |at: Instant| now.duration_since(at) < LOCK_AGAIN;
-        match self.armed.get() {
-            Some(Armed::Session(id)) if !self.locked_last.is_some_and(waiting) => {
-                let id = id.clone();
-                self.locked_last = Some(now);
-                let settle = self.settle();
-                let work = Work::lock(&self.seat, self.waker(), id, LOCK_PATIENCE, settle);
-                self.work = Some((Job::LockAfter, work));
-            }
-            // Nobody signed in after all.
-            Some(Armed::Login) if now.duration_since(self.run_ended) > SIGN_IN => {
-                self.armed.disarm();
-            }
-            _ => {}
-        }
+        self.locked_last = Some(now);
+        let sessions = self.armed.get().sessions.clone();
+        let (list, settle) = (sessions.clone(), self.settle());
+        let work = Work::lock(&self.seat, self.waker(), list, LOCK_PATIENCE, settle);
+        self.work = Some((Job::LockAfter(sessions), work));
     }
 
     // Keeping the display awake.
@@ -711,16 +792,18 @@ impl Broker {
                 conn.role == Role::Agent && Some(&conn.peer.session) == reading.session.as_ref()
             })
             .map(|(id, conn)| (*id, conn.peer.clone()));
+        self.questions += 1;
+        let name = format!("persi-screen-{}", self.questions);
         let (None, true, Some((conn, peer)), Ok(asker)) = (
             &self.question,
             reading.who == Who::User,
             agent,
-            polkit::Question::new(),
+            polkit::Question::new(name),
         ) else {
             return self.link.json(frame::ANSWER, &unavailable);
         };
         self.question = Some(Asked {
-            id: question.id.clone(),
+            id: question.id,
             conn,
             session: peer.session,
             since: Instant::now(),
@@ -732,9 +815,10 @@ impl Broker {
                 action,
                 device,
                 short_id,
+                once,
                 ..
             } = question;
-            let outcome = asker.ask(peer.process, action, &device, &short_id);
+            let outcome = asker.ask(peer.process, action, once, &device, &short_id);
             let _ = events.send(Event::Answered(outcome));
         });
     }
@@ -749,7 +833,7 @@ impl Broker {
             && reading.session.as_ref() == Some(&asked.session)
             && self.desk.contains_key(&asked.conn);
         let outcome = match outcome {
-            Outcome::Approved if !same => Outcome::Denied,
+            Outcome::Approved if !same || asked.question.is_cancelled() => Outcome::Denied,
             other => other,
         };
         self.link.json(
@@ -760,9 +844,12 @@ impl Broker {
 
     // The desktop user's programs.
 
-    fn desk_news(&mut self, id: u32, news: News) {
+    fn desk_news(&mut self, id: Id, news: News) {
         match news {
             News::Opened(connection) => {
+                if connection.role == Role::Agent && !self.take_agent(&connection) {
+                    return;
+                }
                 let role = connection.role.name();
                 self.desk.insert(id, connection);
                 self.link
@@ -775,7 +862,11 @@ impl Broker {
                 if connection.role == Role::Agent && data.get("t") == Some(&json!("layout")) {
                     let displays = data.remove("displays").unwrap_or_default();
                     let placed: Option<Vec<Placed>> = serde_json::from_value(displays).ok();
-                    connection.layout = placed.filter(|list| list.len() <= PLACED_MAX);
+                    // One that makes no sense is not the same as none: then the pointer stays off.
+                    let placed = placed.filter(|list| list.len() <= PLACED_MAX);
+                    connection.layout = Some(placed.unwrap_or_default());
+                    // A resolution may have changed with it.
+                    self.capture.look();
                     return self.arrange();
                 }
                 let message = json!({"conn": id, "data": data});
@@ -785,7 +876,30 @@ impl Broker {
         }
     }
 
-    fn drop_connection(&mut self, id: u32) {
+    /// One agent at a time. One that was left over from a session that is not on the display makes
+    /// room; otherwise the new one is told that it is not needed.
+    fn take_agent(&mut self, new: &Connection) -> bool {
+        let agents = self
+            .desk
+            .iter()
+            .filter(|(_, conn)| conn.role == Role::Agent);
+        let Some((id, session)) = agents
+            .map(|(id, conn)| (*id, conn.peer.session.clone()))
+            .next()
+        else {
+            return true;
+        };
+        if session != new.peer.session {
+            self.drop_connection(id);
+            return true;
+        }
+        let not_needed = Map::from_iter([("t".to_owned(), json!("not_needed"))]);
+        new.send(&not_needed);
+        new.close();
+        false
+    }
+
+    fn drop_connection(&mut self, id: Id) {
         if let Some(connection) = self.desk.remove(&id) {
             connection.close();
             self.link.json(frame::DESK_CLOSED, &json!({"conn": id}));
@@ -794,7 +908,7 @@ impl Broker {
     }
 
     /// After a connection is gone.
-    fn left(&mut self, id: u32) {
+    fn left(&mut self, id: Id) {
         if let Some(asked) = self.question.as_ref().filter(|asked| asked.conn == id) {
             asked.question.cancel();
         }
@@ -806,30 +920,37 @@ impl Broker {
         notify("STOPPING=1");
         self.end_run();
         self.awake = None;
-        if let Some(asked) = &self.question {
-            asked.question.cancel();
-        }
         if let Some((_, work)) = self.work.take() {
             work.cancel();
         }
-        let _ = self.seat.fresh();
-        if let Some(Armed::Session(id)) = self.armed.get().cloned() {
-            let never = AtomicBool::new(false);
-            if locker::lock(&self.seat, &id, LAST_LOCK, self.settle(), &never) {
-                self.armed.disarm();
-            }
+        let reading = self.seat.fresh().reading;
+        self.arm_sign_in(&reading);
+        let sessions = self.armed.get().sessions.clone();
+        let never = AtomicBool::new(false);
+        if locker::lock(&self.seat, &sessions, LAST_LOCK, self.settle(), &never) {
+            self.armed.done(&sessions, false);
+        }
+        if let Some(asked) = &self.question {
+            asked.question.cancel();
         }
         self.link.close();
         let _ = child.kill();
         let _ = child.wait();
-        match end {
+        let result = match end {
             End::Fault(why) => Err(why),
             End::Off => {
-                // Both are tried. Without the first file the service does not start either.
+                // Both are tried. Without the first file the service does not start either. The stop
+                // step still waits for a sign-in that is under way.
                 let removed = setup::forget_user().map_err(|error| error.to_string());
                 let forgotten = Systemd::connect().and_then(|systemd| systemd.forget());
                 removed.and(forgotten.map_err(|error| error.to_string()))
             }
+        };
+        if !self.capture.stop(GRAPHICS) {
+            eprintln!("the graphics driver hangs: {result:?}");
+            // An ordinary end would run the libraries' own clean-up while they are in use.
+            std::process::abort();
         }
+        result
     }
 }

@@ -82,6 +82,7 @@ mod tests {
             who,
             locked,
             session: Some("3".into()),
+            desktop: who == Who::User,
             vt: Some("tty2".into()),
         }
     }

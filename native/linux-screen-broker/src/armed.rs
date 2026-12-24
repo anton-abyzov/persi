@@ -4,13 +4,15 @@ pub const PATH: &str = "/run/persi-screen/armed";
 
 /// Written before a sign-in at the login screen has made a session to name.
 const LOGIN: &str = "login";
+/// More sessions than one machine has. A file with more was not written here.
+const SESSIONS_MAX: usize = 32;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Armed {
-    /// This session was unlocked or signed in to from another device.
-    Session(String),
-    /// Someone typed at the login screen from another device. The session is not known yet.
-    Login,
+/// One line each: the sessions that were unlocked or signed in to from another device, and `login`
+/// while someone types at the login screen from there and the session is not known yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Armed {
+    pub sessions: Vec<String>,
+    pub login: bool,
 }
 
 /// A logind session id, as logind makes them: `3`, `c2`.
@@ -19,19 +21,38 @@ pub fn is_session_id(id: &str) -> bool {
 }
 
 impl Armed {
-    pub fn parse(text: &str) -> Option<Self> {
-        match text.trim_end_matches('\n') {
-            LOGIN => Some(Self::Login),
-            id if is_session_id(id) => Some(Self::Session(id.to_owned())),
-            _ => None,
+    pub fn is_empty(&self) -> bool {
+        self.sessions.is_empty() && !self.login
+    }
+
+    /// Adds a session. A sign-in that was awaited is this one.
+    pub fn session(&mut self, id: &str) {
+        self.login = false;
+        if !self.sessions.iter().any(|other| other == id) {
+            self.sessions.push(id.to_owned());
         }
     }
 
-    pub fn text(&self) -> &str {
-        match self {
-            Self::Session(id) => id,
-            Self::Login => LOGIN,
+    /// Reads the file. Text that makes no sense still means that something is armed.
+    pub fn parse(text: &str) -> Self {
+        let mut armed = Self::default();
+        for line in text.lines() {
+            match line {
+                LOGIN => armed.login = true,
+                id if is_session_id(id) && armed.sessions.len() < SESSIONS_MAX => {
+                    armed.sessions.push(id.to_owned());
+                }
+                _ => armed.login = true,
+            }
         }
+        armed.login |= armed.sessions.is_empty();
+        armed
+    }
+
+    pub fn text(&self) -> String {
+        let login = self.login.then_some(LOGIN);
+        let lines = self.sessions.iter().map(String::as_str).chain(login);
+        lines.map(|line| format!("{line}\n")).collect()
     }
 }
 
@@ -40,12 +61,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trip_and_nothing_else() {
-        for armed in [Armed::Session("c2".into()), Armed::Login] {
-            assert_eq!(Armed::parse(armed.text()), Some(armed));
-        }
+    fn a_new_session_never_replaces_another() {
+        let mut armed = Armed::default();
+        assert!(armed.is_empty());
+        armed.session("3");
+        armed.login = true;
+        assert_eq!(armed.text(), "3\nlogin\n");
+        assert_eq!(Armed::parse(&armed.text()), armed);
+        armed.session("c5");
+        armed.session("3");
+        assert_eq!(armed.text(), "3\nc5\n");
+        assert_eq!(Armed::parse("3"), Armed::parse("3\n"));
+    }
+
+    #[test]
+    fn a_damaged_file_still_arms() {
         for bad in ["", "\n", "3/..", "3 4", &"9".repeat(33), "é"] {
-            assert_eq!(Armed::parse(bad), None, "{bad}");
+            let armed = Armed::parse(bad);
+            assert!(armed.login && armed.sessions.is_empty(), "{bad}");
         }
+        let half = Armed::parse("3\n4 5\n");
+        assert_eq!((half.sessions, half.login), (vec!["3".to_owned()], true));
     }
 }

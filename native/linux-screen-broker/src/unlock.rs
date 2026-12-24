@@ -132,7 +132,10 @@ pub fn reply(result: Result<(), Reason>) -> serde_json::Value {
 pub enum Checked {
     Right,
     Wrong,
+    /// PAM was asked and gave no clear answer.
     Unavailable,
+    /// The password never reached PAM.
+    NotAsked,
 }
 
 impl Checked {
@@ -141,14 +144,16 @@ impl Checked {
             Self::Right => 0,
             Self::Wrong => 10,
             Self::Unavailable => 11,
+            Self::NotAsked => 12,
         }
     }
 
-    /// Any other end, a signal included, means that nothing was checked.
+    /// Any other end, a signal included, says nothing of the password.
     pub fn from_exit(code: Option<i32>) -> Self {
         match code {
             Some(0) => Self::Right,
             Some(10) => Self::Wrong,
+            Some(12) => Self::NotAsked,
             _ => Self::Unavailable,
         }
     }
@@ -190,16 +195,21 @@ impl Attempts {
         }
     }
 
-    pub fn record(&mut self, checked: Checked, now: u64) {
+    /// Counts a password before it is checked, as if it were wrong. However the check ends, and
+    /// whoever stops it, it was not a free try.
+    pub fn charge(&mut self, now: u64) {
+        self.failures += 1;
+        if self.failures >= FAILURES {
+            self.paused_at = Some(now);
+        }
+    }
+
+    /// Takes the charge back when the password was right or PAM never saw it.
+    pub fn settle(&mut self, checked: Checked, before: Self) {
         match checked {
             Checked::Right => *self = Self::default(),
-            Checked::Wrong => {
-                self.failures += 1;
-                if self.failures >= FAILURES {
-                    self.paused_at = Some(now);
-                }
-            }
-            Checked::Unavailable => {}
+            Checked::NotAsked => *self = before,
+            Checked::Wrong | Checked::Unavailable => {}
         }
     }
 }
@@ -285,7 +295,12 @@ mod tests {
 
     #[test]
     fn unlock_check_exit_codes_fail_closed() {
-        for checked in [Checked::Right, Checked::Wrong, Checked::Unavailable] {
+        for checked in [
+            Checked::Right,
+            Checked::Wrong,
+            Checked::Unavailable,
+            Checked::NotAsked,
+        ] {
             assert_eq!(
                 Checked::from_exit(Some(checked.exit_code().into())),
                 checked
@@ -298,21 +313,30 @@ mod tests {
 
     #[test]
     fn unlock_pauses_for_15_minutes_after_three_failures() {
-        let start = 1000;
         let mut attempts = Attempts::default();
-        for _ in 0..2 {
-            attempts.record(Checked::Wrong, start);
+        let mut attempt = |checked, now| {
+            let allowed = attempts.allowed(now);
+            if allowed {
+                let before = attempts.clone();
+                attempts.charge(now);
+                attempts.settle(checked, before);
+            }
+            allowed
+        };
+        for checked in [
+            Checked::Wrong,
+            Checked::NotAsked,
+            Checked::Unavailable,
+            Checked::NotAsked,
+            Checked::Wrong,
+        ] {
+            assert!(attempt(checked, 1000));
         }
-        attempts.record(Checked::Unavailable, start);
-        assert!(attempts.allowed(start));
-        attempts.record(Checked::Wrong, start);
-        assert!(!attempts.allowed(start + PAUSE - 1));
-        assert!(attempts.allowed(start + PAUSE));
-        attempts.record(Checked::Wrong, start + PAUSE);
-        attempts.record(Checked::Right, start + PAUSE);
-        attempts.record(Checked::Wrong, start + PAUSE);
-        attempts.record(Checked::Wrong, start + PAUSE);
-        assert!(attempts.allowed(start + PAUSE));
+        assert!(!attempt(Checked::Right, 1000 + PAUSE - 1));
+        assert!(attempt(Checked::Wrong, 1000 + PAUSE));
+        assert!(attempt(Checked::Wrong, 1000 + PAUSE));
+        assert!(attempt(Checked::Right, 1000 + PAUSE));
+        assert!(attempt(Checked::Wrong, 1000 + PAUSE));
     }
 
     #[test]
@@ -320,7 +344,7 @@ mod tests {
         let mut attempts = Attempts::read(None, 5);
         for _ in 0..3 {
             assert!(attempts.allowed(5));
-            attempts.record(Checked::Wrong, 5);
+            attempts.charge(5);
         }
         let text = serde_json::to_string(&attempts).unwrap();
         let mut again = Attempts::read(Some(&text), 6);

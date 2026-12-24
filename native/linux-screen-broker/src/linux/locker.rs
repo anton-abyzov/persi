@@ -2,6 +2,7 @@
 //! and the main loop goes on meanwhile.
 use super::password;
 use super::seat::Seat;
+use crate::locking::{self, Machine, Seen};
 use crate::session::Snapshot;
 use crate::unlock::{Checked, Reason, Secret};
 use std::sync::Arc;
@@ -13,7 +14,6 @@ const UNLOCKING: Duration = Duration::from_secs(5);
 /// How long a lock must hold after an unlock that may still be on its way through the desktop.
 pub const SETTLE: Duration = Duration::from_millis(2500);
 const LOOK: Duration = Duration::from_millis(30);
-const AGAIN: Duration = Duration::from_millis(500);
 
 pub enum Done {
     Checked(Checked),
@@ -23,6 +23,7 @@ pub enum Done {
 
 /// One piece of work under way.
 pub struct Work {
+    pub since: Instant,
     stop: Arc<AtomicBool>,
     thread: JoinHandle<Done>,
 }
@@ -33,6 +34,7 @@ impl Work {
         wake: impl Fn() + Send + 'static,
         work: impl FnOnce(&Seat, &AtomicBool) -> Done + Send + 'static,
     ) -> Self {
+        let since = Instant::now();
         let stop = Arc::new(AtomicBool::new(false));
         let (seat, stopped) = (Arc::clone(seat), Arc::clone(&stop));
         let thread = thread::spawn(move || {
@@ -40,7 +42,11 @@ impl Work {
             wake();
             done
         });
-        Self { stop, thread }
+        Self {
+            since,
+            stop,
+            thread,
+        }
     }
 
     pub fn check(seat: &Arc<Seat>, wake: impl Fn() + Send + 'static, secret: Secret) -> Self {
@@ -58,12 +64,12 @@ impl Work {
     pub fn lock(
         seat: &Arc<Seat>,
         wake: impl Fn() + Send + 'static,
-        session: String,
+        sessions: Vec<String>,
         patience: Duration,
         settle: Duration,
     ) -> Self {
         Self::start(seat, wake, move |seat, stop| {
-            Done::Locked(lock(seat, &session, patience, settle, stop))
+            Done::Locked(lock(seat, &sessions, patience, settle, stop))
         })
     }
 
@@ -106,40 +112,50 @@ fn unlock(seat: &Seat, session: &str, stop: &AtomicBool) -> Result<(), Reason> {
     Err(Reason::StillLocked)
 }
 
-/// Locks a session and waits until it stayed locked for `settle`. The request is repeated: a desktop
-/// that is just starting misses it, and an unlock under way undoes it. `true` also when the session
-/// has ended.
+struct Locker<'a> {
+    seat: &'a Seat,
+    until: Instant,
+    stop: &'a AtomicBool,
+}
+
+impl Machine for Locker<'_> {
+    fn see(&mut self, session: &str) -> Seen {
+        match self.seat.logind.session(session) {
+            Ok(None) => Seen::Ended,
+            Ok(Some(facts)) if facts.closing => Seen::Ended,
+            Ok(Some(facts)) if facts.locked == Some(true) => Seen::Locked,
+            _ => Seen::NotLocked,
+        }
+    }
+
+    fn ask(&mut self, session: &str) {
+        let _ = self.seat.logind.lock(session);
+    }
+
+    fn now(&mut self) -> Instant {
+        Instant::now()
+    }
+
+    fn over(&mut self) -> bool {
+        self.stop.load(Ordering::Acquire) || Instant::now() > self.until
+    }
+
+    fn rest(&mut self) {
+        thread::sleep(LOOK);
+    }
+}
+
+/// Locks sessions within one time limit. See `locking::lock`.
 pub fn lock(
     seat: &Seat,
-    session: &str,
+    sessions: &[String],
     patience: Duration,
     settle: Duration,
     stop: &AtomicBool,
 ) -> bool {
-    let started = Instant::now();
-    let mut asked: Option<Instant> = None;
-    let mut held: Option<Instant> = None;
-    loop {
-        let locked = match seat.logind.session(session) {
-            Ok(None) => return true,
-            Ok(Some(facts)) => facts.locked == Some(true),
-            Err(_) => false,
-        };
-        if locked && asked.is_some() {
-            if held.get_or_insert_with(Instant::now).elapsed() >= settle {
-                seat.fresh();
-                return true;
-            }
-        } else {
-            held = None;
-            if stop.load(Ordering::Acquire) || started.elapsed() > patience {
-                return false;
-            }
-            if asked.is_none_or(|at| at.elapsed() > AGAIN) {
-                let _ = seat.logind.lock(session);
-                asked = Some(Instant::now());
-            }
-        }
-        thread::sleep(LOOK);
-    }
+    let until = Instant::now() + patience;
+    let locked = locking::lock(&mut Locker { seat, until, stop }, sessions, settle);
+    // The lock is known here before the caller says that nothing is armed any more.
+    seat.fresh();
+    locked
 }

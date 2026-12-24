@@ -8,30 +8,29 @@ use super::seat::Seat;
 use crate::frame;
 use crate::hold::Hold;
 use crate::inbound::PictureAsk;
-use crate::layout::Output;
+use crate::layout::Outputs;
 use crate::picture;
-use crate::session::Snapshot;
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 /// The card is closed when no picture was asked for in this long.
 const IDLE: Duration = Duration::from_secs(10);
 /// How often a display is looked at while the last session's picture may still be on it.
 const LOOK: Duration = Duration::from_millis(250);
-const LOOK_LATER: Duration = Duration::from_secs(2);
 /// How often connectors are compared while nothing happens.
 const REST: Duration = Duration::from_secs(2);
 /// Several devices may each wait for one picture. More than this is a fault.
 const WAITING: usize = 16;
+const DISPLAYS_MAX: usize = 16;
 
 pub enum Job {
     Picture(PictureAsk),
-    /// The session changed.
+    /// The session or the desktop's arrangement changed.
     Look,
 }
 
@@ -41,6 +40,7 @@ pub struct Capture {
     beat: Arc<AtomicU64>,
     started: Instant,
     link: Link,
+    thread: JoinHandle<()>,
 }
 
 impl Capture {
@@ -50,7 +50,7 @@ impl Capture {
         let started = Instant::now();
         let (sending, beating) = (link.clone(), Arc::clone(&beat));
         // Made in the thread itself: the graphics handles never leave it.
-        thread::spawn(move || {
+        let thread = thread::spawn(move || {
             let thread = Thread {
                 seat,
                 link: sending,
@@ -59,7 +59,9 @@ impl Capture {
                 started,
                 eye: None,
                 hold: Hold::default(),
-                outputs: Vec::new(),
+                outputs: Outputs::default(),
+                told: false,
+                broken: false,
                 signature: String::new(),
                 asked: None,
                 switched: started,
@@ -73,6 +75,7 @@ impl Capture {
             beat,
             started,
             link,
+            thread,
         }
     }
 
@@ -80,13 +83,27 @@ impl Capture {
         if let Err(error) = self.jobs.try_send(Job::Picture(ask))
             && let std::sync::mpsc::TrySendError::Full(Job::Picture(ask)) = error
         {
-            let (snapshot, none) = (Snapshot::default(), Times::default());
-            answer(&self.link, &ask, "refused", &snapshot, &none);
+            answer(&self.link, &ask, "refused", 0);
         }
     }
 
     pub fn look(&self) {
         let _ = self.jobs.try_send(Job::Look);
+    }
+
+    /// Ends the thread and closes the card. The graphics libraries clean up when the process ends and
+    /// must not be in use then. `false`: the driver hangs.
+    pub fn stop(self, patience: Duration) -> bool {
+        drop(self.jobs);
+        let until = Instant::now() + patience;
+        while !self.thread.is_finished() {
+            if Instant::now() > until {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let _ = self.thread.join();
+        true
     }
 
     /// Whether the thread still goes around. A graphics driver can hang.
@@ -102,12 +119,6 @@ struct Eye {
     card: Card,
 }
 
-#[derive(Default)]
-struct Times {
-    grab: f64,
-    encode: f64,
-}
-
 struct Thread {
     seat: Arc<Seat>,
     link: Link,
@@ -116,7 +127,11 @@ struct Thread {
     started: Instant,
     eye: Option<Eye>,
     hold: Hold,
-    outputs: Vec<Output>,
+    outputs: Outputs,
+    /// Whether the outputs were reported once.
+    told: bool,
+    /// The graphics libraries cannot draw here.
+    broken: bool,
     signature: String,
     asked: Option<Instant>,
     switched: Instant,
@@ -125,24 +140,9 @@ struct Thread {
 }
 
 /// An answer without a picture.
-fn answer(link: &Link, ask: &PictureAsk, kind: &str, seat: &Snapshot, times: &Times) {
-    send(link, header(ask, kind, (0, 0), None, seat, times), &[]);
-}
-
-fn header(
-    ask: &PictureAsk,
-    kind: &str,
-    size: (u32, u32),
-    digest: Option<&str>,
-    seat: &Snapshot,
-    times: &Times,
-) -> Value {
-    let tenths = |ms: f64| (ms * 10.0).round() / 10.0;
-    json!({
-        "id": ask.id, "kind": kind, "width": size.0, "height": size.1, "digest": digest,
-        "generation": seat.generation, "nonBlack": 0.0, "grabMs": tenths(times.grab),
-        "encodeMs": tenths(times.encode), "quality": ask.jpeg_quality(),
-    })
+fn answer(link: &Link, ask: &PictureAsk, kind: &str, generation: u64) {
+    let header = json!({"id": ask.id, "kind": kind, "generation": generation});
+    send(link, header, &[]);
 }
 
 fn send(link: &Link, header: Value, jpeg: &[u8]) {
@@ -161,8 +161,10 @@ fn encode(pixels: &[u8], size: (u32, u32), quality: u8) -> Result<Vec<u8>, Strin
     Ok(jpeg)
 }
 
+/// Milliseconds with one decimal, at most ten minutes.
 fn ms(since: Instant) -> f64 {
-    since.elapsed().as_secs_f64() * 1000.0
+    let ms = since.elapsed().as_secs_f64() * 1000.0;
+    ((ms * 10.0).round() / 10.0).min(600_000.0)
 }
 
 impl Thread {
@@ -174,14 +176,20 @@ impl Thread {
                 .store(self.started.elapsed().as_secs(), Ordering::Relaxed);
             let watching = self.hold.waiting() && self.switched.elapsed() < IDLE;
             let rest = if watching { LOOK } else { REST };
+            let mut look = false;
             match inbox.recv_timeout(rest) {
                 Ok(Job::Picture(ask)) => {
                     self.asked = Some(Instant::now());
                     self.picture(&ask, &mut pixels);
                     self.asked = Some(Instant::now());
                 }
-                Ok(Job::Look) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Job::Look) => look = true,
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
+            }
+            if look {
+                // The desktop may have changed a display's resolution, which sysfs does not tell.
+                self.refresh();
             }
             self.watch();
             let wanted = self.asked.is_some_and(|at| at.elapsed() < IDLE);
@@ -205,11 +213,20 @@ impl Thread {
     /// Reads which displays there are and reports a change.
     fn refresh(&mut self) {
         let before = std::mem::take(&mut self.outputs);
-        self.outputs = self
+        let mut shown = self
             .open()
-            .map(|eye| eye.card.outputs(&before))
+            .map(|eye| eye.card.outputs(&before.shown))
             .unwrap_or_default();
-        if self.outputs != before || self.signature.is_empty() {
+        shown.truncate(DISPLAYS_MAX);
+        let card = self.eye.as_ref().map(|eye| eye.card.name());
+        let lit = kms::cards_with_displays();
+        self.outputs = Outputs {
+            elsewhere: lit.iter().any(|name| Some(name.as_str()) != card),
+            unsupported: self.broken || (shown.is_empty() && !lit.is_empty()),
+            shown,
+        };
+        if self.outputs != before || !self.told {
+            self.told = true;
             let _ = self.events.send(Event::Outputs(self.outputs.clone()));
         }
     }
@@ -230,65 +247,79 @@ impl Thread {
             self.looked = None;
         }
         self.hold.session(seat.switches);
-        let names: Vec<_> = self.outputs.iter().map(|o| o.id.clone()).collect();
+        let names: Vec<_> = self.outputs.shown.iter().map(|o| o.id.clone()).collect();
         self.hold.only(&names);
-        let often = if self.switched.elapsed() < IDLE {
-            LOOK
-        } else {
-            LOOK_LATER
-        };
-        let due = self.looked.is_none_or(|at| at.elapsed() >= often);
-        if self.hold.waiting() && due {
+        // Later, the next picture that is asked for looks by itself.
+        let soon = self.switched.elapsed() < IDLE;
+        let due = self.looked.is_none_or(|at| at.elapsed() >= LOOK);
+        if self.hold.waiting() && soon && due && seat.reading.session.is_some() {
             self.looked = Some(Instant::now());
             for name in names {
-                let scene = self.open().and_then(|eye| eye.card.scene(&name));
-                self.look(&name, scene.as_ref());
+                self.look(&name);
             }
         }
     }
 
-    /// Looks at a display for the hold. The session is read again first: a picture that changed
-    /// because of a switch nobody was told of yet must not count for the old session.
-    fn look(&mut self, display: &str, scene: Option<&Scene>) -> bool {
-        self.hold.session(self.seat.fresh().switches);
-        self.hold.look(display, scene.and_then(Scene::primary))
+    /// Reads what a display shows. `None` when that may not be shown, or not yet.
+    ///
+    /// The session is read before and after. A framebuffer that was read while the old session was
+    /// still there must not pass for the first one of the new session: the old session's very last
+    /// frame would then look like something new.
+    fn look(&mut self, display: &str) -> Option<Scene> {
+        for _ in 0..3 {
+            let before = self.seat.fresh().switches;
+            self.hold.session(before);
+            let scene = self.open()?.card.scene(display);
+            if self.seat.fresh().switches == before {
+                let framebuffer = scene.as_ref().and_then(Scene::primary);
+                return scene.filter(|_| self.hold.look(display, framebuffer));
+            }
+        }
+        None
     }
 
     fn picture(&mut self, ask: &PictureAsk, pixels: &mut Vec<u8>) {
-        let mut times = Times::default();
         let begun = Instant::now();
         let before = self.seat.fresh();
         if !ask.want.fits(&before.reading) {
-            return answer(&self.link, ask, "refused", &before, &times);
+            return answer(&self.link, ask, "refused", before.generation);
         }
         let Some(size) = self.grab(ask, pixels) else {
-            return answer(&self.link, ask, "none", &before, &times);
+            return answer(&self.link, ask, "none", before.generation);
         };
         let after = self.seat.fresh();
-        times.grab = ms(begun);
+        let grab = ms(begun);
         if !picture::may_leave(ask.want, &before, &after) {
-            return answer(&self.link, ask, "refused", &after, &times);
+            return answer(&self.link, ask, "refused", after.generation);
         }
         let digest = picture::digest(pixels, size.0, size.1);
-        let lit = picture::non_black(pixels, size.0, size.1);
         if ask.previous_digest.as_deref() == Some(&digest) {
-            let mut header = header(ask, "same", size, Some(&digest), &after, &times);
-            header["nonBlack"] = lit.into();
-            return send(&self.link, header, &[]);
+            return answer(&self.link, ask, "same", after.generation);
         }
         let begun = Instant::now();
         let encoded = picture::within_budget(ask.jpeg_quality(), picture::BUDGET, |quality| {
             encode(pixels, size, quality)
         });
-        times.encode = ms(begun);
+        let encode = ms(begun);
         let Ok(Some((jpeg, quality))) = encoded else {
             eprintln!("a picture could not be encoded");
-            return answer(&self.link, ask, "none", &after, &times);
+            return answer(&self.link, ask, "none", after.generation);
         };
-        let mut header = header(ask, "frame", size, Some(&digest), &after, &times);
-        header["nonBlack"] = lit.into();
-        header["quality"] = quality.into();
+        let header = json!({
+            "id": ask.id, "kind": "frame", "width": size.0, "height": size.1, "digest": digest,
+            "generation": after.generation, "grabMs": grab, "encodeMs": encode,
+            "nonBlack": picture::is_lit(picture::non_black(pixels, size.0, size.1)),
+            "quality": quality,
+        });
         send(&self.link, header, &jpeg);
+    }
+
+    /// Notices a display that has another resolution than was reported.
+    fn compare(&mut self, display: &str, scene: &Scene) {
+        let known = self.outputs.shown.iter().find(|o| o.id == display);
+        if known.is_none_or(|known| (known.width, known.height) != (scene.width, scene.height)) {
+            self.refresh();
+        }
     }
 
     /// Leaves a display's pixels in `pixels`. `None` when there is nothing to show, or nothing that
@@ -296,11 +327,8 @@ impl Thread {
     fn grab(&mut self, ask: &PictureAsk, pixels: &mut Vec<u8>) -> Option<(u32, u32)> {
         // The desktop may free a framebuffer between finding and sharing it: then look again.
         for _ in 0..3 {
-            let scene = self.open()?.card.scene(&ask.display);
-            if !self.look(&ask.display, scene.as_ref()) {
-                return None;
-            }
-            let scene = scene?;
+            let scene = self.look(&ask.display)?;
+            self.compare(&ask.display, &scene);
             let size = picture::fit_within(scene.width, scene.height, ask.edge());
             match self.paint(&scene, size, pixels) {
                 Ok(()) => return Some(size),
@@ -327,7 +355,13 @@ impl Thread {
             Some(painter) => painter,
             empty => {
                 let node = eye.card.render_node().map_err(|error| error.to_string())?;
-                empty.insert(Painter::open(node)?)
+                let painter = Painter::open(node);
+                if self.broken != painter.is_err() {
+                    self.broken = painter.is_err();
+                    self.outputs.unsupported = self.broken;
+                    let _ = self.events.send(Event::Outputs(self.outputs.clone()));
+                }
+                empty.insert(painter?)
             }
         };
         let memory = scene

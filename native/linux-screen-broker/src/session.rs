@@ -11,6 +11,8 @@ pub struct Facts {
     pub active: bool,
     pub vt: u32,
     pub locked: Option<bool>,
+    /// Signed out, though some of its programs still run. Nothing is left that could lock it.
+    pub closing: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +41,8 @@ pub struct Reading {
     /// The lock hint of the enrolled user's session. `None` when unknown, and for anyone else.
     pub locked: Option<bool>,
     pub session: Option<String>,
+    /// Whether it is anyone's signed-in desktop, not only the enrolled user's.
+    pub desktop: bool,
     pub vt: Option<String>,
 }
 
@@ -48,6 +52,7 @@ impl Reading {
             who: Who::None,
             locked: None,
             session: None,
+            desktop: false,
             vt: None,
         }
     }
@@ -87,6 +92,7 @@ pub fn read(facts: Option<&Facts>, vt: Option<&str>, enrolled: u32) -> Reading {
         who,
         locked: facts.locked.filter(|_| who == Who::User),
         session: Some(facts.id.clone()),
+        desktop: graphical && facts.class == "user",
         vt,
     }
 }
@@ -152,6 +158,7 @@ pub mod tests {
             active: true,
             vt: 2,
             locked: Some(locked),
+            closing: false,
         }
     }
 
@@ -161,6 +168,7 @@ pub mod tests {
         assert_eq!((mine.who, mine.locked), (Who::User, Some(true)));
         let theirs = read(Some(&facts(1001, "user", true)), Some("tty2"), 1000);
         assert_eq!((theirs.who, theirs.locked), (Who::Other, None));
+        assert!(mine.desktop && theirs.desktop);
         assert_eq!(
             read(Some(&facts(0, "user", false)), Some("tty2"), 0).who,
             Who::Other
@@ -171,7 +179,8 @@ pub mod tests {
     fn a_console_or_a_session_that_only_calls_itself_a_greeter_is_other() {
         let mut console = facts(1000, "user", false);
         console.kind = "tty".into();
-        assert_eq!(read(Some(&console), Some("tty2"), 1000).who, Who::Other);
+        let console = read(Some(&console), Some("tty2"), 1000);
+        assert_eq!((console.who, console.desktop), (Who::Other, false));
         let mut greeter = facts(60580, "greeter", false);
         assert_eq!(read(Some(&greeter), Some("tty2"), 1000).who, Who::Greeter);
         greeter.service = "login".into();

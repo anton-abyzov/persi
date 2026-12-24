@@ -1,10 +1,11 @@
 //! `enable` and `disable`, which a person runs through pkexec.
 use super::polkit::{Process, is_silent};
-use super::store::{remove, write_whole};
+use super::relock;
+use super::store::{ArmedFile, remove, write_whole};
 use super::systemd::Systemd;
 use super::users;
 use crate::conf::{self, Conf, Entry};
-use crate::{armed, pem};
+use crate::pem;
 use ed25519_compact::{KeyPair, Seed};
 use std::fs::{self, DirBuilder, Permissions};
 use std::io;
@@ -13,6 +14,8 @@ use std::path::Path;
 use zeroize::Zeroizing;
 
 const STATE: &str = "/var/lib/persi-screen";
+/// Whose the folder is, kept while sharing is off. Not in the folder: the service can write there.
+const OWNER: &str = "/etc/persi/screen-host.owner";
 const SERVICE_USER: &str = "persi-screen";
 const ENABLE: &str = "dev.persi.screen.enable";
 
@@ -75,21 +78,43 @@ fn refuse_silent(uid: u32) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Makes the service's folder with a new key in it. Grants belong to a key, so the old folder goes.
-fn make_state(service: &Entry) -> io::Result<String> {
-    match fs::remove_dir_all(STATE) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
+/// Whether the service's folder is this user's from an earlier time. What it holds was approved by
+/// that user, so for anyone else it goes.
+fn is_kept(service: &Entry, uid: u32) -> bool {
+    let owner = fs::read_to_string(OWNER).ok();
+    let same = owner.is_some_and(|text| text.trim() == uid.to_string());
+    let folder = Path::new(STATE).symlink_metadata();
+    same && folder.is_ok_and(|meta| meta.is_dir() && meta.uid() == service.uid)
+}
+
+fn remove_folder(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
-    DirBuilder::new().mode(0o700).create(STATE)?;
+}
+
+/// Prepares the service's folder and puts a new key in it. Returns the public key.
+fn make_state(service: &Entry, uid: u32) -> io::Result<String> {
+    if !is_kept(service, uid) {
+        remove(Path::new(OWNER))?;
+        remove_folder(Path::new(STATE))?;
+        DirBuilder::new().mode(0o700).create(STATE)?;
+        chown(STATE, Some(service.uid), Some(service.gid))?;
+        write_whole(Path::new(OWNER), uid.to_string().as_bytes(), 0o644, None)?;
+    }
     let mut seed = Zeroizing::new([0u8; 32]);
     rustix::rand::getrandom(seed.as_mut_slice(), rustix::rand::GetRandomFlags::empty())?;
     let pair = KeyPair::from_seed(Seed::new(*seed));
+    let owner = Some((service.uid, service.gid));
     let key = Path::new(STATE).join("host-key.pem");
-    write_whole(&key, pem::private_key(&seed).as_bytes(), 0o600)?;
-    chown(&key, Some(service.uid), Some(service.gid))?;
-    // Last: until now nobody but root could reach into the folder.
-    chown(STATE, Some(service.uid), Some(service.gid))?;
+    // The service could have put a folder in the way, which a file does not replace.
+    for path in [key.with_extension("new"), key.clone()] {
+        if path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+            remove_folder(&path)?;
+        }
+    }
+    write_whole(&key, pem::private_key(&seed).as_bytes(), 0o600, owner)?;
     Ok(pem::public_key(&pair.pk))
 }
 
@@ -122,36 +147,43 @@ pub fn enable() -> Result<(), Failure> {
     systemd.stop()?;
     let turn_on = || -> Result<(), Failure> {
         make_etc()?;
-        let public = make_state(&service)?;
-        write_whole(Path::new(conf::PUBLIC_KEY_PATH), public.as_bytes(), 0o644)?;
+        let public = make_state(&service, user.uid)?;
+        write_whole(
+            Path::new(conf::PUBLIC_KEY_PATH),
+            public.as_bytes(),
+            0o644,
+            None,
+        )?;
         let conf = Conf {
             v: 1,
             uid: user.uid,
             user: user.name.clone(),
         };
         // The app takes this file for "on", so it comes last.
-        write_whole(Path::new(conf::PATH), &serde_json::to_vec(&conf)?, 0o644)?;
+        write_whole(
+            Path::new(conf::PATH),
+            &serde_json::to_vec(&conf)?,
+            0o644,
+            None,
+        )?;
         Ok(systemd.turn_on()?)
     };
-    turn_on().inspect_err(|_| {
-        if let Err(error) = turn_off(&systemd) {
-            eprintln!("turning it off again: {}", error.message());
-        }
-    })
+    turn_on().inspect_err(|_| drop(turn_off(&systemd)))
 }
 
-/// Stops the service and removes everything `enable` made. Every step is tried.
+/// Turns sharing off and locks what was opened from another device. The service's folder stays for
+/// the next time. Every step is tried.
 fn turn_off(systemd: &Systemd) -> Result<(), Failure> {
-    let forgotten = systemd.forget().map_err(|error| error.to_string());
     let removed = forget_user().map_err(|error| error.to_string());
+    let forgotten = systemd.forget().map_err(|error| error.to_string());
     let stopped = systemd.stop();
-    let state = match fs::remove_dir_all(STATE) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.to_string()),
-        _ => Ok(()),
-    };
-    // Stopping locks what was armed. Left over, it could only be a session that ended.
-    let armed = remove(Path::new(armed::PATH)).map_err(|error| error.to_string());
-    for step in [stopped, removed, forgotten, state, armed] {
+    // The unit's stop step did this already, unless it failed.
+    let locked = relock::run();
+    if locked.is_ok() {
+        // Nobody signed in, and nobody is left to look out for it.
+        ArmedFile::open().disarm();
+    }
+    for step in [removed, forgotten, stopped, locked] {
         step?;
     }
     Ok(())

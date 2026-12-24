@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 /// PAM waits about 2 seconds after a wrong password. The viewer waits 11 seconds for everything.
 const LONGEST: Duration = Duration::from_millis(5500);
 
-/// The broker's side: starts the check, hands it the password and waits. A check that was stopped
-/// before it answered counts as wrong, or stopping it early would buy free guesses.
+/// The broker's side: starts the check, hands it the password and waits. Once the password was handed
+/// over, only a clear answer says anything else than `Unavailable`, and that costs an attempt.
 pub fn check(secret: Secret, stop: &AtomicBool) -> Checked {
     let child = Command::new("/proc/self/exe")
         .arg("check-password")
@@ -25,7 +25,7 @@ pub fn check(secret: Secret, stop: &AtomicBool) -> Checked {
         .stderr(Stdio::inherit())
         .spawn();
     let Ok(mut child) = child else {
-        return Checked::Unavailable;
+        return Checked::NotAsked;
     };
     let sent = child
         .stdin
@@ -33,18 +33,21 @@ pub fn check(secret: Secret, stop: &AtomicBool) -> Checked {
         .is_some_and(|mut pipe| pipe.write_all(secret.record()).is_ok());
     drop(secret);
     let deadline = Instant::now() + LONGEST;
-    let result = loop {
+    while sent && !stop.load(Ordering::Acquire) && Instant::now() < deadline {
         match child.try_wait() {
-            Ok(Some(status)) if sent => return Checked::from_exit(status.code()),
-            Ok(Some(_)) | Err(_) => return Checked::Unavailable,
-            Ok(None) if stop.load(Ordering::Acquire) => break Checked::Wrong,
-            Ok(None) if Instant::now() > deadline => break Checked::Unavailable,
+            Ok(Some(status)) => return Checked::from_exit(status.code()),
             Ok(None) => thread::sleep(Duration::from_millis(10)),
+            Err(_) => break,
         }
-    };
+    }
     let _ = child.kill();
     let _ = child.wait();
-    result
+    if sent {
+        Checked::Unavailable
+    } else {
+        // The check needs the whole record and its end, and got less.
+        Checked::NotAsked
+    }
 }
 
 /// Gives up everything the check does not need. It stays uid 0, which reads the password file.
@@ -72,25 +75,25 @@ fn shut_in() -> io::Result<()> {
 pub fn run() -> Checked {
     if let Err(error) = shut_in() {
         eprintln!("password check: {error}");
-        return Checked::Unavailable;
+        return Checked::NotAsked;
     }
     let mut secret = Secret::default();
     // Not through `io::stdin`, whose buffer would keep a second copy.
     let Ok(input) = rustix::io::dup(rustix::stdio::stdin()) else {
-        return Checked::Unavailable;
+        return Checked::NotAsked;
     };
     let mut input = File::from(input);
     let whole =
         input.read_exact(secret.record_mut()).is_ok() && matches!(input.read(&mut [0u8; 1]), Ok(0));
     let Some(password) = secret.password().filter(|_| whole) else {
-        return Checked::Unavailable;
+        return Checked::NotAsked;
     };
     let text = std::fs::read_to_string(conf::PATH).ok();
     let Some(conf) = text.as_deref().and_then(conf::parse) else {
-        return Checked::Unavailable;
+        return Checked::NotAsked;
     };
     if super::users::by_name(&conf.user).is_none_or(|user| user.uid != conf.uid) {
-        return Checked::Unavailable;
+        return Checked::NotAsked;
     }
     pam::check(c"persi-screen", &conf.user, password)
 }

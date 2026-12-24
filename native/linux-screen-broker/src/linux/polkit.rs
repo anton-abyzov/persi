@@ -2,6 +2,9 @@
 use super::logind::system_bus;
 use crate::approval::{self, Outcome, Permission};
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 use std::time::Duration;
 use zbus::blocking::Connection;
 use zbus::zvariant::Value;
@@ -79,14 +82,17 @@ pub fn is_silent(subject: Process, action: &str) -> zbus::Result<bool> {
 #[derive(Clone)]
 pub struct Question {
     bus: Connection,
+    cancelled: Arc<AtomicBool>,
+    /// Its own name at polkit, so that a late cancel cannot hit the next question.
+    name: String,
 }
 
-const CANCEL: &str = "persi-screen";
-
 impl Question {
-    pub fn new() -> zbus::Result<Self> {
+    pub fn new(name: String) -> zbus::Result<Self> {
         Ok(Self {
             bus: system_bus(LONGEST + Duration::from_secs(10))?,
+            cancelled: Arc::default(),
+            name,
         })
     }
 
@@ -95,17 +101,21 @@ impl Question {
         &self,
         subject: Process,
         permission: Permission,
+        once: Option<bool>,
         device: &str,
         short_id: &str,
     ) -> Outcome {
         let action = permission.action();
-        let message = approval::message(permission, device, short_id);
+        let message = approval::message(permission, once, device, short_id);
         let outcome =
             check(&self.bus, subject, action, None, "").and_then(|(authorized, challenge)| {
                 if let Some(outcome) = approval::first(authorized, challenge) {
                     return Ok(outcome);
                 }
-                check(&self.bus, subject, action, Some(&message), CANCEL)
+                if self.is_cancelled() {
+                    return Ok(Outcome::Denied);
+                }
+                check(&self.bus, subject, action, Some(&message), &self.name)
                     .map(|(authorized, _)| approval::second(authorized))
             });
         outcome.unwrap_or_else(|error| {
@@ -114,7 +124,22 @@ impl Question {
         })
     }
 
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    /// Takes the question back. The caller is not kept waiting: polkit may not answer. Asked for a
+    /// few times, because the dialog may be about to open and not be known to polkit yet.
     pub fn cancel(&self) {
-        let _ = call("CancelCheckAuthorization", &self.bus, &(CANCEL,));
+        if self.cancelled.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (bus, name) = (self.bus.clone(), self.name.clone());
+        thread::spawn(move || {
+            for _ in 0..5 {
+                let _ = call("CancelCheckAuthorization", &bus, &(name.as_str(),));
+                thread::sleep(Duration::from_millis(400));
+            }
+        });
     }
 }

@@ -96,7 +96,8 @@ fn cards() -> Vec<String> {
     names
 }
 
-/// Everything about the connectors that changes when a display is plugged in or replaced. It is
+/// Everything about the connectors that changes when a display is plugged in, replaced or
+/// switched on. It is
 /// read from sysfs, so no device is opened for it.
 pub fn signature() -> String {
     let mut entries: Vec<PathBuf> = fs::read_dir(CLASS)
@@ -110,11 +111,28 @@ pub fn signature() -> String {
     let mut all = String::new();
     for path in entries {
         all.push_str(&path.to_string_lossy());
-        for file in ["status", "modes"] {
+        for file in ["status", "enabled", "modes"] {
             all.push_str(&fs::read_to_string(path.join(file)).unwrap_or_default());
         }
     }
     all
+}
+
+/// The cards that have a connected display, from sysfs. Writeback connectors show nothing.
+pub fn cards_with_displays() -> Vec<String> {
+    let has_display = |card: &String| {
+        let entries = fs::read_dir(CLASS).into_iter().flatten().flatten();
+        entries
+            .filter(|entry| {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                name.strip_prefix(card.as_str())
+                    .is_some_and(|rest| rest.starts_with('-') && !rest.starts_with("-Writeback"))
+            })
+            .filter_map(|entry| fs::read_to_string(entry.path().join("status")).ok())
+            .any(|status| status.trim() == "connected")
+    };
+    cards().into_iter().filter(has_display).collect()
 }
 
 impl Card {
@@ -149,6 +167,10 @@ impl Card {
             }
         }
         found
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// The node to draw with: the card's render node, or the card itself.
@@ -214,6 +236,7 @@ impl Card {
             .filter_map(|(info, crtc)| {
                 let id = info.to_string();
                 let (width, height) = size(&info, crtc, &id)?;
+                let lit = crtc.is_some();
                 let blob = self.values(info.handle()).ok()?.get("EDID").copied();
                 let label = blob
                     .filter(|blob| *blob != 0)
@@ -223,6 +246,7 @@ impl Card {
                     id,
                     width: width.into(),
                     height: height.into(),
+                    lit,
                 })
             })
             .collect()

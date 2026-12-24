@@ -20,9 +20,11 @@ impl Permission {
         }
     }
 
-    fn sentence(self) -> &'static str {
+    /// `once` is what the person chose for `View`. The other actions have no such choice.
+    fn sentence(self, once: Option<bool>) -> &'static str {
         match self {
-            Self::View => "see this screen",
+            Self::View if once == Some(true) => "see this screen this once",
+            Self::View => "see this screen from now on, without asking again",
             Self::Control => "see this screen and use its pointer and keyboard",
             Self::Unlock => "unlock this computer with your password",
             Self::Login => "see and use this computer's login screen",
@@ -46,15 +48,16 @@ pub fn plain(text: &str, longest: usize) -> String {
     shown.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// What the system's dialog says.
-pub fn message(permission: Permission, device: &str, short_id: &str) -> String {
+/// What the system's dialog says. It names the choice itself: the window that offered it belongs to
+/// the desktop user, whose other programs could have shown something else.
+pub fn message(permission: Permission, once: Option<bool>, device: &str, short_id: &str) -> String {
     let device = Some(plain(device, 60)).filter(|name| !name.is_empty());
     let device = device.as_deref().unwrap_or("Unnamed device");
     let short_id = Some(plain(short_id, 24)).filter(|id| !id.is_empty());
     let short_id = short_id.as_deref().unwrap_or("no id");
     format!(
-        "Allow “{device}” ({short_id}) to {} through Persi?",
-        permission.sentence()
+        "Persi: allow “{device}” ({short_id}) to {}?",
+        permission.sentence(once)
     )
 }
 
@@ -116,15 +119,30 @@ mod tests {
     fn a_device_cannot_write_its_own_dialog() {
         let text = message(
             Permission::View,
+            Some(true),
             "Mac”\nPress OK. $(user) \u{202e}live\u{200b} \"x",
             "AB\u{2028}12",
         );
         assert_eq!(
             text,
-            "Allow “MacPress OK. (user) live x” (AB12) to see this screen through Persi?"
+            "Persi: allow “MacPress OK. (user) live x” (AB12) to see this screen this once?"
         );
-        assert!(message(Permission::Unlock, "\n\n", "").contains("“Unnamed device” (no id)"));
-        assert!(message(Permission::Login, &"a".repeat(5000), "x").len() < 200);
-        assert!(message(Permission::Control, "Студия", "x").contains("Студия"));
+        assert!(message(Permission::Unlock, None, "\n\n", "").contains("“Unnamed device” (no id)"));
+        assert!(message(Permission::Login, None, &"a".repeat(5000), "x").len() < 200);
+        assert!(message(Permission::Control, None, "Студия", "x").contains("Студия"));
+    }
+
+    #[test]
+    fn the_dialog_says_for_how_long_and_shows_the_whole_id() {
+        let ask = |once| message(Permission::View, once, "Mac", "7K3Q-ABCD-EFGH-JKMN");
+        assert_eq!(
+            ask(Some(true)),
+            "Persi: allow “Mac” (7K3Q-ABCD-EFGH-JKMN) to see this screen this once?"
+        );
+        let always = "Persi: allow “Mac” (7K3Q-ABCD-EFGH-JKMN) to see this screen from now on, \
+                      without asking again?";
+        assert_eq!(ask(Some(false)), always);
+        // Never the smaller promise by mistake.
+        assert_eq!(ask(None), always);
     }
 }
