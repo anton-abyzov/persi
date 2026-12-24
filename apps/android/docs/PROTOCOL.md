@@ -1,6 +1,6 @@
 # Native Android client spec (Kotlin, Compose, OkHttp WS, kotlinx.serialization)
 
-Source of truth is the TypeScript runtime in `packages/client-runtime` plus `packages/contracts`. The Expo app at `apps/mobile` uses that runtime directly. A native Swift port of the same protocol exists at `apps/ios/SWCKit/Sources/{SWCTransport,SWCWire,SWCSync,SWCFeatures}`. Use it as a structural reference for the Kotlin port, and when it disagrees with the TypeScript, the TypeScript wins.
+Source of truth is the TypeScript runtime in `packages/client-runtime` plus `packages/contracts`. The Expo app at `apps/mobile` uses that runtime directly. The native iPhone app ships the same protocol in `apps/ios/SWCKit/Sources/{SWCTransport,SWCWire,SWCSync,SWCFeatures}`. It is the structural reference for the Kotlin port: the Kotlin wire module (`wire/`) mirrors `SWCWire` type for type and decodes the same fixtures. When either disagrees with the TypeScript, the TypeScript wins.
 
 All paths are relative to `repositories/anton-abyzov/specwithcode`.
 
@@ -159,23 +159,42 @@ Encoding (`Schema.toCodecJson`):
 - **Unknown data.** Use `Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }`. Give every sealed union a fallback `Unknown` subclass through a custom `JsonContentPolymorphicSerializer`. Decode each `values[i]` on its own, so one bad item does not kill the stream. Still advance the sequence for unknown events.
 - **Generated ids.** `commandId`, `messageId`, and new `threadId` are client-generated UUIDv4. `commandId` is the idempotency key, so keep it the same when you retry a command.
 
-## 3. Minimal method set
+## 3. Methods the app calls
 
-Tags are in `packages/contracts/src/rpc.ts:430-700` and `orchestrationV2.ts:3870-3884`.
+Tags are in `packages/contracts/src/rpc.ts:430-700`, `orchestrationV2.ts:3870-3884`, `projectWorkspace.ts`, `voiceMethods.ts` and `voice.ts`. In the Kotlin code they are `RpcMethod` (`wire/Rpc.kt`), `ProjectLinkMethod` (`wire/ProjectLink.kt`) and `VoiceMethod` (`wire/Voice.kt`). Unary calls unless marked as a stream.
 
 | Purpose | Call | Payload | Result |
 |---|---|---|---|
-| Config + models | `subscribeServerConfig` (stream) | `{}` | `{"version":1,"type":"snapshot","config":ServerConfig}`, then `providerStatuses`, `settingsUpdated`, … (`server.ts:990`) |
+| Config + models | `subscribeServerConfig` (stream) | `SubscribeServerConfigInput` `{}` | `{"version":1,"type":"snapshot","config":ServerConfig}`, then `providerStatuses`, `settingsUpdated`, … (`server.ts:990`) |
 | Liveness probe | `server.probe` if `capabilities.connectionProbe`, else `server.getConfig` | `{}` | `{}` / `ServerConfig` |
-| Shell list (cold) | HTTP `GET /api/orchestration/shell`, with the auth header and `x-studio-orchestration-protocol: 2`, 20 s timeout | — | `{schemaVersion,snapshotSequence,threads[],archivedThreads[],projects[]}` |
-| Shell live | `orchestration.subscribeShell` | `{"afterSequence":N}`, plus `"requestCompletionMarker":true` only if `config.shellResumeCompletionMarker` | items: `synchronized`, `snapshot{snapshot}`, `project.updated{sequence,project}`, `project.removed{sequence,projectId}`, `thread.updated{sequence,location,thread}`, `thread.removed{sequence,location,threadId}` |
+| Settings | `server.getSettings` / `server.updateSettings` | `{}` / `UpdateServerSettingsInput{patch}` | `ServerSettings` |
+| Shell list (cold) | HTTP `GET /api/orchestration/shell`, with the auth header and `x-studio-orchestration-protocol: 2`, 20 s timeout | — | `ShellSnapshot{schemaVersion,snapshotSequence,threads[],archivedThreads[],projects[]}` |
+| Shell live | `orchestration.subscribeShell` (stream) | `{"afterSequence":N}`, plus `"requestCompletionMarker":true` only if `config.shellResumeCompletionMarker` | items: `synchronized`, `snapshot{snapshot}`, `project.updated{sequence,project}`, `project.removed{sequence,projectId}`, `thread.updated{sequence,location,thread}`, `thread.removed{sequence,location,threadId}` |
+| Archived threads | `orchestration.getArchivedShellSnapshot` | `{}` | `ArchivedShellSnapshot{snapshotSequence,threads[]}` |
+| Find threads by content | `orchestration.searchThreads` | `SearchThreadsInput{query,limit}`: query trimmed, 2 to 200 characters; limit 30 | `SearchThreadsResult{matches[{threadId,snippet,messageCreatedAt?}]}`, that machine only; a match that does not decode is dropped |
 | Thread (cold) | HTTP `GET /api/orchestration/threads/{id}`, same headers; 404 means the thread was deleted | — | `{snapshotSequence,projection,historyCursor?,hasMoreHistory?}` |
-| Thread live | `orchestration.subscribeThread` | `{"threadId":"…","afterSequence":N}`, plus `requestCompletionMarker` if `config.threadResumeCompletionMarker` | items: `synchronized`, `snapshot{snapshotSequence,projection,…}`, `event{sequence,event:{id,threadId,occurredAt,type,payload}}` |
+| Thread live | `orchestration.subscribeThread` (stream) | `{"threadId":"…","afterSequence":N}`, plus `requestCompletionMarker` if `config.threadResumeCompletionMarker`, `acceptBoundedSnapshot`, `boundLongTurns` | items: `synchronized`, `snapshot{snapshotSequence,projection,…}`, `event{sequence,event:{id,threadId,occurredAt,type,payload}}` |
 | Projection refetch | `orchestration.getThreadProjection` | `{"threadId":"…"}` | `ThreadProjection` |
+| Full item output | `orchestration.getTurnItem` | `GetTurnItemInput{threadId,itemId,revision?,field?,offset?}`; `field` (`output`, `input` or `body`) and the UTF-16 `offset` read one page | `GetTurnItemResult{item?,page?,truncated?}` |
 | Send message | `orchestration.dispatchCommand` | see below | `{"sequence":N}` |
 | New thread | `orchestration.launchThread` | see below | `{threadId,projection,resumed}` |
 | Approve / answer | `dispatchCommand` `runtime-request.respond` | see below | `{sequence}` |
 | Stop | `dispatchCommand` `run.interrupt` | see below | `{sequence}` |
+| Coordinator message | `projects.coordinatorSend` | `CoordinatorSendInput{projectId,commandId,prompt,attachments?,sourceThreadId?,spoken?}`; `spoken` only to a machine reporting `spokenCoordinatorSend` | `CoordinatorResult{threadId,created}` |
+| Coordinator start | `projects.coordinatorStart` | `CoordinatorStartInput{projectId,commandId,prompt?}` | `CoordinatorResult` |
+| Project workspace | `projects.workspaceRead` | `{projectId}` | `WorkspaceReadResult` |
+| Increment progress | `projects.threadIncrementProgressRead` | `{threadId,…}` | raw object |
+| Edit a project | `projects.mutate` | `ProjectUpdateCommand` | `ProjectShell` |
+| New project | `projects.createNew` | `CreateNewProjectInput` | `CreateNewProjectResult` |
+| Scratch project | `projects.ensureScratch` | `{}` | `{projectId}` |
+| Attach a file | `attachments.createUploadUrl` | `{type,name,mimeType,sizeBytes}` | an upload ticket; the bytes then go to the signed URL over HTTP |
+| Asset link | `assets.createUrl` | `{resource}` | `{relativeUrl}` |
+| Devices | `subscribeDeviceState` (stream) | `{}` | `DeviceServiceState` |
+| Access card | `access.answerRequest` | `AccessAnswerRequestInput{threadId,turnItemId,answer}` | void |
+| Linked project | `projectLink.takeover` / `projectLink.acceptStandby` / `projectLink.syncStatus` | `ProjectTakeoverInput` / `ProjectAcceptStandbyInput` / `ProjectLinkSyncStatusInput` | `ProjectTakeoverResult` / ignored / `ProjectLinkSyncStatus` |
+| Voice (types only; no Android voice yet) | `voice.status`, `voice.liveStart`, `voice.liveStream` (stream), `voice.liveSend`, `voice.liveEnd`, `voice.synthesize`, `voice.transcribe`, `voice.ask`, `voice.reply` | `LiveSessionRequest`, `LiveSessionRef`, `LiveSendInput` (at most 25 messages), `VoiceTranscribeRequest` (16 kHz PCM, 3,200 to 1,920,000 bytes), `VoiceAskInput`, `VoiceReplyInput` | `VoiceStatus`, `LiveSessionInfo`, `LiveDownlink` chunks, `LiveSendResult`, `LiveEndResult`, `VoiceSynthesizeResult`, `VoiceTranscribeResult`, `VoiceAskResult`, `VoiceReplyResult` |
+
+Live voice messages are single-key objects: uplink `{"audio":{"seq","pcm"}}`, `{"interrupt":{}}` or `{"close":{}}`; downlink `audio{pcm}`, `speechStarted{}`, `heard{text}`, `interrupted{}`, `voice{id}` or `ended{reason?}`, with `ended` always last. A message with no key or more than one is a decode error. PCM is 24 kHz mono 16-bit little-endian, standard padded base64. A refusal is `VoiceConverseError{reason,message,fallback}`; `fallback:"builtin"` means carry on with `voice.ask` and `voice.reply`.
 
 The app opens a chat with `GET /api/orchestration/threads/{id}/bounded` (the recent window, `historyCursor`, `hasMoreHistory` and an optional `windowTurnStart`); a plain 404 without the machine's `EnvironmentResourceNotFoundError` body means an older machine, which gets the full `GET /api/orchestration/threads/{id}`. Older pages come from `GET /api/orchestration/threads/{id}/history?cursor=<historyCursor>` and merge as client-runtime's `threadHistoryMerge.ts` does (`sync/ThreadHistory.kt`); `subscribeThread` sends `acceptBoundedSnapshot: true`.
 
@@ -188,7 +207,7 @@ Thread events carry the full new entity in `payload`:
 - `runtime-request.updated` → RuntimeRequest
 - `thread.*` → thread
 
-Render chat from `projection.visibleTurnItems`. Each row is `{position, visibility, sourceThreadId, sourceItemId, item}`. Unsure how `visibleTurnItems` is re-derived after `turn-item.updated`; the reference reducer is `packages/client-runtime/src/state/orchestrationV2Projection.ts`. For the MVP, update the matching `item.id` in place, and call `getThreadProjection` again (debounced) whenever an event adds a new item id.
+Render chat from `projection.visibleTurnItems`. Each row is `{position, visibility, sourceThreadId, sourceItemId, item}`. `sync/ThreadReducer.kt` re-derives the rows after each event as `packages/client-runtime/src/state/orchestrationV2Projection.ts` does, and `sync/ThreadHistory.kt` merges older pages.
 
 **TurnItem types for the MVP.** Each item has `type`, `id`, `ordinal`, `status`, `title`, `startedAt`, `completedAt`, and `updatedAt`, plus:
 - `user_message`: `text`, `attachments`
@@ -202,9 +221,9 @@ Render chat from `projection.visibleTurnItems`. Each row is `{position, visibili
 
 Anything else renders as a generic row.
 
-**ThreadShell fields for the list.** `id, projectId, title, status, modelSelection{instanceId,model}, runtimeMode, latestVisibleMessage{role,text,updatedAt}|null, pendingRuntimeRequest|null, activeRunId|null, updatedAt, archivedAt|null`.
+**ThreadShell fields for the list.** `id, projectId, title, status, modelSelection{instanceId,model}, runtimeMode, latestVisibleMessage{role,text,updatedAt}|null, pendingRuntimeRequest|null, activeRunId|null, activeWork|null, updatedAt, archivedAt|null`. A working row shows `activeWork.kind` in plain words ("Running a command", "Waiting on a subagent"), never `activeWork.label`, which is a command line or a prompt. An older machine sends no kind but fixed labels such as `a subagent`, which name one.
 
-**Models.** Use `config.providers[]`, a `ServerProvider` list (`server.ts:273-354`). Each provider has `instanceId`, `displayName?`, `status`, `availability?`, and `models[{slug,name,isDefault?}]`. Hide providers whose `availability` is `"unavailable"`.
+**Models.** Use `config.providers[]`, a `ServerProvider` list (`server.ts:273-354`). Each provider has `instanceId`, `displayName?`, `enabled`, `installed`, `status`, `message?`, and `models[{slug,name,aliases?,badge?,isCustom?,toolCalls?,capabilities{optionDescriptors}}]`. Offer a provider's models only when it is enabled, installed and its status is `ready` (`sync/ModelChoices.kt`). Coordinator choices should drop a model whose `toolCalls` is `false`; an absent flag is allowed, matching the server's coordinator check. The wire reads the flag; the coordinator picker filter lives in sync.
 
 **Send a message** (requires `capabilities.serverResolvedCommandContext == true`):
 
@@ -221,8 +240,10 @@ An active run is the last run whose status is in `{preparing, starting, running,
 **Launch a thread:**
 
 ```json
-{"commandId":"<uuid>","creationSource":"mobile","threadId":"<uuid>","projectId":"<id>","title":"<first 72 chars>","generateTitle":true,"modelSelection":{"instanceId":"<id>","model":"<slug>","options":{}},"runtimeMode":"approval-required","interactionMode":"default","workspaceStrategy":{"type":"root"},"initialMessage":{"messageId":"<uuid>","text":"…","attachments":[]}}
+{"commandId":"<uuid>","creationSource":"mobile","threadId":"<uuid>","projectId":"<id>","title":"<first 72 chars>","generateTitle":true,"modelSelection":{"instanceId":"<id>","model":"<slug>","options":[]},"runtimeMode":"approval-required","interactionMode":"default","workspaceStrategy":{"type":"root"},"initialMessage":{"messageId":"<uuid>","text":"…","attachments":[]}}
 ```
+
+`options` is an array of `{id, value}`, where `value` is a string or a boolean. Older servers sent an object of option values; the app reads both and writes only the array.
 
 `runtimeMode` is one of `approval-required`, `auto-accept-edits`, `auto`, `full-access`.
 
@@ -236,7 +257,7 @@ An active run is the last run whose status is in `{preparing, starting, running,
 - A pending request is one in `projection.runtimeRequests` with `status == "pending"`, and its `kind` is not `user_input`, `auth_refresh`, or `dynamic_tool_call`.
 - Enable the buttons only when `responseCapability.type == "live"`.
 
-**Answer questions:** the same command with `"answers":{"<questionId>":"<value>"|["…"]},"answeredInChat":false` instead of `decision`.
+**Answer questions:** the same command with `"answers":{"<questionId>":"<value>"|["…"]}` instead of `decision`. Only an optional multi-select (`multiSelect:true`, `required:false`) opens with its `recommended` options ticked; elsewhere "Recommended" is only a label.
 
 **Stop:**
 
@@ -245,6 +266,27 @@ An active run is the last run whose status is in `{preparing, starting, running,
 ```
 
 **Scopes.** Reads need `orchestration:read`. Mutations need `orchestration:operate`. Check `/api/auth/session` `scopes` and disable mutating UI when `operate` is missing.
+
+**Persi routing.** Each copy of a linked project carries a `coordinatorBinding`. Its `routineOwner` is true on the copy that runs the project's routines and absent on a binding from before machines settled a runner. The iPhone's fresh pick of Persi's copy, among ready copies, takes the routine owner first (`SWCSync/AideLink.swift`); Android decodes the flag but does not use it for the pick yet.
+
+### 3a. Tolerance
+
+A newer machine must never empty a list or fail a screen:
+
+- **Shell threads are lossy.** In a shell snapshot, a thread in `threads` or `archivedThreads` that does not decode (or is `null`) is dropped and the rest are kept. `projects` stays strict.
+- **Lossy arrays.** `providers`, `models`, `directEndpoints`, `searchThreads` matches and similar forward-compatible arrays drop elements this build cannot read.
+- **Lenient fields.** A field in a newer shape reads as absent, not as a failure: `toolCalls`, `routineOwner`, `machineNicknames.*.color` (an unknown hue reads as none), `teamRules`, settings entries, an unknown live voice `provider` (reads as GPT-Live).
+- **Open enums.** Statuses, kinds and types are open strings with an unknown case; unknown events still advance the sequence.
+- **Extra keys** are ignored, so new fields such as `answeredBy` on cards never fail a decode.
+
+### 3b. Error text
+
+A tagged error's `message` is a getter, so it rarely crosses the wire. The app builds the text as `ServerError.from` (`wire/Core.kt`) does:
+
+- `ProjectWorkspaceError`: the server's `detail` when present (for example `provider_unavailable` naming the provider and why), else the sentence for its `code`. The raw code never shows except in the last-resort "The project could not do that (<code>)."
+- A Team rules refusal: `teamRulesRefusal.message`, then `teamRulesMessage`, then `message`.
+- `AccessRequestError`: the sentence for its `reason`.
+- `VoiceConverseError`: `reason` maps to the voice fallback cause (`no-live-key`, `monthly-cap`, then `upstream`, `busy`, `not-found` and `update-hold` as unreachable).
 
 ## 4. Credential storage
 
@@ -264,7 +306,7 @@ An active run is the last run whose status is in `{preparing, starting, running,
 5. **Thread.** Streamed `visibleTurnItems` with markdown and code blocks, approval and question cards, and a composer with send and stop.
 6. **Settings.** Appearance, About, privacy policy and legal links (required by Play), and open-source licenses.
 
-Since built: Connect sign-in and FCM agent alerts (`POST /v1/mobile/devices` with `platform:"android"`, `androidApiLevel`, `bundleId` and the FCM `pushToken`; see the README for the Firebase configuration). Since built as well: the ongoing agent activity card (`activity_*` keys, `liveActivitiesEnabled` in the registration). Deferred: diffs, files, attachments, share target, terminal, previews, widgets, and voice.
+Since built: Connect sign-in and FCM agent alerts (`POST /v1/mobile/devices` with `platform:"android"`, `androidApiLevel`, `bundleId` and the FCM `pushToken`; see the README for the Firebase configuration). Since built as well: the ongoing agent activity card (`activity_*` keys, `liveActivitiesEnabled` in the registration). Since built too: files and attachments (`ui/files`, `sync/LiveSessions.kt`). Deferred: diffs, share target, terminal, previews, widgets, and voice (the wire types in `wire/Voice.kt` exist; the audio pipeline does not).
 
 **Android config:**
 - package `com.specwithcode.android`
@@ -286,9 +328,7 @@ Since built: Connect sign-in and FCM agent alerts (`POST /v1/mobile/devices` wit
 
 1. **Play listing and signing.** `com.specwithcode.android` is already set as the Play package for the Expo build. Unsure whether a listing and upload key exist. A native build must reuse the same Play App Signing upload key, or it cannot update that listing. Anton has to do the Play Console upload and publish himself.
 2. **Schema drift.** The server adds fields and event types. Lenient decoding with `Unknown` fallbacks is mandatory. The HTTP bodies and the WS payloads are assumed to share the same JSON encoding (the `*Json` schema variants in `orchestrationV2.ts:2629,2981`), but this is unverified. Test against a live server.
-3. **The visibleTurnItems reducer is not ported.** The MVP relies on refetching, which costs extra traffic on long threads. Port `orchestrationV2Projection.ts` later.
-4. **Stream `Exit.value`** on success is assumed to be `null`. Unverified.
-5. **Connect blockers.** It needs Anton's Clerk publishable key, the `studio-relay` template, the relay URL, the correct Clerk callback form for `com.specwithcode.android`, the relay's DPoP scope mapping (`infra/relay/src/auth/RelayTokens.ts`, unconfirmed), and `FCM_SERVICE_ACCOUNT` for push. Push only works for Connect users, not LAN-only pairings.
-6. **Cleartext LAN.** The bearer token travels unencrypted over `http://` on the LAN. Upstream accepts this for manual pairings only. Warn in the UI and prefer HTTPS or Tailscale.
-7. **Swift port parity.** `apps/ios/SWCKit` was only partly read. Unsure whether it is current or shipping. It is not authoritative.
-8. **Not live-tested.** Every wire example here was built from code, not captured from a running server. Verify against a real server before building on it.
+3. **Stream `Exit.value`** on success is assumed to be `null`. Unverified.
+4. **Connect blockers.** It needs Anton's Clerk publishable key, the `studio-relay` template, the relay URL, the correct Clerk callback form for `com.specwithcode.android`, the relay's DPoP scope mapping (`infra/relay/src/auth/RelayTokens.ts`, unconfirmed), and `FCM_SERVICE_ACCOUNT` for push. Push only works for Connect users, not LAN-only pairings.
+5. **Cleartext LAN.** The bearer token travels unencrypted over `http://` on the LAN. Upstream accepts this for manual pairings only. Warn in the UI and prefer HTTPS or Tailscale.
+6. **Not live-tested.** Every wire example here was built from code, not captured from a running server. Verify against a real server before building on it.
