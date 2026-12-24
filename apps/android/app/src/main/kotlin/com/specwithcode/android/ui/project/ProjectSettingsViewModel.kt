@@ -65,7 +65,8 @@ class ProjectSettingsViewModel(private val engine: AppEngine, val project: Proje
     /** A new icon, saved with the rest; picking the icon the project already has ([listed]) changes nothing. */
     fun pickIcon(icon: ProjectIcon, listed: ProjectIcon?) = edit { it.copy(icon = icon.takeIf { picked -> picked != listed }) }
 
-    fun pickCoordinator(choice: ModelChoice) = edit { it.copy(pickedCoordinator = choice.takeIf { pick -> pick != it.savedCoordinator }) }
+    /** Stages another model with its own options; picking the saved one again clears the pick. */
+    fun pickCoordinator(choice: ModelChoice) = edit { it.pickCoordinatorModel(choice) }
 
     fun dismissError() = state.update { it.copy(saveError = null) }
 

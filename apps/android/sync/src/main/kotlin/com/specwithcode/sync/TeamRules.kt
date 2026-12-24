@@ -81,3 +81,48 @@ data class TeamRulesInfo(
 
 /** Narrowest first, the order the entries declare. */
 val RuntimeModeChoice.rank: Int get() = ordinal
+
+/**
+ * What a chat says when Team rules stop it: paused by a broken file, or running above a limit,
+ * with the way down when the phone can take it. The limit is the narrower of this machine's
+ * rules and the ceiling the work carried from the machine it came from. Port of the iOS
+ * `ChatTeamRulesNotice`.
+ */
+data class TeamRulesNotice(
+    val title: String,
+    val message: String,
+    /** The thread to lower and the mode to lower it to. */
+    val thread: ThreadRef? = null,
+    val switchTo: RuntimeModeChoice? = null,
+) {
+    val switchTitle: String? get() = switchTo?.let { "Switch to ${it.label}" }
+
+    companion object {
+        /** Nothing with no rules and no carried ceiling, so such a chat looks as it always did. */
+        fun make(rules: TeamRulesInfo?, carried: com.specwithcode.wire.TeamRulesCarried?, mode: RuntimeModeChoice?, thread: ThreadRef?): TeamRulesNotice? {
+            if (rules != null && rules.isHold) {
+                val contact = rules.contact?.let { " See $it." } ?: ""
+                return TeamRulesNotice(
+                    title = "Agents are paused by your team's rules",
+                    message = "${rules.issues.firstOrNull() ?: "The team rules file has an error."} Fixing the file resumes agents without a restart.$contact",
+                )
+            }
+            mode ?: return null
+            val brought = carried?.let { RuntimeModeChoice.fromRaw(it.ceiling.rawValue) }
+            val limit = listOfNotNull(rules?.ceiling, brought).minByOrNull { it.rank } ?: return null
+            if (mode.rank <= limit.rank) return null
+            val fromSender = brought == limit && rules?.ceiling != limit
+            val setBy = if (carried != null && fromSender) {
+                "${TeamRulesInfo.setByLabel(carried.owner)}, on the machine this work came from"
+            } else {
+                rules?.setByLabel ?: TeamRulesInfo.setByLabel(carried?.owner)
+            }
+            return TeamRulesNotice(
+                title = if (fromSender) "Sending machine limits access to ${limit.label}" else "Above your team's limit",
+                message = "$setBy. This thread uses ${mode.label}.",
+                thread = thread,
+                switchTo = if (thread == null) null else limit,
+            )
+        }
+    }
+}

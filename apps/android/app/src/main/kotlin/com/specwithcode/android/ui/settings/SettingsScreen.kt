@@ -118,6 +118,9 @@ fun SettingsScreen(
     connectSection: @Composable () -> Unit = {},
     /** This phone's own settings after Conversations: dictation language and its name on computers. */
     phoneSection: @Composable () -> Unit = {},
+    /** Appearance > "Coordinator beside threads"; null hides the row. */
+    coordinatorBeside: Boolean? = null,
+    onCoordinatorBeside: (Boolean) -> Unit = {},
 ) {
     val uriHandler = LocalUriHandler.current
     var leavingSample by remember { mutableStateOf(false) }
@@ -126,7 +129,7 @@ fun SettingsScreen(
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Weave.colors.canvas),
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+                navigationIcon = { com.specwithcode.android.ui.home.LeadingWithSidebar { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } } },
                 title = { Text("Settings") },
             )
         },
@@ -170,6 +173,16 @@ fun SettingsScreen(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         Divider()
                         SwitchRow("Use wallpaper colors", "Off keeps the Persi colors.", ui.dynamicColor, "settings.dynamicColor", onDynamicColor)
+                    }
+                    if (coordinatorBeside != null) {
+                        Divider()
+                        SwitchRow(
+                            "Coordinator beside threads",
+                            "On an unfolded phone or a wide window, keep the project's coordinator on the left while a thread is open.",
+                            coordinatorBeside,
+                            "settings.coordinatorBeside",
+                            onCoordinatorBeside,
+                        )
                     }
                 }
             }

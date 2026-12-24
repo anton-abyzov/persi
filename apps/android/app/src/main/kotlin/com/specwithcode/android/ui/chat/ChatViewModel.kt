@@ -9,6 +9,21 @@ import com.specwithcode.sync.ApprovalDecision
 import com.specwithcode.sync.ChatSession
 import com.specwithcode.sync.ChatState
 import com.specwithcode.sync.ChatTarget
+import com.specwithcode.sync.CanonicalState
+import com.specwithcode.sync.CoordinatorButtonLabel
+import com.specwithcode.sync.CoordinatorPickStore
+import com.specwithcode.sync.CoordinatorSwitcher
+import com.specwithcode.sync.MachineSummary
+import com.specwithcode.sync.PersiRouting
+import com.specwithcode.sync.ProjectMember
+import com.specwithcode.sync.ProjectRef
+import com.specwithcode.sync.ProjectKind
+import com.specwithcode.sync.ProjectSettingsDraft
+import com.specwithcode.sync.SyncError
+import com.specwithcode.sync.TeamRulesNotice
+import com.specwithcode.sync.machinesAwaitingApproval
+import com.specwithcode.sync.thisPhoneLine
+import com.specwithcode.sync.linkedAlternatives
 import com.specwithcode.android.app.InMemorySettingsStore
 import com.specwithcode.android.app.RecentModels
 import com.specwithcode.sync.ComposerModel
@@ -49,6 +64,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlin.coroutines.cancellation.CancellationException
 import com.specwithcode.android.ui.components.markdown.MarkdownThreadLink
+import com.specwithcode.sync.continuePersonalConversation
+import com.specwithcode.sync.previewPersonalConversation
 import com.specwithcode.sync.ThreadRef
 import com.specwithcode.sync.openThreadLink
 
@@ -98,9 +115,42 @@ data class ChatUi(
     val savingModel: Boolean = false,
     /** The machine waiting to allow this phone, by name, when this chat's machine is one. */
     val approvalMachine: String? = null,
-    /** What Team rules say about this chat, with the way down when the phone can take it. */
-    val teamRulesNotice: ChatTeamRulesNotice? = null,
+    /** This chat's machine as the machine list shows it; null when it is not paired. */
+    val machineSummary: MachineSummary? = null,
+    /** Another machine's copy of this project whose coordinator is reachable, for "Continue on …". */
+    val reachable: ProjectMember? = null,
+    /** "<chosen> is offline, Persi is answering from <answering>" for a linked Persi's stand-in. */
+    val standInLine: String? = null,
+    /** Machines waiting for their owner to allow this phone, for the approval wait. */
+    val waitingMachines: List<MachineSummary> = emptyList(),
+    /** "This phone: <name> · <id>" under an approval code. */
+    val thisPhoneLine: String? = null,
+    /** Agents at work under this chat: a coordinator's threads, a thread's subagents. */
+    val workingAgents: Int = 0,
+    /** Sends on their way out, and for a moment after, so their reply can start. */
+    val sendsInFlight: Int = 0,
 ) {
+    /** What Team rules say about this chat, with the way down when the phone can take it. */
+    val teamRulesNotice: TeamRulesNotice? get() = chat.teamRulesNotice
+
+    /** The notice above the composer about this chat's machine. */
+    val connectionNotice: ConnectionNotice?
+        get() = target?.let { ChatConnection.notice(it, chat, machineSummary, reachable, standInLine) }
+
+    /** The coordinator button beside the composer, for a coordinator or Persi chat. */
+    val coordinatorLabel: CoordinatorButtonLabel? get() = if (target is ChatTarget.Thread || target == null) null else CoordinatorButtonLabel.of(chat)
+
+    /** Whether something keeps this chat on the seat it shows: words or photos waiting, a send going out, a reply running. */
+    val seatHold: PersiRouting.SeatHold
+        get() = PersiRouting.SeatHold(
+            draft = draft,
+            attachments = photos.size,
+            sendsInFlight = sendsInFlight + if (sending) 1 else 0,
+            photoBatches = preparingPhotos,
+            running = showsRunning,
+            queued = chat.queuedCount,
+        )
+
     /** Whether the model chip shows above the composer. */
     val showsModelOptions: Boolean get() = composer?.showsOptions(chat.sendBlockedReason != null) == true && chat.machineOnline
 
@@ -212,6 +262,22 @@ sealed interface WithheldView {
  * One open conversation. Opens its [ChatSession] for as long as the screen lives and turns
  * composer and card actions into engine calls.
  */
+/** A machine checked for "Continue on another machine": what would be copied, and the draft then. */
+data class PersonalSelection(
+    val machine: ProjectMember,
+    val preview: com.specwithcode.sync.PersonalContinuationPreview,
+    val draft: com.specwithcode.sync.PersonalConversationDraft,
+)
+
+/** The continuation sheet's step: a checked machine, the work in progress, a problem, or the topic it made. */
+data class PersonalStep(
+    val selection: PersonalSelection? = null,
+    val progress: String? = null,
+    val problem: String? = null,
+    /** The new topic and a toast; the sheet opens it once. */
+    val done: Pair<ThreadRef, String?>? = null,
+)
+
 class ChatViewModel(
     private val model: AppModel,
     val target: ChatTarget,
@@ -225,6 +291,10 @@ class ChatViewModel(
     private val dictationLanguage: () -> String = { "" },
     /** Every chat's unsent words, photos and model picks; the app passes the one that outlives this screen. */
     private val drafts: ComposerDrafts = ComposerDrafts(),
+    /** Each project's "Default on this phone" coordinator; the app passes the one it keeps. */
+    private val coordinatorPicks: CoordinatorPickStore = CoordinatorPickStore(),
+    /** Every chat's sends still going out; the app passes the one its Persi seat watcher reads. */
+    private val sendsInFlight: com.specwithcode.android.app.SendsInFlight = com.specwithcode.android.app.SendsInFlight(),
 ) : ViewModel() {
     private val session: ChatSession = model.session(target)
     private val local = MutableStateFlow(Local())
@@ -243,6 +313,7 @@ class ChatViewModel(
         val withheld: Map<String, WithheldView> = emptyMap(),
         val preparingPhotos: Int = 0,
         val savingModel: Boolean = false,
+        val sendsInFlight: Int = 0,
     )
 
     /** This chat's draft, which belongs to [drafts] and outlives the screen. */
@@ -267,8 +338,16 @@ class ChatViewModel(
     private fun threadModels(state: com.specwithcode.sync.AppState): ThreadModels? =
         threadRef?.let { ThreadModels(state.thread(it), state.modelChoices[it.environmentId].orEmpty()) }
 
-    /** What the chat reads from the app state besides its session: Team rules and a machine waiting to allow this phone. */
-    private data class Machine(val approval: String?, val teamRules: ChatTeamRulesNotice?)
+    /** What the chat reads from the app state besides its session: its machine, the copies beside it and Persi's seat. */
+    private data class Machine(
+        val approval: String? = null,
+        val summary: MachineSummary? = null,
+        val reachable: ProjectMember? = null,
+        val standIn: String? = null,
+        val waiting: List<MachineSummary> = emptyList(),
+        val thisPhone: String? = null,
+        val working: Int = 0,
+    )
 
     private data class Extras(val style: ProjectReplyStyle?, val models: ThreadModels?, val recent: List<String>, val machine: Machine)
 
@@ -277,8 +356,20 @@ class ChatViewModel(
     private fun machine(state: com.specwithcode.sync.AppState): Machine {
         val summary = state.machine(target.environmentId)
         val approval = summary?.takeIf { it.deviceApprovalCode != null && !it.isDisconnected }?.displayName
-        val notice = ChatTeamRulesNotice.make(summary?.teamRules, threadRef?.let { state.thread(it)?.runtimeMode }, threadRef)
-        return Machine(approval, notice)
+        val working = when (val t = target) {
+            is ChatTarget.Thread -> 0
+            else -> state.threads((t as? ChatTarget.Aide)?.project ?: (t as ChatTarget.Project).project)
+                .count { it.state == CanonicalState.Working || it.state == CanonicalState.Waiting }
+        }
+        return Machine(
+            approval = approval,
+            summary = summary,
+            reachable = PersiRouting.reachableOrchestrator(target, state),
+            standIn = state.aideStandInLine(target),
+            waiting = machinesAwaitingApproval(state.machines),
+            thisPhone = thisPhoneLine(state.thisPhoneName, state.thisPhoneShortId),
+            working = working,
+        )
     }
 
     private val extras = combine(
@@ -332,7 +423,13 @@ class ChatViewModel(
             target = target,
             savingModel = l.savingModel,
             approvalMachine = extras.machine.approval,
-            teamRulesNotice = extras.machine.teamRules,
+            machineSummary = extras.machine.summary,
+            reachable = extras.machine.reachable,
+            standInLine = extras.machine.standIn,
+            waitingMachines = extras.machine.waiting,
+            thisPhoneLine = extras.machine.thisPhone,
+            workingAgents = if (target is ChatTarget.Thread) chat.rows.count { it.isRunningSubagent } else extras.machine.working,
+            sendsInFlight = l.sendsInFlight,
         )
     }
 
@@ -540,9 +637,26 @@ class ChatViewModel(
         val sendId = ++sendCount
         val outgoing = current.composer?.sending(sendId)
         updateDraft { it.copy(text = "", photos = emptyList(), modelDraft = outgoing?.draft ?: it.modelDraft) }
-        local.update { it.copy(sending = true, error = null) }
+        local.update { it.copy(sending = true, error = null, sendsInFlight = it.sendsInFlight + 1) }
+        sendsInFlight.begin(target)
         session.update { it.copy(lastError = null) }
         viewModelScope.launch {
+            // The send holds a linked Persi's seat until a moment after it went out, so its reply can start there.
+            try {
+                sendOut(text, images, outgoing, sendId)
+            } finally {
+                try {
+                    kotlinx.coroutines.delay(PersiRouting.SEND_SETTLE_MILLIS)
+                } finally {
+                    local.update { it.copy(sendsInFlight = (it.sendsInFlight - 1).coerceAtLeast(0)) }
+                    sendsInFlight.end(target)
+                }
+            }
+        }
+    }
+
+    private suspend fun sendOut(text: String, images: List<OutgoingImage>, outgoing: ComposerModel.Send?, sendId: Long) {
+        kotlinx.coroutines.coroutineScope {
             try {
                 if (outgoing?.selection != null) {
                     model.engine.send(text, images, target, outgoing.selection)
@@ -591,7 +705,7 @@ class ChatViewModel(
     }
 
     /** Lowers the thread's access to what Team rules allow. */
-    fun lowerMode(notice: ChatTeamRulesNotice) {
+    fun lowerMode(notice: TeamRulesNotice) {
         val thread = notice.thread ?: return
         val mode = notice.switchTo ?: return
         viewModelScope.launch {
@@ -615,6 +729,9 @@ class ChatViewModel(
 
     fun reload() = model.engine.reload(session)
 
+    /** Tries this chat's machine again now. */
+    fun reconnect() = model.engine.reconnect(target.environmentId)
+
     /** Asks the machine for the next older page once every held row is shown. */
     fun loadEarlier() = model.engine.loadEarlier(session)
 
@@ -625,26 +742,201 @@ class ChatViewModel(
         is ChatTarget.Thread -> null
     }
 
-    /** The coordinator's saved model and the models it may switch to, read fresh from its machine. */
-    suspend fun coordinatorSettings(): com.specwithcode.sync.ProjectSettingsDraft? =
-        coordinatorProject?.let { model.engine.loadProjectSettings(it) }
+    // The coordinator sheet
 
-    /** Saves another coordinator model through the project's settings; a failure shows above the composer. */
-    fun setCoordinatorModel(settings: com.specwithcode.sync.ProjectSettingsDraft, choice: ModelChoice) {
+    private val mutableCoordinatorEdit = MutableStateFlow(CoordinatorEdit())
+
+    /** The coordinator sheet's model edit: the settings read from the machine and what is picked but not saved. */
+    val coordinatorEdit: StateFlow<CoordinatorEdit> = mutableCoordinatorEdit
+
+    /** The coordinator's model may be edited here: its machine is online and lets this phone operate it. */
+    val coordinatorEditable: Boolean get() = session.value.machineOnline && session.value.canEditCoordinatorModel
+
+    /** The sheet opened: start over, and read the coordinator's settings when they can be edited. */
+    fun openCoordinatorEdit() {
+        mutableCoordinatorEdit.value = CoordinatorEdit()
+        if (coordinatorEditable) loadCoordinator()
+    }
+
+    /** Reads the coordinator's settings from its machine. A reload keeps the model picked here until it is saved or cancelled. */
+    fun loadCoordinator() {
         val project = coordinatorProject ?: return
-        if (settings.selectedCoordinator == choice) return
-        if (local.value.savingModel) return
+        if (mutableCoordinatorEdit.value.loading) return
+        mutableCoordinatorEdit.update { it.copy(loading = true) }
+        viewModelScope.launch {
+            try {
+                val latest = model.engine.reloadCoordinatorSettings(project)
+                mutableCoordinatorEdit.update { it.copy(draft = latest.restoreCoordinatorEdit(it.draft?.pickedCoordinatorSelection), problem = null, needsReload = false, loading = false) }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                mutableCoordinatorEdit.update { it.copy(problem = error.readable(), loading = false) }
+            }
+        }
+    }
+
+    /** Stages another coordinator model; nothing is saved until Save. */
+    fun pickCoordinatorModel(choice: ModelChoice) = mutableCoordinatorEdit.update { edit -> edit.copy(draft = edit.draft?.pickCoordinatorModel(choice)) }
+
+    /** Stages one of the coordinator model's options. */
+    fun setCoordinatorOption(id: String, value: ModelOption.Value) = mutableCoordinatorEdit.update { edit -> edit.copy(draft = edit.draft?.setCoordinatorOption(id, value)) }
+
+    private val mutableCoordinatorSaves = MutableStateFlow(0)
+
+    /**
+     * How many coordinator saves went through. The sheet closes when it moves past the count it
+     * opened with, so a save that ends after a rotation closes the sheet on screen then, not a
+     * sheet of the screen that is gone.
+     */
+    val coordinatorSaves: StateFlow<Int> = mutableCoordinatorSaves
+
+    /**
+     * Saves the staged model and options against the revision read. A project changed elsewhere
+     * meanwhile asks for a reload that keeps the edit. Success counts in [coordinatorSaves].
+     */
+    fun saveCoordinator() {
+        val project = coordinatorProject ?: return
+        val edit = mutableCoordinatorEdit.value
+        val draft = edit.draft ?: return
+        if (!edit.canSave(coordinatorEditable, local.value.savingModel)) return
         local.update { it.copy(savingModel = true) }
         viewModelScope.launch {
             try {
-                model.engine.saveProjectSettings(settings.copy(pickedCoordinator = choice), project)
+                model.engine.saveCoordinatorModel(draft, project)
+                val name = draft.selectedChoice?.name ?: draft.pickedCoordinatorSelection?.model
+                session.update { it.copy(coordinatorModel = name) }
+                mutableCoordinatorEdit.value = CoordinatorEdit()
+                mutableCoordinatorSaves.update { it + 1 }
+            } catch (conflict: SyncError.ProjectConflict) {
+                mutableCoordinatorEdit.update { it.copy(needsReload = true, problem = CoordinatorButtonLabel.CONFLICT) }
             } catch (error: Exception) {
-                if (error is kotlinx.coroutines.CancellationException) throw error
-                local.update { it.copy(error = error.readable()) }
+                if (error is CancellationException) throw error
+                mutableCoordinatorEdit.update { it.copy(problem = error.readable()) }
             } finally {
                 local.update { it.copy(savingModel = false) }
             }
         }
+    }
+
+    /** The sheet closed without saving: the staged model goes. */
+    fun closeCoordinatorEdit() {
+        mutableCoordinatorEdit.value = CoordinatorEdit()
+    }
+
+    /** The machine list in the coordinator sheet, or null where there is nothing to switch. */
+    fun switcherContent(state: com.specwithcode.sync.AppState): CoordinatorSwitcher.Content? {
+        val current = coordinatorProject ?: return null
+        val row = state.project(current) ?: return null
+        if (!CoordinatorDestinations.showsSwitcher(row)) return null
+        val content = CoordinatorSwitcher.content(
+            project = row,
+            current = current,
+            projects = state.projects,
+            preferred = PersiRouting.defaultCoordinator(row, state, coordinatorPicks),
+            approvalCode = { state.machine(it)?.deviceApprovalCode },
+            machineName = { state.machine(it)?.displayName },
+            defaultOf = { PersiRouting.defaultCoordinator(it, state, coordinatorPicks) },
+        )
+        return content.takeIf { it.showsMembers || it.linked.isNotEmpty() }
+    }
+
+    /**
+     * Carries out a choice in the coordinator sheet or a "Continue on" button: saves a default
+     * or Persi's machine where the choice is one, and says where to go next.
+     */
+    fun coordinatorDestination(destination: CoordinatorDestination): CoordinatorDestinations.Go? {
+        val current = coordinatorProject ?: (destination as? CoordinatorDestination.View)?.ref ?: return null
+        return CoordinatorDestinations.resolve(destination, current, model.value, coordinatorPicks, reread = { model.value }) { ref, link -> model.engine.chooseAideSeat(ref, link) }
+    }
+
+    // Continue a personal conversation on another machine
+
+    /** The machines this Persi conversation can continue on. */
+    fun personalDestinations(): List<ProjectMember> = com.specwithcode.sync.PersonalContinuation.destinations(model.value, target)
+
+    /** Why the conversation cannot be copied right now, or null. */
+    fun personalUnavailable(source: String): String? = PersonalContinuationRules.unavailable(current(), source)
+
+    /** The draft as it is now, checked for what cannot go to another machine. */
+    fun personalDraft(chat: ChatTarget = target): com.specwithcode.sync.PersonalConversationDraft {
+        val draft = drafts[chat]
+        return com.specwithcode.sync.PersonalConversationDraft(draft.text, draft.photos, preparingPhotos = chat == target && local.value.preparingPhotos > 0)
+    }
+
+    suspend fun previewPersonal(destination: ProjectRef): com.specwithcode.sync.PersonalContinuationPreview =
+        model.previewPersonalConversation(target, destination)
+
+    /**
+     * Copies the conversation to a new topic on [destination] and, when nothing changed meanwhile,
+     * the draft too. Returns the new topic and a toast when the draft stayed here.
+     */
+    suspend fun continuePersonal(
+        destination: ProjectMember,
+        preview: com.specwithcode.sync.PersonalContinuationPreview,
+        draft: com.specwithcode.sync.PersonalConversationDraft,
+        source: String,
+    ): Pair<ThreadRef, String?> {
+        if (!PersonalContinuationRules.sameDraft(personalDraft(), draft)) {
+            throw SyncError.SendBlocked("Your draft changed. Check the new draft before continuing.")
+        }
+        val receipt = model.continuePersonalConversation(target, destination.ref, preview)
+        val next = receipt.ref
+        val nextChat = ChatTarget.Thread(next)
+        if (draft.isEmpty) return next to null
+        if (receipt.reused) return next to "Existing topic reopened. Your original draft stayed in this chat."
+        return try {
+            val waiting = drafts[nextChat]
+            if (waiting.modelDraft.pick != null || waiting.modelDraft.options.isNotEmpty()) throw SyncError.SendBlocked("")
+            val copied = draft.copyIfUnchanged(personalDraft(), personalDraft(nextChat))
+            drafts.update(nextChat) { it.copy(text = copied.text, photos = copied.photos) }
+            next to null
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            next to "Topic created. The original draft stayed on $source because a draft changed."
+        }
+    }
+
+    private val mutablePersonal = MutableStateFlow(PersonalStep())
+
+    /** Where the "Continue on another machine" sheet is. Kept here, so a rotation keeps a preview and a copy in flight. */
+    val personal: StateFlow<PersonalStep> = mutablePersonal
+
+    private fun runPersonal(message: String, action: suspend () -> Unit) {
+        if (mutablePersonal.value.progress != null) return
+        mutablePersonal.update { it.copy(problem = null, progress = message) }
+        viewModelScope.launch {
+            try {
+                action()
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                mutablePersonal.update { it.copy(selection = null, problem = error.readable()) }
+            } finally {
+                mutablePersonal.update { it.copy(progress = null) }
+            }
+        }
+    }
+
+    /** Checks what would go to [peer], for the confirmation. */
+    fun checkPersonal(peer: ProjectMember) = runPersonal("Checking ${peer.machineLabel}…") {
+        val draft = personalDraft()
+        val preview = previewPersonal(peer.ref)
+        mutablePersonal.update { it.copy(selection = PersonalSelection(peer, preview, draft)) }
+    }
+
+    /** Copies to the machine checked last; [PersonalStep.done] then names the new topic. */
+    fun confirmPersonal(source: String) {
+        val chosen = mutablePersonal.value.selection ?: return
+        runPersonal("Copying to ${chosen.machine.machineLabel}…") {
+            val done = continuePersonal(chosen.machine, chosen.preview, chosen.draft, source)
+            mutablePersonal.update { it.copy(done = done) }
+        }
+    }
+
+    fun personalBack() = mutablePersonal.update { it.copy(selection = null) }
+
+    /** The sheet closed or opened the new topic. A copy in flight keeps going and its sheet stays. */
+    fun closePersonal() {
+        val step = mutablePersonal.value
+        if (step.progress == null || step.done != null) mutablePersonal.value = PersonalStep()
     }
 
     /** A URL this chat's machine signs for a picture a reply names by absolute path. */

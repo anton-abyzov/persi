@@ -1,6 +1,8 @@
 package com.specwithcode.sync
 
 import com.specwithcode.transport.ConnectConfig
+import com.specwithcode.transport.HttpResponse
+import com.specwithcode.transport.HttpTransport
 import com.specwithcode.transport.InMemoryCredentialStore
 import com.specwithcode.transport.InMemoryDpopKeyStore
 import com.specwithcode.transport.MachineConnection
@@ -8,6 +10,7 @@ import com.specwithcode.transport.MachineCredential
 import com.specwithcode.transport.MachineHttp
 import com.specwithcode.transport.MachineRegistry
 import com.specwithcode.transport.MachineRoute
+import com.specwithcode.transport.OkHttpTransport
 import com.specwithcode.transport.RetryPolicy
 import com.specwithcode.wire.WireJson
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +69,20 @@ class ConnectEngineTest {
     private val subjects = InMemoryConnectSubjectStore()
     private val signedOutCalls = AtomicInteger(0)
     @Volatile private var removalStatus: () -> MockResponse = { json("""{"removed":false}""") }
+    /**
+     * The relay's answer to a removal check is lost on the way back: the relay saw the request,
+     * the phone gets an I/O error. Done in the relay's transport rather than by dropping the
+     * socket, so no connection the relay client keeps for its next call is left half closed.
+     */
+    @Volatile private var loseRemovalAnswer = false
+
+    private inner class RelayTransport(private val inner: HttpTransport = OkHttpTransport()) : HttpTransport {
+        override suspend fun send(request: okhttp3.Request, timeoutMillis: Long): HttpResponse {
+            val response = inner.send(request, timeoutMillis)
+            if (loseRemovalAnswer && request.url.encodedPath == "/v1/client/removal-status") throw java.io.IOException("answer lost")
+            return response
+        }
+    }
     @Volatile private var environmentStatus = """{"environmentId":"env-9","status":"offline","checkedAt":"2026-01-01T00:00:00.000Z"}"""
     private val flags = InMemoryConnectFlagStore()
     @Volatile private var approve = """{"status":"approved","device":{"label":"iPad","shortId":"7KQ2"}}"""
@@ -199,6 +216,7 @@ class ConnectEngineTest {
         val http = MachineHttp()
         val connect = ConnectRuntime(
             ConnectConfig("pk_test_x", base.trimEnd('/')), account, InMemoryDpopKeyStore(), credentials, http, "device-1", "Pixel 9",
+            transport = RelayTransport(),
             device = ConnectDevice(
                 label = "Pixel 9",
                 androidApiLevel = 35,
@@ -601,18 +619,36 @@ class ConnectEngineTest {
     fun aRemovalCheckThatGotNoAnswerIsAskedAgain() = runBlocking {
         val (live, _) = start()
         eventually { registrations().firstOrNull() }
-        removalStatus = { MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST) }
+        loseRemovalAnswer = true
         account.session = false
         live.refreshConnect()
         assertEquals(1, removalChecks())
         // Not finished: the key stays so the next check can still ask.
         assertTrue(account.events.isEmpty())
         assertTrue(flags.wasSignedIn)
+        loseRemovalAnswer = false
         removalStatus = { json("""{"removed":false}""") }
         live.refreshConnect()
         assertEquals(2, removalChecks())
         assertEquals(listOf("signOut"), account.events)
         assertFalse(live.connect!!.session.wasRemoved.value)
+    }
+
+    @Test
+    fun aRefreshOverlappingAnUnansweredRemovalCheckAsksAgainInsteadOfSigningOut() = runBlocking {
+        val (live, _) = start()
+        eventually { registrations().firstOrNull() }
+        loseRemovalAnswer = true
+        account.session = false
+        // The first reaches the relay before the second starts: nothing suspends before it asks.
+        val first = async { live.refreshConnect() }
+        val second = async { live.refreshConnect() }
+        first.await()
+        second.await()
+        // Neither got an answer, so neither signed out and the next refresh can still ask.
+        assertEquals(2, removalChecks())
+        assertTrue(account.events.isEmpty())
+        assertTrue(flags.wasSignedIn)
     }
 
     @Test

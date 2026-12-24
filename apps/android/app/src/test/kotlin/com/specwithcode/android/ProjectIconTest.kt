@@ -17,6 +17,15 @@ class ProjectIconTest {
         assertFalse("concierge-bell" in ProjectIconChoices.glyphs(personal = false))
     }
 
+    @Test fun theColoursAreOffForAnEmojiAndForPersisMark() {
+        assertTrue(ProjectIconChoices.colorsOff(ProjectIcon.Emoji("\uD83D\uDE80"), personal = false))
+        // The bell and sparkles keep Persi's brand colours, as the iPhone's picker greys out its colours.
+        assertTrue(ProjectIconChoices.colorsOff(ProjectIcon.Symbol("concierge-bell", "violet"), personal = true))
+        assertTrue(ProjectIconChoices.colorsOff(ProjectIcon.Symbol("sparkles", "amber"), personal = true))
+        assertFalse(ProjectIconChoices.colorsOff(ProjectIcon.Symbol("sparkles", "amber"), personal = false))
+        assertFalse(ProjectIconChoices.colorsOff(ProjectIcon.Symbol("code", "rose"), personal = true))
+    }
+
     @Test fun recolouringKeepsTheShape() {
         assertEquals(ProjectIcon.Symbol("code", "teal"), ProjectIconChoices.recolor(ProjectIcon.Symbol("code", "rose"), "teal"))
         assertEquals(ProjectIcon.Monogram("AB", "teal"), ProjectIconChoices.recolor(ProjectIcon.Monogram("AB", null), "teal"))

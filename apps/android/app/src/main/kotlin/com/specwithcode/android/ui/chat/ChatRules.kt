@@ -3,51 +3,9 @@ package com.specwithcode.android.ui.chat
 import com.specwithcode.sync.ChatTarget
 import com.specwithcode.sync.ProjectKind
 import com.specwithcode.sync.ProjectRef
-import com.specwithcode.sync.RuntimeModeChoice
-import com.specwithcode.sync.TeamRulesInfo
 import com.specwithcode.sync.ThreadAction
-import com.specwithcode.sync.ThreadRef
 import com.specwithcode.sync.TodoStep
 import com.specwithcode.sync.TranscriptRow
-import com.specwithcode.sync.rank
-
-/**
- * What a chat says when Team rules stop it: paused by a broken file, or running above a limit,
- * with the way down when the phone can take it. Ported from the iPhone `ChatTeamRulesNotice`.
- * The phone does not yet see a ceiling carried from the machine the work came from, so only
- * this machine's own rules count.
- */
-data class ChatTeamRulesNotice(
-    val title: String,
-    val message: String,
-    /** The thread to lower and the mode to lower it to. */
-    val thread: ThreadRef? = null,
-    val switchTo: RuntimeModeChoice? = null,
-) {
-    val switchTitle: String? get() = switchTo?.let { "Switch to ${it.label}" }
-
-    companion object {
-        /** Nothing with no rules, so such a chat looks as it always did. */
-        fun make(rules: TeamRulesInfo?, mode: RuntimeModeChoice?, thread: ThreadRef?): ChatTeamRulesNotice? {
-            if (rules != null && rules.isHold) {
-                val contact = rules.contact?.let { " See $it." } ?: ""
-                return ChatTeamRulesNotice(
-                    title = "Agents are paused by your team's rules",
-                    message = "${rules.issues.firstOrNull() ?: "The team rules file has an error."} Fixing the file resumes agents without a restart.$contact",
-                )
-            }
-            mode ?: return null
-            val limit = rules?.ceiling ?: return null
-            if (mode.rank <= limit.rank) return null
-            return ChatTeamRulesNotice(
-                title = "Above your team's limit",
-                message = "${rules.setByLabel}. This thread uses ${mode.label}.",
-                thread = thread,
-                switchTo = if (thread == null) null else limit,
-            )
-        }
-    }
-}
 
 /** The line under a chat's title, and where tapping it goes. Ported from the iPhone `ChatKindLine`. */
 data class ChatKindLine(
@@ -137,6 +95,21 @@ internal object ChatRules {
 
     /** The last checklist row, which the chip scrolls to. */
     fun lastPlanId(rows: List<TranscriptRow>): String? = rows.lastOrNull { it.kind is TranscriptRow.Kind.Plan }?.id
+
+    /** "1 agent", "3 agents": the agents at work under a chat, beside the coordinator. */
+    fun agentsLabel(count: Int): String = if (count == 1) "1 agent" else "$count agents"
+
+    /** "1 agent working", read aloud. */
+    fun agentsSpoken(count: Int): String = if (count == 1) "1 agent working" else "$count agents working"
+
+    /**
+     * An app subject's bundle id ("com.apple.Notes"), shown under its name so a renamed app can
+     * be told apart. Only app keys of the form `app-bundle:<id>` carry one.
+     */
+    fun bundleId(kind: String, key: String): String? {
+        val prefix = "app-bundle:"
+        return if (kind == "app" && key.startsWith(prefix) && key.length > prefix.length) key.removePrefix(prefix) else null
+    }
 
     /** "1 of 3" on the access card while others wait behind it. */
     fun accessQueueText(waiting: Int): String? = if (waiting > 1) "1 of $waiting" else null

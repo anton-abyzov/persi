@@ -54,7 +54,12 @@ class AppViewModel(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** Where unsent chat text is saved; null keeps drafts in memory only. */
     draftStore: ComposerDraftStore? = null,
+    /** This phone's Persi seat, coordinator defaults and last chat; null keeps them in memory. */
+    phonePreferences: com.specwithcode.sync.PhonePreferences? = null,
 ) : ViewModel() {
+    /** Where the live engine's screens keep this phone's choices; sample data uses its own, in memory. */
+    val phonePreferences: com.specwithcode.sync.PhonePreferences = phonePreferences ?: com.specwithcode.sync.MemoryPhonePreferences()
+
     val session: StateFlow<AppSession> = holder.session
 
     private val mutablePrefs = MutableStateFlow(DisplayPrefs(settings.appearance, settings.dynamicColor))
@@ -84,6 +89,9 @@ class AppViewModel(
 
     /** Every chat's unsent composer. Text is saved for real machines, never for sample data. */
     val composerDrafts = ComposerDrafts(draftStore, viewModelScope, io)
+
+    /** Sends still going out of each chat, for Persi's seat watcher. */
+    val sendsInFlight = SendsInFlight()
 
     private val mutableSignIn = MutableStateFlow(SignInState(known = false))
     val signIn: StateFlow<SignInState> = mutableSignIn.asStateFlow()
@@ -166,7 +174,12 @@ class AppViewModel(
         }
     }
 
-    private suspend fun readSignedIn(): Boolean = withContext(io) { connect.isSignedIn }
+    private suspend fun readSignedIn(): Boolean = withContext(io) {
+        // The screens read this phone's choices (Persi's machine, coordinator defaults, the last
+        // chat) as they compose, and wait for sign-in first: load that file here, off the main thread.
+        phonePreferences.string(com.specwithcode.sync.AideSeatStore.KEY)
+        connect.isSignedIn
+    }
 
     private val mutableDeepLink = MutableStateFlow<DeepLink?>(null)
 

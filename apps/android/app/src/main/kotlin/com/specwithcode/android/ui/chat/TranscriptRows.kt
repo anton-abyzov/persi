@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.specwithcode.android.ui.components.COLLAPSE_THRESHOLD
 import com.specwithcode.android.ui.components.MarkdownLinks
@@ -572,7 +573,12 @@ private fun AccessCard(request: AccessRequestRow, busy: Boolean, onAnswer: (Acce
                         .background(colors.sunken)
                         .padding(horizontal = WeaveSpacing.s3, vertical = WeaveSpacing.s2),
                 ) {
-                    Text(subject.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = colors.ink)
+                    Text(subject.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = colors.ink, maxLines = 2)
+                    subject.hostLabel?.let { Text("on $it", style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 1) }
+                    // A renamed app is told apart by its bundle id.
+                    ChatRules.bundleId(subject.kind, subject.key)?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.testTag("access.bundleId"))
+                    }
                     Text(request.tag(subject), style = MaterialTheme.typography.bodySmall, color = colors.muted)
                 }
             }

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -92,11 +93,11 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -110,17 +111,26 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.specwithcode.android.ui.components.ProjectAvatar
+import com.specwithcode.android.ui.components.ProjectSummaryAvatar
 import com.specwithcode.android.ui.components.markdown.LocalMarkdownImageLoader
 import com.specwithcode.android.ui.components.markdown.MarkdownImageLoader
 import com.specwithcode.android.ui.components.markdown.copyText
+import com.specwithcode.android.ui.home.LeadingWithSidebar
+import com.specwithcode.android.ui.home.LocalSidebarVisible
+import com.specwithcode.android.ui.home.ShowSidebarButton
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveRadius
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
+import com.specwithcode.sync.AppState
 import com.specwithcode.sync.ChatTarget
 import com.specwithcode.sync.CoordinatorRecovery
 import com.specwithcode.sync.HistoryReveal
+import com.specwithcode.sync.ProjectIcon
 import com.specwithcode.sync.ProjectKind
+import com.specwithcode.sync.ProjectRef
+import com.specwithcode.sync.ProjectSummary
 import com.specwithcode.sync.RuntimeModeChoice
 import com.specwithcode.sync.ThreadAction
 import com.specwithcode.sync.ThreadRef
@@ -128,6 +138,7 @@ import com.specwithcode.sync.ThreadSummary
 import com.specwithcode.sync.TimelineDetail
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -140,8 +151,11 @@ fun ChatScreen(
     onOpenThread: (ThreadRef) -> Unit,
     /** Extra top bar actions, e.g. a project's coordinator switcher and settings. */
     extraActions: @Composable () -> Unit = {},
-    /** Shown above the transcript, e.g. a linked project's unreachable coordinator. */
-    header: @Composable () -> Unit = {},
+    /**
+     * Shown above the transcript, e.g. a linked project's unreachable coordinator. It gets the
+     * machine the composer's notice already names, so the same outage is not said twice.
+     */
+    header: @Composable (coveredMachine: String?) -> Unit = {},
     /** Leaves the chat once its thread is archived or deleted. */
     onLeave: () -> Unit = onBack,
     /** "Thread in <project>" goes back to that project's coordinator; null leaves the line as text. */
@@ -150,6 +164,24 @@ fun ChatScreen(
     onOpenProjectSettings: (() -> Unit)? = null,
     /** "Connection options" while nothing has loaded yet. */
     onConnectionOptions: (() -> Unit)? = null,
+    /**
+     * A new chat asks for the field's focus once, then [onComposerFocused], granted or not. Never
+     * on a plain open. [ComposerFocusPolicy] decides; [focusIsFresh] says the request is still young.
+     */
+    focusComposer: Boolean = false,
+    onComposerFocused: () -> Unit = {},
+    focusIsFresh: () -> Boolean = { true },
+    /** The app's state, for the coordinator sheet, Persi's machines and the copies of a project. */
+    state: AppState = AppState(),
+    /** Where the chat's buttons lead outside it. */
+    links: ChatLinks = ChatLinks(),
+    /**
+     * The root chat's menu, which opens the drawer, in place of Back (as the iPhone's root chat
+     * has); null keeps Back.
+     */
+    onMenu: (() -> Unit)? = null,
+    /** False hides Back: the root chat beside a persistent sidebar leads nowhere back. */
+    showsBack: Boolean = true,
 ) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val chat = ui.chat
@@ -170,8 +202,23 @@ fun ChatScreen(
     // The open sheet: the model picker, its options, handoff, the increment or thread info.
     var sheet by rememberSaveable { mutableStateOf<ChatSheet?>(null) }
     val changeModel: (() -> Unit)? = if (ui.canChangeModel) {
-        { sheet = if (viewModel.coordinatorProject != null) ChatSheet.CoordinatorModel else ChatSheet.ModelPicker }
+        { sheet = if (viewModel.coordinatorProject != null) ChatSheet.Coordinator else ChatSheet.ModelPicker }
     } else null
+    // A Persi conversation can continue on another linked machine.
+    val continuePersonal: (() -> Unit)? = if (viewModel.isPersonal()) ({ sheet = ChatSheet.Personal }) else null
+    // A linked Persi goes back to the machine chosen on this phone once it is connected again and
+    // nothing holds the chat where it is: the app's seat watcher reads this chat's hold.
+    SeatHoldReport(viewModel.target, viewModel.target is ChatTarget.Aide && ui.seatHold.holds, links.holdSeat)
+    fun act(action: ConnectionAction) {
+        when (action) {
+            ConnectionAction.Reconnect -> viewModel.reconnect()
+            ConnectionAction.ConnectionOptions -> onConnectionOptions?.invoke()
+            ConnectionAction.Persi -> links.openPersiSettings?.invoke()
+            ConnectionAction.Machines -> links.openMachines?.invoke()
+            // The one move that takes the draft along, as the iPhone's `showOrchestrator`.
+            is ConnectionAction.ContinueOn -> chooseCoordinator(viewModel, links, CoordinatorDestination.View(action.member.ref), carriesDraft = true)
+        }
+    }
     val baseActions = remember(viewModel) {
         RowActions(
             onDecision = viewModel::respond,
@@ -330,12 +377,30 @@ fun ChatScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Weave.colors.canvas),
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("chat.back")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    if (onMenu != null) {
+                        IconButton(onClick = onMenu, modifier = Modifier.testTag("chat.menu")) {
+                            Icon(Icons.Filled.Menu, contentDescription = "Projects")
+                        }
+                    } else if (showsBack) {
+                        // A hidden column must come back from any chat, not only the root one.
+                        LeadingWithSidebar {
+                            IconButton(onClick = onBack, modifier = Modifier.testTag("chat.back")) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            }
+                        }
+                    } else {
+                        ShowSidebarButton()
                     }
                 },
                 title = {
+                    // A coordinator's or Persi's chat leads with its avatar; Persi's bell draws as the Persi mark.
+                    val avatarProject = when (val t = viewModel.target) {
+                        is ChatTarget.Aide -> state.project(t.project)
+                        is ChatTarget.Project -> state.project(t.project)
+                        is ChatTarget.Thread -> null
+                    }
                     ChatTitle(
+                        avatar = if (viewModel.target is ChatTarget.Thread) null else ({ ChatTitleAvatar(avatarProject, chat.title) }),
                         title = chat.title,
                         line = kindLine?.text ?: chat.subtitle,
                         isThread = viewModel.target is ChatTarget.Thread,
@@ -348,13 +413,13 @@ fun ChatScreen(
                 },
                 actions = {
                     extraActions()
-                    ShowMenu(ui, viewModel::setDetail, viewModel::setDetailForThisThread, viewModel::setReplyStyle)
+                    ShowMenu(ui, viewModel::setDetail, viewModel::setDetailForThisThread, viewModel::setReplyStyle, continuePersonal)
                     if (viewModel.target is ChatTarget.Thread && thread != null) {
                         ThreadMenu(
                             thread,
                             machine = chat.machineLabel,
                             onAction = viewModel::perform,
-                            showsHandoff = !viewModel.isPersonal(),
+                            showsHandoff = continuePersonal == null,
                             onSheet = { sheet = it },
                             onCopyId = {
                                 copyText(context, "Thread ID", thread.ref.threadId)
@@ -369,8 +434,9 @@ fun ChatScreen(
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding).imePadding()) {
             // The room between the header and the keyboard; the access card takes at most 45% of it.
             val accessMax = maxHeight * 0.45f
+            val connectionNotice = ui.connectionNotice
             Column(Modifier.fillMaxSize()) {
-                header()
+                header(connectionNotice?.coveredMachine)
                 Box(
                     Modifier
                         .weight(1f)
@@ -394,6 +460,11 @@ fun ChatScreen(
                                 LoadFailedTranscript(failed, viewModel::reload)
                             }
                         }
+                        !chat.isLoaded && ChatConnection.showsOfflineTranscript(chat, ui.machineSummary) -> OfflineTranscriptView(
+                            ChatConnection.offlineTranscript(viewModel.target, chat, ui.machineSummary, ui.waitingMachines, ui.reachable, connect = links.openPersiSettings != null),
+                            ui.thisPhoneLine,
+                            ::act,
+                        )
                         !chat.isLoaded -> LoadingTranscript(onConnectionOptions)
                         rows.isEmpty() && chat.historyCursor == null -> {
                             val (title, message) = emptyTranscriptText(viewModel.target, chat.title, chat.machineLabel)
@@ -453,7 +524,15 @@ fun ChatScreen(
                     }
                 }
                 val pending = ui.pendingAccesses
+                val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+                val wideScreen = com.specwithcode.android.ui.home.WeaveLayoutClass.of(configuration.screenWidthDp.dp) == com.specwithcode.android.ui.home.WeaveLayoutClass.Wide
+                val hardwareKeyboard = configuration.keyboard == android.content.res.Configuration.KEYBOARD_QWERTY &&
+                    configuration.hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO
                 Composer(
+                    focusNow = focusComposer,
+                    onFocusTaken = onComposerFocused,
+                    wide = wideScreen,
+                    grantsFocus = { isEmpty -> focusIsFresh() && ComposerFocusPolicy.grantsNewChat(isEmpty, wideScreen, hardwareKeyboard) },
                     ui = ui,
                     onDraft = { text, edit -> viewModel.setDraft(text, edit) },
                     onSend = {
@@ -464,6 +543,21 @@ fun ChatScreen(
                     onDismissError = viewModel::dismissError,
                     onFocusChanged = { composerFocused = it },
                     controls = { ComposerControls(ui, onSheet = { sheet = it }) },
+                    agents = if (LocalSidebarVisible.current && ui.workingAgents > 0) ({
+                        AgentsButton(ui.workingAgents) {
+                            val project = viewModel.coordinatorProject
+                            if (project != null) {
+                                links.openOverview?.invoke(project)
+                            } else {
+                                // A thread's first running subagent.
+                                rows.firstOrNull { it.isRunningSubagent }?.let { row ->
+                                    following = false
+                                    rowLimit = TranscriptWindow.limitRevealing(row.id, rows, rowLimit)
+                                    scrollTarget = row.id
+                                }
+                            }
+                        }
+                    }) else null,
                     onPlan = {
                         ChatRules.lastPlanId(rows)?.let { id ->
                             following = false
@@ -472,6 +566,16 @@ fun ChatScreen(
                         }
                     },
                     notices = {
+                        connectionNotice?.let { notice ->
+                            ChatBanner(
+                                notice.message,
+                                notice.kind,
+                                Modifier.testTag("chat.connection"),
+                                actionLabel = notice.action?.title,
+                                onAction = notice.action?.let { action -> { act(action) } },
+                                maxLines = if (isShortScreen()) 2 else Int.MAX_VALUE,
+                            )
+                        }
                         ui.teamRulesNotice?.let { notice ->
                             ChatBanner(
                                 notice.message,
@@ -513,11 +617,21 @@ fun ChatScreen(
             }
         }
     }
-    ChatSheets(sheet, ui, viewModel, thread, onOpenThread, context) { sheet = null }
+    ChatSheets(sheet, ui, viewModel, thread, onOpenThread, context, state, links, onToast = { text -> scope.launch { snackbar.showSnackbar(text) } }) { sheet = null }
     ChatHostFiles(viewModel, hostFiles, imageLoader, onChange = { hostFiles = it }) { url, label -> viewModel.openThreadLink(url, label, onOpenThread) }
 }
 
 /** How far the end of the last row is below the visible bottom, in pixels; far when it is not laid out. */
+/**
+ * A coordinator choice: the app's router keeps it and navigates, else the chat resolves it itself.
+ * Only [carriesDraft] moves the unsent draft to the chat it opens.
+ */
+private fun chooseCoordinator(viewModel: ChatViewModel, links: ChatLinks, destination: CoordinatorDestination, carriesDraft: Boolean = false) {
+    val from = viewModel.coordinatorProject ?: (destination as? CoordinatorDestination.View)?.ref
+    val route = links.choose
+    if (route != null && from != null) route(destination, from, carriesDraft) else viewModel.coordinatorDestination(destination)?.let { links.go(it, carriesDraft) }
+}
+
 private fun distanceToEnd(listState: androidx.compose.foundation.lazy.LazyListState): Int {
     val info = listState.layoutInfo
     val last = info.visibleItemsInfo.lastOrNull() ?: return 0
@@ -532,6 +646,33 @@ private fun isShortScreen(): Boolean = with(LocalDensity.current) { LocalWindowI
 /** The chat's title and the line under it. Tapping the title opens details; the line can go back to the coordinator. */
 @Composable
 private fun ChatTitle(
+    avatar: (@Composable () -> Unit)?,
+    title: String,
+    line: String,
+    isThread: Boolean,
+    onTitle: (() -> Unit)?,
+    lineHint: String?,
+    onLine: (() -> Unit)?,
+) {
+    if (avatar == null) {
+        ChatTitleText(title, line, isThread, onTitle, lineHint, onLine)
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
+        avatar()
+        ChatTitleText(title, line, isThread, onTitle, lineHint, onLine)
+    }
+}
+
+/** The project's or Persi's avatar beside the title, as the iPhone's title capsule draws it. */
+@Composable
+private fun ChatTitleAvatar(project: ProjectSummary?, title: String) {
+    val modifier = Modifier.testTag("chat.avatar")
+    if (project != null) ProjectSummaryAvatar(project, modifier, size = WeaveSize.titleTile) else ProjectAvatar(ProjectIcon.None, title, modifier, size = WeaveSize.titleTile)
+}
+
+@Composable
+private fun ChatTitleText(
     title: String,
     line: String,
     isThread: Boolean,
@@ -585,7 +726,7 @@ private fun ScrollToLatestButton(onClick: () -> Unit) {
 }
 
 /** The sheets a thread opens over its chat. */
-enum class ChatSheet { ModelPicker, ModelOptions, Handoff, Increment, Info, CoordinatorModel }
+enum class ChatSheet { ModelPicker, ModelOptions, Handoff, Increment, Info, Coordinator, Personal }
 
 /** The increment pill and the model chip, above the message box. */
 @Composable
@@ -593,10 +734,8 @@ private fun RowScope.ComposerControls(ui: ChatUi, onSheet: (ChatSheet) -> Unit) 
     ui.increment?.let { progress ->
         IncrementPill(progress.settledCount, progress.tasks.size, onClick = { onSheet(ChatSheet.Increment) })
     }
-    // A coordinator or Persi chat shows its model; changing it saves the project's coordinator model.
-    ui.chat.coordinatorModel?.takeIf { ui.composer == null }?.let { name ->
-        CoordinatorModelChip(name, canChoose = ui.chat.canEditCoordinatorModel && ui.chat.machineOnline) { onSheet(ChatSheet.CoordinatorModel) }
-    }
+    // A coordinator or Persi chat: its machine and model, which open the coordinator sheet.
+    ui.coordinatorLabel?.let { label -> CoordinatorButton(label) { onSheet(ChatSheet.Coordinator) } }
     val composer = ui.composer
     if (composer != null && ui.showsModelOptions) {
         ModelOptionsChip(
@@ -621,6 +760,9 @@ private fun ChatSheets(
     thread: ThreadSummary?,
     onOpenThread: (ThreadRef) -> Unit,
     context: android.content.Context,
+    state: AppState,
+    links: ChatLinks,
+    onToast: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val ref = (viewModel.target as? ChatTarget.Thread)?.thread
@@ -644,7 +786,13 @@ private fun ChatSheets(
             onAccess = viewModel::setAccess,
             onDismiss = onDismiss,
         ) else onDismiss()
-        ChatSheet.CoordinatorModel -> CoordinatorModelSheet(viewModel, ui.chat.machineLabel.ifEmpty { null }, onDismiss)
+        ChatSheet.Coordinator -> CoordinatorSheet(viewModel, ui, state, onDestination = { destination ->
+            chooseCoordinator(viewModel, links, destination)
+        }, onDismiss = onDismiss)
+        ChatSheet.Personal -> PersonalContinuationSheet(viewModel, ui, state, onContinue = { next, toast ->
+            toast?.let(onToast)
+            onOpenThread(next)
+        }, onDismiss = onDismiss)
         ChatSheet.Handoff -> if (ref != null) HandoffSheet(viewModel.engine, ref, viewModel.isSample, onOpenThread, onDismiss) else onDismiss()
         ChatSheet.Increment -> IncrementSheet(viewModel.engine, viewModel.target, ui.chat.machineLabel.ifEmpty { null }, onDismiss)
         ChatSheet.Info -> if (ref != null) ThreadInfoSheet(
@@ -699,8 +847,12 @@ private fun ThreadMenu(
         Icon(Icons.Filled.MoreVert, contentDescription = "Thread actions")
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-        // A Persi thread stays on its machine, so it offers no handoff.
-        if (showsHandoff) MenuItem("Check handoff options…", "chat.menu.handoff") { open = false; onSheet(ChatSheet.Handoff) }
+        // A Persi thread continues on another machine in a new topic instead of a handoff.
+        if (showsHandoff) {
+            MenuItem("Check handoff options…", "chat.menu.handoff") { open = false; onSheet(ChatSheet.Handoff) }
+        } else {
+            MenuItem(PersonalContinuationRules.MENU_TITLE, "chat.menu.personal") { open = false; onSheet(ChatSheet.Personal) }
+        }
         MenuItem("SpecWeave increment", "chat.menu.increment") { open = false; onSheet(ChatSheet.Increment) }
         MenuItem("Thread info", "chat.menu.info") { open = false; onSheet(ChatSheet.Info) }
         HorizontalDivider()
@@ -826,6 +978,8 @@ fun Composer(
     onFocusChanged: (Boolean) -> Unit = {},
     /** The increment pill and model chip, beside the plan chip. */
     controls: @Composable RowScope.() -> Unit = {},
+    /** "N agents" above the controls, beside the sidebar. */
+    agents: (@Composable () -> Unit)? = null,
     /** The checklist chip scrolls to the plan. */
     onPlan: () -> Unit = {},
     /** Notices stacked above the field: Team rules, then a failed send. */
@@ -833,6 +987,13 @@ fun Composer(
     /** The access request waiting here, answered above the field. */
     access: @Composable () -> Unit = {},
     input: ComposerInputActions = ComposerInputActions(),
+    /** Asked to take focus once, as a new chat opens; [onFocusTaken] says the request is used up. */
+    focusNow: Boolean = false,
+    onFocusTaken: () -> Unit = {},
+    /** A wide screen has no drawer to wait for. */
+    wide: Boolean = false,
+    /** Whether the request is granted, once it is known whether the conversation is empty (null: not known). */
+    grantsFocus: (isEmpty: Boolean?) -> Boolean = { true },
 ) {
     val colors = Weave.colors
     val chat = ui.chat
@@ -840,6 +1001,21 @@ fun Composer(
     val short = isShortScreen()
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
+    val latestUi by rememberUpdatedState(ui)
+    val latestGrants by rememberUpdatedState(grantsFocus)
+    LaunchedEffect(focusNow) {
+        if (!focusNow) return@LaunchedEffect
+        // After the drawer has closed, as on the iPhone, so the keyboard does not race it.
+        if (!wide) kotlinx.coroutines.delay(ComposerFocusPolicy.DRAWER_WAIT_MILLIS)
+        // Whether there is history is known once the conversation has loaded.
+        kotlinx.coroutines.withTimeoutOrNull(ComposerFocusPolicy.HISTORY_WAIT_MILLIS) {
+            snapshotFlow { latestUi.chat.isEmptyConversation }.first { it != null }
+        }
+        // Used up either way, so it can never raise the keyboard later.
+        val granted = latestGrants(latestUi.chat.isEmptyConversation)
+        onFocusTaken()
+        if (granted) runCatching { focus.requestFocus() }
+    }
     // The field's own value, for the cursor dictation writes at. Replaced only when the draft
     // changes from elsewhere (dictation, a failed send), so typing keeps its IME composition. The
     // cursor stays where it was, as on the iPhone, so dictating in parts continues in place.
@@ -864,6 +1040,7 @@ fun Composer(
             .padding(horizontal = WeaveSpacing.gutter, vertical = WeaveSpacing.s2),
         verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s2),
     ) {
+        if (agents != null && !(short && focused)) agents()
         // Landscape phones are short: while typing the increment row steps aside.
         if (!(short && focused)) {
             // Scrolls sideways when the pill, the model chip and the plan chip do not fit.

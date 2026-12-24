@@ -68,10 +68,23 @@ fun HomeScreen(
     onEditProject: ((ProjectRef) -> Unit)? = null,
     /** Shown in place of "No projects yet" while there are no machines, e.g. signed in with no computers. */
     noMachines: (@Composable () -> Unit)? = null,
+    /** The drawer's bottom bar "New chat"; null hides it. */
+    onNewChat: (() -> Unit)? = null,
+    /** A machine in the drawer's Machines section. */
+    onMachine: ((String) -> Unit)? = null,
+    /** The machines' message matches for the drawer's search. */
+    searchContent: suspend (String) -> List<com.specwithcode.sync.ThreadContentMatch> = { emptyList() },
+    dictationLanguage: () -> String = { "" },
+    /** Persi's account in Settings, offered while machines connect; null without Persi set up. */
+    onPersi: (() -> Unit)? = null,
+    /** Reconnects the offline machines from the offline screen. */
+    onReconnect: () -> Unit = {},
 ) {
     val overview = remember(state) { OverviewUi.from(state) }
-    // Beside a persistent sidebar the drawer and its button go away.
-    val besideSidebar = LocalSidebarVisible.current
+    // Beside a persistent sidebar the drawer and its button go away; with the wide column hidden
+    // the button brings the column back instead.
+    val showSidebar = LocalShowSidebar.current
+    val besideSidebar = LocalSidebarVisible.current || showSidebar != null
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     fun closeDrawer() {
@@ -89,7 +102,14 @@ fun HomeScreen(
         onNewThread = { closeDrawer(); onNewThread(it) },
         onProjectThreads = { closeDrawer(); onProjectThreads(it) },
         onEditProject = onEditProject?.let { edit -> { ref: ProjectRef -> closeDrawer(); edit(ref) } },
+        onNewChat = onNewChat?.let { start -> { closeDrawer(); start() } },
+        onSettings = { closeDrawer(); onSettings() },
+        onMachine = onMachine?.let { open -> { id: String -> closeDrawer(); open(id) } },
+        searchContent = searchContent,
+        dictationLanguage = dictationLanguage,
     )
+    val root = remember(state) { RootEmpty.of(state) }
+    val waitingForPersi = remember(state) { com.specwithcode.sync.DrawerSections.of(state).persi == com.specwithcode.sync.DrawerSections.Persi.Waiting }
     ModalNavigationDrawer(
         drawerState = drawer,
         gesturesEnabled = !besideSidebar,
@@ -107,7 +127,9 @@ fun HomeScreen(
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Weave.colors.canvas),
                     navigationIcon = {
-                        if (!besideSidebar) {
+                        if (showSidebar != null) {
+                            ShowSidebarButton()
+                        } else if (!besideSidebar) {
                             IconButton(onClick = { scope.launch { drawer.open() } }, modifier = Modifier.testTag("home.drawer")) {
                                 Icon(Icons.Filled.Menu, contentDescription = if (overview.totalPending > 0) "Projects, ${overview.totalPending} need you" else "Projects")
                             }
@@ -155,7 +177,7 @@ fun HomeScreen(
                     }
                 }
                 val offline = state.machines.filter { !it.status.isOnline && !it.isDisconnected }
-                if (offline.isNotEmpty()) {
+                if (offline.isNotEmpty() && root != RootEmpty.Offline) {
                     item("offline") {
                         Banner(
                             offline.joinToString { it.displayName } + if (offline.size == 1) " is offline. Its threads show their last known state." else " are offline. Their threads show their last known state.",
@@ -166,9 +188,18 @@ fun HomeScreen(
                         )
                     }
                 }
-                overview.aide?.let { aide ->
-                    item("aide") {
-                        ProjectRow(aide, expanded = null, onToggle = {}, onOpen = { open(ChatTarget.Aide(aide.project.ref)) })
+                // One row for the Persi machines linked, then one per assistant that did not join.
+                items(overview.aides, key = { "aide/${it.project.ref.environmentId}/${it.project.ref.projectId}" }) { aide ->
+                    PersiSeatRow(aide.project, state, tagPrefix = "home.percy") { open(ChatTarget.Aide(aide.project.ref)) }
+                }
+                if (waitingForPersi) {
+                    item("aide.waiting") {
+                        androidx.compose.material3.Text(
+                            com.specwithcode.sync.DrawerSections.WAITING_LINE,
+                            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                            color = Weave.colors.muted,
+                            modifier = Modifier.padding(vertical = WeaveSpacing.s3).testTag("home.percy.waiting"),
+                        )
                     }
                 }
                 if (overview.needsYou.isNotEmpty()) {
@@ -179,11 +210,29 @@ fun HomeScreen(
                 }
                 if (overview.recent.isNotEmpty()) {
                     header("Recent")
-                    items(overview.recent, key = { "recent/${it.ref.environmentId}/${it.ref.threadId}" }) { thread ->
-                        ActionThreadRow(thread, host, showProject = true) { open(ChatTarget.Thread(thread.ref)) }
+                    // By day, as the drawer's Recents.
+                    for (group in com.specwithcode.sync.RecentChatGroups.of(overview.recent).groups) {
+                        item("recent.day/${group.label}") {
+                            androidx.compose.material3.Text(
+                                group.label,
+                                style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                                color = Weave.colors.muted,
+                                modifier = Modifier.padding(top = WeaveSpacing.s2),
+                            )
+                        }
+                        items(group.threads, key = { "recent/${it.ref.environmentId}/${it.ref.threadId}" }) { thread ->
+                            ActionThreadRow(thread, host, showProject = true, machineColor = thread.placement.ownerColor) { open(ChatTarget.Thread(thread.ref)) }
+                        }
                     }
                 }
-                if (noMachines != null && state.machines.isEmpty() && !state.isLoading) {
+                when (root) {
+                    RootEmpty.Loading -> item("root.loading") { RootLoading(onPersi, onMachines, onSettings) }
+                    RootEmpty.Offline -> item("root.offline") { RootOffline(state.machines, onPersi, onReconnect, onMachines) }
+                    RootEmpty.SetUp, RootEmpty.None -> Unit
+                }
+                if (root == RootEmpty.Loading || root == RootEmpty.Offline) {
+                    // The screens above say what is happening.
+                } else if (noMachines != null && state.machines.isEmpty() && !state.isLoading) {
                     item("noMachines") { noMachines() }
                 } else if (overview.isEmpty && !state.isLoading) {
                     item("empty") {

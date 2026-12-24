@@ -78,6 +78,8 @@ class LiveEngine(
     internal val fleetCache: FleetCache? = null,
     /** Waits, graces and the clock; tests shorten them. */
     internal val timing: LiveTiming = LiveTiming(),
+    /** Choices kept on this phone (Persi's machine, continuations in flight); null keeps them in memory. */
+    internal val preferences: PhonePreferences? = null,
 ) : AppEngine, LinkedProjectEngine {
     internal val scope = CoroutineScope(SupervisorJob() + engineDispatcher)
 
@@ -120,6 +122,10 @@ class LiveEngine(
 
     /** Thread rows of machines whose shell did not change since the last [publish]. */
     private val summaryCache = ShellSummaries.Cache()
+
+    /** Which machine each linked Persi opens on: the phone's choice and automatic's last seat. Engine lane only. */
+    internal val aideSeatStore = AideSeatStore(preferences)
+    override val personalContinuationRequests = PersonalContinuationRequests(preferences ?: MemoryPhonePreferences())
 
     /** Labels from fleet rosters, for machines the phone never connected to. */
     internal var fleetNames: Map<String, String> = emptyMap()
@@ -362,16 +368,16 @@ class LiveEngine(
                 publish()
             }
             runCatching { loadFleetCache() }.onFailure { syncLog.log(Level.WARNING, "Could not read the fleet cache: ${it.message}") }
+            // Counted before anything suspends: a [setActive] running while this start reads the
+            // device key must not see a refresh that is long overdue and start a second one.
+            if (connect != null) lastConnectRefresh = System.currentTimeMillis()
             started = true
             publish()
             if (connect != null) {
                 thisPhoneShortId = loadThisPhoneShortId()
                 publish()
             }
-            if (connect != null) {
-                lastConnectRefresh = System.currentTimeMillis()
-                refreshConnect()
-            }
+            if (connect != null) refreshConnect()
         }
     }
 
@@ -599,6 +605,19 @@ class LiveEngine(
     override fun setPushToken(token: String?) = connectSetPushToken(token)
 
     override suspend fun setupAide(): ProjectRef = createAide()
+
+    override fun chooseAideSeat(seat: ProjectRef?, link: String) {
+        scope.launch {
+            aideSeatStore.save(aideSeatStore.choice.picking(seat, link))
+            publishNow()
+        }
+    }
+
+    override suspend fun previewPersonalContinuation(route: PersonalContinuationRoute): PersonalContinuationPreview =
+        livePreviewPersonalContinuation(route)
+
+    override suspend fun sendPersonalContinuation(route: PersonalContinuationRoute, preview: PersonalContinuationPreview, requestId: String): PersonalContinuationReceipt =
+        liveSendPersonalContinuation(route, preview, requestId)
 
     override suspend fun loadProjectSettings(project: ProjectRef): ProjectSettingsDraft = readProjectSettings(project)
 
@@ -1133,6 +1152,8 @@ class LiveEngine(
                     lastSeenAt = it.lastSeenAt,
                     providers = it.config?.providers ?: emptyList(),
                     settling = it.isSettling(clock),
+                    canOperate = canOperate(it),
+                    awaiting = it.isAwaiting(clock),
                 )
             },
             includeAide = aideEnabled,
@@ -1142,7 +1163,11 @@ class LiveEngine(
             home = fleetHome,
             now = now,
             colors = colors,
+            aideChoice = aideSeatStore.choice,
         )
+        // Automatic keeps the seat it talks to: remember it once its machine is online.
+        aideSeatStore.save(aideSeatStore.choice.remembering(output.aideTalk))
+        val seatPicks = aideSeatStore.choice.picks
         scheduleStatusTimeChange(now)
         val enabled = entries.filter { it.record.enabled }
         val choices = entries.associate { it.environmentId to modelChoices(it.config) }.filterValues { it.isNotEmpty() }
@@ -1153,6 +1178,8 @@ class LiveEngine(
             it.copy(
                 machines = summaries,
                 aide = output.aide,
+                aideSeats = output.aideSeats,
+                aideSeatPicks = seatPicks,
                 aideEnabled = aideEnabled,
                 projects = output.projects,
                 threadsByProject = output.threadsByProject,
