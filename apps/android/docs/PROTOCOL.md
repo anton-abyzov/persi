@@ -278,7 +278,7 @@ An active run is the last run whose status is in `{preparing, starting, running,
 
 **Scopes.** Reads need `orchestration:read`. Mutations need `orchestration:operate`. Check `/api/auth/session` `scopes` and disable mutating UI when `operate` is missing.
 
-**Persi routing.** Each copy of a linked project carries a `coordinatorBinding`. Its `routineOwner` is true on the copy that runs the project's routines and absent on a binding from before machines settled a runner. The iPhone's fresh pick of Persi's copy, among ready copies, takes the routine owner first (`SWCSync/AideLink.swift`); Android decodes the flag but does not use it for the pick yet.
+**Persi routing.** Each copy of a linked project carries a `coordinatorBinding`. Its `routineOwner` is true on the copy that runs the project's routines and absent on a binding from before machines settled a runner. The iPhone's fresh pick of Persi's copy, among ready copies, takes the routine owner first (`SWCSync/AideLink.swift`). Android ports that pick in `sync/AideLink.kt` (`talkSeat`).
 
 ### 3a. Tolerance
 
