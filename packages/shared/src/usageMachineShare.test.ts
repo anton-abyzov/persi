@@ -644,5 +644,14 @@ describe("other Persi accounts on the same machine (2005)", () => {
       ["app", 0.75],
       ["otherAccounts", 0.25],
     ]);
+    // The trend stacks the same parts as the bar, day by day.
+    const day = shareTrend(share, subscription, "cost", null).find(
+      (entry) => entry.day === cell({}).day,
+    );
+    expect(day?.parts.map((part) => [part.kind, part.value])).toEqual([
+      ["app", 3],
+      ["otherAccounts", 1],
+    ]);
+    expect(day?.total).toBe(4);
   });
 });

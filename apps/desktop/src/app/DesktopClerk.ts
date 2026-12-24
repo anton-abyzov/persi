@@ -27,9 +27,11 @@ import {
   clerkOAuthRedirectUrl,
   connectBrowserReturnUrl,
   installClerkOAuthTransport,
+  isClerkOAuthCallbackUrl,
 } from "./DesktopClerkOAuthTransport.ts";
 import { clerkTokenFilePath, withOwnerOnlyTokenFile } from "./DesktopClerkTokenStorage.ts";
 import { DesktopAccounts } from "../accounts/DesktopAccounts.ts";
+import { markOwnQuit } from "../accounts/accountRole.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { macInstanceLockTiming, macPrimaryBeforeReady } from "./macInstanceLock.ts";
@@ -171,6 +173,9 @@ export const make = Effect.gen(function* () {
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
       const accounts = Option.getOrNull(yield* Effect.serviceOption(DesktopAccounts));
+      const oauthRedirectUrl = clerkOAuthRedirectUrl(
+        desktopClerkRenderer(environment.isDevelopment),
+      );
 
       // The SDK bridge holds Electron's single-instance lock (acquired at
       // bridge creation) so OAuth deep-link callbacks on Windows/Linux are
@@ -179,6 +184,7 @@ export const make = Effect.gen(function* () {
       // quits (the first one's second-instance handler shows its window);
       // app.quit() is asynchronous, so stop bootstrap before whenReady fires.
       if (!isPrimaryInstance) {
+        markOwnQuit();
         yield* electronApp.quit;
         return yield* Effect.interrupt;
       }
@@ -218,7 +224,7 @@ export const make = Effect.gen(function* () {
                 ),
               );
             },
-            redirectUrl: clerkOAuthRedirectUrl(desktopClerkRenderer(environment.isDevelopment)),
+            redirectUrl: oauthRedirectUrl,
             browserRedirectUrl: connectBrowserReturnUrl({
               isDevelopment: environment.isDevelopment,
               frontendApiHostname: desktopClerkFrontendApiHostname,
@@ -297,6 +303,9 @@ export const make = Effect.gen(function* () {
           ) !== null
         )
           return;
+        // A sign-in coming back (Windows, Linux): the OAuth transport hands it to the window
+        // that waits for it, in whichever account, and brings that window forward.
+        if (argv?.some((value) => isClerkOAuthCallbackUrl(value, oauthRedirectUrl))) return;
         void runPromise(
           Effect.gen(function* () {
             if (accounts !== null && (yield* accounts.revealOther)) return;

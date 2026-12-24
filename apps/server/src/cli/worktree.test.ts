@@ -7,11 +7,13 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@specweave-studio/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
+import { publishLivePaths } from "../accountLivePaths.ts";
 import { cli } from "../binCli.ts";
 
 /** Runs the CLI and returns its exit code, leaving the test process's own code untouched. */
@@ -166,6 +168,35 @@ describe("specweave-studio worktree owners", () => {
           yield* runCli(["worktree", "owners", "--base-dir", home, "--path", folders]),
           0,
         );
+      }),
+    ),
+  );
+
+  it.effect("exits 0 for a folder another account on this computer uses, 2 while unknown", () =>
+    withHeldHome(({ home, folders }) =>
+      Effect.gen(function* () {
+        const archived = NodePath.join(folders, "archived");
+        const args = ["worktree", "owners", "--base-dir", home, "--path", archived];
+        NodeFS.mkdirSync(NodePath.join(home, "accounts", "b2", "userdata"), { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(home, "accounts", "b2", "userdata", "statev2.sqlite"),
+          "",
+        );
+        // b2 has said nothing yet: never "not in use".
+        assert.equal(yield* runCli(args), 2);
+        // An open thread here answers it whatever b2 uses.
+        assert.equal(yield* runCli([...args.slice(0, -1), NodePath.join(folders, "open")]), 0);
+        publishLivePaths(
+          NodePath.join(home, "accounts", "b2"),
+          [{ paths: [archived], owner: "stored thread" }],
+          yield* Clock.currentTimeMillis,
+        );
+        assert.equal(yield* runCli(args), 0);
+        assert.match(
+          (yield* TestConsole.logLines).join("\n"),
+          /account +\S+ +account b2: stored thread/u,
+        );
+        assert.equal(yield* runCli([...args.slice(0, -1), NodePath.join(folders, "settled")]), 1);
       }),
     ),
   );

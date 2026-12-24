@@ -49,7 +49,7 @@ const environment = (
   }) as unknown as EnvironmentUsage;
 
 describe("otherAccountUse", () => {
-  it("sums each other account across machines under the page's filters", () => {
+  it("keeps each machine's other accounts apart under the page's filters", () => {
     const use = otherAccountUse(
       [
         environment("a", "host-a", [
@@ -62,7 +62,11 @@ describe("otherAccountUse", () => {
       ],
       (entry) => entry.provider === "claude",
     );
-    expect(use).toEqual([{ accountId: "acct2", name: "Work", costUsd: 3, tokens: 20 }]);
+    // `acct2` on one computer is not `acct2` on another.
+    expect(use).toEqual([
+      { accountId: "acct2", name: null, costUsd: 2, tokens: 10 },
+      { accountId: "acct2", name: "Work", costUsd: 1, tokens: 10 },
+    ]);
   });
 
   it("counts a folder two environments read once", () => {

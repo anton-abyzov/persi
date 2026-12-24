@@ -13,7 +13,6 @@ import * as Scope from "effect/Scope";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
-import { processStartedAtMs } from "./processIdentity.ts";
 
 import {
   makePersistedServerRuntimeState,
@@ -69,16 +68,11 @@ describe("refuseWhileServiceRuns", () => {
       yield* record(dead.serverRuntimeStatePath, { pid: 4_194_305 });
       yield* refuseWhileServiceRuns(dead);
 
-      // A live pid that started after the record was written did not write it.
-      // Where start times cannot be read (Windows), a live pid still counts.
+      // A live pid that started after the record was written did not write it,
+      // and neither did any process when the record predates this boot.
       const reused = home();
       yield* record(reused.serverRuntimeStatePath, { startedAt: "2000-01-01T00:00:00.000Z" });
-      if ((yield* processStartedAtMs(process.pid)) !== null) {
-        yield* refuseWhileServiceRuns(reused);
-      } else {
-        const refused = yield* refuseWhileServiceRuns(reused).pipe(Effect.flip);
-        assert.instanceOf(refused, LiveDatabaseOwnedError);
-      }
+      yield* refuseWhileServiceRuns(reused);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
@@ -135,16 +129,8 @@ describe("layerServiceDatabaseOwner", () => {
 
   it.live("refuses a second service before it opens the database", () =>
     Effect.gen(function* () {
-      // Where start times cannot be read (Windows), a record never blocks a start.
-      if ((yield* processStartedAtMs(process.ppid)) === null) {
-        const home = yield* serviceHome();
-        writeOwner(home.ownerPath, process.ppid);
-        yield* Effect.scoped(
-          Layer.build(layerServiceDatabaseOwner.pipe(Layer.provide(home.layerConfig))),
-        );
-        return;
-      }
-      // The parent process is alive and started before this record was written.
+      // The parent process is alive and started before this record was written. Where its
+      // start time cannot be read, its live pid refuses all the same.
       const byOwner = yield* serviceHome();
       writeOwner(byOwner.ownerPath, process.ppid);
       const owned = yield* Effect.scoped(

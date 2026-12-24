@@ -50,4 +50,6 @@ export const accountSwitcherZh: PhraseCatalog = {
   "Set up in the first account on this computer": "在这台电脑的第一个账户中设置",
   "The WSL backend runs in the first account on this computer. Switch to it to change this.":
     "WSL 后端在这台电脑的第一个账户中运行。如需更改，请切换到该账户。",
+  "This browser could not save its list of accounts, so it signed {email} out again. Allow this site to store data, then sign in again.":
+    "此浏览器无法保存账户列表，因此已将 {email} 重新退出登录。请允许此网站存储数据，然后重新登录。",
 };

@@ -26,16 +26,22 @@ import * as DesktopLocalService from "../backend/DesktopLocalService.ts";
 import {
   isProcessAlive,
   parseServerRuntimeState,
-  supportsAccountHomes,
+  reservedServicePorts,
 } from "../backend/localServiceAttach.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { ACCOUNTS_SIGN_OUT_CHANNEL, ACCOUNTS_STATE_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import { AccountChild } from "./AccountChild.ts";
 import { accountChildEnv } from "./accountChildMode.ts";
+import { othersMayStart, waitForAccountServerGone } from "./accountServerChecks.ts";
 import { AccountHub, type AccountProcess } from "./AccountHub.ts";
 import { loadAccountEntries, saveAccountEntries } from "./accountListFile.ts";
-import { accountWindowsShown, connectAccountWindows, isExtraAccount } from "./accountRole.ts";
+import {
+  accountWindowsShown,
+  connectAccountWindows,
+  isExtraAccount,
+  isOwnQuit,
+} from "./accountRole.ts";
 import { makeAccountWindows, readPlacement } from "./accountWindows.ts";
 import type { AccountRequest, AccountResponse, ChildMessage } from "./hubProtocol.ts";
 
@@ -92,7 +98,10 @@ export class DesktopAccounts extends Context.Service<
     readonly registerIdleHold: (hold: AccountIdleHold) => void;
     readonly holdOthersIdle: Effect.Effect<boolean>;
     readonly releaseOthersIdle: Effect.Effect<void>;
-    /** In an extra account a quit is the whole app's: true when the hub was asked to quit. */
+    /**
+     * In an extra account a quit the person asked for is the whole app's: true when the hub was
+     * asked to quit. One of the process's own (`markOwnQuit`) ends this account only.
+     */
     readonly quitThroughHub: () => boolean;
     /** Off macOS: the last window closed. True when the hub keeps the app in the tray. */
     readonly reportWindowsClosed: () => boolean;
@@ -288,11 +297,7 @@ const make = Effect.gen(function* () {
       setUnread: (count) => child.tell({ _tag: "unread", count }),
       holdOthersIdle: Effect.succeed(true),
       releaseOthersIdle: Effect.void,
-      quitThroughHub: () => {
-        if (child.isStopping) return false;
-        void child.request({ _tag: "quit-all" });
-        return true;
-      },
+      quitThroughHub: () => child.quitThroughHub(isOwnQuit()),
       reportWindowsClosed: () => {
         child.tell({ _tag: "windows-closed" });
         return true;
@@ -342,11 +347,15 @@ const make = Effect.gen(function* () {
       kill: () => void child.kill("SIGKILL"),
     };
   };
-  const pickPort = (stored: number | null, taken: ReadonlySet<number>) =>
+  const pickPort = (stored: number | null, accounts: ReadonlySet<number>) =>
     runPromise(
       Effect.gen(function* () {
+        // An installed service that is stopped right now still comes back on its own port.
+        const services = reservedServicePorts(yield* localService.installedServices);
         const free = (port: number) =>
-          taken.has(port) ? Effect.succeed(false) : net.isPortAvailableOnLoopback(port);
+          accounts.has(port) || services.has(port)
+            ? Effect.succeed(false)
+            : net.isPortAvailableOnLoopback(port);
         if (stored !== null && (yield* free(stored))) return stored;
         for (let attempt = 0; attempt < 20; attempt++) {
           const port = yield* net.reserveLoopbackPort();
@@ -357,27 +366,14 @@ const make = Effect.gen(function* () {
     );
 
   /** A killed account process leaves its server a few seconds to stop by itself. */
-  const serverGone = async (id: string) => {
-    const file = environment.path.join(
-      accountHome(environment.baseDir, id),
-      "userdata",
-      "server-runtime.json",
-    );
-    const running = async () => {
-      const text = await NodeFSP.readFile(file, "utf8").catch(() => null);
-      const runtime = text === null ? null : parseServerRuntimeState(text);
-      // The port too: another program may have the process id by now.
-      return (
-        runtime !== null &&
-        isProcessAlive(runtime.pid) &&
-        !(await runPromise(net.isPortAvailableOnLoopback(runtime.port)))
-      );
-    };
-    for (let waitedMs = 0; await running(); waitedMs += 200) {
-      if (waitedMs > 20_000) throw new Error("the account's previous server still runs");
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-  };
+  const serverGone = (id: string) =>
+    waitForAccountServerGone({
+      stateDir: environment.path.join(accountHome(environment.baseDir, id), "userdata"),
+      join: (...parts) => environment.path.join(...parts),
+      readFile: (path) => NodeFSP.readFile(path, "utf8").catch(() => null),
+      isProcessAlive: (pid) => isProcessAlive(pid),
+      portInUse: async (port) => !(await runPromise(net.isPortAvailableOnLoopback(port))),
+    });
 
   const readRuntime = async (stateDir: string) => {
     const text = await NodeFSP.readFile(
@@ -386,41 +382,19 @@ const make = Effect.gen(function* () {
     ).catch(() => null);
     return text === null ? null : parseServerRuntimeState(text);
   };
-  /**
-   * Whether the main account's server knows other accounts (`accountHomes` in its runtime
-   * record). Read again on every ask: an updated service writes a new record. Without an
-   * attached server the app runs its own, which is this build.
-   */
-  const othersAllowed = async (): Promise<boolean> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const known = await Promise.race([
-      serverKnown.then(() => true),
-      new Promise<false>(
-        (resolve) => (timer = setTimeout(() => resolve(false), SERVER_KNOWN_WAIT_MS)),
-      ),
-    ]);
-    clearTimeout(timer);
-    const attached = Option.getOrNull(await runPromise(localService.attached));
-    if (attached !== null) {
-      const stateDir = attached.stateDir ?? environment.path.join(attached.baseDir, "userdata");
-      // Mid-restart the record can be missing: the one the app attached to still counts.
-      return supportsAccountHomes((await readRuntime(stateDir)) ?? attached.runtime);
-    }
-    if (known) return true;
-    // Startup still waits for a service (one that updates, or does not answer): an older
-    // server that runs on a home the app attaches to counts already.
-    const homes = [
-      environment.stateDir,
-      ...(await runPromise(localService.installedServices)).map((service) => service.stateDir),
-    ];
-    for (const home of homes) {
-      const runtime = await readRuntime(home);
-      if (runtime !== null && isProcessAlive(runtime.pid) && !supportsAccountHomes(runtime)) {
-        return false;
-      }
-    }
-    return true;
-  };
+  /** Read again on every ask: an updated service writes a new record. */
+  const othersAllowed = () =>
+    othersMayStart({
+      serverKnown,
+      waitMs: SERVER_KNOWN_WAIT_MS,
+      attachedRuntime: async () => {
+        const attached = Option.getOrNull(await runPromise(localService.attached));
+        if (attached === null) return null;
+        const stateDir = attached.stateDir ?? environment.path.join(attached.baseDir, "userdata");
+        // Mid-restart the record can be missing: the one the app attached to still counts.
+        return (await readRuntime(stateDir)) ?? attached.runtime;
+      },
+    });
 
   let hub: AccountHub | null = null;
   const entries = yield* Effect.promise(() =>

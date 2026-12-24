@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import { DesktopAccounts } from "../accounts/DesktopAccounts.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { getDesktopScheme } from "../electron/ElectronProtocol.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -148,6 +149,18 @@ export function openRequestsInArgv(
   return requests;
 }
 
+/**
+ * The requests this process keeps. A link goes to another account's window when `routeElsewhere`
+ * takes it (the hub, while that account is on screen), so opening it does not switch away. A
+ * file stays: it is granted to this account's server.
+ */
+export function keepOpenRequests(
+  requests: ReadonlyArray<DesktopOpenRequest>,
+  routeElsewhere: (url: string) => boolean,
+): ReadonlyArray<DesktopOpenRequest> {
+  return requests.filter((request) => request.kind !== "link" || !routeElsewhere(request.url));
+}
+
 interface OpenEventEmitter {
   on(event: string, listener: (event: { preventDefault(): void }, value: string) => void): unknown;
   removeListener(
@@ -215,6 +228,8 @@ const make = Effect.fnUntraced(function* (early: DesktopEarlyOpenFiles) {
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const startArgv = yield* HostProcessArguments;
+  const accounts = Option.getOrNull(yield* Effect.serviceOption(DesktopAccounts));
+  const routeElsewhere = (url: string) => accounts?.routeLink(url, "other") === true;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const scheme = getDesktopScheme(environment.isDevelopment);
   let pending: DesktopOpenRequest[] = [];
@@ -238,7 +253,8 @@ const make = Effect.fnUntraced(function* (early: DesktopEarlyOpenFiles) {
     yield* electronWindow.reveal(main.value).pipe(Effect.ignore);
   });
 
-  const add = (requests: ReadonlyArray<DesktopOpenRequest>) => {
+  const add = (incoming: ReadonlyArray<DesktopOpenRequest>) => {
+    const requests = keepOpenRequests(incoming, routeElsewhere);
     if (requests.length === 0) return;
     pending = [...pending, ...requests].slice(-MAX_PENDING);
     runFork(

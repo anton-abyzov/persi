@@ -328,6 +328,29 @@ describe("other Persi accounts on this computer", () => {
     assert.strictEqual(owners.get(430)?.ownerId, "persi");
   });
 
+  it("account b keeps its own helpers whose marker was unreadable", () => {
+    // Windows: Electron helpers run the app's executable; the parent is the only clue left.
+    const owners = attributeProcesses(
+      [
+        ...accountTree,
+        row(440, 400, { name: "Persi.exe", meta: { exePath: APP } }),
+        row(441, 440, { name: "Persi.exe", meta: { exePath: APP } }),
+        row(450, ELECTRON, { name: "Persi.exe", meta: { exePath: APP } }),
+      ],
+      {
+        roots: [],
+        threads: new Map(),
+        persi: { serverPid: 410, electronMainPid: 400 },
+        accountId: "b",
+      },
+    );
+    for (const pid of [440, 441]) {
+      assert.strictEqual(owners.get(pid)?.ownerId, "persi", `pid ${pid}`);
+    }
+    assert.strictEqual(owners.get(450)?.ownerId, "account:main");
+    assert.strictEqual(owners.get(ELECTRON)?.ownerId, "account:main");
+  });
+
   it("account b puts the installed service's server and its helpers on the main account", () => {
     const RUNTIME = "/Users/me/.specwithcode/runtime/node";
     const serviceTree = [

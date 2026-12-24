@@ -352,7 +352,7 @@ export class AccountHub {
     );
     let next = state;
     if (outcome.status === "elsewhere") {
-      const restored = restoreEntry(state, outcome.accountId);
+      const restored = restoreEntry(state, outcome.accountId, from);
       if (restored === null) return { status: "separate" };
       next = restored;
     }
@@ -434,7 +434,7 @@ export class AccountHub {
     if (kind === "sign-in") {
       let newest = this.ownWaitingSince ?? -1;
       for (const account of this.running.values()) {
-        if (account.waitingSince !== null && account.waitingSince > newest) {
+        if (!account.stopping && account.waitingSince !== null && account.waitingSince > newest) {
           newest = account.waitingSince;
           target = account;
         }
@@ -443,7 +443,7 @@ export class AccountHub {
     } else {
       target = this.running.get(this.shownId);
     }
-    if (target === undefined) return false;
+    if (target === undefined || target.stopping) return false;
     target.process.send({ _tag: "link", url });
     return true;
   }

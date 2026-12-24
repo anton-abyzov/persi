@@ -89,6 +89,8 @@ function ClaimRefusalNotice() {
   const refusal = useClaimRefusal();
   const close = () => setClaimRefusal(null);
   const email = refusal?.email ?? tx("This account");
+  // A browser's refusal is about its list, which "Add account" cannot change.
+  const browserReason = refusal?.kind === "separate" ? (refusal.reason ?? null) : null;
   return (
     <AlertDialog open={refusal !== null} onOpenChange={(open) => (open ? undefined : close())}>
       <AlertDialogPopup>
@@ -96,7 +98,9 @@ function ClaimRefusalNotice() {
           <AlertDialogTitle>
             {refusal?.kind === "elsewhere"
               ? tx("{email} is already on this computer", { email })
-              : tx("{email} is a separate Persi account", { email })}
+              : browserReason !== null
+                ? tx("Could not add an account")
+                : tx("{email} is a separate Persi account", { email })}
           </AlertDialogTitle>
           <AlertDialogDescription>
             {refusal?.kind === "elsewhere"
@@ -104,10 +108,17 @@ function ClaimRefusalNotice() {
                   "This window belongs to another account, so it signed {email} out again. That account has a window of its own.",
                   { email },
                 )
-              : tx(
-                  "This window belongs to another account, so it signed {email} out again. Add it as an account of its own to use it, with its own local workspace.",
-                  { email },
-                )}
+              : browserReason === "full"
+                ? tx("Up to five accounts. Remove one to add another.")
+                : browserReason === "unsaved"
+                  ? tx(
+                      "This browser could not save its list of accounts, so it signed {email} out again. Allow this site to store data, then sign in again.",
+                      { email },
+                    )
+                  : tx(
+                      "This window belongs to another account, so it signed {email} out again. Add it as an account of its own to use it, with its own local workspace.",
+                      { email },
+                    )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -128,7 +139,7 @@ function ClaimRefusalNotice() {
                 })}
               </span>
             </Button>
-          ) : (
+          ) : browserReason !== null ? null : (
             <Button
               className="min-w-0 max-w-full"
               title={tx("Add {email} as its own account", { email })}

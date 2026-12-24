@@ -136,6 +136,8 @@ export interface SubscriptionShare {
    * `total`, which is this account's; the outside estimate weighs both.
    */
   readonly otherAccounts: ShareTotals;
+  /** `otherAccounts` per day, for the trend; days without such use are left out. */
+  readonly otherAccountDays: ReadonlyArray<ShareTotals & { readonly day: string }>;
   /** Machines with use in the period or signed in to the account, most used first. */
   readonly machines: readonly SubscriptionMachine[];
   /** Names of machines that hold the account and did not report up to the period's end. */
@@ -396,6 +398,7 @@ interface MutableSubscription {
   identity: UsageAccountIdentityRule;
   readonly machines: Map<string, { app: ShareTotals; native: ShareTotals; unsplit: ShareTotals }>;
   otherAccounts: ShareTotals;
+  readonly otherAccountDays: Map<string, ShareTotals>;
   readonly holders: Set<string>;
   readonly hours: Map<number, { costUsd: number; tokens: number }>;
   hoursSinceMs: number | null;
@@ -422,6 +425,7 @@ export function mergeMachineShare(
         identity: "recorded",
         machines: new Map(),
         otherAccounts: ZERO,
+        otherAccountDays: new Map(),
         holders: new Set(),
         hours: new Map(),
         hoursSinceMs: null,
@@ -502,12 +506,17 @@ export function mergeMachineShare(
       }
       if (kept <= 0) continue;
       const entry = subscription(cell.accountKey);
-      entry.otherAccounts = plus(entry.otherAccounts, {
+      const totals: ShareTotals = {
         costUsd: cell.costUsd * kept,
         tokens: cell.tokens * kept,
         requests: cell.requests * kept,
         unpricedRequests: cell.unpricedRequests * kept,
-      });
+      };
+      entry.otherAccounts = plus(entry.otherAccounts, totals);
+      entry.otherAccountDays.set(
+        cell.day,
+        plus(entry.otherAccountDays.get(cell.day) ?? ZERO, totals),
+      );
     }
     for (const account of report.accounts) {
       const entry = subscriptions.get(account.accountKey);
@@ -589,6 +598,9 @@ export function mergeMachineShare(
       identity: entry.identity,
       total,
       otherAccounts: entry.otherAccounts,
+      otherAccountDays: [...entry.otherAccountDays]
+        .map(([day, totals]) => ({ day, ...totals }))
+        .sort((a, b) => a.day.localeCompare(b.day)),
       machines,
       silentHolders: [...entry.holders]
         .filter((machineId) => silent.has(machineId))
@@ -707,13 +719,24 @@ export function shareSegments(
 
 export interface ShareTrendDay {
   readonly day: string;
-  /** One entry per machine and origin with use on the day, in the bar's machine order. */
-  readonly parts: ReadonlyArray<{
-    readonly key: string;
-    readonly kind: ShareOrigin;
-    readonly machineId: string;
-    readonly value: number;
-  }>;
+  /**
+   * One entry per machine and origin with use on the day, in the bar's machine order, then
+   * other Persi accounts on these machines, as in the bar.
+   */
+  readonly parts: ReadonlyArray<
+    | {
+        readonly key: string;
+        readonly kind: ShareOrigin;
+        readonly machineId: string;
+        readonly value: number;
+      }
+    | {
+        readonly key: typeof OTHER_ACCOUNTS;
+        readonly kind: typeof OTHER_ACCOUNTS;
+        readonly machineId: null;
+        readonly value: number;
+      }
+  >;
   /** The outside estimate for the day in the same measure; null when there is none. */
   readonly outside: number | null;
   readonly total: number;
@@ -734,6 +757,7 @@ export function shareTrend(
     day.set(key, plus(day.get(key) ?? ZERO, row));
     byDay.set(row.day, day);
   }
+  const othersByDay = new Map(subscription.otherAccountDays.map((day) => [day.day, day]));
   const perPoint = measurePerPoint(subscription, measure, estimate);
   const outsideByDay = new Map<string, number>();
   if (perPoint !== null && estimate !== null && estimate.kind === "estimate") {
@@ -749,6 +773,9 @@ export function shareTrend(
         if (value > 0) parts.push({ key, kind, machineId: machine.machineId, value });
       }
     }
+    const others = measureOf(othersByDay.get(day) ?? ZERO, measure);
+    if (others > 0)
+      parts.push({ key: OTHER_ACCOUNTS, kind: OTHER_ACCOUNTS, machineId: null, value: others });
     const outside = outsideByDay.get(day) ?? null;
     return {
       day,

@@ -14,8 +14,8 @@ export type HomeLinkOwner = string | null | undefined;
 /**
  * The account the home's Connect link names, the last owner of `main`'s data
  * from before 2005 (Approach 5): after the 1434 record and the session record,
- * which a sign-out clears. Null when there is no home, no link, no access, or
- * the server does not answer.
+ * which a sign-out clears. Null when there is no link or no access, or when
+ * the home is not found or does not answer in time.
  */
 export function homeLinkOwner(input: {
   readonly hasHome: boolean;
@@ -24,7 +24,9 @@ export function homeLinkOwner(input: {
   readonly failed: boolean;
   readonly timedOut: boolean;
 }): HomeLinkOwner {
-  if (!input.hasHome || input.access === "denied" || input.access === "signed-out") return null;
+  // The desktop app finds its home after the window starts: until then the owner is unknown.
+  if (!input.hasHome) return input.timedOut ? null : undefined;
+  if (input.access === "denied" || input.access === "signed-out") return null;
   if (input.link !== null) return input.link.linked ? (input.link.cloudUserId ?? null) : null;
   if (input.failed || input.timedOut) return null;
   return undefined;
@@ -34,18 +36,20 @@ export function useHomeLinkOwner(): HomeLinkOwner {
   const link = usePrimaryCloudLinkState();
   const access = useEnvironmentScopeAccess(usePrimaryEnvironmentId(), AuthRelayReadScope);
   const [timedOut, setTimedOut] = useState(false);
+  const hasHome = link.target !== null;
   const owner = homeLinkOwner({
-    hasHome: link.target !== null,
+    hasHome,
     access,
     link: link.data,
     failed: link.error !== null,
     timedOut,
   });
   const waiting = owner === undefined;
+  // Finding the home and reading its link each get the full wait.
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(() => setTimedOut(true), HOME_LINK_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [waiting]);
+  }, [waiting, hasHome]);
   return owner;
 }

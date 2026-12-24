@@ -14,6 +14,7 @@ import {
   MAX_BROWSER_ACCOUNTS,
   readBrowserAccounts,
   type RememberedAccount,
+  tabAccountIsCurrent,
   writeBrowserAccounts,
 } from "../connection/accountNamespace";
 import { isHostedStaticApp } from "../hostedPairing";
@@ -56,14 +57,20 @@ export interface AccountSwitcherState {
   readonly othersBlocked?: "service-outdated";
 }
 
+/** Why a browser could not take an account in. */
+export type BrowserClaimRefusal = "full" | "unsaved";
+
 export type AccountSwitchOutcome = "ok" | "full" | "not-found" | "failed" | "service-outdated";
 
 export type AccountClaim =
   | { readonly status: "ok" }
   /** The account is on the list already; `accountId` opens it. */
   | { readonly status: "elsewhere"; readonly accountId: string }
-  /** This window belongs to another account; the new one needs "Add account". */
-  | { readonly status: "separate" }
+  /**
+   * This window belongs to another account; the new one needs "Add account". A browser says
+   * why instead: its list is full, or it could not save the list.
+   */
+  | { readonly status: "separate"; readonly reason?: BrowserClaimRefusal }
   /** The browser reloads into the account's own data; nothing runs meanwhile. */
   | { readonly status: "moving" }
   /** A switch waits for this account's sign-in; the session that is there goes. */
@@ -92,6 +99,11 @@ export interface AccountSwitcher {
   ) => Promise<AccountClaim>;
   /** This window's claimed account signed out for real. */
   readonly signedOut: () => void;
+  /**
+   * Clerk loaded and nobody is signed in (a browser): a switch's inherited session is gone,
+   * so signing in as that account again is a choice.
+   */
+  readonly nobodySignedIn?: () => void;
   /** Another window asked this one to sign out. */
   readonly onSignOut: (listener: () => void) => () => void;
 }
@@ -234,7 +246,7 @@ export function claimBrowserAccount(
   const user = profile.userId;
   const remembered = remember(record, profile);
   // A sixth account never pushes a remembered one off the list.
-  if (remembered === null) return { claim: { status: "separate" }, next: record };
+  if (remembered === null) return { claim: { status: "separate", reason: "full" }, next: record };
   const accounts = remembered;
   // No account ever used today's names: the first one to sign in owns them.
   if (tab === null && record.legacy === null) {
@@ -251,7 +263,8 @@ export function claimBrowserAccount(
   if (tab === ADDING_ACCOUNT && user === record.returnTo && record.addingCleared !== true) {
     return {
       claim: { status: "sign-in-as", accountId: ADDING_ACCOUNT, email: null },
-      next: { ...record, addingCleared: true },
+      // As below: every tab signs this session out, until `nobodySignedIn` says it went.
+      next: record,
     };
   }
   // Only the session the switch started from goes; any other sign-in is a choice.
@@ -263,6 +276,8 @@ export function claimBrowserAccount(
     user === record.replacing
   ) {
     const email = record.accounts.find((account) => account.userId === tab)?.email ?? null;
+    // Every tab and reload that still sees this session gets the same answer, until
+    // `nobodySignedIn` says it went.
     return { claim: { status: "sign-in-as", accountId: tab, email }, next: record };
   }
   // Signed in through "Add account", Clerk's own page or another tab: that
@@ -348,7 +363,7 @@ export function createBrowserAccountSwitcher(
       // A move that could not be recorded would reload into this same tab again
       // and again; an owner that could not be recorded would go to the next account.
       if (!writeBrowserAccounts(next) && (claim.status === "moving" || binds)) {
-        return { status: "separate" };
+        return { status: "separate", reason: "unsaved" };
       }
       if (binds) bindTabAccount(profile.userId);
       if (claim.status === "ok") claimed = profile.userId;
@@ -359,6 +374,17 @@ export function createBrowserAccountSwitcher(
     signedOut: () => {
       claimed = null;
       refresh();
+    },
+    nobodySignedIn: () => {
+      const record = readBrowserAccounts();
+      if (!tabAccountIsCurrent()) return;
+      if (record.active === ADDING_ACCOUNT && record.addingCleared !== true) {
+        writeBrowserAccounts({ ...record, addingCleared: true });
+        return;
+      }
+      if (record.replacing === undefined) return;
+      const { replacing: _gone, ...rest } = record;
+      writeBrowserAccounts(rest);
     },
     // One tab's sign-out reaches the others through Clerk itself.
     onSignOut: () => () => {},

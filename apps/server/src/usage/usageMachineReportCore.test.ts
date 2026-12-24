@@ -382,4 +382,32 @@ describe("MachineReportBuilder with other accounts on the computer (2005)", () =
     ]);
     expect(built.hourly.reduce((sum, hour) => sum + hour.costUsd, 0)).toBe(7);
   });
+
+  it("never lets this home's sign-ins name or teach another account's Claude session", () => {
+    const report = builder();
+    const heldA: ResolvedAccount = { ...A, strong: true };
+    report.setSource(0, {
+      key: "claude",
+      provider: "claude",
+      ownedBySession: true,
+      resolve: () => heldA,
+    });
+    report.addOtherAccountRecord(
+      { timestampMs: noon, sessionId: "theirs", totals: totals(1, 0) },
+      0,
+      "acct2",
+      "m",
+      3,
+      false,
+    );
+    // No vote: the owner file must not learn that their owner is this home's account.
+    expect(report.sessionVotes()).toEqual([]);
+    const built = report.finish(() => B.accountKey);
+    expect(built.otherAccounts.get("acct2")?.map((cell) => cell.accountKey)).toEqual([
+      B.accountKey,
+    ]);
+    expect(built.hourly.map((hour) => [hour.accountKey, hour.otherAccount])).toEqual([
+      [B.accountKey, "acct2"],
+    ]);
+  });
 });

@@ -48,8 +48,14 @@ export class AccountChild {
     return this.current;
   }
 
-  get isStopping(): boolean {
-    return this.stopping;
+  /**
+   * Off to the hub with a quit the person asked for, which ends every account: true when it
+   * was sent. One the hub asked for, or one of this process's own (`ownQuit`), ends here.
+   */
+  quitThroughHub(ownQuit: boolean): boolean {
+    if (this.stopping || ownQuit) return false;
+    void this.request({ _tag: "quit-all" });
+    return true;
   }
 
   /** Null when the hub is gone. */

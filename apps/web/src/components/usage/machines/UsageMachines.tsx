@@ -147,7 +147,8 @@ function machineDetail(
   return parts.join(" · ");
 }
 
-function SubscriptionCard({
+/** One subscription: its bar, the list of its parts and, open, its days and breakdown. */
+export function SubscriptionCard({
   view,
   measure,
   unpriced,
@@ -174,7 +175,10 @@ function SubscriptionCard({
     () => (open ? shareBreakdown(view.share, view.accountKey, selected, measure) : null),
     [open, view.share, view.accountKey, selected, measure],
   );
+  const tx = useTx();
   const outside = view.segments.find((segment) => segment.kind === "outside");
+  // In the bar's whole, so the list adds up to it as the table does.
+  const others = view.segments.find((segment) => segment.kind === "otherAccounts");
   const shareOf = (machine: SubscriptionMachine) =>
     view.segments
       .filter((segment) => segment.machineId === machine.machineId)
@@ -268,6 +272,24 @@ function SubscriptionCard({
             </li>
           );
         })}
+        {others ? (
+          <li className="usage-share-machine" data-share-other-accounts>
+            <span className="translate-y-px">
+              <ShareSwatch kind="otherAccounts" machineId={null} identityOf={identityOf} />
+            </span>
+            <span className="usage-share-machine-name font-medium text-foreground">
+              {tx(OTHER_ACCOUNTS_LABEL)}
+            </span>
+            <span className="usage-share-machine-value tabular-nums">
+              <span className="text-foreground">
+                {others.value === null ? "" : formatMeasure(others.value, measure)}
+              </span>
+              <span className="min-w-9 text-right text-muted-foreground">
+                {formatPercent(others.share, 0)}
+              </span>
+            </span>
+          </li>
+        ) : null}
         {outside ? (
           <li className="usage-share-machine">
             <span className="translate-y-px">

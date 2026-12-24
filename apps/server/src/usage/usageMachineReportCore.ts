@@ -223,10 +223,13 @@ export class MachineReportBuilder {
   ): void {
     const source = this.#sources.get(sourceIndex);
     if (source === undefined) return;
+    // This home's sign-ins never name another home's session: its owner line does, and it
+    // teaches nothing about which account an owner is.
+    const { accountKey, rule } = source.resolve(record.timestampMs);
     this.#add({
       session: source.ownedBySession === true && record.sessionId !== "" ? record.sessionId : null,
       atMs: record.timestampMs,
-      account: source.resolve(record.timestampMs),
+      account: { accountKey, rule },
       model,
       origin: "native",
       projectId: null,

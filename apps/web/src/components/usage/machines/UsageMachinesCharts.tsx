@@ -193,6 +193,7 @@ export function ShareTrend({
   readonly measure: ShareMeasure;
   readonly identityOf: ShareIdentityOf;
 }) {
+  const tx = useTx();
   const days = view.trend;
   const top = niceCeiling(days.reduce((max, day) => Math.max(max, day.total), 0));
   const firstMs = days.length === 0 ? 0 : localDayStart(days[0]!.day);
@@ -220,7 +221,8 @@ export function ShareTrend({
               ? `${formatDayShort(day.day)}: no use`
               : `${formatDayShort(day.day)}: ${formatMeasure(day.total, measure)}. ${stack
                   .map(
-                    (part) => `${partName(part, identityOf)} ${formatMeasure(part.value, measure)}`,
+                    (part) =>
+                      `${partName(part, identityOf, tx)} ${formatMeasure(part.value, measure)}`,
                   )
                   .join("; ")}`;
           return (
@@ -258,7 +260,7 @@ export function ShareTrend({
                         machineId={part.machineId}
                         identityOf={identityOf}
                       />
-                      <span className="flex-1">{partName(part, identityOf)}</span>
+                      <span className="flex-1">{partName(part, identityOf, tx)}</span>
                       <span className="tabular-nums">{formatMeasure(part.value, measure)}</span>
                     </span>
                   ))}

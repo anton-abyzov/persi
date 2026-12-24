@@ -32,7 +32,7 @@ import {
   WORKTREE_OWNER_THREADS_SQL,
   type WorktreeOwnerRows,
 } from "../git/worktreeOwnership.ts";
-import { readOtherHomesLivePaths } from "../accountLivePaths.ts";
+import { livePathsOrFail, readOtherHomesLivePaths } from "../accountLivePaths.ts";
 import { listProcessCwds } from "../homeUsage/processCwds.ts";
 import {
   CLONE_SWEEP_PROJECTS_SQL,
@@ -334,9 +334,10 @@ const sweepCommand = Command.make("sweep", {
           path,
         ).filter((root) => isSafeManagedWorktreeRoot(root, home, foldCase));
         // Other accounts on this computer keep their own folders in a shared project (2005).
+        // A dry run lists what it can; an apply stops once they turn unreadable.
         const othersLivePaths = (nowMs: number) => {
           const others = readOtherHomesLivePaths(home, nowMs);
-          return others.ok ? others.livePaths : [];
+          return !others.ok && !flags.apply ? Effect.succeed([]) : livePathsOrFail(others);
         };
         const readContext = Effect.gen(function* () {
           const bindings = yield* decodeWorktreeBindings(yield* readStore(paths.dbPath));
@@ -345,7 +346,7 @@ const sweepCommand = Command.make("sweep", {
             sourceTreeNames: registered.sourceTreeNames,
             livePaths: [
               ...cloneSweepLivePaths(bindings, registered.checkouts),
-              ...othersLivePaths(yield* Clock.currentTimeMillis),
+              ...(yield* othersLivePaths(yield* Clock.currentTimeMillis)),
             ],
             processCwds: yield* listProcessCwds(platform),
             now: yield* Clock.currentTimeMillis,

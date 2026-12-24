@@ -118,6 +118,47 @@ describe("CPU and memory by account (2005 AC-10)", () => {
       }),
     ).toBeUndefined();
   });
+
+  it("shows no row for a removed account or an unfinished add without processes", () => {
+    const input = {
+      owners: [owner("persi", "persi", 1, 1_000), owner("system", "system", 1, 1_000)],
+      totalCores: 2,
+      totalMemoryBytes: 2_000,
+      accountId: "main",
+      accounts: [
+        accounts[0]!,
+        { id: "e6", name: null, email: null, adding: true as const },
+        { id: "e2", name: "Bo", email: null, removed: true as const },
+      ],
+      rows: [],
+      platform: "darwin" as const,
+    };
+    expect(accountBreakdown(input)).toBeUndefined();
+    const rows = accountBreakdown({
+      ...input,
+      owners: [...input.owners, owner("account:e2", "persi", 0.5, 500, "e2")],
+    });
+    expect(rows?.find((row) => row.accountId === "e2")).toMatchObject({ removed: true });
+    expect(rows?.some((row) => row.accountId === "e6")).toBe(false);
+  });
+
+  it("gives no row to an idle user left with nothing once fitted into what was unread", () => {
+    // Linux resident sizes add up past the used memory: nothing is left unread.
+    expect(
+      accountBreakdown({
+        owners: [owner("persi", "persi", 1, 2_000), owner("system", "system", 0, 0)],
+        totalCores: 2,
+        totalMemoryBytes: 2_000,
+        accountId: "main",
+        accounts: [accounts[0]!],
+        rows: [{ pid: 20, readable: false, uid: 1001 }],
+        otherUsers: new Map([
+          [20, { uid: 1001, user: "grace", cpuPercent: 0, residentBytes: 5_000_000 }],
+        ]),
+        platform: "linux",
+      }),
+    ).toBeUndefined();
+  });
 });
 
 describe("the account list a home reads", () => {
@@ -159,5 +200,8 @@ describe("the account list a home reads", () => {
       { pid: 4321, accountId: "main", startedAtMs: Date.parse(startedAt) },
     ]);
     expect(await readOtherAccountServers(service)).toEqual([]);
+    // A record caught mid-write names no server, and the read goes on.
+    NodeFS.writeFileSync(NodePath.join(service, "userdata", "server-runtime.json"), '{"pid": 4');
+    expect(await readOtherAccountServers(accountHome(root, "b"))).toEqual([]);
   });
 });

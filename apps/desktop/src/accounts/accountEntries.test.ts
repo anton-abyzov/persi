@@ -84,6 +84,8 @@ describe("account entries", () => {
     // Four listed and an add open: the add's sign-in would make six.
     const adding = addEntry(removeEntry(withAccounts(5), "e2"), "e6")!.state;
     expect(restoreEntry(adding, "e2")).toBeNull();
+    // Unless the account signed in to that add: it leaves the add for its own entry.
+    expect(listedEntries(restoreEntry(adding, "e2", "e6")!)).toHaveLength(5);
   });
 
   it("moves on when the current account is removed and keeps the last one", () => {

@@ -63,4 +63,17 @@ describe("AccountChild", () => {
     await vi.waitFor(() => expect(own.exit).toHaveBeenCalledOnce());
     expect(await child.request({ _tag: "add" })).toBeNull();
   });
+
+  it("asks the hub to quit every account only for a quit the person asked for", () => {
+    const { child, sent, receive } = harness();
+    // A failed start, a signal: this account ends, the others run on.
+    expect(child.quitThroughHub(true)).toBe(false);
+    expect(sent).toEqual([]);
+    expect(child.quitThroughHub(false)).toBe(true);
+    expect(sent).toEqual([{ _tag: "request", request: 1, body: { _tag: "quit-all" } }]);
+    // The hub's own stop then ends this process without asking again.
+    receive({ _tag: "stop" });
+    expect(child.quitThroughHub(false)).toBe(false);
+    expect(sent).toHaveLength(1);
+  });
 });

@@ -10,6 +10,7 @@ import {
   applyAccountHomeEnvironment,
   inheritedAccountHomeEnvironment,
   serviceHomesIn,
+  withOwnAccountHome,
 } from "./accountHome.ts";
 
 describe("account home environment", () => {
@@ -32,6 +33,17 @@ describe("account home environment", () => {
     const env: NodeJS.ProcessEnv = { SPECWEAVE_STUDIO_HOME_ID: "b2" };
     applyAccountHomeEnvironment("/r/.specwithcode", env);
     expect(env).toEqual({});
+    // Started from an extra account's shell: main's CLI calls must not reach that account.
+    const fromShell: NodeJS.ProcessEnv = {
+      SPECWEAVE_STUDIO_HOME_ID: "b2",
+      STUDIO_HOME: "/r/.specwithcode/accounts/b2",
+    };
+    applyAccountHomeEnvironment("/r/.specwithcode", fromShell);
+    expect(fromShell).toEqual({ STUDIO_HOME: "/r/.specwithcode" });
+    // A home of the person's own choosing stays.
+    const chosen: NodeJS.ProcessEnv = { STUDIO_HOME: "/elsewhere" };
+    applyAccountHomeEnvironment("/r/.specwithcode", chosen);
+    expect(chosen).toEqual({ STUDIO_HOME: "/elsewhere" });
     // A marker that does not match the home names no account.
     expect(
       inheritedAccountHomeEnvironment({
@@ -39,6 +51,27 @@ describe("account home environment", () => {
         STUDIO_HOME: "/r/.specwithcode/accounts/c3",
       }),
     ).toEqual({});
+  });
+});
+
+describe("a child's environment over the server's", () => {
+  const extra = { STUDIO_HOME: "/r/a/accounts/b2", SPECWEAVE_STUDIO_HOME_ID: "b2" };
+
+  it("keeps an extra account's home over a terminal's or an agent's own variables", () => {
+    expect(
+      withOwnAccountHome({ STUDIO_HOME: "/r/a", PATH: "/bin" }, { ...extra, PATH: "/x" }, "darwin"),
+    ).toEqual({ ...extra, PATH: "/bin" });
+    // Windows names are one variable whatever their case.
+    expect(withOwnAccountHome({ studio_home: "/r/a", Path: "C:\\bin" }, extra, "win32")).toEqual({
+      ...extra,
+      Path: "C:\\bin",
+    });
+  });
+
+  it("never marks the main account's process as another account's", () => {
+    expect(
+      withOwnAccountHome({ SPECWEAVE_STUDIO_HOME_ID: "b2", STUDIO_HOME: "/s" }, {}, "linux"),
+    ).toEqual({ STUDIO_HOME: "/s" });
   });
 });
 

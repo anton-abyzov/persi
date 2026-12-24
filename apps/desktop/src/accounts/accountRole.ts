@@ -57,3 +57,14 @@ export const connectAccountWindows = (listeners: {
   requestReveal = listeners.requestReveal;
   mainWindowReady = listeners.mainWindowReady;
 };
+
+/**
+ * Set before a quit this process starts by itself: a failed start, a signal, a second copy of
+ * it. In an extra account such a quit ends that account only; a quit the person asks for (the
+ * menu, Cmd+Q, the Dock) is the whole app's.
+ */
+let ownQuit = false;
+export const markOwnQuit = (): void => {
+  ownQuit = true;
+};
+export const isOwnQuit = (): boolean => ownQuit;

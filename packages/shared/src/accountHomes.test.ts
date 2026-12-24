@@ -20,13 +20,15 @@ describe("account homes", () => {
       entries: [
         { id: "main", profile: { userId: "u1", name: "Ann", email: "" } },
         { id: "ab12", profile: null },
+        { id: "cd34", profile: { userId: "u2", name: "Bo" }, removed: true },
         { id: "../x", profile: null },
         3,
       ],
     };
     expect(readAccountList(JSON.stringify(list))).toEqual([
       { id: "main", name: "Ann", email: null },
-      { id: "ab12", name: null, email: null },
+      { id: "ab12", name: null, email: null, adding: true },
+      { id: "cd34", name: "Bo", email: null, removed: true },
     ]);
     expect(readAccountList("{")).toEqual([]);
     expect(readAccountList("null")).toEqual([]);

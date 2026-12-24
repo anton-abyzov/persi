@@ -44,7 +44,7 @@ import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { otherHomeUses, readOtherHomesLivePaths } from "./accountLivePaths.ts";
+import { livePathsOrFail, otherHomeUses, readOtherHomesLivePaths } from "./accountLivePaths.ts";
 import { makeLivePathsPublisher, publishesLivePathsAfter } from "./accountLivePublisher.ts";
 import * as ServerConfig from "./config.ts";
 import { elapsedMs, olderThan } from "./failClosedAge.ts";
@@ -941,14 +941,14 @@ export const make = Effect.gen(function* () {
     });
     const readContext = Effect.gen(function* () {
       const { bindings, terminalPaths } = yield* ownLivePaths;
-      const others = yield* otherHomes;
+      const others = yield* livePathsOrFail(yield* otherHomes);
       return {
         registeredRemotes: registered.remotes,
         sourceTreeNames: registered.sourceTreeNames,
         livePaths: [
           ...cloneSweepLivePaths(bindings, registered.checkouts),
           ...terminalPaths,
-          ...(others.ok ? others.livePaths : []),
+          ...others,
         ],
         processCwds: yield* listProcessCwds(platform),
         now: yield* Clock.currentTimeMillis,
@@ -1037,7 +1037,7 @@ export const make = Effect.gen(function* () {
                   processCwds: locked.processCwds,
                   now: locked.now,
                 };
-              }),
+              }).pipe(Effect.catch((error) => Effect.succeed({ abortReason: error.message }))),
             ),
         }),
       );

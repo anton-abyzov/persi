@@ -1091,6 +1091,7 @@ export function UsagePage({
                 <UsageProviderAccountTable
                   merged={merged}
                   metric={metric === "tokens" ? "tokens" : "cost"}
+                  providerAccount={accountFilter}
                 />
                 <UsageOtherAccounts
                   use={otherAccounts}

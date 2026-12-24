@@ -21,7 +21,7 @@ import * as ElectronTray from "../electron/ElectronTray.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopState from "./DesktopState.ts";
 import { ACCOUNT_RELAUNCH_EXIT_CODE } from "../accounts/accountChildMode.ts";
-import { isExtraAccount } from "../accounts/accountRole.ts";
+import { isExtraAccount, markOwnQuit } from "../accounts/accountRole.ts";
 import { DesktopAccounts } from "../accounts/DesktopAccounts.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as QuickEntry from "../quickEntry/QuickEntryWindow.ts";
@@ -190,6 +190,8 @@ function quitFromSignal(
       yield* Ref.set(state.shutdownBegun, true);
       yield* logLifecycleInfo("process signal received", { signal });
       yield* requestDesktopShutdownAndWait();
+      // A signal to an extra account's process ends that account only.
+      markOwnQuit();
       yield* electronApp.quit;
     }).pipe(Effect.withSpan("desktop.lifecycle.processSignal")),
   );

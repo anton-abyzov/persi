@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import type { BrowserClaimRefusal } from "./accountSwitcher";
+
 /**
  * The Persi account this window has accepted (2005, AC-05). Clerk reports who
  * signed in; until this names the same user, nothing that uses the Clerk token
@@ -17,7 +19,12 @@ export type ClaimRefusal =
       readonly name: string | null;
       readonly email: string | null;
     }
-  | { readonly kind: "separate"; readonly email: string | null };
+  | {
+      readonly kind: "separate";
+      readonly email: string | null;
+      /** A browser's reason; absent in the desktop app. */
+      readonly reason?: BrowserClaimRefusal;
+    };
 
 // Kept for the tab: the sign-out that follows a refusal may reload the page.
 const REFUSAL_KEY = "specwithcode.connect.claim-refusal";

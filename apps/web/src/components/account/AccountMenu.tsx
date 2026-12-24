@@ -268,6 +268,14 @@ export function AccountMenuView({
                 {switcher !== null ? <AccountSwitcherSignOutRows switcher={switcher} /> : null}
               </MenuGroup>
             </>
+          ) : switcher !== null && switcher.state.accounts.length > 1 ? (
+            // Signed out here, the list still needs its way to make room and to sign out the rest.
+            <>
+              <MenuSeparator />
+              <MenuGroup>
+                <AccountSwitcherSignOutRows switcher={switcher} />
+              </MenuGroup>
+            </>
           ) : null}
         </MenuPopup>
       </Menu>

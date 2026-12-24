@@ -52,4 +52,6 @@ export const accountSwitcherRu: PhraseCatalog = {
     "Настраивается в первом аккаунте на этом компьютере",
   "The WSL backend runs in the first account on this computer. Switch to it to change this.":
     "Бэкенд WSL работает в первом аккаунте на этом компьютере. Чтобы изменить его, переключитесь на этот аккаунт.",
+  "This browser could not save its list of accounts, so it signed {email} out again. Allow this site to store data, then sign in again.":
+    "Этому браузеру не удалось сохранить список аккаунтов, поэтому он снова вышел из {email}. Разрешите этому сайту хранить данные и войдите ещё раз.",
 };

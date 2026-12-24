@@ -66,8 +66,8 @@ function signOutHere(clerk: ReturnType<typeof useClerk>): Promise<void> {
 const CLERK_CLIENT_JWT_KEY = "__clerk_client_jwt";
 
 /**
- * The user a failed sign-out dropped from this window. It is not claimed again while Clerk
- * still reports it, which lasts until Clerk's next request finds no client token.
+ * The user this window dropped: a refused claim, or a sign-out that failed. It is not claimed
+ * again while Clerk still reports it, which lasts until Clerk's next request finds no client token.
  */
 let droppedUser: string | null = null;
 
@@ -134,7 +134,7 @@ async function signOutAsked(clerk: ReturnType<typeof useClerk>): Promise<void> {
  * use the Clerk token. Any other answer signs the window out again; the
  * window's own data is left alone.
  */
-function useAccountClaim(signedInUser: string | null) {
+function useAccountClaim(signedInUser: string | null, clerkLoaded: boolean) {
   const { user } = useUser();
   const clerk = useClerk();
   const loaded = user != null && user.id === signedInUser;
@@ -146,6 +146,8 @@ function useAccountClaim(signedInUser: string | null) {
     if (signedInUser === null) {
       droppedUser = null;
       setClaimedConnectAccount(null);
+      // Seen also after the reload a sign-out takes, which may come before this effect runs.
+      if (clerkLoaded) getAccountSwitcher()?.nobodySignedIn?.();
       return;
     }
     if (signedInUser === droppedUser) return;
@@ -184,8 +186,14 @@ function useAccountClaim(signedInUser: string | null) {
             email: known?.email ?? profile.email,
           });
         } else if (claim.status === "separate") {
-          setClaimRefusal({ kind: "separate", email: profile.email });
+          setClaimRefusal({
+            kind: "separate",
+            email: profile.email,
+            ...(claim.reason === undefined ? {} : { reason: claim.reason }),
+          });
         }
+        // Not asked again while this session signs out: a second answer may differ.
+        droppedUser = signedInUser;
         void signOutHere(clerk).catch(() => undefined);
       },
       () => {
@@ -195,7 +203,7 @@ function useAccountClaim(signedInUser: string | null) {
     return () => {
       cancelled = true;
     };
-  }, [clerk, email, imageUrl, linkOwner, loaded, name, signedInUser]);
+  }, [clerk, clerkLoaded, email, imageUrl, linkOwner, loaded, name, signedInUser]);
 
   // The Clerk half of the switcher, and sign-outs other windows ask for.
   useEffect(() => {
@@ -219,7 +227,7 @@ export function ManagedRelayAuthProvider({ children }: { readonly children: Reac
   });
   const { session } = useSession();
   const signedInUser = isLoaded && isSignedIn && clerkUserId ? clerkUserId : null;
-  useAccountClaim(signedInUser);
+  useAccountClaim(signedInUser, isLoaded === true);
   const claimed = useClaimedConnectAccount();
   // Until this window accepted the account, it is neither signed in nor out.
   const pendingClaim = signedInUser !== null && claimed !== signedInUser;

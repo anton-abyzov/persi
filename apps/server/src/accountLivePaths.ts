@@ -14,6 +14,9 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
 import {
   ACCOUNT_HOMES_DIRECTORY,
   MAIN_ACCOUNT_ID,
@@ -36,9 +39,10 @@ const livePathsFile = (root: string, id: string) =>
   NodePath.join(root, ACCOUNT_HOMES_DIRECTORY, LIVE_PATHS_DIRECTORY, `${id}.json`);
 
 /**
- * The other accounts' ids: the main account and every account home on disk, less this one. An
- * account removed from the desktop's list keeps its home but no longer runs, so it is left out
- * when the list is readable; when it is not, every home on disk counts.
+ * The other accounts' ids: the main account and every account home on disk, less this one. A
+ * home the desktop's list does not name is left out when the list is readable; when it is not,
+ * every home on disk counts. An account taken off the menu stays listed (`removed`): its data
+ * still binds its folders for when it comes back.
  */
 export function otherAccountHomes(baseDir: string): ReadonlyArray<string> {
   const { id, root } = accountsOnComputer(baseDir);
@@ -145,6 +149,20 @@ function homeServerMayRun(root: string, id: string): boolean {
   return !(typeof pid === "number" && Number.isInteger(pid) && pid > 1) || isProcessAlive(pid);
 }
 
+/**
+ * Whether account `id`'s home holds nothing that could bind a folder: no database and no server
+ * that may be running. An "Add account" cancelled before its server started leaves such a home.
+ * Checked by name only: the database is never opened here.
+ */
+function homeHoldsNothing(root: string, id: string): boolean {
+  if (id === MAIN_ACCOUNT_ID) return false;
+  const home = accountHome(root, id);
+  const database = ["userdata", "dev"].some((folder) =>
+    NodeFS.existsSync(NodePath.join(home, folder, "statev2.sqlite")),
+  );
+  return !database && !homeServerMayRun(root, id);
+}
+
 /** What the other homes keep; not ok when a running one has not said so recently. */
 export function readOtherHomesLivePaths(baseDir: string, nowMs: number): OtherHomesLivePaths {
   const { root } = accountsOnComputer(baseDir);
@@ -154,7 +172,9 @@ export function readOtherHomesLivePaths(baseDir: string, nowMs: number): OtherHo
     let text: string;
     try {
       text = NodeFS.readFileSync(file, "utf8");
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT" && homeHoldsNothing(root, id))
+        continue;
       return { ok: false, reason: `account ${id} has not published the folders it uses (${file})` };
     }
     const decoded = decodeLivePaths(text);
@@ -171,6 +191,24 @@ export function readOtherHomesLivePaths(baseDir: string, nowMs: number): OtherHo
   }
   return { ok: true, livePaths };
 }
+
+export class OtherHomesUnknownError extends Schema.TaggedError<OtherHomesUnknownError>()(
+  "OtherHomesUnknownError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return `${this.reason}, so nothing is removed`;
+  }
+}
+
+/**
+ * The other homes' paths, failing when they cannot be read: a sweep that checked them before
+ * must not go on as if the other homes used nothing once they turn unreadable.
+ */
+export const livePathsOrFail = (others: OtherHomesLivePaths) =>
+  others.ok
+    ? Effect.succeed(others.livePaths)
+    : Effect.fail(new OtherHomesUnknownError({ reason: others.reason }));
 
 /** `cloneSweepLivePaths`' project owners, as readOtherHomesLivePaths labels them. */
 const PROJECT_OWNER = /^account [a-z0-9]+: project /u;

@@ -163,5 +163,18 @@ describe("Cost and Tokens by provider account", () => {
       expect.stringContaining("Unattributed"),
     ]);
     expect(container.textContent).toContain("All provider accounts");
+
+    // Narrowed to one account, the table would list every account under that one's figures.
+    const ann = mergeProviderAccountUsage([twoNamed], undefined, { account: "ann@example.com" });
+    await act(() => {
+      renderer.render(
+        <UsageProviderAccountTable
+          merged={ann}
+          metric="tokens"
+          providerAccount={{ account: "ann@example.com" }}
+        />,
+      );
+    });
+    expect(container.querySelector("[data-provider-accounts]")).toBeNull();
   });
 });

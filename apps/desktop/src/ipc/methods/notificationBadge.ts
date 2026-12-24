@@ -34,15 +34,44 @@ const ANONYMOUS_SENDER = -1;
 /** What the other accounts' processes report; the app has one badge for all of them. */
 let otherAccountsUnread = 0;
 
+/** 32 px, the red of the window's own badge. */
+const DOT_SIZE = 32;
+let dot: Electron.NativeImage | undefined;
+
+/**
+ * A plain red dot for the Windows overlay, drawn here: a window draws its badge with its own
+ * count only, so with other accounts' threads in it that number would be wrong.
+ */
+function dotOverlay(): Electron.NativeImage {
+  if (dot !== undefined) return dot;
+  const pixels = Buffer.alloc(DOT_SIZE * DOT_SIZE * 4);
+  const middle = (DOT_SIZE - 1) / 2;
+  for (let y = 0; y < DOT_SIZE; y++) {
+    for (let x = 0; x < DOT_SIZE; x++) {
+      if ((x - middle) ** 2 + (y - middle) ** 2 > (DOT_SIZE / 2 - 2) ** 2) continue;
+      // BGRA of #e5484d.
+      pixels.set([0x4d, 0x48, 0xe5, 0xff], (y * DOT_SIZE + x) * 4);
+    }
+  }
+  dot = Electron.nativeImage.createFromBitmap(pixels, { width: DOT_SIZE, height: DOT_SIZE });
+  return dot;
+}
+
 export function applyNotificationBadge(
   platform: NodeJS.Platform,
   { count, image }: NotificationBadgeReport,
+  others: number = otherAccountsUnread,
 ): void {
   try {
     if (Electron.BrowserWindow.getFocusedWindow()) count = 0;
-    count += otherAccountsUnread;
+    count += others;
     if (platform === "win32") {
-      const overlay = count > 0 && image ? Electron.nativeImage.createFromDataURL(image) : null;
+      const overlay =
+        count === 0
+          ? null
+          : others === 0 && image
+            ? Electron.nativeImage.createFromDataURL(image)
+            : dotOverlay();
       for (const window of Electron.BrowserWindow.getAllWindows()) {
         if (!window.isDestroyed()) {
           window.setOverlayIcon(

@@ -162,12 +162,14 @@ describe("the account rows on top of the menu (2005)", () => {
       onSignOutAll: vi.fn(),
     };
   }
-  const view = (menuSwitcher: AccountMenuSwitcher) => (
+  const view = (menuSwitcher: AccountMenuSwitcher, signedIn = true) => (
     <AccountMenuView
       compact={false}
       machine="M4"
       connect={{
-        account: { status: "signedIn", name: "Work", email: "work@example.com" },
+        account: signedIn
+          ? { status: "signedIn", name: "Work", email: "work@example.com" }
+          : { status: "signedOut", linked: false },
         onSignIn: () => {},
         onManage: null,
         onSignOut: () => {},
@@ -198,6 +200,22 @@ describe("the account rows on top of the menu (2005)", () => {
     expect(row(renderer, "main").props.onClick).toBeUndefined();
     await act(async () => item(renderer, "Add account").props.onClick());
     expect(menu.onAdd).toHaveBeenCalledOnce();
+    await act(async () => item(renderer, "Sign out of all accounts").props.onClick());
+    expect(menu.onSignOutAll).toHaveBeenCalledOnce();
+  });
+
+  it("still offers Remove an account and Sign out of all accounts when this one is signed out", async () => {
+    const menu = switcher({ canAdd: false, switchSignsIn: true });
+    const renderer = await mount(view(menu, false));
+    expect(textOf(renderer.root)).toContain("Up to five accounts. Remove one to add another.");
+    expect(textOf(renderer.root)).toContain("Remove an account");
+    // The last "Personal" button is the one in the Remove an account list.
+    const remove = renderer.root
+      .findAllByType("button")
+      .filter((button) => textOf(button).endsWith("Personal"))
+      .at(-1)!;
+    await act(async () => remove.props.onClick());
+    expect(menu.onRemove).toHaveBeenCalledWith(expect.objectContaining({ id: "a1" }));
     await act(async () => item(renderer, "Sign out of all accounts").props.onClick());
     expect(menu.onSignOutAll).toHaveBeenCalledOnce();
   });

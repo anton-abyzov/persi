@@ -27,7 +27,7 @@ import {
   type PersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { localServiceOrigin } from "./liveService.ts";
-import { processStartedAtMs, recordedProcess } from "../persistence/processIdentity.ts";
+import { recordedProcess } from "../persistence/processIdentity.ts";
 import {
   DevServerNotProxiableError,
   OWNER_LINK_LABEL,
@@ -605,11 +605,8 @@ describe("specweave-studio pair", () => {
           path: statePath,
           state: { ...state, startedAt: "2000-01-01T00:00:00.000Z" },
         });
-        // Where start times cannot be read (Windows), a live pid still counts.
-        if ((yield* processStartedAtMs(process.pid)) === null) {
-          assert.equal(yield* recordedProcess(process.pid, "2000-01-01T00:00:00.000Z"), "running");
-          return;
-        }
+        // A record from before this boot names no live process, start time or not.
+        assert.equal(yield* recordedProcess(process.pid, "2000-01-01T00:00:00.000Z"), "stale");
 
         const error = yield* provideCliTestLayers(
           runCli(["pair", "--base-dir", baseDir]).pipe(Effect.flip),

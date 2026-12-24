@@ -37,15 +37,20 @@ export function accountHomeEnvironment(baseDir: string): Readonly<Record<string,
 
 /**
  * Sets this server's own environment to its home before anything is spawned, so every child
- * inherits it. A marker the main account's server inherited (an app started from another
- * account's shell) is dropped: it would make the other home's sweep treat main's work as its own.
+ * inherits it. What the main account's server inherited from another account's shell is
+ * dropped: the marker would make the other home's sweep treat main's work as its own, and
+ * that home in STUDIO_HOME would send main's CLI calls to the other account's server.
  */
 export function applyAccountHomeEnvironment(
   baseDir: string,
   env: NodeJS.ProcessEnv = process.env,
 ): void {
   const own = accountHomeEnvironment(baseDir);
-  if (Object.keys(own).length === 0) delete env[ACCOUNT_HOME_MARKER_ENV];
+  if (Object.keys(own).length === 0) {
+    delete env[ACCOUNT_HOME_MARKER_ENV];
+    const inherited = env.STUDIO_HOME?.trim();
+    if (inherited && accountOfHome(inherited).id !== MAIN_ACCOUNT_ID) env.STUDIO_HOME = baseDir;
+  }
   Object.assign(env, own);
 }
 
@@ -61,6 +66,23 @@ export function inheritedAccountHomeEnvironment(
   const home = env.STUDIO_HOME?.trim();
   if (id === undefined || !isAccountHomeId(id) || !home) return {};
   return accountOfHome(home).id === id ? accountHomeEnvironment(home) : {};
+}
+
+/**
+ * `env` with the account home of `server` (this server's environment) over whatever a terminal
+ * or an agent layered on top: their own variables never send a process to another account's
+ * server, nor mark the main account's process as another account's.
+ */
+export function withOwnAccountHome(
+  env: NodeJS.ProcessEnv,
+  server: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv {
+  const own = inheritedAccountHomeEnvironment(server);
+  const spell = (name: string) => (platform === "win32" ? name.toUpperCase() : name);
+  const pinned = new Set([ACCOUNT_HOME_MARKER_ENV, ...Object.keys(own)].map(spell));
+  const kept = Object.fromEntries(Object.entries(env).filter(([name]) => !pinned.has(spell(name))));
+  return { ...kept, ...own };
 }
 
 /** Written into the home of an installed background service, `<app root>/<identity>`. */

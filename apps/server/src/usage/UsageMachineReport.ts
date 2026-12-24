@@ -28,6 +28,7 @@ import {
   WS_METHODS,
   WsUsageMachineReportRpcGroup,
   type ServerProvider,
+  type ServerSettings as ServerSettingsValue,
   type UsageDay,
   type UsageMachineAccount,
   type UsageMachineReport as UsageMachineReportResult,
@@ -64,7 +65,13 @@ import { resolveClaudeHomePath } from "../provider/Drivers/ClaudeHome.ts";
 import { mergeProviderInstanceEnvironment } from "../provider/ProviderInstanceEnvironment.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { reportingDriver, readRecordedTurns, uniqueTurns } from "./recordedUsage.ts";
+import {
+  type RecordedTurn,
+  deepSeekNativeIds,
+  reportingDriver,
+  readRecordedTurns,
+  uniqueTurns,
+} from "./recordedUsage.ts";
 import { totalsForTurn } from "./projectUsageAggregation.ts";
 import {
   CLAUDE_SESSION_OWNERS_FILE,
@@ -87,8 +94,10 @@ import { MachineReportBuilder, otherAccountUsageKey } from "./usageMachineReport
 import {
   type OwnedUsageHour,
   makeAccountUsageFiles,
+  makeOwnedUsagePublisher,
   readOwnedSessionIds,
 } from "./accountUsageShare.ts";
+import type { AccountResolution } from "./usageAccountSpans.ts";
 import { createOverrideRateTable, parseRateTable, type RateTable } from "./usagePricing.ts";
 import * as UsageService from "./UsageService.ts";
 
@@ -121,6 +130,13 @@ const decodeTurnUsage = Schema.decodeUnknownOption(Schema.fromJsonString(TurnTok
 const decodeSelection = Schema.decodeUnknownOption(Schema.fromJsonString(ModelSelection));
 const decodeDriver = Schema.decodeUnknownOption(ProviderDriverKind);
 
+interface Pricing {
+  readonly rates: RateTable;
+  readonly priceOverrides: RateTable;
+  readonly modelAliases: ReadonlyMap<string, string>;
+}
+type MutableHour = { -readonly [K in keyof OwnedUsageHour]: OwnedUsageHour[K] };
+
 export class UsageMachineReport extends Context.Service<
   UsageMachineReport,
   {
@@ -149,38 +165,113 @@ export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const sql = yield* SqlClient.SqlClient;
   const accountFiles = yield* makeAccountUsageFiles(config.baseDir);
-  // The hours of the last report, kept so a refresh of the sessions alone does not drop them.
-  const lastOwn = yield* accountFiles.readOwn;
-  let publishedHours: readonly OwnedUsageHour[] = lastOwn?.hours ?? [];
-  // The sessions last written, so the ticker writes only when a thread gained one.
-  let publishedSessions = (lastOwn?.sessions ?? []).join("\n");
-  const publishOwned = (sessions: Iterable<string>) =>
-    Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      const since = now - USAGE_MACHINE_REPORT_HOURLY_DAYS * DAY_MS;
-      const sorted = [...sessions].sort();
-      const wrote = yield* accountFiles.publish({
-        updatedAtMs: now,
-        sessions: sorted,
-        hours: publishedHours.filter((hour) => hour.hourStartMs >= since),
-      });
-      if (wrote) publishedSessions = sorted.join("\n");
-    });
-  // With one account this costs a folder read, never the database query.
-  const republishOwned = accountFiles.othersExist.pipe(
-    Effect.flatMap((others) =>
-      others
-        ? readOwnedSessionIds(sql).pipe(
-            Effect.flatMap((sessions) =>
-              [...sessions].sort().join("\n") === publishedSessions
-                ? Effect.void
-                : publishOwned(sessions),
-            ),
-          )
-        : Effect.void,
-    ),
-    Effect.ignoreCause({ log: true }),
-  );
+
+  /** The cached rate table with this home's overrides and aliases. */
+  const pricingFor = (current: ServerSettingsValue): Effect.Effect<Pricing> =>
+    fs.readFileString(path.join(config.stateDir, "usage-model-rates.json")).pipe(
+      Effect.flatMap(decodeRates),
+      Effect.map((cached) => parseRateTable(cached.document)),
+      Effect.orElseSucceed((): RateTable => new Map()),
+      Effect.map((rates) => ({
+        rates,
+        priceOverrides: createOverrideRateTable(current.usagePriceOverrides),
+        modelAliases: resolveModelAliases(current.usageModelAliases),
+      })),
+    );
+
+  /**
+   * A recorded turn of a provider that keeps no transcript, as the report counts it; null for
+   * one the transcript scan covers or that names no instance or time.
+   */
+  const turnUse = (
+    row: RecordedTurn,
+    current: ServerSettingsValue,
+    driverOf: (instanceId: string) => string | undefined,
+    named: AccountResolution,
+    pricing: Pricing,
+  ) => {
+    const instanceId = row.instance;
+    const at = Date.parse(row.at);
+    if (instanceId === null || Number.isNaN(at)) return null;
+    const driver = reportingDriver(
+      current.providerInstances,
+      instanceId,
+      row.driver ?? driverOf(instanceId),
+    );
+    // A second instance of a transcript provider is scanned from its folder.
+    if ((TRANSCRIPT_DRIVERS as readonly string[]).includes(driver)) return null;
+    const turnUsage = Option.getOrUndefined(decodeTurnUsage(row.usage ?? ""));
+    const selected = Option.getOrUndefined(decodeSelection(row.selection ?? ""));
+    const selection = selected?.instanceId === instanceId ? selected : undefined;
+    const { rates, priceOverrides, modelAliases } = pricing;
+    return {
+      at,
+      account: named.forInstance(driver, instanceId)(at),
+      model:
+        selection === undefined
+          ? "unknown"
+          : (modelAliases.get(selection.model) ?? selection.model),
+      totals: totalsForTurn(turnUsage, selection, rates, priceOverrides, modelAliases),
+    };
+  };
+  type TurnUse = NonNullable<ReturnType<typeof turnUse>>;
+  const addHour = (hours: Map<string, MutableHour>, use: TurnUse) => {
+    const hourStartMs = Math.floor(use.at / HOUR_MS) * HOUR_MS;
+    const key = `${hourStartMs}\u0000${use.account.accountKey}\u0000${use.model}`;
+    const hour = hours.get(key) ?? {
+      hourStartMs,
+      accountKey: use.account.accountKey,
+      model: use.model,
+      tokens: 0,
+      costUsd: 0,
+      requests: 0,
+    };
+    hour.tokens += use.totals.totalTokens;
+    hour.costUsd += use.totals.equivalentCostUsd ?? 0;
+    hour.requests += 1;
+    hours.set(key, hour);
+  };
+
+  /** Provider sessions this home's threads own, and which of them count by recorded turns. */
+  const ownedSessionIds = Effect.gen(function* () {
+    const current = yield* settings.getSettings;
+    const sessions = yield* readOwnedSessionIds(sql);
+    const recorded = yield* deepSeekNativeIds(sql, current.providerInstances);
+    return {
+      sessions,
+      recordedSessions: recorded.flatMap(({ native }) => (native ? [native] : [])),
+    };
+  });
+
+  const publisher = makeOwnedUsagePublisher({
+    files: accountFiles,
+    last: yield* accountFiles.readOwn,
+    hourlyDays: USAGE_MACHINE_REPORT_HOURLY_DAYS,
+    // Recorded hours change with every turn; reading them costs a query and the spans.
+    hoursEvery: 5,
+    readSessions: ownedSessionIds,
+    readHours: (sinceMs) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const current = yield* settings.getSettings;
+        const named = yield* resolution.snapshot;
+        const pricing = yield* pricingFor(current);
+        const turns = yield* readRecordedTurns(
+          sql,
+          DateTime.formatIso(DateTime.makeUnsafe(sinceMs)),
+          DateTime.formatIso(DateTime.makeUnsafe(now + DAY_MS)),
+        );
+        const drivers = new Map(
+          named.providers.map((provider) => [provider.instanceId as string, provider.driver]),
+        );
+        const hours = new Map<string, MutableHour>();
+        for (const row of uniqueTurns(turns)) {
+          const use = turnUse(row, current, (id) => drivers.get(id), named, pricing);
+          if (use !== null && use.at >= sinceMs) addHour(hours, use);
+        }
+        return [...hours.values()] as readonly OwnedUsageHour[];
+      }),
+  });
 
   const ownersPath = path.join(config.stateDir, CLAUDE_SESSION_OWNERS_FILE);
   const sessionOwners = decodeSessionOwnersFile(
@@ -285,7 +376,7 @@ export const make = Effect.gen(function* () {
         ),
       ),
       // Every minute, so another account's figures leave a new session within a minute.
-      Effect.andThen(republishOwned),
+      Effect.andThen(publisher.tick),
       Effect.andThen(resolution.flush),
     ),
   ).pipe(Effect.forkScoped);
@@ -490,65 +581,21 @@ export const make = Effect.gen(function* () {
     }
 
     // Recorded turns of providers without transcripts, priced from the cached table.
-    const rates: RateTable = yield* fs
-      .readFileString(path.join(config.stateDir, "usage-model-rates.json"))
-      .pipe(
-        Effect.flatMap(decodeRates),
-        Effect.map((cached) => parseRateTable(cached.document)),
-        Effect.orElseSucceed((): RateTable => new Map()),
-      );
-    const priceOverrides = createOverrideRateTable(currentSettings.usagePriceOverrides);
-    const modelAliases = resolveModelAliases(currentSettings.usageModelAliases);
-    const ownHours = new Map<
-      string,
-      { -readonly [K in keyof OwnedUsageHour]: OwnedUsageHour[K] }
-    >();
+    const pricing = yield* pricingFor(currentSettings);
+    const ownHours = new Map<string, MutableHour>();
     for (const row of uniqueTurns(snapshot.turns)) {
-      const instanceId = row.instance;
-      const at = Date.parse(row.at);
-      if (instanceId === null || Number.isNaN(at)) continue;
-      const driver = reportingDriver(
-        currentSettings.providerInstances,
-        instanceId,
-        row.driver ?? instances.get(instanceId)?.driver,
-      );
-      // A second instance of a transcript provider is scanned from its folder.
-      if ((TRANSCRIPT_DRIVERS as readonly string[]).includes(driver)) continue;
-      const resolve = named.forInstance(driver, instanceId);
-      const turnUsage = Option.getOrUndefined(decodeTurnUsage(row.usage ?? ""));
-      const selected = Option.getOrUndefined(decodeSelection(row.selection ?? ""));
-      const selection = selected?.instanceId === instanceId ? selected : undefined;
-      const totals = totalsForTurn(turnUsage, selection, rates, priceOverrides, modelAliases);
-      const account = resolve(at);
-      const model =
-        selection === undefined
-          ? "unknown"
-          : (modelAliases.get(selection.model) ?? selection.model);
+      const use = turnUse(row, currentSettings, (id) => instances.get(id)?.driver, named, pricing);
+      if (use === null) continue;
       builder.addTurn({
-        atMs: at,
-        account,
-        model,
-        tokens: totals.totalTokens,
-        costUsd: totals.equivalentCostUsd,
+        atMs: use.at,
+        account: use.account,
+        model: use.model,
+        tokens: use.totals.totalTokens,
+        costUsd: use.totals.equivalentCostUsd,
         projectId: row.project ?? null,
         sessionKey: row.thread,
       });
-      if (at >= hourlySinceMs) {
-        const hourStartMs = Math.floor(at / HOUR_MS) * HOUR_MS;
-        const key = `${hourStartMs}\u0000${account.accountKey}\u0000${model}`;
-        const hour = ownHours.get(key) ?? {
-          hourStartMs,
-          accountKey: account.accountKey,
-          model,
-          tokens: 0,
-          costUsd: 0,
-          requests: 0,
-        };
-        hour.tokens += totals.totalTokens;
-        hour.costUsd += totals.equivalentCostUsd ?? 0;
-        hour.requests += 1;
-        ownHours.set(key, hour);
-      }
+      if (use.at >= hourlySinceMs) addHour(ownHours, use);
     }
 
     // Claude sessions name their owner; learn which account each owner is.
@@ -624,11 +671,19 @@ export const make = Effect.gen(function* () {
 
     // Hours past the turns this report read (a past range) are kept from the last write.
     const turnsUntilMs = Date.parse(input.untilDay + "T00:00:00Z") + 2 * DAY_MS;
-    publishedHours = [
-      ...ownHours.values(),
-      ...publishedHours.filter((hour) => hour.hourStartMs >= turnsUntilMs),
-    ];
-    yield* publishOwned(ownedSessions.keys());
+    yield* deepSeekNativeIds(sql, currentSettings.providerInstances).pipe(
+      Effect.flatMap((recorded) =>
+        publisher.publish({
+          sessions: ownedSessions.keys(),
+          recordedSessions: recorded.flatMap(({ native }) => (native ? [native] : [])),
+          hours: [
+            ...ownHours.values(),
+            ...publisher.hours().filter((hour) => hour.hourStartMs >= turnsUntilMs),
+          ],
+        }),
+      ),
+      Effect.ignoreCause({ log: true }),
+    );
 
     const usedProjects = new Set(built.cells.flatMap((cell) => cell.projectId ?? []));
     const readAt = yield* DateTime.now;

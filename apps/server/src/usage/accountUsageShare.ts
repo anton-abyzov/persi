@@ -23,6 +23,7 @@ import {
   isAccountHomeId,
   readAccountList,
 } from "@specweave-studio/shared/accountHomes";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -32,6 +33,8 @@ import { accountsOnComputer } from "../accountHome.ts";
 import { writeFileStringAtomically } from "../atomicWrite.ts";
 
 const FILE_VERSION = 1;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 /** One hour of recorded turns of one provider account and model. */
 export interface OwnedUsageHour {
@@ -48,6 +51,11 @@ export interface OwnedUsage {
   readonly updatedAtMs: number;
   /** Provider session ids this home's threads own. */
   readonly sessions: readonly string[];
+  /**
+   * Of those, sessions whose use is in `hours` though their provider writes to a transcript
+   * folder (DeepSeek through the Claude CLI): no home counts their transcripts.
+   */
+  readonly recordedSessions?: readonly string[];
   readonly hours: readonly OwnedUsageHour[];
 }
 
@@ -68,9 +76,12 @@ export function decodeOwnedUsage(json: string): OwnedUsage | null {
   if (raw.version !== FILE_VERSION || typeof raw.accountId !== "string") return null;
   const number = (field: unknown) =>
     typeof field === "number" && Number.isFinite(field) && field >= 0 ? field : null;
-  const sessions = Array.isArray(raw.sessions)
-    ? raw.sessions.filter((id): id is string => typeof id === "string" && id !== "")
-    : [];
+  const ids = (field: unknown) =>
+    Array.isArray(field)
+      ? field.filter((id): id is string => typeof id === "string" && id !== "")
+      : [];
+  const sessions = ids(raw.sessions);
+  const recordedSessions = ids(raw.recordedSessions);
   const hours = (Array.isArray(raw.hours) ? (raw.hours as unknown[]) : []).flatMap(
     (entry): OwnedUsageHour[] => {
       if (typeof entry !== "object" || entry === null) return [];
@@ -99,6 +110,7 @@ export function decodeOwnedUsage(json: string): OwnedUsage | null {
     accountId: raw.accountId,
     updatedAtMs: number(raw.updatedAtMs) ?? 0,
     sessions,
+    ...(recordedSessions.length > 0 ? { recordedSessions } : {}),
     hours,
   };
 }
@@ -114,6 +126,8 @@ export interface AccountUsageSplit {
   readonly accountId: string;
   /** The other account a provider session belongs to; null when it is this account's. */
   readonly otherOf: (sessionId: string) => string | null;
+  /** Another account's session its published hours already count: skip its transcript. */
+  readonly inOthersHours: (sessionId: string) => boolean;
   readonly others: ReadonlyMap<string, OtherAccountUsage>;
 }
 
@@ -133,9 +147,11 @@ export function makeAccountUsageSplit(input: {
   const isMain = input.accountId === MAIN_ACCOUNT_ID;
   if (isMain && published.length === 0) return null;
   const ownerOf = new Map<string, string>();
+  const recorded = new Set<string>();
   for (const file of published) {
     for (const session of file.sessions)
       if (!ownerOf.has(session)) ownerOf.set(session, file.accountId);
+    for (const session of file.recordedSessions ?? []) recorded.add(session);
   }
   const others = new Map<string, OtherAccountUsage>();
   for (const file of published) {
@@ -153,6 +169,7 @@ export function makeAccountUsageSplit(input: {
       if (input.own.has(sessionId)) return null;
       return ownerOf.get(sessionId) ?? (isMain ? null : MAIN_ACCOUNT_ID);
     },
+    inOthersHours: (sessionId) => !input.own.has(sessionId) && recorded.has(sessionId),
     others,
   };
 }
@@ -266,3 +283,95 @@ export const makeAccountUsageFiles = Effect.fn("accountUsageFiles.make")(functio
       }),
   };
 });
+
+/** What this home's file says, apart from when it was written. */
+export interface OwnedUsageContent {
+  readonly sessions: Iterable<string>;
+  readonly recordedSessions: Iterable<string>;
+  readonly hours: readonly OwnedUsageHour[];
+}
+
+/**
+ * Keeps this home's file current. The sessions are read on every tick and the hours on every
+ * `hoursEvery`th, so a home where nobody opens Usage > Machines still publishes the use of
+ * its providers without a transcript. A file is written only when what it says changes.
+ */
+export function makeOwnedUsagePublisher<E1, R1, E2, R2>(input: {
+  readonly files: {
+    readonly othersExist: Effect.Effect<boolean>;
+    readonly publish: (owned: Omit<OwnedUsage, "accountId">) => Effect.Effect<boolean>;
+  };
+  /** What this home wrote last, so its hours survive a restart. */
+  readonly last: OwnedUsage | null;
+  readonly hourlyDays: number;
+  readonly hoursEvery: number;
+  readonly readSessions: Effect.Effect<
+    { readonly sessions: Iterable<string>; readonly recordedSessions: Iterable<string> },
+    E1,
+    R1
+  >;
+  /** This home's recorded hours from `sinceMs` on. */
+  readonly readHours: (sinceMs: number) => Effect.Effect<readonly OwnedUsageHour[], E2, R2>;
+}) {
+  const sortedHours = (hours: readonly OwnedUsageHour[]) =>
+    hours.toSorted(
+      (a, b) =>
+        a.hourStartMs - b.hourStartMs ||
+        a.accountKey.localeCompare(b.accountKey) ||
+        a.model.localeCompare(b.model),
+    );
+  const keyOf = (content: Omit<OwnedUsage, "accountId" | "updatedAtMs">) =>
+    JSON.stringify([content.sessions, content.recordedSessions ?? [], content.hours]);
+  let hours: readonly OwnedUsageHour[] = input.last?.hours ?? [];
+  let written: string | null =
+    input.last === null ? null : keyOf({ ...input.last, hours: sortedHours(input.last.hours) });
+  // Ticks since the hours were read; due on the first one.
+  let ticksSinceHours = input.hoursEvery;
+
+  const publish = (owned: OwnedUsageContent) =>
+    Effect.gen(function* () {
+      hours = owned.hours;
+      const now = yield* Clock.currentTimeMillis;
+      const since = now - input.hourlyDays * DAY_MS;
+      const recordedSessions = [...owned.recordedSessions].sort();
+      const content = {
+        sessions: [...owned.sessions].sort(),
+        ...(recordedSessions.length > 0 ? { recordedSessions } : {}),
+        hours: sortedHours(owned.hours.filter((hour) => hour.hourStartMs >= since)),
+      };
+      const key = keyOf(content);
+      if (key === written) return;
+      if (yield* input.files.publish({ updatedAtMs: now, ...content })) written = key;
+    });
+
+  return {
+    /** The hours last published or read, for a report that rebuilds part of them. */
+    hours: () => hours,
+    publish,
+    /** Once a minute. With one account it costs a folder read and nothing else. */
+    tick: Effect.gen(function* () {
+      if (!(yield* input.files.othersExist)) return;
+      const sessions = yield* input.readSessions;
+      if (ticksSinceHours >= input.hoursEvery) {
+        const now = yield* Clock.currentTimeMillis;
+        const sinceMs = Math.floor((now - input.hourlyDays * DAY_MS) / HOUR_MS) * HOUR_MS;
+        // A failed read keeps the last hours and is tried again next tick: the sessions still
+        // go out, or other homes would count this home's new sessions as theirs.
+        const read = yield* input.readHours(sinceMs).pipe(
+          Effect.map((next): readonly OwnedUsageHour[] | null => next),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("could not read this account's recorded hours", { cause }).pipe(
+              Effect.as(null),
+            ),
+          ),
+        );
+        if (read !== null) {
+          hours = read;
+          ticksSinceHours = 0;
+        }
+      }
+      ticksSinceHours += 1;
+      yield* publish({ ...sessions, hours });
+    }).pipe(Effect.ignoreCause({ log: true })),
+  };
+}

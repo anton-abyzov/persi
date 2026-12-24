@@ -84,11 +84,16 @@ describe("a browser keeps each account's data under its own names (2005, AC-08)"
     };
     const first = claimBrowserAccount(adding, ADDING_ACCOUNT, profile("a"));
     expect(first.claim).toEqual({ status: "sign-in-as", accountId: ADDING_ACCOUNT, email: null });
-    // Picking the same account again in the chooser is a choice, not the leftover session.
-    expect(claimBrowserAccount(first.next, ADDING_ACCOUNT, profile("a")).claim).toEqual({
+    // Another tab that still sees the leftover session gets the same answer.
+    expect(claimBrowserAccount(first.next, ADDING_ACCOUNT, profile("a")).claim).toEqual(
+      first.claim,
+    );
+    // Once it signed out, picking the same account again in the chooser is a choice.
+    const cleared: BrowserAccountsRecord = { ...first.next, addingCleared: true };
+    expect(claimBrowserAccount(cleared, ADDING_ACCOUNT, profile("a")).claim).toEqual({
       status: "moving",
     });
-    const added = claimBrowserAccount(first.next, ADDING_ACCOUNT, profile("c"));
+    const added = claimBrowserAccount(cleared, ADDING_ACCOUNT, profile("c"));
     expect(added.claim).toEqual({ status: "moving" });
     expect(added.next).toEqual({
       active: "c",
@@ -109,11 +114,19 @@ describe("a browser keeps each account's data under its own names (2005, AC-08)"
       signInAs: "c",
       replacing: "a",
     };
-    expect(claimBrowserAccount(record, "c", profile("a")).claim).toEqual({
+    const inherited = claimBrowserAccount(record, "c", profile("a"));
+    expect(inherited.claim).toEqual({
       status: "sign-in-as",
       accountId: "c",
       email: "c@example.com",
     });
+    // Another tab, or a reload before the sign-out went through, still sees that session.
+    expect(claimBrowserAccount(inherited.next, "c", profile("a")).claim.status).toBe("sign-in-as");
+    // Once it is signed out, signing in as A again opens A instead of looping.
+    const { replacing: _gone, ...signedOutOnce } = record;
+    const changedMind = claimBrowserAccount(signedOutOnce, "c", profile("a"));
+    expect(changedMind.claim).toEqual({ status: "moving" });
+    expect(changedMind.next).toMatchObject({ active: "a" });
     const signedIn = claimBrowserAccount(record, "c", profile("c"));
     expect(signedIn.claim).toEqual({ status: "ok" });
     expect(signedIn.next.signInAs).toBeUndefined();
@@ -133,7 +146,8 @@ describe("a browser keeps each account's data under its own names (2005, AC-08)"
     const accounts = ["a", "b", "c", "d", "e"].map(profile);
     const record: BrowserAccountsRecord = { active: "a", legacy: "a", accounts };
     const { claim, next } = claimBrowserAccount(record, "a", profile("f"));
-    expect(claim).toEqual({ status: "separate" });
+    // The browser says why, so its notice offers no "Add account" that cannot work.
+    expect(claim).toEqual({ status: "separate", reason: "full" });
     expect(next).toBe(record);
     expect(claimBrowserAccount(record, "a", profile("b")).claim).toEqual({ status: "moving" });
   });
@@ -155,7 +169,9 @@ describe("main's older data falls back to the home's Connect link (2005, Approac
     expect(homeLinkOwner({ ...base, access: "unknown", link: null })).toBeUndefined();
     expect(homeLinkOwner({ ...base, link: null, failed: true })).toBeNull();
     expect(homeLinkOwner({ ...base, access: "unknown", link: null, timedOut: true })).toBeNull();
-    expect(homeLinkOwner({ ...base, hasHome: false, link: null })).toBeNull();
+    // A home not found yet is waited for, so a second account cannot take main's data meanwhile.
+    expect(homeLinkOwner({ ...base, hasHome: false, link: null })).toBeUndefined();
+    expect(homeLinkOwner({ ...base, hasHome: false, link: null, timedOut: true })).toBeNull();
   });
 });
 

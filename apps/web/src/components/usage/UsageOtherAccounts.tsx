@@ -25,6 +25,8 @@ const tokensOf = (bucket: UsageBucket) =>
 /**
  * Other accounts' use across the given environments, by account, most first. A transcript folder
  * two environments read counts for the one the merge gives it to, as the page's own figures do.
+ * An account id names an account on one computer only (every computer has its `main`), so each
+ * environment's accounts stay apart.
  */
 export function otherAccountUse(
   selected: readonly (Omit<EnvironmentUsage, "summary"> & {
@@ -42,7 +44,8 @@ export function otherAccountUse(
   const claimed = claimedBucketFilter(environments);
   for (const environment of environments) {
     for (const other of environment.summary.otherAccounts ?? []) {
-      const entry = byAccount.get(other.accountId) ?? {
+      const key = `${environment.environmentId}\u0000${other.accountId}`;
+      const entry = byAccount.get(key) ?? {
         accountId: other.accountId,
         name: null,
         costUsd: 0,
@@ -55,7 +58,7 @@ export function otherAccountUse(
         entry.costUsd += bucket.costUsd;
         entry.tokens += tokensOf(bucket);
       }
-      byAccount.set(other.accountId, entry);
+      byAccount.set(key, entry);
     }
   }
   return [...byAccount.values()]

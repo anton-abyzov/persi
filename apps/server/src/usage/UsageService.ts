@@ -87,6 +87,7 @@ import {
 } from "./usageScanCache.ts";
 import type { UsageRecord } from "./usageTranscripts.ts";
 import type { AccountResolution } from "./usageAccountSpans.ts";
+import { makeClaudeSessionAccounts } from "./claudeSessionAccounts.ts";
 import {
   type AccountUsageSplit,
   makeAccountUsageFiles,
@@ -316,6 +317,8 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
         Effect.logWarning("could not read other accounts' usage", { cause }).pipe(Effect.as(null)),
       ),
     );
+
+  const claudeSessionAccounts = makeClaudeSessionAccounts(fileSystem, path, config.stateDir);
 
   let accountSnapshot: Effect.Effect<AccountResolution> | null = null;
   const attributeAccounts = (snapshot: Effect.Effect<AccountResolution> | null) =>
@@ -1114,6 +1117,30 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
         named === null || resolve === null
           ? undefined
           : (atMs: number) => named.providerAccount(resolve(atMs).accountKey);
+      // A Claude session's owner names its account unless a sign-in seen at the time did, as
+      // on Usage > Machines: a session resumed after a switch runs on the new account.
+      const sessionAccounts =
+        provider === "claude" && accountOf !== undefined
+          ? yield* claudeSessionAccounts(filesByDir[index] ?? [])
+          : new Map<string, string>();
+      const ownerAccountOf = new Map<string, (atMs: number) => string | null>();
+      const recordAccountOf = (sessionId: string) => {
+        const ownerKey = sessionAccounts.get(sessionId);
+        if (ownerKey === undefined || named === null || resolve === null) return accountOf;
+        let of = ownerAccountOf.get(ownerKey);
+        if (of === undefined) {
+          of = (atMs: number) => {
+            const resolved = resolve(atMs);
+            return named.providerAccount(
+              resolved.rule === "recorded" && resolved.strong === true
+                ? resolved.accountKey
+                : ownerKey,
+            );
+          };
+          ownerAccountOf.set(ownerKey, of);
+        }
+        return of;
+      };
 
       for (const file of filesByDir[index] ?? []) {
         if (file.records.length === 0) {
@@ -1123,8 +1150,13 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
         scannedFiles += 1;
         const codexEventOccurrences = new Map<string, number>();
         for (const record of file.records) {
-          // DeepSeek shares the Claude home. Its persisted turns own these sessions.
-          if (record.provider === "claude" && deepSeekSessions.has(record.sessionId)) continue;
+          // DeepSeek shares the Claude home. Its persisted turns own these sessions, this
+          // home's or another's, whose published hours count them.
+          if (
+            record.provider === "claude" &&
+            (deepSeekSessions.has(record.sessionId) || split?.inOthersHours(record.sessionId))
+          )
+            continue;
           let usageRecord = record;
           if (record.provider === "codex" && sharedSessions.has(record.sessionId)) {
             // Match moved rollout copies without collapsing repeated equal events
@@ -1159,7 +1191,7 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
           }
           // Only sessions contributing in-window count; the mtime slack can
           // admit boundary files whose records fall outside the range.
-          if (aggregator.add(usageRecord, dir, accountOf)) {
+          if (aggregator.add(usageRecord, dir, recordAccountOf(record.sessionId))) {
             if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
             visit?.onRecord(
               record,

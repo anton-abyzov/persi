@@ -43,6 +43,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { otherHomeUses, readOtherHomesLivePaths } from "./accountLivePaths.ts";
+import { casesFoldOn } from "./scratchPrune.ts";
 import * as ServerConfig from "./config.ts";
 import { newestFinite } from "./failClosedAge.ts";
 import {
@@ -171,6 +173,7 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
    */
   readonly sharedWithAnotherInstance?: Effect.Effect<boolean>;
 }) {
+  const ANOTHER_ACCOUNT = "Another Persi account on this computer uses it, or may.";
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* Settings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
@@ -181,6 +184,19 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcessPlatform;
+  /**
+   * Whether another Persi account's home uses the folder, or may (2005): its chats are not in
+   * this database. Read again before each removal or prune; homes publish real paths too.
+   */
+  const usedByAnotherHome = (group: FolderGroup) =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      Effect.sync(() => {
+        const others = readOtherHomesLivePaths(config.baseDir, now);
+        return [group.folder, group.key].some((folder) =>
+          otherHomeUses(others, folder, casesFoldOn(platform)),
+        );
+      }),
+    );
   const processCwdsOverride = yield* WorktreeSweepProcessCwds;
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path | SqlClient.SqlClient>();
   const readProcessCwds = processCwdsOverride ?? listProcessCwds(platform);
@@ -791,6 +807,7 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
           (yield* options.sharedWithAnotherInstance)
         )
           return false;
+        if (yield* usedByAnotherHome(first.group)) return false;
         const snapshot = yield* readThreads();
         const groups = yield* readGroups(snapshot.threads, yield* settingsService.getSettings);
         const group = groups.find((entry) => entry.key === key);
@@ -862,6 +879,7 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
       (yield* options.sharedWithAnotherInstance)
     )
       return skip("Another instance of the app records chats in these folders.");
+    if (yield* usedByAnotherHome(first.group)) return skip(ANOTHER_ACCOUNT);
     const settings = yield* settingsService.getSettings;
     const snapshot = yield* readThreads();
     const groups = yield* readGroups(snapshot.threads, settings);
@@ -885,6 +903,7 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
         (yield* options.sharedWithAnotherInstance)
       )
         return false;
+      if (yield* usedByAnotherHome(first.group)) return false;
       const latestSettings = yield* settingsService.getSettings;
       const latestSnapshot = yield* readThreads();
       const latestGroups = yield* readGroups(latestSnapshot.threads, latestSettings);
@@ -1013,6 +1032,9 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
             decision = { action: "keep", reason: "unknown", detail: removalFailureDetail(failure) };
           } else if (mode === "apply") failures.clear(group.key);
         }
+        // The plan says so too, so what a person reads is what the sweep does.
+        if (decision.action === "remove" && (yield* usedByAnotherHome(group)))
+          decision = { action: "keep", reason: "in-use", detail: ANOTHER_ACCOUNT };
         const leasePaths = [...new Set([group.folder, group.key])].sort();
         // Why an apply sweep left its dependency installs, for the keep log.
         let dependencies: string | null = null;
@@ -1039,7 +1061,12 @@ export const makeWorktreeCleanupSweep = Effect.fn("WorktreeCleanupSweep.make")(f
           dependencies = "Dependency pruning was not requested.";
         } else if (decision.action === "keep" && mode === "plan") {
           // What an apply sweep would prune now, measured after every folder's own size.
-          if (!failureStands && assessment.dependenciesPrunable)
+          // applyDependencyPrune skips a folder another account uses, so the plan does too.
+          if (
+            !failureStands &&
+            assessment.dependenciesPrunable &&
+            !(yield* usedByAnotherHome(group))
+          )
             dependencyFolders = yield* dependencyInstallFolders(assessment);
         } else if (decision.action === "keep" && sweepOptions.only !== "removals") {
           if (failureStands) dependencies = "A removal Git could not finish stands.";

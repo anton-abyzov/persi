@@ -46,10 +46,13 @@ export async function readOtherAccountServers(
     homes.map((home) =>
       NodeFSP.readFile(NodePath.join(home, "userdata", "server-runtime.json"), "utf8").then(
         (json): ReadonlyArray<OtherAccountServer> => {
-          const record = JSON.parse(json) as {
-            readonly pid?: unknown;
-            readonly startedAt?: unknown;
-          };
+          let record: { readonly pid?: unknown; readonly startedAt?: unknown };
+          try {
+            // A record caught mid-write, or left empty by a crash, names no server.
+            record = (JSON.parse(json) ?? {}) as typeof record;
+          } catch {
+            return [];
+          }
           const startedAtMs =
             typeof record.startedAt === "string" ? Date.parse(record.startedAt) : Number.NaN;
           return typeof record.pid === "number" &&
@@ -112,6 +115,10 @@ export interface AccountBreakdownInput {
   readonly platform: NodeJS.Platform;
 }
 
+/** Half the last digit the page shows (0.00 cores, 0.0 GB): below it a row reads as zero. */
+const MIN_SHOWN_CORES = 0.005;
+const MIN_SHOWN_BYTES = 0.05 * 1024 ** 3;
+
 interface Part {
   readonly row: Omit<MachineResourceAccountRow, "cpuCores" | "memoryBytes">;
   cpuCores: number;
@@ -139,7 +146,7 @@ export function accountBreakdown(
           // Only this account's own address: another account's must not reach this one's devices.
           ...(current && listed?.email ? { email: listed.email } : {}),
           ...(current ? { current: true } : {}),
-          ...(listed === undefined && !current ? { removed: true } : {}),
+          ...((listed === undefined || listed.removed) && !current ? { removed: true } : {}),
         },
         cpuCores: 0,
         memoryBytes: 0,
@@ -149,9 +156,12 @@ export function accountBreakdown(
     return part;
   };
   // Main first, then the list's order: the same rows in the same order on every account's page.
-  for (const entry of input.accounts.toSorted(
-    (left, right) => Number(right.id === MAIN_ACCOUNT_ID) - Number(left.id === MAIN_ACCOUNT_ID),
-  )) {
+  // A removed account or an unfinished "Add account" gets a row only while it has processes.
+  for (const entry of input.accounts
+    .filter((each) => !each.removed && !each.adding)
+    .toSorted(
+      (left, right) => Number(right.id === MAIN_ACCOUNT_ID) - Number(left.id === MAIN_ACCOUNT_ID),
+    )) {
     accountPart(entry.id);
   }
   accountPart(input.accountId);
@@ -194,12 +204,16 @@ export function accountBreakdown(
       part.memoryBytes += Math.max(0, reading.residentBytes);
     }
   }
-  const userParts = [...users.values()].filter((part) => part.cpuCores > 0 || part.memoryBytes > 0);
+  // Estimates can only take what the sample could not read. A user left with nothing after
+  // that gets no row: on Linux summed RSS often passes the used memory, leaving none unread.
+  const estimates = [...users.values()];
+  scaleInto(estimates, unreadCores, "cpuCores");
+  scaleInto(estimates, unreadMemory, "memoryBytes");
+  const userParts = estimates.filter(
+    (part) => part.cpuCores >= MIN_SHOWN_CORES || part.memoryBytes >= MIN_SHOWN_BYTES,
+  );
   if (accounts.size < 2 && userParts.length === 0) return undefined;
 
-  // Estimates can only take what the sample could not read.
-  scaleInto(userParts, unreadCores, "cpuCores");
-  scaleInto(userParts, unreadMemory, "memoryBytes");
   const parts = [...accounts.values(), ...userParts.toSorted(byCpuThenMemory)];
   scaleInto(parts, input.totalCores, "cpuCores");
   scaleInto(parts, input.totalMemoryBytes, "memoryBytes");

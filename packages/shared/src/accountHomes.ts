@@ -42,6 +42,10 @@ export interface AccountListItem {
   readonly id: string;
   readonly name: string | null;
   readonly email: string | null;
+  /** Taken off the app's menu; its home and data stay, for when the account comes back. */
+  readonly removed?: true;
+  /** An "Add account" nobody has signed in to yet. */
+  readonly adding?: true;
 }
 
 /** The accounts a server may name in its reports. Unreadable content gives an empty list. */
@@ -57,12 +61,18 @@ export function readAccountList(json: string): ReadonlyArray<AccountListItem> {
   const text = (field: unknown) => (typeof field === "string" && field !== "" ? field : null);
   return (entries as ReadonlyArray<unknown>).flatMap((raw) => {
     if (typeof raw !== "object" || raw === null) return [];
-    const { id, profile } = raw as { readonly id?: unknown; readonly profile?: unknown };
+    const { id, profile, removed } = raw as Record<string, unknown>;
     if (typeof id !== "string" || !(id === MAIN_ACCOUNT_ID || isAccountHomeId(id))) return [];
-    const fields = (typeof profile === "object" && profile !== null ? profile : {}) as Record<
-      string,
-      unknown
-    >;
-    return [{ id, name: text(fields.name), email: text(fields.email) }];
+    const claimed = typeof profile === "object" && profile !== null;
+    const fields = (claimed ? profile : {}) as Record<string, unknown>;
+    return [
+      {
+        id,
+        name: text(fields.name),
+        email: text(fields.email),
+        ...(removed === true ? { removed: true as const } : {}),
+        ...(!claimed && id !== MAIN_ACCOUNT_ID ? { adding: true as const } : {}),
+      },
+    ];
   });
 }

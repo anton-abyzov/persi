@@ -138,13 +138,21 @@ export function claimEntry(
   return accept();
 }
 
-/** Puts a removed account back on the list, signed out. Null at the limit. */
-export function restoreEntry(state: AccountEntries, id: string): AccountEntries | null {
+/**
+ * Puts a removed account back on the list, signed out. Null at the limit. `from` is the entry
+ * the account signed in to: when that is the open "Add account", it gives its place up.
+ */
+export function restoreEntry(
+  state: AccountEntries,
+  id: string,
+  from?: string,
+): AccountEntries | null {
   const entry = findEntry(state, id);
   if (entry === undefined) return null;
   if (!entry.removed) return state;
-  // An open "Add account" keeps its place: its sign-in would go over the limit.
-  const adding = unclaimedEntry(state) === undefined ? 0 : 1;
+  // Any other open "Add account" keeps its place: its sign-in would go over the limit.
+  const open = unclaimedEntry(state);
+  const adding = open === undefined || open.id === from ? 0 : 1;
   return listedEntries(state).length + adding < MAX_ACCOUNT_ENTRIES
     ? patchEntry(state, id, { removed: false })
     : null;

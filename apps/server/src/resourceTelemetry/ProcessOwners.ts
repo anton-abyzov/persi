@@ -442,7 +442,7 @@ export function attributeProcesses(
       .filter((server) => server.accountId !== ownAccount && server.pid !== context.persi.serverPid)
       .map((server) => [server.pid, server]),
   );
-  const markedAccount = (row: AttributionRow): string | undefined => {
+  const markedAccount = (row: AttributionRow, parent: Resolved | undefined): string | undefined => {
     const home = row.meta?.homeId;
     if (home !== undefined) return isAccountHomeId(home) && home !== ownAccount ? home : undefined;
     // The installed service's server: another executable, under launchd, without a marker.
@@ -452,7 +452,13 @@ export function attributeProcesses(
     }
     if (ownAccount === MAIN_ACCOUNT_ID) return undefined;
     if (row.meta?.threadId !== undefined) return MAIN_ACCOUNT_ID;
-    return appExePath !== undefined && row.meta?.exePath === appExePath
+    // This app's helpers share its executable; one whose marker was unreadable is still
+    // this account's while its parent is.
+    const inOwnTree =
+      parent !== undefined &&
+      parent.assignment.accountId === undefined &&
+      (parent.assignment.kind === "persi" || parent.assignment.kind === "thread");
+    return !inOwnTree && appExePath !== undefined && row.meta?.exePath === appExePath
       ? MAIN_ACCOUNT_ID
       : undefined;
   };
@@ -575,7 +581,7 @@ export function attributeProcesses(
     const parentRow = parentOf(row);
     const parent = parentRow === undefined ? undefined : resolve(parentRow);
 
-    const account = markedAccount(row);
+    const account = markedAccount(row, parent);
     if (account !== undefined) {
       return { assignment: accountAssignment(account), sharedLineage: false };
     }

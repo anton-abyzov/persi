@@ -53,4 +53,6 @@ export const accountSwitcherDe: PhraseCatalog = {
     "Wird im ersten Konto auf diesem Computer eingerichtet",
   "The WSL backend runs in the first account on this computer. Switch to it to change this.":
     "Das WSL-Backend läuft im ersten Konto auf diesem Computer. Wechsle zu diesem Konto, um es zu ändern.",
+  "This browser could not save its list of accounts, so it signed {email} out again. Allow this site to store data, then sign in again.":
+    "Dieser Browser konnte seine Kontenliste nicht speichern, deshalb hat er {email} wieder abgemeldet. Erlaube dieser Website, Daten zu speichern, und melde dich dann noch einmal an.",
 };

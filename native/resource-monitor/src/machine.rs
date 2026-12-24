@@ -966,10 +966,12 @@ mod platform {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod platform {
     use super::{
-        MAX_NAME_BYTES, MAX_PATH_BYTES, MemoryMetric, ProcessMeta, RawRow, command_from_argv,
+        EnvMarkers, MAX_NAME_BYTES, MAX_PATH_BYTES, MemoryMetric, ProcessMeta, RawRow,
+        command_from_argv, env_markers,
     };
     use crate::truncate_utf8;
-    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    use std::collections::HashMap;
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, Uid, UpdateKind};
 
     #[cfg(target_os = "windows")]
     pub const MEMORY_METRIC: MemoryMetric = MemoryMetric::Private;
@@ -978,12 +980,99 @@ mod platform {
 
     pub struct Platform {
         system: System,
+        /// Only this user's processes can carry Persi's markers.
+        own_user: Option<Uid>,
+        /// Pid to start time of each process whose markers were looked for: each is read once.
+        looked_up: HashMap<u32, u64>,
+        /// Markers found this sample, taken by `describe`.
+        markers: HashMap<u32, EnvMarkers>,
+    }
+
+    /// The user this monitor runs as.
+    fn own_user() -> Option<Uid> {
+        let pid = sysinfo::get_current_pid().ok()?;
+        let mut system = System::new();
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            false,
+            ProcessRefreshKind::nothing().with_user(UpdateKind::Always),
+        );
+        system.process(pid)?.user_id().cloned()
     }
 
     impl Platform {
         pub fn new() -> Self {
             Self {
                 system: System::new(),
+                own_user: own_user(),
+                looked_up: HashMap::new(),
+                markers: HashMap::new(),
+            }
+        }
+
+        /// Reads the markers of processes new since the last sample, from this user's
+        /// processes only. The environments stay in `reader` and are dropped with it; only the
+        /// two marker values are kept, and nothing here is logged.
+        fn find_markers(&mut self) {
+            self.markers.clear();
+            let processes = self.system.processes();
+            self.looked_up.retain(|pid, start| {
+                processes
+                    .get(&Pid::from_u32(*pid))
+                    .is_some_and(|process| process.start_time() == *start)
+            });
+            let Some(own_user) = self.own_user.as_ref() else {
+                return;
+            };
+            let fresh = processes
+                .keys()
+                .filter(|pid| !self.looked_up.contains_key(&pid.as_u32()))
+                .copied()
+                .collect::<Vec<_>>();
+            if fresh.is_empty() {
+                return;
+            }
+            let mut reader = System::new();
+            reader.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&fresh),
+                false,
+                ProcessRefreshKind::nothing().with_user(UpdateKind::Always),
+            );
+            let mine = fresh
+                .iter()
+                .copied()
+                .filter(|pid| {
+                    reader.process(*pid).and_then(|process| process.user_id()) == Some(own_user)
+                })
+                .collect::<Vec<_>>();
+            if !mine.is_empty() {
+                reader.refresh_processes_specifics(
+                    ProcessesToUpdate::Some(&mine),
+                    false,
+                    ProcessRefreshKind::nothing().with_environ(UpdateKind::Always),
+                );
+            }
+            for pid in fresh {
+                let Some(start) = processes.get(&pid).map(|process| process.start_time()) else {
+                    continue;
+                };
+                self.looked_up.insert(pid.as_u32(), start);
+                // A process that took the pid between the two reads is another one.
+                let Some(process) = reader
+                    .process(pid)
+                    .filter(|process| process.start_time() == start)
+                else {
+                    continue;
+                };
+                let markers = env_markers(
+                    process
+                        .environ()
+                        .iter()
+                        .map(|entry| entry.as_encoded_bytes()),
+                );
+                if markers != EnvMarkers::default() {
+                    self.markers.insert(pid.as_u32(), markers);
+                }
             }
         }
 
@@ -998,6 +1087,7 @@ mod platform {
                     .with_cmd(UpdateKind::OnlyIfNotSet)
                     .without_tasks(),
             );
+            self.find_markers();
             self.system
                 .processes()
                 .iter()
@@ -1021,6 +1111,7 @@ mod platform {
         }
 
         pub fn describe(&mut self, row: &RawRow) -> (String, ProcessMeta) {
+            let markers = self.markers.remove(&row.pid).unwrap_or_default();
             let process = self.system.process(Pid::from_u32(row.pid));
             let argv = process
                 .map(|process| {
@@ -1036,6 +1127,8 @@ mod platform {
                     .and_then(|process| process.exe())
                     .map(|path| truncate_utf8(path.to_string_lossy().into_owned(), MAX_PATH_BYTES)),
                 command: command_from_argv(&argv),
+                thread_id: markers.thread_id,
+                home_id: markers.home_id,
                 ..ProcessMeta::default()
             };
             (truncate_utf8(row.comm.clone(), MAX_NAME_BYTES), meta)
@@ -1302,6 +1395,33 @@ mod tests {
                 .iter()
                 .any(|record| record.pid == 1 && record.uid == 0)
         );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn reads_the_markers_of_a_windows_child_once() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "ping -n 30 127.0.0.1 > NUL"])
+            .env(THREAD_ID_ENV, "thread-win")
+            .env(HOME_ID_ENV, "ab12")
+            .spawn()
+            .expect("child started");
+        let pid = child.id();
+        let mut sampler = MachineSampler::new();
+        let first = sampler.sample("first");
+        let second = sampler.sample("second");
+        let _ = child.kill();
+        let _ = child.wait();
+        let meta = first
+            .processes
+            .iter()
+            .find(|row| row.pid == pid)
+            .and_then(|row| row.meta.clone())
+            .expect("child meta");
+        assert_eq!(meta.thread_id.as_deref(), Some("thread-win"));
+        assert_eq!(meta.home_id.as_deref(), Some("ab12"));
+        let again = second.processes.iter().find(|row| row.pid == pid);
+        assert!(again.is_some_and(|row| row.meta.is_none()));
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]

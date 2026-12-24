@@ -75,6 +75,7 @@ import { versionFromTag } from "./githubReleaseFeed.ts";
 import { teamRulesUpdateFeedReason } from "@specweave-studio/shared/teamRules";
 import { readTeamRulesUpdatePolicy } from "./teamRulesUpdates.ts";
 import { getAutoUpdateDisabledReason, isUpstreamUpdateFeed } from "./updateFeedGate.ts";
+import { isExtraAccount } from "../accounts/accountRole.ts";
 import { normalizeDesktopUpdateReleaseNotes } from "./releaseNotes.ts";
 import { runningInstallReplaced } from "./replacedInstall.ts";
 import { markRestartStep, markRestartStepFromNow } from "./restartTrace.ts";
@@ -542,6 +543,7 @@ export const make = Effect.gen(function* () {
         isDebPackage,
         disabledByEnv: config.disableAutoUpdate,
         teamRulesFeedReason: teamRulesUpdateFeedReason(readTeamRulesUpdatePolicy()),
+        extraAccount: isExtraAccount,
         hasUpdateFeedConfig: hasFeedConfig,
         feedIsUpstream: isUpstreamUpdateFeed(
           Option.getOrUndefined(yield* Ref.get(appUpdateYmlConfigRef)),

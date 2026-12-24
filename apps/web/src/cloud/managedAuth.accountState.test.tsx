@@ -37,6 +37,7 @@ const switcher = vi.hoisted(() => ({
     getState: () => { accounts: ReadonlyArray<{ id: string; name: string; email: string }> };
     onSignOut: (listener: () => void) => () => void;
     signedOut: ReturnType<typeof vi.fn>;
+    nobodySignedIn?: ReturnType<typeof vi.fn>;
   },
 }));
 
@@ -251,6 +252,7 @@ describe("nothing uses the Clerk token before the account entry accepts the user
       }),
       onSignOut: () => () => {},
       signedOut: vi.fn(),
+      nobodySignedIn: vi.fn(),
     };
     return { claim, answer: (next: AccountClaim) => act(async () => answer(next)) };
   }
@@ -301,6 +303,31 @@ describe("nothing uses the Clerk token before the account entry accepts the user
     expect(removeRelayEnvironments).not.toHaveBeenCalled();
     expect(switcher.current?.signedOut).not.toHaveBeenCalled();
     expect(mounted).toEqual({ reconciler: 0, guard: 0, link: 0 });
+  });
+
+  it("asks once per refused session, and again after it signed out", async () => {
+    const { claim, answer } = answering();
+    await show(signedIn("user-2", Date.now() + 5 * HOUR));
+    await answer({ status: "sign-in-as", accountId: "e2", email: null });
+    // The sign-out is on its way: a re-render must not ask again, whose answer may differ.
+    homeLink.current = "user-1";
+    await show(signedIn("user-2", Date.now() + 5 * HOUR));
+    expect(claim).toHaveBeenCalledTimes(1);
+    await show(signedOut());
+    await show(signedIn("user-2", Date.now() + 5 * HOUR));
+    expect(claim).toHaveBeenCalledTimes(2);
+  });
+
+  it("says nobody is signed in only once Clerk has loaded", async () => {
+    answering();
+    const nobodySignedIn = switcher.current!.nobodySignedIn!;
+    await show({ isLoaded: false, isSignedIn: undefined, userId: null, getToken });
+    // Still loading: a switch's inherited session may yet show up.
+    expect(nobodySignedIn).not.toHaveBeenCalled();
+    await show(signedIn("user-2", Date.now() + 5 * HOUR));
+    expect(nobodySignedIn).not.toHaveBeenCalled();
+    await show(signedOut());
+    expect(nobodySignedIn).toHaveBeenCalledTimes(1);
   });
 
   it("offers a separate account its own entry and leaves this window's data alone", async () => {

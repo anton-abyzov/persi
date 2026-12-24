@@ -63,13 +63,19 @@ export function providerAccountsOf(merged: MergedUsage): readonly (string | null
   return (merged.providerAccounts ?? []).map((group) => group.account);
 }
 
-/** Each provider account's cost or tokens; hidden unless two or more accounts are named. */
+/**
+ * Each provider account's cost or tokens; hidden unless two or more accounts are named, and
+ * under a filter: `providerAccounts` is the merge before the filter, so the table would show
+ * every account under one account's figures. Machines hides it there too.
+ */
 export function UsageProviderAccountTable({
   merged,
   metric,
+  providerAccount = null,
 }: {
   readonly merged: MergedUsage;
   readonly metric: "cost" | "tokens";
+  readonly providerAccount?: ProviderAccountFilter;
 }) {
   const groups = useMemo(
     () =>
@@ -81,6 +87,6 @@ export function UsageProviderAccountTable({
       })),
     [merged.providerAccounts, metric],
   );
-  if (!namesSeveralProviderAccounts(merged)) return null;
+  if (providerAccount !== null || !namesSeveralProviderAccounts(merged)) return null;
   return <ProviderAccountTable groups={groups} format={(value) => String(value)} />;
 }

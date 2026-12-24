@@ -23,6 +23,16 @@ export function TailscaleServeFirstAccountNote() {
   );
 }
 
+/** In place of the command-line tool's Install and Remove in an extra account. */
+export function ExtraAccountCommandLineNote() {
+  const tx = useTx();
+  return (
+    <p data-extra-account-note className="text-sm text-muted-foreground">
+      {tx("Set up in the first account on this computer")}
+    </p>
+  );
+}
+
 /** The WSL backend row of an extra account: only on Windows, where WSL exists. */
 export function ExtraAccountWslRow() {
   if (typeof navigator === "undefined" || !isWindowsPlatform(navigator.platform)) return null;

@@ -3,10 +3,14 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { afterEach, describe, expect } from "vite-plus/test";
+
+import * as Effect from "effect/Effect";
 
 import {
   LIVE_PATHS_STALE_MS,
+  livePathsOrFail,
   otherHomeUses,
   publishLivePaths,
   readOtherHomesLivePaths,
@@ -23,6 +27,8 @@ function makeRoot(accounts: ReadonlyArray<string>) {
   NodeFS.mkdirSync(NodePath.join(root, "userdata"));
   for (const id of accounts) {
     NodeFS.mkdirSync(NodePath.join(root, "accounts", id, "userdata"), { recursive: true });
+    // A home whose server has run: its database may bind folders.
+    NodeFS.writeFileSync(NodePath.join(root, "accounts", id, "userdata", "statev2.sqlite"), "");
   }
   return root;
 }
@@ -94,6 +100,30 @@ describe("live paths of the other account homes", () => {
     expect(readOtherHomesLivePaths(root, NOW).ok).toBe(true);
   });
 
+  it("needs nothing from a home that never held data, but waits while its server may run", () => {
+    // An "Add account" cancelled before its server started: an empty home, still on the list.
+    const root = makeRoot([]);
+    const slot = NodePath.join(root, "accounts", "e6");
+    NodeFS.mkdirSync(NodePath.join(slot, "userdata"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(root, "userdata", "accounts.json"),
+      JSON.stringify({
+        entries: [
+          { id: "main", profile: null },
+          { id: "e6", profile: null },
+        ],
+      }),
+    );
+    expect(readOtherHomesLivePaths(root, NOW)).toEqual({ ok: true, livePaths: [] });
+    const record = NodePath.join(slot, "userdata", "server-runtime.json");
+    NodeFS.writeFileSync(record, JSON.stringify({ pid: process.pid }));
+    expect(readOtherHomesLivePaths(root, NOW).ok).toBe(false);
+    NodeFS.rmSync(record);
+    // A database, removed from the list or not, may still bind folders.
+    NodeFS.writeFileSync(NodePath.join(slot, "userdata", "statev2.sqlite"), "");
+    expect(readOtherHomesLivePaths(root, NOW).ok).toBe(false);
+  });
+
   it("keeps a worktree another home uses, but not for a project around it", () => {
     const root = makeRoot(["b2"]);
     const project = NodePath.join(root, "code");
@@ -111,6 +141,14 @@ describe("live paths of the other account homes", () => {
     expect(otherHomeUses(others, NodePath.join(project, "wt", "b"), false)).toBe(false);
     expect(otherHomeUses({ ok: false, reason: "unknown" }, worktree, false)).toBe(true);
   });
+
+  it.effect("fails a sweep's fresh look once the other homes turn unreadable", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(livePathsOrFail({ ok: false, reason: "gone" }));
+      expect(error.message).toBe("gone, so nothing is removed");
+      expect(yield* livePathsOrFail({ ok: true, livePaths: [] })).toEqual([]);
+    }),
+  );
 
   it("publishes the real path of a linked folder, which other homes' candidates use", () => {
     const root = makeRoot(["b2"]);

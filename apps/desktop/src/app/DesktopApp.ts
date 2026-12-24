@@ -52,7 +52,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
-import { isExtraAccount } from "../accounts/accountRole.ts";
+import { isExtraAccount, markOwnQuit } from "../accounts/accountRole.ts";
 import { DesktopAccounts } from "../accounts/DesktopAccounts.ts";
 import { makeAccountIdleHold } from "../accounts/accountIdleHold.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
@@ -229,6 +229,8 @@ const handleFatalStartupError = Effect.fn("desktop.startup.handleFatalStartupErr
     );
   }
   yield* shutdown.request;
+  // In an extra account the failed start ends that account, not the others.
+  markOwnQuit();
   yield* electronApp.quit;
 });
 
@@ -387,6 +389,8 @@ const bootstrap = Effect.gen(function* () {
       if (answer === "quit") {
         yield* Ref.set(state.quitting, true);
         yield* (yield* DesktopShutdown.DesktopShutdown).request;
+        // The person's Quit, as from the menu: in an extra account it quits Persi. Ending this
+        // account alone would bring it back, and this dialog with it, when the hub restarts it.
         yield* (yield* ElectronApp.ElectronApp).quit;
         return;
       }

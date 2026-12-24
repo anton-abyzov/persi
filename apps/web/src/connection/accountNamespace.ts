@@ -114,8 +114,16 @@ function parseRecord(raw: string | null): BrowserAccountsRecord | null {
  * record is ever deleted (finding 4).
  */
 export function readBrowserAccounts(storage: StorageLike | null = browserStorage()) {
-  if (storage === null) return { active: null, legacy: null, accounts: [] };
-  const stored = parseRecord(storage.getItem(BROWSER_ACCOUNTS_KEY));
+  const none: BrowserAccountsRecord = { active: null, legacy: null, accounts: [] };
+  if (storage === null) return none;
+  let raw: string | null;
+  try {
+    raw = storage.getItem(BROWSER_ACCOUNTS_KEY);
+  } catch {
+    // Storage that refuses reads must not stop the page from loading.
+    return none;
+  }
+  const stored = parseRecord(raw);
   if (stored !== null) return stored;
   const owner = legacyOwner(storage);
   const created: BrowserAccountsRecord = { active: owner, legacy: owner, accounts: [] };
