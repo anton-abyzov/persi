@@ -225,7 +225,9 @@ final class AppRouter {
   /// says nothing about whose coordinator belongs beside it.
   private var linkedThread: ThreadRef?
   /// Search replaces the drawer list. Closing the drawer ends it.
-  var isDrawerSearching = false
+  var isDrawerSearching = false {
+    didSet { if isDrawerSearching { withdrawColumnKeyboard() } }
+  }
   /// The drawer leaves the view tree when it closes; where its list was
   /// scrolled and which parts were unfolded live here, so opening it again
   /// shows the list as it was left instead of folded at the top.
