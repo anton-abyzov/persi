@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import com.specwithcode.sync.PcmMix
 import com.specwithcode.sync.RecordedMemo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -37,8 +38,33 @@ interface VoiceMemoRecorder {
     /** Stops and returns the recording, or null when nothing usable was recorded. */
     fun stop(): ByteArray?
 
+    /**
+     * Ends the recording now, on the calling (main) thread, and returns the slow part: stopping
+     * the recorder and reading the file, to run off the main thread. A second stop finds nothing.
+     */
+    fun stopLater(): () -> ByteArray? {
+        val bytes = stop()
+        return { bytes }
+    }
+
     /** Stops and throws the recording away. */
     fun discard()
+}
+
+/**
+ * Ends a memo recording without blocking the main thread (review round 2, R9): the recorder is
+ * let go at once, and stopping it and reading the file run on [io] before [select] gets the bytes.
+ */
+object MemoStop {
+    fun finish(
+        recorder: VoiceMemoRecorder,
+        scope: kotlinx.coroutines.CoroutineScope,
+        io: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
+        select: (ByteArray?) -> Unit,
+    ) {
+        val rest = recorder.stopLater()
+        scope.launch { select(withContext(io) { rest() }) }
+    }
 }
 
 /** Transcribes a memo on this phone, or null when it cannot. */
@@ -124,17 +150,21 @@ class AndroidMemoRecorder(private val context: Context) : VoiceMemoRecorder {
         }
     }
 
-    override fun stop(): ByteArray? {
-        val current = recorder ?: return null
+    override fun stop(): ByteArray? = stopLater()()
+
+    override fun stopLater(): () -> ByteArray? {
+        val current = recorder ?: return { null }
         val target = file
         recorder = null
         file = null
-        // Stopping a recorder that captured nothing throws; then there is nothing to send.
-        val stopped = runCatching { current.stop() }.isSuccess
-        current.release()
-        val bytes = if (stopped) target?.let { runCatching { it.readBytes() }.getOrNull() } else null
-        target?.delete()
-        return bytes
+        return {
+            // Stopping a recorder that captured nothing throws; then there is nothing to send.
+            val stopped = runCatching { current.stop() }.isSuccess
+            current.release()
+            val bytes = if (stopped) target?.let { runCatching { it.readBytes() }.getOrNull() } else null
+            target?.delete()
+            bytes
+        }
     }
 
     override fun discard() {

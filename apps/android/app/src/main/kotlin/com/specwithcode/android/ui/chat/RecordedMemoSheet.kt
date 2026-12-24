@@ -122,7 +122,10 @@ fun RecordedMemoSheet(
 
     fun finishRecording() {
         if (flow.state.stage != MemoSheetState.Stage.Recording) return
-        flow.select(recorder.stop(), RecordedMemo.AUDIO_MIME)
+        // The microphone goes now; stopping the recorder and reading the file run off the main
+        // thread, so leaving the app or a Talk tap never waits for a long memo.
+        flow.loading(RecordedMemo.SAVING_RECORDING)
+        com.specwithcode.android.app.voice.MemoStop.finish(recorder, scope) { flow.select(it, RecordedMemo.AUDIO_MIME) }
     }
 
     val talk = com.specwithcode.android.ui.voice.LocalTalk.current
