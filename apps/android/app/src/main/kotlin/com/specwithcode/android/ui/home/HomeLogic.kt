@@ -1,5 +1,6 @@
 package com.specwithcode.android.ui.home
 
+import com.specwithcode.sync.statusLabel
 import com.specwithcode.sync.AppState
 import com.specwithcode.sync.CanonicalGroup
 import com.specwithcode.sync.CanonicalState
@@ -36,8 +37,8 @@ data class ThreadGroups(val sections: List<ThreadSection>) {
     }
 }
 
-/** One machine a project's threads can be narrowed to. */
-data class ProjectMachine(val id: String, val name: String, val online: Boolean)
+/** One machine a project's threads can be narrowed to, with how it is doing ("Reconnecting", "Offline · checked 5m ago"). */
+data class ProjectMachine(val id: String, val name: String, val online: Boolean, val statusLabel: String = if (online) "Online" else "Offline")
 
 /** The machine a thread runs on: where it lives unless it runs elsewhere. */
 val ThreadSummary.runsOnMachine: String get() = placement.runsOn ?: placement.owner
@@ -48,23 +49,27 @@ fun sameMachine(a: String, b: String): Boolean = MachineNickname.shortName(a).eq
 fun ThreadSummary.runsOn(machine: String): Boolean = sameMachine(runsOnMachine, machine)
 
 /** The machines a project's threads can be narrowed to, by name: the project's own, then any other one a thread runs on. */
-fun AppState.threadMachines(project: ProjectSummary, threads: List<ThreadSummary>): List<ProjectMachine> {
+fun AppState.threadMachines(project: ProjectSummary, threads: List<ThreadSummary>, now: java.time.Instant = java.time.Instant.now()): List<ProjectMachine> {
     val copies = if (project.members.isEmpty()) listOf(Triple(project.ref.environmentId, project.machineLabel, project.machineOnline))
     else project.members.map { Triple(it.ref.environmentId, it.machineLabel, it.machineOnline) }
     val list = mutableListOf<ProjectMachine>()
     for ((id, label, online) in copies.distinctBy { it.first }) {
         val known = machine(id)
         val name = known?.displayName ?: label
-        if (list.none { sameMachine(it.id, name) }) list += ProjectMachine(name, name, known?.status?.isOnline ?: online)
+        if (list.none { sameMachine(it.id, name) }) list += machineChip(name, name, known, online, now)
     }
     for (thread in threads) {
         if (list.any { thread.runsOn(it.id) }) continue
         val name = thread.runsOnMachine
         val known = machines.firstOrNull { sameMachine(it.displayName, name) }
-        list += ProjectMachine(name, known?.displayName ?: name, known?.status?.isOnline ?: (thread.placement.runsOn == null && thread.machineOnline))
+        list += machineChip(name, known?.displayName ?: name, known, thread.placement.runsOn == null && thread.machineOnline, now)
     }
     return list
 }
+
+/** A known machine says how it is doing; one this phone does not know reads online or offline. */
+private fun machineChip(id: String, name: String, known: com.specwithcode.sync.MachineSummary?, online: Boolean, now: java.time.Instant): ProjectMachine =
+    if (known != null) ProjectMachine(id, name, known.status.isOnline, known.statusLabel(now)) else ProjectMachine(id, name, online)
 
 /** "28m" at a row's edge: how long it has worked, else how long since it last changed. Null while its machine is unreachable. */
 fun ThreadSummary.age(now: Instant = Instant.now()): String? {

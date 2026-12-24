@@ -208,7 +208,7 @@ fun ProjectOverviewScreen(
                                 onClick = { machine = if (picked == m.id) null else m.id },
                                 label = { Text(m.name) },
                                 modifier = Modifier.heightIn(min = WeaveSize.minTap).testTag("overview.machine.${m.name}")
-                                    .semantics { stateDescription = if (m.online) "online" else "offline" },
+                                    .semantics { stateDescription = m.statusLabel.lowercase() },
                             )
                         }
                     }
