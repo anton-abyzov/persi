@@ -914,11 +914,19 @@ internal class SessionHub(private val engine: LiveEngine) {
                 "sizeBytes" to JsonPrimitive(data.size),
             ),
         )
-        val response = withRetry(target.environmentId) { socket ->
+        val (relativeUrl, route) = withRetry(target.environmentId) { socket ->
             val fields = socket.call(RpcMethod.AttachmentsCreateUploadUrl.tag, payload) as? JsonObject
             val relativeUrl = fields?.string("relativeUrl") ?: throw TransportException.InvalidResponse("upload ticket")
-            val route = entry.connection.routeOf(socket) ?: throw TransportException.Closed()
+            relativeUrl to (entry.connection.routeOf(socket) ?: throw TransportException.Closed())
+        }
+        // Unlike a photo, the upload is the request: the machine answers it, so it goes once, as on
+        // iPhone. A lost reply is not sent again.
+        val response = try {
             entry.connection.uploadSigned(data, mime, relativeUrl, route)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw SyncError.wrap(e)
         }
         return RecordingAnalysis.decode(response)
     }
