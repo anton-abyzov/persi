@@ -147,7 +147,8 @@ class PersiVoiceController(
     private var announcedRequest: String? = null
 
     init {
-        link.onConversation = { receive(it) }
+        // Only while Persi's chat is open for a turn: after [end] no later reply is read aloud.
+        link.onConversation = { if (opened) receive(it) }
         speaker.onFinish = { spokenToTheEnd() }
         speaker.onStop = { spokenToTheEnd() }
     }
@@ -232,6 +233,18 @@ class PersiVoiceController(
         if (state.isListening) state.stopListening()
         use(VoiceAudioUse.Idle)
         changed()
+    }
+
+    /**
+     * The turn is over: Persi's chat closes and the reply wait stops, so a reply that comes later
+     * is never read aloud. The next turn opens the chat again, and what came meanwhile is passed
+     * over as already there.
+     */
+    fun closeTurn() {
+        waiting?.cancel()
+        waiting = null
+        if (opened) link.close()
+        opened = false
     }
 
     /** Ends the conversation: nothing more is read, the audio is let go. */

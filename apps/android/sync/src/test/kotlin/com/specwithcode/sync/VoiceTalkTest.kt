@@ -285,4 +285,37 @@ class VoiceTalkTest {
         assertEquals(PersiVoiceController.NO_PERSI_LINE, parts.speaker.spoken.last())
         assertFalse(parts.talk.isRunning)
     }
+
+    /** Stop while Persi thinks: neither the reply that comes later nor the no-answer line is read aloud. */
+    @Test fun afterStopALaterReplyIsNotReadAloud() = runTest {
+        val link = FakeLink()
+        val parts = make(link = link)
+        parts.listener.phrases += "What changed?"
+        backgroundScope.launch { parts.talk.talk() }
+        runCurrent()
+        assertEquals(VoicePhase.Thinking, parts.talk.phase)
+        parts.talk.stop()
+        assertFalse(parts.talk.isRunning)
+        link.push(VoiceConversation(replyId = "r1", reply = "A private answer.", revision = 2))
+        advanceTimeBy(PersiVoiceController.REPLY_TIMEOUT_MS + 1_000)
+        runCurrent()
+        assertTrue(parts.speaker.spoken.isEmpty(), "nothing is read after Stop: ${parts.speaker.spoken}")
+        assertTrue(link.closed >= 1, "the turn let Persi's chat go")
+    }
+
+    /** A turn that ended normally reads only its own reply; a later one in the same chat stays silent. */
+    @Test fun aFinishedTurnReadsNoLaterReply() = runTest {
+        val link = FakeLink()
+        val parts = make(link = link)
+        parts.listener.phrases += "What changed?"
+        backgroundScope.launch { parts.talk.talk() }
+        runCurrent()
+        link.push(VoiceConversation(replyId = "r1", reply = "Two threads finished.", revision = 2))
+        settle()
+        assertFalse(parts.talk.isRunning)
+        assertEquals(listOf("Two threads finished."), parts.speaker.spoken)
+        link.push(VoiceConversation(replyId = "r2", reply = "Another answer, for nobody.", revision = 3))
+        settle()
+        assertEquals(listOf("Two threads finished."), parts.speaker.spoken)
+    }
 }

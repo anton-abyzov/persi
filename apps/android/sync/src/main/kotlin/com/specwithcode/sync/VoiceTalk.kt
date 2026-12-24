@@ -324,11 +324,17 @@ class VoiceTalk(
         }
     }
 
+    /**
+     * Ends the turn however it ends (Stop, an error, its reply read): the conversation it opened
+     * closes with it, so no later reply is read aloud and no reply wait runs on.
+     */
     private fun finish() {
         val waiting = settle
         settle = null
         if (isRunning) {
-            mutableState.update { it.copy(isRunning = false, phase = controller?.phase ?: VoicePhase.Ready, live = null) }
+            val phase = controller?.phase ?: VoicePhase.Ready
+            controller?.closeTurn()
+            mutableState.update { it.copy(isRunning = false, phase = phase, live = null) }
             hooks.ended()
         }
         waiting?.cancel()
