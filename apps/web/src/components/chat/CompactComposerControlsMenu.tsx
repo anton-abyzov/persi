@@ -1,6 +1,7 @@
 import { useTx } from "../../i18n";
 import {
   type EnvironmentId,
+  type ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
 } from "@specweave-studio/contracts";
@@ -44,6 +45,7 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
    * and Chrome readiness shows here instead of beside it.
    */
   toolReadinessEnvironmentId?: EnvironmentId | undefined;
+  toolReadinessProjectId?: ProjectId | null | undefined;
 }) {
   const tx = useTx();
   const composerFloatingLayerProps = useComposerMenuProps();
@@ -118,6 +120,7 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
             <MenuDivider />
             <ComposerToolReadinessSection
               environmentId={props.toolReadinessEnvironmentId}
+              projectId={props.toolReadinessProjectId}
               runtimeMode={props.runtimeMode}
               planMode={props.interactionMode === "plan"}
             />

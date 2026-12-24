@@ -191,13 +191,6 @@ function computerItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadi
       detail: "Wake {machine}. If it asks for the password, the owner types it there.",
     };
   }
-  if (reading?.state === "busy") {
-    return {
-      ...base,
-      level: "unknown",
-      summary: "An agent is using the desktop on {machine}. Checking again shortly.",
-    };
-  }
   if (reading?.state === "error") {
     return {
       ...base,
@@ -210,6 +203,13 @@ function computerItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadi
   const permissions =
     reading?.permissions ?? (input.computer.local ? input.computer.permissions : null);
   if (permissions === null || permissions === undefined) {
+    if (reading?.state === "busy") {
+      return {
+        ...base,
+        level: "unknown",
+        summary: "An agent is using the desktop on {machine}. Checking again shortly.",
+      };
+    }
     if (server === "failed") {
       return {
         ...base,

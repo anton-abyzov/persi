@@ -46,6 +46,8 @@ import {
   locateScript,
   PAGE_IDENTITY_SCRIPT,
   READY_STATE_SCRIPT,
+  CROSS_ORIGIN_FRAME_REFUSAL,
+  NOT_EDITABLE_REFUSAL,
   SECRET_FIELD_REFUSAL,
   SECRET_FOCUS_SCRIPT,
   setFilesScript,
@@ -676,7 +678,8 @@ export class ChromeTools {
       throw new BrowserRelayError("invalid_request", "Pass ref from chrome_snapshot, or selector.");
     const found = await this.evaluate<{
       found: boolean;
-      secret?: boolean;
+      secret?: boolean | "secret_field" | "cross_origin_frame";
+      notEditable?: boolean;
       error?: string;
       x?: number;
       y?: number;
@@ -689,8 +692,13 @@ export class ChromeTools {
         (found?.error === undefined ? undefined : withoutHeldMark(found.error)) ??
           `No element ${target.ref ? `with ref ${target.ref}` : `matches ${target.selector}`}. Take a new chrome_snapshot; refs change when the page changes.`,
       );
-    // Checked in the page before focus, so a sign-in field is never filled (1715).
-    if (found.secret === true) throw new BrowserRelayError("invalid_request", SECRET_FIELD_REFUSAL);
+    // Checked in the page before and after focus, so a sign-in field is never filled (2011).
+    if (found.secret === "cross_origin_frame")
+      throw new BrowserRelayError("invalid_request", CROSS_ORIGIN_FRAME_REFUSAL);
+    if (found.secret === true || found.secret === "secret_field")
+      throw new BrowserRelayError("invalid_request", SECRET_FIELD_REFUSAL);
+    if (found.notEditable === true)
+      throw new BrowserRelayError("invalid_request", NOT_EDITABLE_REFUSAL);
     return found as { x: number; y: number; width: number; height: number };
   }
 
@@ -876,12 +884,17 @@ export class ChromeTools {
     const { tabId, url } = await this.useTabAt(profile, threadId, input.tabId);
     const key = keyDefinition(input.key);
     // A character pressed into a focused sign-in field is typing it; Enter or Tab is not.
-    if (
-      key?.text !== undefined &&
-      key.key !== "Enter" &&
-      (await this.evaluate<boolean>(profile, tabId, SECRET_FOCUS_SCRIPT).catch(() => true)) === true
-    )
-      throw new BrowserRelayError("invalid_request", SECRET_FIELD_REFUSAL);
+    if (key?.text !== undefined && key.key !== "Enter") {
+      const secretFocus = await this.evaluate<boolean | "secret_field" | "cross_origin_frame">(
+        profile,
+        tabId,
+        SECRET_FOCUS_SCRIPT,
+      ).catch(() => "secret_field" as const);
+      if (secretFocus === "cross_origin_frame")
+        throw new BrowserRelayError("invalid_request", CROSS_ORIGIN_FRAME_REFUSAL);
+      if (secretFocus === true || secretFocus === "secret_field")
+        throw new BrowserRelayError("invalid_request", SECRET_FIELD_REFUSAL);
+    }
     if (key !== null)
       await this.holdKeyPress(profile, tabId, url, key, options.approvedCloudAction);
     const command = (method: string, params?: object) => this.cdp(profile, tabId, method, params);

@@ -1346,6 +1346,7 @@ const ComposerFooterModeControls = memo(function ComposerFooterModeControls(prop
   accessRecommendation?: Pick<ComposerAccessRecommendation, "accept" | "decline"> | null;
   /** The thread's machine, for computer use and Chrome readiness beside the access mode. */
   environmentId: EnvironmentId;
+  projectId?: ProjectId | null | undefined;
 }) {
   const tx = useTx();
   const size = props.size ?? "sm";
@@ -1475,6 +1476,7 @@ const ComposerFooterModeControls = memo(function ComposerFooterModeControls(prop
 
       <ComposerToolReadiness
         environmentId={props.environmentId}
+        projectId={props.projectId}
         runtimeMode={props.runtimeMode}
         planMode={props.interactionMode === "plan"}
         size={size}
@@ -6075,6 +6077,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onRuntimeModeChange={handleRuntimeModeChange}
           accessRecommendation={accessRecommendation}
           environmentId={environmentId}
+          projectId={activeThread?.projectId ?? props.activeThreadShell?.projectId ?? null}
         />
       ),
     },
@@ -6296,6 +6299,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             onRuntimeModeChange={handleRuntimeModeChange}
             toolReadinessEnvironmentId={
               hiddenRestingBlockIds.includes("mode") ? environmentId : undefined
+            }
+            toolReadinessProjectId={
+              activeThread?.projectId ?? props.activeThreadShell?.projectId ?? null
             }
           />
         </div>

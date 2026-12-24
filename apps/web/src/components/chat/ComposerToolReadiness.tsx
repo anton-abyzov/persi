@@ -3,8 +3,10 @@ import {
   AuthFilesystemReadScope,
   type ComputerUsePermissions,
   type EnvironmentId,
+  type ProjectId,
   type RuntimeMode,
 } from "@specweave-studio/contracts";
+import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { BROWSER_EXTENSION_POLL_MS } from "../settings/BrowserExtensionSetup";
@@ -40,11 +42,13 @@ const NO_PROFILES: readonly string[] = [];
 const PERMISSIONS_POLL_MS = 1_500;
 /** The server shares one desktop probe for 3 s; reading every 5 s keeps it cheap. */
 const SERVER_POLL_MS = 5_000;
+/** Gentle refresh while closed so remote Mac lock/permission changes surface without opening. */
+const CLOSED_POLL_MS = 30_000;
 
 /**
- * Re-reads a query when the window regains focus (so a closed chip refreshes
- * after unlocking or changing System Settings), and on an interval while the
- * popover stays open.
+ * Re-reads a query when the window regains focus or becomes visible, on a
+ * gentle background cadence while closed, and on an interval while the popover
+ * stays open.
  */
 function useRefreshWhileOpen(refresh: () => void, open: boolean, enabled: boolean, ms: number) {
   // Held in a ref: a new refresh function must not restart the timer or read again.
@@ -53,12 +57,21 @@ function useRefreshWhileOpen(refresh: () => void, open: boolean, enabled: boolea
   useEffect(() => {
     if (!enabled) return;
     const onFocus = () => latest.current();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") latest.current();
+    };
     window.addEventListener("focus", onFocus);
-    if (!open) return () => window.removeEventListener("focus", onFocus);
-    latest.current();
-    const timer = window.setInterval(() => latest.current(), ms);
+    document.addEventListener("visibilitychange", onVisible);
+    if (open) latest.current();
+    const timer = window.setInterval(
+      () => {
+        if (open || document.visibilityState !== "hidden") latest.current();
+      },
+      open ? ms : Math.max(ms, CLOSED_POLL_MS),
+    );
     return () => {
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
       window.clearInterval(timer);
     };
   }, [open, enabled, ms]);
@@ -136,6 +149,7 @@ function useToolReadinessInput(
   planMode: boolean,
   open: boolean,
   peers: readonly ToolReadinessChromePeer[],
+  projectId?: ProjectId | null | undefined,
 ): ToolReadinessInput {
   const environment = useEnvironment(environmentId);
   const online = environment?.connection.phase === "connected";
@@ -146,7 +160,11 @@ function useToolReadinessInput(
   const permissions = useLocalPermissions(local, open);
   const chromeLocked = teamRulesToolLock(config?.teamRules, "chrome") !== null;
   const computerLocked = teamRulesToolLock(config?.teamRules, "computerUse") !== null;
-  const browserEnabled = config?.settings.enableAgentBrowserAccess;
+  const effectiveSettings =
+    config?.settings !== undefined && config.settings.projectSettingsOverrides !== undefined
+      ? resolveProjectSettings(config.settings, projectId ?? null).settings
+      : config?.settings;
+  const browserEnabled = effectiveSettings?.enableAgentBrowserAccess;
   const reading = online && canRead && !chromeLocked && browserEnabled !== false;
   const query = useEnvironmentQuery(
     reading ? projectWorkspace.browserExtensionStatus({ environmentId, input: {} }) : null,
@@ -204,6 +222,7 @@ export function useComposerToolReadiness(
   runtimeMode: RuntimeMode,
   planMode: boolean,
   open: boolean,
+  projectId?: ProjectId | null | undefined,
 ): {
   readonly readiness: ToolReadiness;
   readonly machine: string;
@@ -222,7 +241,7 @@ export function useComposerToolReadiness(
     });
   }, []);
   const peers = useMemo(() => [...peerFacts.values()], [peerFacts]);
-  const input = useToolReadinessInput(environmentId, runtimeMode, planMode, open, peers);
+  const input = useToolReadinessInput(environmentId, runtimeMode, planMode, open, peers, projectId);
   const machine = useEnvironment(environmentId)?.label ?? "this machine";
   const others = useConnectedEnvironmentIds().filter((id) => id !== environmentId);
   const probes = others.map((id) => (
@@ -243,6 +262,7 @@ export function useComposerToolReadiness(
  */
 export function ComposerToolReadiness({
   environmentId,
+  projectId,
   runtimeMode,
   planMode,
   size,
@@ -250,6 +270,7 @@ export function ComposerToolReadiness({
   popupProps,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly projectId?: ProjectId | null | undefined;
   readonly runtimeMode: RuntimeMode;
   readonly planMode: boolean;
   readonly size?: ComposerControlSize | undefined;
@@ -264,6 +285,7 @@ export function ComposerToolReadiness({
   return (
     <ComposerToolReadinessVisible
       environmentId={environmentId}
+      projectId={projectId}
       runtimeMode={runtimeMode}
       planMode={planMode}
       size={size}
@@ -276,6 +298,7 @@ export function ComposerToolReadiness({
 
 function ComposerToolReadinessVisible(props: {
   readonly environmentId: EnvironmentId;
+  readonly projectId?: ProjectId | null | undefined;
   readonly runtimeMode: RuntimeMode;
   readonly planMode: boolean;
   readonly size?: ComposerControlSize | undefined;
@@ -288,6 +311,7 @@ function ComposerToolReadinessVisible(props: {
     props.runtimeMode,
     props.planMode,
     props.open,
+    props.projectId,
   );
   return (
     <>
@@ -311,6 +335,7 @@ function ComposerToolReadinessVisible(props: {
  */
 export function ComposerToolReadinessSection(props: {
   readonly environmentId: EnvironmentId;
+  readonly projectId?: ProjectId | null | undefined;
   readonly runtimeMode: RuntimeMode;
   readonly planMode: boolean;
 }) {
@@ -319,6 +344,7 @@ export function ComposerToolReadinessSection(props: {
     props.runtimeMode,
     props.planMode,
     true,
+    props.projectId,
   );
   return (
     <div className="px-2 py-1.5" data-testid="tool-readiness-menu-section">

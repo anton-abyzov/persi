@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   refreshed: [] as string[],
   connected: ["exec", "desk"] as string[],
   browserEnabled: true as boolean | undefined,
+  projectSettingsOverrides: {} as Record<string, { enableAgentBrowserAccess?: boolean }>,
 }));
 
 vi.mock("../../state/environments", () => ({
@@ -25,6 +26,7 @@ vi.mock("../../state/environments", () => ({
             settings: {
               enableAgentComputerAccess: true,
               enableAgentBrowserAccess: state.browserEnabled,
+              projectSettingsOverrides: state.projectSettingsOverrides,
             },
             teamRules: undefined,
           },
@@ -65,7 +67,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 vi.mock("./composerEventScope", () => ({ useComposerMenuProps: () => ({}) }));
 
-import { EnvironmentId } from "@specweave-studio/contracts";
+import { EnvironmentId, ProjectId } from "@specweave-studio/contracts";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerToolReadinessSection } from "./ComposerToolReadiness";
 
@@ -81,6 +83,7 @@ beforeEach(() => {
   state.refreshed = [];
   state.connected = ["exec", "desk"];
   state.browserEnabled = true;
+  state.projectSettingsOverrides = {};
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -259,4 +262,51 @@ it("marks Chrome restricted when Agent browser access is off and refreshes on wi
     window.dispatchEvent(new Event("focus"));
   });
   expect(state.refreshed).toContain("exec:computerUseReadiness");
+});
+
+it("respects per-project enableAgentBrowserAccess overrides over machine default", async () => {
+  const projOn = ProjectId.make("proj-on");
+  const projOff = ProjectId.make("proj-off");
+  state.browserEnabled = false;
+  state.projectSettingsOverrides = {
+    [projOn]: { enableAgentBrowserAccess: true },
+    [projOff]: { enableAgentBrowserAccess: false },
+  };
+  state.connected = ["exec"];
+  state.data["exec:computerUseReadiness"] = {
+    state: "ready",
+    platform: "macos",
+    permissions: { screenRecording: true, accessibility: true },
+    locked: false,
+    checkedAt: "2026-12-08T00:00:00.000Z",
+  };
+  state.data["exec:browserExtensionStatus"] = {
+    bundledVersion: "1.4.0",
+    profiles: [{ id: "p", label: "Work", extensionVersion: "1.4.0" }],
+  };
+  await act(async () => {
+    root.render(
+      <ComposerToolReadinessSection
+        environmentId={exec}
+        projectId={projOn}
+        runtimeMode="full-access"
+        planMode={false}
+      />,
+    );
+  });
+  expect(row("chrome").getAttribute("data-level")).toBe("ready");
+
+  state.browserEnabled = true;
+  await act(async () => {
+    root.render(
+      <ComposerToolReadinessSection
+        environmentId={exec}
+        projectId={projOff}
+        runtimeMode="full-access"
+        planMode={false}
+      />,
+    );
+  });
+  expect(row("chrome").getAttribute("data-level")).toBe("restricted");
+  expect(row("chrome").textContent).toContain("Agent browser access is off on Office Mac");
 });

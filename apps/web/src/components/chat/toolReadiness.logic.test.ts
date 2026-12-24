@@ -190,6 +190,22 @@ describe("toolReadiness", () => {
     );
     expect(localError.level).toBe("unknown");
     expect(localError.summary).toContain("did not answer");
+    // When busy includes last-known missing permissions, keep showing the pane link.
+    const busyWithMissing = item(
+      withComputer({
+        local: false,
+        permissions: null,
+        server: {
+          state: "busy",
+          platform: "macos",
+          permissions: { screenRecording: false, accessibility: true },
+          checkedAt: "x",
+        },
+      }),
+      "computer-use",
+    );
+    expect(busyWithMissing.level).toBe("restricted");
+    expect(busyWithMissing.panes).toEqual([{ pane: "screen-recording", opensHere: false }]);
   });
 
   it("reports the server's team rules and unsupported OS", () => {

@@ -216,6 +216,17 @@ describe("ensureAccess", () => {
       assert.equal(AccessGate.isOwnerSignInApp({ name: "UserNotificationCenter", bundleId: "com.apple.UserNotificationCenter" }), true);
       assert.equal(AccessGate.fullAccessCoversApp({ name: "Compass", bundleId: "com.example.compass" }), true);
       assert.equal(AccessGate.fullAccessCoversApp({ name: "Proton Pass", bundleId: "com.example.unknown" }), false);
+      for (const excluded of [
+        "KeeWeb",
+        "Elpass",
+        "Password Safe",
+        "Windows App",
+        "TeamViewer",
+        "AnyDesk",
+        "VNC Viewer",
+      ]) {
+        assert.equal(AccessGate.fullAccessCoversApp({ name: excluded }), false, excluded);
+      }
       assert.equal(AccessGate.fullAccessCoversApp({ name: "Simulator", bundleId: "com.apple.iphonesimulator" }), false);
     }),
   );

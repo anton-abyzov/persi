@@ -71,9 +71,10 @@ export function snapshotScript(maxTextChars: number): string {
 
 /**
  * Whether an element is a sign-in secret field: a password input, one a site
- * marks for a password or one-time code, or an input whose name, id or label
- * identifies a password, passcode or OTP (including revealed "Show password"
- * inputs). Only the owner types there (2011), through chrome_sign_in_needed.
+ * marks for a password or one-time code, or an input whose name, id, label or
+ * placeholder identifies a password, passcode or OTP (including revealed "Show
+ * password" inputs). Only the owner types there (2011), through
+ * chrome_sign_in_needed.
  */
 const IS_SECRET_FIELD = `(function (el) {
   if (!el || !el.tagName) return false;
@@ -82,24 +83,67 @@ const IS_SECRET_FIELD = `(function (el) {
   const ac = String((el.getAttribute && el.getAttribute('autocomplete')) || '').toLowerCase();
   if (/(^|\\s)(current-password|new-password|one-time-code)(\\s|$)/.test(ac)) return true;
   if (el.tagName === 'INPUT' && (type === '' || type === 'text' || type === 'tel' || type === 'number')) {
-    const idName = [
+    const role = String((el.getAttribute && el.getAttribute('role')) || '').toLowerCase();
+    if (role === 'searchbox') return false;
+    const wordsOf = (s) =>
+      String(s || '')
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/([A-Za-z])([0-9])/g, '$1 $2')
+        .replace(/([0-9])([A-Za-z])/g, '$1 $2')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+    const isNonSecret = (w) =>
+      /\\b(?:search|help|articles?|docs|query|filter|email|e mail|username|user name|length|count|policy|hint|strength|question)\\b/.test(w);
+    const hasSecretWord = (w) => {
+      if (!w || isNonSecret(w)) return false;
+      if (/\\b(?:passw(?:or)?d|pwd|passcode|otp|one time code|verification code|security code|auth(?:entication|orization)? code|2\\s*fa|mfa|totp)\\b/.test(w)) return true;
+      return /^(?:(?:your|enter|confirm|new|current|old|security|login|sign in|unlock)\\s+)?pin(?:\\s+(?:code|number|\\d+))?$/.test(w);
+    };
+    const idName = wordsOf([
       (el.getAttribute && el.getAttribute('name')) || '',
       (el.getAttribute && el.getAttribute('id')) || '',
-    ].join(' ');
-    if (/(?:^|[\\s_-])(?:passw(?:or)?d|passcode|otp|one[-_ ]?time[-_ ]?code|verification[-_ ]?code|security[-_ ]?code|2fa|mfa|totp|pin[-_ ]?code)(?:$|[\\s_-])/i.test(idName)) return true;
-    const label = String((el.getAttribute && el.getAttribute('aria-label')) || '');
-    if (/\\b(?:password|passcode|one[- ]time code|verification code|2fa code|otp)\\b/i.test(label)) return true;
+    ].join(' '));
+    if (hasSecretWord(idName)) return true;
+    const labelParts = [
+      (el.getAttribute && el.getAttribute('aria-label')) || '',
+      (el.getAttribute && el.getAttribute('placeholder')) || '',
+    ];
+    if (el.labels && el.labels.length) {
+      for (let i = 0; i < el.labels.length && i < 4; i++) {
+        labelParts.push((el.labels[i] && el.labels[i].textContent) || '');
+      }
+    }
+    const labelText = wordsOf(labelParts.join(' '));
+    if (hasSecretWord(labelText)) return true;
   }
   return false;
 })`;
 
 /**
- * Resolves the deepest active element through open shadow roots and
- * same-origin iframes and checks whether it is a sign-in secret field.
- * Fails closed (returns true) if focus sits inside a cross-origin frame whose
- * document cannot be inspected.
+ * Whether an element accepts text insertion via CDP Input.insertText.
+ * Requiring an editable deepest active element prevents chrome_type from
+ * leaving the caret in a previously focused password field (for example when
+ * targeting a button, checkbox, iframe, or closed shadow host).
  */
-const IS_SECRET_ACTIVE = `(function () {
+const IS_EDITABLE = `(function (el) {
+  if (!el || !el.tagName) return false;
+  if (el.tagName === 'TEXTAREA') return true;
+  if (el.tagName === 'INPUT') {
+    const type = String(el.type || '').toLowerCase();
+    return type === '' || type === 'text' || type === 'search' || type === 'email' || type === 'url' || type === 'tel' || type === 'number' || type === 'date' || type === 'time' || type === 'datetime-local' || type === 'month' || type === 'week';
+  }
+  if (el.isContentEditable === true) return true;
+  const ce = String((el.getAttribute && el.getAttribute('contenteditable')) || '').toLowerCase();
+  return ce === '' ? Boolean(el.hasAttribute && el.hasAttribute('contenteditable')) : (ce === 'true' || ce === 'plaintext-only');
+})`;
+
+/**
+ * Resolves the deepest active element through open shadow roots and
+ * same-origin iframes and reports whether it is a sign-in secret field or an
+ * unreadable cross-origin frame.
+ */
+const ACTIVE_SECRET_STATE = `(function () {
   const isSecret = ${IS_SECRET_FIELD};
   let el = document.activeElement;
   for (let depth = 0; el && depth < 32; depth++) {
@@ -112,27 +156,37 @@ const IS_SECRET_ACTIVE = `(function () {
       try {
         inner = el.contentDocument && el.contentDocument.activeElement;
       } catch (error) {
-        return true;
+        return { state: 'cross_origin_frame', el: null };
       }
-      if (!inner) return true;
+      if (!inner) return { state: 'cross_origin_frame', el: null };
       el = inner;
       continue;
     }
     break;
   }
-  return isSecret(el);
+  return { state: isSecret(el) ? 'secret_field' : null, el };
 })`;
 
 export const SECRET_FOCUS_MARK = "swc-secret-focus";
 
-/** Whether the focused element is a sign-in secret field, for keys pressed into it. */
+/**
+ * Whether the focused element is a sign-in secret field (`"secret_field"`),
+ * inside an unreadable cross-origin frame (`"cross_origin_frame"`), or safe
+ * (`false`).
+ */
 export const SECRET_FOCUS_SCRIPT = `(() => {
   /* ${SECRET_FOCUS_MARK} */
-  return ${IS_SECRET_ACTIVE}();
+  return ${ACTIVE_SECRET_STATE}().state || false;
 })()`;
 
 export const SECRET_FIELD_REFUSAL =
   "This is a password or sign-in code field. Only the owner types there: call chrome_sign_in_needed so they sign in themselves, and never type, press, paste or script a password or code.";
+
+export const CROSS_ORIGIN_FRAME_REFUSAL =
+  "Focus is inside a cross-origin frame that cannot be inspected for password or sign-in fields. Focus an ordinary field outside the frame, or call chrome_sign_in_needed if the user needs to sign in.";
+
+export const NOT_EDITABLE_REFUSAL =
+  "Target element is not an editable text field (or hides its input inside a closed shadow root). Pass an editable input, textarea or contenteditable element to chrome_type.";
 
 export interface ElementTarget {
   readonly ref?: string | undefined;
@@ -142,10 +196,10 @@ export interface ElementTarget {
 /**
  * Finds the target, scrolls it into view and reports its center. With
  * `focus`, also focuses it and, with `clear`, selects its current value so
- * typed text replaces it. With `refuseSecret`, checks both the target element
- * and the deepest active element after focusing (covering non-focusable
- * targets while a secret field holds focus, delegatesFocus shadow roots and
- * iframes) before clearing or returning.
+ * typed text replaces it. With `refuseSecret`, checks the target element, the
+ * previously focused element, and the deepest active element after focusing
+ * (refusing secret fields, unreadable cross-origin frames, and non-editable
+ * targets whose focus cannot safely move the caret out of a password field).
  */
 export function locateScript(
   target: ElementTarget,
@@ -155,7 +209,8 @@ export function locateScript(
   const ref = ${JSON.stringify(target.ref ?? null)};
   const selector = ${JSON.stringify(target.selector ?? null)};
   const nameOf = ${NAME_OF};
-  const refuseSecret = ${JSON.stringify(options.refuseSecret === true)};
+  const activeState = ${ACTIVE_SECRET_STATE};
+  const isEditable = ${IS_EDITABLE};
   let el = null;
   try {
     el = ref ? document.querySelector('[data-swc-ref="' + CSS.escape(ref) + '"]') : document.querySelector(selector);
@@ -163,12 +218,25 @@ export function locateScript(
     return { found: false, error: String(error && error.message || error) };
   }
   if (!el) return { found: false };
-  if (refuseSecret && ${IS_SECRET_FIELD}(el)) return { found: true, secret: true };
+  if (${JSON.stringify(options.refuseSecret === true)} && ${IS_SECRET_FIELD}(el)) return { found: true, secret: 'secret_field' };
   el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   const rect = el.getBoundingClientRect();
   if (${JSON.stringify(options.focus === true)}) {
+    const refuseSecret = ${JSON.stringify(options.refuseSecret === true)};
+    const prior = refuseSecret ? activeState() : { state: null, el: null };
+    if (refuseSecret && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) {
+      if (prior.state) return { found: true, secret: prior.state };
+      return { found: true, notEditable: true };
+    }
     el.focus();
-    if (refuseSecret && ${IS_SECRET_ACTIVE}()) return { found: true, secret: true };
+    if (refuseSecret) {
+      const after = activeState();
+      if (after.state) return { found: true, secret: after.state };
+      if (!isEditable(after.el)) {
+        if (prior.state) return { found: true, secret: prior.state };
+        return { found: true, notEditable: true };
+      }
+    }
     if (${JSON.stringify(options.clear === true)}) {
       if (typeof el.select === 'function' && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) el.select();
       else if (el.isContentEditable) document.execCommand('selectAll');
