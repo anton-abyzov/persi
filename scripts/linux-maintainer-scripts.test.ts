@@ -56,9 +56,9 @@ describe("the names the package and the native broker share (2018)", () => {
     expect(read("before-remove.sh")).toContain(`UNIT=${unit}\n`);
     for (const name of ["after-install.tpl", "after-remove.tpl"])
       expect(read(name)).toContain(unit);
-    const service = read(`screen/${unit}`);
+    const service = read(`screen/${unit}`).replaceAll('"', "");
     expect(service).toContain(
-      '/usr/lib/specwithcode/persi-screen-broker run "@APP_DIR@/@APP_EXECUTABLE@" "/usr/lib/specwithcode/screen-host.cjs"',
+      "ExecStart=/usr/lib/specwithcode/persi-screen-broker run @APP_DIR@/@APP_EXECUTABLE@ /usr/lib/specwithcode/screen-host.cjs\n",
     );
   });
 
