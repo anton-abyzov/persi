@@ -67,6 +67,7 @@ export const zh: Messages = {
     "不勾选此框就允许控制，将撤销此前授予的解锁此 Mac 的权限。",
   "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
     "Persi 无法保存解锁权限。请在屏幕共享设置中检查此设备。",
+  "Last checked {date}": "上次检查时间 {date}",
   "common.sentenceSpace": "",
   "settings.language.title": "语言",
   "settings.language.description": "此设备上 Persi 的界面语言。部分页面仍为英文。",

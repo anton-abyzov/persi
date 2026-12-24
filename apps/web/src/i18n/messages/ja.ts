@@ -77,6 +77,7 @@ export const ja: Messages = {
     "この項目をオフにして操作を許可すると、このMacのロック解除に関する以前の許可が取り消されます。",
   "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
     "Persiはロック解除の許可を保存できませんでした。画面共有の設定でこのデバイスを確認してください。",
+  "Last checked {date}": "最終確認 {date}",
   "common.sentenceSpace": "",
   "settings.language.title": "言語",
   "settings.language.description":

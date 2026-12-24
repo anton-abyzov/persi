@@ -80,6 +80,7 @@ export const fr: Messages = {
     "Si vous autorisez le contrôle sans cocher cette case, toute autorisation antérieure de déverrouiller ce Mac sera retirée.",
   "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
     "Persi n’a pas pu enregistrer l’autorisation de déverrouillage. Vérifiez cet appareil dans les réglages du partage d’écran.",
+  "Last checked {date}": "Dernière vérification le {date}",
   "common.sentenceSpace": " ",
   "settings.language.title": "Langue",
   "settings.language.description":

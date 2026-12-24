@@ -80,6 +80,7 @@ export const de: Messages = {
     "Wenn du die Steuerung ohne dieses Häkchen erlaubst, entziehst du die bisherige Berechtigung zum Entsperren dieses Mac.",
   "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
     "Persi konnte die Berechtigung zum Entsperren nicht speichern. Prüfe das Gerät in den Einstellungen für die Bildschirmfreigabe.",
+  "Last checked {date}": "Zuletzt geprüft am {date}",
   "common.sentenceSpace": " ",
   "settings.language.title": "Sprache",
   "settings.language.description":

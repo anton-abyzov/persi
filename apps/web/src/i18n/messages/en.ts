@@ -83,6 +83,7 @@ export const en = {
     "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.",
   // ── Language setting ──────────────────────────────────────
   /** Between two sentences of one message; Chinese full stops need no space. */
+  "Last checked {date}": "Last checked {date}",
   "common.sentenceSpace": " ",
   "settings.language.title": "Language",
   "settings.language.description":

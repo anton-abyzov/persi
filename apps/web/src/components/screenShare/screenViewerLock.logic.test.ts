@@ -453,3 +453,20 @@ it("distinguishes a missing view grant on a locked host and a Caps Lock refusal"
   ).model;
   expect(screenViewerLockWords(atLock, now)?.status).toBe("Caps Lock is on at {machine}.");
 });
+
+import { expiryObserver, readExpiry } from "./screenShareExpiry";
+
+it("dates machine-list observations, isolates each device, and clears stale access", () => {
+  const observer = expiryObserver("host");
+  const until = now + 8 * 86_400_000;
+  const granted = step(start().model, state({ ...live, unlockEndsAt: until })).model;
+  observer.identify("device");
+  observer.observe(granted, now);
+  expect(readExpiry("host", "other", now)).toBeNull();
+  expect(readExpiry("other", "device", now)).toBeNull();
+  expect(readExpiry("host", "device", now)).toEqual({ until, checked: now, warn: false });
+  expect(readExpiry("host", "device", until - 1)?.warn).toBe(true);
+  expect(readExpiry("host", "device", until)).toBeNull();
+  observer.observe(step(granted, state(live)).model, now + 1);
+  expect(readExpiry("host", "device", now + 1)).toBeNull();
+});

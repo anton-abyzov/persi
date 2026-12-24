@@ -80,6 +80,7 @@ export const pt: Messages = {
     "Se permitir o controle sem marcar esta opção, qualquer permissão anterior para desbloquear este Mac será revogada.",
   "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
     "O Persi não conseguiu salvar a permissão de desbloqueio. Verifique o dispositivo nos ajustes de compartilhamento de tela.",
+  "Last checked {date}": "Última verificação em {date}",
   "common.sentenceSpace": " ",
   "settings.language.title": "Idioma",
   "settings.language.description":

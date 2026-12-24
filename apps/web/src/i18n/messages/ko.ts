@@ -4,9 +4,11 @@ import type { Messages } from "./en";
 export const ko: Messages = {
   "Check that Persi opens at sign-in.": "로그인할 때 Persi가 열리는지 확인하세요.",
   "Keep the lid open if this Mac has one.": "덮개가 있는 Mac이라면 열어 두세요.",
-  "Check whether macOS logs you out after inactivity.": "사용하지 않을 때 macOS에서 자동으로 로그아웃되는지 확인하세요.",
+  "Check whether macOS logs you out after inactivity.":
+    "사용하지 않을 때 macOS에서 자동으로 로그아웃되는지 확인하세요.",
   "Caps Lock is on at {machine}.": "{machine}에서 Caps Lock이 켜져 있습니다.",
-  "Someone at {machine} must unlock it and allow this device to view the screen.": "{machine} 앞에 있는 사람이 잠금을 해제하고 이 기기에서 화면을 볼 수 있도록 허용해야 합니다.",
+  "Someone at {machine} must unlock it and allow this device to view the screen.":
+    "{machine} 앞에 있는 사람이 잠금을 해제하고 이 기기에서 화면을 볼 수 있도록 허용해야 합니다.",
   "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
     "이 기기에서 {machine}을 제어할 수 있는 기간이 끝났습니다. 현장에서 {machine}의 잠금을 해제한 뒤 여기서 제어를 요청하고 현장에서 잠금 해제 가능을 선택한 후 항상 허용을 누르세요.",
   "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":
@@ -73,6 +75,7 @@ export const ko: Messages = {
     "이 상자를 선택하지 않고 제어를 허용하면 이 Mac의 기존 잠금 해제 권한이 취소됩니다.",
   "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
     "Persi에서 잠금 해제 권한을 저장하지 못했습니다. 화면 공유 설정에서 이 기기를 확인하세요.",
+  "Last checked {date}": "마지막 확인 {date}",
   "common.sentenceSpace": " ",
   "settings.language.title": "언어",
   "settings.language.description":

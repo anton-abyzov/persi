@@ -77,6 +77,7 @@ export const es: Messages = {
     "Si permites el control sin marcar esta casilla, se revocará cualquier permiso anterior para desbloquear este Mac.",
   "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
     "Persi no pudo guardar el permiso de desbloqueo. Revisa el dispositivo en los ajustes de Compartir pantalla.",
+  "Last checked {date}": "Última comprobación el {date}",
   "common.sentenceSpace": " ",
   "settings.language.title": "Idioma",
   "settings.language.description":
