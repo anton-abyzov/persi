@@ -18,13 +18,16 @@ class SWCUITestCase: XCTestCase {
   }
 
   @discardableResult
-  func launch(fixture: String = "default", route: String? = nil, appearance: String = "light", aide: Bool = true, coordinatorBeside: Bool = false) -> XCUIApplication {
+  func launch(fixture: String = "default", route: String? = nil, appearance: String = "light", aide: Bool = true, coordinatorBeside: Bool = false, hardwareKeyboard: Bool = false, extra: [String] = []) -> XCUIApplication {
     app?.terminate()
     let app = XCUIApplication()
     // A sidebar hidden on this simulator earlier must not change the layout under test.
     var arguments = ["-SWCFixture", fixture, "-SWCAppearance", appearance, "-swc.sidebarCollapsed", "NO", "-swc.listColumnWidth", "0", "-swc.chatColumnWidth", "0", "-swc.coordinatorBeside", coordinatorBeside ? "YES" : "NO", "-swc.detailCollapsed", "NO"]
     if let route { arguments += ["-SWCRoute", route] }
     if !aide { arguments += ["-SWCAide", "off"] }
+    // The app focuses the composer by itself when a keyboard is attached, and
+    // a simulator may report one; say which case a test means.
+    arguments += ["-SWCHardwareKeyboard", hardwareKeyboard ? "YES" : "NO"] + extra
     app.launchArguments = arguments
     app.launch()
     self.app = app
