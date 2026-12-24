@@ -230,7 +230,7 @@ class MainActivity : ComponentActivity() {
                 graph.sessions.switchTo(EngineMode.Sample(FixtureScenario.fromRaw(raw), linked), persist = false)
             }
         }
-        if (savedInstanceState == null) app.handleDeepLink(intent.dataString)
+        if (savedInstanceState == null) handleLink(intent)
         setContent {
             val prefs by app.prefs.collectAsStateWithLifecycle()
             val system = LocalUriHandler.current
@@ -247,7 +247,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        app.handleDeepLink(intent.dataString)
+        handleLink(intent)
+    }
+
+    /** A link, with where it came from: the launcher shortcut, a web page, or Recents reopening the app. */
+    private fun handleLink(intent: Intent) {
+        app.handleDeepLink(
+            intent.dataString,
+            fromShortcut = intent.component?.className == com.specwithcode.android.app.DeepLink.SHORTCUT_ACTIVITY,
+            fromBrowser = intent.hasCategory(Intent.CATEGORY_BROWSABLE),
+            fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0,
+        )
     }
 
     override fun onStart() {

@@ -169,6 +169,24 @@ sealed interface DeepLink {
             return link?.let { Pair(it) }
         }
 
+        /**
+         * Whether a link may run where it came from. Talk and "What needs me" use the microphone or
+         * read aloud without a tap in the app, so:
+         * - reopened from Recents with the old link ([fromHistory]), neither runs again;
+         * - "What needs me" runs only from the app's own launcher shortcut ([fromShortcut]);
+         * - Talk runs from the shortcut or another app, never from a web page ([fromBrowser]), which
+         *   on the iPhone Safari asks about first.
+         * Every other link runs from anywhere.
+         */
+        fun allowed(link: DeepLink, fromShortcut: Boolean, fromBrowser: Boolean, fromHistory: Boolean): Boolean = when (link) {
+            Talk -> !fromHistory && (fromShortcut || !fromBrowser)
+            WhatNeedsMe -> !fromHistory && fromShortcut
+            else -> true
+        }
+
+        /** The launcher shortcuts' entry, an alias of the main activity that no other app can start. */
+        const val SHORTCUT_ACTIVITY = "com.specwithcode.android.TalkShortcut"
+
         /** The path after `talk/` that asks what needs you. */
         const val WHAT_NEEDS_ME = "what-needs-me"
 

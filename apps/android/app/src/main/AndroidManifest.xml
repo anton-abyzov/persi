@@ -58,6 +58,13 @@
             </intent-filter>
         </activity>
 
+        <!-- The launcher shortcuts' entry: not exported, so a web page or another app cannot start it.
+             The launcher starts shortcuts as this app, so the alias still opens from them. -->
+        <activity-alias
+            android:name=".TalkShortcut"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
+
         <!-- Shares a cache file with the camera app for "Take photo" and "Record video"; nothing else is exposed. -->
         <provider
             android:name="androidx.core.content.FileProvider"

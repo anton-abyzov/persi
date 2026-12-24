@@ -186,8 +186,8 @@ class AppViewModel(
     /** A link the app was opened with, waiting for navigation to handle it. */
     val pendingDeepLink: StateFlow<DeepLink?> = mutableDeepLink.asStateFlow()
 
-    fun handleDeepLink(raw: String?) {
-        DeepLink.parse(raw)?.let { mutableDeepLink.value = it }
+    fun handleDeepLink(raw: String?, fromShortcut: Boolean = false, fromBrowser: Boolean = false, fromHistory: Boolean = false) {
+        DeepLink.parse(raw)?.takeIf { DeepLink.allowed(it, fromShortcut, fromBrowser, fromHistory) }?.let { mutableDeepLink.value = it }
     }
 
     fun consumeDeepLink() {

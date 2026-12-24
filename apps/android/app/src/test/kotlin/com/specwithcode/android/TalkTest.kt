@@ -274,6 +274,14 @@ class TalkTest {
         assertFalse(TalkMicrophone.asksFirst(needsMicrophone = false, granted = false))
         assertFalse(VoiceAudioRules.holdsFocus(VoiceAudioUse.Idle))
         assertTrue(VoiceAudioUse.entries.filter { it != VoiceAudioUse.Idle }.all(VoiceAudioRules::holdsFocus))
+        // A call (a short loss in ringtone or call mode) or another app taking the audio ends the turn;
+        // the recognizer's own short focus and ducking do not.
+        assertTrue(VoiceAudioRules.endsTurn(android.media.AudioManager.AUDIOFOCUS_LOSS, android.media.AudioManager.MODE_NORMAL))
+        assertTrue(VoiceAudioRules.endsTurn(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, android.media.AudioManager.MODE_RINGTONE))
+        assertTrue(VoiceAudioRules.endsTurn(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, android.media.AudioManager.MODE_IN_CALL))
+        assertFalse(VoiceAudioRules.endsTurn(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, android.media.AudioManager.MODE_NORMAL))
+        assertFalse(VoiceAudioRules.endsTurn(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, android.media.AudioManager.MODE_IN_COMMUNICATION), "Persi's own live turn")
+        assertFalse(VoiceAudioRules.endsTurn(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK, android.media.AudioManager.MODE_IN_CALL))
         // The welcome says what Talk adds, in the iPhone's words.
         assertEquals(
             "Talk to Persi, follow your projects and answer approvals while you're away from your desk.",
@@ -305,5 +313,25 @@ class TalkTest {
         advanceTimeBy(1_000)
         assertEquals(1, finished)
         assertEquals(1, stopped)
+    }
+
+    /** Talk from anywhere (the sidebar, a shortcut) stops a chat's dictation first, so the recognizer is free. */
+    @Test fun anyTalkStopsDictationFirst() = runTest {
+        val setup = setup(sample = true)
+        var stops = 0
+        val unregister = setup.host.stopsDictation { stops += 1 }
+        setup.host.talk()
+        runCurrent()
+        assertEquals(1, stops)
+        settle()
+        setup.host.askWhatNeedsMe()
+        runCurrent()
+        assertEquals(2, stops)
+        settle()
+        unregister()
+        setup.host.talk()
+        runCurrent()
+        assertEquals(2, stops, "a screen that went away is not asked")
+        settle()
     }
 }
