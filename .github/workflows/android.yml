@@ -225,7 +225,8 @@ jobs:
         working-directory: .
         run: |
           D="$RUNNER_TEMP/diag"; mkdir -p "$D"
-          (sudo apt-get install -y -qq gdb elfutils >/dev/null 2>&1; echo "gdb: $(command -v gdb)" > "$D/tools.txt") &
+          command -v gdb || { sudo apt-get update -qq >/dev/null 2>&1; sudo apt-get install -y -qq gdb >/dev/null 2>&1; }
+          echo "gdb: $(command -v gdb)" | tee "$D/tools.txt"
           cat > "$D/watch.sh" <<'SH'
           #!/usr/bin/env bash
           D=$1; ADB=/usr/local/lib/android/sdk/platform-tools/adb
@@ -233,19 +234,19 @@ jobs:
           while true; do
             pid=$(pgrep -f qemu-system-x86_64 | head -1)
             { echo "=== $(date -u +%T.%N) pid=$pid"; cat /proc/loadavg; free -m | sed -n 2p
-              [ -n "$pid" ] && top -H -b -n 1 -d 0.5 -p "$pid" | sed -n '7,22p'; } >> "$D/host-samples.txt" 2>&1
-            st=$($ADB -s emulator-5554 get-state 2>&1)
-            echo "$(date -u +%T) adb=$st" >> "$D/adb-state.txt"
-            if [ "$st" = device ]; then
-              seen=1; bad=0
+              [ -n "$pid" ] && ps -L -o tid,stat,pcpu,rss,comm,wchan:28 -p "$pid" --sort=-pcpu | head -12
+              [ -n "$pid" ] && top -H -b -n 1 -d 0.5 -p "$pid" | sed -n '7,16p'; } >> "$D/host-samples.txt" 2>&1
+            if [ -n "$pid" ] && timeout 4 $ADB -s emulator-5554 shell echo ok 2>/dev/null | grep -q ok; then
+              seen=1; bad=0; st=ok
               if [ $lc = 0 ]; then nohup $ADB -s emulator-5554 logcat -v threadtime -b main,system,crash,events > "$D/logcat-all.txt" 2>&1 & lc=1; fi
-            elif [ $seen = 1 ] && [ -n "$pid" ]; then bad=$((bad+1)); fi
-            if [ $bad -ge 3 ] && [ $dumped = 0 ] && [ -n "$pid" ]; then
-              dumped=1
-              { for t in /proc/$pid/task/*; do echo "--- $(basename $t) $(cat $t/comm) state=$(awk '{print $3}' $t/stat) wchan=$(cat $t/wchan)"; sudo cat $t/stack; done; } > "$D/qemu-threads.txt" 2>&1
-              sudo gdb -p "$pid" -batch -ex "set pagination off" -ex "thread apply all bt 25" > "$D/qemu-gdb.txt" 2>&1
-              sudo eu-stack -p "$pid" > "$D/qemu-eustack.txt" 2>&1
-              echo "dumped at $(date -u +%T)" >> "$D/adb-state.txt"
+            else st=fail; [ $seen = 1 ] && [ -n "$pid" ] && bad=$((bad+1)); fi
+            echo "$(date -u +%T) shell=$st bad=$bad" >> "$D/adb-state.txt"
+            if [ $bad -ge 2 ] && [ $dumped -lt 4 ] && [ -n "$pid" ]; then
+              dumped=$((dumped+1))
+              { echo "##### dump $dumped $(date -u +%T.%N)"; for t in /proc/$pid/task/*; do echo "--- $(basename $t) $(cat $t/comm) $(awk '{print "state="$3" utime="$14" stime="$15}' $t/stat) wchan=$(cat $t/wchan)"; sudo cat $t/stack; done; } >> "$D/qemu-threads.txt" 2>&1
+              { echo "##### dump $dumped $(date -u +%T.%N)"; sudo timeout 60 gdb -p "$pid" -batch -ex "set pagination off" -ex "info threads" -ex "thread apply all bt 30"; } >> "$D/qemu-gdb.txt" 2>&1
+              sudo cat /proc/$pid/smaps_rollup >> "$D/qemu-threads.txt" 2>&1
+              echo "dumped $dumped at $(date -u +%T)" >> "$D/adb-state.txt"
             fi
             sleep 1
           done
