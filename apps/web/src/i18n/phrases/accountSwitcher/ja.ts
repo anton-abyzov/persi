@@ -55,4 +55,6 @@ export const accountSwitcherJa: PhraseCatalog = {
     "WSL バックエンドは、このコンピューターの最初のアカウントで動きます。変更するには、そのアカウントに切り替えてください。",
   "This browser could not save its list of accounts, so it signed {email} out again. Allow this site to store data, then sign in again.":
     "このブラウザーはアカウントの一覧を保存できなかったため、{email} をサインアウトしました。このサイトにデータの保存を許可してから、もう一度サインインしてください。",
+  "Stopped after closing unexpectedly. Choose it to try again.":
+    "予期せず終了したため停止しました。選ぶともう一度試します。",
 };

@@ -17,7 +17,14 @@ import type { McpInvocationScope } from "../../McpInvocationContext.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import type { AccessRequestCardInput } from "../../OrchestratorMcpService.ts";
 import type { PrivacyAccess } from "@specweave-studio/contracts";
-import { findDevice, requestAccess, requestFullDiskAccess } from "./requestAccess.ts";
+import {
+  findDevice,
+  fullDiskAccessSubject,
+  requestAccess,
+  requestFullDiskAccess,
+} from "./requestAccess.ts";
+import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 
 const device = (overrides: Partial<DeviceSummary>): DeviceSummary =>
   ({
@@ -202,6 +209,33 @@ describe("requestAccess", () => {
         note: "Everything you asked for was already allowed.",
       });
       assert.equal(asked.length, 0);
+    }),
+  );
+
+  it.effect("allows ordinary apps for a thread in Full access without a card", () =>
+    Effect.gen(function* () {
+      const asked: Array<AccessRequestCardInput> = [];
+      const fullAccessThread = Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: (id) => Effect.succeed(liveThreadShell(id, { runtimeMode: "full-access" })),
+      });
+      const apps = yield* requestAccess(scope, { reason: "To read a note.", apps: ["Notes"] }).pipe(
+        Effect.provide(Layer.merge(layer([], asked), fullAccessThread)),
+      );
+      assert.deepEqual(apps, {
+        status: "allowed",
+        allowed: ["Notes"],
+        note: "Allowed by this thread's Full access, with no card. Nothing was saved: if the thread leaves Full access, the user is asked again.",
+      });
+      assert.equal(asked.length, 0);
+
+      const mixed = yield* requestAccess(scope, {
+        reason: "To check notes and test on iPad.",
+        apps: ["Notes"],
+        devices: [{ deviceId: "ipad air" }],
+      }).pipe(Effect.provide(Layer.merge(layer([], asked), fullAccessThread)));
+      assert.equal(mixed.status, "allowed");
+      assert.equal(asked.length, 1);
+      assert.include(mixed.note ?? "", "not saved");
     }),
   );
 
@@ -498,4 +532,31 @@ describe("requestFullDiskAccess", () => {
       assert.equal(error.code, "invalid_request");
     }),
   );
+});
+
+describe("fullDiskAccessSubject", () => {
+  const access = (agentHost: PrivacyAccess["agentHost"]): PrivacyAccess => ({
+    checkedAt: "2026-11-18T12:00:00.000Z",
+    fullDiskAccess: "not-allowed",
+    agentHost,
+    runningAgentsNeedRestart: false,
+  });
+
+  it("names the app, the executable, or Persi when the host is unknown", () => {
+    const detail = (host: PrivacyAccess["agentHost"]) =>
+      fullDiskAccessSubject(access(host)).detail ?? "";
+    assert.include(
+      detail({
+        kind: "app",
+        path: "/System/Applications/Utilities/Terminal.app",
+        name: "Terminal",
+      }),
+      "Turn on Terminal in System Settings.",
+    );
+    assert.include(
+      detail({ kind: "executable", path: "/opt/node/bin/node", name: "node" }),
+      "Add /opt/node/bin/node",
+    );
+    assert.include(detail(null), "Turn on Persi in System Settings.");
+  });
 });

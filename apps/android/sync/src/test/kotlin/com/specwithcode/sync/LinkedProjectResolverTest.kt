@@ -8,6 +8,9 @@ import com.specwithcode.wire.LogicalProjectMember
 import com.specwithcode.wire.ProjectLinkSyncStatus
 import com.specwithcode.wire.ProjectStandbyRearmStatus
 import com.specwithcode.wire.ProjectWorkspaceSettings
+import com.specwithcode.wire.RepositoryIdentity
+import com.specwithcode.wire.ShellSnapshot
+import com.specwithcode.wire.ThreadMoveLink
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
@@ -62,6 +65,48 @@ class LinkedProjectResolverTest {
         assertEquals(minis, LinkedProjectResolver.settingsCopy(m4, listOf(away, here)))
         assertEquals(minis, LinkedProjectResolver.settingsCopy(minis, listOf(away, here)))
         assertEquals(m4, LinkedProjectResolver.settingsCopy(m4, listOf(away)))
+    }
+
+    @Test fun theNamedCoordinatorBeatsANewerIndependentStart() {
+        val main = ProjectRef("env-main", "p")
+        val extra = ProjectRef("env-extra", "p")
+        val old = copy(m4, "M4", CoordinatorBinding(3, CoordinatorBindingState.Transferred, successor = member(main)))
+        val named = copy(main, "Main", CoordinatorBinding(3, CoordinatorBindingState.Active))
+        val newer = copy(extra, "Extra", CoordinatorBinding(8, CoordinatorBindingState.Active))
+        for (copies in listOf(listOf(newer, old, named), listOf(named, newer, old))) {
+            assertEquals(main, LinkedProjectResolver.coordinator(copies)?.ref)
+        }
+    }
+
+    @Test fun matchingLinkIsReachableFromAStandaloneHomeWithoutMergingHistory() {
+        val repo = RepositoryIdentity(canonicalKey = "example.org/team/app", rootPath = "/work/app")
+        fun host(id: String, linked: Boolean): ShellSummaries.Machine {
+            var project = TestData.project(id = id, title = "App", root = "/work/app", identity = if (id == "a") null else repo)
+            if (linked) {
+                project = project.copy(workspaceSettings = project.workspaceSettings!!.copy(
+                    logicalProject = LogicalProject("link", "App", "shared"),
+                    coordinatorBinding = CoordinatorBinding(0, CoordinatorBindingState.Active),
+                ))
+            }
+            val records = listOf(project) + if (linked) listOf(TestData.project(id = "private", title = "Other")) else emptyList()
+            val threads = mutableListOf(TestData.thread(id = "thread-$id", projectId = id))
+            if (id == "b") {
+                threads += TestData.thread(id = "source", projectId = id).copy(movedTo = ThreadMoveLink("thread-a", "a", "handoff", "a"))
+                threads += TestData.thread(id = "hidden", projectId = "private")
+            }
+            return ShellSummaries.Machine(id, id, true, ShellSnapshot(threads = threads, projects = records))
+        }
+        val hosts = listOf(host("solo", false), host("b", true), host("a", true))
+        for (machines in listOf(hosts, hosts.reversed())) {
+            val output = ShellSummaries.build(machines, home = setOf("solo"))
+            assertEquals(2, output.projects.size)
+            val main = output.projects.first { it.logicalProjectId == "link" }
+            assertEquals("a", main.ref.environmentId)
+            assertEquals(setOf("a", "b"), main.members.map { it.ref.environmentId }.toSet())
+            assertEquals(2, output.threadsByProject[main.ref]?.size)
+            assertFalse(output.recentThreads.any { it.ref.threadId in setOf("source", "hidden") })
+            assertEquals(1, output.threadsByProject[ProjectRef("solo", "solo")]?.size)
+        }
     }
 
     @Test fun takeoverWaitsTenMinutesAfterTheCoordinatorWentAway() {

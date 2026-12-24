@@ -101,6 +101,10 @@ struct RecordedMemo: View {
           if !status.isEmpty { Text(status) }
         }
       }
+      .scrollDismissesKeyboard(.interactively)
+      // Dragging the keyboard away must not also drag away a transcript
+      // being edited; Cancel still closes.
+      .interactiveDismissDisabled(reviewing && words.contains { !$0.isWhitespace })
       .navigationTitle("Recorded memo")
       .toolbar { Button("Cancel") { dismiss() } }
       .fullScreenCover(isPresented: $camera) {

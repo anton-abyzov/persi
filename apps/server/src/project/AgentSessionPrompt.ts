@@ -70,6 +70,61 @@ const AGENTS_BLOCK = "<INSTRUCTIONS>";
 const AGENTS_BLOCK_END = "</INSTRUCTIONS>";
 const MAX_BLOCKS = 64;
 /**
+ * The heading of the project context the app puts in front of a turn's text
+ * (ProjectContextSnapshot's snapshot, or ProjectWorkspaceService's header on
+ * a line of its own). "Project context (draft) is wrong" is a person's.
+ */
+const APP_CONTEXT_SNAPSHOT =
+  /^Project context \([^)\n]+\) — (?:current snapshot|changed sections)\. These sections replace earlier values with the same name\./;
+const APP_CONTEXT_HEADER = /^Project context \([^)\n]+\)\n/;
+/** Only ProjectWorkspaceService's header writes this line. */
+const APP_CONTEXT_HEADER_BODY = "\nUser-authored project instructions (subject to the current";
+/**
+ * Fenced bodies escape this line, so the first one at a line start is the
+ * app's, unless it sits in the raw project instructions.
+ */
+const APP_MESSAGE_MARKER = /(?:^|\n)Current user message:\n/g;
+const MESSAGE_MARKER_LEAD = /^Current user message:\n/;
+const INSTRUCTIONS_OPEN = "<project_instructions>";
+const INSTRUCTIONS_CLOSE = "</project_instructions>";
+/**
+ * The one-line notes the app puts in front of a message (messageSenderNote,
+ * openDecisionNote, ownerCheckNote). A test builds them with those functions.
+ */
+const APP_NOTE_START =
+  /^\[Persi(?:: (?:the agent in thread "|the coordinator on linked machine "|routine "|a tool caller sent this message|this thread still shows the user a decision)| owner check, from project names, not the user's words:)/;
+/** The owner check is part of the lead, so the runtime's marker follows it. */
+const OWNER_NOTE_START = "[Persi owner check,";
+const APP_NOTE = new RegExp(`${APP_NOTE_START.source}[^\\n]*\\](?=\\n|$)`);
+/** A stored title cut from the context heading: the snapshot's, or the header alone. */
+const APP_CONTEXT_TITLE =
+  /^Project context \([^)\n]+\)(?: — (?:current snapshot|changed sections)|$)/;
+
+/** Where the typed message starts after the lead's marker, skipping a marker in the raw instructions. */
+function messageStart(text: string): number | null {
+  APP_MESSAGE_MARKER.lastIndex = 0;
+  for (let marker = APP_MESSAGE_MARKER.exec(text); marker; marker = APP_MESSAGE_MARKER.exec(text)) {
+    const open = text.lastIndexOf(INSTRUCTIONS_OPEN, marker.index);
+    const close = open === -1 ? -1 : text.indexOf(INSTRUCTIONS_CLOSE, open);
+    if (open === -1 || (close !== -1 && close < marker.index)) {
+      return marker.index + marker[0].length;
+    }
+    if (close === -1) return null;
+    APP_MESSAGE_MARKER.lastIndex = close;
+  }
+  return null;
+}
+
+/** The text after the app's context lead, "" when the lead holds no message. */
+function afterAppContext(text: string): string | null {
+  const snapshot = APP_CONTEXT_SNAPSHOT.test(text);
+  if (!snapshot && !APP_CONTEXT_HEADER.test(text)) return null;
+  const start = messageStart(text);
+  if (start !== null) return text.slice(start);
+  // A restored context arrives alone, without the marker.
+  return snapshot || text.includes(APP_CONTEXT_HEADER_BODY) ? "" : null;
+}
+/**
  * Block names that are also words a person types. In a title they count as
  * harness markup only with the attribute the harness always writes, or as the
  * whole title: `<wake reason="mention" …` is, `<wake> handler never fires` is not.
@@ -108,6 +163,17 @@ export function humanPromptText(text: string): string {
         // A block cut short by the transcript's size holds rules to its end.
         rest = end === -1 ? "" : rest.slice(end + AGENTS_BLOCK_END.length).trimStart();
       }
+      continue;
+    }
+    const afterContext = afterAppContext(rest);
+    if (afterContext !== null) {
+      rest = afterContext.trimStart();
+      continue;
+    }
+    const note = APP_NOTE.exec(rest);
+    if (note) {
+      rest = rest.slice(note[0].length).trimStart();
+      if (note[0].startsWith(OWNER_NOTE_START)) rest = rest.replace(MESSAGE_MARKER_LEAD, "");
       continue;
     }
     const opening = OPENING_TAG.exec(rest);
@@ -151,6 +217,15 @@ export function legacyImportTitle(text: string, maxLength = 100): string {
 }
 
 /**
+ * True for a stored title taken from the app's own project context heading or
+ * one of its notes, which every message the app composed starts with.
+ */
+export function isAppLeadTitle(title: string): boolean {
+  const trimmed = title.trim();
+  return APP_CONTEXT_TITLE.test(trimmed) || APP_NOTE_START.test(trimmed);
+}
+
+/**
  * True for a stored title that opens with a harness block, such as
  * `<environment_context>` or a `<wake reason="mention" …` cut off by the
  * title's length. A tag no harness writes (`<Button>`, `<T>`) is a title a
@@ -158,7 +233,7 @@ export function legacyImportTitle(text: string, maxLength = 100): string {
  */
 export function isHarnessMarkupTitle(title: string): boolean {
   const trimmed = title.trim();
-  if (AGENTS_HEADING.test(trimmed)) return true;
+  if (AGENTS_HEADING.test(trimmed) || isAppLeadTitle(trimmed)) return true;
   const tag = TAG_NAME.exec(trimmed);
   if (!tag) return false;
   const [, name = "", next = ""] = tag;

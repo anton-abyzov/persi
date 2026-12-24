@@ -530,6 +530,13 @@ export const ProjectFolderCheck = Schema.Struct({
   /** The folder holds a SpecWeave workspace whose repositories can be imported afterwards. */
   specweaveWorkspace: Schema.Boolean,
   /**
+   * Other Persi accounts on this computer with a project at, in or around the target folder,
+   * and those whose folders could not be read. Counts only. Omitted with one account.
+   */
+  otherAccounts: Schema.optionalKey(
+    Schema.Struct({ using: NonNegativeInt, unknown: NonNegativeInt }),
+  ),
+  /**
    * What the target folder holds, found by a bounded walk of that folder only.
    * Optional: older servers do not send it.
    */

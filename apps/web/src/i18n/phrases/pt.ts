@@ -34,6 +34,7 @@ import { anotherAccountPt } from "./anotherAccount/pt";
 import { serverListPt } from "./serverList/pt";
 import { storageReclaimPt } from "./storageReclaim/pt";
 import { accountSwitcherPt } from "./accountSwitcher/pt";
+import { sharedFolderPt } from "./sharedFolder/pt";
 import { usageAccountsPt } from "./usageAccounts/pt";
 
 /** Brazilian Portuguese Settings titles and labels, "você", as in the message catalog. */
@@ -61,6 +62,7 @@ export const pt: PhraseCatalog = {
   ...serverListPt,
   ...storageReclaimPt,
   ...accountSwitcherPt,
+  ...sharedFolderPt,
   ...usageAccountsPt,
   ...handoffPt,
   ...iphonePt,

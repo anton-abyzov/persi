@@ -53,4 +53,6 @@ export const accountSwitcherPt: PhraseCatalog = {
     "O backend WSL roda na primeira conta deste computador. Mude para ela para alterar isso.",
   "This browser could not save its list of accounts, so it signed {email} out again. Allow this site to store data, then sign in again.":
     "Este navegador não conseguiu salvar a lista de contas, então desconectou {email}. Permita que este site armazene dados e entre de novo.",
+  "Stopped after closing unexpectedly. Choose it to try again.":
+    "Parou depois de fechar inesperadamente. Escolha-a para tentar de novo.",
 };

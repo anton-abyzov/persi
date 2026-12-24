@@ -15,6 +15,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@specweave-studio/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -38,6 +39,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { encodeClaudeProjectDir } from "../usage/projectFolderSessions.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { readWorktreeOrigin, writeWorktreeOrigin } from "../worktreeOrigin.ts";
+import { publishLivePaths } from "../accountLivePaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectFolderChange from "./ProjectFolderChange.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -321,6 +323,31 @@ it.layer(NodeServices.layer)("ProjectFolderService", (it) => {
             expect(changed.threadCount).toBe(3);
           }),
         );
+      }),
+    ),
+  );
+
+  it.effect("tells a health check how many other accounts on this computer use the folder", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { scenario, stub } = yield* makeScenario;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = path.join(scenario.root, "data");
+        const config = ServerConfig.ServerConfig.of({ baseDir } as never);
+        const check = withFolders(scenario, (folders) =>
+          folders.check({ projectId, workspaceRoot: stub, healthOnly: true }),
+        ).pipe(Effect.provideService(ServerConfig.ServerConfig, config));
+        // One account: nothing said.
+        expect((yield* check).otherAccounts).toBeUndefined();
+        const other = path.join(baseDir, "accounts", "b2");
+        yield* fs.makeDirectory(path.join(other, "userdata"), { recursive: true });
+        yield* fs.writeFileString(path.join(other, "userdata", "statev2.sqlite"), "");
+        expect((yield* check).otherAccounts).toEqual({ using: 0, unknown: 1 });
+        const real = yield* fs.realPath(stub);
+        const now = yield* Clock.currentTimeMillis;
+        publishLivePaths(other, [{ paths: [real], owner: `project ${real}` }], now);
+        expect((yield* check).otherAccounts).toEqual({ using: 1, unknown: 0 });
       }),
     ),
   );
@@ -2690,22 +2717,24 @@ it.layer(NodeServices.layer)("ProjectFolderService", (it) => {
       ),
   );
 
-  it.effect("a kept thread in a folder of its own outside the worktrees directory gets no record", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { scenario, stub, git, change } = yield* ownerScenario;
-        const handMade = `${scenario.root}/code/myrepo-feature`;
-        git(stub, "worktree", "add", "-q", "-b", "feature", handMade);
-        scenario.threads.push(
-          shell("hand-made", {
-            worktreePath: handMade,
-            branch: "feature" as OrchestrationV2ThreadShell["branch"],
-          }),
-        );
-        yield* change;
-        expect(yield* readWorktreeOrigin(handMade)).toBeNull();
-      }),
-    ),
+  it.effect(
+    "a kept thread in a folder of its own outside the worktrees directory gets no record",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { scenario, stub, git, change } = yield* ownerScenario;
+          const handMade = `${scenario.root}/code/myrepo-feature`;
+          git(stub, "worktree", "add", "-q", "-b", "feature", handMade);
+          scenario.threads.push(
+            shell("hand-made", {
+              worktreePath: handMade,
+              branch: "feature" as OrchestrationV2ThreadShell["branch"],
+            }),
+          );
+          yield* change;
+          expect(yield* readWorktreeOrigin(handMade)).toBeNull();
+        }),
+      ),
   );
 
   it.effect("an existing record is not overwritten", () =>

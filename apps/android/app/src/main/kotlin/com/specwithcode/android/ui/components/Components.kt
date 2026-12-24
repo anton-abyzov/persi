@@ -133,36 +133,40 @@ fun ThreadSummary.statusTone(): Tone = when (state) {
     CanonicalState.Stopped, CanonicalState.Planned, CanonicalState.Paused, CanonicalState.Unknown -> Tone.Neutral
 }
 
-/** A project's icon: a tinted tile with its emoji or initials. */
+/**
+ * A project's icon on a softly tinted tile, as the iPhone's `ProjectAvatar`: its Lucide glyph, its
+ * emoji or its monogram. A project with no icon shows the desktop's initials in the desktop's
+ * colour, so every project is told apart at a glance and keeps its colour everywhere.
+ */
 @Composable
 fun ProjectAvatar(icon: ProjectIcon, title: String, modifier: Modifier = Modifier, size: Dp = 28.dp) {
     val colors = Weave.colors
-    val (text, tint) = when (icon) {
-        is ProjectIcon.Emoji -> icon.emoji to null
-        is ProjectIcon.Monogram -> icon.text.take(2) to icon.color
-        is ProjectIcon.Symbol -> initials(title) to icon.color
-        ProjectIcon.None -> initials(title) to null
+    val tint = when (icon) {
+        is ProjectIcon.Symbol -> colors.tint(icon.color)
+        is ProjectIcon.Monogram -> colors.tint(icon.color)
+        ProjectIcon.None -> colors.tint(ProjectIdentity.tintName(title))
+        is ProjectIcon.Emoji -> colors.muted
     }
-    val fg = colors.tint(tint)
     Box(
         modifier
             .size(size)
             .clip(RoundedCornerShape(WeaveRadius.tile))
-            .background(if (icon is ProjectIcon.Emoji) colors.sunken else fg.copy(alpha = if (colors.isDark) 0.22f else 0.14f))
+            .background(tint.copy(alpha = 0.14f))
             .clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = fg, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        when (icon) {
+            is ProjectIcon.Symbol -> Icon(ProjectIdentity.lucideIcon(icon.name), contentDescription = null, tint = tint, modifier = Modifier.size(size * 0.52f))
+            is ProjectIcon.Emoji -> Text(ProjectIdentity.displayEmoji(icon.emoji), fontSize = (size.value * 0.6f).sp, maxLines = 1)
+            is ProjectIcon.Monogram -> Initials(ProjectIdentity.monogram(icon.text.ifEmpty { title }), tint, size)
+            ProjectIcon.None -> Initials(ProjectIdentity.identityMonogram(title), tint, size)
+        }
     }
 }
 
-internal fun initials(title: String): String {
-    val words = title.split(' ', '-', '_').filter { it.isNotBlank() }
-    return when {
-        words.isEmpty() -> "?"
-        words.size == 1 -> words[0].take(1).uppercase()
-        else -> (words[0].take(1) + words[1].take(1)).uppercase()
-    }
+@Composable
+private fun Initials(text: String, color: Color, size: Dp) {
+    Text(text, color = color, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
 }
 
 /** An inline notice with an optional action. */

@@ -1,0 +1,350 @@
+package com.specwithcode.sync
+
+/** What a voice turn shows. Port of the iOS `SessionPhase`. */
+enum class VoicePhase(val label: String) {
+    /** Waiting for the person to speak. */
+    Ready("Tap to speak"),
+
+    /** The microphone is open, or the recording is being turned into words. */
+    Listening("Listening"),
+
+    /** What was heard is on screen, waiting to be sent. */
+    Heard("Heard"),
+
+    /** A message is on its way or the run is working. */
+    Thinking("Thinking"),
+
+    /** The reply is being spoken. */
+    Talking("Talking"),
+
+    /** A request waits for an answer. */
+    NeedsYou("Needs you"),
+}
+
+/** A request that waits on the person in Persi's chat. Voice announces it and never answers it. */
+data class VoiceApproval(val requestId: String, val title: String, val summary: String = "")
+
+/**
+ * One picture of Persi's chat as a voice turn follows it: the latest reply as plain text, the
+ * first open request, and why a message cannot go now. Port of the iOS `WatchConversation`.
+ */
+data class VoiceConversation(
+    val isLoaded: Boolean = true,
+    val isRunning: Boolean = false,
+    val machineOnline: Boolean = true,
+    /** Identifies the latest reply, so it is spoken once. */
+    val replyId: String? = null,
+    /** The latest reply as plain text, capped. */
+    val reply: String? = null,
+    val approval: VoiceApproval? = null,
+    /** Why a message cannot be sent now, or what went wrong last. */
+    val problem: String? = null,
+    /** Grows with every picture, so one that arrives late is told from the newest. */
+    val revision: Int? = null,
+) {
+    companion object {
+        /** The longest reply a picture carries (`WatchLimits.reply`). */
+        const val REPLY_LIMIT = 4_000
+        private const val SUMMARY_LIMIT = 140
+
+        /** Persi's chat as a voice turn reads it. Port of `WatchBridge.conversation`. */
+        fun of(chat: ChatState, revision: Int? = null): VoiceConversation {
+            var replyId: String? = null
+            var reply: String? = null
+            var approval: VoiceApproval? = null
+            for (row in chat.rows.asReversed()) {
+                when (val kind = row.kind) {
+                    is TranscriptRow.Kind.Assistant -> if (reply == null) {
+                        replyId = row.id
+                        reply = VoicePlainText.cap(VoicePlainText.plain(kind.markdown), REPLY_LIMIT)
+                    }
+                    is TranscriptRow.Kind.Approval -> if (approval == null && !kind.resolved) {
+                        approval = VoiceApproval(kind.requestId, approvalTitle(kind.kind), VoicePlainText.cap(VoicePlainText.firstLine(kind.prompt), SUMMARY_LIMIT))
+                    }
+                    is TranscriptRow.Kind.Question -> if (approval == null && !kind.resolved) {
+                        approval = VoiceApproval(kind.requestId, "Question", VoicePlainText.cap(VoicePlainText.firstLine(kind.prompt), SUMMARY_LIMIT))
+                    }
+                    is TranscriptRow.Kind.Access -> if (approval == null && kind.request.awaitsAnswerHere) {
+                        approval = VoiceApproval(kind.request.itemId, "Access request", VoicePlainText.cap(kind.request.headline(null), SUMMARY_LIMIT))
+                    }
+                    else -> Unit
+                }
+                if (reply != null && approval != null) break
+            }
+            val problem = chat.sendBlockedReason ?: chat.loadError ?: chat.lastError
+            return VoiceConversation(
+                isLoaded = chat.isLoaded,
+                // A run flag from the cache is not a run yet (`session.showsRunning` on the iPhone).
+                isRunning = chat.isRunning && !chat.isStale,
+                machineOnline = chat.machineOnline,
+                replyId = replyId,
+                reply = reply,
+                approval = approval,
+                problem = problem?.let { VoicePlainText.cap(it, SUMMARY_LIMIT * 2) },
+                revision = revision,
+            )
+        }
+
+        private fun approvalTitle(kind: String?): String = when (kind) {
+            "command" -> "Command approval"
+            "file-read" -> "File read approval"
+            "file-change" -> "File change approval"
+            "mcp-elicitation" -> "App access approval"
+            "permission" -> "App permission approval"
+            else -> "Approval needed"
+        }
+    }
+}
+
+/** Markdown as words to read or speak. Port of the iOS `WatchText`. */
+object VoicePlainText {
+    /** Cuts at [limit] characters and marks the cut. */
+    fun cap(text: String, limit: Int): String {
+        val trimmed = text.trim()
+        if (trimmed.length <= limit || limit <= 1) return trimmed
+        return trimmed.take(limit - 1).trim(' ', '\t') + "…"
+    }
+
+    /** The first line with something on it. */
+    fun firstLine(text: String): String = text.lines().map { it.trim(' ', '\t') }.firstOrNull { it.isNotEmpty() } ?: ""
+
+    /**
+     * Code blocks are named, not read out, links keep their text, and marks for emphasis, headings
+     * and lists go.
+     */
+    fun plain(markdown: String): String {
+        val lines = mutableListOf<String>()
+        var inFence = false
+        for (raw in markdown.split("\n")) {
+            val line = raw.trim(' ', '\t')
+            if (line.startsWith("```")) {
+                if (!inFence) lines += "(code block)"
+                inFence = !inFence
+                continue
+            }
+            if (inFence) continue
+            var text = line.trimStart('#')
+            if (text.startsWith("- ") || text.startsWith("* ")) text = "• " + text.substring(2)
+            if (text.startsWith("> ")) text = text.substring(2)
+            text = unlinked(text).replace("**", "").replace("__", "").replace("`", "")
+            lines += text.trim(' ', '\t')
+        }
+        // At most one blank line in a row.
+        val out = mutableListOf<String>()
+        for (line in lines) if (!(line.isEmpty() && (out.lastOrNull()?.isEmpty() ?: true))) out += line
+        return out.joinToString("\n").trim()
+    }
+
+    /** "[text](url)" becomes "text"; an image becomes its alt text. */
+    private fun unlinked(text: String): String {
+        val out = StringBuilder()
+        var rest = text
+        while (true) {
+            val open = rest.indexOf('[')
+            if (open < 0) break
+            val close = rest.indexOf(']', open)
+            val end = if (close >= 0) rest.indexOf(')', close) else -1
+            if (close < 0 || close + 1 >= rest.length || rest[close + 1] != '(' || end < 0) {
+                // Not a link ("[]", "array[0]"): keep the bracket and look further on.
+                out.append(rest, 0, open + 1)
+                rest = rest.substring(open + 1)
+                continue
+            }
+            out.append(rest.substring(0, open).removeSuffix("!"))
+            out.append(rest, open + 1, close)
+            rest = rest.substring(end + 1)
+        }
+        return out.append(rest).toString()
+    }
+}
+
+/**
+ * The rules of one voice session apart from any view: which phase shows, and which reply is
+ * spoken, once. Port of the iOS `SessionState`.
+ */
+class VoiceSessionState {
+    sealed interface Effect {
+        data class Speak(val text: String, val replyId: String) : Effect
+        data object StopSpeaking : Effect
+    }
+
+    var phase: VoicePhase = VoicePhase.Ready
+        private set
+    var conversation: VoiceConversation? = null
+        private set
+
+    /** A message was sent and the chat has not shown its run or reply yet. */
+    var awaitingRun: Boolean = false
+        private set
+
+    /** What the person last said here, shown until the reply arrives. */
+    var said: String? = null
+        private set
+
+    /** Why the last message or answer did not go through. */
+    var problem: String? = null
+        private set
+
+    /** What was heard and not sent yet. */
+    var draft: String? = null
+        private set
+    var isListening: Boolean = false
+        private set
+
+    private var seenFirst = false
+    private var handledReplyId: String? = null
+
+    /** Replies already read aloud or passed over; none is ever read twice. */
+    private val settledReplyIds = mutableSetOf<String>()
+    private var lastRevision: Int? = null
+    private var isSpeaking = false
+
+    /** The turn stopped looking for a reply: the last picture's "running" is not trusted until a new one comes. */
+    private var stoppedLooking = false
+
+    /** The chat's computer is not connected: nothing sent now can run yet. */
+    val isOffline: Boolean get() = conversation?.isLoaded == true && conversation?.machineOnline == false
+
+    /** The reply to show: the latest one, unless a newer message of the person's is still waiting for its answer. */
+    val shownReply: String? get() = if (isListening || awaitingRun) null else conversation?.reply
+
+    /** A new picture of the chat. */
+    fun apply(update: VoiceConversation, speaks: Boolean): Effect? {
+        // A picture older than one already shown changes nothing.
+        update.revision?.let { revision ->
+            lastRevision?.let { if (revision < it) return null }
+            lastRevision = revision
+        }
+        val before = conversation
+        conversation = update
+        // Only the chat moving on is news again: a new reply, a request, or a run that starts or
+        // ends. The same old "running" read once more is not.
+        if (update.replyId != before?.replyId || update.reply != before?.reply || update.approval != before?.approval ||
+            update.isRunning != before?.isRunning
+        ) {
+            stoppedLooking = false
+        }
+        if (!seenFirst && update.isLoaded) {
+            seenFirst = true
+            // What was already there when the chat opened is never read out.
+            handledReplyId = update.replyId
+            update.replyId?.let { settledReplyIds += it }
+        }
+        // A reply only counts as new against a chat that had loaded.
+        val newReply = before?.isLoaded == true && update.replyId != before.replyId
+        if (awaitingRun && (update.isRunning || newReply || update.approval != null || update.problem != null)) awaitingRun = false
+        if (update.problem != null) {
+            problem = update.problem
+        } else if ((update.isRunning && !stoppedLooking) || newReply || (before?.problem != null && problem == before.problem)) {
+            // The chat moved on: what went wrong before is no longer the news.
+            problem = null
+        }
+        var effect: Effect? = null
+        // A reply that comes with a request waits: it is read once the request is answered.
+        val id = update.replyId
+        val text = update.reply
+        if (seenFirst && !update.isRunning && !awaitingRun && update.approval == null &&
+            id != null && id != handledReplyId && id !in settledReplyIds && !text.isNullOrEmpty()
+        ) {
+            handledReplyId = id
+            settledReplyIds += id
+            if (speaks) {
+                isSpeaking = true
+                effect = Effect.Speak(text, id)
+            }
+        }
+        // A request covers the screen: the microphone does not stay open behind it.
+        if (update.approval != null) isListening = false
+        if (update.approval != null && isSpeaking) {
+            isSpeaking = false
+            effect = Effect.StopSpeaking
+        }
+        settle()
+        return effect
+    }
+
+    /** The microphone opened. Speech stops: the phone never listens to itself. */
+    fun startListening(): Effect? {
+        isListening = true
+        problem = null
+        return stopSpeech()
+    }
+
+    /** Listening ended without words. */
+    fun stopListening() {
+        isListening = false
+        settle()
+    }
+
+    /** Dictation returned words. They wait until sent or dropped. */
+    fun heard(text: String): Effect? {
+        isListening = false
+        val words = text.trim()
+        if (words.isEmpty()) { settle(); return null }
+        draft = words
+        problem = null
+        return stopSpeech()
+    }
+
+    /** The person dropped what was heard. */
+    fun discardDraft() {
+        draft = null
+        settle()
+    }
+
+    /** The person said something; it is on its way to Persi. */
+    fun willSend(text: String): Effect? {
+        draft = null
+        said = text
+        problem = null
+        awaitingRun = true
+        stoppedLooking = false
+        return stopSpeech()
+    }
+
+    /** The message or the answer was refused. */
+    fun failed(message: String) {
+        awaitingRun = false
+        problem = message
+        settle()
+    }
+
+    /** The turn looked for a reply long enough and stops: no more Thinking on an old picture. */
+    fun gaveUp(message: String) {
+        awaitingRun = false
+        stoppedLooking = true
+        problem = message
+        settle()
+    }
+
+    fun speechFinished() {
+        isSpeaking = false
+        settle()
+    }
+
+    /** The person tapped while it was talking. */
+    fun interrupt(): Effect? {
+        if (!isSpeaking) return null
+        isSpeaking = false
+        settle()
+        return Effect.StopSpeaking
+    }
+
+    private fun stopSpeech(): Effect? {
+        val wasSpeaking = isSpeaking
+        isSpeaking = false
+        settle()
+        return if (wasSpeaking) Effect.StopSpeaking else null
+    }
+
+    private fun settle() {
+        phase = when {
+            conversation?.approval != null -> VoicePhase.NeedsYou
+            draft != null -> VoicePhase.Heard
+            isListening -> VoicePhase.Listening
+            awaitingRun || (conversation?.isRunning == true && !stoppedLooking) -> VoicePhase.Thinking
+            isSpeaking -> VoicePhase.Talking
+            else -> VoicePhase.Ready
+        }
+    }
+}

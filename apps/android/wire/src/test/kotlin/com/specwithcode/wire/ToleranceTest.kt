@@ -319,4 +319,79 @@ class ToleranceTest {
         assertEquals(JsonPrimitive("2026-10-18T06:00:05.123Z"), encodeToJSON(event)["occurredAt"])
         assertEquals(DomainEvent.Payload.Unknown(JsonNull), event.payload)
     }
+    @Test fun aSnapshotKeepsTheThreadsItCanRead() {
+        val good = Fixture.text("threadShell.min.json")
+        val snapshot = decodeJSON<ShellSnapshot>(
+            """{"snapshotSequence":7,"threads":[{"id":5},$good,{"title":"no id"}],"archivedThreads":[null],"projects":[]}""",
+        )
+        assertEquals(7, snapshot.snapshotSequence)
+        assertEquals(listOf("thr_1"), snapshot.threads.map { it.id })
+        assertTrue(snapshot.archivedThreads.isEmpty())
+    }
+
+    @Test fun routineOwnerOnACoordinatorBinding() {
+        assertEquals(true, decodeJSON<CoordinatorBinding>("""{"epoch":1,"state":"active","routineOwner":true}""").routineOwner)
+        assertEquals(false, decodeJSON<CoordinatorBinding>("""{"epoch":1,"state":"active","routineOwner":false}""").routineOwner)
+        // A binding from before routine runners has no flag; a value of another shape reads as none.
+        assertNull(decodeJSON<CoordinatorBinding>("""{"epoch":1,"state":"active"}""").routineOwner)
+        assertNull(decodeJSON<CoordinatorBinding>("""{"epoch":1,"state":"active","routineOwner":"yes"}""").routineOwner)
+    }
+
+    /** Coordinator choices drop only a model that says it cannot call tools; the flag survives the cache. */
+    @Test fun toolCallsOnAProviderModel() {
+        assertEquals(false, decodeJSON<ServerProviderModel>("""{"slug":"chat","name":"Chat","toolCalls":false}""").toolCalls)
+        assertEquals(true, decodeJSON<ServerProviderModel>("""{"slug":"new","name":"New","toolCalls":true}""").toolCalls)
+        assertNull(decodeJSON<ServerProviderModel>("""{"slug":"old","name":"Old"}""").toolCalls)
+        assertNull(decodeJSON<ServerProviderModel>("""{"slug":"odd","name":"Odd","toolCalls":"yes"}""").toolCalls)
+        val model = ServerProviderModel(slug = "chat", name = "Chat", toolCalls = false)
+        assertEquals(model, decodeJSON<ServerProviderModel>(WireJson.encodeToString(ServerProviderModel.serializer(), model)))
+    }
+
+    @Test fun machineNicknameColours() {
+        val settings = decodeJSON<ServerSettings>(
+            """{"machineNicknames":{"e1":{"name":"Studio","updatedAt":"2026-11-30T10:00:00.000Z","color":"teal"},
+               "e2":{"name":"Laptop","updatedAt":"2026-11-30T10:00:00.000Z","color":"ultraviolet"},
+               "e3":{"name":"","updatedAt":"2026-11-30T10:00:00.000Z"}}}""",
+        )
+        assertEquals(MachineColor.Teal, settings.machineNicknames["e1"]?.color)
+        // A hue this build does not know reads as none and keeps the name.
+        assertNull(settings.machineNicknames["e2"]?.color)
+        assertEquals("Laptop", settings.machineNicknames["e2"]?.name)
+        assertNull(settings.machineNicknames["e3"]?.color)
+        // The default colour depends on the contract's order.
+        assertEquals(listOf("violet", "teal", "amber", "rose", "blue", "green", "orange", "slate"), MachineColor.entries.map { it.rawValue })
+        val entry = MachineNicknameEntry("Studio", "2026-11-30T10:00:00.000Z", MachineColor.Rose, "2026-11-29T10:00:00.000Z")
+        assertEquals(entry, decodeJSON<MachineNicknameEntry>(WireJson.encodeToString(MachineNicknameEntry.serializer(), entry)))
+    }
+
+    /** Only the presence of the redacted key is kept, never its value. */
+    @Test fun replyVoiceSettingsKeepOnlyKeyPresence() {
+        val saved = decodeJSON<ServerSettings>("""{"voice":{"provider":"elevenlabs","elevenLabsApiKey":"sk-live-123","elevenLabsVoiceId":"EXAV"}}""").voice
+        assertEquals(ReplyVoiceSettings("elevenlabs", "EXAV", hasKey = true), saved)
+        val written = encodeToJSON(saved)
+        assertEquals(JsonPrimitive("\u2022\u2022\u2022\u2022\u2022\u2022"), written["elevenLabsApiKey"])
+        assertFalse(written.toString().contains("sk-live-123"))
+        assertEquals(ReplyVoiceSettings("builtin"), decodeJSON<ServerSettings>("""{"voice":{"provider":"builtin","elevenLabsApiKey":""}}""").voice)
+        assertNull(decodeJSON<ServerSettings>("""{"voice":{"elevenLabsVoiceId":"x"}}""").voice)
+        assertNull(decodeJSON<ServerSettings>("{}").voice)
+    }
+
+    /** A reply-voice edit sends exactly one field, so changing the voice never resends a key. */
+    @Test fun replyVoiceEditSendsOneField() {
+        fun voicePatch(edit: ReplyVoiceEdit) = encodeToJSON(UpdateServerSettingsInput(ServerSettingsPatch(voice = edit)))["patch"]["voice"]
+        assertEquals(obj("elevenLabsVoiceId" to JsonPrimitive("EXAV")), voicePatch(ReplyVoiceEdit.Voice("EXAV")))
+        assertEquals(obj("provider" to JsonPrimitive("gpt")), voicePatch(ReplyVoiceEdit.Provider("gpt")))
+        assertEquals(obj("elevenLabsApiKey" to JsonPrimitive("sk")), voicePatch(ReplyVoiceEdit.Key("sk")))
+        assertFalse(ServerSettingsPatch(voice = ReplyVoiceEdit.Voice("x")).isEmpty)
+        assertNull(encodeToJSON(ServerSettingsPatch(defaultRuntimeMode = RuntimeMode.Auto))["voice"])
+        assertEquals("EXAV", ReplyVoiceEdit.accountVoiceId("elevenlabs:EXAV"))
+        assertNull(ReplyVoiceEdit.accountVoiceId("gpt:marin"))
+        assertNull(ReplyVoiceEdit.accountVoiceId("elevenlabs:"))
+    }
+
+    @Test fun permissionSubjectsAreKnown() {
+        val subject = decodeJSON<AccessRequestSubject>("""{"kind":"permission","key":"permission:full-disk-access","label":"Full Disk Access"}""")
+        assertEquals(AccessRequestSubjectKind.Permission, subject.kind)
+        assertTrue(subject.kind.isKnown)
+    }
 }

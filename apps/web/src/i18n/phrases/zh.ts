@@ -34,6 +34,7 @@ import { anotherAccountZh } from "./anotherAccount/zh";
 import { serverListZh } from "./serverList/zh";
 import { storageReclaimZh } from "./storageReclaim/zh";
 import { accountSwitcherZh } from "./accountSwitcher/zh";
+import { sharedFolderZh } from "./sharedFolder/zh";
 import { usageAccountsZh } from "./usageAccounts/zh";
 
 /** Simplified Chinese Settings titles and labels. "会话" for thread, as in the message catalog. */
@@ -61,6 +62,7 @@ export const zh: PhraseCatalog = {
   ...serverListZh,
   ...storageReclaimZh,
   ...accountSwitcherZh,
+  ...sharedFolderZh,
   ...usageAccountsZh,
   ...handoffZh,
   ...iphoneZh,

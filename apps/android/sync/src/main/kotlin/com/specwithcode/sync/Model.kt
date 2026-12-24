@@ -92,6 +92,12 @@ data class MachineSummary(
     val deviceApprovalCode: String? = null,
     /** False when the machine waiting with [deviceApprovalCode] did not answer the last attempt. */
     val approvalReachable: Boolean = true,
+    /** The colour rows and chats show beside its name: the one picked for it, else its default. */
+    val color: com.specwithcode.wire.MachineColor? = null,
+    /** Not connected yet, inside the connecting grace: offline here only means "no socket yet". */
+    val isSettling: Boolean = false,
+    /** When the machine's thread list last finished catching up on this connection; null while offline. */
+    val caughtUpAt: Instant? = null,
 )
 
 // MARK: - Projects
@@ -130,11 +136,33 @@ data class ProjectSummary(
     val linkedMachineIds: List<String> = emptyList(),
     /** The machine that now runs this copy's coordinator, when it was handed off elsewhere. */
     val coordinatorElsewhereId: String? = null,
+    /** Its machine is still on its first attempt, inside the connecting grace: not shown as offline. */
+    val machineSettling: Boolean = false,
+    /**
+     * Persi's seat only: its machine is not connected and the attempt that would say whether it
+     * is reachable has not ended. True through the connecting grace and after it, and all the
+     * time the app is in the background. The seat is kept until then (1989).
+     */
+    val machineAwaiting: Boolean = false,
+    /** The linked project its copies share; null for an unlinked project. */
+    val logicalProjectId: String? = null,
+    /**
+     * Each copy's place in its repository (`groupingKey` lowercased, a newline, the folder inside
+     * the checkout). Navigation hints only: a matching remote never makes two projects members.
+     */
+    val repositoryPlaces: Map<ProjectRef, String> = emptyMap(),
+    /** An assistant that is not part of the linked Persi listed beside it, so its row says which machine it is on. */
+    val aideNotJoined: Boolean = false,
+    /** The colour of the row's machine: the one picked for it, else its default. */
+    val machineColor: com.specwithcode.wire.MachineColor? = null,
 ) {
     val id: ProjectRef get() = ref
 
     /** True for this project's row or any machine's copy of it. */
     fun contains(other: ProjectRef): Boolean = ref == other || members.any { it.ref == other }
+
+    /** Its machine is unreachable and past its first attempt, so rows say offline. */
+    val showsMachineOffline: Boolean get() = !machineOnline && !machineSettling
 }
 
 /** One machine's copy of a project linked across machines. */
@@ -149,7 +177,18 @@ data class ProjectMember(
     val isLinked: Boolean = true,
     /** The copy's folder on its machine, normalized. */
     val folder: String? = null,
-)
+    /** Only the linked roster names this copy: its machine's projects have never loaded. */
+    val isUnreached: Boolean = false,
+    /** The machine is still on its first attempt, inside the connecting grace. */
+    val machineSettling: Boolean = false,
+    /** A seat of Persi only; see [ProjectSummary.machineAwaiting]. */
+    val machineAwaiting: Boolean = false,
+    /** The colour of the copy's machine, when known. */
+    val machineColor: com.specwithcode.wire.MachineColor? = null,
+) {
+    /** Its machine is unreachable and past its first attempt, so it reads offline. */
+    val showsMachineOffline: Boolean get() = !machineOnline && !machineSettling
+}
 
 // MARK: - Threads
 
@@ -189,6 +228,12 @@ data class ThreadSummary(
      * when that is unknown or the thread has not failed; such a failure is never folded as old.
      */
     val failedAt: Instant? = null,
+    /** When the current step started, for the step timer; set while it works and waits on nothing else. */
+    val stepStartedAt: Instant? = null,
+    /** Started by its project's coordinator; listed under the project but not among the latest threads. */
+    val isCoordinatorWorker: Boolean = false,
+    /** Its machine is still on its first attempt, inside the connecting grace: not shown as offline. */
+    val machineSettling: Boolean = false,
 ) {
     val id: ThreadRef get() = ref
 
@@ -281,8 +326,16 @@ data class TranscriptRow(
     val receiptFailure: String? = null,
     val agentAttention: String? = null,
     val workerMessage: Boolean = false,
+    /** The person's words when the stored text carried a routing header or a voice note; the row already shows them. */
     val routedWords: String? = null,
+    /** A standalone progress reply ("Checking the worker status…"). Results only hides it in a coordinator. */
+    val progress: Boolean = false,
+    /** Why [receipt] exists, when it must always show as its notice rather than as a message. */
+    val receiptSource: ReceiptSource? = null,
 ) {
+    /** A notification summary or a server wake prompt is transport, never a message bubble. */
+    enum class ReceiptSource { Notification, Wake }
+
     sealed interface Kind {
         data class User(
             val text: String,
@@ -321,7 +374,8 @@ data class TranscriptRow(
         /** The agent asks to use apps, devices, machines or folders. One answer covers them all. */
         data class Access(val request: AccessRequestRow) : Kind
         data class Subagent(val title: String, val child: ThreadRef?, val isRunning: Boolean = false) : Kind
-        data class Error(val message: String) : Kind
+        /** [isUsageLimit] and [resetAt] (an ISO string) come from the provider failure; see [CoordinatorRecovery.limitMessage]. */
+        data class Error(val message: String, val isUsageLimit: Boolean = false, val resetAt: String? = null) : Kind
         data class Notice(val text: String) : Kind
 
         /** A turn's folded steps: "Worked · Ran 3 commands". */
@@ -457,9 +511,116 @@ data class ProjectSettingsDraft(
     val savedCoordinator: ModelChoice? = null,
     /** A newly chosen coordinator model; null leaves it as it is. */
     val pickedCoordinator: ModelChoice? = null,
+    /** The coordinator model and options saved on the machine, when one is set. */
+    val savedCoordinatorSelection: ModelSelection? = null,
+    /** With nothing saved: what the coordinator runs on now, its thread's model or the project default. */
+    val inheritedCoordinatorSelection: ModelSelection? = null,
+    /** A newly chosen coordinator model with its options; null leaves it as it is. */
+    val pickedCoordinatorSelection: ModelSelection? = null,
 ) {
     /** The coordinator model the screen shows as chosen. */
-    val selectedCoordinator: ModelChoice? get() = pickedCoordinator ?: savedCoordinator
+    val selectedCoordinator: ModelChoice? get() = pickedCoordinator ?: selectedChoice ?: savedCoordinator
+
+    /** The selection shown: the pick, else the saved one, else the inherited one. */
+    val coordinatorSelection: ModelSelection? get() = pickedCoordinatorSelection ?: savedCoordinatorSelection ?: inheritedCoordinatorSelection
+
+    /** The listed model [coordinatorSelection] names. */
+    val selectedChoice: ModelChoice? get() = coordinatorSelection?.let { selection -> coordinatorChoices.firstOrNull { it.matches(selection) } }
+
+    /** Picks another model; picking the saved or inherited one again clears the pick. */
+    fun pickCoordinatorModel(choice: ModelChoice): ProjectSettingsDraft {
+        if (selectedChoice?.id == choice.id) return this
+        val unchanged = (savedCoordinatorSelection ?: inheritedCoordinatorSelection)?.let(choice::matches) == true
+        return copy(pickedCoordinatorSelection = if (unchanged) null else choice.selection, pickedCoordinator = if (unchanged) null else choice)
+    }
+
+    /**
+     * A reload replaces the revision and catalog, but keeps a pending choice until the person
+     * saves or cancels. A lost success reply can mean the machine already applied the edit.
+     */
+    fun restoreCoordinatorEdit(edit: ModelSelection?): ProjectSettingsDraft {
+        edit ?: return this
+        val landed = ModelChoice.sameSelection(edit, savedCoordinatorSelection ?: inheritedCoordinatorSelection)
+        // The plain pick follows, so the screen and a save never fall back to an older model.
+        return copy(
+            pickedCoordinatorSelection = if (landed) null else edit,
+            pickedCoordinator = if (landed) null else coordinatorChoices.firstOrNull { it.matches(edit) },
+        )
+    }
+
+    /** Sets one of the coordinator model's options, keeping the person's other saved options as they are. */
+    fun setCoordinatorOption(id: String, value: com.specwithcode.wire.ModelOption.Value): ProjectSettingsDraft {
+        val selection = coordinatorSelection ?: return this
+        val traits = selectedChoice?.traits(selection) ?: return this
+        return restoreCoordinatorEdit(traits.setting(id, value).selection)
+    }
+
+    /**
+     * The coordinator model's options as the sheet shows them. Mirrors the coordinator's run
+     * selection: effort is capped at high and reads medium until one is chosen, and a thinking
+     * switch with no value reads on. Display only; nothing here is written back.
+     */
+    val coordinatorControls: List<ModelTraits.Control>
+        get() {
+            val selection = coordinatorSelection ?: return emptyList()
+            val traits = selectedChoice?.traits(selection) ?: return emptyList()
+            val controls = traits.controls.toMutableList()
+            val thinking = controls.indexOfFirst { it.id == "thinking" }
+            if (thinking >= 0 && controls[thinking].kind is ModelTraits.Control.Kind.Toggle && selection.option("thinking") == null) {
+                controls[thinking] = controls[thinking].copy(kind = ModelTraits.Control.Kind.Toggle(true))
+            }
+            val index = CoordinatorEffort.index(controls) ?: return controls
+            val select = controls[index].kind as? ModelTraits.Control.Kind.Select ?: return controls
+            val levels = select.choices.filter { CoordinatorEffort.rank(it) <= 4 }.ifEmpty { select.choices }
+            val saved = (selection.option(controls[index].id) as? com.specwithcode.wire.ModelOption.Value.Text)?.value
+            val value = if (saved != null) {
+                if (levels.any { it.id == saved }) saved else levels.maxByOrNull { CoordinatorEffort.rank(it) }?.id
+            } else {
+                levels.firstOrNull { CoordinatorEffort.rank(it) == 3 }?.id ?: levels.firstOrNull { it.id == select.current }?.id
+            }
+            controls[index] = controls[index].copy(kind = ModelTraits.Control.Kind.Select(levels, value))
+            return controls
+        }
+
+    /** Effort beside the model, the rest below, so long option lists do not push the machine picker off a short sheet. */
+    val coordinatorControlGroups: Pair<List<ModelTraits.Control>, List<ModelTraits.Control>>
+        get() {
+            val controls = coordinatorControls.toMutableList()
+            if (controls.size <= 2) return controls to emptyList()
+            val effort = CoordinatorEffort.index(controls) ?: return emptyList<ModelTraits.Control>() to controls
+            val primary = controls.removeAt(effort)
+            return listOf(primary) to controls
+        }
+}
+
+/** The provider-specific effort ladder in shared/effortLevel.ts. */
+internal object CoordinatorEffort {
+    private val ids = setOf("effort", "reasoning", "reasoningeffort", "thinking", "thinkinglevel", "thoughtlevel", "variant")
+
+    private fun key(text: String): String = text.lowercase().filter { it.isLetterOrDigit() }
+
+    fun rank(choice: ModelTraits.Choice): Int {
+        for (text in listOf(choice.id, choice.label)) {
+            when (key(text)) {
+                "off", "none", "no", "disabled", "disable", "zero" -> return 0
+                "minimal", "min", "minimum", "lowest", "verylow" -> return 1
+                "low" -> return 2
+                "medium", "med", "mid", "moderate", "normal", "balanced", "standard" -> return 3
+                "high" -> return 4
+                "xhigh", "extrahigh", "xhi", "veryhigh", "superhigh", "max", "maximum", "highest", "ultra" -> return 5
+            }
+        }
+        return Int.MAX_VALUE
+    }
+
+    fun index(controls: List<ModelTraits.Control>): Int? {
+        val candidates = controls.indices.filter { i ->
+            val kind = controls[i].kind as? ModelTraits.Control.Kind.Select ?: return@filter false
+            kind.choices.any { rank(it) != Int.MAX_VALUE }
+        }
+        return candidates.firstOrNull { key(controls[it].id) in ids }
+            ?: candidates.firstOrNull { i -> listOf("effort", "reasoning", "thinking", "thought").any { it in controls[i].label.lowercase() } }
+    }
 }
 
 enum class AppearancePreference(val label: String) {

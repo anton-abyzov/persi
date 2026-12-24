@@ -833,6 +833,7 @@ vi.mock("./ProjectWorkspaceSettings", () => ({
     <div data-settings-tab={props.initialTab} data-settings-row={props.initialRow ?? ""} />
   ),
 }));
+vi.mock("./SharedFolderNotice", () => ({ SharedFolderNotice: () => null }));
 vi.mock("../../studio/useProjectFolderHealth", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../studio/useProjectFolderHealth")>();
   return {

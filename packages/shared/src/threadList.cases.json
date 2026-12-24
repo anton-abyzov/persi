@@ -237,6 +237,25 @@
     { "title": "<Button> does not render in Safari", "markup": false },
     { "title": "Fix <div> overflow in the header", "markup": false },
     { "title": "<3 this layout", "markup": false },
-    { "title": "Plan this week of workouts", "markup": false }
+    { "title": "Plan this week of workouts", "markup": false },
+    {
+      "title": "Project context (mcp:9f2c) — current snapshot. These sections replace earlier values",
+      "markup": true
+    },
+    { "title": "Project context (mcp:9f2c) — changed sections. These", "markup": true },
+    { "title": "Project context (inventory)", "markup": true },
+    {
+      "title": "[Persi: the agent in thread \"thr_inventory\" sent this message, not the person",
+      "markup": true
+    },
+    { "title": "[Persi: this thread still shows the user a decision your earlier", "markup": true },
+    {
+      "title": "[Persi owner check, from project names, not the user's words: \"inventory\" is the",
+      "markup": true
+    },
+    { "title": "Project context (draft) is wrong", "markup": false },
+    { "title": "Project context for the parser", "markup": false },
+    { "title": "[Persi] notes on the chip", "markup": false },
+    { "title": "[Persi: my own note] keep this", "markup": false }
   ]
 }

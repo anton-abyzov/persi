@@ -34,6 +34,7 @@ import { anotherAccountKo } from "./anotherAccount/ko";
 import { serverListKo } from "./serverList/ko";
 import { storageReclaimKo } from "./storageReclaim/ko";
 import { accountSwitcherKo } from "./accountSwitcher/ko";
+import { sharedFolderKo } from "./sharedFolder/ko";
 import { usageAccountsKo } from "./usageAccounts/ko";
 
 /** Korean Settings titles and labels. "스레드" for thread, as in the message catalog. */
@@ -61,6 +62,7 @@ export const ko: PhraseCatalog = {
   ...serverListKo,
   ...storageReclaimKo,
   ...accountSwitcherKo,
+  ...sharedFolderKo,
   ...usageAccountsKo,
   ...handoffKo,
   ...iphoneKo,

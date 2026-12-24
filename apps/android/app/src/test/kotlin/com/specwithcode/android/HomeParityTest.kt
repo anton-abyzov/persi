@@ -2,7 +2,7 @@ package com.specwithcode.android
 
 import androidx.compose.ui.unit.dp
 import com.specwithcode.android.ui.home.OverviewUi
-import com.specwithcode.android.ui.home.SearchResults
+import com.specwithcode.sync.DrawerSearch
 import com.specwithcode.android.ui.home.ThreadGroups
 import com.specwithcode.android.ui.home.WeaveLayoutClass
 import com.specwithcode.android.ui.home.age
@@ -223,13 +223,13 @@ class HomeParityTest {
     @Test
     fun searchListsProjectsBeforeTypingThenNarrows() {
         val state = sampleState()
-        val empty = SearchResults.of("", state)
+        val empty = DrawerSearch.of("", state)
         assertTrue(empty.threads.isEmpty())
         assertEquals(state.projects.count { !it.archived && !it.isAutomated } + (if (state.aide != null) 1 else 0), empty.projects.size)
-        val release = SearchResults.of("release", state)
-        assertEquals(listOf("t-release"), release.threads.map { it.ref.threadId })
-        assertTrue(SearchResults.of("zzz-nothing", state).isEmpty)
-        val byProject = SearchResults.of("specweave", state)
+        val release = DrawerSearch.of("release", state)
+        assertEquals("t-release", release.threads.first().ref.threadId)
+        assertTrue(DrawerSearch.of("zzz-nothing", state).isEmpty)
+        val byProject = DrawerSearch.of("specweave", state)
         assertTrue(byProject.projects.any { it.ref.projectId == "specweave" })
     }
 
@@ -242,7 +242,7 @@ class HomeParityTest {
             thread("x", minutesAgo = 500).copy(projectRef = ProjectRef("office", "old")),
             thread("y", minutesAgo = 1).copy(projectRef = ProjectRef("office", "new")),
         )
-        assertEquals(listOf("percy", "pin", "new", "old"), SearchResults.of("", projects, threads).projects.map { it.ref.projectId })
+        assertEquals(listOf("percy", "pin", "new", "old"), DrawerSearch.of("", projects, threads).projects.map { it.ref.projectId })
     }
 
     @Test
@@ -252,7 +252,7 @@ class HomeParityTest {
         val old = (1..30).map { thread("old$it", minutesAgo = 600L + it, title = "Fix $it") }
         val newer = thread("new", minutesAgo = 1, title = "Fix now").copy(projectRef = other)
         val state = AppState(threadsByProject = linkedMapOf(app to old, other to listOf(newer)))
-        val found = SearchResults.of("fix", state).threads
+        val found = DrawerSearch.of("fix", state).threads
         assertEquals(30, found.size)
         assertEquals("new", found.first().ref.threadId)
     }

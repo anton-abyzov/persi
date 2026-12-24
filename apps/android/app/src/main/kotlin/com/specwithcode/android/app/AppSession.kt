@@ -8,6 +8,8 @@ import com.specwithcode.sync.AppearancePreference
 import com.specwithcode.sync.FixtureEngine
 import com.specwithcode.sync.FixtureLinkedState
 import com.specwithcode.sync.FixtureScenario
+import com.specwithcode.sync.MemoryPhonePreferences
+import com.specwithcode.sync.PhonePreferences
 import com.specwithcode.sync.TimelineDetail
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -121,6 +123,13 @@ sealed interface EngineMode {
 /** The model screens read, and how it is filled. */
 class AppSession(val model: AppModel, val mode: EngineMode, internal val scope: CoroutineScope) {
     val isSample: Boolean get() = mode is EngineMode.Sample
+
+    /**
+     * Sample data's phone choices (coordinator defaults, Persi's machine), kept in memory for as
+     * long as the session: the app's view model holds the session, so they outlive a rotation,
+     * and leaving sample data forgets them.
+     */
+    val samplePreferences: PhonePreferences by lazy { MemoryPhonePreferences() }
 }
 
 /**

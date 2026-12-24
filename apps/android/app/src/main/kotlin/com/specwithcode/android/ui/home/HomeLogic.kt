@@ -4,64 +4,17 @@ import com.specwithcode.sync.AppState
 import com.specwithcode.sync.CanonicalGroup
 import com.specwithcode.sync.CanonicalState
 import com.specwithcode.sync.MachineNickname
-import com.specwithcode.sync.ProjectKind
-import com.specwithcode.sync.ProjectRef
+import com.specwithcode.sync.MeaningQuery
 import com.specwithcode.sync.ProjectSummary
+import com.specwithcode.sync.ThreadContentMatch
+import com.specwithcode.sync.ThreadMeaningRank
+import com.specwithcode.sync.matchesExactly
 import com.specwithcode.sync.ProjectThreadSections
 import com.specwithcode.sync.ThreadSection
 import com.specwithcode.sync.ThreadStatusGroups
 import com.specwithcode.sync.ThreadSummary
 import java.time.Duration
 import java.time.Instant
-
-/** A case-insensitive match on a thread's title, agent, preview or project. */
-fun ThreadSummary.matches(needle: String): Boolean =
-    title.contains(needle, ignoreCase = true) ||
-        identity.label.contains(needle, ignoreCase = true) ||
-        preview?.contains(needle, ignoreCase = true) == true ||
-        projectTitle?.contains(needle, ignoreCase = true) == true
-
-/**
- * Drawer search, as the iPhone's `SearchResults`: every project before anything is typed (Persi
- * and pinned first, then the most recently active), and typing narrows projects and threads.
- */
-data class SearchResults(val projects: List<ProjectSummary>, val threads: List<ThreadSummary>) {
-    val isEmpty: Boolean get() = projects.isEmpty() && threads.isEmpty()
-
-    companion object {
-        fun of(query: String, projects: List<ProjectSummary>, threads: List<ThreadSummary>, threadLimit: Int = 30): SearchResults {
-            val needle = query.trim()
-            val listed = recentFirst(projects.filter { !it.archived && !it.isAutomated }, threads)
-            if (needle.isEmpty()) return SearchResults(listed, emptyList())
-            return SearchResults(
-                listed.filter { it.title.contains(needle, ignoreCase = true) },
-                threads.filter { it.matches(needle) }.take(threadLimit),
-            )
-        }
-
-        /** Searchable projects and threads in [state]: Persi, then projects; every thread once, most recent first across projects. */
-        fun of(query: String, state: AppState): SearchResults =
-            of(
-                query,
-                listOfNotNull(state.aide) + state.projects,
-                state.threadsByProject.values.flatten().distinctBy { it.ref }.sortedByDescending { it.activityAt },
-            )
-
-        private fun recentFirst(projects: List<ProjectSummary>, threads: List<ThreadSummary>): List<ProjectSummary> {
-            val latest = HashMap<ProjectRef, Instant>()
-            for (thread in threads) {
-                val ref = thread.projectRef ?: continue
-                latest[ref] = maxOf(latest[ref] ?: Instant.MIN, thread.activityAt)
-            }
-            fun rank(p: ProjectSummary) = if (p.kind == ProjectKind.Personal) 0 else if (p.isPinned) 1 else 2
-            // Only unpinned projects move by activity; a project linked across machines counts its newest copy.
-            fun active(p: ProjectSummary) = if (rank(p) < 2) Instant.MIN else (listOf(p.ref) + p.members.map { it.ref }).mapNotNull { latest[it] }.maxOrNull() ?: Instant.MIN
-            return projects.withIndex().sortedWith(
-                compareBy<IndexedValue<ProjectSummary>> { rank(it.value) }.thenByDescending { active(it.value) }.thenBy { it.index },
-            ).map { it.value }
-        }
-    }
-}
 
 /**
  * A project's threads in the shared status groups ([ThreadStatusGroups.ordered]), empty groups
@@ -74,9 +27,11 @@ data class ThreadGroups(val sections: List<ThreadSection>) {
     operator fun get(group: CanonicalGroup): List<ThreadSummary> = sections.firstOrNull { it.group == group }?.threads ?: emptyList()
 
     companion object {
-        fun of(threads: List<ThreadSummary>, query: String = ""): ThreadGroups {
+        /** The same finder as the drawer: exact matches, then matches by meaning or by what a machine found in them. */
+        fun of(threads: List<ThreadSummary>, query: String = "", content: List<ThreadContentMatch> = emptyList(), now: Instant = Instant.now()): ThreadGroups {
             val needle = query.trim()
-            return ThreadGroups(ProjectThreadSections.of(threads) { needle.isEmpty() || it.matches(needle) })
+            val meant = if (needle.isEmpty()) emptySet() else ThreadMeaningRank.rank(threads, MeaningQuery(needle, now), content).map { it.ref }.toSet()
+            return ThreadGroups(ProjectThreadSections.of(threads) { needle.isEmpty() || it.matchesExactly(needle) || it.ref in meant })
         }
     }
 }

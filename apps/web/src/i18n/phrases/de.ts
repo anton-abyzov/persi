@@ -34,6 +34,7 @@ import { anotherAccountDe } from "./anotherAccount/de";
 import { serverListDe } from "./serverList/de";
 import { storageReclaimDe } from "./storageReclaim/de";
 import { accountSwitcherDe } from "./accountSwitcher/de";
+import { sharedFolderDe } from "./sharedFolder/de";
 import { usageAccountsDe } from "./usageAccounts/de";
 
 /** German Settings titles and labels, informal "du", as in the message catalog. */
@@ -61,6 +62,7 @@ export const de: PhraseCatalog = {
   ...serverListDe,
   ...storageReclaimDe,
   ...accountSwitcherDe,
+  ...sharedFolderDe,
   ...usageAccountsDe,
   ...handoffDe,
   ...iphoneDe,

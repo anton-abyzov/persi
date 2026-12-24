@@ -362,8 +362,9 @@ describe("preview evaluation while another turn is queued", () => {
         for (let i = 0; i < 2; i++) {
           const held = yield* Effect.flip(evaluate);
           expect(held._tag).toBe("OrchestratorMcpFailure");
-          if (reason !== "checkout")
-            expect(held.message).not.toMatch(/payment|card details|allow once/i);
+          // Evaluation can never be allowed, so no hold may name that answer.
+          expect(held.message).not.toMatch(/allow once/i);
+          if (reason !== "checkout") expect(held.message).not.toMatch(/payment|card details/i);
         }
         expect(cards).toHaveLength(1);
         const card = cards[0]!;

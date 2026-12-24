@@ -30,7 +30,25 @@ object ShellSummaries {
         val providers: List<ServerProviderSummary> = emptyList(),
         /** The user's nickname for this machine, when one is set. */
         val nickname: String? = null,
+        /** Not connected yet, inside the connecting grace: its rows read as reached, not unknown. */
+        val settling: Boolean = false,
+        /** The pairing may operate the machine, so a Persi seat there can take sends. */
+        val canOperate: Boolean = true,
+        /**
+         * Not online, and the attempt that would say whether it is reachable has not ended. It
+         * outlasts [settling]: a linked Persi keeps its seat on this machine until then (see [AideLink]).
+         */
+        val awaiting: Boolean = false,
     ) {
+        /** Online, or still on its first attempt inside the grace. */
+        val reached: Boolean get() = online || settling
+
+        /** Settling only while not online. */
+        val isSettling: Boolean get() = !online && settling
+
+        /** Awaiting only while not online; a machine inside its grace is awaiting too. */
+        val isAwaiting: Boolean get() = !online && (settling || awaiting)
+
         val displayName: String
             get() = MachineNickname.resolve(environmentId, label, nickname?.let { mapOf(environmentId to it) } ?: emptyMap())
     }
@@ -40,7 +58,27 @@ object ShellSummaries {
         val projects: List<ProjectSummary>,
         val threadsByProject: Map<ProjectRef, List<ThreadSummary>>,
         val recentThreads: List<ThreadSummary>,
+        /**
+         * Persi's rows, [aide] first: one for the seats machines linked, then one per assistant
+         * that is not linked, by machine name (see [AideLink]).
+         */
+        val aideSeats: List<ProjectSummary> = emptyList(),
+        /** The seat each linked Persi talks to, by link id, once it is online. */
+        val aideTalk: Map<String, ProjectRef> = emptyMap(),
     )
+
+    /** The projects whose threads a machine contributes. */
+    internal sealed interface ProjectFilter {
+        fun includes(projectId: String): Boolean
+
+        data class Excluding(val ids: Set<String>) : ProjectFilter {
+            override fun includes(projectId: String) = projectId !in ids
+        }
+
+        data class Only(val ids: Set<String>) : ProjectFilter {
+            override fun includes(projectId: String) = projectId in ids
+        }
+    }
 
     const val RECENT_LIMIT = 30
 
@@ -67,14 +105,19 @@ object ShellSummaries {
             val listed: Set<String>,
             val names: Map<String, String> = emptyMap(),
             val nicknames: Map<String, String> = emptyMap(),
+            val colors: Map<String, com.specwithcode.wire.MachineColor> = emptyMap(),
+            val settling: Boolean = false,
             /** The clock's minute: a snooze ending, a receipt expiring or a run going quiet changes a state with no shell change. */
             val minute: Long = 0,
+            /** Which projects' threads the machine contributes. */
+            val filter: ProjectFilter? = null,
         ) {
             fun matches(other: TopLevelKey): Boolean =
                 snapshot === other.snapshot && environmentId == other.environmentId && label == other.label &&
                     online == other.online && lastSeenAt == other.lastSeenAt && includeAide == other.includeAide &&
                     providers == other.providers && directory == other.directory && listed == other.listed &&
-                    names == other.names && nicknames == other.nicknames && minute == other.minute
+                    names == other.names && nicknames == other.nicknames && colors == other.colors && settling == other.settling &&
+                    minute == other.minute && filter == other.filter
         }
 
         /** [until]: when rows made with no new shell may next change with time alone; null when they will not. */
@@ -122,6 +165,7 @@ object ShellSummaries {
      * there still shows its name. [nicknames] are the user's nicknames by environment id.
      * [home] are the machines whose projects are listed, as the desktop lists its own machine's
      * (see [listedMachines]); empty lists every machine.
+     * [colors] are each known machine's colour by environment id.
      * [includeAide] false hides Persi: no `aide`, and its chats are left out of recents and `threadsByProject`.
      * [cache] reuses unchanged machines' thread rows; the output is the same with or without it.
      * [now] is the clock thread states are judged by (snoozes, receipts, quiet runs).
@@ -134,6 +178,8 @@ object ShellSummaries {
         nicknames: Map<String, String> = emptyMap(),
         home: Set<String> = emptySet(),
         now: Instant = Instant.now(),
+        colors: Map<String, com.specwithcode.wire.MachineColor> = emptyMap(),
+        aideChoice: AideLink.Choice = AideLink.Choice(),
     ): Output {
         val withNames = machines.map { if (it.nickname == null && nicknames[it.environmentId] != null) it.copy(nickname = nicknames[it.environmentId]) else it }
         val known = withNames.sortedBy { it.environmentId }
@@ -147,45 +193,96 @@ object ShellSummaries {
             .mapNotNull { it.projectOrder }.firstOrNull { it.pinned.isNotEmpty() || it.unpinned.isNotEmpty() }
         // Every known machine still names threads that run on it.
         val directory = known.associateBy { it.environmentId }
-        val listed = if (cache == null) {
-            ordered.flatMap { m -> (m.snapshot?.threads ?: emptyList()).map { "${m.environmentId}/${it.id}" } }.toSet()
-        } else {
-            cache.retain(directory.keys)
-            ordered.flatMap { cache.listedIds(it) }.toSet()
+        cache?.retain(directory.keys)
+
+        // A standalone registration on a home machine may be the reason we never list its
+        // linked counterpart. Include just those already-synced linked projects, never the
+        // peer's unrelated work.
+        val places = ordered.flatMap { machine ->
+            (machine.snapshot?.projects ?: emptyList()).mapNotNull { project ->
+                if (project.deletedAt != null || project.isAutomated || project.isPersonal || project.isArchived ||
+                    project.workspaceSettings?.logicalProject != null
+                ) {
+                    null
+                } else {
+                    repositoryPlace(project)
+                }
+            }
+        }.toSet()
+        // Match a link once, then follow its identity: a sibling may not have resolved the root
+        // of its checkout yet.
+        fun linkedId(project: ProjectShell, machine: Machine): String? {
+            if (project.deletedAt != null || project.isAutomated || project.isPersonal || project.isArchived ||
+                isScratch(project, machine.scratchWorkspaceRoot)
+            ) {
+                return null
+            }
+            return project.workspaceSettings?.logicalProject?.id
+        }
+        val links = mutableSetOf<String>()
+        if (places.isNotEmpty()) {
+            for (machine in known) for (project in machine.snapshot?.projects ?: emptyList()) {
+                val id = linkedId(project, machine) ?: continue
+                val place = repositoryPlace(project) ?: continue
+                if (place in places) links += id
+            }
+        }
+        data class Visible(val machine: Machine, val projects: List<ProjectShell>, val filter: ProjectFilter)
+        val visible = mutableListOf<Visible>()
+        val listed = mutableSetOf<String>()
+        for (machine in known) {
+            val snapshot = machine.snapshot ?: continue
+            if (machine.environmentId in listedIds) {
+                val personalIds = if (includeAide) emptySet() else snapshot.projects.filter { it.isPersonal }.map { it.id }.toSet()
+                visible += Visible(machine, snapshot.projects, ProjectFilter.Excluding(personalIds))
+                // Every listed machine's thread counts, so a handoff to it hides its source.
+                listed += cache?.listedIds(machine) ?: snapshot.threads.map { "${machine.environmentId}/${it.id}" }
+            } else {
+                if (links.isEmpty()) continue
+                val projects = snapshot.projects.filter { project -> linkedId(project, machine)?.let { it in links } == true }
+                if (projects.isEmpty()) continue
+                val filter = ProjectFilter.Only(projects.map { it.id }.toSet())
+                visible += Visible(machine, projects, filter)
+                for (thread in snapshot.threads) if (filter.includes(thread.projectId)) listed += "${machine.environmentId}/${thread.id}"
+            }
         }
         val directoryInfo = if (cache == null) emptyMap() else {
-            directory.mapValues { (_, m) -> Cache.MachineInfo(m.displayName, m.online, m.lastSeenAt) }
+            directory.mapValues { (_, m) -> Cache.MachineInfo(m.displayName, m.reached, m.lastSeenAt) }
         }
-        val aides = mutableListOf<ProjectSummary>()
+        val seats = mutableListOf<AideLink.Seat>()
         val copies = mutableListOf<LinkedCopy>()
         val threadsByProject = LinkedHashMap<ProjectRef, List<ThreadSummary>>()
         val all = mutableListOf<ThreadSummary>()
 
-        for (machine in ordered) {
+        for ((machine, records, filter) in visible) {
             val snapshot = machine.snapshot ?: continue
-            val personalIds = snapshot.projects.filter { it.isPersonal }.map { it.id }.toSet()
-            val compute = { topLevelThreads(machine, directory, listed, names, nicknames, now) { includeAide || it !in personalIds } }
+            val compute = { topLevelThreads(machine, directory, listed, names, nicknames, now, colors) { filter.includes(it) } }
             val byProject = if (cache == null) compute() else {
                 val key = Cache.TopLevelKey(
                     snapshot, machine.environmentId, machine.label, machine.online, machine.lastSeenAt, machine.providers,
-                    includeAide, directoryInfo, listed, names, nicknames, now.epochSecond / 60,
+                    includeAide, directoryInfo, listed, names, nicknames, colors, machine.isSettling, now.epochSecond / 60, filter,
                 )
                 // An unreachable machine's threads read Unknown or Resolved whatever the time.
-                val until = { if (machine.online) ThreadStatusEngine.nextChange(snapshot.threads, now) else null }
+                val until = { if (machine.reached) ThreadStatusEngine.nextChange(snapshot.threads, now) else null }
                 cache.topLevel(key, now, until, compute)
             }
             byProject.values.forEach { all += it }
-            for (project in snapshot.projects) {
+            for (project in records) {
                 if (project.deletedAt != null) continue
                 if (project.isPersonal && !includeAide) continue
                 val ref = ProjectRef(machine.environmentId, project.id)
                 val threads = sortThreads(byProject[project.id] ?: emptyList())
                 threadsByProject[ref] = threads
-                var summary = projectSummary(project, machine.environmentId, machine.displayName, machine.online, threads)
+                var summary = projectSummary(project, machine.environmentId, machine.displayName, machine.online, threads, machine.isSettling, colors[machine.environmentId])
                 when {
-                    project.isPersonal -> aides += summary
+                    project.isPersonal -> {
+                        summary = summary.copy(machineAwaiting = machine.isAwaiting)
+                        seats += AideLink.Seat(project, summary, threads, machine.lastSeenAt, machine.canOperate, listed = true)
+                    }
+                    // Its chats are listed under recents; the project is never a row, as on the web.
                     isScratch(project, machine.scratchWorkspaceRoot) -> Unit
                     else -> {
+                        // The desktop reads pins from the same one order it arranges by.
                         summary = summary.copy(
                             isPinned = ProjectPinning.isPinned(project, machine.environmentId, mainOrder?.let { listOf(it) } ?: orders),
                         )
@@ -194,30 +291,37 @@ object ShellSummaries {
                 }
             }
         }
-        // A machine the desktop does not list may still hold Persi. Those machines are searched
-        // after the listed ones, so the phone never offers to set up a second Persi.
-        if (includeAide && aides.isEmpty()) {
+        // A machine the desktop does not list (another person's home Mac, a worker no project
+        // links to) may still hold Persi. Those machines are searched too, after the listed
+        // ones, so the phone never offers to set up a second Persi and a linked seat there joins its row.
+        if (includeAide) {
             for (machine in known) {
                 if (machine.environmentId in listedIds) continue
                 val snapshot = machine.snapshot ?: continue
                 val personalIds = snapshot.projects.filter { it.isPersonal && it.deletedAt == null }.map { it.id }.toSet()
                 if (personalIds.isEmpty()) continue
-                val byProject = topLevelThreads(machine, directory, listed, names, nicknames, now) { it in personalIds }
+                val byProject = topLevelThreads(machine, directory, listed, names, nicknames, now, colors) { it in personalIds }
                 for (project in snapshot.projects) {
                     if (project.id !in personalIds) continue
-                    val ref = ProjectRef(machine.environmentId, project.id)
                     val threads = sortThreads(byProject[project.id] ?: emptyList())
-                    threadsByProject[ref] = threads
-                    all += threads
-                    aides += projectSummary(project, machine.environmentId, machine.displayName, machine.online, threads)
+                    val summary = projectSummary(project, machine.environmentId, machine.displayName, machine.online, threads, machine.isSettling, colors[machine.environmentId])
+                        .copy(machineAwaiting = machine.isAwaiting)
+                    seats += AideLink.Seat(project, summary, threads, machine.lastSeenAt, machine.canOperate, listed = false)
                 }
             }
         }
-        val aide = aides.firstOrNull { !it.archived } ?: aides.firstOrNull()
+        // Linked seats are one Persi; the rest keep a row each (see [AideLink]).
+        val percy = AideLink.rows(seats, known, aideChoice)
+        for ((ref, threads) in percy.threads) threadsByProject[ref] = threads
+        // A shown seat on a machine the desktop does not list brings its chats along.
+        for (seat in seats) if (!seat.listed && percy.threads[seat.ref] != null) all += seat.threads
 
         val projects = mutableListOf<ProjectSummary>()
         val ranks = HashMap<ProjectRef, ProjectOrdering.Rank>()
+        val unreached = known.filter { it.snapshot == null }.associateBy { it.environmentId }
         for (group in sameProjectGroups(copies)) {
+            // A linked project is one row under its logical key alone, apart from unlinked
+            // checkouts of its repository.
             val linked = group.filter { it.project.workspaceSettings?.logicalProject != null }
             val rank = ProjectOrdering.rank(
                 (linked.ifEmpty { group }).flatMap { it.keys },
@@ -229,7 +333,7 @@ object ShellSummaries {
                 ranks[group[0].summary.ref] = rank
                 continue
             }
-            val (summary, threads) = merge(group)
+            val (summary, threads) = merge(group, unreached, colors)
             projects += summary
             ranks[summary.ref] = rank
             for (member in group) threadsByProject[member.summary.ref] = threads
@@ -242,10 +346,11 @@ object ShellSummaries {
             if (order != 0) return@sortWith order
             compareValuesBy(a, b, { it.ref.environmentId }, { it.ref.projectId })
         }
-        val recent = all.sortedWith(
+        // A coordinator's workers are listed under their project, not among the latest threads.
+        val recent = all.filter { !it.isCoordinatorWorker }.sortedWith(
             compareByDescending<ThreadSummary> { it.activityAt }.thenBy { it.ref.environmentId }.thenBy { it.ref.threadId },
         ).take(RECENT_LIMIT)
-        return Output(aide, projects, threadsByProject, recent)
+        return Output(percy.aide, projects, threadsByProject, recent, percy.rows, percy.talk)
     }
 
     internal fun topLevelThreads(
@@ -255,6 +360,7 @@ object ShellSummaries {
         names: Map<String, String> = emptyMap(),
         nicknames: Map<String, String> = emptyMap(),
         now: Instant = Instant.now(),
+        colors: Map<String, com.specwithcode.wire.MachineColor> = emptyMap(),
         include: (String) -> Boolean,
     ): Map<String, List<ThreadSummary>> {
         val snapshot = machine.snapshot ?: return emptyMap()
@@ -270,7 +376,8 @@ object ShellSummaries {
         val states = ThreadStatusEngine.classifyRows(
             shells = snapshot.threads,
             environmentId = machine.environmentId,
-            online = machine.online,
+            // A machine still on its first attempt is not offline yet.
+            online = machine.reached,
             projects = snapshot.projects.map { ThreadStatusEngine.Project(it.id, it.coordinatorThreadId.takeIf { id -> id.isNotEmpty() }) },
             listed = shown.map { it.id },
             now = now,
@@ -278,7 +385,11 @@ object ShellSummaries {
         val byProject = LinkedHashMap<String, MutableList<ThreadSummary>>()
         for (thread in shown) {
             val summary = threadSummary(thread, machine.environmentId, titles[thread.projectId], machine.displayName, machine.online, machine.providers, states[thread.id], now)
-                .copy(placement = placement(thread, machine, directory, names, nicknames))
+                .copy(
+                    machineSettling = machine.isSettling,
+                    placement = placement(thread, machine, directory, names, nicknames, colors),
+                    isCoordinatorWorker = isCoordinatorWorker(thread, coordinatorIds),
+                )
             byProject.getOrPut(thread.projectId) { mutableListOf() } += summary
         }
         return byProject
@@ -291,6 +402,7 @@ object ShellSummaries {
         directory: Map<String, Machine>,
         names: Map<String, String> = emptyMap(),
         nicknames: Map<String, String> = emptyMap(),
+        colors: Map<String, com.specwithcode.wire.MachineColor> = emptyMap(),
     ): ThreadPlacement {
         fun name(id: String, reported: String? = null): String =
             directory[id]?.displayName ?: MachineNickname.known(id, names[id] ?: reported.orEmpty(), nicknames) ?: "Another machine"
@@ -299,13 +411,19 @@ object ShellSummaries {
         val execution = thread.executionMachineId ?: handoff?.environmentId ?: owner
         val executionName = name(execution, thread.executionMachineLabel ?: handoff?.machineLabel)
         val unknown = when {
-            !machine.online -> ThreadPlacement.Unknown(machine.displayName, machine.lastSeenAt)
+            !machine.reached -> ThreadPlacement.Unknown(machine.displayName, machine.lastSeenAt)
             thread.executionState == ExecutionState.Unknown ||
-                (execution != machine.environmentId && directory[execution]?.online == false) ->
+                (execution != machine.environmentId && directory[execution]?.reached == false) ->
                 ThreadPlacement.Unknown(executionName, directory[execution]?.lastSeenAt ?: thread.executionLastSeenAt)
             else -> null
         }
-        return ThreadPlacement(owner = name(owner), runsOn = if (execution == owner) null else executionName, unknown = unknown)
+        return ThreadPlacement(
+            owner = name(owner),
+            runsOn = if (execution == owner) null else executionName,
+            unknown = unknown,
+            ownerColor = colors[owner],
+            runsOnColor = if (execution == owner) null else colors[execution],
+        )
     }
 
     /**
@@ -347,7 +465,10 @@ object ShellSummaries {
         val threads: List<ThreadSummary>,
         val lastSeenAt: Instant?,
         val keys: List<String> = emptyList(),
-    )
+    ) : CoordinatorCandidate {
+        override val candidateKey: String get() = "${summary.ref.environmentId}:${summary.ref.projectId}"
+        override val candidateBinding: com.specwithcode.wire.CoordinatorBinding? get() = project.workspaceSettings?.coordinatorBinding
+    }
 
     internal fun sameProjectKeys(project: ProjectShell, environmentId: String): List<String> {
         val keys = mutableListOf<String>()
@@ -423,12 +544,31 @@ object ShellSummaries {
         return successor.environmentId.takeIf { it != copy.summary.ref.environmentId }
     }
 
-    /** The active coordinator with the highest epoch among linked copies. */
-    internal fun activeCoordinator(copies: List<LinkedCopy>): LinkedCopy? = copies
-        .filter { it.project.workspaceSettings?.coordinatorBinding?.state == CoordinatorBindingState.Active }
-        .maxByOrNull { it.project.workspaceSettings?.coordinatorBinding?.epoch ?: 0 }
+    /** The coordinator named by the link, with the desktop's tie-breaks (see [LinkedProjectResolver.coordinators]). */
+    internal fun activeCoordinator(copies: List<LinkedCopy>): LinkedCopy? = LinkedProjectResolver.coordinator(copies)
 
-    internal fun merge(copies: List<LinkedCopy>): Pair<ProjectSummary, List<ThreadSummary>> {
+    /**
+     * Where a project sits in its repository: the origin and the folder inside the checkout,
+     * never just the name. A fork, another subfolder or a checkout of unknown depth stays
+     * separate. Null without an identity or when the folder is outside the checkout.
+     */
+    fun repositoryPlace(project: ProjectShell): String? {
+        val repo = project.repositoryIdentity ?: return null
+        val root = repo.rootPath ?: return null
+        if (repo.groupingKey.isEmpty()) return null
+        fun normalized(path: String) = ProjectPinning.normalizePath(path).replace('\\', '/')
+        val base = normalized(root)
+        val folder = normalized(project.workspaceRoot)
+        val prefix = if (base.endsWith("/")) base else "$base/"
+        if (base.isEmpty() || !(folder == base || folder.startsWith(prefix))) return null
+        return repo.groupingKey.lowercase() + "\n" + (if (folder == base) "" else folder.drop(prefix.length))
+    }
+
+    internal fun merge(
+        copies: List<LinkedCopy>,
+        unreached: Map<String, Machine> = emptyMap(),
+        colors: Map<String, com.specwithcode.wire.MachineColor> = emptyMap(),
+    ): Pair<ProjectSummary, List<ThreadSummary>> {
         val logicalIds = copies.mapNotNull { it.project.workspaceSettings?.logicalProject?.id }
         val counts = logicalIds.groupingBy { it }.eachCount()
         val most = counts.values.maxOrNull()
@@ -448,14 +588,36 @@ object ShellSummaries {
                 isCoordinator = copy.summary.ref == coordinator?.summary?.ref,
                 isLinked = logicalId != null && copy.project.workspaceSettings?.logicalProject?.id == logicalId,
                 folder = ProjectPinning.normalizePath(copy.project.workspaceRoot),
+                machineSettling = copy.summary.machineSettling,
+                machineColor = copy.summary.machineColor,
             )
+        }.toMutableList()
+        // A linked copy on a machine whose projects never loaded: only the link names it.
+        val represented = members.map { it.ref.environmentId }.toMutableSet()
+        for (copy in linkedCopies) {
+            for (entry in copy.project.workspaceSettings?.logicalProject?.members ?: emptyList()) {
+                val machine = unreached[entry.environmentId] ?: continue
+                if (!represented.add(entry.environmentId)) continue
+                members += ProjectMember(
+                    ref = ProjectRef(entry.environmentId, entry.projectId),
+                    machineLabel = machine.displayName,
+                    machineOnline = false,
+                    isUnreached = true,
+                    machineSettling = machine.isSettling,
+                    machineColor = colors[entry.environmentId],
+                )
+            }
         }
         val here = primary.summary.ref.environmentId
+        val named = mutableSetOf(here)
         val summary = primary.summary.copy(
             title = groupLabel(copies, primary, logicalId),
             members = members,
-            linkedMachineIds = (primary.project.workspaceSettings?.logicalProject?.members ?: emptyList())
-                .map { it.environmentId }.filter { it != here }.distinct(),
+            logicalProjectId = logicalId,
+            repositoryPlaces = copies.fold(emptyMap()) { places, copy -> copy.summary.repositoryPlaces + places },
+            // Every linked copy's members, so a machine this phone never loaded counts.
+            linkedMachineIds = linkedCopies.flatMap { it.project.workspaceSettings?.logicalProject?.members ?: emptyList() }
+                .map { it.environmentId }.filter { named.add(it) },
             coordinatorElsewhereId = coordinatorElsewhere(primary, copies),
             isPinned = copies.any { it.summary.isPinned },
             archived = live.isEmpty(),
@@ -537,16 +699,18 @@ object ShellSummaries {
             }
             CanonicalState.Working, CanonicalState.Waiting -> {
                 ThreadAttention.dependencyWait(thread)?.let { return it }
-                thread.activeWork?.label?.takeIf { it.isNotEmpty() }?.let { return oneLine(it) }
+                // The step in plain words; its label is a command line or a prompt.
+                thread.activeWork?.let { return it.phrase }
             }
-            CanonicalState.Failed -> thread.lastError?.takeIf { it.isNotEmpty() }?.let { return oneLine(it) }
+            CanonicalState.Failed -> thread.lastError?.let(::oneLine)?.takeIf { it.isNotEmpty() }?.let { return it }
             else -> {
                 if ((thread.heldQueuedCount ?: 0) > 0) return "Queue held"
                 ThreadAttention.dependencyWait(thread)?.let { return it }
             }
         }
         thread.latestVisibleMessage?.text?.takeIf { it.isNotEmpty() }?.let { return oneLine(it) }
-        thread.reportedBlocker?.takeIf { it.isNotEmpty() }?.let { return oneLine(it) }
+        // "None" and the like report no blocker, so they say nothing under the title.
+        thread.reportedBlocker?.takeIf { it.isNotEmpty() && !ThreadAttention.isNoBlockerText(it) }?.let { return oneLine(it) }
         return null
     }
 
@@ -576,7 +740,7 @@ object ShellSummaries {
             ref = ThreadRef(environmentId, thread.id),
             projectRef = ProjectRef(environmentId, thread.projectId),
             projectTitle = projectTitle,
-            title = title.ifEmpty { "New thread" },
+            title = ThreadTitle.shown(title),
             state = canonical,
             preview = preview(thread, canonical),
             updatedAt = thread.updatedAt,
@@ -589,19 +753,30 @@ object ShellSummaries {
             activityAt = activityAt,
             identity = ThreadIdentity.from(thread.modelIdentity?.current ?: thread.modelSelection, providers),
             waitReason = ThreadAttention.dependencyWait(thread),
-            asksForAccess = thread.pendingRuntimeRequest?.isAccessRequest == true,
+            // Only a request still waiting on the person: a resolved thread keeps its old one on record.
+            asksForAccess = canonical == CanonicalState.NeedsYou && thread.pendingRuntimeRequest?.isAccessRequest == true,
             modelSelection = thread.modelSelection,
             runtimeMode = RuntimeModeChoice.fromRaw(thread.runtimeMode.rawValue),
             latestRunStartedAt = thread.latestRunStartedAt,
             failedAt = if (canonical.group == CanonicalGroup.Failed) row.failedAt else null,
+            stepStartedAt = if (canonical == CanonicalState.Working && ThreadAttention.dependencyWait(thread) == null) thread.activeWork?.startedAt else null,
         )
     }
 
     // Projects
 
-    fun projectSummary(project: ProjectShell, environmentId: String, machineLabel: String, machineOnline: Boolean, threads: List<ThreadSummary>): ProjectSummary {
+    fun projectSummary(
+        project: ProjectShell,
+        environmentId: String,
+        machineLabel: String,
+        machineOnline: Boolean,
+        threads: List<ThreadSummary>,
+        machineSettling: Boolean = false,
+        machineColor: com.specwithcode.wire.MachineColor? = null,
+    ): ProjectSummary {
         val personal = project.isPersonal
         val title = project.displayTitle.trim()
+        val ref = ProjectRef(environmentId, project.id)
         return ProjectSummary(
             ref = ProjectRef(environmentId, project.id),
             title = title.ifEmpty { if (personal) "Persi" else "Project" },
@@ -615,6 +790,9 @@ object ShellSummaries {
             workingCount = ThreadActivityCounts.of(threads).working,
             waitingCount = ThreadActivityCounts.of(threads).waiting,
             hasUnread = threads.any { it.isUnread },
+            machineSettling = machineSettling,
+            repositoryPlaces = repositoryPlace(project)?.let { mapOf(ref to it) } ?: emptyMap(),
+            machineColor = machineColor,
         )
     }
 
@@ -628,7 +806,9 @@ object ShellSummaries {
     internal fun oneLine(text: String, limit: Int = 240): String {
         val collapsed = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
         if (collapsed.length <= limit) return collapsed
-        return collapsed.take(limit).trim() + "…"
+        // Never cut a surrogate pair in half.
+        val end = if (collapsed[limit - 1].isHighSurrogate()) limit - 1 else limit
+        return collapsed.take(end).trim() + "…"
     }
 }
 

@@ -39,6 +39,30 @@ list.
   server serves stays one account, whoever signs in: use the desktop app there
   for several accounts.
 
+### Two accounts on one project folder
+
+Both accounts can add the same folder as a project. Their threads then work in
+the same checkout, so changes and commits of the two can mix. When a project's
+folder is, holds or sits inside a project of another account on this computer,
+the project page says so once, in both accounts:
+
+- **Use worktrees for this project** turns on **Use worktrees** for this
+  project: each new thread gets its own branch and worktree. Threads that
+  already exist stay in the folder.
+- **Keep sharing the folder** keeps new threads in the folder.
+
+Either choice is saved as the project's own **Use worktrees** setting, and the
+notice does not return. A project that already has its own **Use worktrees**
+setting, or a `specweave-studio.json` that sets it, never shows the notice. That
+setting's row in the project's settings also says when another account uses
+the folder.
+
+Each account tells the others which folders it uses within a minute of a
+project being added, moved or removed, and of another account being added. An
+open project page checks again every few minutes while another account has not
+told yet; otherwise the notice shows the next time you open the project. An
+account taken off the menu no longer counts.
+
 Know the limits before you add an account:
 
 - **The accounts are not protected from each other.** They all run as your OS

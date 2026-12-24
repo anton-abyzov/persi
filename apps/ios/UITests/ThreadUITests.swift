@@ -58,7 +58,7 @@ final class ThreadUITests: SWCUITestCase {
     waitForGone(button("Stop reply"), "Stop should end the run")
     waitFor(element(containing: "Stopped"), "A stop notice should appear")
     XCTAssertTrue(waitUntil { self.composer.placeholderValue == "Message…" }, "The composer should leave queue mode: \(composer.placeholderValue ?? "nil")")
-    XCTAssertTrue(button("Send").exists)
+    XCTAssertTrue(button("Dictate").exists, "With nothing to send, the mic stands where Send was")
     attachScreenshot("Stopped")
   }
 }

@@ -871,6 +871,11 @@ export function replacedMachineRecords(input: {
   /** This account's Connect list, by environment id; null while it is not complete. */
   readonly connect: ReadonlyMap<string, ConnectListedMachine> | null;
   readonly primaryEnvironmentId: string | null;
+  /**
+   * This computer's servers in its other Persi accounts. Same computer name, maybe offline,
+   * but never an old record of this one.
+   */
+  readonly sameComputerAccounts?: ReadonlyMap<string, string>;
 }): ReadonlyMap<string, string> {
   const replaced = new Map<string, string>();
   if (input.fleet === null || input.connect === null || input.connect.size === 0) return replaced;
@@ -893,6 +898,7 @@ export function replacedMachineRecords(input: {
   for (const record of input.saved) {
     const id = record.environmentId;
     if (id === input.primaryEnvironmentId || record.connected) continue;
+    if (input.sameComputerAccounts?.has(id) === true) continue;
     if (fleetIds.has(id) || input.connect.has(id) || record.label.trim() === "") continue;
     const others = [...(byName.get(computerNameKey(record.label)) ?? [])].filter(
       (other) => other !== id,

@@ -34,7 +34,7 @@ fun PercySetupRow(state: AppState, engine: AppEngine, scope: CoroutineScope, onO
     var error by remember { mutableStateOf<String?>(null) }
     if (!offersPercySetup(state) && !working) return
     Banner(
-        error ?: "Persi is your personal assistant. It answers questions and starts work in your projects.",
+        error ?: RootEmpty.setUpMessage(state.machines),
         if (error != null) Tone.Fail else Tone.Accent,
         Modifier.padding(vertical = WeaveSpacing.s2).testTag("home.setUpPercy"),
         title = "Set up Persi",

@@ -6,6 +6,7 @@ import {
   ComputerUseToolError,
   EnvironmentId,
   ProviderInstanceId,
+  type RuntimeMode,
   ThreadId,
 } from "@specweave-studio/contracts";
 import { TEAM_RULES_NONE } from "@specweave-studio/shared/teamRules";
@@ -23,6 +24,7 @@ import { TeamRules, teamRulesOf } from "../../../teamRules/TeamRules.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import type { AccessRequestCardInput } from "../../OrchestratorMcpService.ts";
 
@@ -85,7 +87,16 @@ const harness = (input: {
   readonly onScreenshot?: () => Effect.Effect<void>;
   readonly delivery?: ComputerUseActionResult["delivery"];
   readonly backgroundFieldSelected?: boolean;
+  /**
+   * The calling thread's modes, read on every call; a test may change them
+   * between calls. Not Full access by default, so the cards these tests pin
+   * are the ones a supervised thread sees.
+   */
+  readonly modes?: { runtimeMode: RuntimeMode; interactionMode?: "default" | "plan" };
+  /** The name the desktop app reports for an app the agent named; the same name by default. */
+  readonly appInfoName?: (name: string) => string;
 }) => {
+  const modes = input.modes ?? { runtimeMode: "auto" as RuntimeMode };
   AccessGate.clearAppSubjectCache();
   ComputerHandlers.clearComputerHandlerState();
   const actions: Array<ComputerUseAction> = [];
@@ -96,7 +107,17 @@ const harness = (input: {
   const frontmost = () => frontmostQueue[Math.min(answeredCards, frontmostQueue.length - 1)]!;
   const layer = McpHttpServer.layerComputerToolkit.pipe(
     Layer.provideMerge(McpServer.McpServer.layer),
-    Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
+    Layer.provideMerge(
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: (id) =>
+          Effect.sync(() =>
+            McpToolAccessTestkit.liveThreadShell(id, {
+              runtimeMode: modes.runtimeMode,
+              interactionMode: modes.interactionMode ?? "default",
+            }),
+          ),
+      }),
+    ),
     Layer.provideMerge(McpToolAccessTestkit.noProjectsLayer),
     Layer.provideMerge(
       Layer.mock(ComputerUseBroker.ComputerUseBroker)({
@@ -113,11 +134,12 @@ const harness = (input: {
                 : { backgroundFieldSelected: input.backgroundFieldSelected }),
             };
             if (action.kind === "appInfo") {
+              const name = input.resolvedName ?? (input.appInfoName ?? ((n) => n))(action.application);
               return Effect.succeed({
                 ...front,
                 application: {
-                  name: input.resolvedName ?? action.application,
-                  bundleId: action.bundleId ?? bundleOf(input.resolvedName ?? action.application),
+                  name,
+                  bundleId: action.bundleId ?? bundleOf(name),
                   ...(input.resolvedDisplayName === undefined
                     ? {}
                     : { displayName: input.resolvedDisplayName }),
@@ -125,9 +147,10 @@ const harness = (input: {
               });
             }
             if (action.kind === "appWindow") {
+              const name = (input.appInfoName ?? ((n) => n))(action.application);
               return Effect.succeed({
                 ...front,
-                application: { name: action.application, bundleId: bundleOf(action.application) },
+                application: { name, bundleId: bundleOf(name) },
               });
             }
             if (action.kind === "appAt") {
@@ -958,6 +981,7 @@ it.effect("keys the card by the window owner's bundle id, not a name lookup's", 
     );
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
+
 it.effect("requires a fresh screenshot before switching app coordinate systems", () => {
   const { layer, call, actions } = harness({
     allowed: [key("notes"), key("safari")],
@@ -973,5 +997,173 @@ it.effect("requires a fresh screenshot before switching app coordinate systems",
     expect((yield* call("computer_click", { application: "Safari", x: 2, y: 3 })).isError).toBe(
       false,
     );
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+// ── Full access (2011) ──────────────────────────────────────────────────────
+
+it.effect("works in an ordinary app without a card when the thread is in Full access", () => {
+  const { layer, call, actions, asked } = harness({
+    allowed: [],
+    answer: "denied",
+    modes: { runtimeMode: "full-access" },
+  });
+  return Effect.gen(function* () {
+    const typed = yield* call("computer_type", { text: "milk" });
+    expect(typed.isError).toBe(false);
+    const opened = yield* call("computer_open", { application: "Calendar" });
+    expect(opened.isError).toBe(false);
+    expect(asked).toHaveLength(0);
+    // Input checks what is in front once more; open resolves the bundle id before opening.
+    expect(actions.map((action) => action.kind)).toEqual([
+      "status",
+      "status",
+      "type",
+      "appWindow",
+      "appInfo",
+      "open",
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("asks again on the next call once the thread leaves Full access", () => {
+  const modes: { runtimeMode: RuntimeMode } = { runtimeMode: "full-access" };
+  const { layer, call, asked } = harness({ allowed: [], answer: "denied", modes });
+  return Effect.gen(function* () {
+    expect((yield* call("computer_key", { keys: "cmd+n" })).isError).toBe(false);
+    expect(asked).toHaveLength(0);
+    modes.runtimeMode = "auto-accept-edits";
+    const lowered = yield* call("computer_key", { keys: "cmd+n" });
+    // The earlier Full access allow was never saved as a grant.
+    expect(lowered.isError).toBe(true);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ subjects: [{ kind: "app", key: key("Notes") }] });
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("keeps the card for Full access in Plan mode and for the other runtime modes", () => {
+  return Effect.gen(function* () {
+    for (const modes of [
+      { runtimeMode: "full-access" as const, interactionMode: "plan" as const },
+      { runtimeMode: "approval-required" as const },
+      { runtimeMode: "auto-accept-edits" as const },
+      { runtimeMode: "auto" as const },
+    ]) {
+      const { layer, call, asked } = harness({ allowed: [], answer: "denied", modes });
+      const result = yield* call("computer_type", { text: "milk" }).pipe(
+        Effect.scoped,
+        Effect.provide(layer),
+      );
+      expect(result.isError).toBe(true);
+      expect(asked).toHaveLength(1);
+    }
+  });
+});
+
+it.effect("keeps the card for System Settings and password apps in Full access", () => {
+  const { layer, call, asked } = harness({
+    allowed: [],
+    answer: "denied",
+    modes: { runtimeMode: "full-access" },
+  });
+  return Effect.gen(function* () {
+    for (const application of ["Keychain Access", "Passwords", "Keychain Access.app"]) {
+      const result = yield* call("computer_open", { application });
+      expect(result.isError).toBe(true);
+    }
+    const settings = yield* call("computer_open", {
+      url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+    });
+    expect(settings.isError).toBe(true);
+    expect(asked.map((card) => card.accessTitle)).toEqual([
+      "Use Keychain Access",
+      "Use Passwords",
+      "Use Keychain Access.app",
+      "Use System Settings",
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("still never acts in Persi in Full access", () => {
+  const { layer, call, actions, asked } = harness({
+    allowed: [],
+    answer: "allowed",
+    frontmost: ["Persi"],
+    modes: { runtimeMode: "full-access" },
+  });
+  return Effect.gen(function* () {
+    const result = yield* call("computer_click", { x: 1, y: 1 });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain(AccessGate.SELF_CONTROL_REFUSAL);
+    expect(asked).toHaveLength(0);
+    expect(actions.some((action) => action.kind === "click")).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("leaves the lock screen and password prompts to the owner, in every mode", () => {
+  return Effect.gen(function* () {
+    for (const [front, modes, allowed] of [
+      ["loginwindow", { runtimeMode: "full-access" as const }, []],
+      ["SecurityAgent", { runtimeMode: "full-access" as const }, []],
+      ["ScreenSaverEngine", { runtimeMode: "auto" as const }, [key("ScreenSaverEngine")]],
+      ["coreautha", { runtimeMode: "auto" as const }, []],
+    ] as const) {
+      const { layer, call, actions, asked } = harness({
+        allowed,
+        answer: "allowed",
+        frontmost: [front],
+        modes,
+      });
+      yield* Effect.gen(function* () {
+        for (const [name, args] of [
+          ["computer_type", { text: "hunter2" }],
+          ["computer_key", { keys: "return" }],
+          ["computer_click", { x: 1, y: 1 }],
+        ] as const) {
+          const result = yield* call(name, args);
+          expect(result.isError).toBe(true);
+          expect(text(result)).toContain(AccessGate.OWNER_SIGN_IN_REFUSAL);
+        }
+        expect(asked).toHaveLength(0);
+        expect(actions.some((action) => ["type", "key", "click"].includes(action.kind))).toBe(
+          false,
+        );
+        // Looking is still fine: the agent can see the Mac is locked.
+        expect((yield* call("computer_screenshot", {})).isError).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(layer));
+    }
+  });
+});
+
+it.effect(
+  "keeps the card in Full access for a name the desktop app resolves to a password app",
+  () => {
+    const { layer, call, asked } = harness({
+      allowed: [],
+      answer: "denied",
+      modes: { runtimeMode: "full-access" },
+      appInfoName: (name) => (name === "com.apple.keychainaccess" ? "Keychain Access" : name),
+    });
+    return Effect.gen(function* () {
+      const result = yield* call("computer_open", { application: "com.apple.keychainaccess" });
+      expect(result.isError).toBe(true);
+      expect(asked.map((card) => card.accessTitle)).toEqual(["Use Keychain Access"]);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);
+
+it.effect("refuses Full access input named at an app while the lock screen is in front", () => {
+  const { layer, call, actions, asked } = harness({
+    allowed: [],
+    answer: "allowed",
+    frontmost: ["loginwindow"],
+    modes: { runtimeMode: "full-access" },
+  });
+  return Effect.gen(function* () {
+    const result = yield* call("computer_type", { text: "hunter2", application: "Notes" });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain(AccessGate.OWNER_SIGN_IN_REFUSAL);
+    expect(asked).toHaveLength(0);
+    expect(actions.some((action) => action.kind === "type")).toBe(false);
   }).pipe(Effect.scoped, Effect.provide(layer));
 });

@@ -45,7 +45,9 @@ suspend fun LiveEngine.connectPhonesOnAccount(): List<ConnectPhone> {
 suspend fun LiveEngine.connectRemovePhoneFromAccount(phoneId: String) {
     val runtime = connect ?: return
     val result = try {
-        withContext(Dispatchers.IO) { runtime.relay.removePhone(phoneId) }
+        // Once asked, the relay may remove this phone: wait for its answer even if the screen
+        // that asked goes away, so a removal it made is finished here too.
+        withContext(Dispatchers.IO + NonCancellable) { runtime.relay.removePhone(phoneId) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -126,10 +128,20 @@ internal suspend fun LiveEngine.connectHandleRemoval(error: Throwable) {
         is TransportException.Connect -> error.error.isDeviceRemoved
         else -> false
     }
-    if (!removed || !runtime.isSignedIn()) return
-    syncLog.log(Level.INFO, "This phone was removed from the Connect account; signing out")
-    withContext(NonCancellable) {
-        connectForgetRegistration()
-        connectSignOut()
+    val session = runtime.session
+    if (!removed || session.handlingRemoval || session.flags.wasRemoved || runtime.push.signingOut) return
+    // The account may already have dropped the session the removal ended; the refusal still
+    // counts while this phone was signed in. One after a sign-out here is a stale request.
+    if (!runtime.isSignedIn() && !session.flags.wasSignedIn && !session.sessionEndedElsewhere) return
+    session.handlingRemoval = true
+    try {
+        syncLog.log(Level.INFO, "This phone was removed from the Connect account; signing out")
+        session.setRemoved(true)
+        withContext(NonCancellable) {
+            connectForgetRegistration()
+            connectSignOut()
+        }
+    } finally {
+        session.handlingRemoval = false
     }
 }

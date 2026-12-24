@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { useCallback, useMemo } from "react";
 
+import { sameComputerAccountsAtom } from "../cloud/accountSwitcherSiblings";
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../state/server";
@@ -54,13 +55,59 @@ export function resolveMachineNickname(
   return label === "" ? environmentId : shortMachineName(label);
 }
 
+const foldName = (name: string) => name.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+
+/**
+ * The name to show for a machine that is this computer's server in another Persi account
+ * (`siblings`, id to account label): with that label when another machine in `others` shows
+ * the same name, so two rows of one name never stand for one computer. The stored name
+ * never changes.
+ */
+export function labelSameComputerAccount(
+  name: string,
+  environmentId: string,
+  siblings: ReadonlyMap<string, string>,
+  others: Iterable<readonly [string, string]>,
+): string {
+  const account = siblings.get(environmentId);
+  if (account === undefined || account === "") return name;
+  const wanted = foldName(name);
+  for (const [id, shown] of others) {
+    if (id !== environmentId && foldName(shown) === wanted) return `${name} (${account})`;
+  }
+  return name;
+}
+
 interface MachineNameSources {
   readonly nicknames: MachineNicknames;
   /** Each connected machine's own host label, for callers that pass none. */
   readonly labels: ReadonlyMap<string, string>;
+  /** This computer's servers in its other Persi accounts, with each account's label. */
+  readonly siblings?: ReadonlyMap<string, string>;
 }
 
 const NO_SOURCES: MachineNameSources = { nicknames: EMPTY, labels: new Map() };
+const NO_SIBLINGS: ReadonlyMap<string, string> = new Map();
+
+/** A machine's shown name from these sources, told apart from a same-computer account's. */
+export function shownMachineName(
+  sources: MachineNameSources,
+  environmentId: string,
+  fallbackLabel?: string | null,
+): string {
+  const { nicknames, labels } = sources;
+  const name = resolveMachineNickname(
+    nicknames,
+    environmentId,
+    fallbackLabel ?? labels.get(environmentId),
+  );
+  const siblings = sources.siblings ?? NO_SIBLINGS;
+  if (!siblings.has(environmentId)) return name;
+  const others = [...labels].map(
+    ([id, label]) => [id, resolveMachineNickname(nicknames, id, label)] as const,
+  );
+  return labelSameComputerAccount(name, environmentId, siblings, others);
+}
 
 const sameLabels = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>) =>
   a.size === b.size && [...a].every(([id, label]) => b.get(id) === label);
@@ -72,11 +119,13 @@ export const machineNameSourcesAtom = Atom.make((get): MachineNameSources => {
     labels: new Map(
       configs.map((config) => [config.environment.environmentId, config.environment.label]),
     ),
+    siblings: get(sameComputerAccountsAtom),
   };
   const previous = Option.getOrNull(get.self<MachineNameSources>());
   return previous !== null &&
     sameMachineNicknames(previous.nicknames, next.nicknames) &&
-    sameLabels(previous.labels, next.labels)
+    sameLabels(previous.labels, next.labels) &&
+    previous.siblings === next.siblings
     ? previous
     : next;
 }).pipe(Atom.withLabel("machine-name-sources"));
@@ -99,11 +148,10 @@ export function useMachineNameSources(): MachineNameSources {
 
 /** A machine's name outside React: notices, toasts, plain functions. */
 export function machineNickname(environmentId: string, fallbackLabel?: string | null): string {
-  const { nicknames, labels } = sourcesOf(appAtomRegistry.get(machineNameSourcesAtom));
-  return resolveMachineNickname(
-    nicknames,
+  return shownMachineName(
+    sourcesOf(appAtomRegistry.get(machineNameSourcesAtom)),
     environmentId,
-    fallbackLabel ?? labels.get(environmentId),
+    fallbackLabel,
   );
 }
 
@@ -112,11 +160,10 @@ export function useMachineNicknames(): (
   environmentId: string,
   fallbackLabel?: string | null,
 ) => string {
-  const { nicknames, labels } = useMachineNameSources();
+  const sources = useMachineNameSources();
   return useCallback(
-    (environmentId, fallbackLabel) =>
-      resolveMachineNickname(nicknames, environmentId, fallbackLabel ?? labels.get(environmentId)),
-    [nicknames, labels],
+    (environmentId, fallbackLabel) => shownMachineName(sources, environmentId, fallbackLabel),
+    [sources],
   );
 }
 

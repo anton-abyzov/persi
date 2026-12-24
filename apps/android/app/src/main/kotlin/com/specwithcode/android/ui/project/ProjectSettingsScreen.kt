@@ -15,6 +15,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Laptop
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -22,6 +24,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -49,9 +52,24 @@ import com.specwithcode.android.ui.components.Tone
 import com.specwithcode.android.ui.linked.LinkedProjectMachinesCard
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveSpacing
+import com.specwithcode.android.ui.chat.CoordinatorOptions
+import com.specwithcode.android.ui.chat.hidesKeyboardOnDrag
+import com.specwithcode.sync.AideLink
 import com.specwithcode.sync.AppEngine
+import com.specwithcode.sync.isLinkedAide
+import com.specwithcode.sync.machinesOf
 import com.specwithcode.sync.AppState
 import com.specwithcode.sync.ProjectKind
+import com.specwithcode.sync.ProjectIcon
+import com.specwithcode.android.ui.components.ProjectIconAvatar
+import com.specwithcode.android.ui.theme.WeaveSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 /** Name, goal, instructions, coordinator model and pause for a project or Persi, saved on its machine. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,6 +86,7 @@ fun ProjectSettingsScreen(
     val isPersonal = summary?.kind == ProjectKind.Personal
     var confirmArchive by rememberSaveable { mutableStateOf(false) }
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    var pickingIcon by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(ui.done) {
         val done = ui.done ?: return@LaunchedEffect
         if (done.archived) onArchived() else onClose()
@@ -80,8 +99,10 @@ fun ProjectSettingsScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Weave.colors.canvas),
                 navigationIcon = {
-                    IconButton(onClick = ::close, enabled = !ui.saving, modifier = Modifier.testTag("projectSettings.close")) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close")
+                    com.specwithcode.android.ui.home.LeadingWithSidebar {
+                        IconButton(onClick = ::close, enabled = !ui.saving, modifier = Modifier.testTag("projectSettings.close")) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close")
+                        }
                     }
                 },
                 title = { Text("Settings") },
@@ -111,18 +132,32 @@ fun ProjectSettingsScreen(
                 if (!isPersonal) LinkedProjectMachinesCard(viewModel.project, state, engine)
             }
             ProjectSettingsUi.Phase.Loaded -> if (draft != null) Column(
-                Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(WeaveSpacing.gutter).testTag("projectSettings.form"),
+                Modifier.fillMaxSize().padding(padding).imePadding().hidesKeyboardOnDrag().verticalScroll(rememberScrollState()).padding(WeaveSpacing.gutter).testTag("projectSettings.form"),
                 verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s6),
             ) {
                 ui.saveError?.let { Banner(it, Tone.Fail, Modifier.testTag("projectSettings.error"), actionLabel = "Dismiss", onAction = viewModel::dismissError) }
+                val shownIcon = draft.icon ?: summary?.icon ?: ProjectIcon.None
                 OutlinedTextField(
                     value = draft.title,
                     onValueChange = { text -> viewModel.edit { it.copy(title = text) } },
                     label = { Text("Name") },
                     placeholder = { Text("Project name") },
                     singleLine = true,
+                    leadingIcon = { ProjectIconButton(shownIcon, draft.title, personal = isPersonal, enabled = !ui.saving) { pickingIcon = true } },
                     modifier = Modifier.fillMaxWidth().testTag("projectSettings.name"),
                 )
+                if (pickingIcon) {
+                    ProjectIconPicker(
+                        title = draft.title.ifBlank { summary?.title.orEmpty() },
+                        current = shownIcon,
+                        personal = isPersonal,
+                        onDismiss = { pickingIcon = false },
+                        onPick = { picked ->
+                            pickingIcon = false
+                            viewModel.pickIcon(picked, summary?.icon)
+                        },
+                    )
+                }
                 OutlinedTextField(
                     value = draft.goal,
                     onValueChange = { text -> viewModel.edit { it.copy(goal = text) } },
@@ -146,7 +181,8 @@ fun ProjectSettingsScreen(
                     Box {
                         DetailRow(
                             "Coordinator model",
-                            trailingText = draft.selectedCoordinator?.label ?: draft.coordinatorModel ?: "Default",
+                            icon = Icons.Filled.Memory,
+                            trailingText = draft.selectedChoice?.name ?: draft.coordinatorModel ?: "Default",
                             showsChevron = draft.coordinatorChoices.isNotEmpty(),
                             enabled = draft.coordinatorChoices.isNotEmpty(),
                             tag = "projectSettings.model",
@@ -155,10 +191,16 @@ fun ProjectSettingsScreen(
                             draft.coordinatorChoices.forEach { choice ->
                                 DropdownMenuItem(
                                     text = { Text(choice.label) },
-                                    leadingIcon = if (choice == draft.selectedCoordinator) ({ Icon(Icons.Filled.Check, contentDescription = "Chosen") }) else null,
+                                    leadingIcon = if (choice.id == draft.selectedChoice?.id) ({ Icon(Icons.Filled.Check, contentDescription = "Chosen") }) else null,
                                     onClick = { picking = false; viewModel.pickCoordinator(choice) },
                                 )
                             }
+                        }
+                    }
+                    if (draft.coordinatorControls.isNotEmpty()) {
+                        RowDivider()
+                        Box(Modifier.padding(horizontal = WeaveSpacing.s4).testTag("projectSettings.options")) {
+                            CoordinatorOptions(draft, compact = false, enabled = !ui.saving) { id, value -> viewModel.edit { it.setCoordinatorOption(id, value) } }
                         }
                     }
                     RowDivider()
@@ -170,8 +212,21 @@ fun ProjectSettingsScreen(
                         trailing = { Switch(checked = draft.paused, onCheckedChange = null) },
                     )
                 }
-                if (!isPersonal) {
+                if (summary?.isLinkedAide == true) {
+                    // Each seat answers for itself, so there is no coordinator to move.
+                    Column(Modifier.testTag("percy.machines"), verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
+                        GroupedCard(title = "Machines") {
+                            state.machinesOf(summary).forEachIndexed { index, machine ->
+                                if (index > 0) RowDivider()
+                                DetailRow(machine.name, icon = Icons.Filled.Laptop, trailingText = machine.statusLabel, tag = "percy.machine.${machine.id}")
+                            }
+                        }
+                        Text(AideLink.SAME_ON_EACH_MACHINE, style = MaterialTheme.typography.bodySmall, color = Weave.colors.muted, modifier = Modifier.padding(horizontal = WeaveSpacing.s4))
+                    }
+                } else if (!isPersonal) {
                     LinkedProjectMachinesCard(viewModel.project, state, engine)
+                }
+                if (!isPersonal) {
                     GroupedCard {
                         DetailRow("Archive", icon = Icons.Filled.Delete, destructive = true, enabled = !ui.saving, tag = "projectSettings.archive") { confirmArchive = true }
                     }
@@ -205,5 +260,30 @@ fun ProjectSettingsScreen(
             },
             dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } },
         )
+    }
+}
+
+/** The project's icon inside the Name field, with a pencil badge: opens the icon picker. */
+@Composable
+private fun ProjectIconButton(icon: ProjectIcon, title: String, personal: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(WeaveSize.minTap)
+            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Change icon" }
+            .testTag("project.icon"),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Persi's bell and sparkles draw as the Persi mark, as everywhere else.
+        ProjectIconAvatar(icon, title, personal, size = 31.dp)
+        Box(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(4.dp)
+                .size(16.dp)
+                .clip(CircleShape)
+                .background(Weave.colors.panel),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.Edit, contentDescription = null, tint = Weave.colors.muted, modifier = Modifier.size(10.dp)) }
     }
 }
