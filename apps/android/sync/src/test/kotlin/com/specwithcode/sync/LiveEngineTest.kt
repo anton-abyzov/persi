@@ -1432,6 +1432,32 @@ class LiveEngineTest {
     }
 
     @Test
+    fun aRemovedComputersChatsForgetTheirTranscriptOpenOrKept() = runBlocking {
+        val (live, model) = start()
+        eventually { model.value.takeIf { it.recentThreads.isNotEmpty() } }
+        val target = ChatTarget.Thread(ThreadRef("env-1", "thr_1"))
+        val session = model.session(target)
+        model.openSession(session)
+        eventually { session.value.takeIf { it.isLoaded && it.rows.isNotEmpty() } }
+        // A chat the phone made earlier and keeps, not on screen now.
+        val kept = model.session(ChatTarget.Aide(ProjectRef("env-1", "proj_kept")))
+        kept.update { it.copy(title = "Kept chat", isLoaded = true) }
+        live.removeMachine("env-1")
+        eventually { model.value.takeIf { it.machines.isEmpty() } }
+        // The screen still holding the chat sees why it is empty, never the old rows or title.
+        val open = eventually { session.value.takeIf { it.loadError != null } }
+        assertTrue(open.rows.isEmpty(), "rows kept after removal: ${open.rows.map { it.id }}")
+        assertEquals("", open.title)
+        assertEquals(SyncError.UnknownMachine.message, open.loadError)
+        assertEquals("", kept.value.title)
+        assertNull(model.cachedSession(target))
+        assertNull(model.cachedSession(kept.id))
+        // A new visit starts from nothing.
+        assertTrue(model.session(target).value.rows.isEmpty())
+        model.closeSession(session)
+    }
+
+    @Test
     fun aRemovalThatCannotBeSavedLeavesTheMachineListed() = runBlocking {
         val (live, model) = start()
         eventually { model.value.machines.singleOrNull() }

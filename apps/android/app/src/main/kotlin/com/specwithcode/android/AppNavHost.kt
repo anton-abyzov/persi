@@ -310,6 +310,23 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
             else -> null
         }
         val showsRequests = requestsWaiting.isNotEmpty() && requests.shown(requestIds, state.machines).isNotEmpty()
+        // A removed computer's screens close: its chat, threads, project settings, new thread
+        // or device stream go Home instead of showing what the phone no longer holds.
+        val machineData = when {
+            destination?.hasRoute<ChatRoute>() == true -> entry?.toRoute<ChatRoute>()?.environmentId
+            destination?.hasRoute<ProjectThreadsRoute>() == true -> entry?.toRoute<ProjectThreadsRoute>()?.environmentId
+            destination?.hasRoute<ProjectSettingsRoute>() == true -> entry?.toRoute<ProjectSettingsRoute>()?.environmentId
+            destination?.hasRoute<NewThreadRoute>() == true -> entry?.toRoute<NewThreadRoute>()?.environmentId
+            destination?.hasRoute<DeviceViewerRoute>() == true -> entry?.toRoute<DeviceViewerRoute>()?.machineId
+            else -> null
+        }
+        val machineIds = state.machines.map { it.id }.toSet()
+        var listedMachines by remember { mutableStateOf(machineIds) }
+        LaunchedEffect(machineIds) {
+            val before = listedMachines
+            listedMachines = machineIds
+            if (RemovedMachineScreens.leaves(machineData, before, machineIds)) nav.goHome()
+        }
         val banner: (@Composable () -> Unit)? = if (!showsApproval && !showsRequests) null else {
             {
                 androidx.compose.foundation.layout.Column {

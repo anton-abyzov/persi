@@ -635,13 +635,21 @@ internal class SessionHub(private val engine: LiveEngine) {
         controllers.values.filter { it.environmentId == environmentId }.forEach(::render)
     }
 
+    /**
+     * The computer was removed from this phone: its chats stop following it and forget what they
+     * showed (transcript, title, pending messages), in memory and in the sessions the model keeps.
+     * A screen still showing one sees that the computer is no longer paired, never its rows.
+     */
     fun machineRemoved(environmentId: String) {
         retained.keys.removeAll { it.environmentId == environmentId }
         for (controller in controllers.values.filter { it.environmentId == environmentId }) {
+            controllers.remove(controller.target)
             controller.cancel()
+            controller.pending.clear()
             controller.loadError = SyncError.UnknownMachine.message
-            render(controller)
+            controller.session.update { ChatSession.forgotten() }
         }
+        engine.model.forgetMachineSessions(environmentId)
     }
 
     // Rendering
