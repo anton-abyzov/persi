@@ -466,7 +466,7 @@ function MacSpeechChoice(props: SpeechBackendChoiceProps) {
           className="max-w-xl space-y-1 px-3 pb-3 text-xs leading-normal text-muted-foreground sm:px-4"
         >
           <p>{speechKeySource(props.config, tx)}</p>
-          <SpeechKeyWhy config={props.config} />
+          {openai ? <SpeechKeyWhy config={props.config} /> : null}
           {talking ? <p>{liveVoiceMinimum(tx)}</p> : null}
           {talking && !props.config.speak ? (
             // Offered here, where GPT-Live was chosen, and changed only by this click.
