@@ -1487,8 +1487,8 @@ final class LiveAgentSpeech {
   /// Speech queue. A backend other than Apple's cannot run: Apple's takes over from the next
   /// utterance. The utterance that was open is a cancel, as for any failed segment.
   private func backendDown() {
-    // Only the chosen backend is given up here; any other one handles its own failures.
-    guard let chosen = Self.chosen, backend === chosen else { return }
+    // Only a loaded model is given up here; any other backend handles its own failures.
+    guard backend is LoadedSpeechBackend else { return }
     backend = apple
     DispatchQueue.main.async { [weak self] in
       Self.fallBack("model_failed")
