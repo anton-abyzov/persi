@@ -228,6 +228,8 @@ data class ChatState(
     val machineOnline: Boolean,
     /** When set, the composer is disabled and shows this reason. */
     val sendBlockedReason: String? = null,
+    /** Team rules that pause agents or limit this thread's access, with the way down ([TeamRulesNotice]). */
+    val teamRulesNotice: TeamRulesNotice? = null,
     /** Last send error, shown inline above the composer. */
     val lastError: String? = null,
     /** The conversation could not be loaded; [AppEngine.reload] tries again. */

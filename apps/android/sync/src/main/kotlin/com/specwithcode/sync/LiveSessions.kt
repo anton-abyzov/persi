@@ -706,6 +706,12 @@ internal class SessionHub(private val engine: LiveEngine) {
                 machineLabel = name ?: state.machineLabel,
                 machineOnline = online,
                 sendBlockedReason = blockedReason(controller.target),
+                teamRulesNotice = TeamRulesNotice.make(
+                    entry?.teamRules?.let(TeamRulesInfo::from),
+                    shellThread?.origin?.carried,
+                    shellThread?.let { RuntimeModeChoice.fromRaw(it.runtimeMode.rawValue) },
+                    shellThread?.let { ThreadRef(controller.target.environmentId, it.id) },
+                ),
                 loadError = if (projection != null) null else controller.loadError,
                 hasMoreHistory = projection != null && history.canLoadEarlier,
                 historyGeneration = history.generation,
