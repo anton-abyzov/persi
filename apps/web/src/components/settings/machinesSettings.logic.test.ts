@@ -831,6 +831,13 @@ describe("old records of a machine that joined again", () => {
     expect([...replacedMachineRecords(base)]).toEqual([[oldM5, newM5]]);
   });
 
+  it("never calls this computer's server in another account an old record", () => {
+    // Same computer name and offline: the other account is just closed.
+    const sameComputerAccounts = new Map([[oldM5, "Work"]]);
+    expect(replacedMachineRecords({ ...base, sameComputerAccounts }).size).toBe(0);
+    expect(rejoinedMachineOf({ ...base, sameComputerAccounts }, oldM5)).toBeNull();
+  });
+
   it("knows, before Remove, that a listed record joined again", () => {
     const listed = {
       ...base,

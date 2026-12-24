@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
 
+import { isThreadScopedVariable } from "../ProviderInstanceEnvironment.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
@@ -20,12 +21,9 @@ describe("AcpSessionRuntime environment", () => {
   it.effect("starts the agent with the headless browser environment", () =>
     Effect.gen(function* () {
       // An agent shell running this test exports its own thread's variables,
-      // which the runtime drops by copying the environment; set them aside.
-      const threadScoped = Object.keys(process.env).filter(
-        (key) =>
-          key.toUpperCase().startsWith("STUDIO_ACP_MCP_") ||
-          key.toUpperCase() === "SPECWEAVE_STUDIO_THREAD_ID",
-      );
+      // which the runtime drops by copying the environment; set them aside with the
+      // runtime's own filter, so a newly scoped variable cannot fail this test.
+      const threadScoped = Object.keys(process.env).filter(isThreadScopedVariable);
       const saved = threadScoped.map((key) => [key, process.env[key]] as const);
       yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -157,6 +155,7 @@ describe("AcpSessionRuntime environment", () => {
         STUDIO_ACP_MCP_AUTHORIZATION: "Bearer other-thread",
         STUDIO_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
         SPECWEAVE_STUDIO_THREAD_ID: "thread-other",
+        SPECWEAVE_AGENT_SCOPE: "other-thread-scope",
       };
       const saved = Object.fromEntries(Object.keys(leaked).map((key) => [key, process.env[key]]));
       yield* Effect.acquireRelease(
@@ -199,6 +198,7 @@ describe("AcpSessionRuntime environment", () => {
       for (const env of effective) {
         expect(env.STUDIO_ACP_MCP_ENDPOINT).toBeUndefined();
         expect(env.SPECWEAVE_STUDIO_THREAD_ID).toBeUndefined();
+        expect(env.SPECWEAVE_AGENT_SCOPE).toBeUndefined();
         expect(env.PATH).toBe(process.env.PATH);
       }
       expect(effective[0]?.STUDIO_ACP_MCP_AUTHORIZATION).toBeUndefined();

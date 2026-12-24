@@ -34,6 +34,7 @@ import { anotherAccountJa } from "./anotherAccount/ja";
 import { serverListJa } from "./serverList/ja";
 import { storageReclaimJa } from "./storageReclaim/ja";
 import { accountSwitcherJa } from "./accountSwitcher/ja";
+import { sharedFolderJa } from "./sharedFolder/ja";
 import { usageAccountsJa } from "./usageAccounts/ja";
 
 /** Japanese Settings titles and labels. "スレッド" for thread, as in the message catalog. */
@@ -61,6 +62,7 @@ export const ja: PhraseCatalog = {
   ...serverListJa,
   ...storageReclaimJa,
   ...accountSwitcherJa,
+  ...sharedFolderJa,
   ...usageAccountsJa,
   ...handoffJa,
   ...iphoneJa,

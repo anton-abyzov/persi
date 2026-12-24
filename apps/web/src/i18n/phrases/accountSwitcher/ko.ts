@@ -53,4 +53,6 @@ export const accountSwitcherKo: PhraseCatalog = {
     "WSL 백엔드는 이 컴퓨터의 첫 번째 계정에서 실행됩니다. 변경하려면 그 계정으로 전환하세요.",
   "This browser could not save its list of accounts, so it signed {email} out again. Allow this site to store data, then sign in again.":
     "이 브라우저가 계정 목록을 저장하지 못해 {email}을(를) 다시 로그아웃했습니다. 이 사이트에 데이터 저장을 허용한 다음 다시 로그인하세요.",
+  "Stopped after closing unexpectedly. Choose it to try again.":
+    "예기치 않게 종료되어 중지되었습니다. 선택하면 다시 시도합니다.",
 };

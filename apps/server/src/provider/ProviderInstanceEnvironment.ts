@@ -198,7 +198,11 @@ export function withoutAppImageRuntimeEnvironment(
  */
 export const isThreadScopedVariable = (name: string): boolean => {
   const upper = name.toUpperCase();
-  return upper.startsWith("STUDIO_ACP_MCP_") || upper === "SPECWEAVE_STUDIO_THREAD_ID";
+  return (
+    upper.startsWith("STUDIO_ACP_MCP_") ||
+    upper === "SPECWEAVE_STUDIO_THREAD_ID" ||
+    upper === "SPECWEAVE_AGENT_SCOPE"
+  );
 };
 
 /**

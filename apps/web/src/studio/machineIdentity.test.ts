@@ -26,6 +26,21 @@ const kinds = new Map([
 ] as const);
 
 describe("resolveMachineIdentities", () => {
+  it("tells this computer's server in another account apart by the account's label", () => {
+    const nicknames = {
+      "env-m4": { name: "M4", updatedAt: "2026-11-01T00:00:00.000Z" },
+      "env-m4-work": { name: "M4", updatedAt: "2026-11-01T00:00:00.000Z" },
+    };
+    const resolve = resolveMachineIdentities({
+      nicknames,
+      labels: new Map([...labels, ["env-m4-work", "Sam's MacBook M4MAX"]]),
+      kinds,
+      siblings: new Map([["env-m4-work", "Work"]]),
+    });
+    expect(resolve("env-m4-work").name).toBe("M4 (Work)");
+    expect(resolve("env-m4").name).toBe("M4");
+  });
+
   it("defaults a distinct color per known machine and the icon from its kind", () => {
     const resolve = resolveMachineIdentities({ nicknames: {}, labels, kinds });
     const all = [...labels.keys()].map((id) => resolve(id));

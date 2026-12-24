@@ -7,6 +7,7 @@ import {
   importedThreadRepair,
   importedThreadsToRepair,
 } from "./ImportedThreadTitleRepair.ts";
+import { legacyImportTitle } from "./AgentSessionPrompt.ts";
 
 const time = (iso: string) => DateTime.makeUnsafe(iso);
 const importedAt = time("2026-11-11T14:00:00.000Z");
@@ -162,6 +163,29 @@ describe("importedThreadRepair", () => {
     // Typed, however much it looks like a harness line: text follows the tag on its line.
     const typed = '<wake reason="timer"> is how the harness wakes a thread, explain it';
     expect(importedThreadRepair(imported(typed), [message("user", typed)], idle)).toBeNull();
+  });
+
+  it("renames a session titled by the app's project context, and never archives it", () => {
+    const heading =
+      "Project context (mcp:p1) — current snapshot. These sections replace earlier values with the same name. Current user and higher-priority instructions remain authoritative.";
+    const composed = `${heading}\n[goal]\nShip\n\nCurrent user message:\nFix the login page`;
+    const title = legacyImportTitle(composed);
+    expect(importedThreadsToRepair([shell("import:codex:a", title, "v1_import")])).toHaveLength(1);
+    expect(importedThreadRepair(imported(title), [message("user", composed)], idle)).toEqual({
+      type: "rename",
+      title: "Fix the login page",
+      updatedAt: usedAt,
+    });
+    // Only context, as a restore leaves it: renamed, not archived.
+    expect(importedThreadRepair(imported(title), [message("user", heading)], idle)).toEqual({
+      type: "rename",
+      title: "Imported session",
+      updatedAt: usedAt,
+    });
+    // A person's own name for it stays.
+    expect(
+      importedThreadRepair(imported("Login fix"), [message("user", composed)], idle),
+    ).toBeNull();
   });
 
   it("leaves a thread with no stored user message", () => {

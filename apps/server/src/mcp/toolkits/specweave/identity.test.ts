@@ -1,7 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId } from "@specweave-studio/contracts";
 
-import { specweaveAgentEnvironment } from "../../../provider/RuntimeInstructions.ts";
+import {
+  specweaveAgentEnvironment,
+  specweaveAgentScope,
+} from "../../../provider/RuntimeInstructions.ts";
 import { ledgerWriteEnvironment, specweaveToolForInstance } from "./identity.ts";
 
 const id = ProviderInstanceId.make;
@@ -62,5 +65,15 @@ describe("ledgerWriteEnvironment (1497)", () => {
       CODEX_SESSION_ID: "",
     });
     expect(environment).not.toHaveProperty("SPECWEAVE_AGENT");
+  });
+
+  it("keeps the thread's claim scope, and an instance's own SPECWEAVE_AGENT, which SpecWeave puts first", () => {
+    const environment = ledgerWriteEnvironment({
+      threadId: "thread-1",
+      tool: "claude",
+      instanceEnvironment: [{ name: "SPECWEAVE_AGENT", value: "lane-a", sensitive: false }],
+    });
+    expect(environment.SPECWEAVE_AGENT_SCOPE).toBe(specweaveAgentScope("thread-1"));
+    expect(environment.SPECWEAVE_AGENT).toBe("lane-a");
   });
 });

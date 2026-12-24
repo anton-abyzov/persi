@@ -7,6 +7,7 @@ import {
   machineNicknamePatch,
   mergeServerNicknames,
   resolveMachineNickname,
+  shownMachineName,
 } from "./machineNickname";
 
 const config = (machineNicknames: Record<string, { name: string; updatedAt: string }>) =>
@@ -121,5 +122,29 @@ describe("findMachineNameHolder", () => {
       name: "m5",
       label: "Anton M5MAX PROLED",
     });
+  });
+});
+
+describe("shownMachineName", () => {
+  const stamp = "2026-12-01T10:00:00.000Z";
+  const nicknames = {
+    "env-own": { name: "Studio Mac", updatedAt: stamp },
+    "env-other-account": { name: "Studio Mac", updatedAt: stamp },
+    "env-mini": { name: "Mini", updatedAt: stamp },
+  };
+  const labels = new Map([
+    ["env-own", "MacBook Pro"],
+    ["env-other-account", "MacBook Pro"],
+    ["env-mini", "Mac mini"],
+  ]);
+
+  it("adds the account to this computer's server in another account when the names clash", () => {
+    const sources = { nicknames, labels, siblings: new Map([["env-other-account", "Work"]]) };
+    expect(shownMachineName(sources, "env-other-account")).toBe("Studio Mac (Work)");
+    expect(shownMachineName(sources, "env-own")).toBe("Studio Mac");
+    // No clash, or nothing known about other accounts: the name as stored.
+    const renamed = { ...nicknames, "env-other-account": { name: "Spare", updatedAt: stamp } };
+    expect(shownMachineName({ ...sources, nicknames: renamed }, "env-other-account")).toBe("Spare");
+    expect(shownMachineName({ nicknames, labels }, "env-other-account")).toBe("Studio Mac");
   });
 });

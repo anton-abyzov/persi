@@ -35,6 +35,7 @@ import {
   ORCHESTRATION_V2_PROVIDER_OPEN_FAILED_FAILURE_CODE,
   ORCHESTRATION_V2_WORKSPACE_BRANCH_MISSING_FAILURE_CODE,
   ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE,
+  type OrchestrationV2ContextHandoff,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
@@ -80,6 +81,13 @@ import {
   nativeSessionTooFullForHandoff,
 } from "./ContextHandoffBudget.ts";
 import { executedHistory, historyRange } from "./handoffRunHistory.ts";
+import {
+  importedSessionToFork,
+  importHistoryHeldByFork,
+  importHistoryInSession,
+  settleImportFork,
+  withoutImportFork,
+} from "./importedSessionFork.ts";
 import { goalBrief, receiptBrief } from "./handoffBrief.ts";
 import { coordinatorIdleRestart } from "./coordinatorIdleRestart.ts";
 import { deliverContextHandoffs, isPromptlessContinuation } from "./ContextHandoffDelivery.ts";
@@ -529,8 +537,9 @@ export const layer: Layer.Layer<
       }
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
-      const providerThread = projection.providerThreads.find(
-        (candidate) => candidate.id === run.providerThreadId,
+      const providerThread = settleImportFork(
+        projection,
+        projection.providerThreads.find((candidate) => candidate.id === run.providerThreadId),
       );
       const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
       const checkpointScope = projection.checkpointScopes.find(
@@ -872,6 +881,7 @@ export const layer: Layer.Layer<
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
       );
+      const importFork = importedSessionToFork({ thread: projection.thread, providerThread });
       // A native thread another instance last ran (a switch that resumes
       // instead of handing off): that instance's home holds the transcript.
       const nativeThreadSourceInstanceId =
@@ -945,7 +955,12 @@ export const layer: Layer.Layer<
               : { resumeFromSession: existingSessionProjection }),
             ...(providerThread.nativeThreadRef?.nativeId == null || nativeHistoryInvalid
               ? {}
-              : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
+              : {
+                  // A fork not yet made carries its source to another home.
+                  initialNativeThreadId:
+                    (importFork ? providerThread.nativeMetadata?.forkSourceNativeId : undefined) ??
+                    providerThread.nativeThreadRef.nativeId,
+                }),
             ...(nativeThreadSourceInstanceId === undefined
               ? {}
               : { nativeThreadFromInstanceId: nativeThreadSourceInstanceId }),
@@ -1152,6 +1167,7 @@ export const layer: Layer.Layer<
           return undefined;
         });
       let effectiveHandoffs = handoffs;
+      let importHistoryInFork: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
       const openedProviderThread = yield* Effect.gen(function* () {
         if (nativeForkTransfer !== undefined) {
           const sourceProjection = yield* projectionStore.getThreadRecords(
@@ -1356,15 +1372,54 @@ export const layer: Layer.Layer<
                           : "Coordinator idle past the prompt cache",
                 }),
               )
-            : session.resumeThread({
-                providerThread,
-                nativeThreadHasTurns: nativeSessionHasAcceptedTurn(projection, providerThread),
-                threadId: projection.thread.id,
-                modelSelection: run.modelSelection,
-                runtimePolicy: resolvedRuntimePolicy,
-              }),
+            : importFork
+              ? // Never a resume of the imported session: a failed fork
+                // falls into the fresh session below.
+                session.forkThread({
+                  sourceProviderThread: providerThread,
+                  targetThreadId: projection.thread.id,
+                  modelSelection: run.modelSelection,
+                  runtimePolicy: resolvedRuntimePolicy,
+                  importedSession: true,
+                })
+              : session.resumeThread({
+                  providerThread,
+                  nativeThreadHasTurns: nativeSessionHasAcceptedTurn(projection, providerThread),
+                  threadId: projection.thread.id,
+                  modelSelection: run.modelSelection,
+                  runtimePolicy: resolvedRuntimePolicy,
+                }),
         );
         if (resumed._tag === "Success") {
+          const forkNativeId = resumed.success.nativeThreadRef?.nativeId;
+          // The fork just made holds the importer's history; so does a resumed
+          // session that already got it (a retry after its first turn failed).
+          if (
+            forkNativeId != null &&
+            (importFork ||
+              importHistoryInSession({
+                handoffs: projection.contextHandoffs,
+                pending: effectiveHandoffs,
+                providerThreadId: providerThread.id,
+                nativeId: forkNativeId,
+              }))
+          ) {
+            if (importFork && forkNativeId !== providerThread.nativeThreadRef?.nativeId) {
+              yield* Effect.logInfo("Imported native session forked", {
+                driver: session.driver,
+                providerThreadId: providerThread.id,
+                runId,
+              });
+            }
+            importHistoryInFork = importHistoryHeldByFork({
+              handoffs: effectiveHandoffs,
+              forkNativeId,
+              holdsOmitted: importFork,
+              now: yield* DateTime.now,
+            });
+            const held = new Set(importHistoryInFork.map((handoff) => handoff.id));
+            effectiveHandoffs = effectiveHandoffs.filter((handoff) => !held.has(handoff.id));
+          }
           return resumed.success;
         }
 
@@ -1382,7 +1437,9 @@ export const layer: Layer.Layer<
                   ? "coordinator_idle_restart"
                   : coldReturn
                     ? "cold_fallback_return"
-                    : "resume_failed",
+                    : importFork
+                      ? "imported_fork_failed"
+                      : "resume_failed",
           errorTag: resumed.failure._tag,
         });
         const replacement = yield* loadFromProvider(
@@ -1394,7 +1451,7 @@ export const layer: Layer.Layer<
             // The native ref is dropped so the adapter binds a fresh native
             // session instead of retrying the resume that just failed, while
             // still adopting this row's identity.
-            existingProviderThread: { ...providerThread, nativeThreadRef: null },
+            existingProviderThread: withoutImportFork({ ...providerThread, nativeThreadRef: null }),
           }),
         );
         if (replacement === undefined) return undefined;
@@ -1592,6 +1649,20 @@ export const layer: Layer.Layer<
           occurredAt: now,
           payload: runningProviderThread,
         },
+        ...(yield* Effect.forEach(importHistoryInFork, (handoff) =>
+          Effect.map(
+            idAllocator.allocate.event({ threadId: projection.thread.id }),
+            (id): OrchestrationV2DomainEvent => ({
+              id,
+              type: "context-handoff.updated",
+              threadId: projection.thread.id,
+              runId: run.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: handoff,
+            }),
+          ),
+        )),
         ...(nativeForkTransfer === undefined || runningProviderThread.nativeThreadRef === null
           ? []
           : [

@@ -363,6 +363,23 @@ it("opens thread migration as its own action, after the menu closes", async () =
   expect(calls.onView).not.toHaveBeenCalled();
 });
 
+it("renames the machine shown from Work on, after the menu closes, also with one machine", async () => {
+  const menuOpenAtRename: boolean[] = [];
+  const onRename = vi.fn(() => menuOpenAtRename.push(menuOpen()));
+  // One machine and no other action: Rename alone makes the chip a menu.
+  await renderSwitcher({
+    ...handlers(),
+    onAllowWorkers: null,
+    copies: [copy("laptopE:p", "Laptop E", "single")],
+    onRename,
+  });
+  const rename = document.querySelector<HTMLElement>('[data-machine-action="rename"]');
+  expect(rename?.closest('[role="group"]')?.textContent).toContain("Work on Laptop E");
+  await act(async () => rename!.click());
+  await vi.waitFor(() => expect(onRename).toHaveBeenCalledOnce());
+  expect(menuOpenAtRename).toEqual([false]);
+});
+
 it("leaves thread migration off while the machine shown is offline", async () => {
   await renderSwitcher(handlers());
   const migrate = item("menuitem", "Move running threads…");

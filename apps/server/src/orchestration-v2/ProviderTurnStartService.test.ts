@@ -11,6 +11,7 @@ import {
   NodeId,
   ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSetupError,
@@ -62,6 +63,12 @@ import {
 } from "./ProviderAdapter.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
+import {
+  importedSessionToFork,
+  importHistoryHeldByFork,
+  importHistoryInSession,
+  settleImportFork,
+} from "./importedSessionFork.ts";
 import { missingWorktreeBranchMessage } from "./missingWorktreeFreshStart.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -2741,4 +2748,749 @@ it("tells a resume whether the current native session already took a turn", () =
       { ...providerThread, nativeThreadRef: null },
     ),
   ).toBe(false);
+});
+
+/**
+ * A chat imported from the provider's own history, as the agent-session
+ * importer stores it: thread `import:<instance>:<original>`, the original as
+ * the provider thread's native session, and the imported transcript as a
+ * legacy handoff waiting for the first run.
+ */
+function makeImportedSessionHarness(input: {
+  readonly driver: "codex" | "claudeAgent";
+  readonly fork: "ok" | "fail";
+  /** A `v1_import` thread another importer wrote, under a plain thread id. */
+  readonly legacyThreadId?: boolean;
+}) {
+  const now = DateTime.makeUnsafe("2026-12-24T12:00:00Z");
+  const original = "00000000-0000-4000-8000-00000000a001";
+  const forkId = "00000000-0000-4000-8000-00000000b002";
+  const freshId = "00000000-0000-4000-8000-00000000c003";
+  const driver = ProviderDriverKind.make(input.driver);
+  const instanceId = ProviderInstanceId.make(input.driver);
+  const threadId = ThreadId.make(
+    input.legacyThreadId === true ? "thread-legacy-import" : `import:${input.driver}:${original}`,
+  );
+  const runId = RunId.make("run-imported-first");
+  const rootNodeId = NodeId.make("root-imported-first");
+  const attemptId = RunAttemptId.make("attempt-imported-first");
+  const providerThreadId = ProviderThreadId.make("provider-thread-imported");
+  const providerSessionId = ProviderSessionId.make("provider-session-imported");
+  const checkpointScopeId = CheckpointScopeId.make("scope-imported-first");
+  const messageId = MessageId.make("message-imported-first");
+  const importedItemId = TurnItemId.make("item-imported-history");
+  const providerThread: OrchestrationV2ThreadProjection["providerThreads"][number] = {
+    id: providerThreadId,
+    driver,
+    providerInstanceId: instanceId,
+    providerSessionId,
+    appThreadId: threadId,
+    ownerNodeId: null,
+    nativeThreadRef: { driver, nativeId: original, strength: "strong" },
+    nativeConversationHeadRef: null,
+    status: "idle",
+    firstRunOrdinal: 1,
+    lastRunOrdinal: 1,
+    handoffIds: [],
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const legacyHandoff = {
+    id: "handoff-legacy-import" as never,
+    transferId: null,
+    threadId,
+    targetRunId: runId,
+    fromProviderThreadIds: [],
+    toProviderThreadId: providerThreadId,
+    coveredRunOrdinals: { from: 1, to: 1 },
+    strategy: "manual_context" as const,
+    status: "ready" as const,
+    summaryMessageId: null,
+    summaryText: "Imported history",
+    history: {
+      messages: [
+        {
+          role: "user" as const,
+          text: "Earlier question",
+          threadId,
+          runId: null,
+          itemId: importedItemId,
+          providerThreadId: null,
+          status: "completed",
+          kind: "user_message",
+        },
+      ],
+      coverage: "Imported history",
+      omittedItems: 0,
+    },
+    createdByProviderInstanceId: null,
+    createdAt: now,
+    updatedAt: now,
+  } as unknown as OrchestrationV2ThreadProjection["contextHandoffs"][number];
+  let projection: OrchestrationV2ThreadProjection = {
+    thread: {
+      id: threadId,
+      historyOrigin: "v1_import",
+      activeProviderThreadId: providerThreadId,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+    } as OrchestrationV2ThreadProjection["thread"],
+    runs: [
+      {
+        id: runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId: instanceId,
+        modelSelection: { instanceId, model: "model-imported" },
+        providerThreadId,
+        userMessageId: messageId,
+        rootNodeId,
+        activeAttemptId: attemptId,
+        status: "starting",
+        requestedAt: now,
+        startedAt: null,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: legacyHandoff.id,
+      },
+    ],
+    attempts: [
+      {
+        id: attemptId,
+        runId,
+        rootNodeId,
+        attemptOrdinal: 1,
+        providerInstanceId: instanceId,
+        providerThreadId,
+        providerTurnId: null,
+        reason: "initial",
+        status: "pending",
+        startedAt: null,
+        completedAt: null,
+      },
+    ],
+    nodes: [
+      {
+        id: rootNodeId,
+        threadId,
+        runId,
+        parentNodeId: null,
+        rootNodeId,
+        kind: "root_turn",
+        status: "pending",
+        countsForRun: true,
+        providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: null,
+        checkpointScopeId,
+        startedAt: null,
+        completedAt: null,
+      },
+    ],
+    providerThreads: [providerThread],
+    messages: [
+      {
+        id: messageId,
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        role: "user",
+        text: "Next question",
+        attachments: [],
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    checkpointScopes: [
+      {
+        id: checkpointScopeId,
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        parentScopeId: null,
+        providerThreadId,
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd: "/tmp/imported-session",
+        createdAt: now,
+      },
+    ],
+    providerSessions: [],
+    providerTurns: [],
+    contextHandoffs: [legacyHandoff],
+    contextTransfers: [],
+    turnItems: [],
+    visibleTurnItems: [],
+    runtimeRequests: [],
+    subagents: [],
+    plans: [],
+    checkpoints: [],
+    updatedAt: now,
+  };
+  const events: Array<OrchestrationV2DomainEvent> = [];
+  const failure = (cause: string) =>
+    new ProviderAdapterEventStreamError({ driver, providerSessionId, cause });
+  const forkThread = vi.fn(
+    (fork: {
+      readonly sourceProviderThread: OrchestrationV2ThreadProjection["providerThreads"][number];
+      readonly importedSession?: true;
+    }) =>
+      input.fork === "fail"
+        ? Effect.fail(failure("source session is gone"))
+        : Effect.succeed({
+            ...fork.sourceProviderThread,
+            // Codex names a new row for its fork; the start keeps this one.
+            ...(input.driver === "codex" ? { id: ProviderThreadId.make("codex-fork-row") } : {}),
+            nativeThreadRef: { driver, nativeId: forkId, strength: "strong" as const },
+            ...(input.driver === "claudeAgent"
+              ? {
+                  nativeMetadata: {
+                    ...fork.sourceProviderThread.nativeMetadata,
+                    forkSourceNativeId:
+                      fork.sourceProviderThread.nativeMetadata?.forkSourceNativeId ?? original,
+                  },
+                }
+              : {}),
+          }),
+  );
+  const resumeThread = vi.fn(
+    (resume: {
+      readonly providerThread: OrchestrationV2ThreadProjection["providerThreads"][number];
+    }) => Effect.succeed(resume.providerThread),
+  );
+  const ensureThread = vi.fn(
+    (ensure: {
+      readonly existingProviderThread?: OrchestrationV2ThreadProjection["providerThreads"][number];
+    }) =>
+      Effect.succeed({
+        ...ensure.existingProviderThread!,
+        nativeThreadRef: { driver, nativeId: freshId, strength: "strong" as const },
+      }),
+  );
+  const session = {
+    driver,
+    providerSession: {
+      id: providerSessionId,
+      driver,
+      providerInstanceId: instanceId,
+      status: "ready",
+      cwd: "/tmp/imported-session",
+      model: null,
+      capabilities: CodexProviderCapabilitiesV2,
+      createdAt: now,
+      updatedAt: now,
+      lastError: null,
+    },
+    forkThread,
+    resumeThread,
+    ensureThread,
+    startTurn: () => Effect.void,
+    subscribeEvents: Effect.succeed({ events: Stream.never, close: Effect.void }),
+  };
+  const open = vi.fn((_open: { readonly initialNativeThreadId?: string }) =>
+    Effect.succeed(session as never),
+  );
+  // What was committed when the turn was handed over for delivery.
+  const committedAtDelivery: Array<ReadonlyArray<OrchestrationV2DomainEvent>> = [];
+  const startRootRun = vi.fn((_start: RunExecutionService.RunExecutionServiceV2StartRootRunInput) =>
+    Effect.sync(() => {
+      committedAtDelivery.push([...events]);
+    }),
+  );
+  const prepareProviderHandoff = vi.fn(
+    (prepare: { readonly strategy: string; readonly targetRunId: RunId }) =>
+      Effect.succeed({
+        ...legacyHandoff,
+        id: "handoff-resume-fallback" as never,
+        strategy: prepare.strategy,
+        targetRunId: prepare.targetRunId,
+      } as never),
+  );
+  const write = (incoming: ReadonlyArray<OrchestrationV2DomainEvent>) => {
+    for (const event of incoming) {
+      expect(isDomainEvent(event)).toBe(true);
+      events.push(event);
+      projection = ProjectionStore.applyToProjection(projection, event);
+    }
+  };
+  const layer = ProviderTurnStart.layer.pipe(
+    Layer.provide(NodePath.layer),
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(ServerConfig.ServerConfig, {
+          baseDir: "/tmp/provider-turn-start-data",
+        } as never),
+        Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({ prepareProviderHandoff }),
+        Layer.mock(EventSink.EventSinkV2)({
+          write: ({ events: incoming }) =>
+            Effect.sync(() => {
+              write(incoming);
+              return { storedEvents: [] } as never;
+            }),
+          writeIfRunCurrent: ({ events: incoming, activeAttemptId, expectedStatus }) =>
+            Effect.sync(() => {
+              const current = projection.runs.find((candidate) => candidate.id === runId);
+              const committed =
+                current?.activeAttemptId === activeAttemptId && current.status === expectedStatus;
+              if (committed) write(incoming);
+              return { committed, storedEvents: [] };
+            }),
+        }),
+        IdAllocator.layer,
+        FileSystem.layerNoop({}),
+        Layer.mock(GitWorkflow.GitWorkflowService)({}),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: () => Effect.succeed(Option.none()),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadShell: () => Effect.succeed(null),
+          getTurnStartContext: () => Effect.sync(() => ({ ...projection, hasConversation: true })),
+          getRuntimeRecoveryProjection: () =>
+            Effect.sync(() => ({ ...projection, hasConversation: true })),
+          getTurnStartHistory: () => Effect.succeed([]),
+          getThreadRecords: () => Effect.sync(() => projection as never),
+        }),
+        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({ open: open as never }),
+        Layer.mock(ProviderAuthService.ProviderAuthService)({
+          tryHandlePromptCommand: () => Effect.succeed(false),
+        }),
+        Layer.mock(RunExecutionService.RunExecutionServiceV2)({ startRootRun }),
+        Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+          resolve: () =>
+            Effect.succeed({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: null,
+            } as never),
+        }),
+      ),
+    ),
+  );
+  return {
+    original,
+    forkId,
+    freshId,
+    providerThreadId,
+    legacyHandoffId: legacyHandoff.id,
+    open,
+    forkThread,
+    resumeThread,
+    ensureThread,
+    prepareProviderHandoff,
+    startRootRun,
+    committedAtDelivery,
+    events,
+    projection: () => projection,
+    editProjection: (
+      edit: (value: OrchestrationV2ThreadProjection) => OrchestrationV2ThreadProjection,
+    ) => {
+      projection = edit(projection);
+    },
+    /**
+     * The first message ended after its start committed; the next start
+     * retries it. The adapter writes a turn row when the process opens, so a
+     * rejected fork leaves one too.
+     */
+    failAndRetry: (turnStatus?: "running" | "failed" | "completed") => {
+      projection = {
+        ...projection,
+        runs: projection.runs.map((run) => ({ ...run, status: "starting" as const })),
+        attempts: projection.attempts.map((attempt) => ({
+          ...attempt,
+          status: "pending" as const,
+        })),
+        providerTurns:
+          turnStatus === undefined
+            ? projection.providerTurns
+            : [
+                ...projection.providerTurns,
+                {
+                  id: ProviderTurnId.make(
+                    `provider-turn-imported-${projection.providerTurns.length}`,
+                  ),
+                  providerThreadId,
+                  nodeId: rootNodeId,
+                  runAttemptId: attemptId,
+                  nativeTurnRef: null,
+                  ordinal: projection.providerTurns.length + 1,
+                  status: turnStatus,
+                  startedAt: now,
+                  completedAt: turnStatus === "running" ? null : now,
+                },
+              ],
+      };
+    },
+    /** The Orchestrator prepares the import handoff again while no run completed. */
+    prepareImportHandoffAgain: () => {
+      projection = {
+        ...projection,
+        contextHandoffs: [
+          ...projection.contextHandoffs,
+          { ...legacyHandoff, id: "handoff-legacy-import-again" as never },
+        ],
+      };
+    },
+    start: Effect.gen(function* () {
+      yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2).start({ threadId, runId });
+    }).pipe(Effect.provide(layer)),
+  };
+}
+
+const providerThreadUpdates = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+  events.flatMap((event) => (event.type === "provider-thread.updated" ? [event.payload] : []));
+
+effectIt.effect("forks an imported Codex session once and never resumes the original", () =>
+  Effect.gen(function* () {
+    const harness = makeImportedSessionHarness({ driver: "codex", fork: "ok" });
+    yield* harness.start;
+    expect(harness.forkThread).toHaveBeenCalledOnce();
+    expect(harness.forkThread.mock.calls[0]?.[0]).toMatchObject({
+      sourceProviderThread: { nativeThreadRef: { nativeId: harness.original } },
+      importedSession: true,
+    });
+    expect(harness.forkThread.mock.calls[0]?.[0]).not.toHaveProperty("providerTurnId");
+    expect(harness.resumeThread).not.toHaveBeenCalled();
+    // The fork's native session is committed on the same row before delivery.
+    const [committed] = harness.committedAtDelivery;
+    expect(providerThreadUpdates(committed!).at(-1)).toMatchObject({
+      id: harness.providerThreadId,
+      nativeThreadRef: { nativeId: harness.forkId },
+    });
+    // The fork holds the imported history, so it is not sent beside it.
+    const legacy = harness
+      .projection()
+      .contextHandoffs.find((h) => h.id === harness.legacyHandoffId);
+    expect(legacy?.delivery).toMatchObject({ nativeThreadId: harness.forkId, status: "injected" });
+
+    // A retry after a failed first message resumes the fork.
+    harness.failAndRetry();
+    harness.prepareImportHandoffAgain();
+    yield* harness.start;
+    expect(harness.forkThread).toHaveBeenCalledOnce();
+    expect(harness.resumeThread).toHaveBeenCalledOnce();
+    expect(harness.resumeThread.mock.calls[0]?.[0].providerThread.nativeThreadRef?.nativeId).toBe(
+      harness.forkId,
+    );
+    // The fork already holds the history: the second import handoff is held too,
+    // and no empty handoff wrapper reaches the prompt.
+    const again = harness
+      .projection()
+      .contextHandoffs.find((h) => (h.id as string) === "handoff-legacy-import-again");
+    expect(again?.delivery).toMatchObject({ nativeThreadId: harness.forkId, status: "injected" });
+    expect(harness.startRootRun.mock.calls[1]?.[0].message.text).not.toContain("Context handoff");
+  }),
+);
+
+effectIt.effect("still sends the import history a budget-limited delivery left out", () =>
+  Effect.gen(function* () {
+    const harness = makeImportedSessionHarness({ driver: "codex", fork: "ok" });
+    yield* harness.start;
+    // The session got item A of the history; item B did not fit and was left out.
+    const legacy = harness
+      .projection()
+      .contextHandoffs.find((h) => h.id === harness.legacyHandoffId)!;
+    const itemA = legacy.history!.messages[0]!;
+    const itemB = {
+      ...itemA,
+      itemId: TurnItemId.make("item-imported-later"),
+      text: "Later imported answer",
+    };
+    harness.editProjection((projection) => ({
+      ...projection,
+      contextHandoffs: [
+        ...projection.contextHandoffs.map((handoff) =>
+          handoff.id === legacy.id
+            ? {
+                ...handoff,
+                delivery: {
+                  nativeThreadId: harness.forkId,
+                  status: "injected" as const,
+                  itemIds: [itemA.itemId],
+                  omittedItemIds: [itemB.itemId],
+                },
+              }
+            : handoff,
+        ),
+        {
+          ...legacy,
+          id: "handoff-legacy-import-again" as never,
+          delivery: undefined,
+          history: { ...legacy.history!, messages: [itemA, itemB] },
+        },
+      ],
+    }));
+    harness.failAndRetry();
+    yield* harness.start;
+    expect(harness.resumeThread).toHaveBeenCalledOnce();
+    const again = harness
+      .projection()
+      .contextHandoffs.find((h) => (h.id as string) === "handoff-legacy-import-again");
+    // Not taken as held: the handoff is left to the delivery, whose per-item
+    // deduplication sends B and skips A (ContextHandoffBudget.test.ts).
+    expect(again?.delivery).toBeUndefined();
+    expect(
+      importHistoryInSession({
+        handoffs: harness.projection().contextHandoffs,
+        pending: [again!],
+        providerThreadId: harness.providerThreadId,
+        nativeId: harness.forkId,
+      }),
+    ).toBe(false);
+    // Once the session holds B too, a handoff of A and B is held whole.
+    expect(
+      importHistoryInSession({
+        handoffs: harness.projection().contextHandoffs.map((handoff) =>
+          handoff.id === legacy.id
+            ? {
+                ...handoff,
+                delivery: {
+                  nativeThreadId: harness.forkId,
+                  status: "injected" as const,
+                  itemIds: [itemA.itemId, itemB.itemId],
+                },
+              }
+            : handoff,
+        ),
+        pending: [again!],
+        providerThreadId: harness.providerThreadId,
+        nativeId: harness.forkId,
+      }),
+    ).toBe(true);
+  }),
+);
+
+effectIt.effect("starts fresh with the history summary when the imported session cannot fork", () =>
+  Effect.gen(function* () {
+    const harness = makeImportedSessionHarness({ driver: "codex", fork: "fail" });
+    yield* harness.start;
+    expect(harness.resumeThread).not.toHaveBeenCalled();
+    expect(harness.ensureThread).toHaveBeenCalledOnce();
+    expect(harness.ensureThread.mock.calls[0]?.[0].existingProviderThread?.nativeThreadRef).toBe(
+      null,
+    );
+    expect(harness.prepareProviderHandoff.mock.calls[0]?.[0].strategy).toBe("full_thread_summary");
+    expect(providerThreadUpdates(harness.committedAtDelivery[0]!).at(-1)).toMatchObject({
+      id: harness.providerThreadId,
+      nativeThreadRef: { nativeId: harness.freshId },
+    });
+    // The fresh session gets the imported history, so nothing marks it held.
+    const legacy = harness
+      .projection()
+      .contextHandoffs.find((h) => h.id === harness.legacyHandoffId);
+    expect(legacy?.delivery).toBeUndefined();
+  }),
+);
+
+effectIt.effect("resumes a v1_import thread that no agent-session import wrote", () =>
+  Effect.gen(function* () {
+    const harness = makeImportedSessionHarness({
+      driver: "codex",
+      fork: "ok",
+      legacyThreadId: true,
+    });
+    yield* harness.start;
+    expect(harness.forkThread).not.toHaveBeenCalled();
+    expect(harness.resumeThread).toHaveBeenCalledOnce();
+  }),
+);
+
+effectIt.effect("persists an imported Claude fork's new id and source before delivery", () =>
+  Effect.gen(function* () {
+    const harness = makeImportedSessionHarness({ driver: "claudeAgent", fork: "ok" });
+    yield* harness.start;
+    expect(providerThreadUpdates(harness.committedAtDelivery[0]!).at(-1)).toMatchObject({
+      id: harness.providerThreadId,
+      nativeThreadRef: { nativeId: harness.forkId },
+      nativeMetadata: { forkSourceNativeId: harness.original },
+    });
+    // No turn was accepted on the fork: the retry prepares the same fork
+    // again, carrying the source to the session, and never resumes.
+    harness.failAndRetry();
+    yield* harness.start;
+    expect(harness.resumeThread).not.toHaveBeenCalled();
+    expect(harness.forkThread).toHaveBeenCalledTimes(2);
+    expect(harness.forkThread.mock.calls[1]?.[0].sourceProviderThread).toMatchObject({
+      nativeThreadRef: { nativeId: harness.forkId },
+      nativeMetadata: { forkSourceNativeId: harness.original },
+    });
+    expect(harness.open.mock.calls[1]?.[0].initialNativeThreadId).toBe(harness.original);
+  }),
+);
+
+effectIt.effect(
+  "prepares an imported Claude fork again after a rejected fork left a turn row",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeImportedSessionHarness({ driver: "claudeAgent", fork: "ok" });
+      yield* harness.start;
+      // The CLI rejected the fork after the adapter recorded the open.
+      harness.failAndRetry("failed");
+      yield* harness.start;
+      harness.failAndRetry("running");
+      yield* harness.start;
+      expect(harness.resumeThread).not.toHaveBeenCalled();
+      expect(harness.forkThread).toHaveBeenCalledTimes(3);
+      expect(harness.open.mock.calls[2]?.[0].initialNativeThreadId).toBe(harness.original);
+    }),
+);
+
+effectIt.effect(
+  "resumes an imported Claude fork once a turn on it completed, without the source",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeImportedSessionHarness({ driver: "claudeAgent", fork: "ok" });
+      yield* harness.start;
+      harness.failAndRetry("completed");
+      yield* harness.start;
+      expect(harness.forkThread).toHaveBeenCalledOnce();
+      expect(harness.resumeThread).toHaveBeenCalledOnce();
+      const resumed = harness.resumeThread.mock.calls[0]?.[0].providerThread;
+      expect(resumed?.nativeThreadRef?.nativeId).toBe(harness.forkId);
+      expect(resumed?.nativeMetadata?.forkSourceNativeId).toBeUndefined();
+      expect(harness.open.mock.calls[1]?.[0].initialNativeThreadId).toBe(harness.forkId);
+      // The commit drops the source, so later starts and switches resume the fork.
+      expect(
+        providerThreadUpdates(harness.committedAtDelivery[1]!).at(-1)?.nativeMetadata
+          ?.forkSourceNativeId,
+      ).toBeUndefined();
+    }),
+);
+
+it("forks an imported session until its fork completed a turn, a fork of a fork too", () => {
+  const original = "00000000-0000-4000-8000-00000000d004";
+  const fork = "00000000-0000-4000-8000-00000000e005";
+  const thread = (id: string) => ({ id: ThreadId.make(id), historyOrigin: "v1_import" as const });
+  const ref = (nativeId: string) => ({
+    driver: ProviderDriverKind.make("claudeAgent"),
+    nativeId,
+    strength: "strong" as const,
+  });
+  const pendingFork = {
+    nativeThreadRef: ref(fork),
+    nativeMetadata: { forkSourceNativeId: original },
+  };
+  const decide = (
+    id: string,
+    providerThread: Parameters<typeof importedSessionToFork>[0]["providerThread"],
+  ) => importedSessionToFork({ thread: thread(id), providerThread });
+  expect(decide(`import:claudeAgent:${original}`, { nativeThreadRef: ref(original) })).toBe(true);
+  // An account's fork imported by another account is just another import.
+  expect(decide(`import:claudeAgent:${fork}`, { nativeThreadRef: ref(fork) })).toBe(true);
+  expect(decide(`import:claudeAgent:${original}`, pendingFork)).toBe(true);
+  expect(decide(`import:codex:${original}`, { nativeThreadRef: ref(fork) })).toBe(false);
+  expect(decide("thread-legacy", { nativeThreadRef: ref(original) })).toBe(false);
+  expect(decide(`import:claudeAgent:${original}`, { nativeThreadRef: null })).toBe(false);
+  expect(
+    importedSessionToFork({
+      thread: { id: ThreadId.make(`import:claudeAgent:${original}`) },
+      providerThread: { nativeThreadRef: ref(original) },
+    }),
+  ).toBe(false);
+
+  // Only a completed turn on the fork settles it, on whichever row ran it.
+  const attemptOnFork = RunAttemptId.make("attempt-on-fork");
+  const turns = (status: "running" | "failed" | "completed") => ({
+    attempts: [
+      { id: RunAttemptId.make("attempt-on-original"), nativeThreadId: original },
+      { id: attemptOnFork, nativeThreadId: fork },
+    ],
+    providerTurns: [{ runAttemptId: attemptOnFork, status }],
+  });
+  expect(settleImportFork(turns("running"), pendingFork)).toBe(pendingFork);
+  expect(settleImportFork(turns("failed"), pendingFork)).toBe(pendingFork);
+  const settled = settleImportFork(turns("completed"), pendingFork);
+  expect(settled?.nativeMetadata?.forkSourceNativeId).toBeUndefined();
+  expect(decide(`import:claudeAgent:${original}`, settled!)).toBe(false);
+  expect(settleImportFork(turns("completed"), undefined)).toBeUndefined();
+});
+
+it("marks only the importer's history as held by the fork", () => {
+  const now = DateTime.makeUnsafe("2026-12-24T12:00:00Z");
+  const base = {
+    transferId: null,
+    fromProviderThreadIds: [],
+    strategy: "manual_context",
+    status: "ready",
+    createdByProviderInstanceId: null,
+    history: { messages: [], coverage: "", omittedItems: 0 },
+  };
+  const handoffs = [
+    { ...base, id: "imported-history" },
+    // A subagent result names its source thread and instance.
+    {
+      ...base,
+      id: "subagent-result",
+      fromProviderThreadIds: [ProviderThreadId.make("child")],
+      createdByProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+      history: undefined,
+    },
+    // A manual handoff carries no history.
+    { ...base, id: "manual", history: undefined },
+  ] as unknown as ReadonlyArray<OrchestrationV2ThreadProjection["contextHandoffs"][number]>;
+  expect(
+    importHistoryHeldByFork({ handoffs, forkNativeId: "fork", holdsOmitted: true, now }).map(
+      (handoff) => handoff.id,
+    ),
+  ).toEqual(["imported-history"]);
+});
+
+it("does not credit a session that is not a fork with the history items left out", () => {
+  const now = DateTime.makeUnsafe("2026-12-24T12:00:00Z");
+  const providerThreadId = ProviderThreadId.make("thread");
+  const message = (itemId: string) => ({ itemId });
+  const handoff = (id: string, messages: ReadonlyArray<string>, omitted: ReadonlyArray<string>) =>
+    ({
+      id,
+      transferId: null,
+      fromProviderThreadIds: [],
+      toProviderThreadId: providerThreadId,
+      strategy: "manual_context",
+      status: "ready",
+      createdByProviderInstanceId: null,
+      history: {
+        messages: messages.map(message),
+        coverage: "",
+        omittedItems: omitted.length,
+        omittedItemIds: omitted,
+      },
+    }) as unknown as OrchestrationV2ThreadProjection["contextHandoffs"][number];
+  const inSession = (
+    handoffs: ReadonlyArray<OrchestrationV2ThreadProjection["contextHandoffs"][number]>,
+    pending: OrchestrationV2ThreadProjection["contextHandoffs"][number],
+  ) =>
+    importHistoryInSession({ handoffs, pending: [pending], providerThreadId, nativeId: "fresh" });
+  // 1. A fresh session received only A.
+  const first = {
+    ...handoff("first", ["A"], ["B"]),
+    delivery: { nativeThreadId: "fresh", status: "injected" as const, itemIds: ["A"] },
+  } as unknown as OrchestrationV2ThreadProjection["contextHandoffs"][number];
+  // 2. A replacement with A in its messages and B left out is covered, and held.
+  const second = handoff("second", ["A"], ["B"]);
+  expect(inSession([first, second], second)).toBe(true);
+  const [held] = importHistoryHeldByFork({
+    handoffs: [second],
+    forkNativeId: "fresh",
+    holdsOmitted: false,
+    now,
+  });
+  expect(held?.delivery?.itemIds).toEqual(["A"]);
+  // 3. A later handoff with both messages is still sent: B never reached the session.
+  const third = handoff("third", ["A", "B"], []);
+  expect(inSession([first, held!, third], third)).toBe(false);
+  // A real fork copies the whole original, B included.
+  const [forked] = importHistoryHeldByFork({
+    handoffs: [second],
+    forkNativeId: "fresh",
+    holdsOmitted: true,
+    now,
+  });
+  expect(inSession([first, forked!, third], third)).toBe(true);
 });

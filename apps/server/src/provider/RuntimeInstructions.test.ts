@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildRuntimeInstructions,
+  codexShellEnvironmentArgs,
+  codexThreadShellEnvironmentConfig,
   HEADLESS_BROWSER_ENVIRONMENT,
   headlessChildProcessEnvironment,
   responseStyleInstructions,
@@ -11,7 +13,10 @@ import {
   STUDIO_PRESENTATION_INSTRUCTIONS,
   STUDIO_REPORTS_INSTRUCTIONS,
   STUDIO_WRITING_INSTRUCTIONS,
+  specweaveAgentEnvironment,
+  specweaveAgentScope,
   withHeadlessBrowserEnvironment,
+  withSpecweaveAgentEnvironment,
 } from "./RuntimeInstructions.ts";
 import { HtmlToolkit } from "../mcp/toolkits/html/tools.ts";
 import { ReportToolkit } from "../mcp/toolkits/report/tools.ts";
@@ -20,6 +25,52 @@ import { ComputerToolkit } from "../mcp/toolkits/computer/tools.ts";
 import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
 import { STUDIO_CODE_BROWSER_TOOL_INSTRUCTIONS } from "./StudioOrchestrationInstructions.ts";
 import { ADVISOR_GUIDANCE } from "@specweave-studio/shared/advisor";
+
+describe("SpecWeave claim scope", () => {
+  it("differs per thread and per account home, and is the same in every place an agent writes from", () => {
+    const scope = specweaveAgentScope("thread-1", "main");
+    expect(scope).toMatch(/^[0-9a-f]{12}$/);
+    expect(specweaveAgentScope("thread-1", "main")).toBe(scope);
+    expect(specweaveAgentScope("thread-2", "main")).not.toBe(scope);
+    // Two accounts that imported one session share its thread id.
+    expect(specweaveAgentScope("thread-1", "b2")).not.toBe(scope);
+
+    const identity = { threadId: "thread-1", tool: "claude" };
+    const own = specweaveAgentScope("thread-1");
+    expect(specweaveAgentEnvironment(identity).SPECWEAVE_AGENT_SCOPE).toBe(own);
+    expect(codexShellEnvironmentArgs(identity)).toContain(
+      `shell_environment_policy.set.SPECWEAVE_AGENT_SCOPE="${own}"`,
+    );
+    const perThread = codexThreadShellEnvironmentConfig(identity);
+    expect(perThread["shell_environment_policy.set.SPECWEAVE_AGENT_SCOPE"]).toBe(own);
+    // Another thread's scope in the environment a process starts from is replaced.
+    expect(
+      withSpecweaveAgentEnvironment({ SPECWEAVE_AGENT_SCOPE: "other" }, identity)
+        .SPECWEAVE_AGENT_SCOPE,
+    ).toBe(own);
+  });
+
+  it("reads the account home from an extra account server's own environment", () => {
+    const saved = { home: process.env.STUDIO_HOME, marker: process.env.SPECWEAVE_STUDIO_HOME_ID };
+    const restore = (name: string, value: string | undefined) => {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    };
+    try {
+      delete process.env.SPECWEAVE_STUDIO_HOME_ID;
+      const main = specweaveAgentEnvironment({ threadId: "thread-1", tool: "claude" });
+      expect(main.SPECWEAVE_AGENT_SCOPE).toBe(specweaveAgentScope("thread-1", "main"));
+      process.env.STUDIO_HOME = "/r/.persi-test/accounts/b2";
+      process.env.SPECWEAVE_STUDIO_HOME_ID = "b2";
+      const extra = specweaveAgentEnvironment({ threadId: "thread-1", tool: "claude" });
+      expect(extra.SPECWEAVE_AGENT_SCOPE).toBe(specweaveAgentScope("thread-1", "b2"));
+      expect(extra.SPECWEAVE_AGENT_SCOPE).not.toBe(main.SPECWEAVE_AGENT_SCOPE);
+    } finally {
+      restore("STUDIO_HOME", saved.home);
+      restore("SPECWEAVE_STUDIO_HOME_ID", saved.marker);
+    }
+  });
+});
 
 describe("headless browser environment", () => {
   it("applies the headless variables over an inherited or provider value", () => {
