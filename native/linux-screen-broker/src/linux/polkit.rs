@@ -101,11 +101,12 @@ impl Question {
         &self,
         subject: Process,
         permission: Permission,
+        once: Option<bool>,
         device: &str,
         short_id: &str,
     ) -> Outcome {
         let action = permission.action();
-        let message = approval::message(permission, device, short_id);
+        let message = approval::message(permission, once, device, short_id);
         let outcome =
             check(&self.bus, subject, action, None, "").and_then(|(authorized, challenge)| {
                 if let Some(outcome) = approval::first(authorized, challenge) {

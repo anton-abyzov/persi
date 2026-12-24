@@ -64,6 +64,16 @@ pub struct Question {
     pub action: Permission,
     pub device: String,
     pub short_id: String,
+    /// Whether a `view` is allowed once or from now on. The other actions do not have it.
+    pub once: Option<bool>,
+}
+
+impl Question {
+    fn sound(&self) -> bool {
+        has_length(&self.device, 200)
+            && has_length(&self.short_id, 32)
+            && self.once.is_some() == (self.action == Permission::View)
+    }
 }
 
 fn has_length(text: &str, longest: usize) -> bool {
@@ -149,7 +159,7 @@ pub fn parse(frame: &Frame) -> Result<Inbound, Violation> {
         frame::KEEP_AWAKE => json(payload, bad).map(|On { on }| Inbound::KeepAwake(on)),
         frame::ASK => {
             let question: Question = json(payload, bad)?;
-            if has_length(&question.device, 200) && has_length(&question.short_id, 32) {
+            if question.sound() {
                 Ok(Inbound::Ask(question))
             } else {
                 Err(bad)
@@ -235,13 +245,29 @@ mod tests {
             (0x11, "[true]"),
             (
                 0x20,
-                r#"{"id":1,"action":"enable","device":"x","shortId":"y"}"#,
+                r#"{"id":1,"action":"enable","device":"x","shortId":"y","once":true}"#,
             ),
             (
                 0x20,
-                r#"{"id":1,"action":"view","device":"","shortId":"y"}"#,
+                r#"{"id":1,"action":"view","device":"","shortId":"y","once":true}"#,
             ),
-            (0x20, r#"{"id":1,"action":"view","device":"x"}"#),
+            (0x20, r#"{"id":1,"action":"view","device":"x","once":true}"#),
+            (
+                0x20,
+                r#"{"id":1,"action":"view","device":"x","shortId":"y"}"#,
+            ),
+            (
+                0x20,
+                r#"{"id":1,"action":"view","device":"x","shortId":"y","once":1}"#,
+            ),
+            (
+                0x20,
+                r#"{"id":1,"action":"view","device":"x","shortId":"y","once":null}"#,
+            ),
+            (
+                0x20,
+                r#"{"id":1,"action":"control","device":"x","shortId":"y","once":true}"#,
+            ),
             (0x21, r#"{"id":"a"}"#),
             (0x31, r#"{"conn":1,"data":"text"}"#),
             (0x31, r#"{"conn":0,"data":{}}"#),
@@ -292,5 +318,8 @@ mod tests {
         ));
         let ask = r#"{"id":1,"action":"unlock","device":"Mac","shortId":"AB12"}"#;
         assert!(matches!(read(0x20, ask), Ok(Inbound::Ask(q)) if q.action == Permission::Unlock));
+        let view = r#"{"id":1,"action":"view","device":"Mac","shortId":"7K3Q-ABCD-EFGH-JKMN","once":false}"#;
+        assert!(matches!(read(0x20, view), Ok(Inbound::Ask(q))
+            if q.once == Some(false) && q.short_id == "7K3Q-ABCD-EFGH-JKMN"));
     }
 }

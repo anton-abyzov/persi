@@ -19,6 +19,7 @@ use crate::frame::{self, Frame};
 use crate::gate;
 use crate::inbound::{self, Id, Inbound, Question};
 use crate::layout::{self, Layout, Outputs, Placed};
+use crate::owed::Owed;
 use crate::session::{Reading, Snapshot, Who};
 use crate::unlock::{self, Attempts, Checked, Reason, Secret};
 use serde_json::{Map, Value, json};
@@ -93,13 +94,8 @@ struct Broker {
     events: SyncSender<Event>,
     run: Option<(Run, Pads)>,
     work: Option<(Job, Work)>,
-    /// When an unlock was asked for that was not seen to happen, here or by a sign-in.
-    unsettled: Option<Instant>,
     leave_unlocked: bool,
-    /// A run that is over left something open. Until it is locked no other run may use it.
-    owed: bool,
-    /// The same for a sign-in that a run which is over began and that may still show its desktop.
-    login_owed: bool,
+    owed: Owed,
     armed: ArmedFile,
     attempts: AttemptsFile,
     desk: HashMap<Id, Connection>,
@@ -195,10 +191,8 @@ fn start(app: &Path, rules: &Path) -> Result<(), String> {
         events,
         run: None,
         work: None,
-        unsettled: Some(now),
         leave_unlocked: false,
-        owed: !armed.get().sessions.is_empty(),
-        login_owed: armed.get().login,
+        owed: Owed::new(armed.get(), now),
         armed,
         attempts: AttemptsFile::open(),
         desk: HashMap::new(),
@@ -352,6 +346,15 @@ impl Broker {
 
     // The session.
 
+    /// Reads the seat now, and acts on a change before anything is decided from it.
+    fn look(&mut self) -> Reading {
+        let reading = self.seat.fresh().reading;
+        if self.seat.take_change() {
+            self.session_changed();
+        }
+        reading
+    }
+
     fn session_changed(&mut self) {
         let snapshot = self.seat.last();
         let reading = snapshot.reading.clone();
@@ -374,10 +377,7 @@ impl Broker {
             return;
         };
         if self.armed.get().login {
-            // The login screen opens a session that was locked only after it is on the display.
-            self.unsettled = Some(Instant::now());
-            self.owed |= self.run.is_none() || self.login_owed;
-            self.login_owed = false;
+            self.owed.signed_in(self.run.is_some(), Instant::now());
             if !self.arm(|armed| armed.arm_session(id)) {
                 self.end_run();
             }
@@ -399,7 +399,7 @@ impl Broker {
 
     /// The session as the run may see it. What an earlier run left open is not open for this one.
     fn shown(&self, reading: Reading) -> Reading {
-        let locked = reading.locked.filter(|locked| *locked || !self.owed);
+        let locked = reading.locked.filter(|locked| *locked || !self.owed.open());
         Reading { locked, ..reading }
     }
 
@@ -469,10 +469,7 @@ impl Broker {
         if self.run.is_none() {
             return;
         }
-        let reading = self.seat.fresh().reading;
-        if self.seat.take_change() {
-            self.session_changed();
-        }
+        let reading = self.look();
         if self
             .run
             .as_ref()
@@ -499,7 +496,7 @@ impl Broker {
             Some(Effect::Relock) => self.relock(&reading),
             Some(Effect::LeaveUnlocked) => {
                 // What an earlier run left open is not this one's to leave. No answer: not done.
-                self.leave_unlocked = !self.owed && !self.login_owed;
+                self.leave_unlocked = !self.owed.any();
                 self.settle_leaving();
             }
             Some(Effect::Configured) => {
@@ -525,8 +522,7 @@ impl Broker {
             Job::Relock(sessions) => (Job::LockAfter(sessions), work),
             job => (job, work),
         });
-        self.owed |= !self.armed.get().sessions.is_empty();
-        self.login_owed |= self.armed.get().login;
+        self.owed.run_ended(self.armed.get());
         self.leave_unlocked = false;
         self.run_ended = Instant::now();
         self.locked_last = None;
@@ -559,11 +555,11 @@ impl Broker {
         if let Some((run, _)) = &mut self.run {
             run.heard(Instant::now());
         }
-        let reading = self.seat.fresh().reading;
+        let reading = self.look();
         let ready = match (secret, reading.session.clone()) {
             (None, _) => Err(Reason::Malformed),
             _ if !self.may_unlock(&reading) => Err(Reason::NotLockScreen),
-            _ if self.work.is_some() || self.owed => Err(Reason::Busy),
+            _ if self.work.is_some() || self.owed.any() => Err(Reason::Busy),
             (Some(secret), Some(session)) => {
                 // Charged before it is checked, so nothing that happens meanwhile makes it free.
                 let before = self.attempts.charge().ok_or(Reason::Unavailable);
@@ -594,7 +590,7 @@ impl Broker {
             }
             (Job::Unlock, Some(Done::Unlocked(result))) => {
                 if result.is_ok() {
-                    self.unsettled = None;
+                    self.owed.confirmed(since);
                 }
                 self.say(&unlock::reply(result));
             }
@@ -614,12 +610,9 @@ impl Broker {
     }
 
     fn locked(&mut self, sessions: &[String], done: Option<Done>, since: Instant) -> bool {
-        // A sign-in that came after this lock began may open the same session again.
-        let reopened = self.unsettled.is_some_and(|at| at > since);
-        let ok = matches!(done, Some(Done::Locked(true))) && !reopened;
+        let ok = matches!(done, Some(Done::Locked(true))) && self.owed.confirmed(since);
         if ok {
             self.armed.done(sessions, false);
-            self.unsettled = None;
             if self.armed.get().sessions.is_empty() {
                 self.unblock();
             }
@@ -631,7 +624,7 @@ impl Broker {
 
     /// Nothing is owed any more: tells an open run what it may do now.
     fn unblock(&mut self) {
-        if std::mem::take(&mut self.owed) {
+        if self.owed.paid() {
             let reading = self.seat.last().reading;
             self.with_run(|run, pads, say| run.observe(&reading, pads, say));
         }
@@ -639,7 +632,16 @@ impl Broker {
 
     /// The password was right. Everything else is looked at again before the lock is opened.
     fn unlock_now(&mut self, session: &str) {
-        let now = self.seat.fresh();
+        self.look();
+        // The run may have ended with it.
+        if self.run.is_none() {
+            return;
+        }
+        // An earlier run's sign-in came through while the password was checked.
+        if self.owed.any() {
+            return self.say(&unlock::reply(Err(Reason::Busy)));
+        }
+        let now = self.seat.last();
         let same = locker::is_locked_on_display(&now, session);
         if !same || !self.may_unlock(&now.reading) {
             return self.say(&unlock::reply(Err(Reason::NotLockScreen)));
@@ -648,7 +650,7 @@ impl Broker {
             return self.say(&unlock::reply(Err(Reason::Unavailable)));
         }
         self.tell_session(&now);
-        self.unsettled = Some(Instant::now());
+        self.owed.unlocking(Instant::now());
         let work = Work::unlock(&self.seat, self.waker(), session.to_owned());
         self.work = Some((Job::Unlock, work));
     }
@@ -671,9 +673,10 @@ impl Broker {
 
     /// How long a lock has to hold: an unlock that was not seen to happen may still arrive.
     fn settle(&self) -> Duration {
-        match self.unsettled {
-            Some(_) => SETTLE,
-            None => Duration::ZERO,
+        if self.owed.unsure() {
+            SETTLE
+        } else {
+            Duration::ZERO
         }
     }
 
@@ -718,14 +721,14 @@ impl Broker {
     /// Locks what a run that is over left open. Tried until it worked, also when a new run is open.
     fn lock_what_is_armed(&mut self, now: Instant) {
         // Nobody signed in after all. What an open run typed since stays.
-        if self.login_owed && now.duration_since(self.run_ended) > SIGN_IN {
-            self.login_owed = false;
+        if self.owed.login() && now.duration_since(self.run_ended) > SIGN_IN {
+            self.owed.give_up_login();
             if self.run.is_none() {
                 self.armed.done(&[], true);
             }
         }
         let waiting = |at: Instant| now.duration_since(at) < LOCK_AGAIN;
-        if !self.owed || self.work.is_some() || self.locked_last.is_some_and(waiting) {
+        if !self.owed.open() || self.work.is_some() || self.locked_last.is_some_and(waiting) {
             return;
         }
         self.locked_last = Some(now);
@@ -810,9 +813,10 @@ impl Broker {
                 action,
                 device,
                 short_id,
+                once,
                 ..
             } = question;
-            let outcome = asker.ask(peer.process, action, &device, &short_id);
+            let outcome = asker.ask(peer.process, action, once, &device, &short_id);
             let _ = events.send(Event::Answered(outcome));
         });
     }

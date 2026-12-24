@@ -92,7 +92,7 @@ impl Logind {
         facts(&self.all(&path, "Session").ok()?).filter(|facts| facts.id == id)
     }
 
-    /// A session by name. `Ok(None)` when it has ended.
+    /// A session by name. `Ok(None)` only when logind says that it has ended.
     pub fn session(&self, id: &str) -> zbus::Result<Option<Facts>> {
         let path: OwnedObjectPath = match self.call("GetSession", &(id,)) {
             Ok(path) => path,
@@ -103,7 +103,10 @@ impl Logind {
             }
             Err(error) => return Err(error),
         };
-        Ok(facts(&self.all(&path, "Session")?))
+        let facts = facts(&self.all(&path, "Session")?);
+        facts
+            .map(Some)
+            .ok_or_else(|| zbus::Error::Failure("logind left something out".into()))
     }
 
     pub fn lock(&self, id: &str) -> zbus::Result<()> {

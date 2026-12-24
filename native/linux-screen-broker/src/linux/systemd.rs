@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
-pub const UNIT: &str = "persi-screen.service";
+pub const UNIT: &str = "persi-screen-host.service";
 const NAME: &str = "org.freedesktop.systemd1";
 const MANAGER: &str = "org.freedesktop.systemd1.Manager";
 const STARTING: Duration = Duration::from_secs(20);

@@ -11,7 +11,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=notify
 NotifyAccess=main
-ExecStart=/usr/lib/specwithcode/persi-screen-broker run "@APP_DIR@/@APP_EXECUTABLE@" "@APP_DIR@/resources/screen-host.cjs"
+ExecStart=/usr/lib/specwithcode/persi-screen-broker run "@APP_DIR@/@APP_EXECUTABLE@" /usr/lib/specwithcode/screen-host.cjs
 # Locks what was unlocked from another device, however the service ended.
 ExecStopPost=/usr/lib/specwithcode/persi-screen-broker relock-if-armed
 Restart=on-failure

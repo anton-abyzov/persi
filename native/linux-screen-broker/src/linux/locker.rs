@@ -2,6 +2,7 @@
 //! and the main loop goes on meanwhile.
 use super::password;
 use super::seat::Seat;
+use crate::locking::{Locking, Seen, Step};
 use crate::session::Snapshot;
 use crate::unlock::{Checked, Reason, Secret};
 use std::sync::Arc;
@@ -13,7 +14,6 @@ const UNLOCKING: Duration = Duration::from_secs(5);
 /// How long a lock must hold after an unlock that may still be on its way through the desktop.
 pub const SETTLE: Duration = Duration::from_millis(2500);
 const LOOK: Duration = Duration::from_millis(30);
-const AGAIN: Duration = Duration::from_millis(500);
 
 pub enum Done {
     Checked(Checked),
@@ -129,9 +129,7 @@ pub fn lock(
     results.into_iter().all(|locked| locked)
 }
 
-/// Locks a session and waits until it stayed locked for `settle`. The request is repeated: a desktop
-/// that is just starting misses it, and an unlock under way undoes it. `true` also when the session
-/// has ended.
+/// Locks a session and waits until it stayed locked for `settle`. `true` also when it has ended.
 fn lock_one(
     seat: &Seat,
     session: &str,
@@ -139,31 +137,22 @@ fn lock_one(
     settle: Duration,
     stop: &AtomicBool,
 ) -> bool {
-    let mut asked: Option<Instant> = None;
-    let mut held: Option<Instant> = None;
+    let mut locking = Locking::new(until, settle);
     loop {
-        let locked = match seat.logind.session(session) {
-            Ok(None) => return true,
-            Ok(Some(facts)) if facts.closing => return true,
-            Ok(Some(facts)) => facts.locked == Some(true),
-            Err(_) => false,
+        let seen = match seat.logind.session(session) {
+            Ok(None) => Seen::Ended,
+            Ok(Some(facts)) if facts.closing => Seen::Ended,
+            Ok(Some(facts)) if facts.locked == Some(true) => Seen::Locked,
+            _ => Seen::NotLocked,
         };
-        if locked && asked.is_some() {
-            if held.get_or_insert_with(Instant::now).elapsed() >= settle {
+        match locking.step(seen, Instant::now(), stop.load(Ordering::Acquire)) {
+            Step::Ask => drop(seat.logind.lock(session)),
+            Step::Look => {}
+            Step::Locked => {
                 seat.fresh();
                 return true;
             }
-        } else {
-            held = None;
-            let over = stop.load(Ordering::Acquire) || Instant::now() > until;
-            // Asked at least once, also when an earlier session used up the time.
-            if over && asked.is_some() {
-                return false;
-            }
-            if asked.is_none_or(|at| at.elapsed() > AGAIN) {
-                let _ = seat.logind.lock(session);
-                asked = Some(Instant::now());
-            }
+            Step::Failed => return false,
         }
         thread::sleep(LOOK);
     }
