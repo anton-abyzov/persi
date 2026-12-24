@@ -176,8 +176,8 @@ for (const theme of ["light", "dark"]) {
       const repeats = await page.evaluate(() =>
         [...document.querySelectorAll("[data-limit-account]")].flatMap((card, index) =>
           [...card.querySelectorAll("[data-limit-ring-group]")].flatMap((group) => {
-            const names = [...group.querySelectorAll("[data-limit-ring]")].map((ring) =>
-              ring.getAttribute("aria-label").split(":")[0],
+            const names = [...group.querySelectorAll("[data-limit-ring]")].map(
+              (ring) => ring.getAttribute("aria-label").split(":")[0],
             );
             return new Set(names).size === names.length
               ? []

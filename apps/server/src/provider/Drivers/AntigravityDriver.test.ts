@@ -734,7 +734,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(windows).toHaveLength(4);
         // Each group binds only to its own members; the Gemini names gain the
         // session's slugs.
-        expect(windows.find((window) => window.id === "Gemini%20Models/Five%20Hour%20Limit%20Remaining")).toMatchObject({
+        expect(
+          windows.find((window) => window.id === "Gemini%20Models/Five%20Hour%20Limit%20Remaining"),
+        ).toMatchObject({
           kind: "session",
           usedPercent: 8,
           resetsAt: "2031-03-03T02:15:00.000Z",
@@ -745,7 +747,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           ]),
         });
         expect(
-          windows.find((window) => window.id === "Claude%20and%20GPT%20models/Five%20Hour%20Limit%20Remaining"),
+          windows.find(
+            (window) => window.id === "Claude%20and%20GPT%20models/Five%20Hour%20Limit%20Remaining",
+          ),
         ).toMatchObject({
           usedPercent: 100,
           modelIds: ["Claude Opus 5.5", "Claude Sonnet 5.5"],

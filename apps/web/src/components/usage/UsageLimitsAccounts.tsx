@@ -481,7 +481,11 @@ export function accountCensus(
   ]);
   if (all.length === 0 && unreported.length === 0) return null;
   const counted = [
-    accounts === 1 ? "1 account" : accounts > 1 || unnamed === 0 ? `${accounts} accounts pooled` : null,
+    accounts === 1
+      ? "1 account"
+      : accounts > 1 || unnamed === 0
+        ? `${accounts} accounts pooled`
+        : null,
     unnamed === 0
       ? null
       : `${unnamed} ${unnamed === 1 ? "sign-in" : "sign-ins"} with no account named`,

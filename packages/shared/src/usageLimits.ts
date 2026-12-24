@@ -319,26 +319,23 @@ export function collectLimitAccounts(
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
       // An open model keys per machine: two machines' `claudeAgent_deepseek` are separate keys.
       const identity = provider.openModelPreset ? null : providerAccountKey(provider);
-      merge(
-        identity ?? `${environmentId}:${provider.instanceId}`,
-        {
-          key: `${environmentId}:${provider.instanceId}`,
-          ...(identity === null && !provider.openModelPreset ? { unidentified: true } : {}),
-          driver: provider.driver,
-          ...(provider.openModelPreset ? { openModelPreset: provider.openModelPreset } : {}),
-          displayName: provider.displayName?.trim() || null,
-          iconUrl: provider.iconUrl,
-          email: provider.auth.email,
-          login: provider.auth.login,
-          plan: provider.auth.label,
-          accentColor: provider.accentColor,
-          environments: [{ environmentId, label }],
-          sourceLabel: null,
-          offline,
-          redeem: { environmentId, input: { instanceId: provider.instanceId } },
-          limits: provider.usageLimits,
-        },
-      );
+      merge(identity ?? `${environmentId}:${provider.instanceId}`, {
+        key: `${environmentId}:${provider.instanceId}`,
+        ...(identity === null && !provider.openModelPreset ? { unidentified: true } : {}),
+        driver: provider.driver,
+        ...(provider.openModelPreset ? { openModelPreset: provider.openModelPreset } : {}),
+        displayName: provider.displayName?.trim() || null,
+        iconUrl: provider.iconUrl,
+        email: provider.auth.email,
+        login: provider.auth.login,
+        plan: provider.auth.label,
+        accentColor: provider.accentColor,
+        environments: [{ environmentId, label }],
+        sourceLabel: null,
+        offline,
+        redeem: { environmentId, input: { instanceId: provider.instanceId } },
+        limits: provider.usageLimits,
+      });
     }
   }
   // Every hub account, including those a native instance also knows: the hub

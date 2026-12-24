@@ -247,27 +247,27 @@ createRoot(document.getElementById("root")!).render(
       <MachineLimitBlocksView blocks={[block]} now={NOW} />
     ) : (
       <>
-      <p className="text-sm text-muted-foreground" data-fixture-census>
-        {accountCensus(pool, [])}
-      </p>
-      <AccountCards
-        pool={pool}
-        unreported={[
-          {
-            key: "unreported-claude",
-            driver: "claudeAgent" as ProviderDriverKind,
-            environmentLabel: "Build Server In The Back Room With A Long Nickname",
-            offline: true,
-            email: "someone.with.a.long.address@example.test",
-            plan: "Claude Max Twenty Times",
-            reason: "signedOut",
-            message: "Not signed in, so no limits to show.",
-          },
-        ]}
-        recent={recent}
-        color="var(--foreground)"
-        now={NOW}
-      />
+        <p className="text-sm text-muted-foreground" data-fixture-census>
+          {accountCensus(pool, [])}
+        </p>
+        <AccountCards
+          pool={pool}
+          unreported={[
+            {
+              key: "unreported-claude",
+              driver: "claudeAgent" as ProviderDriverKind,
+              environmentLabel: "Build Server In The Back Room With A Long Nickname",
+              offline: true,
+              email: "someone.with.a.long.address@example.test",
+              plan: "Claude Max Twenty Times",
+              reason: "signedOut",
+              message: "Not signed in, so no limits to show.",
+            },
+          ]}
+          recent={recent}
+          color="var(--foreground)"
+          now={NOW}
+        />
       </>
     )}
   </main>,

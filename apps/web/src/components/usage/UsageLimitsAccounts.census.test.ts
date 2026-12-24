@@ -34,9 +34,7 @@ describe("accountCensus", () => {
 
   it("does not call five sign-ins with no account named five accounts", () => {
     const unnamed = ["m1", "m2", "m3", "m4", "m5"].map((name) => account(name, [name], true));
-    expect(accountCensus(pool(unnamed), [])).toBe(
-      "5 sign-ins with no account named · 5 machines",
-    );
+    expect(accountCensus(pool(unnamed), [])).toBe("5 sign-ins with no account named · 5 machines");
   });
 
   it("counts named accounts and unnamed sign-ins apart", () => {
