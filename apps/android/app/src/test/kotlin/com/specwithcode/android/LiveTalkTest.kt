@@ -195,4 +195,36 @@ class LiveTalkTest {
         assertContentEquals(shortArrayOf(Short.MAX_VALUE), LiveResample.halve(shortArrayOf(Short.MAX_VALUE, Short.MAX_VALUE)))
         assertContentEquals(shortArrayOf(15), LiveResample.halve(shortArrayOf(10, 20, 30, 40), count = 2))
     }
+
+    /** A flush during a write stops the rest of that piece: at most one 10 ms part plays after it, and it is not counted. */
+    @Test fun aFlushStopsTheRestOfThePieceBeingWritten() {
+        var generation = 0
+        val writes = mutableListOf<Int>()
+        var counted = 0
+        val piece = ByteArray(com.specwithcode.android.app.voice.LivePieceWriter.CHUNK_BYTES * 4)
+        val wrote = com.specwithcode.android.app.voice.LivePieceWriter.write(
+            piece, com.specwithcode.android.app.voice.LivePieceWriter.CHUNK_BYTES, current = { generation == 0 }, counted = { counted += it },
+        ) { offset, length ->
+            writes += offset
+            // Barge-in flushes while the second part is being written.
+            if (writes.size == 2) generation += 1
+            length
+        }
+        assertEquals(2, writes.size, "nothing after the part in flight")
+        assertEquals(com.specwithcode.android.app.voice.LivePieceWriter.CHUNK_BYTES, counted, "the part written over the flush is not counted as playing")
+        assertEquals(com.specwithcode.android.app.voice.LivePieceWriter.CHUNK_BYTES * 2, wrote)
+        // A dead track's error comes back as it is.
+        assertEquals(-6, com.specwithcode.android.app.voice.LivePieceWriter.write(piece, 480, { true }, {}) { _, _ -> -6 })
+    }
+
+    /** An echo canceler the phone offers must turn on; a call or another app taking the audio ends the live turn. */
+    @Test fun liveAudioNeedsItsEchoCancelerAndEndsOnACall() {
+        val echo = com.specwithcode.android.app.voice.LiveEcho
+        assertTrue(echo.mayRun(offered = true, enabled = true))
+        assertFalse(echo.mayRun(offered = true, enabled = false), "falls back to built-in voice, as the iPhone")
+        assertTrue(echo.mayRun(offered = false, enabled = false), "the phone's own call path")
+        assertTrue(echo.focusEndsTurn(android.media.AudioManager.AUDIOFOCUS_LOSS))
+        assertTrue(echo.focusEndsTurn(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT))
+        assertFalse(echo.focusEndsTurn(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK))
+    }
 }

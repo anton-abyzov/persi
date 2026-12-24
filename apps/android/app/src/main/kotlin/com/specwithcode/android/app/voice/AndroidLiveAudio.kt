@@ -95,9 +95,18 @@ class AndroidLiveAudio(
             throw IllegalStateException("The microphone did not open.")
         }
         record = opened
-        echo = if (AcousticEchoCanceler.isAvailable()) runCatching { AcousticEchoCanceler.create(opened.audioSessionId)?.apply { enabled = true } }.getOrNull() else null
+        val echoOffered = AcousticEchoCanceler.isAvailable()
+        echo = if (echoOffered) runCatching { AcousticEchoCanceler.create(opened.audioSessionId)?.apply { enabled = true } }.getOrNull() else null
         noise = if (NoiseSuppressor.isAvailable()) runCatching { NoiseSuppressor.create(opened.audioSessionId)?.apply { enabled = true } }.getOrNull() else null
-        echoCancelled = echo?.enabled == true
+        echoCancelled = runCatching { echo?.enabled == true }.getOrDefault(false)
+        // An echo canceler the phone offers but will not turn on: the turn falls back to built-in
+        // voice, as the iPhone's does when voice processing fails, so Persi never hears himself.
+        if (!LiveEcho.mayRun(offered = echoOffered, enabled = echoCancelled)) {
+            Log.w(TAG, "echo cancellation did not start")
+            stopCapture()
+            leaveCall()
+            throw IllegalStateException("Echo cancellation did not start.")
+        }
         try {
             opened.startRecording()
         } catch (e: IllegalStateException) {
@@ -255,9 +264,16 @@ class AndroidLiveAudio(
                 return
             } ?: continue
             val generation = playGeneration.get()
-            val wrote = target.write(piece, 0, piece.size)
-            queuedBytes.addAndGet(-piece.size.toLong())
-            if (wrote > 0 && generation == playGeneration.get()) writtenFrames.addAndGet(wrote / 2L)
+            // In 10 ms parts, so a flush (barge-in) stops the rest of this piece at once instead
+            // of letting it land in the freshly flushed track.
+            val wrote = LivePieceWriter.write(
+                piece,
+                LivePieceWriter.CHUNK_BYTES,
+                current = { generation == playGeneration.get() && track === target },
+                counted = { bytes -> writtenFrames.addAndGet(bytes / 2L) },
+            ) { offset, length -> target.write(piece, offset, length) }
+            // A flush already dropped this piece from the count.
+            if (generation == playGeneration.get()) queuedBytes.updateAndGet { maxOf(0L, it - piece.size) }
             if (wrote == AudioTrack.ERROR_DEAD_OBJECT) {
                 main.post { if (track === target) onStopped(LiveRoute.AUDIO_RESTARTED) }
                 return
@@ -294,6 +310,11 @@ class AndroidLiveAudio(
                     .build(),
             )
             .setWillPauseWhenDucked(false)
+            // A call or another app taking the audio ends the turn and says so, as an interruption
+            // stops the iPhone's audio session.
+            .setOnAudioFocusChangeListener({ change ->
+                if (routed && LiveEcho.focusEndsTurn(change)) onStopped(LiveRoute.AUDIO_TAKEN)
+            }, main)
             .build()
         if (manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) focus = request
         runCatching { manager.mode = AudioManager.MODE_IN_COMMUNICATION }
@@ -386,5 +407,40 @@ object LiveResample {
     /** 48 kHz to 24 kHz: the mean of each pair, which also keeps aliasing down. A trailing odd sample is dropped. */
     fun halve(samples: ShortArray, count: Int = samples.size): ShortArray = ShortArray(count / 2) {
         ((samples[2 * it].toInt() + samples[2 * it + 1].toInt()) / 2).toShort()
+    }
+}
+
+/** Pure rules for a live turn's audio, unit tested. */
+object LiveEcho {
+    /**
+     * Whether the turn may run: an echo canceler the phone offers must be on. Where the phone
+     * offers none, the `VOICE_COMMUNICATION` capture is the phone's own echo-cancelled call path.
+     */
+    fun mayRun(offered: Boolean, enabled: Boolean): Boolean = !offered || enabled
+
+    /** Losing the audio for good or for a while (a call, another call app) ends the turn; ducking does not. */
+    fun focusEndsTurn(focusChange: Int): Boolean =
+        focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+}
+
+/** Writes one piece of the reply in small parts, so a flush stops what is left of it. */
+object LivePieceWriter {
+    /** 10 ms of 24 kHz mono 16-bit audio. */
+    const val CHUNK_BYTES = 480
+
+    /**
+     * Writes [piece] in [chunk]-byte parts while [current] holds, telling [counted] the bytes
+     * written while it still held. Returns the bytes written, or the track's negative error.
+     */
+    fun write(piece: ByteArray, chunk: Int, current: () -> Boolean, counted: (Int) -> Unit, write: (offset: Int, length: Int) -> Int): Int {
+        var offset = 0
+        while (offset < piece.size && current()) {
+            val wrote = write(offset, minOf(chunk, piece.size - offset))
+            if (wrote < 0) return wrote
+            if (wrote == 0) break
+            if (current()) counted(wrote)
+            offset += wrote
+        }
+        return offset
     }
 }
