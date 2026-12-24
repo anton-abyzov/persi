@@ -62,7 +62,7 @@ describe("the Linux screen service (2018)", () => {
     const live = viewer.states.find((state) => state.phase === "live");
     expect(live).toMatchObject({ platform: "linux", features: expect.any(Array) });
     for (const missing of ["actions", "text", "fn", "window_keys", "gestures", "keys2"])
-      expect((live as { features: Array<string> }).features).not.toContain(missing);
+      expect((live as unknown as { features: Array<string> }).features).not.toContain(missing);
     expect(shows(viewer)).toEqual(new Set(["picture of the desktop"]));
     expect(h.store.grants).toEqual([]);
   });
@@ -115,6 +115,44 @@ describe("the Linux screen service (2018)", () => {
     expect(h.closes).toEqual([{ sid: SID, reason: "banner_lost" }]);
   });
 
+  it("shows nothing after a display came until the banner was drawn again", async () => {
+    const device = await makeDevice();
+    const h = await screenHost({ grants: { device } });
+    const { windows } = await h.desktop();
+    const viewer = (await h.view(device))!;
+    await h.advance(1_000);
+    await viewer.tell(R.frameReceived, { seq: 1 });
+    const before = h.broker.told(windows, "banner").at(-1) as { id: number };
+    h.broker.draws = false;
+    h.broker.addDisplay();
+    await h.settle();
+    const looks = h.broker.captures.length;
+    await h.advance(2_000);
+    expect(h.broker.captures).toHaveLength(looks);
+    const { id } = h.broker.told(windows, "banner").at(-1) as { id: number };
+    expect(id).toBeGreaterThan(before.id);
+    h.broker.say(windows, { t: "banner_ready", id });
+    await h.advance(2_000);
+    expect(h.broker.captures.length).toBeGreaterThan(looks);
+    expect(h.closes).toEqual([]);
+  });
+
+  it("answers Settings about a permission only once the person has", async () => {
+    const device = await linked();
+    const { thumbprint } = device.device;
+    const h = await screenHost({ grants: { device, control: true } });
+    h.broker.person = null;
+    const settings = h.broker.connect("settings");
+    h.broker.say(settings, { t: "set_unlock", thumbprint, on: true });
+    await h.advance(5_000);
+    expect(h.broker.told(settings, "state")).toEqual([]);
+    h.broker.tell({ t: "ask_answer", id: h.broker.asked.at(-1)!.id, result: "approved" });
+    await h.advance(1_000);
+    expect(h.broker.told(settings, "state").at(-1)).toMatchObject({
+      state: { unlockGrants: [{ thumbprint }] },
+    });
+  });
+
   it("passes input only after control was approved and the banner says so", async () => {
     const device = await makeDevice();
     const h = await screenHost({ grants: { device } });
@@ -147,6 +185,8 @@ describe("the Linux screen service (2018)", () => {
     await h.advance(1_000);
     await viewer.drain();
     expect(shows(viewer)).toEqual(new Set(["picture of the lock"]));
+    // The next picture waits until this one was drawn.
+    await viewer.tell(R.frameReceived, { seq: 1 });
     // Ordinary keys never reach a locked screen.
     await viewer.tell(R.input, press(1));
     expect(h.broker.posted).toEqual([]);

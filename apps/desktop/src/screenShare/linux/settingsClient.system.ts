@@ -73,6 +73,19 @@ export const runServiceSwitch = (
     );
   });
 
+/** Without it no prompt or banner can be drawn until the next sign-in. It outlives this app. */
+const startAgent = (note: (detail: string) => void): void => {
+  const { ELECTRON_RUN_AS_NODE: _node, ...env } = process.env;
+  const child = NodeChildProcess.spawn(SCREEN_BROKER_PATH, ["agent"], {
+    shell: false,
+    detached: true,
+    stdio: "ignore",
+    env,
+  });
+  child.on("error", (error: Error) => note(`The session agent did not start: ${error.message}`));
+  child.unref();
+};
+
 /** Never prompts. Only for the warning in Settings; nothing is run through it. */
 const passwordlessSudo = (): Promise<boolean> =>
   new Promise((resolve) => {
@@ -97,6 +110,7 @@ export const systemSettingsDeps = (note: (detail: string) => void): SettingsClie
   uid: process.getuid?.() ?? -1,
   open: openDesktopSocket,
   runSwitch: (change) => runServiceSwitch(change, note),
+  startAgent: () => startAgent(note),
   passwordlessSudo,
   now: () => Date.now(),
   after: (ms, run) => {

@@ -23,7 +23,7 @@ const READ_MS = 2_000;
 /** A person has two minutes in the system's dialog; the service then says what is true. */
 const GRANT_MS = 130_000;
 /** Turning off: the service ends sessions, locks if it must, and stops. */
-const OFF_MS = 15_000;
+const OFF_MS = 40_000;
 /** After it was turned on: how often and how many times its socket is tried. */
 const START_EVERY_MS = 500;
 const START_TRIES = 20;
@@ -43,6 +43,8 @@ export interface SettingsClientDeps {
   readonly uid: number;
   readonly open: () => DesktopStream;
   readonly runSwitch: (change: ServiceSwitch) => Promise<ServiceSwitchResult>;
+  /** The session agent, which otherwise comes with the next sign-in. One that is not needed leaves. */
+  readonly startAgent: () => void;
   /** Whether `sudo` works here without a password. Asked once. */
   readonly passwordlessSudo: () => Promise<boolean>;
   readonly now: () => number;
@@ -199,7 +201,7 @@ export class ScreenShareSettingsClient {
     if (!(await this.run("enable"))) return;
     this.turnedOff = false;
     for (let tries = 0; tries < START_TRIES; tries += 1) {
-      if (await this.connected()) return;
+      if (await this.connected()) return this.deps.startAgent();
       await new Promise<void>((resolve) => this.deps.after(START_EVERY_MS, resolve));
     }
   }

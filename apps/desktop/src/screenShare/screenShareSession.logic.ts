@@ -479,6 +479,14 @@ export class ScreenShareSessions {
     this.lookSoon(session, 0);
   }
 
+  /** A display came or went, so one may be without a banner: nothing passes until it is drawn again. */
+  displaysChanged(): void {
+    const session = this.session;
+    if (session?.phase !== "live" || this.bannerAway(session)) return;
+    this.releaseHeld(session);
+    this.restoreBanner(session, this.lock.relock.armed(session));
+  }
+
   /** Whether the input helper may pass input at the login screen: part of every config it gets. */
   loginOpen(): boolean {
     return this.login !== null && this.mayLogin(this.login);

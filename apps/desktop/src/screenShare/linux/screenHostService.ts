@@ -280,7 +280,7 @@ export class ScreenHostService {
       case "ask_answer":
         return questions.heard(message.id, message.result);
       case "displays":
-        screen.heardDisplays(message);
+        if (screen.heardDisplays(message)) sessions.displaysChanged();
         break;
       case "session":
         screen.heardSession(message);
@@ -301,20 +301,19 @@ export class ScreenHostService {
   }
 
   /** What Settings asked for. Taking away happens at once; giving asks a person first. */
-  private choice(message: Exclude<FromSettingsMessage, { t: "get" }>): void {
+  private async choice(message: Exclude<FromSettingsMessage, { t: "get" }>): Promise<void> {
     const { running } = this;
     if (running === null) return;
-    const { sessions, programs } = running;
-    const told = () => programs.changed();
+    const { sessions } = running;
     switch (message.t) {
       case "remove_grant":
         return sessions.removeGrant(message.thumbprint);
       case "set_unlock":
-        return void sessions.setUnlockGrant(message.thumbprint, message.on).then(told);
+        return void (await sessions.setUnlockGrant(message.thumbprint, message.on));
       case "set_login":
-        return void sessions.setLoginGrant(message.thumbprint, message.on).then(told);
+        return void (await sessions.setLoginGrant(message.thumbprint, message.on));
       case "off":
-        return void this.turnOff(running);
+        return this.turnOff(running);
     }
   }
 

@@ -117,8 +117,16 @@ export class BrokerScreen {
 
   readonly keepAwake = (on: boolean): void => this.link.send({ t: "awake", on });
 
-  heardDisplays(displays: Displays): void {
+  /** Whether other displays are there than before. */
+  heardDisplays(displays: Displays): boolean {
+    const ids = (from: Displays) =>
+      from.displays
+        .map(({ id }) => id)
+        .toSorted()
+        .join("\n");
+    const changed = ids(displays) !== ids(this.shown);
     this.shown = displays;
+    return changed;
   }
 
   heardSession(session: BrokerSessionState): void {

@@ -94,7 +94,6 @@ export class FakeBroker {
   }
 
   tell(message: ToRulesMessage): void {
-    if (process.env.DBG) console.log("B>", JSON.stringify(message).slice(0, 200));
     this.activity += 1;
     if (!this.stream.destroyed) this.stream.write(encodeToRules(message));
   }
@@ -103,6 +102,11 @@ export class FakeBroker {
     this.tell({ t: "hello", v: 1, uid: 1000, user: "alex", hostname: "studio" });
     this.tell({ t: "displays", displays: [DISPLAY], reason: null });
     this.tellSession();
+  }
+
+  addDisplay(): void {
+    const second = { ...DISPLAY, id: "card1-DP-2", primary: false, x: DISPLAY.width };
+    this.tell({ t: "displays", displays: [DISPLAY, second], reason: null });
   }
 
   crash(): void {
@@ -173,13 +177,6 @@ export class FakeBroker {
 
   private heard(message: ToBrokerMessage): void {
     this.got.push(message);
-    if (process.env.DBG)
-      console.log(
-        "R>",
-        message.t === "control"
-          ? Buffer.from(message.line).toString().slice(0, 200)
-          : JSON.stringify(message).slice(0, 200),
-      );
     switch (message.t) {
       case "control_open":
         this.open = true;
@@ -346,6 +343,11 @@ export async function screenHost(options?: {
   }
   const timers: Array<{ at: number; run: () => void; live: boolean }> = [];
   const [ours, theirs] = NodeStream.duplexPair();
+  // A socket copies what is written; this pair hands over the same memory, which the service wipes.
+  const write = ours._write.bind(ours);
+  ours._write = (chunk: Buffer, encoding, done) => write(Buffer.from(chunk), encoding, done);
+  // Nor does it pass on that its other end is gone, as a socket does.
+  theirs.on("close", () => ours.destroy());
   const broker = new FakeBroker(theirs);
   const logs: Array<string> = [];
   const exits: Array<number> = [];
@@ -409,10 +411,7 @@ export async function screenHost(options?: {
       attached: () => {},
     }),
     open,
-    log: (line) => {
-      logs.push(line);
-      console.log("LOG", line);
-    },
+    log: (line) => void logs.push(line),
     exit: (code) => exits.push(code),
   });
   const running = () =>

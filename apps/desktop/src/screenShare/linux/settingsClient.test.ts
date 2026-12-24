@@ -46,6 +46,7 @@ describe("Settings on Linux", () => {
   let switches: Array<ServiceSwitch>;
   let switchAnswer: (change: ServiceSwitch) => ServiceSwitchResult;
   let sudoAsked: number;
+  let agents: number;
   let client: ScreenShareSettingsClient;
 
   const say = (to: NodeStream.Duplex, next = state) =>
@@ -64,6 +65,7 @@ describe("Settings on Linux", () => {
     switches = [];
     switchAnswer = () => "done";
     sudoAsked = 0;
+    agents = 0;
     onMessage = (message, to) => {
       if (message.t === "get") say(to);
     };
@@ -93,6 +95,9 @@ describe("Settings on Linux", () => {
       runSwitch: (change) => {
         switches.push(change);
         return Promise.resolve(switchAnswer(change));
+      },
+      startAgent: () => {
+        agents += 1;
       },
       passwordlessSudo: () => {
         sudoAsked += 1;
@@ -193,6 +198,7 @@ describe("Settings on Linux", () => {
       systemService: "off",
       serviceProblem: "cancelled",
     });
+    expect(agents).toBe(0);
     switchAnswer = () => {
       config = CONFIG;
       return "done";
@@ -201,6 +207,7 @@ describe("Settings on Linux", () => {
     expect(on).toMatchObject({ enabled: true, systemService: "on" });
     expect(on.serviceProblem).toBeUndefined();
     expect(switches).toEqual(["enable", "enable"]);
+    expect(agents).toBe(1);
   });
 
   it("turns off through the service, and through the system when it does not answer", async () => {

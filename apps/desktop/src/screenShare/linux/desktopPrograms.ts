@@ -47,7 +47,8 @@ interface Handlers {
   /** The banner changed: a look taken under the last one is not sent. */
   readonly bannerChanged: () => void;
   readonly promptGone: () => void;
-  readonly settings: (message: Exclude<FromSettingsMessage, { t: "get" }>) => void;
+  /** Resolves when the request is settled: a permission only after the person's answer. */
+  readonly settings: (message: Exclude<FromSettingsMessage, { t: "get" }>) => Promise<void>;
   readonly state: () => ScreenShareLocalState;
 }
 
@@ -88,6 +89,8 @@ export class DesktopPrograms {
   private wasUser = false;
   /** Settings pages that hear the state with the next push. */
   private readonly due = new Set<number>();
+  /** Settings pages whose request is not settled: a state now would read as its answer. */
+  private readonly unsettled = new Set<number>();
   private cancelPush: (() => void) | null = null;
 
   constructor(link: DesktopPrograms["link"], deps: DesktopPrograms["deps"], handlers: Handlers) {
@@ -198,6 +201,7 @@ export class DesktopPrograms {
   closed(conn: number): void {
     this.roles.delete(conn);
     this.due.delete(conn);
+    this.unsettled.delete(conn);
     if (this.windows !== conn) return;
     this.windows = null;
     this.loseBanner();
@@ -221,9 +225,14 @@ export class DesktopPrograms {
       case "settings": {
         const message = parseFromSettings(data);
         if (message === null) return this.refuse(conn);
-        if (message.t !== "get") this.handlers.settings(message);
-        this.due.add(conn);
-        return this.pushSoon();
+        if (message.t === "get") return this.answerSettings(conn);
+        this.unsettled.add(conn);
+        const settled = () => {
+          this.unsettled.delete(conn);
+          this.answerSettings(conn);
+        };
+        void this.handlers.settings(message).then(settled, settled);
+        return;
       }
       // The agent only listens after its hello.
       case "agent":
@@ -235,8 +244,15 @@ export class DesktopPrograms {
 
   /** Something Settings shows changed. */
   changed(): void {
-    for (const [conn, role] of this.roles) if (role === "settings") this.due.add(conn);
+    for (const [conn, role] of this.roles)
+      if (role === "settings" && !this.unsettled.has(conn)) this.due.add(conn);
     if (this.due.size > 0) this.pushSoon();
+  }
+
+  private answerSettings(conn: number): void {
+    if (!this.roles.has(conn)) return;
+    this.due.add(conn);
+    this.pushSoon();
   }
 
   private pushSoon(): void {

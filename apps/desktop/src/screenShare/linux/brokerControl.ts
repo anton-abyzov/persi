@@ -20,7 +20,7 @@ import type { BrokerLink } from "./brokerLink.ts";
 import { asFields, readJsonFields } from "./linkFields.ts";
 
 /** The broker answers a close within its own waits for the lock; past this it is not working. */
-export const CONTROL_CLOSE_MS = 15_000;
+export const CONTROL_CLOSE_MS = 30_000;
 const NEWLINE = 0x0a;
 const TYPE_AT = '{"t":"'.length;
 

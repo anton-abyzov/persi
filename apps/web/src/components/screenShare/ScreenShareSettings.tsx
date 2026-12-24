@@ -597,6 +597,15 @@ export function ScreenShareSettingsView({
         </div>
 
         {serviceNotice === undefined ? null : <Notice>{tx(serviceNotice)}</Notice>}
+        {state.serviceProblem === "not_allowed" ? (
+          <Notice>
+            {tx("Nothing changed: an administrator of this machine has to allow it.")}
+          </Notice>
+        ) : state.serviceProblem === "failed" ? (
+          <Notice>
+            {tx("The screen sharing service could not be turned on or off. Try again.")}
+          </Notice>
+        ) : null}
         {linux && state.passwordlessSudo === true ? (
           <Notice>
             {tx(
