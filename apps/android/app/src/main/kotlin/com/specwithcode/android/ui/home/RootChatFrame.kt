@@ -38,7 +38,8 @@ fun RootChatFrame(
 ) {
     val activity = LocalActivity.current
     BackHandler(enabled = isRoot) { activity?.moveTaskToBack(true) }
-    val besideSidebar = LocalSidebarVisible.current
+    // A wide screen with its column hidden brings the column back rather than a drawer.
+    val besideSidebar = LocalSidebarVisible.current || LocalShowSidebar.current != null
     val hasDrawer = isRoot && !besideSidebar
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()

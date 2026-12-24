@@ -33,3 +33,15 @@ object CoordinatorBesideSetting {
 
     fun write(preferences: PhonePreferences, on: Boolean) = preferences.setString(KEY, on.toString())
 }
+
+/**
+ * The person hid the wide layout's column ("Hide sidebar", or "Thread only" beside a
+ * coordinator). Remembered across launches, as the iPhone's `swc.sidebarCollapsed`; off until set.
+ */
+object SidebarCollapsedSetting {
+    const val KEY = "swc.sidebarCollapsed"
+
+    fun read(preferences: PhonePreferences): Boolean = preferences.string(KEY)?.toBooleanStrictOrNull() ?: false
+
+    fun write(preferences: PhonePreferences, collapsed: Boolean) = preferences.setString(KEY, collapsed.toString())
+}

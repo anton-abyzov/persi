@@ -193,6 +193,8 @@ fun ProjectSidebar(
     selected: ChatTarget? = null,
     /** The wide list's machine chips under the header, as the iPhone's `SidebarView`; the phone's drawer has none. */
     machineChips: Boolean = false,
+    /** "Hide sidebar" before the wordmark, in the wide column only; null hides it. */
+    onHide: (() -> Unit)? = null,
 ) {
     BackHandler(enabled = sidebar.searching) { sidebar.closeSearch() }
     Column(modifier.fillMaxSize()) {
@@ -200,9 +202,10 @@ fun ProjectSidebar(
             SidebarSearch(state, sidebar, actions, host)
         } else {
             Row(
-                Modifier.fillMaxWidth().padding(start = WeaveSpacing.s4, end = WeaveSpacing.s2, top = WeaveSpacing.s4),
+                Modifier.fillMaxWidth().padding(start = if (onHide != null) WeaveSpacing.s1 else WeaveSpacing.s4, end = WeaveSpacing.s2, top = WeaveSpacing.s4),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (onHide != null) HideSidebarButton(onHide)
                 val colors = Weave.colors
                 Image(
                     painterResource(if (colors.isDark) R.drawable.persi_wordmark_dark else R.drawable.persi_wordmark),

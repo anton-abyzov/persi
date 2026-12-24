@@ -61,13 +61,15 @@ fun NavigationColumn(
     state: AppState,
     threadCoordinator: ChatTarget?,
     beside: ChatTarget?,
-    sidebar: @Composable () -> Unit,
+    /** The project list; its own header offers "Hide sidebar" when given a hide action. */
+    sidebar: @Composable (onHide: (() -> Unit)?) -> Unit,
     coordinator: @Composable (ChatTarget) -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         // Beside a thread, or holding the root chat's coordinator with its threads beside it.
         val headed = threadCoordinator ?: beside
-        if (headed != null && !router.showAllProjects) {
+        val headerShown = headed != null && !router.showAllProjects
+        if (headerShown) {
             ColumnHeader(router, state, headed, showsCoordinator = beside != null, showsModes = threadCoordinator != null)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -77,7 +79,7 @@ fun NavigationColumn(
                 // draft, sheet or seat hold carries from one coordinator to the next.
                 key(beside) { ScopedViewModels(beside) { coordinator(beside) } }
             } else {
-                sidebar()
+                sidebar(if (headerShown) null else ({ router.collapseSidebar() }))
             }
         }
     }
@@ -90,7 +92,8 @@ private fun ColumnHeader(router: RootRouter, state: AppState, coordinator: ChatT
     val waiting = scope?.let { project -> state.threads(project.ref).count { it.needsAttention } } ?: 0
     Column(Modifier.fillMaxWidth().padding(horizontal = WeaveSpacing.s2, vertical = WeaveSpacing.s1)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (showsCoordinator) PanesMenu(router)
+            // Beside a coordinator the panes menu holds "Thread only", which hides the column.
+            if (showsCoordinator) PanesMenu(router) else HideSidebarButton { router.collapseSidebar() }
             if (title != null) {
                 Row(
                     Modifier

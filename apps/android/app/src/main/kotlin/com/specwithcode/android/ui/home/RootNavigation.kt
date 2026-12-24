@@ -109,12 +109,10 @@ fun RootEffects(
         val next = router.awaitedSeat(place.current, state) as? SwitcherNav.Open ?: return@LaunchedEffect
         nav.navigate(ChatRoute.of(next.target)) { popUpTo<ChatRoute> { inclusive = true } }
     }
-    // Opening another thread brings the column and both panes back.
+    // Opening another thread ends "All projects" and "Coordinator only"; a hidden column stays
+    // hidden, as on the iPhone, until "Show sidebar".
     LaunchedEffect(place.current) {
-        if (place.current is ChatTarget.Thread) {
-            router.showAllProjects = false
-            router.panes = WidePanes.Both
-        }
+        if (place.current is ChatTarget.Thread) router.threadOpened()
     }
 
     // A linked Persi's seat. Settles only while the app is in front.
