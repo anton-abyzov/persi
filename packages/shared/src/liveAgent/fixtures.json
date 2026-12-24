@@ -2550,6 +2550,26 @@
           "text": "   "
         },
         "valid": false
+      },
+      {
+        "name": "answer to the assistant's question",
+        "body": {
+          "session": "session-1234",
+          "requestId": "req-00000001",
+          "text": "Compare my last three invoices",
+          "ask": "ask-user:1"
+        },
+        "valid": true
+      },
+      {
+        "name": "blank question id",
+        "body": {
+          "session": "session-1234",
+          "requestId": "req-00000001",
+          "text": "Compare my last three invoices",
+          "ask": " "
+        },
+        "valid": false
       }
     ],
     "handoffStatus": [
@@ -2596,6 +2616,39 @@
         "name": "unknown state",
         "body": {
           "state": "sent"
+        },
+        "valid": false
+      },
+      {
+        "name": "question for the person",
+        "body": {
+          "state": "needs-you",
+          "ask": {
+            "id": "ask-user:1",
+            "text": "The assistant asks: Which month?"
+          }
+        },
+        "valid": true
+      },
+      {
+        "name": "question outside needs-you",
+        "body": {
+          "state": "working",
+          "ask": {
+            "id": "ask-user:1",
+            "text": "The assistant asks: Which month?"
+          }
+        },
+        "valid": false
+      },
+      {
+        "name": "question on two lines",
+        "body": {
+          "state": "needs-you",
+          "ask": {
+            "id": "ask-user:1",
+            "text": "a\nb"
+          }
         },
         "valid": false
       }

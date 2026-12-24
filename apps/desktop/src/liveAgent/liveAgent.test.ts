@@ -63,7 +63,12 @@ const {
   GUIDE_WAIT_MS,
   ENDING_FALLBACK,
   endingText,
+  ANSWER_KEPT_TEXT,
+  ANSWER_LONG_TEXT,
+  ASSISTANT_ASK_TTL_MS,
   HANDOFF_ASKS_TEXT,
+  HANDOFF_MAX_MS,
+  HANDOFF_LATE_TEXT,
   HANDOFF_POLL_MS,
   LiveAgentLoop,
   MOMENTARY_RETRY_MS,
@@ -2553,6 +2558,280 @@ describe("the turn loop", () => {
       HANDOFF_ASKS_TEXT,
       "March is higher.",
     ]);
+  });
+
+  const askingRig = (
+    answer: () => object,
+    next: TurnScript = stream("done\n"),
+    more: Parameters<typeof loopRig>[1] = {},
+  ) => {
+    let state: object = { state: "needs-you", ask: { id: "ask-1", text: "Which month?" } };
+    const r = loopRig("act", {
+      ...more,
+      answers: { ...more.answers, handoff: answer },
+      turns: [stream('ask persi "Compare my invoices"\n'), next],
+      server: (base) => ({
+        ...base,
+        handoff: vi.fn(async (request: { readonly ask?: string }) => {
+          if (request.ask) state = { state: "done", answer: "March is higher." };
+          return { ok: true, value: { state: "queued" } } as const;
+        }),
+        handoffStatus: vi.fn(async () => ({ ok: true, value: state }) as never),
+      }),
+    });
+    return {
+      r,
+      said: () => r.sent.flatMap((body) => (body.op === "say" ? [body.text] : [])),
+      async poll() {
+        r.advance(HANDOFF_POLL_MS);
+        await flush();
+      },
+    };
+  };
+
+  it("sends the next words back as the answer to the assistant's question, after a click", async () => {
+    const pills = [
+      Promise.resolve({ answer: "send", text: "Compare my invoices" }),
+      Promise.withResolvers<object>(),
+    ] as const;
+    let shown = 0;
+    const { r, said, poll } = askingRig(() => (shown++ === 0 ? pills[0] : pills[1].promise));
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    await poll();
+    expect(said()).toEqual(["Which month?"]);
+    const turns = r.count("observe");
+    r.typed("March, please");
+    await vi.waitFor(() => expect(r.count("handoff")).toBe(2));
+    await flush();
+    expect(r.server.handoff).toHaveBeenCalledTimes(1);
+    pills[1].resolve({ answer: "send", text: "March" });
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(2));
+    expect(r.server.handoff).toHaveBeenLastCalledWith({
+      session: grant.session,
+      requestId: "request-0001",
+      text: "March",
+      ask: "ask-1",
+    });
+    expect(r.count("observe")).toBe(turns);
+    await flush();
+    await poll();
+    await vi.waitFor(() => expect(said()).toEqual(["Which month?", "March is higher."]));
+  });
+
+  it("sends nothing after Cancel, and the next words are an ordinary request", async () => {
+    let shown = 0;
+    const { r, said, poll } = askingRig(() =>
+      shown++ === 0
+        ? { answer: "send", text: "Compare my invoices" }
+        : { answer: "cancel", text: "" },
+    );
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    r.typed("scroll down a bit in this list");
+    await vi.waitFor(() => expect(said()).toContain(ANSWER_KEPT_TEXT));
+    await flush();
+    const looks = r.count("observe");
+    r.typed("scroll down a bit in this list");
+    await vi.waitFor(() => expect(r.count("observe")).toBeGreaterThan(looks));
+    expect(r.count("handoff")).toBe(2);
+    expect(r.server.handoff).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the question through a failed status read, and says it once", async () => {
+    const { r, said, poll } = askingRig(() => ({ answer: "send", text: "March" }));
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    const status = vi.mocked(r.server.handoffStatus);
+    status.mockResolvedValueOnce({ ok: false, error: "unavailable" } as never);
+    await poll();
+    status.mockRejectedValueOnce(new Error("offline"));
+    await poll();
+    await poll();
+    expect(said()).toEqual(["Which month?"]);
+    r.typed("March");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(2));
+  });
+
+  it("closes the question on a stop, and takes No as its answer only while nothing runs", async () => {
+    const asked = async (running?: TurnScript, more?: Parameters<typeof loopRig>[1]) => {
+      const rig = askingRig(() => ({ answer: "send", text: "No" }), running, more);
+      rig.r.typed("compare my invoices");
+      await vi.waitFor(() => expect(rig.r.server.handoff).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(rig.r.rows).toHaveLength(1));
+      if (running) {
+        rig.r.typed("scroll down a bit in this list");
+        await vi.waitFor(() => expect(rig.r.turnRequests).toHaveLength(2));
+      }
+      await rig.poll();
+      expect(rig.said()).toContain("Which month?");
+      return rig;
+    };
+    const stopped = await asked();
+    stopped.r.typed("stop");
+    stopped.r.typed("scroll down a bit in this list");
+    await vi.waitFor(() => expect(stopped.r.rows).toHaveLength(2));
+    expect(stopped.r.count("handoff")).toBe(1);
+
+    const refused = await asked();
+    refused.r.typed("No");
+    await vi.waitFor(() => expect(refused.r.server.handoff).toHaveBeenCalledTimes(2));
+    expect(refused.r.server.handoff).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ask: "ask-1", text: "No" }),
+    );
+
+    // Spoken: the stop word lands on partial speech, before the whole sentence is known.
+    const spoken = await asked();
+    const words = { utterance: 1, text: "no, only April" };
+    spoken.r.loop.handle({ event: "partial", ...words, revision: 1, text: "no" });
+    spoken.r.advance(400);
+    await flush();
+    spoken.r.loop.handle({ event: "final", ...words, revision: 2 });
+    await vi.waitFor(() => expect(spoken.r.server.handoff).toHaveBeenCalledTimes(2));
+    expect(spoken.r.sent.filter((body) => body.op === "handoff").at(-1)).toMatchObject({
+      text: "no, only April",
+    });
+
+    // Muted before the words were final: nothing said then is sent or shown.
+    const muted = await asked();
+    muted.r.loop.handle({ event: "partial", utterance: 1, revision: 1, text: "no" });
+    muted.r.loop.handle({ event: "mute", on: true });
+    muted.r.loop.handle({ event: "final", utterance: 1, revision: 2, text: "no, only April" });
+    await flush();
+    expect(muted.r.count("handoff")).toBe(1);
+
+    // After the question expired, or with another stop word, "no" only stops.
+    for (const [wait, text] of [
+      [ASSISTANT_ASK_TTL_MS, "no, don't close that tab"],
+      [0, "no, stop"],
+    ] as const) {
+      for (const event of ["typed", "final"] as const) {
+        const { r } = await asked();
+        r.advance(wait);
+        await flush();
+        if (event === "typed") r.typed(text);
+        else r.loop.handle({ event, utterance: 1, revision: 1, text });
+        await flush();
+        expect(r.count("handoff"), `${event}: ${text}`).toBe(1);
+        expect(r.turnRequests, `${event}: ${text}`).toHaveLength(1);
+        r.typed("scroll down a bit in this list");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+        expect(r.count("handoff"), `${event}: ${text}`).toBe(1);
+      }
+    }
+
+    // The question runs out while its "no" is still being spoken: no look and no plan start.
+    const expiring = await asked();
+    expiring.r.advance(ASSISTANT_ASK_TTL_MS - 1_000);
+    const looks = expiring.r.count("observe");
+    const held = { utterance: 1, revision: 1, text: "no, don't close that tab" };
+    expiring.r.loop.handle({ event: "partial", ...held });
+    expiring.r.advance(1_000);
+    await flush();
+    expiring.r.loop.handle({ event: "final", ...held, revision: 2 });
+    await flush();
+    expect(expiring.r.count("observe")).toBe(looks);
+    expect(expiring.r.turnRequests).toHaveLength(1);
+    expect(expiring.r.count("handoff")).toBe(1);
+
+    // It runs out between the two reads of the clock for the same words: they only stop.
+    let tick = 0;
+    const edge = await asked(undefined, {
+      grants: (clock) => ({
+        get grant() {
+          clock.now += tick;
+          return grant;
+        },
+        check: async () => true,
+      }),
+    });
+    edge.r.advance(ASSISTANT_ASK_TTL_MS - 1);
+    tick = 1;
+    edge.r.loop.handle({ event: "final", ...held });
+    tick = 0;
+    await flush();
+    expect(edge.r.turnRequests).toHaveLength(1);
+    expect(edge.r.count("handoff")).toBe(1);
+
+    // A question this Mac asked later is the one "no" turns down.
+    const windows = ["Notes", "Calendar"].map((name, index) => ({
+      app: { name, bundleId: `com.example.${name}`, pid: 40 + index },
+      windowId: 8 + index,
+      more: false,
+    }));
+    const local = await asked(undefined, {
+      capabilities: ["focusFrame", "windowTargets", "showInput"],
+      answers: { windowTargets: () => ({ persi: true, reply: true, windows }) },
+    });
+    local.r.typed("Make it bigger");
+    await vi.waitFor(() => expect(local.r.rows).toHaveLength(2));
+    expect(local.r.rows[1]?.outcome).toBe("asked");
+    local.r.typed("no");
+    await flush();
+    expect(local.r.count("handoff")).toBe(1);
+
+    // A correction of the request that runs is never the answer.
+    const busy = await asked(() => new Promise<never>(() => {}));
+    busy.r.typed("no, click Save instead");
+    await vi.waitFor(() => expect(busy.r.turnRequests).toHaveLength(3));
+    expect(busy.r.count("handoff")).toBe(1);
+  });
+
+  it("says that an answer is too long for the bar instead of cutting it", async () => {
+    const { r, said, poll } = askingRig(() => ({ answer: "send", text: "Compare my invoices" }));
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    r.typed("March and April. ".repeat(150));
+    await vi.waitFor(() => expect(said()).toContain(ANSWER_LONG_TEXT));
+    expect(r.count("handoff")).toBe(1);
+  });
+
+  it("stops asking for the answer after the time limit when every status read fails", async () => {
+    const { r, said, poll } = askingRig(() => ({ answer: "send", text: "Compare my invoices" }));
+    vi.mocked(r.server.handoffStatus).mockResolvedValue({ ok: false } as never);
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    r.advance(HANDOFF_MAX_MS);
+    await flush();
+    await poll();
+    expect(said()).toContain(HANDOFF_LATE_TEXT);
+    const reads = vi.mocked(r.server.handoffStatus).mock.calls.length;
+    await poll();
+    expect(r.server.handoffStatus).toHaveBeenCalledTimes(reads);
+  });
+
+  it("waits past the request's time limit while the person edits the answer", async () => {
+    const pill = Promise.withResolvers<object>();
+    let shown = 0;
+    const { r, poll } = askingRig(() =>
+      shown++ === 0 ? { answer: "send", text: "Compare my invoices" } : pill.promise,
+    );
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    r.typed("March");
+    await vi.waitFor(() => expect(r.count("handoff")).toBe(2));
+    r.advance(130_000);
+    await flush();
+    pill.resolve({ answer: "send", text: "March" });
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(2));
+  });
+
+  it("never takes words said long after the question as its answer", async () => {
+    const { r, poll } = askingRig(() => ({ answer: "send", text: "Compare my invoices" }));
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    r.advance(ASSISTANT_ASK_TTL_MS);
+    await flush();
+    r.typed("scroll down a bit in this list");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+    expect(r.count("handoff")).toBe(1);
   });
 
   const confirmedVerbs = (r: ReturnType<typeof loopRig>) =>

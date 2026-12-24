@@ -220,6 +220,15 @@ export function stopPhrase(text: string): "whole" | "first" | null {
   return "whole";
 }
 
+/**
+ * Whether the words may be a "no" that answers an open question: "no", "no, only April". Another
+ * stop word right after it ("no, stop", "no, wait") still stops.
+ */
+export function opensWithNo(text: string): boolean {
+  const words = normalizeUtterance(text).split(" ");
+  return words[0] === "no" && stopPhrase(words.slice(1).join(" ")) === null;
+}
+
 /** What may follow a stop word and still only stop: a refusal, a pause, "not that one". */
 const STOP_ONLY_REST =
   /^(?:(?:no|not|don't|dont|do not|never)(?: (?:do|that|this|it|the|one|that one|this one|anything|yet|now|please|again))*|(?:that|this) one|(?:that's|thats|it's|its) (?:wrong|not it)|(?:leave|forget|stop) it|(?:a|one|just a) (?:second|sec|moment|minute|bit)|(?:hold|wait) on|please|right there|go back|stop|enough)$/;
@@ -495,14 +504,21 @@ export class VoiceIntent {
     return out;
   }
 
-  onPartial(utterance: number, revision: number, text: string, nowMs: number): VoiceAction[] {
+  /** `answers`: these words answer an open question, so a "no" in front of them is no stop. */
+  onPartial(
+    utterance: number,
+    revision: number,
+    text: string,
+    nowMs: number,
+    answers = false,
+  ): VoiceAction[] {
     if (this.#deaf(nowMs)) return this.#ignore(utterance);
     const out: VoiceAction[] = [];
     const u = this.#open(utterance, revision, nowMs, out);
     if (!u || u.stopped || revision < u.revision) return out;
     const normalized = normalizeUtterance(text);
     const key = planKey(text);
-    if (stopPhrase(text) !== null) return [...out, ...this.#stop(u)];
+    if (!answers && stopPhrase(text) !== null) return [...out, ...this.#stop(u)];
     u.revision = revision;
     if (key !== u.key) {
       u.normalized = normalized;
@@ -539,6 +555,8 @@ export class VoiceIntent {
     if (!quiet && nowMs - u.changedAt < this.#stableMs * 2 ** u.plans) return [];
     const words = u.normalized ? u.normalized.split(" ").length : 0;
     if (words < this.#minWords || this.#isInstant(u.text) || endsOpen(u.text)) return [];
+    // A "no" held as a possible answer waits for its final words, even if the question closes.
+    if (stopPhrase(u.text) !== null) return [];
     if (u.revision <= u.planned) return [];
     u.plan = { revision: u.revision, key: u.key };
     u.planned = u.revision;
@@ -548,7 +566,13 @@ export class VoiceIntent {
     ];
   }
 
-  onFinal(utterance: number, revision: number, text: string, nowMs: number): VoiceAction[] {
+  onFinal(
+    utterance: number,
+    revision: number,
+    text: string,
+    nowMs: number,
+    answers = false,
+  ): VoiceAction[] {
     if (this.#deaf(nowMs)) return this.#ignore(utterance);
     const out: VoiceAction[] = [];
     const u = this.#open(utterance, revision, nowMs, out);
@@ -561,7 +585,7 @@ export class VoiceIntent {
     this.#retired = Math.max(this.#retired, u.id);
     if (stopped) return out;
     const normalized = normalizeUtterance(text);
-    if (stopPhrase(text) !== null) {
+    if (!answers && stopPhrase(text) !== null) {
       this.#latched = true;
       if (plan) out.push({ type: "drop", utterance: u.id, revision: plan.revision });
       out.push({ type: "stop", utterance: u.id });

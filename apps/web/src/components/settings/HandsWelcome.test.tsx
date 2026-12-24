@@ -464,7 +464,6 @@ it("names a screen owner on Access and Review and keeps Start off until a fresh 
   expect(text()).not.toContain("Couldn’t check access");
   expect(text()).toContain("Not checked yet");
   await click("Check again");
-  await click("Continue");
   bridge.permissions.mockResolvedValueOnce({ ok: false, error: "project_call_on" });
   await click("Continue");
   expect(text()).toContain("A project call is in progress");
@@ -505,7 +504,7 @@ it("counts only what macOS reported, never a permission it did not read", async 
       microphone: "missing" as const,
     },
   });
-  bridge.permissions.mockResolvedValueOnce(noHear);
+  bridge.permissions.mockResolvedValue(noHear);
   await click("Check again");
   expect(text()).toContain("2 of 3 allowed");
   expect(text()).toContain("Hear is optional");
@@ -515,7 +514,7 @@ it("counts only what macOS reported, never a permission it did not read", async 
   expect(bridge.permissionAction).toHaveBeenCalledWith("microphone", "request");
   expect(text()).toContain("2 of 3 allowed");
   await click("Continue without Hear");
-  expect(text()).toContain("Hear is not allowed yet");
+  expect(text()).toContain("Agree and start with typing");
   expect(bridge.start).not.toHaveBeenCalled();
 });
 
@@ -553,11 +552,9 @@ it("never preselects a paid model, saves only a listed one with its price and wa
     model: other.value,
     prices: other.prices,
   });
-  // Then access, then the voice step with the saved shortcut, then the summary.
-  expect(text()).toContain("All set on this Mac");
-  await click("Continue");
+  // Access is already allowed, so the summary is next, with the saved shortcut.
+  expect(text()).toContain("Ready when you are");
   expect(text()).toContain("Control + Option + K");
-  await click("Continue");
   expect(text()).toContain("Uses the same OpenAI key");
   expect(text()).not.toContain("Manage OpenAI key");
   expect(bridge.start).not.toHaveBeenCalled();
@@ -1275,7 +1272,7 @@ it("keeps setup safe across a rebind, a lost shortcut and the final review", asy
   await click("Continue");
   await pick(first.label);
   await click("Continue");
-  await click("Continue");
+  await changeVoice();
   const key = (type: string, code: string) => {
     act(() => {
       events.dispatchEvent(Object.assign(new Event(type), { code }));
@@ -1344,7 +1341,7 @@ it("leaves a rejected replacement on the voice step and keeps the working bindin
   await click("Continue");
   await pick(first.label);
   await click("Continue");
-  await click("Continue");
+  await changeVoice();
   bridge.saveConfig.mockResolvedValueOnce({ ok: false, error: "shortcut_taken" });
   await click("Change");
   await act(async () => {
@@ -1524,10 +1521,8 @@ it("walks Back through the screens actually seen, inner pages first, keeping eve
     events.dispatchEvent(new Event("focus"));
   });
   await click("Continue");
-  expect(text()).toContain("Talk to Persi Jarvis");
-  await click("Continue");
   expect(text()).toContain("Ready when you are");
-  // Voice was the last step. Opening it again from Change must not consume that history.
+  // Opening voice from Change must not consume the history of the steps before it.
   await changeVoice();
   expect(await dismiss()).toBe(true);
   expect(text()).toContain("Ready when you are");
@@ -1552,9 +1547,7 @@ it("walks Back through the screens actually seen, inner pages first, keeping eve
   await click("Done");
   expect(bridge.saveConfig).toHaveBeenLastCalledWith({ capUsd: 8 });
   expect(text()).toContain("Ready when you are");
-  // Then the main steps in reverse: voice, access, the first page.
-  await click("Back");
-  expect(text()).toContain("Talk to Persi Jarvis");
+  // Then the main steps in reverse: access, the first page.
   await click("Back");
   expect(text()).toContain("All set on this Mac");
   await click("Back");
@@ -1766,8 +1759,6 @@ it("checks a custom server before saving and never forwards a typed key to a cha
     prices: { inputPerM: 0.5, outputPerM: 2 },
     apiKey: "sk-new",
   });
-  await click("Continue");
-  await click("Continue");
   expect(text()).toContain("Ready when you are");
   expect(text()).toContain("Billed by api.example.com");
 });
@@ -2258,7 +2249,7 @@ it("offers the ChatGPT plan with its live status and saves it only after the che
   await click("Continue");
   expect(bridge.saveConfig).toHaveBeenLastCalledWith({ provider: "codex-plan" });
   expect(bridge.saveConfig.mock.calls.some(([patch]) => "apiKey" in patch)).toBe(false);
-  expect(text()).toContain("All set on this Mac");
+  expect(text()).toContain("Ready when you are");
 });
 
 it("checks the plan again by itself while the person signs in, and stops once it answers", async () => {
@@ -2390,8 +2381,8 @@ it("picks the plan's model and speed on the model page, Terra first, and saves t
     true,
     {},
     { planStatus, planChoose },
+    true,
   );
-  await click("Continue");
   await pick("Your ChatGPT plan");
   // The model page shows what is chosen; the choice opens as an inner view.
   const open = tree.root.findAll((el) => el.props["data-plan-choice-open"] === true)[0]!;
@@ -2441,9 +2432,6 @@ it("picks the plan's model and speed on the model page, Terra first, and saves t
     model: "gpt-6.3-astra",
     tier: "ultrafast",
   });
-  expect(text()).toContain("All set on this Mac");
-  await click("Continue");
-  await click("Continue");
   expect(text()).toContain("Ready when you are");
   // From the summary's Change: Back on the model page goes to the summary, but inside Model and
   // speed it only closes that view, so it does not say it goes to the summary.
@@ -2500,8 +2488,13 @@ it("starts a first plan setup on the recommended Faster speed and saves it on Co
   const planChoose = vi.fn<NonNullable<HandsBridge["planChoose"]>>(async (choice) =>
     ok({ ...planAnswer(choice.tier ?? "standard", true) }),
   );
-  const { click, pick } = await mount({ enabled: true }, true, {}, { planStatus, planChoose });
-  await click("Continue");
+  const { click, pick } = await mount(
+    { enabled: true },
+    true,
+    {},
+    { planStatus, planChoose },
+    true,
+  );
   await pick("Your ChatGPT plan");
   expect(planLine()).toBe("Model and speed: Terra, Faster");
   // Said before Continue, with what it uses, without opening Model and speed.
@@ -2549,6 +2542,47 @@ it("starts a first plan setup on the recommended Faster speed and saves it on Co
   expect(planChoose).toHaveBeenCalledExactlyOnceWith({ tier: "faster" });
 });
 
+it("sets up a working ChatGPT plan with one click and one agreement", async () => {
+  const check = deferredPromise<ReturnType<typeof ok<ReturnType<typeof planAnswer>>>>();
+  const planStatus = vi.fn(() => check.promise);
+  const planChoose = vi.fn<NonNullable<HandsBridge["planChoose"]>>(async (choice) =>
+    ok(planAnswer(choice.tier ?? "standard", true)),
+  );
+  const { bridge, click } = await mount({}, true, {}, { planStatus, planChoose });
+  await click("Turn on Persi Jarvis");
+  expect(text()).toContain("Checking what is still needed");
+  expect(bridge.saveConfig.mock.calls).toEqual([[{ enabled: true }]]);
+  await act(async () => check.resolve(ok(planAnswer("standard", false))));
+  expect(text()).toContain("Ready when you are");
+  expect(text()).toContain("Your ChatGPT plan");
+  expect(planStatus).toHaveBeenCalledOnce();
+  expect(planChoose).toHaveBeenCalledExactlyOnceWith({ tier: "faster" });
+  expect(bridge.saveConfig.mock.calls).toEqual([[{ enabled: true }], [{ provider: "codex-plan" }]]);
+  // Nothing starts and nothing is agreed to until the last page's button.
+  expect(bridge.start).not.toHaveBeenCalled();
+  await click("Agree and keep the mic on");
+  expect(bridge.start).toHaveBeenCalledOnce();
+});
+
+it("shows the model page when the plan needs the person, and never saves it by itself", async () => {
+  for (const [answer, wait] of [
+    [async () => ok({ ...planAnswer("standard", false), state: "limit_reached" }), 0],
+    [async () => ({ ok: false as const, error: "unavailable" as const }), 0],
+    // Never answers: the page comes up by itself, and nothing is saved behind it.
+    [() => new Promise<never>(() => {}), 5_000],
+  ] as const) {
+    vi.useFakeTimers();
+    const { bridge, click } = await mount({ enabled: true }, true, {}, { planStatus: answer });
+    await click("Continue");
+    await act(() => vi.advanceTimersByTimeAsync(wait));
+    vi.useRealTimers();
+    expect(text()).toContain("Choose a model");
+    expect(bridge.saveConfig).not.toHaveBeenCalled();
+    act(() => tree.unmount());
+  }
+  await mount({ enabled: true });
+});
+
 it("retains the recommended speed if the provider saves but the first speed write fails", async () => {
   const planStatus = async () => ok(planAnswer("standard", false));
   const planChoose = vi.fn<NonNullable<HandsBridge["planChoose"]>>(async () =>
@@ -2561,8 +2595,6 @@ it("retains the recommended speed if the provider saves but the first speed writ
     {},
     { planStatus, planChoose },
   );
-  await click("Continue");
-  await pick("Your ChatGPT plan");
   await click("Continue");
   expect(planLine()).toBe("Model and speed: Terra, Faster");
   planChoose.mockResolvedValueOnce(ok({}));
@@ -2580,8 +2612,13 @@ it("saves Standard chosen on purpose in a first plan setup, including on retry",
   const planChoose = vi.fn<NonNullable<HandsBridge["planChoose"]>>(async (choice) =>
     ok({ ...planAnswer(choice.tier ?? "standard", true) }),
   );
-  const { click, pick } = await mount({ enabled: true }, true, {}, { planStatus, planChoose });
-  await click("Continue");
+  const { click, pick } = await mount(
+    { enabled: true },
+    true,
+    {},
+    { planStatus, planChoose },
+    true,
+  );
   await pick("Your ChatGPT plan");
   await act(async () =>
     tree.root.findAll((el) => el.props["data-plan-choice-open"] === true)[0]!.props.onClick(),
@@ -2606,8 +2643,13 @@ it("saves no speed for a first plan setup whose check listed no models", async (
   const planChoose = vi.fn<NonNullable<HandsBridge["planChoose"]>>(async () =>
     ok(planAnswer("standard", true)),
   );
-  const { click, pick } = await mount({ enabled: true }, true, {}, { planStatus, planChoose });
-  await click("Continue");
+  const { click, pick } = await mount(
+    { enabled: true },
+    true,
+    {},
+    { planStatus, planChoose },
+    true,
+  );
   await pick("Your ChatGPT plan");
   await click("Continue");
   // No speed was on screen to choose, so none is marked as chosen.
@@ -2620,8 +2662,13 @@ it("never changes a saved speed or a plan already in use when the setup opens", 
   const choose = vi.fn<NonNullable<HandsBridge["planChoose"]>>(async () =>
     ok(planAnswer("standard", true)),
   );
-  const first = await mount({ enabled: true }, true, {}, { planStatus: saved, planChoose: choose });
-  await first.click("Continue");
+  const first = await mount(
+    { enabled: true },
+    true,
+    {},
+    { planStatus: saved, planChoose: choose },
+    true,
+  );
   await first.pick("Your ChatGPT plan");
   expect(planLine()).toBe("Model and speed: Terra, Standard");
   await first.click("Continue");
@@ -2634,8 +2681,8 @@ it("never changes a saved speed or a plan already in use when the setup opens", 
     true,
     {},
     { planStatus: older, planChoose: choose },
+    true,
   );
-  await second.click("Continue");
   await second.pick("Your ChatGPT plan");
   expect(planLine()).toBe("Model and speed: Terra, Ultrafast (runs at Faster)");
   act(() => tree.unmount());

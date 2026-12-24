@@ -256,6 +256,7 @@ function harness(
           ? { state: "done" as const, text: "The March invoice\n\nis the **largest**." }
           : null,
       ),
+    reply: () => Effect.succeed(false),
   };
   const config = Layer.effect(
     ServerConfig.ServerConfig,
