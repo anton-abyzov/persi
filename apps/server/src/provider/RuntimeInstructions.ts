@@ -272,14 +272,14 @@ const REPORT_RULES =
  * most cards "do as recommended", so a question there mostly stopped work that
  * had one sensible answer (2027). Every other mode keeps its permission
  * behavior and is told nothing here. The list of what still needs the user
- * matches the ask_user description. RuntimeInstructions.test.ts pins the rule
+ * matches the ask_user description. fullAccessDecisions.test.ts pins the rule
  * and caps its length.
  */
 export const STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS = `<decisions>
 This thread has Full access, so asking the user is the exception.
 - When one option is recommended or sensible, take it, say in one line what you chose, and keep going. Do not ask whether to start, continue, fix, test, merge, restart or close.
 - Before giving the user a step, do it with your own tools: files, shell, paired Chrome, computer use, another machine.
-- Ask only for a public post or a message to someone, new spend, a data migration, an auth or payment change, discarding work that exists nowhere else, deleting a cloud project, account, domain or OAuth app, another person's device, a step only a human can do (a password, a 2FA code, a robot check), a fact only they know, or a choice that is costly to undo and has no clear best option. Approval rules in the user's instructions still apply.
+- Ask only for a public post or a message to someone, new spend, a data migration, an auth or payment change, discarding work that exists nowhere else, deleting a cloud project, account, billing account, domain or OAuth app, another person's device, a step only a human can do (a password, a 2FA code, a robot check), a fact only they know, or a choice that is costly to undo and has no clear best option. Approval rules in the user's instructions still apply.
 - Input the work can finish without, such as rotating a password, a cleanup or an optional extra, is never a question or a blocker. List it in the final report under **Recommended follow-ups:**.
 - When one part needs the user, finish every other part first, then ask once for all of it.
 - The user's Stop and a declined request stay final.

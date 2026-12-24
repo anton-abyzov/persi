@@ -512,6 +512,39 @@ describe("CodexAdapterV2 runtime policy", () => {
     }),
   );
 
+  it.effect(
+    "sends the asking rule on Full access outside plan mode, with or without the tools",
+    () =>
+      Effect.gen(function* () {
+        const runtimeContext = (
+          runtimeMode: "approval-required" | "auto-accept-edits" | "auto" | "full-access",
+          interactionMode: "default" | "plan",
+          hasStudioMcp: boolean,
+        ) =>
+          CodexAdapterV2.buildCodexTurnStartParams({
+            nativeThreadId: "native-full-access-decisions",
+            codexInput: [{ type: "text", text: "fix the bug" }],
+            runtimePolicy: { runtimeMode, interactionMode, cwd: null },
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+            hasStudioMcp,
+          }).pipe(
+            Effect.map((params) => params.additionalContext?.studio_code_runtime?.value ?? ""),
+          );
+        for (const hasStudioMcp of [true, false]) {
+          assert.include(
+            yield* runtimeContext("full-access", "default", hasStudioMcp),
+            "<decisions>",
+          );
+          assert.notInclude(
+            yield* runtimeContext("full-access", "plan", hasStudioMcp),
+            "<decisions>",
+          );
+          for (const mode of ["approval-required", "auto-accept-edits", "auto"] as const)
+            assert.notInclude(yield* runtimeContext(mode, "default", hasStudioMcp), "<decisions>");
+        }
+      }),
+  );
+
   it.effect("sends the advisor guidance only with the studio-code tools and the advisor on", () =>
     Effect.gen(function* () {
       const advisorContext = (input: { advisorGuidance?: string; hasStudioMcp: boolean }) =>

@@ -856,7 +856,8 @@ export function buildCodexTurnStartParams(input: {
               device: input.deviceToolsAvailable ?? false,
             },
           )
-        : input.runtimePolicy.responseStyle === undefined
+        : input.runtimePolicy.responseStyle === undefined &&
+            !takesRecommendedOptions(input.runtimePolicy)
           ? undefined
           : {
               studio_code_runtime: {

@@ -71,7 +71,7 @@ describe("asking the user on a Full access thread (2027)", () => {
       "a data migration",
       "an auth or payment change",
       "discarding work that exists nowhere else",
-      "deleting a cloud project, account, domain or OAuth app",
+      "deleting a cloud project, account, billing account, domain or OAuth app",
       "another person's device",
       "Approval rules in the user's instructions still apply",
       "Stop and a declined request stay final",
@@ -115,8 +115,13 @@ describe("asking the user on a Full access thread (2027)", () => {
         );
       });
     expect(missing).toEqual([]);
-    const pi = NodeFS.readFileSync(NodePath.join(adapters, "piStudioMcpExtensionSource.ts"), "utf8");
-    expect(pi).toContain('env(RUNTIME_MODE_ENV) === "full-access" ? [FULL_ACCESS_DECISIONS] : []');
+    // Claude passes it twice: to the query, and to the key that reopens a session whose mode changed.
+    const claude = NodeFS.readFileSync(NodePath.join(adapters, "ClaudeAdapterV2.ts"), "utf8");
+    expect(
+      claude.split("fullAccessDecisions: takesRecommendedOptions(turnInput.runtimePolicy)"),
+    ).toHaveLength(3);
+    const pi = NodeFS.readFileSync(NodePath.join(adapters, "PiAdapterV2.ts"), "utf8");
+    expect(pi).toContain("fullAccessDecisions: takesRecommendedOptions(input.runtimePolicy)");
   });
 
   it("says the same on the question card tool", () => {
@@ -125,7 +130,16 @@ describe("asking the user on a Full access thread (2027)", () => {
     expect(ask).toContain("finish everything that does not need the answer before asking");
     expect(ask).toContain("rotating a password, in the final report as a recommended follow-up");
     // The approvals the user holds are still named there.
-    for (const held of ["spending money", "a public post", "a data migration", "an auth change"])
+    for (const held of [
+      "spending money",
+      "a public post",
+      "a payment flow",
+      "an auth change",
+      "a data migration",
+      "discarding work that exists nowhere else",
+      "deleting or shutting down a cloud project, account, billing account, domain or OAuth app",
+      "a physical check only they can do",
+    ])
       expect(ask).toContain(held);
   });
 

@@ -16,6 +16,8 @@ import {
   STUDIO_PI_ADVISOR_GUIDANCE_ENV,
   STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV,
   STUDIO_PI_RESPONSE_STYLE_ENV,
+  PI_FULL_ACCESS_DECISIONS_ARGUMENT,
+  STUDIO_PI_FULL_ACCESS_DECISIONS_ENV,
   STUDIO_PI_RUNTIME_MODE_ENV,
 } from "./piStudioMcpExtensionSource.ts";
 
@@ -63,12 +65,16 @@ describe("Pi response style", () => {
     assert.include(await systemPromptFor(), STUDIO_CLOUD_RESOURCES_INSTRUCTIONS);
   });
 
-  it("takes recommended options on Full access only (2027)", async () => {
-    for (const mode of ["approval-required", "auto-accept-edits", "auto"])
-      assert.notInclude(await systemPromptFor({ [STUDIO_PI_RUNTIME_MODE_ENV]: mode }), "<decisions>");
+  it("takes recommended options only when the adapter says so (2027)", async () => {
+    // Full access alone is not enough: a plan-mode thread has it too.
+    for (const mode of ["approval-required", "auto-accept-edits", "auto", "full-access"])
+      assert.notInclude(
+        await systemPromptFor({ [STUDIO_PI_RUNTIME_MODE_ENV]: mode }),
+        "<decisions>",
+      );
     assert.notInclude(await systemPromptFor(), "<decisions>");
     assert.include(
-      await systemPromptFor({ [STUDIO_PI_RUNTIME_MODE_ENV]: "full-access" }),
+      await systemPromptFor({ [STUDIO_PI_FULL_ACCESS_DECISIONS_ENV]: "1" }),
       "<decisions>",
     );
   });
@@ -100,8 +106,13 @@ describe("Pi response style", () => {
     await set("detailed");
     assert.include(prompt(), STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS);
     assert.notInclude(prompt(), STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS);
+    assert.notInclude(prompt(), "<decisions>");
+    await set(`concise ${PI_FULL_ACCESS_DECISIONS_ARGUMENT}`);
+    assert.include(prompt(), STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS);
+    assert.include(prompt(), "<decisions>");
     await set("concise");
     assert.include(prompt(), STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS);
+    assert.notInclude(prompt(), "<decisions>");
   });
 });
 

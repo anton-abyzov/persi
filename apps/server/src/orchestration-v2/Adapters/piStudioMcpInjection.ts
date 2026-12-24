@@ -14,6 +14,7 @@ import {
   STUDIO_PI_COORDINATOR_ENV,
   STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV,
   STUDIO_PI_RESPONSE_STYLE_ENV,
+  STUDIO_PI_FULL_ACCESS_DECISIONS_ENV,
   STUDIO_PI_RUNTIME_MODE_ENV,
 } from "./piStudioMcpExtensionSource.ts";
 
@@ -278,7 +279,9 @@ export function buildPiRpcLaunch(input: {
   readonly disableTools?: boolean;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
   readonly responseStyle?: ResponseStyle | undefined;
-  /** Name of the command that changes the style later, known to this session only. */
+  /** `takesRecommendedOptions` for the session; absent adds nothing. */
+  readonly fullAccessDecisions?: boolean | undefined;
+  /** Name of the command that changes the style and asking rule later, known to this session only. */
   readonly responseStyleCommand?: string | undefined;
   /** `runtimePolicy.advisorGuidance`; reaches Pi only with the studio-code server. */
   readonly advisorGuidance?: string | undefined;
@@ -324,6 +327,7 @@ export function buildPiRpcLaunch(input: {
   // The role belongs to this thread, never to the parent process.
   delete environment[STUDIO_PI_COORDINATOR_ENV];
   delete environment[STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV];
+  delete environment[STUDIO_PI_FULL_ACCESS_DECISIONS_ENV];
 
   return {
     args,
@@ -337,6 +341,9 @@ export function buildPiRpcLaunch(input: {
         : {}),
       ...(hasStudioExtension
         ? { [STUDIO_PI_RESPONSE_STYLE_ENV]: input.responseStyle ?? "concise" }
+        : {}),
+      ...(hasStudioExtension && input.fullAccessDecisions === true
+        ? { [STUDIO_PI_FULL_ACCESS_DECISIONS_ENV]: "1" }
         : {}),
       ...(hasStudioExtension && input.responseStyleCommand !== undefined
         ? { [STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV]: input.responseStyleCommand }

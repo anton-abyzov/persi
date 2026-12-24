@@ -223,6 +223,24 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.deepEqual(options.settingSources, ["user", "project", "local"]);
   });
 
+  it("makeClaudeQueryOptions gives the session and its subagents the asking rule only when told", () => {
+    const append = (fullAccessDecisions?: boolean) => {
+      const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        nativeThreadId: "full-access-decisions",
+        resume: false,
+        cwd: "/workspace",
+        ...(fullAccessDecisions === undefined ? {} : { fullAccessDecisions }),
+      });
+      const prompt = options.systemPrompt;
+      if (typeof prompt !== "object" || Array.isArray(prompt) || prompt.type !== "preset")
+        throw new Error("Expected native Claude preset prompt");
+      return [prompt.append ?? "", options.extraArgs?.["append-subagent-system-prompt"] ?? ""];
+    };
+    for (const text of append(true)) assert.include(text, "<decisions>");
+    for (const text of [...append(false), ...append()]) assert.notInclude(text, "<decisions>");
+  });
+
   // Loaded project or local settings could hand a no-shell session hooks and
   // commands a narrow conversation wrote earlier; a discovered .mcp.json, tools.
   it("makeClaudeQueryOptions narrows settings and MCP discovery under noShell", () => {

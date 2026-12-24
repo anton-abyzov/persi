@@ -1221,16 +1221,16 @@ describe("OpenCodeAdapterV2", () => {
         if (subtask) {
           assert.lengthOf(instructions, 1);
           assert.include(instructions[0]!, '<response_style mode="concise">');
+          assert.include(instructions[0]!, "<decisions>");
           assert.isEmpty(call.parts);
           assert.isUndefined(start.pollUnsafe());
         } else {
           assert.isEmpty(instructions);
           const style = call.parts.at(-1);
           assert.equal(style?.mime, "text/plain");
-          assert.include(
-            Buffer.from(style?.url.split(",")[1] ?? "", "base64").toString(),
-            '<response_style mode="concise">',
-          );
+          const text = Buffer.from(style?.url.split(",")[1] ?? "", "base64").toString();
+          assert.include(text, '<response_style mode="concise">');
+          assert.include(text, "<decisions>");
         }
         assert.equal(call.arguments, "staged changes");
         assert.equal(call.model, "anthropic/claude-sonnet");
