@@ -265,9 +265,9 @@ export function ScreenViewerActions({
             ) : null}
           </MenuPopup>
         </Menu>
-        {actions.apps.length > 0 ? <span className="mx-1 h-5 w-px bg-border" aria-hidden /> : null}
+        {/* Wrap the strip before it shrinks below two app icons. */}
         <div
-          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
+          className="ml-1 flex min-w-20 flex-1 items-center gap-0.5 overflow-x-auto border-l border-border pl-2 empty:hidden"
           role="toolbar"
           aria-label={tx("Apps open on {machine}", { machine })}
           data-screen-apps=""
