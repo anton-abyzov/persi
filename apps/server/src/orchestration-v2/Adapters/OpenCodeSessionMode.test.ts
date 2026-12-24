@@ -343,6 +343,20 @@ describe("OpenCode 1.x lowering notice", () => {
       }),
     );
 
+    it.effect(`leaves a ${path} session's rules alone when it could not be stopped`, () =>
+      Effect.gen(function* () {
+        // Narrowing an unstopped session would hide it from the next check
+        // while its running loop keeps the wide rules it read (2026 round 4 recheck).
+        const narrowed: Array<readonly [string, ReturnType<typeof rules>]> = [];
+        const lowering = make(() => Effect.fail("session.abort 502"), {
+          narrowed,
+          children: { ses_old: [{ id: "ses_child", permission: rules("full-access") } as Session] },
+        });
+        yield* Effect.exit(unreadable(lowering, () => Effect.fail("session.get 502"), path));
+        assert.deepEqual(narrowed, []);
+      }),
+    );
+
     it.effect(`stops a ${path} session whose read timed out`, () =>
       Effect.gen(function* () {
         const aborted: Array<string> = [];
@@ -445,7 +459,9 @@ describe("OpenCode 1.x lowering notice", () => {
 
   it.effect("warns when a wider Task child of a kept root could not be stopped", () =>
     Effect.gen(function* () {
+      const narrowed: Array<readonly [string, ReturnType<typeof rules>]> = [];
       const lowering = make(() => Effect.fail("session.abort 502"), {
+        narrowed,
         children: { ses_root: [{ id: "ses_full_child", permission: rules("full-access") }] },
       });
       assert.isTrue(Exit.isSuccess(yield* keptRoot(lowering)));
@@ -453,6 +469,8 @@ describe("OpenCode 1.x lowering notice", () => {
         message(lowering.takeNotice(turn, "ses_root")),
         "Background tasks that held wider permissions than Supervised could not be stopped and may still be running.",
       );
+      // Left wide, so the next turn finds it again and retries the stop.
+      assert.deepEqual(narrowed, []);
     }),
   );
 

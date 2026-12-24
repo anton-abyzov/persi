@@ -274,12 +274,15 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
           { discard: true },
         ),
       );
-      const narrowed = yield* attempt(
-        narrowAll(
-          found.map((node) => node.id),
-          turnRules,
-        ),
-      );
+      // As above: only a stopped task is narrowed, so a failed stop is retried.
+      const narrowed =
+        aborted &&
+        (yield* attempt(
+          narrowAll(
+            found.map((node) => node.id),
+            turnRules,
+          ),
+        ));
       const stopped = aborted && narrowed;
       taskNotices.set(
         providerThreadId,
@@ -314,13 +317,18 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
           stopped: yield* stopWiderTasks(providerThreadId, session.id, policy),
         };
       const aborted = yield* attempt(options.abortSessionTree(session.id));
-      const narrowed = yield* attempt(
-        widerBelow(session.id, turnRules).pipe(
-          Effect.flatMap((found) =>
-            narrowAll([session.id, ...found.map((node) => node.id)], turnRules),
+      // Narrowing a session that could not be stopped would hide it from the
+      // next check while its running loop keeps the rules it started with, so
+      // its rules stay wide and every later check tries the stop again.
+      const narrowed =
+        aborted &&
+        (yield* attempt(
+          widerBelow(session.id, turnRules).pipe(
+            Effect.flatMap((found) =>
+              narrowAll([session.id, ...found.map((node) => node.id)], turnRules),
+            ),
           ),
-        ),
-      );
+        ));
       const tasksStopped = aborted && narrowed;
       pending.set(providerThreadId, {
         oldSessionId: session.id,
