@@ -402,8 +402,7 @@ else is skipped. If more than 64 MB waits to be read, the view ends instead of g
 Apps list ask (it waited too long on the Mac) is asked again after 2, 4 and 8 seconds while control
 lasts.
 
-Command+Tab and Command+Space typed on a viewing Mac act on that Mac: macOS handles them before any
-window sees them. To reach the controlled Mac's switcher, hold Option and press Tab there (Option+Tab
+Without Mac shortcut capture, Command+Tab and Command+Space act on the viewing Mac. To reach the controlled Mac's switcher, hold Option and press Tab there (Option+Tab
 is sent as Command+Tab, Shift+Tab goes back, letting go of Option sends the Command-up that picks the
 app, and a Command still held then goes down there again), or use the Keys bar.
 
@@ -431,6 +430,26 @@ To reveal an auto-hidden Dock at the bottom of the Mac's display, move the point
 edge of the picture. This also works when the picture fills the window. Move up to point at an icon.
 
 When a display is added or removed on the Mac, the viewer's display list follows within a second.
+
+### Switch Spaces on a remote Mac
+
+While controlling an unlocked Mac, point at **Spaces** or another shortcut button and swipe
+sideways with two fingers. Each swipe moves one desktop or full-screen app in the direction of
+scrolling. You can also click either arrow beside **Spaces** or choose a direction in **Keys**.
+The **Desktop** button still shows the desktop.
+
+The gesture works in a window and in full screen. Scrolling over the picture goes to the
+remote app. Scrolling over open app icons moves through that list. The three- or four-finger
+system swipe stays on the Mac in front of you.
+
+Both ends need a version with `space_keys` for the new controls. They work without shortcut
+capture or a new permission. With an older Mac, click the picture and wait for the chip to say
+that Mac shortcuts go to the other Mac, then press **Control + Left Arrow** or **Control + Right
+Arrow**. Capture requires Accessibility on the viewing Mac.
+
+The arrows, swipe and menu send the same default shortcuts. At the end of the row of Spaces,
+or if the remote Mac has changed or disabled these shortcuts, the picture may stay put.
+Choose **Mission Control**, move the pointer to the top of the remote picture and pick a Space.
 
 ## How it is protected
 

@@ -20,6 +20,7 @@ import {
   claudeLoginIdentity,
   codexLoginIdentity,
   loginFileMark,
+  museLoginEmail,
   museLoginIdentity,
   readLoginIdentity,
   watchLoginChanges,
@@ -100,6 +101,15 @@ function museAuth(email: string | null, subscribed = true) {
       : {},
   });
 }
+
+describe("the Muse Code account email", () => {
+  it("is the address in the login file, or nothing", () => {
+    assert.strictEqual(museLoginEmail(museAuth(" A@x.dev ")), "A@x.dev");
+    assert.strictEqual(museLoginEmail(museAuth(null)), undefined);
+    assert.strictEqual(museLoginEmail(museAuth("not an address")), undefined);
+    assert.strictEqual(museLoginEmail("{"), undefined);
+  });
+});
 
 describe("the Muse Code account", () => {
   it("is told apart by who is signed in, not by how the file is written", () => {

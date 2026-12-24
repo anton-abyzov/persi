@@ -187,6 +187,8 @@ interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
   readonly authRevision: number;
   readonly lastClearRevision: number;
+  /** The signed-in Google account, once Google named it. Cleared with the account. */
+  readonly accountEmail?: string;
   /**
    * The last session's model listing. A catalog read and a config update
    * carry config options only; this keeps their per-model thinking levels.
@@ -214,6 +216,11 @@ interface AntigravityProviderOptions {
   };
   /** The executable looked for on this machine, so one installed later shows without a click. */
   readonly installProbe?: CommandProbe;
+  /**
+   * The email of the account the saved Google sign-in belongs to, or undefined
+   * when it is not known. Read after a session authenticates; never fails.
+   */
+  readonly accountEmail?: Effect.Effect<string | undefined>;
 }
 
 /** Health uses initialize only. Session callbacks supply account-specific metadata. */
@@ -468,6 +475,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return {
         authRevision: state.authRevision + 1,
         lastClearRevision: state.lastClearRevision,
+        ...(state.accountEmail ? { accountEmail: state.accountEmail } : {}),
         ...(availableModels ? { availableModels } : {}),
         draft: {
           ...draft,
@@ -478,6 +486,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
+            ...(state.accountEmail ? { email: state.accountEmail } : {}),
             ...signInCapabilities,
           },
           checkedAt: updatedAt,
@@ -592,10 +601,39 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     yield* SubscriptionRef.update(metadata, (state) => {
       const { usageLimits: _previous, ...draft } = state.draft;
+      const { email: _previousEmail, ...auth } = draft.auth;
       return {
         authRevision: state.authRevision + 1,
         lastClearRevision: state.authRevision + 1,
-        draft: { ...draft, checkedAt: updatedAt },
+        draft: { ...draft, auth, checkedAt: updatedAt },
+      } satisfies AntigravityProviderState;
+    });
+  });
+
+  /**
+   * Names the signed-in account. An answer that arrives after a sign-out or a
+   * finished sign-in belongs to the previous account and is dropped.
+   */
+  const refreshAccountEmail = Effect.fn("AntigravityProvider.refreshAccountEmail")(function* () {
+    if (!options.accountEmail) return;
+    const before = yield* SubscriptionRef.get(metadata);
+    if (before.draft.auth.status !== "authenticated") return;
+    const email = yield* options.accountEmail;
+    const updatedAt = DateTime.formatIso(yield* DateTime.now);
+    yield* SubscriptionRef.update(metadata, (state) => {
+      if (
+        state.lastClearRevision !== before.lastClearRevision ||
+        state.draft.auth.status !== "authenticated" ||
+        state.accountEmail === email
+      ) {
+        return state;
+      }
+      const { accountEmail: _previous, ...rest } = state;
+      const { email: _previousEmail, ...auth } = state.draft.auth;
+      return {
+        ...rest,
+        ...(email ? { accountEmail: email } : {}),
+        draft: { ...state.draft, auth: email ? { ...auth, email } : auth, checkedAt: updatedAt },
       } satisfies AntigravityProviderState;
     });
   });
@@ -642,6 +680,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     },
     forgetAccountUsage: forgetAccountUsage(),
     onSessionStarted,
+    refreshAccountEmail: refreshAccountEmail(),
     onConfigOptionsUpdated,
     onAvailableCommands,
     onSignedOut: clearAccountMetadata(),

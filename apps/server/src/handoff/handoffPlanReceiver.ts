@@ -20,7 +20,7 @@ import { accountInGrant } from "../fleet/workGrantPolicy.ts";
 import type * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import { trackStartCapabilityFailure } from "../orchestration-v2/limitHandoffTrack.ts";
-import { providerUsageSummary } from "../usage/providerUsageSummary.ts";
+import { legacyAccountFingerprint, providerUsageSummary } from "../usage/providerUsageSummary.ts";
 import {
   confirmTarget,
   type PeerCheckRequest,
@@ -157,6 +157,7 @@ export const makePeerCheck =
       const signIns = list.map((provider) => ({
         provider: toPreflightProvider(provider),
         usage: providerUsageSummary(provider, nowMs),
+        legacyAccountFingerprint: legacyAccountFingerprint(provider),
       }));
       const current = yield* document;
       const results = yield* Effect.forEach(request.threads, (thread) =>

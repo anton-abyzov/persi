@@ -63,6 +63,7 @@ const {
   GUIDE_WAIT_MS,
   ENDING_FALLBACK,
   endingText,
+  HANDOFF_ASKS_TEXT,
   HANDOFF_POLL_MS,
   LiveAgentLoop,
   MOMENTARY_RETRY_MS,
@@ -663,10 +664,10 @@ describe("local Jarvis requests", () => {
     expect(planChoose).not.toHaveBeenCalled();
   });
 
-  it("opens only the dedicated local settings on final speech, without a screen or planner", async () => {
+  it("speaks settings, identity and model replies exactly without a screen or planner", async () => {
     const openSettings = vi.fn(async () => {});
-    const r = loopRig("act", { openSettings });
-    const words = { utterance: 1, revision: 1, text: "Jarvis, open your settings" };
+    const r = loopRig("act", { openSettings, speak: true });
+    const words = { utterance: 1, revision: 1, text: "open persi jarvis settings" };
     r.loop.handle({ event: "partial", ...words });
     r.advance(500);
     await flush();
@@ -674,11 +675,61 @@ describe("local Jarvis requests", () => {
     r.loop.handle({ event: "final", ...words });
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
     expect(openSettings).toHaveBeenCalledOnce();
-    r.typed("What's your name?");
+    r.typed("Who are you?");
     await vi.waitFor(() => expect(r.rows).toHaveLength(2));
-    expect(r.sent.at(-1)).toMatchObject({ op: "say", text: "I'm Persi Jarvis." });
+    r.typed("What model are you using?");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(3));
+    expect(r.spoken).toEqual([
+      { kind: "exact", text: "Opening Settings > Persi Jarvis." },
+      { kind: "exact", text: "I'm Persi Jarvis." },
+      { kind: "exact", text: expect.stringContaining(grant.model) },
+    ]);
     expect(r.count("observe")).toBe(0);
     expect(r.turnRequests).toHaveLength(0);
+  });
+
+  it.each(["Jarvis, open your settings", "What's your name?", "How do I make the font bigger?"])(
+    "does not warm or start the planner for local speech: %s",
+    async (text) => {
+      const planWarm = vi.fn(async () => ({ ok: true, value: { warm: "warming" } }));
+      const r = loopRig("act", {
+        openSettings: vi.fn(async () => {}),
+        grants: () => ({ grant: { ...grant, provider: "codex-plan" }, check: async () => true }),
+        server: (base) => ({ ...base, planWarm }),
+      });
+      const words = { utterance: 1, revision: 1, text };
+      r.loop.handle({ event: "partial", ...words });
+      r.loop.handle({ event: "quiet", utterance: 1, revision: 1 });
+      await flush();
+      expect(r.spoken).toHaveLength(0);
+      r.loop.handle({ event: "final", ...words });
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.spoken).toEqual([expect.objectContaining({ kind: "exact" })]);
+      expect(planWarm).not.toHaveBeenCalled();
+      expect(r.turnRequests).toHaveLength(0);
+      expect(r.count("observe")).toBe(0);
+    },
+  );
+
+  it("keeps a failed settings request local and names the right settings page", async () => {
+    const openSettings = vi.fn().mockRejectedValue(new Error("Window closed"));
+    const r = loopRig("act", { openSettings });
+    r.typed("Show Jarvis preferences");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.rows[0]?.outcome).toBe("failed");
+    expect(r.spoken).toEqual([
+      { kind: "exact", text: expect.stringContaining("Settings > Persi Jarvis") },
+    ]);
+    expect(openSettings).toHaveBeenCalledOnce();
+    openSettings.mockClear();
+    const dry = loopRig("dry-run", {
+      openSettings,
+      grants: () => ({ grant: { ...grant, mode: "dry-run" }, check: async () => true }),
+    });
+    dry.typed("Open your settings");
+    await vi.waitFor(() => expect(dry.rows).toHaveLength(1));
+    expect(openSettings).not.toHaveBeenCalled();
+    expect(dry.rows[0]?.outcome).toBe("failed");
   });
 
   it("binds desktop requests to one window, cancels on in-page navigation and expires unanswered calls", async () => {
@@ -1130,7 +1181,7 @@ describe("local Jarvis requests", () => {
     r.typed("Switch to faster");
     await vi.waitFor(() => expect(r.rows).toHaveLength(3));
     expect(planChoose).toHaveBeenCalledExactlyOnceWith({ tier: "faster" });
-    expect(r.sent.at(-1)).toMatchObject({ op: "say", text: "Terra at Faster." });
+    expect(r.spoken.at(-1)).toEqual({ kind: "exact", text: "Terra at Faster." });
   });
 
   it.each([0, -80, 80])(
@@ -2470,6 +2521,37 @@ describe("the turn loop", () => {
     expect(r.server.handoffStatus).toHaveBeenCalledTimes(1);
     expect(r.sent.filter((body) => body.op === "say")).toEqual([
       { op: "say", text: "March is higher.", speak: false },
+    ]);
+  });
+
+  it("says once that the assistant has a question, and still brings its answer", async () => {
+    const states = ["needs-you", "needs-you", "working"] as const;
+    let polls = 0;
+    const r = loopRig("act", {
+      answers: { handoff: () => ({ answer: "send", text: "Compare my invoices" }) },
+      turns: [stream('ask persi "Compare my invoices"\n')],
+      server: (base) => ({
+        ...base,
+        handoff: vi.fn(async () => ({ ok: true, value: { state: "working" } }) as const),
+        handoffStatus: vi.fn(async () => {
+          const state = states[polls++];
+          return state
+            ? ({ ok: true, value: { state } } as const)
+            : ({ ok: true, value: { state: "done", answer: "March is higher." } } as const);
+        }),
+      }),
+    });
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await flush();
+    for (let i = 0; i < 4; i++) {
+      r.advance(HANDOFF_POLL_MS);
+      await flush();
+    }
+    await vi.waitFor(() => expect(r.count("say")).toBe(2));
+    expect(r.sent.flatMap((body) => (body.op === "say" ? [body.text] : []))).toEqual([
+      HANDOFF_ASKS_TEXT,
+      "March is higher.",
     ]);
   });
 
@@ -9248,6 +9330,25 @@ describe("a session on this Mac", () => {
         op: "say",
         text: "2 + 2 is 4.",
       });
+      r.sessions.stop();
+      cancel.resolve();
+    });
+
+    it("keeps a successful local answer on this Mac even with GPT-Live connected", async () => {
+      const r = await begin(true, ["liveVoice"]);
+      await r.sessions.listen(true);
+      r.emit[0]!({ t: "open", voice: "voice-1", model: "gpt-live-1.2" });
+      const words = { utterance: 1, revision: 1, text: "Who are you?" };
+      wire.socket.push(encodeHelperMessage({ event: "partial", ...words })!);
+      wire.socket.push(encodeHelperMessage({ event: "final", ...words })!);
+      await flush();
+      r.emit[0]!({ t: "transcript", item: 1, text: words.text, final: true });
+      await vi.waitFor(() => expect(wire.ops()).toContain("say"));
+      expect(wire.received.filter((request) => request.op === "say")).toEqual([
+        expect.objectContaining({ text: "I'm Persi Jarvis.", speak: true }),
+      ]);
+      expect(r.voiceSend).not.toHaveBeenCalledWith(expect.objectContaining({ m: "say" }));
+      expect(server.turn).not.toHaveBeenCalled();
       r.sessions.stop();
       cancel.resolve();
     });

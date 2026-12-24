@@ -137,6 +137,8 @@ import {
 } from "./scrollRecovery.ts";
 import { projectRequest } from "@specweave-studio/shared/liveAgent/jarvisProject";
 import {
+  APPEARANCE_SETTINGS_PATH,
+  JARVIS_SETTINGS_PATH,
   parseJarvisAssistantIntent,
   type JarvisAssistantIntent,
 } from "@specweave-studio/shared/liveAgent/jarvisAssistant";
@@ -357,6 +359,9 @@ const WAIT_SETTLE_MS = 200;
 export const MAX_WAIT_TURNS = 20;
 /** Questions one request may ask a stronger model. */
 export const MAX_CONSULTS = 2;
+export const HANDOFF_ASKS_TEXT = "The Persi assistant has a question for you in its chat.";
+export const HANDOFF_LATE_TEXT =
+  "The Persi assistant is still working. The answer will be in its chat.";
 export const CONSULTING_TEXT = "Asking a stronger model.";
 /** How long after an open its app may take to come to the front, and the time between looks. */
 export const OPEN_PROOF_MS = 6_000;
@@ -2048,12 +2053,13 @@ export class LiveAgentLoop {
         const open = this.#voice.utterance;
         if (open !== null && open !== before)
           this.#opened = { utterance: open, at: now, warmPending: true };
-        // "Can you" can still become a screen request. Warm once when the accepted
-        // words rule out a mic check, even if that takes several revisions.
+        // A warm-up counts as a plan turn. Wait while the words match a local request
+        // or a possible mic check, even if a later revision becomes a screen request.
         if (
           open === event.utterance &&
           this.#opened?.warmPending &&
-          !couldBeMicCheck(this.#voice.heard)
+          !couldBeMicCheck(this.#voice.heard) &&
+          !this.#isLocalJarvisRequest(this.#voice.heard)
         ) {
           this.#opened.warmPending = false;
           if (
@@ -2291,6 +2297,14 @@ export class LiveAgentLoop {
     return intent;
   }
 
+  #isLocalJarvisRequest(text: string): boolean {
+    return (
+      projectRequest(text) !== null ||
+      jarvisIntent(text) !== null ||
+      this.#jarvisAssistantIntent(text) !== null
+    );
+  }
+
   #voiceActions(actions: readonly VoiceAction[]): void {
     for (const action of actions) {
       const task = this.#task;
@@ -2302,9 +2316,7 @@ export class LiveAgentLoop {
           if (
             this.#windowChoice !== null ||
             (this.#can("windowTargets") && windowRequest(action.text) !== null) ||
-            projectRequest(action.text) !== null ||
-            jarvisIntent(action.text) !== null ||
-            this.#jarvisAssistantIntent(action.text) !== null ||
+            this.#isLocalJarvisRequest(action.text) ||
             showBar(action.text) ||
             // Even the first quiet can trigger a screenshot before the final words arrive.
             couldBeMicCheck(action.text) ||
@@ -2364,9 +2376,7 @@ export class LiveAgentLoop {
               parallelRequest(action.text) ||
               watchPhotoBooth(action.text) ||
               (this.#can("windowTargets") && windowRequest(action.text) !== null) ||
-              projectRequest(action.text) !== null ||
-              jarvisIntent(action.text) !== null ||
-              this.#jarvisAssistantIntent(action.text) !== null ||
+              this.#isLocalJarvisRequest(action.text) ||
               showBar(action.text) ||
               (task.choice !== null &&
                 answerChoice(action.text, task.choice, this.#platform) !== null) ||
@@ -2876,10 +2886,8 @@ export class LiveAgentLoop {
       task.local = true;
       task.committed = true;
       this.#clocks(task, "instant");
-      // Opening the app's own settings is local navigation. Guide can show the
-      // page but cannot change preferences. Dry runs do neither.
       const canChange = async () =>
-        (this.#mode === "act" || (intent === "settings" && this.#mode === "guide")) &&
+        this.#mode === "act" &&
         !this.#stale(gen) &&
         !task.finished &&
         !this.#speechPending(task) &&
@@ -2897,14 +2905,13 @@ export class LiveAgentLoop {
           ...(choose ? { planChoose: choose } : {}),
         },
         canChange,
-        this.#deps.openSettings,
       ).catch(() => ({
-        text: "I couldn't verify that. Check Settings > Persi Jarvis.",
+        text: `I couldn't verify that. Check ${JARVIS_SETTINGS_PATH}.`,
         failed: true,
       }));
       // A newer request can cut the answer short but cannot undo a confirmed save.
       if (this.#stale(gen) || task.finished) return;
-      await this.#say(reply.failed ? "exact" : "result", reply.text, gen).catch(() => null);
+      await this.#say("exact", reply.text, gen).catch(() => null);
       if (this.#stale(gen) || task.finished) return;
       this.#finish(task, reply.failed ? "failed" : "done");
       return;
@@ -2958,11 +2965,17 @@ export class LiveAgentLoop {
               },
             }
           : {}),
-      }).catch(() => ({
-        text: "I couldn't verify that. Check Settings > App > Appearance > Typography.",
-        failed: true,
-        rememberedFontTopic: false,
-      }));
+      }).catch(() => {
+        const path =
+          assistantIntent.kind === "open_jarvis_settings"
+            ? JARVIS_SETTINGS_PATH
+            : APPEARANCE_SETTINGS_PATH;
+        return {
+          text: `I couldn't verify that. Check ${path}.`,
+          failed: true,
+          rememberedFontTopic: false,
+        };
+      });
       if (reply.rememberedFontTopic) {
         this.#lastFontQuestionAt = this.#deps.now();
       }
@@ -6828,6 +6841,7 @@ export class LiveAgentLoop {
     const startedAt = this.#deps.now();
     let cancelTimer: (() => void) | null = null;
     let over = false;
+    let asked = false;
     const cancel = () => {
       over = true;
       cancelTimer?.();
@@ -6845,7 +6859,13 @@ export class LiveAgentLoop {
         cancel();
         if (status.state === "failed")
           this.#say("exact", "The Persi assistant could not finish that.").catch(() => undefined);
+        else this.#say("exact", HANDOFF_LATE_TEXT).catch(() => undefined);
         return;
+      }
+      // Said once; the answer still comes here after.
+      if (status.state === "needs-you" && !asked) {
+        asked = true;
+        this.#say("exact", HANDOFF_ASKS_TEXT).catch(() => undefined);
       }
       cancelTimer = this.#deps.after(HANDOFF_POLL_MS, () => {
         cancelTimer = null;

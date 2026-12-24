@@ -84,6 +84,7 @@ import { isBlockingRuntimeRequest, type PendingRequestSummary } from "./blocking
 import {
   type JudgedTrackMachine,
   judgeTrackMachine,
+  MAX_FINGERPRINTS,
   type ThreadTrackState,
   type TrackCheckAnswer,
   trackDecision,
@@ -950,7 +951,12 @@ export const make = Effect.gen(function* () {
                     modelSelection: thread.modelSelection,
                     track: tracked.track,
                     driverKind: source?.driver ?? "",
-                    accountFingerprints: [...tracked.fingerprints],
+                    // Older machines read this list alone, so it holds only what they compare.
+                    accountFingerprints: [...tracked.legacyFingerprints],
+                    accountKeys: {
+                      fingerprints: [...tracked.fingerprints],
+                      unnamedDrivers: [...tracked.unnamedDrivers],
+                    },
                     ...(tracked.allowDailyFallback === true ? { allowDailyFallback: true } : {}),
                   },
                 ],
