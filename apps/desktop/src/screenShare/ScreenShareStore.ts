@@ -33,6 +33,8 @@ import {
 export interface ScreenShareStoreIo {
   /** The file's bytes, or null when there is none. Throws when it cannot be read. */
   readonly read: () => Uint8Array | null;
+  /** Copies the sealed file without replacing any existing backup. Throws on failure. */
+  readonly backupUnreadable?: (timestamp: number) => void;
   readonly write: (bytes: Uint8Array) => void;
   /** Whether the operating system's encryption is there at all. */
   readonly canSeal: () => boolean;
@@ -225,6 +227,7 @@ const parseStored = (text: string): Stored | null => {
 export class ScreenShareStore {
   private state: Stored;
   private healthy: boolean;
+  private backedUp = false;
   /** False after a change could not be written, until one can be again. */
   private writable = true;
   private readonly io: ScreenShareStoreIo;
@@ -250,13 +253,27 @@ export class ScreenShareStore {
     };
   }
 
+  // Leave the original in place: the system key or the disk may be temporarily unavailable.
+  private unreadable() {
+    if (!this.backedUp && this.io.backupUnreadable) {
+      try {
+        this.io.backupUnreadable(this.io.now());
+        this.backedUp = true;
+      } catch {
+        // A failed backup must never authorize replacing the only copy.
+        this.writable = false;
+      }
+    }
+    return { state: this.fresh(), healthy: false };
+  }
+
   private load(): { readonly state: Stored; readonly healthy: boolean } {
     if (!this.io.canSeal()) return { state: this.fresh(), healthy: false };
     let bytes: Uint8Array | null;
     try {
       bytes = this.io.read();
     } catch {
-      return { state: this.fresh(), healthy: false };
+      return this.unreadable();
     }
     // No file yet is the ordinary first run.
     if (bytes === null) return { state: this.fresh(), healthy: true };
@@ -266,11 +283,16 @@ export class ScreenShareStore {
     } catch {
       // Falls through: a file that does not open is treated as no file, and said so.
     }
-    return { state: this.fresh(), healthy: false };
+    return this.unreadable();
   }
 
   /** Writes the next state. When it cannot be written nothing changes: off stays off. */
   private save(next: Stored): boolean {
+    if (!this.healthy) return false;
+    return this.persist(next);
+  }
+
+  private persist(next: Stored): boolean {
     if (!this.io.canSeal()) return false;
     try {
       this.io.write(this.io.seal(JSON.stringify(next)));
@@ -307,7 +329,13 @@ export class ScreenShareStore {
   }
 
   setEnabled(enabled: boolean): boolean {
-    return this.save({ ...this.state, enabled });
+    if (this.healthy) return this.save({ ...this.state, enabled });
+    // Only the host's authenticated switch-on can recover a failed load. Retry
+    // first so a transient failure cannot discard the original key and grants.
+    if (!enabled || !this.io.canSeal()) return false;
+    const retry = this.load();
+    if (!retry.healthy && !this.backedUp) return false;
+    return this.persist({ ...retry.state, enabled });
   }
 
   private liveGrants(): ReadonlyArray<ScreenShareGrant> {

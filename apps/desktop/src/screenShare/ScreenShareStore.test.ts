@@ -172,6 +172,78 @@ describe("ScreenShareStore", () => {
     expect(unsealed.setEnabled(true)).toBe(false);
   });
 
+  it.each(["read", "unseal"] as const)("preserves grants across a transient %s failure", (step) => {
+    const { io, file } = disk();
+    const first = new ScreenShareStore(io);
+    first.setEnabled(true);
+    first.addGrant(DEVICE);
+    const original = file.bytes;
+    let failing = true;
+    const backups = new Map<number, Uint8Array | null>();
+    const store = new ScreenShareStore({
+      ...io,
+      read: () => {
+        if (failing && step === "read") throw new Error("disk busy");
+        return io.read();
+      },
+      unseal: (bytes) => {
+        if (failing && step === "unseal") throw new Error("key unavailable");
+        return io.unseal(bytes);
+      },
+      backupUnreadable: (timestamp) => backups.set(timestamp, file.bytes),
+    });
+    expect(store.storeHealthy).toBe(false);
+    expect(backups.get(io.now())).toEqual(original);
+    expect(store.setEnabled(false)).toBe(false);
+    expect(store.addGrant({ ...DEVICE, thumbprint: "other" })).toBe(false);
+    expect(
+      store.recordAudit({
+        id: "refusal",
+        at: new Date(io.now()).toISOString(),
+        label: DEVICE.label,
+        shortId: DEVICE.shortId,
+        mode: "view",
+        outcome: "refused",
+      }),
+    ).toBe(false);
+    expect(file.bytes).toBe(original);
+    failing = false;
+    expect(new ScreenShareStore(io).hasGrant("t1")).toBe(true);
+    expect(store.setEnabled(true)).toBe(true);
+    expect(store.storeHealthy).toBe(true);
+    expect(store.machineKey).toEqual(first.machineKey);
+    expect(store.hasGrant("t1")).toBe(true);
+    expect(store.hasGrant("other")).toBe(false);
+    expect(store.audit).toEqual([]);
+  });
+
+  it("cannot replace a broken file until its backup succeeds and sharing is switched on", () => {
+    const { io, file } = disk();
+    const original = io.seal("invalid");
+    file.bytes = original;
+    let allowBackup = false;
+    const backups: (Uint8Array | null)[] = [];
+    const store = new ScreenShareStore({
+      ...io,
+      backupUnreadable: () => {
+        if (!allowBackup) throw new Error("disk full");
+        backups.push(file.bytes);
+      },
+    });
+    expect(store.setEnabled(true)).toBe(false);
+    expect(file.bytes).toBe(original);
+    expect(store.storeHealthy).toBe(false);
+    allowBackup = true;
+    file.failWrites = true;
+    expect(store.setEnabled(true)).toBe(false);
+    expect(store.storeHealthy).toBe(false);
+    expect(file.bytes).toBe(original);
+    file.failWrites = false;
+    expect(store.setEnabled(true)).toBe(true);
+    expect(backups).toEqual([original]);
+    expect(new ScreenShareStore(io).enabled).toBe(true);
+  });
+
   it("does not turn on when the write fails", () => {
     const { io } = disk();
     const store = new ScreenShareStore({
