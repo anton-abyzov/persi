@@ -1,5 +1,7 @@
 package com.specwithcode.android.push
 
+import com.specwithcode.sync.DeliveredNotifications
+import com.specwithcode.sync.ThreadRef
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -68,6 +70,22 @@ class AgentAlertRulesTest {
         assertNull(AgentAlertRules.thread("/threads/e"))
         assertNull(AgentAlertRules.thread("/projects/e/t"))
         assertNull(AgentAlertRules.thread("/threads/e/a%2Fb"))
+    }
+
+    @Test fun aThreadsAlertsShareOneTagSoTheNewestReplacesTheOlder() {
+        val waiting = assertNotNull(AgentAlertRules.alert(data(), "dev-1", "user_1", now, emptyList()))
+        val finished = assertNotNull(AgentAlertRules.alert(data("alert_id" to "b".repeat(64), "alert_title" to "Finished"), "dev-1", "user_1", now, emptyList()))
+        assertEquals(AgentAlertRules.tag(waiting), AgentAlertRules.tag(finished))
+        // The tag names the thread, so its alerts can be cleared when it is opened.
+        assertEquals(ThreadRef("env 1", "thread-1"), DeliveredNotifications.thread(AgentAlertRules.tag(waiting)))
+        val otherThread = assertNotNull(AgentAlertRules.alert(data("alert_path" to "/threads/env%201/thread-2"), "dev-1", "user_1", now, emptyList()))
+        assert(AgentAlertRules.tag(otherThread) != AgentAlertRules.tag(waiting))
+        // An alert about several threads opens home, keeps its own id and names no thread.
+        val many = data("alert_path" to "/", "alert_group" to null)
+        val first = assertNotNull(AgentAlertRules.alert(many, "dev-1", "user_1", now, emptyList()))
+        val second = assertNotNull(AgentAlertRules.alert(many + ("alert_id" to "c".repeat(64)), "dev-1", "user_1", now, emptyList()))
+        assert(AgentAlertRules.tag(first) != AgentAlertRules.tag(second))
+        assertNull(DeliveredNotifications.thread(AgentAlertRules.tag(first)))
     }
 
     @Test fun theHistoryKeepsTheLatest64() {
