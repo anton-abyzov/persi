@@ -80,6 +80,7 @@ import {
   sameWorkspaceSnapshotContent,
   selectRecentWorkspaceSnapshots,
   trimWorkspaceSnapshots,
+  withScanTrust,
   workspaceSnapshotScanKey,
   type WorkspaceSnapshotEntry,
 } from "./workspaceSnapshotRecency.ts";
@@ -146,6 +147,8 @@ export class ProviderRegistry extends Context.Service<
       readonly instanceId: ProviderInstanceId;
       readonly cwd: string;
       readonly fresh?: boolean;
+      /** The folder's project does not trust its agent settings (set by `checkoutTrustForCwd`). */
+      readonly untrustedCheckout?: boolean;
     }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /**
@@ -620,6 +623,10 @@ export const layer = Layer.effect(
     // WORKSPACE_SNAPSHOT_MAX_AGE_MS (or read from the cache at boot) is scanned
     // again on the next plain refresh, so skills installed outside the app appear.
     const workspaceScannedAtRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+    // Scan keys whose stored snapshot was scanned for an untrusted checkout.
+    const workspaceUntrustedScansRef = yield* Ref.make<ReadonlySet<string>>(new Set());
+    const recordScanTrust = (scanKey: string, untrusted: boolean) =>
+      Ref.update(workspaceUntrustedScansRef, (keys) => withScanTrust(keys, scanKey, untrusted));
     const maintenanceActionStatesRef = yield* Ref.make<
       ReadonlyMap<ProviderInstanceId, { readonly update?: ServerProviderUpdateState | undefined }>
     >(new Map());
@@ -1177,6 +1184,7 @@ export const layer = Layer.effect(
       readonly instanceId: ProviderInstanceId;
       readonly cwd: string;
       readonly fresh?: boolean;
+      readonly untrustedCheckout?: boolean;
     }) {
       // Fresh scans drop other instances' snapshots for this cwd first, so a
       // composer on one of them scans again on next use, even when this
@@ -1194,8 +1202,20 @@ export const layer = Layer.effect(
       const provider = providers.find((candidate) => candidate.instanceId === input.instanceId);
       const workspaceSnapshotOf = (candidate: ServerProvider | undefined) =>
         candidate?.workspaceSnapshots?.find((s) => s.cwd === input.cwd);
-      const scannedFrom = workspaceSnapshotOf(provider);
+      let scannedFrom = workspaceSnapshotOf(provider);
       const scanKey = workspaceSnapshotScanKey(input.instanceId, input.cwd);
+      const untrusted = input.untrustedCheckout === true;
+      // A snapshot scanned under the other checkout trust is never served: drop it now.
+      if (scannedFrom && (yield* Ref.get(workspaceUntrustedScansRef)).has(scanKey) !== untrusted) {
+        yield* updateProviders((current) =>
+          current.map((candidate) =>
+            candidate.instanceId === input.instanceId
+              ? dropProviderWorkspaceSnapshot(candidate, input.cwd)
+              : candidate,
+          ),
+        );
+        scannedFrom = undefined;
+      }
       const scannedAt = (yield* Ref.get(workspaceScannedAtRef)).get(scanKey);
       const now = yield* Clock.currentTimeMillis;
       const recent = scannedAt !== undefined && now - scannedAt < WORKSPACE_SNAPSHOT_MAX_AGE_MS;
@@ -1276,13 +1296,16 @@ export const layer = Layer.effect(
         yield* Ref.update(workspaceScannedAtRef, (current) =>
           recordWorkspaceScanTime(current, scanKey, now),
         );
+        yield* recordScanTrust(scanKey, untrusted);
         return result;
       }
+      // Scans for the two trusts never join each other.
+      const claimKey = untrusted ? `${input.cwd}\0untrusted` : input.cwd;
       const claimed = yield* Ref.modify(workspaceRefreshesRef, (refreshes) => {
         const current = refreshes.get(instance);
-        if (current?.has(input.cwd)) return [false, refreshes] as const;
+        if (current?.has(claimKey)) return [false, refreshes] as const;
         const next = new Map(refreshes);
-        next.set(instance, new Set(current).add(input.cwd));
+        next.set(instance, new Set(current).add(claimKey));
         return [true, next] as const;
       });
       // A fresh scan never joins a running one, which may predate the change.
@@ -1294,7 +1317,11 @@ export const layer = Layer.effect(
           )
         : Effect.void;
       return yield* refreshMachineSnapshot.pipe(
-        Effect.andThen(instance.snapshotForCwd(input.cwd)),
+        Effect.andThen(
+          untrusted
+            ? instance.snapshotForCwd(input.cwd, { untrustedCheckout: true })
+            : instance.snapshotForCwd(input.cwd),
+        ),
         Effect.flatMap((snapshot) =>
           annotateWorkflowSkills({
             skills: snapshot.skills,
@@ -1325,17 +1352,23 @@ export const layer = Layer.effect(
                   return Ref.get(workspaceScannedAtRef).pipe(
                     Effect.flatMap((existingScans) => {
                       const scanTimes = recordWorkspaceScanTime(existingScans, scanKey, now);
+                      let wrote = false;
                       return updateProviders((currentProviders) =>
                         currentProviders.map((candidate) =>
                           candidate.instanceId === input.instanceId &&
                           Equal.equals(workspaceSnapshotOf(candidate), scannedFrom)
-                            ? upsertProviderWorkspaceSnapshot(
+                            ? ((wrote = true),
+                              upsertProviderWorkspaceSnapshot(
                                 candidate,
                                 input.cwd,
                                 scopedSnapshot,
                                 scanTimes,
-                              )
+                              ))
                             : candidate,
+                        ),
+                      ).pipe(
+                        Effect.tap(() =>
+                          wrote ? recordScanTrust(scanKey, untrusted) : Effect.void,
                         ),
                       );
                     }),
@@ -1353,7 +1386,7 @@ export const layer = Layer.effect(
             ? Ref.update(workspaceRefreshesRef, (refreshes) => {
                 const next = new Map(refreshes);
                 const current = new Set(next.get(instance));
-                current.delete(input.cwd);
+                current.delete(claimKey);
                 if (current.size) next.set(instance, current);
                 else next.delete(instance);
                 return next;

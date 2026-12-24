@@ -50,6 +50,19 @@ export function workspaceSnapshotScanKey(instanceId: ProviderInstanceId, cwd: st
   return `${instanceId}\0${cwd}`;
 }
 
+/** `keys` with `scanKey` marked as scanned for an untrusted checkout, or not. */
+export function withScanTrust(
+  keys: ReadonlySet<string>,
+  scanKey: string,
+  untrusted: boolean,
+): ReadonlySet<string> {
+  if (keys.has(scanKey) === untrusted) return keys;
+  const next = new Set(keys);
+  if (untrusted) next.add(scanKey);
+  else next.delete(scanKey);
+  return next;
+}
+
 export function recordWorkspaceScanTime(
   current: ReadonlyMap<string, number>,
   scanKey: string,

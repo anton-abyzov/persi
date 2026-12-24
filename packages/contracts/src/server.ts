@@ -234,7 +234,8 @@ export const ServerProviderWorkspaceSnapshot = Schema.Struct({
   skillsIncomplete: Schema.optionalKey(Schema.Boolean),
   /**
    * The agent skipped this folder's project skills because the folder is not
-   * trusted (Muse Code). `skillsIncomplete` is set too. Display only.
+   * trusted (Muse Code, or Claude in a checkout whose project does not trust
+   * its agent settings). `skillsIncomplete` is set too. Display only.
    */
   projectSkillsUntrusted: Schema.optionalKey(Schema.Boolean),
 });

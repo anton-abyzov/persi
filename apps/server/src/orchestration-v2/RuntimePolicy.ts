@@ -335,10 +335,10 @@ export const layerFromProjectStore: Layer.Layer<
         // "Trust this checkout's agent settings" off: Cursor, Claude and Gemini
         // load none of the checkout's own agent settings. A project that could
         // not be read is treated as untrusted, like the narrow check above.
-        const projectSettingsUntrusted =
-          threadFolderProjectRead.failed ||
-          (coordinatorProject !== null &&
-            !projectTrustsCheckoutSettings(coordinatorProject.workspaceSettings));
+        const projectSettingsUntrusted = projectSettingsUntrustedOf({
+          project: coordinatorProject,
+          failed: threadFolderProjectRead.failed,
+        });
         // Folder trust can start local programs. Exclude conversations the
         // owner restricted even when the selected provider cannot enforce no-shell.
         const mayTrustProjectRoot =
@@ -411,8 +411,23 @@ export const layerFromProjectStore: Layer.Layer<
   }),
 );
 
+/**
+ * Whether agents must leave the checkout's own agent settings unloaded: its
+ * project turned the switch off, or the project could not be read. No
+ * project (a folder no project owns) is trusted, as before the switch.
+ */
+export function projectSettingsUntrustedOf(read: {
+  readonly project: Pick<ProjectStore.ProjectRow, "workspaceSettings"> | null;
+  readonly failed: boolean;
+}): boolean {
+  return (
+    read.failed ||
+    (read.project !== null && !projectTrustsCheckoutSettings(read.project.workspaceSettings))
+  );
+}
+
 /** Whether `candidate` is `folder` or below it, by path text on either separator. */
-function isInsideFolder(folder: string, candidate: string): boolean {
+export function isInsideFolder(folder: string, candidate: string): boolean {
   const base = folder.replace(/[\\/]+$/u, "");
   return (
     candidate === base || candidate.startsWith(`${base}/`) || candidate.startsWith(`${base}\\`)

@@ -294,6 +294,7 @@ import * as ThreadOwnerIndex from "./resourceTelemetry/ThreadOwnerIndex.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import { layerProviderRegistryCheckoutTrust } from "./orchestration-v2/checkoutTrustForCwd.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as ResourceCleanupService from "./orchestration-v2/ResourceCleanupService.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
@@ -1206,6 +1207,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   // Core Services
   Layer.provideMerge(layerOrchestrationApplication),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
+  // Every workspace scan above this line is told its folder's checkout trust.
+  Layer.provideMerge(layerProviderRegistryCheckoutTrust),
   Layer.provideMerge(
     Layer.mergeAll(ProjectStore.layer, ProjectionStoreV2.layer, ThreadSearch.layer),
   ),

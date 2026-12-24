@@ -477,7 +477,7 @@ describe("a Cursor session through the session manager", () => {
         return [
           makeCursorAdapterV2({
             instanceId,
-            settings: Schema.decodeSync(CursorSettings)({}),
+            settings: yield* Schema.decodeEffect(CursorSettings)({}),
             environment: { HOME: process.cwd() },
             fileSystem,
             path: yield* Path.Path,
@@ -506,8 +506,7 @@ describe("a Cursor session through the session manager", () => {
         Layer.mergeAll(
           IdAllocator.layer,
           ServerConfig.layerTest(process.cwd(), { prefix: "checkout-trust-cursor-" }),
-          NodeServices.layer,
-        ),
+        ).pipe(Layer.provideMerge(NodeServices.layer)),
       ),
     );
     const ingestor = ProviderEventIngestor.layer.pipe(

@@ -98,6 +98,8 @@ export interface ProviderInstance {
   readonly snapshot: ServerProviderShape;
   readonly snapshotForCwd?: (
     cwd: string,
+    /** `untrustedCheckout`: the folder's project does not trust its agent settings. */
+    options?: { readonly untrustedCheckout?: boolean },
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;
   readonly refreshModels?: () => Effect.Effect<void, ProviderDriverError>;
   /**

@@ -339,12 +339,16 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
   readonly abortController: AbortController;
   readonly environment: NodeJS.ProcessEnv;
   readonly cwd: string | undefined;
+  /** The project turned "Trust this checkout's agent settings" off: user settings only. */
+  readonly untrustedCheckout?: boolean | undefined;
 }): ClaudeQueryOptions {
   return {
     persistSession: false,
     pathToClaudeCodeExecutable: input.executablePath,
     abortController: input.abortController,
-    settingSources: [...CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES],
+    // An untrusted checkout's own settings (`apiKeyHelper`, `env`) act when loaded.
+    settingSources:
+      input.untrustedCheckout === true ? ["user"] : [...CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES],
     // The probe keeps filesystem setting sources for slash-command discovery,
     // but must not run the user's hooks: it fires every few minutes, so
     // SessionStart hooks would run on every health check.
@@ -495,6 +499,7 @@ const probeClaudeCapabilities = (
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
   includeUsage = true,
+  untrustedCheckout = false,
 ) => {
   const abort = new AbortController();
   return Effect.gen(function* () {
@@ -516,6 +521,7 @@ const probeClaudeCapabilities = (
           abortController: abort,
           environment: claudeEnvironment,
           cwd,
+          untrustedCheckout,
         }),
       });
       const init = await q.initializationResult();
@@ -655,16 +661,30 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
   machineSnapshot: ServerProvider,
   cwd: string,
   environment?: NodeJS.ProcessEnv,
+  options?: { readonly untrustedCheckout?: boolean | undefined },
 ): Effect.fn.Return<ProviderWorkspaceSnapshot, never, FileSystem.FileSystem | Path.Path> {
   if (!claudeSettings.enabled) return machineSnapshot;
-  const report = yield* discoverClaudeSkillsReport(claudeSettings, cwd, environment);
-  const capabilities = yield* probeClaudeCapabilities(claudeSettings, environment, cwd, false);
+  const untrusted = options?.untrustedCheckout === true;
+  const scanned = yield* discoverClaudeSkillsReport(claudeSettings, cwd, environment);
+  // A session in an untrusted checkout loads no project skills, so none are offered.
+  const report = untrusted
+    ? { ...scanned, skills: scanned.skills.filter((skill) => skill.scope !== "project") }
+    : scanned;
+  const capabilities = yield* probeClaudeCapabilities(
+    claudeSettings,
+    environment,
+    cwd,
+    false,
+    untrusted,
+  );
   // The folder scan replaces the machine's flag: it read these folders itself.
   const { skillsIncomplete: _machineIncomplete, ...machine } = machineSnapshot;
   return {
     ...machine,
     skills: report.skills,
-    ...(report.incomplete ? { skillsIncomplete: true } : {}),
+    ...(report.incomplete || untrusted ? { skillsIncomplete: true } : {}),
+    // The composer's note for skipped project skills, as Muse reports it.
+    ...(untrusted ? { projectSkillsUntrusted: true } : {}),
     slashCommands: dedupeSlashCommands([
       COMPACT_SLASH_COMMAND,
       ...(capabilities?.slashCommands ?? []),
