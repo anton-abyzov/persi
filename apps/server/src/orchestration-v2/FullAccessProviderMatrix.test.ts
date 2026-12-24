@@ -38,18 +38,28 @@ describe("Full access runs without prompts on every provider", () => {
     assert.equal(providerRuntimeMode("full-access", GROK_SUPPORTED_RUNTIME_MODES), "full-access");
   });
 
-  it.effect("Codex: approval policy never with the full-access sandbox", () =>
+  it.effect("Codex: only MCP access prompts reach the app, with the full-access sandbox", () =>
     Effect.gen(function* () {
-      const build = (runtimeMode: RuntimeMode) =>
+      const build = (runtimeMode: RuntimeMode, approvalPolicy?: "never") =>
         buildCodexTurnStartParams({
           nativeThreadId: `native-${runtimeMode}`,
           codexInput: [{ type: "text", text: "cat AGENTS.md" }],
-          runtimePolicy: policy(runtimeMode),
+          runtimePolicy: { ...policy(runtimeMode), ...(approvalPolicy ? { approvalPolicy } : {}) },
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" },
           hasStudioMcp: true,
         });
       const fullAccess = yield* build("full-access");
-      assert.equal(fullAccess.approvalPolicy, "never");
+      assert.deepEqual(fullAccess.approvalPolicy, {
+        granular: {
+          mcp_elicitations: true,
+          request_permissions: false,
+          rules: false,
+          sandbox_approval: false,
+          skill_approval: false,
+        },
+      });
+      // An advisor child's policy sets "never" itself and keeps it.
+      assert.equal((yield* build("full-access", "never")).approvalPolicy, "never");
       assert.deepEqual(fullAccess.sandboxPolicy, { type: "dangerFullAccess" });
       // What a Supervised turn sends; the October 17 worker ran a turn like this.
       const supervised = yield* build("approval-required");

@@ -5,6 +5,55 @@ import type * as EffectCodexSchema from "@specweave-studio/effect-codex-app-serv
 /** The name Persi's MCP server is attached under in every Codex thread. */
 const STUDIO_MCP_SERVER_NAME = "studio-code";
 
+/**
+ * Codex's approval policy for a Full access turn. MCP access prompts (browser
+ * and app access) reach the app, where the shared yes-or-no rule answers them
+ * and every form becomes a card; under "never" Codex refused them before the
+ * app saw them. Codex rejects each category set to `false` instead of asking,
+ * as with "never" (codex-rs `GranularApprovalConfig`), so command, rule,
+ * sandbox, skill and permission prompts stay refused. An advisor keeps "never".
+ */
+export const CODEX_FULL_ACCESS_APPROVAL_POLICY = {
+  granular: {
+    mcp_elicitations: true,
+    request_permissions: false,
+    rules: false,
+    sandbox_approval: false,
+    skill_approval: false,
+  },
+} as const satisfies EffectCodexSchema.V2TurnStartParams__AskForApproval;
+
+/**
+ * The active turn that owns an MCP prompt Codex sent without a turn id: the
+ * thread's own, else the nearest ancestor's for a native subagent thread,
+ * whose prompts are asked on the parent anyway.
+ */
+export function codexElicitationTurnWithoutTurnId<
+  Turn extends {
+    readonly providerThread: {
+      readonly nativeThreadRef?: { readonly nativeId: string | null } | null;
+    };
+  },
+>(
+  nativeThreadId: string,
+  activeTurns: Iterable<Turn>,
+  subagentThreads: ReadonlyMap<string, { readonly parentContext: NoInfer<Turn> }>,
+): Turn | undefined {
+  const turns = Array.from(activeTurns);
+  const seen = new Set<string>();
+  let threadId: string | undefined = nativeThreadId;
+  while (threadId !== undefined && !seen.has(threadId)) {
+    seen.add(threadId);
+    const current: string = threadId;
+    const turn = turns.find((each) => each.providerThread.nativeThreadRef?.nativeId === current);
+    if (turn !== undefined) return turn;
+    threadId =
+      subagentThreads.get(current)?.parentContext.providerThread.nativeThreadRef?.nativeId ??
+      undefined;
+  }
+  return undefined;
+}
+
 const NullableMcpElicitationString = Schema.NullOr(Schema.String);
 const McpElicitationMetadata = Schema.Struct({
   app: Schema.optionalKey(NullableMcpElicitationString),
@@ -466,7 +515,14 @@ export function withoutNullSchemaKeys<
   return { ...payload, requestedSchema: strip(payload.requestedSchema) } as P;
 }
 
-/** Converts a Studio approval decision into the MCP elicitation wire response. */
+/**
+ * Converts an approval decision into the MCP elicitation wire response.
+ * The adapter sends it to Codex as it is. What this cannot build as an accept
+ * (a link, a form it can't read, a required field no choice answers, a
+ * how-long choice the prompt did not offer) is `cancel`: the person's choice
+ * was not applied, which is not their refusal. Only the person's own Decline
+ * is `decline`. A server's default is never submitted for them.
+ */
 export function toMcpElicitationResponse(
   payload: EffectCodexSchema.McpServerElicitationRequestParams,
   decision: ProviderApprovalDecision,
@@ -476,7 +532,7 @@ export function toMcpElicitationResponse(
   }
 
   if (payload.mode === "url") {
-    return { action: "decline" };
+    return { action: "cancel" };
   }
 
   const persist =
@@ -488,7 +544,7 @@ export function toMcpElicitationResponse(
   const form = mcpElicitationFormFields(payload);
   // A form with fields this reader can't parse is never accepted blind: the
   // card, which reads more, asks the person (1520 review).
-  if (form === undefined && hasRequestedFields(payload)) return { action: "decline" };
+  if (form === undefined && hasRequestedFields(payload)) return { action: "cancel" };
   const content: Record<string, Schema.Json> = {};
 
   for (const [key, field] of Object.entries(form?.properties ?? {})) {
@@ -505,19 +561,11 @@ export function toMcpElicitationResponse(
       content[key] = chosenOption.value;
     } else if (field.type === "boolean" && isMcpElicitationPersistenceField(key)) {
       content[key] = decision === persistenceSwitchDecision(key);
-    } else if (
-      field.default !== undefined &&
-      field.default !== null &&
-      // A field with choices is answered from its yes, never from its default:
-      // the default may be a no, or not a yes/no at all (1520 review, D-05).
-      listed.length === 0
-    ) {
-      content[key] = field.default;
     }
   }
 
   if (form?.required?.some((key) => !Object.hasOwn(content, key))) {
-    return { action: "decline" };
+    return { action: "cancel" };
   }
 
   return {

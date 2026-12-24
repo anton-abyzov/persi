@@ -133,6 +133,8 @@ import {
   buildCodexDeveloperInstructions,
 } from "../../provider/CodexDeveloperInstructions.ts";
 import {
+  CODEX_FULL_ACCESS_APPROVAL_POLICY,
+  codexElicitationTurnWithoutTurnId,
   describeMcpElicitation,
   studioMcpToolApprovalAutoResponse,
   toMcpElicitationResponse,
@@ -778,7 +780,7 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
       };
     case "full-access":
       return {
-        approvalPolicy: "never",
+        approvalPolicy: CODEX_FULL_ACCESS_APPROVAL_POLICY,
         approvalsReviewer: "user",
         sandboxPolicy: {
           type: "dangerFullAccess",
@@ -6185,22 +6187,25 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           Effect.gen(function* () {
             // Codex sends unset schema keys as null; every reader sees them dropped (1520).
             const payload = withoutNullSchemaKeys(rawPayload);
-            const context =
-              payload.turnId === undefined || payload.turnId === null
-                ? undefined
-                : yield* awaitActiveTurn(payload.turnId);
-            if (context === undefined) {
-              // No turn holds a notice; the log is the only record.
-              yield* Effect.logWarning(
-                "Declined an MCP elicitation without an active Codex turn context.",
-                { serverName: payload.serverName, mode: payload.mode },
-              );
-              return {
-                action: "decline",
-              } satisfies CodexSchema.McpServerElicitationRequestResponse;
-            }
+            // Persi's own tools never wait on a turn.
             const studioToolResponse = studioMcpToolApprovalAutoResponse(payload);
             if (studioToolResponse !== undefined) return studioToolResponse;
+            const context =
+              payload.turnId === undefined || payload.turnId === null
+                ? codexElicitationTurnWithoutTurnId(
+                    payload.threadId,
+                    (yield* Ref.get(activeTurns)).values(),
+                    yield* Ref.get(subagentThreads),
+                  )
+                : yield* awaitActiveTurn(payload.turnId);
+            if (context === undefined) {
+              // Nobody can answer, so nobody refused; the log is the only record.
+              yield* Effect.logWarning(
+                "Cancelled an MCP elicitation without an active Codex turn context.",
+                { serverName: payload.serverName, mode: payload.mode },
+              );
+              return { action: "cancel" } satisfies CodexSchema.McpServerElicitationRequestResponse;
+            }
 
             // Forms with a required field and no default, and links, use the
             // shipped cards; what cannot be shown is answered with a notice (1520).
