@@ -127,6 +127,14 @@ pub fn reply(result: Result<(), Reason>) -> serde_json::Value {
     }
 }
 
+/// The answer while nothing is checked for any device. `left` is in seconds. It says how long and not
+/// until when, because the pause runs on another clock than the rules do.
+pub fn paused(left: u64) -> serde_json::Value {
+    let mut reply = reply(Err(Reason::Unavailable));
+    reply["pauseMs"] = (left * 1000).into();
+    reply
+}
+
 /// How the password check ended, as its exit code says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Checked {
@@ -184,15 +192,14 @@ impl Attempts {
         })
     }
 
-    pub fn allowed(&mut self, now: u64) -> bool {
-        match self.paused_at {
-            Some(at) if now < at.saturating_add(PAUSE) => false,
-            Some(_) => {
-                *self = Self::default();
-                true
-            }
-            None => true,
+    /// Seconds until a password is checked again. `None` when one may be checked now.
+    pub fn pause(&mut self, now: u64) -> Option<u64> {
+        let until = self.paused_at?.saturating_add(PAUSE);
+        if now < until {
+            return Some(until - now);
         }
+        *self = Self::default();
+        None
     }
 
     /// Counts a password before it is checked, as if it were wrong. However the check ends, and
@@ -291,6 +298,14 @@ mod tests {
     fn unlock_replies_are_fixed() {
         assert_eq!(reply(Ok(())).to_string(), r#"{"ok":true,"t":"unlock"}"#);
         assert_eq!(reply(Err(Reason::Busy))["reason"], "busy");
+        assert_eq!(
+            reply(Err(Reason::Unavailable)).to_string(),
+            r#"{"ok":false,"reason":"unavailable","t":"unlock"}"#
+        );
+        assert_eq!(
+            paused(PAUSE).to_string(),
+            r#"{"ok":false,"pauseMs":900000,"reason":"unavailable","t":"unlock"}"#
+        );
     }
 
     #[test]
@@ -315,7 +330,7 @@ mod tests {
     fn unlock_pauses_for_15_minutes_after_three_failures() {
         let mut attempts = Attempts::default();
         let mut attempt = |checked, now| {
-            let allowed = attempts.allowed(now);
+            let allowed = attempts.pause(now).is_none();
             if allowed {
                 let before = attempts.clone();
                 attempts.charge(now);
@@ -343,14 +358,17 @@ mod tests {
     fn unlock_count_survives_a_restart_and_fails_closed() {
         let mut attempts = Attempts::read(None, 5);
         for _ in 0..3 {
-            assert!(attempts.allowed(5));
+            assert_eq!(attempts.pause(5), None);
             attempts.charge(5);
         }
         let text = serde_json::to_string(&attempts).unwrap();
         let mut again = Attempts::read(Some(&text), 6);
-        assert!(!again.allowed(6) && again.allowed(5 + PAUSE));
+        assert_eq!(again.pause(6), Some(PAUSE - 1));
+        assert_eq!(again.pause(4 + PAUSE), Some(1));
+        assert_eq!(again.pause(5 + PAUSE), None);
         for broken in ["", "{}", "{\"failures\":-1,\"paused_at\":null}"] {
-            assert!(!Attempts::read(Some(broken), 5).allowed(5), "{broken}");
+            let mut unreadable = Attempts::read(Some(broken), 5);
+            assert_eq!(unreadable.pause(5), Some(PAUSE), "{broken}");
         }
     }
 }

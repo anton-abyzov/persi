@@ -11,7 +11,7 @@ use super::seat::Seat;
 use super::store::{ArmedFile, AttemptsFile};
 use super::systemd::{Systemd, notify};
 use super::{setup, users};
-use crate::approval::Outcome;
+use crate::approval::{self, Outcome};
 use crate::conf::{self, Conf};
 use crate::control::{Effect, Run, World, may_sign_in};
 use crate::desk::Role;
@@ -20,7 +20,7 @@ use crate::gate;
 use crate::inbound::{self, Id, Inbound, Question};
 use crate::layout::{self, Layout, Outputs, Placed};
 use crate::owed::Owed;
-use crate::session::{Reading, Snapshot, Who};
+use crate::session::{Reading, Snapshot};
 use crate::unlock::{self, Attempts, Checked, Reason, Secret};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -78,7 +78,8 @@ enum Job {
 struct Asked {
     id: Id,
     conn: Id,
-    session: String,
+    /// `Snapshot::generation` when it was asked.
+    at: u64,
     since: Instant,
     question: polkit::Question,
 }
@@ -360,6 +361,11 @@ impl Broker {
     fn session_changed(&mut self) {
         let snapshot = self.seat.last();
         let reading = snapshot.reading.clone();
+        if let Some(asked) = &self.question
+            && !approval::stands(asked.at, &snapshot)
+        {
+            asked.question.cancel();
+        }
         self.arm_sign_in(&reading);
         self.arm_duty(&reading);
         let reading = self.shown(reading);
@@ -563,6 +569,10 @@ impl Broker {
             _ if !self.may_unlock(&reading) => Err(Reason::NotLockScreen),
             _ if self.work.is_some() || self.owed.any() => Err(Reason::Busy),
             (Some(secret), Some(session)) => {
+                if let Some(left) = self.attempts.pause() {
+                    // The pause is for the whole machine. A device that has not failed cannot know.
+                    return self.say(&unlock::paused(left));
+                }
                 // Charged before it is checked, so nothing that happens meanwhile makes it free.
                 let before = self.attempts.charge().ok_or(Reason::Unavailable);
                 before.map(|before| (secret, session, before))
@@ -784,7 +794,8 @@ impl Broker {
     fn ask(&mut self, question: Question) {
         let answer = |outcome: Outcome| json!({"id": question.id, "result": outcome.name()});
         let unavailable = answer(Outcome::Unavailable);
-        let reading = self.seat.fresh().reading;
+        let seat = self.seat.fresh();
+        let reading = &seat.reading;
         let agent = self
             .desk
             .iter()
@@ -796,7 +807,7 @@ impl Broker {
         let name = format!("persi-screen-{}", self.questions);
         let (None, true, Some((conn, peer)), Ok(asker)) = (
             &self.question,
-            reading.who == Who::User,
+            approval::stands(seat.generation, &seat),
             agent,
             polkit::Question::new(name),
         ) else {
@@ -805,7 +816,7 @@ impl Broker {
         self.question = Some(Asked {
             id: question.id,
             conn,
-            session: peer.session,
+            at: seat.generation,
             since: Instant::now(),
             question: asker.clone(),
         });
@@ -827,15 +838,11 @@ impl Broker {
         let Some(asked) = self.question.take() else {
             return;
         };
-        // Someone else's session is on the display now, or the agent that was asked is gone.
-        let reading = self.seat.fresh().reading;
-        let same = reading.who == Who::User
-            && reading.session.as_ref() == Some(&asked.session)
-            && self.desk.contains_key(&asked.conn);
-        let outcome = match outcome {
-            Outcome::Approved if !same || asked.question.is_cancelled() => Outcome::Denied,
-            other => other,
-        };
+        // The session was locked or left since, or the agent that was asked is gone.
+        let stands = approval::stands(asked.at, &self.seat.fresh())
+            && self.desk.contains_key(&asked.conn)
+            && !asked.question.is_cancelled();
+        let outcome = approval::settle(outcome, stands);
         self.link.json(
             frame::ANSWER,
             &json!({"id": asked.id, "result": outcome.name()}),

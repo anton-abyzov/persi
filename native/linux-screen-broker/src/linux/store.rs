@@ -1,5 +1,6 @@
-//! The two small files the broker keeps for itself in `/run`, and writing files whole.
+//! The small files the broker keeps for itself in `/run`, and writing files whole.
 use crate::armed::{self, Armed};
+use crate::hold::Mark;
 use crate::unlock::{Attempts, Checked};
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, Write};
@@ -7,6 +8,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, fchown};
 use std::path::Path;
 
 const ATTEMPTS: &str = "/run/persi-screen/attempts";
+const DRAWN: &str = "/run/persi-screen/drawn";
 
 /// Replaces a file in one step, so that nobody ever reads half of it. `owner` is a user and group,
 /// or root.
@@ -116,6 +118,50 @@ pub fn uptime() -> u64 {
     u64::try_from(now.tv_sec).unwrap_or(0)
 }
 
+/// The hold's mark. The file always says what the hold says: it goes as soon as a hold starts over.
+pub struct DrawnFile {
+    mark: Option<Mark>,
+    /// The file may still say something else, because deleting it failed.
+    stale: bool,
+}
+
+impl DrawnFile {
+    /// What an earlier run left. Anything that is not a whole mark is none.
+    pub fn open() -> Self {
+        let text = fs::read(DRAWN).unwrap_or_default();
+        Self {
+            mark: serde_json::from_slice(&text).ok(),
+            stale: false,
+        }
+    }
+
+    pub fn get(&self) -> Option<&Mark> {
+        self.mark.as_ref()
+    }
+
+    /// Without the file the next run only waits for a new picture.
+    pub fn set(&mut self, mark: Option<Mark>) {
+        if mark == self.mark && !self.stale {
+            return;
+        }
+        let path = Path::new(DRAWN);
+        let written = match mark.as_ref().map(serde_json::to_vec) {
+            Some(Ok(text)) => write_whole(path, &text, 0o600, None),
+            _ => remove(path),
+        };
+        self.stale = false;
+        if let Err(error) = written {
+            // A mark that could not be written is not tried again until it changes. An old one must
+            // not stay, so deleting that is.
+            self.stale = remove(path).is_err();
+            if mark != self.mark {
+                eprintln!("drawn: {error}");
+            }
+        }
+        self.mark = mark;
+    }
+}
+
 pub struct AttemptsFile(Attempts);
 
 impl AttemptsFile {
@@ -128,10 +174,15 @@ impl AttemptsFile {
         Self(Attempts::read(text.as_deref(), uptime()))
     }
 
+    /// Seconds until a password is checked again, while none is.
+    pub fn pause(&mut self) -> Option<u64> {
+        self.0.pause(uptime())
+    }
+
     /// Charges one attempt before a password is checked. `None`: none is left, or the charge could
     /// not be written down. The result goes to `settle` with the outcome.
     pub fn charge(&mut self) -> Option<Attempts> {
-        if !self.0.allowed(uptime()) {
+        if self.pause().is_some() {
             return None;
         }
         let before = self.0.clone();

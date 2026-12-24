@@ -9,7 +9,34 @@
 //! A framebuffer that is being shown is not freed, so its number cannot be given out.
 //!
 //! Nothing here counts time: a picture is never released because it waited long enough.
+//!
+//! A `Mark` in `/run` lets the next run of the service go on where this one was. Without it, a still
+//! lock screen would show nothing after each update until its clock moves.
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+
+/// One uninterrupted time of a session on the display.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Turn {
+    /// `Snapshot::switches`.
+    pub switches: u64,
+    pub session: Option<String>,
+    pub vt: Option<String>,
+    /// Which file logind's record of the seat is. It writes a new one at every switch, so this also
+    /// tells a switch away and back that happened between two readings.
+    pub seat: Option<String>,
+}
+
+/// On which displays a session was seen to draw, and during which turn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mark {
+    session: String,
+    vt: String,
+    seat: String,
+    card: String,
+    displays: Vec<String>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Seen {
@@ -21,23 +48,59 @@ enum Seen {
 
 #[derive(Debug, Default)]
 pub struct Hold {
-    switches: u64,
+    turn: Turn,
     displays: HashMap<String, Seen>,
 }
 
 impl Hold {
-    /// Tells which session is on the display (`Snapshot::switches`). A new number starts a hold.
-    pub fn session(&mut self, switches: u64) {
-        if switches != self.switches {
-            self.switches = switches;
+    /// Tells whose turn it is. Another one starts a hold; returns whether it did.
+    pub fn turn(&mut self, turn: Turn) -> bool {
+        let other = turn != self.turn;
+        if other {
+            self.turn = turn;
             self.displays.clear();
+        }
+        other
+    }
+
+    /// Whether logind's record of the seat is still the one of this turn.
+    pub fn recorded(&self, seat: Option<&str>) -> bool {
+        self.turn.seat.as_deref() == seat
+    }
+
+    /// What the next run may rely on. `None` when no display was drawn on, or when a switch could
+    /// not be told later.
+    pub fn mark(&self, card: &str) -> Option<Mark> {
+        let new = self.displays.iter().filter(|(_, seen)| **seen == Seen::New);
+        let mut displays: Vec<String> = new.map(|(display, _)| display.clone()).collect();
+        displays.sort();
+        Some(Mark {
+            session: self.turn.session.clone()?,
+            vt: self.turn.vt.clone()?,
+            seat: self.turn.seat.clone()?,
+            card: card.to_owned(),
+            displays,
+        })
+        .filter(|mark| !mark.displays.is_empty())
+    }
+
+    /// Goes on from an earlier run's mark, if the turn it was made in never ended.
+    pub fn resume(&mut self, mark: &Mark, card: &str) {
+        let same = |known: &Option<String>, marked: &str| known.as_deref() == Some(marked);
+        if same(&self.turn.session, &mark.session)
+            && same(&self.turn.vt, &mark.vt)
+            && same(&self.turn.seat, &mark.seat)
+            && card == mark.card
+        {
+            for display in &mark.displays {
+                self.displays.insert(display.clone(), Seen::New);
+            }
         }
     }
 
     /// Looks at what a display's primary plane shows. Returns whether it may be captured.
     ///
-    /// The caller must have read the framebuffer while the session of the last `session` call was
-    /// already on the display.
+    /// The caller must have read the framebuffer during the turn of the last `turn` call.
     pub fn look(&mut self, display: &str, framebuffer: Option<u32>) -> bool {
         let Some(framebuffer) = framebuffer else {
             return false;
@@ -66,6 +129,80 @@ impl Hold {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn turn(switches: u64) -> Turn {
+        Turn {
+            switches,
+            session: Some("3".into()),
+            vt: Some("tty2".into()),
+            seat: Some("a".into()),
+        }
+    }
+
+    impl Hold {
+        fn session(&mut self, switches: u64) {
+            self.turn(turn(switches));
+        }
+    }
+
+    #[test]
+    fn a_switch_away_and_back_between_two_readings_starts_over() {
+        let mut hold = settled();
+        let back = Turn {
+            seat: Some("b".into()),
+            ..turn(1)
+        };
+        assert!(hold.turn(back.clone()));
+        assert!(hold.mark("card0").is_none());
+        assert!(!hold.look("A", Some(99)));
+        assert!(!hold.turn(back));
+    }
+
+    #[test]
+    fn the_next_run_goes_on_only_where_and_while_the_session_had_drawn() {
+        let mut before = settled();
+        before.look("B", Some(7));
+        let mark = before.mark("card0").unwrap();
+        let resumed = |turn: Turn, card: &str| {
+            let mut hold = Hold::default();
+            hold.turn(turn);
+            hold.resume(&mark, card);
+            (hold.look("A", Some(11)), hold.look("B", Some(7)))
+        };
+        // The numbers of a new process start over.
+        assert_eq!(resumed(turn(2), "card0"), (true, false));
+        assert_eq!(resumed(turn(2), "card1"), (false, false));
+        let other = |change: fn(&mut Turn)| {
+            let mut other = turn(2);
+            change(&mut other);
+            resumed(other, "card0")
+        };
+        assert_eq!(other(|t| t.session = Some("4".into())), (false, false));
+        assert_eq!(other(|t| t.vt = Some("tty3".into())), (false, false));
+        assert_eq!(other(|t| t.seat = Some("b".into())), (false, false));
+        assert_eq!(other(|t| t.seat = None), (false, false));
+    }
+
+    #[test]
+    fn a_mark_names_no_display_that_is_gone_or_was_not_drawn_on() {
+        let mut hold = settled();
+        hold.look("B", Some(7));
+        hold.look("B", Some(8));
+        hold.look("C", Some(9));
+        assert_eq!(hold.mark("card0").unwrap().displays, ["A", "B"]);
+        hold.only(&["B".into(), "C".into()]);
+        assert_eq!(hold.mark("card0").unwrap().displays, ["B"]);
+        hold.only(&["C".into()]);
+        assert!(hold.mark("card0").is_none());
+        let mut unknown = Hold::default();
+        unknown.turn(Turn {
+            seat: None,
+            ..turn(1)
+        });
+        unknown.look("A", Some(1));
+        assert!(unknown.look("A", Some(2)));
+        assert!(unknown.mark("card0").is_none());
+    }
 
     fn settled() -> Hold {
         let mut hold = Hold::default();

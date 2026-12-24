@@ -1,11 +1,21 @@
 //! One shared, numbered view of the seat. Every thread that must know who is on the display asks
 //! here, so a number always means the same thing to all of them.
 use super::logind::Logind;
+use crate::hold::Turn;
 use crate::session::{self, Snapshot};
+use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use zbus::blocking::MessageIterator;
+
+/// Which file logind's record of the seat is now. logind never changes that file; it puts a new one
+/// in its place, at every switch and when a session on the seat starts or ends.
+pub fn record() -> Option<String> {
+    let file = std::fs::metadata("/run/systemd/seats/seat0").ok()?;
+    let (at, part) = (file.ctime(), file.ctime_nsec());
+    Some(format!("{}:{}:{at}.{part:09}", file.dev(), file.ino()))
+}
 
 pub struct Seat {
     pub logind: Logind,
@@ -44,6 +54,20 @@ impl Seat {
             (self.wake)();
         }
         snapshot
+    }
+
+    /// Whose turn on the display it is now. It holds for something read between two calls that
+    /// return the same.
+    pub fn turn(&self) -> Turn {
+        // The record first: a switch that comes between makes the next call return something else.
+        let seat = record();
+        let now = self.fresh();
+        Turn {
+            switches: now.switches,
+            session: now.reading.session,
+            vt: now.reading.vt,
+            seat,
+        }
     }
 
     /// The last reading, without asking logind again.
