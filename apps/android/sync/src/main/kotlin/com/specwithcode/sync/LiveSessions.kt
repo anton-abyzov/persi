@@ -405,8 +405,9 @@ internal class SessionHub(private val engine: LiveEngine) {
     private suspend fun followThread(controller: Controller, entry: LiveEngine.MachineEntry, socket: RpcSocket, threadId: String) {
         controller.waitingForFirstSend = false
         controller.subscribedAt = engine.timing.now()
-        // Without the server's completion marker a resumed stream never says `synchronized`.
-        val marker = entry.config?.threadResumeCompletionMarker == true
+        // Without the server's completion marker a resumed stream never says `synchronized`. Read
+        // again per subscription: the config may land after the socket does.
+        var marker = entry.config?.threadResumeCompletionMarker == true
         // A held projection of this thread (a reopened chat, a resync) resumes from its sequence
         // instead of downloading the thread again.
         val held = controller.sync.threadId == threadId && controller.sync.hasProjection
@@ -414,7 +415,11 @@ internal class SessionHub(private val engine: LiveEngine) {
         render(controller)
         if (!held) seedThread(controller, entry, threadId)
         var failures = 0
+        // Streams that ended without a typed failure; reset only once a stream synchronizes, so a
+        // server that keeps ending it at once backs off, as on iPhone.
+        var ends = 0
         while (true) {
+            var ended = false
             try {
                 // A bounded snapshot is fine: older history is paged with loadEarlier.
                 val input = SubscribeThreadInput(
@@ -426,15 +431,19 @@ internal class SessionHub(private val engine: LiveEngine) {
                     boundLongTurns = true,
                 )
                 socket.stream(RpcMethod.SubscribeThread.tag, WireJson.encodeToJsonElement(SubscribeThreadInputSerializer, input)).collect { values ->
-                    if (controller.sync.apply(values) != null) {
+                    val update = controller.sync.apply(values)
+                    if (update != null) {
                         failures = 0
+                        if (update.isSynchronized) ends = 0
                         controller.loadError = null
                         render(controller)
                     }
                 }
+                ended = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (e !is ServerError) ended = true
                 syncLog.log(Level.INFO, "Thread stream ended for $threadId: ${e.message}")
                 // A revoked pairing leaves the socket open: check the token before resubscribing.
                 engine.verifyAfterFailure(entry, e)
@@ -442,6 +451,8 @@ internal class SessionHub(private val engine: LiveEngine) {
                     // A coordinator that does not exist yet appears once a message starts it.
                     if (controller.isCoordinator && entry.thread(threadId) == null && controller.threadId == threadId) {
                         controller.missingThread = threadId
+                        // An empty conversation, not a lost one: drop what the snapshot said.
+                        controller.loadError = null
                     }
                     // A coordinator that does not exist yet is an empty conversation; any other
                     // thread that never loaded says so.
@@ -461,10 +472,14 @@ internal class SessionHub(private val engine: LiveEngine) {
                 render(controller)
                 return
             }
-            delay(engine.timing.resubscribeDelay(failures))
+            // The stream is down while it waits: the chat reads stale until it catches up again.
+            marker = entry.config?.threadResumeCompletionMarker == true
+            controller.sync.begin(threadId, awaitsMarker = marker)
+            render(controller)
+            if (ended) ends += 1
+            delay(engine.timing.resubscribeDelay(maxOf(failures, ends)))
             failures += 1
             if (entry.connection.socket.value !== socket) return
-            controller.sync.begin(threadId, awaitsMarker = marker)
         }
     }
 
@@ -482,7 +497,8 @@ internal class SessionHub(private val engine: LiveEngine) {
             if (snapshot != null) {
                 controller.sync.seed(snapshot)
                 controller.loadError = null
-            } else if (!controller.sync.hasProjection) {
+            } else if (!controller.sync.hasProjection && !(controller.isCoordinator && entry.thread(threadId) == null)) {
+                // A coordinator the shell does not list yet is not lost: a message starts it.
                 controller.loadError = "This conversation is no longer on ${entry.label}."
             }
             render(controller)
