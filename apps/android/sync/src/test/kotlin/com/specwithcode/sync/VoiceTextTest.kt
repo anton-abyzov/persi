@@ -150,4 +150,17 @@ class VoiceTextTest {
         assertEquals(1, hints.count { it.equals("recipe app", ignoreCase = true) })
         assertEquals(HeardText.MAX_HINTS, hints.size)
     }
+
+    /** The system voice reads a reply in its own language among the phone's, English and Russian, not just the phone's language. */
+    @Test fun theSystemVoiceReadsTheRepliesLanguage() {
+        // A Russian phone hears an English reply in English.
+        assertEquals("en", SpokenLanguage.of("Two threads need you. The release is waiting for approval.", listOf("ru-RU")))
+        assertEquals("ru", SpokenLanguage.of("Два потока ждут тебя.", listOf("en-US")))
+        // A French phone with a French reply stays French; an English reply is English.
+        assertEquals("fr", SpokenLanguage.of("Deux fils attendent votre réponse, rien d'autre.", listOf("fr-FR", "en-US")))
+        assertEquals("en", SpokenLanguage.of("The build is green and the release is ready for you.", listOf("fr-FR")))
+        // A Japanese reply on a Japanese phone stays Japanese.
+        assertEquals("ja", SpokenLanguage.of("リリースの準備ができました。", listOf("ja-JP")))
+        assertEquals("en", SpokenLanguage.of("", emptyList()))
+    }
 }

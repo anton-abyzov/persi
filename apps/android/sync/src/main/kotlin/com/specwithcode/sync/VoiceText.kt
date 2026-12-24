@@ -222,3 +222,46 @@ object SpokenText {
         return detailPhrases.any { it in lowered }
     }
 }
+
+/**
+ * Which language the phone's own voice reads a reply in: among the person's languages, English
+ * and Russian, as the iPhone's `SystemVoiceSpeaker.language(of:)` limits its recognizer. A
+ * Russian reply is Russian; a reply in Latin letters is read in the person's first language
+ * that writes in them, or in English when it reads as English or none of theirs does; anything
+ * else in their first language.
+ */
+object SpokenLanguage {
+    /** Languages that do not write in Latin letters, so a Latin reply is not theirs. */
+    private val notLatin = setOf(
+        "ru", "uk", "be", "bg", "sr", "mk", "kk", "ky", "mn", "tg", "el", "he", "iw", "yi", "ar", "fa", "ur", "ps",
+        "hi", "bn", "ta", "te", "mr", "gu", "kn", "ml", "pa", "or", "ne", "si", "th", "lo", "km", "my", "ja", "zh",
+        "ko", "ka", "hy", "am",
+    )
+
+    /** Short words that are English and rarely anything else. */
+    private val englishWords = setOf(
+        "the", "and", "is", "are", "was", "were", "you", "your", "this", "that", "with", "for", "have", "has",
+        "what", "it's", "i'm", "there", "of", "to", "be", "will", "can", "not", "it", "on", "from", "need", "needs",
+    )
+    private val word = Regex("[\\p{L}']+")
+
+    /** [preferred] are the phone's languages as BCP 47 tags, first is most preferred. Returns a language code. */
+    fun of(text: String, preferred: List<String>): String {
+        val own = preferred.map { it.substringBefore('-').substringBefore('_').lowercase() }.filter { it.isNotEmpty() }.distinct()
+        if (SpokenText.isRussian(text)) return "ru"
+        var letters = 0
+        var latin = 0
+        text.codePoints().forEach { point ->
+            if (Character.isLetter(point)) {
+                letters += 1
+                if (Character.UnicodeScript.of(point) == Character.UnicodeScript.LATIN) latin += 1
+            }
+        }
+        if (letters == 0 || latin * 2 < letters) return own.firstOrNull() ?: "en"
+        val words = word.findAll(text.lowercase()).map { it.value }.toList()
+        val english = words.count { it in englishWords }
+        val latinOwn = own.firstOrNull { it !in notLatin }
+        if (latinOwn == null || (words.isNotEmpty() && english * 8 >= words.size)) return "en"
+        return latinOwn
+    }
+}

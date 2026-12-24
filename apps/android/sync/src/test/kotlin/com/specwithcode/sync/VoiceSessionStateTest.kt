@@ -269,4 +269,11 @@ class VoiceSessionStateTest {
     @Test fun phasesKeepTheIPhoneLabels() {
         assertEquals(listOf("Tap to speak", "Listening", "Heard", "Thinking", "Talking", "Needs you"), VoicePhase.entries.map { it.label })
     }
+
+    /** A chat opened from the cache with a stale run flag is not running, as the iPhone's `showsRunning`. */
+    @Test fun aStaleRunFlagIsNotARun() {
+        val cached = ChatState(title = "Persi", subtitle = "", isLoaded = true, isStale = true, isRunning = true, machineLabel = "M4", machineOnline = true)
+        assertEquals(false, VoiceConversation.of(cached).isRunning)
+        assertEquals(true, VoiceConversation.of(cached.copy(isStale = false)).isRunning)
+    }
 }

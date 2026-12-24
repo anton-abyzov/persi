@@ -53,4 +53,10 @@ class VoicePhraseTest {
             VoiceRecognizerOutcome.of(VoiceRecognizerError.Language, "", onDevice = false),
         )
     }
+
+    /** A network, server or audio error after listening started ends the phrase silently with what was heard (iPhone parity). */
+    @Test fun aRecognizerLostAfterStartEndsSilently() {
+        assertEquals(VoiceRecognizerOutcome.Heard(""), VoiceRecognizerOutcome.of(VoiceRecognizerError.Lost, "", onDevice = false))
+        assertEquals(VoiceRecognizerOutcome.Heard("Hello"), VoiceRecognizerOutcome.of(VoiceRecognizerError.Lost, "Hello", onDevice = true))
+    }
 }

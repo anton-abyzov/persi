@@ -3,16 +3,17 @@ package com.specwithcode.android.app.voice
 import android.content.Context
 import android.media.AudioAttributes
 import android.os.Handler
+import android.os.LocaleList
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import com.specwithcode.sync.SpokenText
+import com.specwithcode.sync.SpokenLanguage
 import com.specwithcode.sync.VoiceSpeaker
 import java.util.Locale
 
 /**
- * The phone's own voice, Android's TextToSpeech. A Russian reply is read in Russian, any other in
- * the phone's language, by the same rule as the iPhone ([SpokenText.isRussian]). Text asked for
+ * The phone's own voice, Android's TextToSpeech. A reply is read in its own language among the
+ * phone's languages, English and Russian ([SpokenLanguage]), as the iPhone's. Text asked for
  * before the engine is ready is read once it is; an engine that cannot start finishes at once,
  * so a turn never hangs on it. Main thread only.
  */
@@ -84,7 +85,7 @@ class AndroidVoiceSpeaker(context: Context) : VoiceSpeaker {
             pending = text
             return
         }
-        engine.language = if (SpokenText.isRussian(text)) Locale.forLanguageTag("ru") else Locale.getDefault()
+        engine.language = language(text)
         utterance += 1
         val id = "persi-$utterance"
         current = id
@@ -92,6 +93,16 @@ class AndroidVoiceSpeaker(context: Context) : VoiceSpeaker {
             current = null
             onFinish?.invoke()
         }
+    }
+
+    /** The reply's language among the phone's languages, English and Russian; the phone's own when the voice lacks it. */
+    private fun language(text: String): Locale {
+        val phone = Locale.getDefault()
+        val tags = LocaleList.getDefault().let { list -> (0 until list.size()).map { list[it].toLanguageTag() } }
+        val code = SpokenLanguage.of(text, tags)
+        if (code == phone.language) return phone
+        val wanted = Locale.forLanguageTag(code)
+        return if (engine.isLanguageAvailable(wanted) >= TextToSpeech.LANG_AVAILABLE) wanted else phone
     }
 
     override fun stop() {
