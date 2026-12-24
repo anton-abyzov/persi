@@ -6,10 +6,12 @@ use std::time::{Duration, Instant};
 use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
-pub const UNIT: &str = "persi-screen-host.service";
+pub const UNIT: &str = "persi-screen.service";
 const NAME: &str = "org.freedesktop.systemd1";
 const MANAGER: &str = "org.freedesktop.systemd1.Manager";
 const STARTING: Duration = Duration::from_secs(20);
+/// Longer than the unit's `TimeoutStopSec`: stopping also locks what was unlocked.
+const STOPPING: Duration = Duration::from_secs(75);
 
 /// Tells the service manager something, like `READY=1`. Does nothing outside a service.
 pub fn notify(state: &str) {
@@ -60,8 +62,8 @@ impl Systemd {
         Ok(String::try_from(value)?)
     }
 
-    fn wait(&self, wanted: &[&str]) -> Result<(), String> {
-        let deadline = Instant::now() + STARTING;
+    fn wait(&self, wanted: &[&str], longest: Duration) -> Result<(), String> {
+        let deadline = Instant::now() + longest;
         loop {
             let state = self.state().map_err(|error| error.to_string())?;
             if wanted.contains(&state.as_str()) {
@@ -85,7 +87,7 @@ impl Systemd {
             Ok(())
         };
         steps().map_err(|error| error.to_string())?;
-        self.wait(&["active"])
+        self.wait(&["active"], STARTING)
     }
 
     /// Never starts the service again by itself. One that runs goes on.
@@ -103,7 +105,7 @@ impl Systemd {
                 Ok(())
             }
             Err(error) => Err(error.to_string()),
-            Ok(_) => self.wait(&["inactive", "failed"]),
+            Ok(_) => self.wait(&["inactive", "failed"], STOPPING),
         }
     }
 }

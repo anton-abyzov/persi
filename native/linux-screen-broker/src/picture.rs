@@ -43,6 +43,11 @@ pub fn taps(source: u32, target: u32) -> u32 {
     ((ratio / 2.0).ceil() as u32).clamp(1, 4)
 }
 
+/// Whether a picture shows something, with the limit the Mac side uses for a lock screen.
+pub fn is_lit(share: f64) -> bool {
+    share >= 0.02
+}
+
 /// The share of pixels that are not near black, sampled as on a Mac: every eighth each way.
 pub fn non_black(rgba: &[u8], width: u32, height: u32) -> f64 {
     let (width, height) = (width as usize, height as usize);

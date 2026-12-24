@@ -1,7 +1,7 @@
 //! The link to the session rules, and starting them.
 use crate::frame::{self, Frame};
 use serde_json::Value;
-use std::io;
+use std::io::{self, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
@@ -9,10 +9,32 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Rules that do not read for this long are taken for dead.
 const STUCK: Duration = Duration::from_secs(5);
+
+/// Writes one message within one time limit. The kernel's own limit starts again after every piece,
+/// so rules that read very slowly could hold up every thread for minutes.
+struct Sending<'a> {
+    stream: &'a mut UnixStream,
+    until: Instant,
+}
+
+impl Write for Sending<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_write_timeout(Some(left))?;
+        self.stream.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 /// The sending side. Every thread has a copy.
 #[derive(Clone)]
@@ -20,14 +42,17 @@ pub struct Link(Arc<Mutex<UnixStream>>);
 
 impl Link {
     pub fn new(stream: UnixStream) -> io::Result<Self> {
-        stream.set_write_timeout(Some(STUCK))?;
         Ok(Self(Arc::new(Mutex::new(stream))))
     }
 
     /// Sends one message. When it cannot be sent whole the link is shut, which ends the broker.
     pub fn send(&self, kind: u8, parts: &[&[u8]]) {
         let mut stream = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if frame::write(&mut *stream, kind, parts, frame::TO_RULES_MAX).is_err() {
+        let mut sending = Sending {
+            stream: &mut stream,
+            until: Instant::now() + STUCK,
+        };
+        if frame::write(&mut sending, kind, parts, frame::TO_RULES_MAX).is_err() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
     }

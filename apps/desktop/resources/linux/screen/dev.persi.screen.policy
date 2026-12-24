@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
   "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
-<!-- Never "_keep": an earlier answer must not approve another device. -->
+<!-- Never "_keep": an earlier answer must not approve another device.
+     Turning it off asks too: polkit before 0.107 ignores exec.argv1, so an open "disable" would open
+     "enable" as well. The app turns it off without a password through the service itself. -->
 <policyconfig>
   <vendor>Persi</vendor>
   <vendor_url>https://persi.dev</vendor_url>
@@ -58,7 +60,7 @@
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
-      <allow_active>yes</allow_active>
+      <allow_active>auth_admin</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/specwithcode/persi-screen-broker</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">disable</annotate>

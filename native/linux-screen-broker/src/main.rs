@@ -10,7 +10,9 @@ fn main() -> std::process::ExitCode {
     let finish = |result: Result<(), setup::Failure>| match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
-            eprintln!("{}", failure.message());
+            // One plain line: the app shows it.
+            let line: Vec<_> = failure.message().split_whitespace().collect();
+            eprintln!("{}", line.join(" "));
             ExitCode::from(failure.exit_code())
         }
     };
@@ -34,7 +36,10 @@ fn main() -> std::process::ExitCode {
         },
         ["enable"] => finish(setup::enable()),
         ["disable"] => finish(setup::disable()),
-        ["agent", app] => agent::run(Path::new(app)),
+        ["agent", app] => {
+            agent::run(Path::new(app));
+            ExitCode::SUCCESS
+        }
         _ => {
             eprintln!(
                 "usage: persi-screen-broker run APP RULES | enable | disable | check-password | \

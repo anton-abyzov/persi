@@ -17,7 +17,11 @@ ExecStopPost=/usr/lib/specwithcode/persi-screen-broker relock-if-armed
 Restart=on-failure
 RestartSec=3
 WatchdogSec=30
-TimeoutStopSec=40
+# Longer than the stop step waits for a sign-in that is under way (15 s) and for the lock (20 s).
+TimeoutStopSec=60
+# The rules may ignore a polite request, and the lock would wait for them. The broker needs none:
+# the kernel lets go of its keys and the stop step locks.
+KillSignal=SIGKILL
 RuntimeDirectory=persi-screen
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes

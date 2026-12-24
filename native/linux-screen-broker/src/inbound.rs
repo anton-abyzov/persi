@@ -6,17 +6,22 @@ use crate::unlock::{self, Secret};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
-/// A request's name, given back as it came.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(untagged)]
-pub enum Id {
-    Number(u64),
-    Text(String),
-}
+/// The largest whole number that JavaScript keeps exact.
+const WHOLE_MAX: u64 = (1 << 53) - 1;
 
-impl Id {
-    fn sound(&self) -> bool {
-        !matches!(self, Self::Text(text) if text.len() > 128)
+/// A request's or connection's number, given back as it came: 1 to 2^53 - 1.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(try_from = "u64")]
+pub struct Id(pub u64);
+
+impl TryFrom<u64> for Id {
+    type Error = &'static str;
+
+    fn try_from(number: u64) -> Result<Self, Self::Error> {
+        match number {
+            1..=WHOLE_MAX => Ok(Self(number)),
+            _ => Err("number"),
+        }
     }
 }
 
@@ -25,19 +30,30 @@ impl Id {
 pub struct PictureAsk {
     pub id: Id,
     pub display: String,
-    pub max_edge: f64,
-    pub quality: f64,
+    pub max_edge: u32,
+    pub quality: u8,
+    /// May be null but not absent.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub previous_digest: Option<String>,
     pub want: Want,
 }
 
 impl PictureAsk {
+    fn sound(&self) -> bool {
+        let digest = self.previous_digest.as_deref();
+        (1..=16_384).contains(&self.max_edge)
+            && (1..=100).contains(&self.quality)
+            && has_length(&self.display, 64)
+            && digest.is_none_or(|digest| has_length(digest, 128))
+    }
+
+    /// Smaller pictures than this are of no use, and larger ones are too slow.
     pub fn edge(&self) -> u32 {
-        self.max_edge.clamp(64.0, 4096.0) as u32
+        self.max_edge.clamp(64, 4096)
     }
 
     pub fn jpeg_quality(&self) -> u8 {
-        self.quality.clamp(10.0, 95.0) as u8
+        self.quality.clamp(10, 95)
     }
 }
 
@@ -48,6 +64,10 @@ pub struct Question {
     pub action: Permission,
     pub device: String,
     pub short_id: String,
+}
+
+fn has_length(text: &str, longest: usize) -> bool {
+    (1..=longest).contains(&text.chars().count())
 }
 
 #[derive(Deserialize)]
@@ -62,13 +82,13 @@ struct Named {
 
 #[derive(Deserialize)]
 struct Desk {
-    conn: u32,
+    conn: Id,
     data: Map<String, Value>,
 }
 
 #[derive(Deserialize)]
 struct Conn {
-    conn: u32,
+    conn: Id,
 }
 
 #[derive(Debug)]
@@ -84,8 +104,8 @@ pub enum Inbound {
     Ask(Question),
     CancelAsk(Id),
     TurnOff,
-    DeskMessage(u32, Map<String, Value>),
-    DeskClose(u32),
+    DeskMessage(Id, Map<String, Value>),
+    DeskClose(Id),
 }
 
 /// What was wrong, without any of the message itself.
@@ -109,27 +129,33 @@ pub fn parse(frame: &Frame) -> Result<Inbound, Violation> {
         }
         serde_json::from_slice(payload).map_err(|_| bad)
     }
-    let id = |id: Id| if id.sound() { Ok(id) } else { Err(bad) };
     match frame.kind {
         frame::OPEN_RUN => empty(Inbound::OpenRun),
         frame::CLOSE_RUN => empty(Inbound::CloseRun),
         frame::TURN_OFF => empty(Inbound::TurnOff),
+        frame::LINE if payload.is_empty() || payload.contains(&b'\n') => Err(bad),
         frame::LINE if unlock::mentions_unlock(payload) => {
             Ok(Inbound::Unlock(unlock::decode(payload)))
         }
         frame::LINE => json(payload, bad).map(Inbound::Command),
         frame::TAKE_PICTURE => {
             let ask: PictureAsk = json(payload, bad)?;
-            id(ask.id.clone())?;
-            Ok(Inbound::Picture(ask))
+            if ask.sound() {
+                Ok(Inbound::Picture(ask))
+            } else {
+                Err(bad)
+            }
         }
         frame::KEEP_AWAKE => json(payload, bad).map(|On { on }| Inbound::KeepAwake(on)),
         frame::ASK => {
             let question: Question = json(payload, bad)?;
-            id(question.id.clone())?;
-            Ok(Inbound::Ask(question))
+            if has_length(&question.device, 200) && has_length(&question.short_id, 32) {
+                Ok(Inbound::Ask(question))
+            } else {
+                Err(bad)
+            }
         }
-        frame::CANCEL_ASK => id(json::<Named>(payload, bad)?.id).map(Inbound::CancelAsk),
+        frame::CANCEL_ASK => json(payload, bad).map(|Named { id }| Inbound::CancelAsk(id)),
         frame::DESK_MESSAGE => {
             json(payload, bad).map(|Desk { conn, data }| Inbound::DeskMessage(conn, data))
         }
@@ -151,7 +177,7 @@ mod tests {
 
     #[test]
     fn a_picture_question_is_read_and_bounded() {
-        let text = r#"{"id":7,"display":"DP-1","maxEdge":1e9,"quality":0,"previousDigest":null,"want":"lock"}"#;
+        let text = r#"{"id":7,"display":"DP-1","maxEdge":16384,"quality":1,"previousDigest":null,"want":"lock","new":[1]}"#;
         let Ok(Inbound::Picture(ask)) = read(0x10, text) else {
             panic!()
         };
@@ -159,16 +185,32 @@ mod tests {
             (ask.edge(), ask.jpeg_quality(), ask.want),
             (4096, 10, Want::Lock)
         );
-        assert_eq!(ask.id, Id::Number(7));
-        assert!(read(0x10, &text.replace("lock", "all")).is_err());
-        assert!(read(0x10, &text.replace("1e9", "\"big\"")).is_err());
-        assert!(
-            read(
-                0x10,
-                &text.replace('7', &format!("\"{}\"", "x".repeat(200)))
-            )
-            .is_err()
-        );
+        assert_eq!(ask.id, Id(7));
+        let long = |length: usize| format!("\"{}\"", "x".repeat(length));
+        for (part, bad) in [
+            ("\"lock\"", "\"all\""),
+            ("16384", "16385"),
+            ("16384", "0"),
+            ("16384", "1.5"),
+            ("16384", "\"9\""),
+            ("\"quality\":1", "\"quality\":0"),
+            ("\"quality\":1", "\"quality\":101"),
+            ("\"id\":7", "\"id\":0"),
+            ("\"id\":7", "\"id\":9007199254740992"),
+            ("\"id\":7", "\"id\":\"7\""),
+            ("\"DP-1\"", "\"\""),
+            ("\"DP-1\"", &long(65)),
+            ("null", "\"\""),
+            ("null", &long(129)),
+            ("\"previousDigest\":null,", ""),
+        ] {
+            assert!(text.contains(part));
+            assert!(
+                read(0x10, &text.replace(part, bad)).is_err(),
+                "{part} {bad}"
+            );
+        }
+        assert!(read(0x10, &text.replace("null", &long(128))).is_ok());
     }
 
     #[test]
@@ -186,14 +228,24 @@ mod tests {
             (0x02, "[1]"),
             (0x02, r#"{"t":"keep""#),
             (0x02, r#"{"t":"keep"} x"#),
+            (0x02, "{\"t\":\"keep\"}\n"),
+            (0x02, "{\"t\":\n\"unlock\"}"),
             (0x11, r#"{"on":1}"#),
+            (0x11, "{}"),
             (0x11, "[true]"),
             (
                 0x20,
                 r#"{"id":1,"action":"enable","device":"x","shortId":"y"}"#,
             ),
+            (
+                0x20,
+                r#"{"id":1,"action":"view","device":"","shortId":"y"}"#,
+            ),
+            (0x20, r#"{"id":1,"action":"view","device":"x"}"#),
+            (0x21, r#"{"id":"a"}"#),
             (0x31, r#"{"conn":1,"data":"text"}"#),
-            (0x31, r#"{"conn":-1,"data":{}}"#),
+            (0x31, r#"{"conn":0,"data":{}}"#),
+            (0x32, r#"{"conn":-1}"#),
         ] {
             assert_eq!(
                 read(kind, payload).unwrap_err(),
@@ -227,16 +279,16 @@ mod tests {
             Ok(Inbound::KeepAwake(true))
         ));
         assert!(matches!(
-            read(0x21, r#"{"id":"a"}"#),
-            Ok(Inbound::CancelAsk(Id::Text(_)))
+            read(0x21, r#"{"id":9007199254740991}"#),
+            Ok(Inbound::CancelAsk(_))
         ));
         assert!(matches!(
             read(0x32, r#"{"conn":4}"#),
-            Ok(Inbound::DeskClose(4))
+            Ok(Inbound::DeskClose(Id(4)))
         ));
         assert!(matches!(
             read(0x31, r#"{"conn":4,"data":{"t":"x"}}"#),
-            Ok(Inbound::DeskMessage(4, _))
+            Ok(Inbound::DeskMessage(Id(4), _))
         ));
         let ask = r#"{"id":1,"action":"unlock","device":"Mac","shortId":"AB12"}"#;
         assert!(matches!(read(0x20, ask), Ok(Inbound::Ask(q)) if q.action == Permission::Unlock));

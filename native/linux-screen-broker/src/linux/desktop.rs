@@ -1,9 +1,9 @@
 //! The socket for the enrolled user's own programs: the session agent, the windows and the settings.
 use super::broker::Event;
-use super::logind::Logind;
 use super::polkit::Process;
 use super::seat::Seat;
 use crate::desk::{self, CONNECTIONS_MAX, Lines, Role};
+use crate::inbound::Id;
 use crate::layout::Placed;
 use crate::session::Who;
 use rustix::net::{SendFlags, send, sockopt::socket_peercred};
@@ -15,7 +15,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::thread;
 use std::time::Duration;
@@ -28,13 +28,14 @@ const HELLO: Duration = Duration::from_secs(5);
 #[derive(Clone, Debug)]
 pub struct Peer {
     pub process: Process,
+    /// The session that was on the display then.
     pub session: String,
 }
 
 pub struct Connection {
     pub role: Role,
     pub peer: Peer,
-    /// The desktop's arrangement, which only an agent sends.
+    /// The desktop's arrangement, which only an agent sends. Empty when it made no sense.
     pub layout: Option<Vec<Placed>>,
     stream: UnixStream,
 }
@@ -70,22 +71,22 @@ fn peer(stream: &UnixStream, enrolled: u32) -> Option<Process> {
     Process::read(pid, uid)
 }
 
-/// The peer's session, when it is the enrolled user's and on the display.
-fn session(logind: &Logind, seat: &Seat, process: Process) -> Option<String> {
-    let session = logind.session_of(process.pid, process.uid)?;
+/// The session on the display, when it is the enrolled user's. The peer is not asked for its own:
+/// desktops start programs under the user's service manager, outside of any session.
+fn session(seat: &Seat) -> Option<String> {
     let now = seat.fresh().reading;
-    (now.who == Who::User && now.session.as_ref() == Some(&session)).then_some(session)
+    now.session.filter(|_| now.who == Who::User)
 }
 
 /// Reads one connection until it ends. Returns quietly when it never became one.
 fn serve(
-    id: u32,
+    id: Id,
     mut stream: UnixStream,
     process: Process,
     seat: &Seat,
     events: &SyncSender<Event>,
 ) {
-    let Some(session) = session(&seat.logind, seat, process) else {
+    let Some(session) = session(seat) else {
         return;
     };
     let mut lines = Lines::default();
@@ -148,7 +149,7 @@ pub fn listen(seat: &Arc<Seat>, enrolled: u32, events: &SyncSender<Event>) -> io
     std::fs::set_permissions(SOCKET, Permissions::from_mode(0o666))?;
     let (seat, events) = (Arc::clone(seat), events.clone());
     thread::spawn(move || {
-        let next = AtomicU32::new(1);
+        let next = AtomicU64::new(1);
         let count = Arc::new(AtomicUsize::new(0));
         for stream in listener.incoming() {
             let Ok(stream) = stream else {
@@ -162,7 +163,7 @@ pub fn listen(seat: &Arc<Seat>, enrolled: u32, events: &SyncSender<Event>) -> io
                 continue;
             }
             count.fetch_add(1, Ordering::AcqRel);
-            let id = next.fetch_add(1, Ordering::Relaxed);
+            let id = Id(next.fetch_add(1, Ordering::Relaxed));
             let (seat, events, count) = (Arc::clone(&seat), events.clone(), Arc::clone(&count));
             thread::spawn(move || {
                 serve(id, stream, process, &seat, &events);

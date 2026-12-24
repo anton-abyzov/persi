@@ -1,43 +1,41 @@
-//! `relock-if-armed`: what systemd runs after the service ended in any way.
+//! `relock-if-armed`: what systemd runs after the service ended in any way. The package's scripts and
+//! `disable` run it too, so it may run twice and outside the unit.
 use super::locker::{SETTLE, lock};
 use super::logind::Logind;
 use super::seat::Seat;
 use super::store::ArmedFile;
-use crate::armed::Armed;
-use crate::conf;
-use crate::session::Who;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
+/// How long a sign-in that is under way may take to show its desktop. Together with the time for the
+/// lock it stays below the unit's `TimeoutStopSec`.
+const SIGN_IN: Duration = Duration::from_secs(15);
 const PATIENCE: Duration = Duration::from_secs(20);
 
 pub fn run() -> Result<(), String> {
     let mut file = ArmedFile::open();
-    let Some(armed) = file.get().cloned() else {
+    if file.get().is_empty() {
         return Ok(());
-    };
-    let logind = Logind::connect().map_err(|error| error.to_string())?;
-    let conf = std::fs::read_to_string(conf::PATH).ok();
-    let uid = conf
-        .and_then(|text| conf::parse(&text))
-        .map_or(0, |conf| conf.uid);
-    let seat = Seat::new(logind, uid, Box::new(|| {}));
-    let session = match armed {
-        Armed::Session(id) => id,
-        Armed::Login => {
-            let now = seat.fresh().reading;
-            match now.session.filter(|_| now.who == Who::User) {
-                Some(id) => id,
-                // Nobody signed in yet. The service looks again when it is back.
-                None => return Ok(()),
-            }
-        }
-    };
-    // An unlock may have been asked for just before the end, so the lock has to hold for a while.
-    if lock(&seat, &session, PATIENCE, SETTLE, &AtomicBool::new(false)) {
-        file.disarm();
-        Ok(())
-    } else {
-        Err("the session could not be locked".into())
     }
+    let logind = Logind::connect().map_err(|error| error.to_string())?;
+    // No user is needed: whoever signed in from another device is locked.
+    let seat = Seat::new(logind, 0, Box::new(|| {}));
+    let started = Instant::now();
+    while file.get().login && started.elapsed() < SIGN_IN {
+        let now = seat.fresh().reading;
+        if let Some(id) = now.session.filter(|_| now.desktop) {
+            file.arm_session(&id).map_err(|error| error.to_string())?;
+        } else {
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+    let sessions = file.get().sessions.clone();
+    // An unlock may have been asked for just before the end, so the lock has to hold for a while.
+    if !lock(&seat, &sessions, PATIENCE, SETTLE, &AtomicBool::new(false)) {
+        return Err("the session could not be locked".into());
+    }
+    // Where nobody signed in the mark stays: a service that starts again looks out for longer.
+    file.done(&sessions, false);
+    Ok(())
 }

@@ -58,12 +58,12 @@ impl Work {
     pub fn lock(
         seat: &Arc<Seat>,
         wake: impl Fn() + Send + 'static,
-        session: String,
+        sessions: Vec<String>,
         patience: Duration,
         settle: Duration,
     ) -> Self {
         Self::start(seat, wake, move |seat, stop| {
-            Done::Locked(lock(seat, &session, patience, settle, stop))
+            Done::Locked(lock(seat, &sessions, patience, settle, stop))
         })
     }
 
@@ -106,22 +106,39 @@ fn unlock(seat: &Seat, session: &str, stop: &AtomicBool) -> Result<(), Reason> {
     Err(Reason::StillLocked)
 }
 
-/// Locks a session and waits until it stayed locked for `settle`. The request is repeated: a desktop
-/// that is just starting misses it, and an unlock under way undoes it. `true` also when the session
-/// has ended.
+/// Locks sessions, one after the other, within one time limit. See `lock_one`.
 pub fn lock(
     seat: &Seat,
-    session: &str,
+    sessions: &[String],
     patience: Duration,
     settle: Duration,
     stop: &AtomicBool,
 ) -> bool {
-    let started = Instant::now();
+    let until = Instant::now() + patience;
+    // All are tried, also after one failed.
+    let results: Vec<bool> = sessions
+        .iter()
+        .map(|session| lock_one(seat, session, until, settle, stop))
+        .collect();
+    results.into_iter().all(|locked| locked)
+}
+
+/// Locks a session and waits until it stayed locked for `settle`. The request is repeated: a desktop
+/// that is just starting misses it, and an unlock under way undoes it. `true` also when the session
+/// has ended.
+fn lock_one(
+    seat: &Seat,
+    session: &str,
+    until: Instant,
+    settle: Duration,
+    stop: &AtomicBool,
+) -> bool {
     let mut asked: Option<Instant> = None;
     let mut held: Option<Instant> = None;
     loop {
         let locked = match seat.logind.session(session) {
             Ok(None) => return true,
+            Ok(Some(facts)) if facts.closing => return true,
             Ok(Some(facts)) => facts.locked == Some(true),
             Err(_) => false,
         };
@@ -132,7 +149,9 @@ pub fn lock(
             }
         } else {
             held = None;
-            if stop.load(Ordering::Acquire) || started.elapsed() > patience {
+            let over = stop.load(Ordering::Acquire) || Instant::now() > until;
+            // Asked at least once, also when an earlier session used up the time.
+            if over && asked.is_some() {
                 return false;
             }
             if asked.is_none_or(|at| at.elapsed() > AGAIN) {

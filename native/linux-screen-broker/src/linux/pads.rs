@@ -11,7 +11,7 @@ use evdev::{
 };
 use std::io;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,16 +25,30 @@ fn build<'a>(name: &'a str, product: u16) -> io::Result<VirtualDeviceBuilder<'a>
     Ok(VirtualDevice::builder()?.name(name).input_id(id))
 }
 
-/// The device's event node, once udev is done with it.
-fn node(device: &mut VirtualDevice) -> io::Result<PathBuf> {
+/// Now, on the clock udev writes down, in microseconds.
+fn monotonic() -> u64 {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    now.tv_sec.unsigned_abs() * 1_000_000 + now.tv_nsec.unsigned_abs() / 1000
+}
+
+/// Whether udev set up the node with this number after `since`. Numbers are given out again, and the
+/// record of the device before may still be there.
+fn is_set_up(minor: u32, since: u64) -> bool {
+    let record = std::fs::read_to_string(format!("/run/udev/data/c13:{minor}"));
+    let at = record.ok().and_then(|text| {
+        text.lines()
+            .find_map(|line| line.strip_prefix("I:")?.parse::<u64>().ok())
+    });
+    at.is_some_and(|at| at >= since)
+}
+
+/// The event node of a device made after `since`, once udev is done with it.
+fn node(device: &mut VirtualDevice, since: u64) -> io::Result<PathBuf> {
     let deadline = Instant::now() + SETTING_UP;
     loop {
         for path in device.enumerate_dev_nodes_blocking()?.flatten() {
-            let done = path.metadata().is_ok_and(|meta| {
-                let minor = rustix::fs::minor(meta.rdev());
-                PathBuf::from(format!("/run/udev/data/c13:{minor}")).exists()
-            });
-            if done {
+            let meta = path.metadata();
+            if meta.is_ok_and(|meta| is_set_up(rustix::fs::minor(meta.rdev()), since)) {
                 return Ok(path);
             }
         }
@@ -46,6 +60,19 @@ fn node(device: &mut VirtualDevice) -> io::Result<PathBuf> {
         }
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Passwords are typed on the keyboard at the login screen. Without the rule that ships beside this
+/// program, members of the group `input` could read them.
+fn require_private(node: &Path) -> io::Result<()> {
+    let meta = node.metadata()?;
+    if meta.uid() == 0 && meta.gid() == 0 && meta.mode() & 0o777 == 0o600 {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "others than root could read the virtual keyboard: is its udev rule installed?",
+    ))
 }
 
 fn send(device: &mut VirtualDevice, events: &[(EventType, u16, i32)]) {
@@ -67,19 +94,13 @@ pub struct Pads {
 
 impl Pads {
     pub fn open() -> io::Result<Self> {
+        let since = monotonic();
         let keys: AttributeSet<KeyCode> = KEYS.iter().map(|(_, code)| KeyCode(*code)).collect();
         let mut keyboard = build("Persi Virtual Keyboard", 1)?
             .with_keys(&keys)?
             .build()?;
-        // Passwords are typed on it at the login screen. Without the rule that ships beside this
-        // program, members of the group `input` could read them.
-        let meta = node(&mut keyboard)?.metadata()?;
-        if meta.uid() != 0 || meta.gid() != 0 || meta.mode() & 0o777 != 0o600 {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "others than root could read the virtual keyboard: is its udev rule installed?",
-            ));
-        }
+        let private = node(&mut keyboard, since)?;
+        require_private(&private)?;
         let buttons: AttributeSet<KeyCode> =
             [KeyCode::BTN_LEFT, KeyCode::BTN_RIGHT, KeyCode::BTN_MIDDLE]
                 .into_iter()
@@ -99,8 +120,9 @@ impl Pads {
             .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_X))?
             .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_Y))?
             .build()?;
-        node(&mut pointer)?;
+        node(&mut pointer, since)?;
         thread::sleep(NOTICED);
+        require_private(&private)?;
         Ok(Self {
             keyboard,
             pointer,
@@ -170,6 +192,7 @@ pub struct Nudger(VirtualDevice);
 
 impl Nudger {
     pub fn open() -> io::Result<Self> {
+        let since = monotonic();
         // Without a button udev does not take it for a mouse, and the desktop ignores it.
         let button: AttributeSet<KeyCode> = [KeyCode::BTN_LEFT].into_iter().collect();
         let axes: AttributeSet<RelativeAxisCode> =
@@ -180,7 +203,7 @@ impl Nudger {
             .with_keys(&button)?
             .with_relative_axes(&axes)?
             .build()?;
-        node(&mut device)?;
+        node(&mut device, since)?;
         thread::sleep(NOTICED);
         Ok(Self(device))
     }

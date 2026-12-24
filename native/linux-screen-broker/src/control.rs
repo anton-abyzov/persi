@@ -67,8 +67,6 @@ pub enum Effect {
 
 pub struct Run {
     pub config: Config,
-    /// Keys or clicks reached the login screen in this run: a sign-in that follows is its doing.
-    pub used_login: bool,
     keys: Vec<u16>,
     /// Keys first pressed with a shortcut key held. A Mac viewer sends no key-up for them.
     under_shortcut: Vec<u16>,
@@ -92,7 +90,6 @@ impl Run {
     pub fn new(now: Instant) -> Self {
         Self {
             config: Config::default(),
-            used_login: false,
             keys: Vec::new(),
             under_shortcut: Vec::new(),
             buttons: Vec::new(),
@@ -170,7 +167,6 @@ impl Run {
             }
             Some("leave_unlocked") if self.config.gate => {
                 self.config = Config::plain();
-                self.used_login = false;
                 effect = Some(Effect::LeaveUnlocked);
             }
             Some("lock_state") if self.config.gate => say.push(Self::lock_state(world.reading)),
@@ -281,7 +277,6 @@ impl Run {
         if down && open && !held {
             if self.go(point, true, world, pad) {
                 self.buttons.push(button);
-                self.used_login |= world.reading.who == Who::Greeter;
                 pad.button(button, true);
             }
         } else if !down && held {
@@ -350,7 +345,6 @@ impl Run {
             self.under_shortcut.push(code);
         }
         self.keys.push(code);
-        self.used_login |= world.reading.who == Who::Greeter;
         pad.key(code, true);
     }
 
@@ -384,6 +378,21 @@ impl Run {
         pad.key(keys::CAPS_LOCK, true);
         pad.key(keys::CAPS_LOCK, false);
     }
+}
+
+/// Whether a line would press a key or button at the login screen. What a sign-in opens has to be
+/// locked again, and that must be written down before the first press.
+pub fn may_sign_in(line: &Map<String, Value>, reading: &Reading, config: &Config) -> bool {
+    let press = |event: &Value| {
+        matches!(
+            event.get("t").and_then(Value::as_str),
+            Some("key" | "button")
+        ) && event.get("down") == Some(&Value::Bool(true))
+    };
+    let events = line.get("events").and_then(Value::as_array);
+    reading.who == Who::Greeter
+        && gate::block(reading, config).is_none()
+        && events.is_some_and(|events| events.iter().any(press))
 }
 
 fn already_tried(tried: Option<(bool, Instant)>, wanted: bool) -> bool {
@@ -570,12 +579,20 @@ mod tests {
         let mut bench = Bench::new();
         bench.reading = at("greeter", false);
         assert_eq!(bench.key("KeyA", true), "");
-        assert!(!bench.run.used_login);
         bench.say(r#"{"t":"config","gate":3,"login":true}"#);
         assert_eq!(bench.input(r#"{"t":"move","x":1,"y":1}"#), "@1,1");
-        assert!(!bench.run.used_login, "looking around signs nobody in");
         assert_eq!(bench.key("KeyA", true), "+30");
-        assert!(bench.run.used_login);
+        let line = |events: &str| {
+            let line = format!(r#"{{"t":"input","events":[{events}]}}"#);
+            serde_json::from_str::<Map<String, Value>>(&line).unwrap()
+        };
+        let press = line(r#"{"t":"move"},{"t":"key","code":"KeyA","down":true}"#);
+        let look = line(r#"{"t":"move","x":1,"y":1},{"t":"key","code":"KeyA","down":false}"#);
+        let config = bench.run.config;
+        assert!(may_sign_in(&press, &bench.reading, &config));
+        assert!(!may_sign_in(&look, &bench.reading, &config));
+        assert!(!may_sign_in(&press, &bench.reading, &Config::plain()));
+        assert!(!may_sign_in(&press, &at("user", false), &config));
         bench.reading = at("someone", false);
         bench.say(r#"{"t":"keep"}"#);
         assert_eq!(bench.sent(), "-30");

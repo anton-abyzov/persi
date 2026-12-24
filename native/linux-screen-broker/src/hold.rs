@@ -3,71 +3,63 @@
 //! When another session takes the display, the hardware keeps showing the previous session's last
 //! framebuffer until the new one draws. That was seen to last for seconds. The old session cannot
 //! draw any more, so a different framebuffer on a display proves that the new session owns it.
+//!
+//! Only the framebuffer that is on the display at the first look counts as old. The kernel gives
+//! freed numbers out again, so a longer list of old numbers would soon hold the new session's too.
+//! A framebuffer that is being shown is not freed, so its number cannot be given out.
+//!
 //! Nothing here counts time: a picture is never released because it waited long enough.
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-/// How many recent framebuffers are remembered. A compositor turns over three or four per display.
-const RECENT: usize = 16;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seen {
+    /// The framebuffer that was on the display at the first look.
+    Old(u32),
+    /// The new session drew.
+    New,
+}
 
 #[derive(Debug, Default)]
 pub struct Hold {
     switches: u64,
-    recent: Vec<u32>,
-    held: HashSet<u32>,
-    /// Per display: whether the new session was seen drawing on it. Absent: not looked at yet.
-    drawn: HashMap<String, bool>,
+    displays: HashMap<String, Seen>,
 }
 
 impl Hold {
     /// Tells which session is on the display (`Snapshot::switches`). A new number starts a hold.
     pub fn session(&mut self, switches: u64) {
-        if switches == self.switches {
-            return;
+        if switches != self.switches {
+            self.switches = switches;
+            self.displays.clear();
         }
-        self.switches = switches;
-        // An unfinished hold stays: the display may still show the session before the last.
-        if self.drawn.is_empty() || self.drawn.values().any(|drawn| !drawn) {
-            self.held.extend(self.recent.drain(..));
-        } else {
-            self.held = self.recent.drain(..).collect();
-        }
-        self.drawn.clear();
     }
 
     /// Looks at what a display's primary plane shows. Returns whether it may be captured.
     ///
-    /// The first framebuffer seen after a switch is always held, also when it was not seen before:
-    /// the old session may have drawn it just before the switch.
+    /// The caller must have read the framebuffer while the session of the last `session` call was
+    /// already on the display.
     pub fn look(&mut self, display: &str, framebuffer: Option<u32>) -> bool {
         let Some(framebuffer) = framebuffer else {
             return false;
         };
-        let drawn = match self.drawn.get(display) {
-            Some(true) => true,
-            Some(false) => !self.held.contains(&framebuffer),
-            None => {
-                self.held.insert(framebuffer);
-                false
-            }
+        let seen = match self.displays.get(display) {
+            Some(Seen::Old(old)) if *old == framebuffer => Seen::Old(framebuffer),
+            Some(_) => Seen::New,
+            None => Seen::Old(framebuffer),
         };
-        self.drawn.insert(display.to_owned(), drawn);
-        if !self.recent.contains(&framebuffer) {
-            if self.recent.len() == RECENT {
-                self.recent.remove(0);
-            }
-            self.recent.push(framebuffer);
-        }
-        drawn
+        self.displays.insert(display.to_owned(), seen);
+        seen == Seen::New
     }
 
     /// Whether some display still waits for the new session's first picture.
     pub fn waiting(&self) -> bool {
-        self.drawn.is_empty() || self.drawn.values().any(|drawn| !drawn)
+        self.displays.is_empty() || self.displays.values().any(|seen| *seen != Seen::New)
     }
 
     /// Forgets displays that are gone, so that they do not keep the hold waiting.
     pub fn only(&mut self, displays: &[String]) {
-        self.drawn.retain(|display, _| displays.contains(display));
+        self.displays
+            .retain(|display, _| displays.contains(display));
     }
 }
 
@@ -105,11 +97,19 @@ mod tests {
         hold.session(2);
         assert!(!hold.look("A", Some(12)));
         assert!(!hold.look("A", Some(12)));
-        assert!(
-            !hold.look("A", Some(10)),
-            "ids seen before the switch are held too"
-        );
         assert!(hold.look("A", Some(13)));
+    }
+
+    #[test]
+    fn a_new_session_that_gets_old_numbers_again_is_shown() {
+        let mut hold = settled();
+        for id in 440..460 {
+            hold.look("A", Some(id));
+        }
+        hold.session(2);
+        assert!(!hold.look("A", Some(459)));
+        assert!(hold.look("A", Some(446)));
+        assert!(hold.look("A", Some(459)));
     }
 
     #[test]
@@ -136,8 +136,8 @@ mod tests {
         assert!(hold.look("A", Some(3)));
         assert!(!hold.look("B", Some(2)));
         assert!(
-            !hold.look("B", Some(1)),
-            "nor by showing the other's old frame"
+            !hold.look("B", Some(2)),
+            "each display has to change by itself"
         );
         assert!(hold.waiting());
         hold.only(&["A".into()]);
@@ -145,13 +145,12 @@ mod tests {
     }
 
     #[test]
-    fn switching_twice_keeps_both_old_sessions_back() {
+    fn switching_twice_starts_over() {
         let mut hold = settled();
         hold.session(2);
         assert!(!hold.look("A", Some(11)));
         hold.session(3);
         assert!(!hold.look("A", Some(11)));
-        assert!(!hold.look("A", Some(10)));
         assert!(hold.look("A", Some(40)));
     }
 

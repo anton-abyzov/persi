@@ -151,7 +151,8 @@ pub fn check(service: &CStr, user: &str, password: &[u8]) -> Checked {
         let same = item(handle, ITEM_USER, &mut now) == SUCCESS
             && !now.is_null()
             && CStr::from_ptr(now.cast()) == name.as_c_str();
-        if !same {
+        // A fingerprint or a token may satisfy the stack without the password being looked at.
+        if !same || answer.password.is_some() {
             result = Checked::Unavailable;
         }
         end(handle, code);

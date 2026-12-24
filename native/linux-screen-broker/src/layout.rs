@@ -59,11 +59,26 @@ pub struct Layout {
     pub displays: Vec<Display>,
     /// `None` when it is not known where the displays are: then no pointer event is sent.
     pub extent: Option<Extent>,
+    /// A display is connected that cannot be copied here.
+    pub unsupported: bool,
+}
+
+/// What the graphics side knows of the displays.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Outputs {
+    pub shown: Vec<Output>,
+    /// Another graphics card has a display too. It is not in `shown`.
+    pub elsewhere: bool,
+    pub unsupported: bool,
 }
 
 impl Layout {
     pub fn message(&self) -> serde_json::Value {
-        let reason = self.displays.is_empty().then_some("no_display");
+        let reason = match (self.unsupported, self.displays.is_empty()) {
+            (true, _) => Some("unsupported"),
+            (false, true) => Some("no_display"),
+            (false, false) => None,
+        };
         serde_json::json!({"displays": self.displays, "reason": reason})
     }
 }
@@ -131,15 +146,24 @@ fn reported(outputs: &[Output], placed: &[Placed]) -> Option<Vec<Display>> {
 
 /// The layout from the kernel's displays and the agent's report, when there is one.
 ///
-/// Without a usable report one display needs none: any unit that covers it is right. Several are
-/// shown side by side, and no pointer event is sent, because a guess would click the wrong place.
-pub fn arrange(outputs: &[Output], placed: Option<&[Placed]>) -> Layout {
-    if let Some(displays) = placed.and_then(|placed| reported(outputs, placed)) {
+/// Without a report one display needs none: any unit that covers it is right. A report that does
+/// not fit says that something is not known here, and several displays without one could be anywhere.
+/// Then no pointer event is sent, because a guess would click the wrong place.
+pub fn arrange(outputs: &Outputs, placed: Option<&[Placed]>) -> Layout {
+    let unsupported = outputs.unsupported;
+    let known = placed.and_then(|placed| reported(&outputs.shown, placed));
+    if let Some(displays) = known {
         let extent = extent(&displays);
-        return Layout { displays, extent };
+        return Layout {
+            displays,
+            extent,
+            unsupported,
+        };
     }
+    let alone = placed.is_none() && !outputs.elsewhere;
     let mut x = 0;
     let displays: Vec<_> = outputs
+        .shown
         .iter()
         .enumerate()
         .map(|(at, output)| {
@@ -157,8 +181,12 @@ pub fn arrange(outputs: &[Output], placed: Option<&[Placed]>) -> Layout {
             }
         })
         .collect();
-    let extent = extent(&displays).filter(|_| displays.len() == 1);
-    Layout { displays, extent }
+    let extent = extent(&displays).filter(|_| alone && displays.len() == 1);
+    Layout {
+        displays,
+        extent,
+        unsupported,
+    }
 }
 
 /// One axis: the smallest value that the desktop reads back as this position or a hair past it,
@@ -187,6 +215,13 @@ pub fn neighbour(value: i32) -> i32 {
 mod tests {
     use super::*;
 
+    fn shown(outputs: &[Output]) -> Outputs {
+        Outputs {
+            shown: outputs.to_vec(),
+            ..Outputs::default()
+        }
+    }
+
     fn output(id: &str, width: u32, height: u32) -> Output {
         Output {
             id: id.into(),
@@ -210,7 +245,7 @@ mod tests {
 
     #[test]
     fn one_display_needs_no_report() {
-        let layout = arrange(&[output("HDMI-A-1", 3840, 2160)], None);
+        let layout = arrange(&shown(&[output("HDMI-A-1", 3840, 2160)]), None);
         assert_eq!(
             layout.extent,
             Some(Extent {
@@ -233,7 +268,7 @@ mod tests {
             placed("DP-2", 0, 0, 1.0, false),
             placed("HDMI-1", 1920, 100, 2.0, true),
         ];
-        let layout = arrange(&outputs, Some(&report));
+        let layout = arrange(&shown(&outputs), Some(&report));
         let main = &layout.displays[1];
         assert_eq!(
             (main.x, main.width, main.scale, main.primary),
@@ -257,7 +292,7 @@ mod tests {
             placed("DP-1", 0, 0, 1.0, true),
             placed("DP-2", 1920, 0, 1.0, false),
         ];
-        assert!(arrange(&outputs, Some(&good)).extent.is_some());
+        assert!(arrange(&shown(&outputs), Some(&good)).extent.is_some());
         let mut bad = vec![vec![], vec![placed("DP-9", 0, 0, 1.0, true)]];
         for change in [
             |p: &mut Placed| p.x = 1000,
@@ -274,7 +309,7 @@ mod tests {
             bad.push(report.into());
         }
         for report in bad {
-            let layout = arrange(&outputs, Some(&report));
+            let layout = arrange(&shown(&outputs), Some(&report));
             assert_eq!(layout.displays.len(), 2);
             assert_eq!(layout.extent, None, "{report:?}");
         }
@@ -283,9 +318,34 @@ mod tests {
     #[test]
     fn no_display_says_so() {
         assert_eq!(
-            arrange(&[], None).message().to_string(),
+            arrange(&shown(&[]), None).message().to_string(),
             r#"{"displays":[],"reason":"no_display"}"#
         );
+        let unusable = Outputs {
+            unsupported: true,
+            ..shown(&[])
+        };
+        assert_eq!(
+            arrange(&unusable, None).message().to_string(),
+            r#"{"displays":[],"reason":"unsupported"}"#
+        );
+    }
+
+    #[test]
+    fn one_display_with_a_report_that_does_not_fit_gets_no_pointer() {
+        let one = shown(&[output("DP-1", 1920, 1080)]);
+        let mut turned = placed("DP-1", 0, 0, 1.0, true);
+        turned.transform = 1;
+        let elsewhere = placed("DP-9", 1920, 0, 1.0, false);
+        let both = vec![placed("DP-1", 0, 0, 1.0, true), elsewhere];
+        for report in [vec![turned], both, vec![]] {
+            assert_eq!(arrange(&one, Some(&report)).extent, None, "{report:?}");
+        }
+        let another_card = Outputs {
+            elsewhere: true,
+            ..one
+        };
+        assert_eq!(arrange(&another_card, None).extent, None);
     }
 
     /// The desktop turns a value back into a position as `value * size / (max + 1)`.

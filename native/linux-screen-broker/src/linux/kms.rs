@@ -117,6 +117,23 @@ pub fn signature() -> String {
     all
 }
 
+/// The cards that have a connected display, from sysfs. Writeback connectors show nothing.
+pub fn cards_with_displays() -> Vec<String> {
+    let has_display = |card: &String| {
+        let entries = fs::read_dir(CLASS).into_iter().flatten().flatten();
+        entries
+            .filter(|entry| {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                name.strip_prefix(card.as_str())
+                    .is_some_and(|rest| rest.starts_with('-') && !rest.starts_with("-Writeback"))
+            })
+            .filter_map(|entry| fs::read_to_string(entry.path().join("status")).ok())
+            .any(|status| status.trim() == "connected")
+    };
+    cards().into_iter().filter(has_display).collect()
+}
+
 impl Card {
     fn open(name: &str) -> io::Result<Self> {
         let file = OpenOptions::new()
@@ -149,6 +166,10 @@ impl Card {
             }
         }
         found
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// The node to draw with: the card's render node, or the card itself.
