@@ -152,7 +152,12 @@ fun ProjectAvatar(icon: ProjectIcon, title: String, modifier: Modifier = Modifie
             .clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = fg, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        val glyph = (icon as? ProjectIcon.Symbol)?.let { com.specwithcode.android.ui.project.ProjectGlyphs.vector(it.name) }
+        if (glyph != null) {
+            androidx.compose.material3.Icon(glyph, contentDescription = null, tint = fg, modifier = Modifier.size(size * 0.58f))
+        } else {
+            Text(text, color = fg, fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
     }
 }
 

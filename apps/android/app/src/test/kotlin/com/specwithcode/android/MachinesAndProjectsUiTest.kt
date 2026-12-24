@@ -20,6 +20,7 @@ import com.specwithcode.sync.MachineSettings
 import com.specwithcode.sync.MachineStatus
 import com.specwithcode.sync.MachineSummary
 import com.specwithcode.sync.ProjectMember
+import com.specwithcode.sync.ProjectIcon
 import com.specwithcode.sync.ProjectRef
 import com.specwithcode.sync.ProjectSettingsDraft
 import com.specwithcode.sync.RuntimeModeChoice
@@ -80,6 +81,21 @@ class MachinesAndProjectsUiTest {
         assertEquals("SpecWeave core", saved.title)
         assertTrue(saved.paused)
         assertEquals(engine.loadProjectSettings(specweave).savedCoordinator, vm.ui.value.draft!!.coordinatorChoices.last())
+    }
+
+    @Test fun aPickedIconSavesWithTheProject() = runTest(dispatcher) {
+        val (model, engine) = fixture()
+        val vm = settingsViewModel(engine, specweave)
+        advanceUntilIdle()
+        val listed = model.project(specweave)!!.icon
+        // The icon it already has changes nothing.
+        vm.pickIcon(listed, listed)
+        assertFalse(vm.ui.value.isDirty)
+        vm.pickIcon(ProjectIcon.Symbol("flask-conical", "teal"), listed)
+        assertTrue(vm.ui.value.canSave)
+        vm.save()
+        advanceUntilIdle()
+        assertEquals(ProjectIcon.Symbol("flask-conical", "teal"), model.project(specweave)!!.icon)
     }
 
     @Test fun projectSettingsBlankNameCannotSave() = runTest(dispatcher) {
