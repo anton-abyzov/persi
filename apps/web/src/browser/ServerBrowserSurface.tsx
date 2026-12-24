@@ -47,6 +47,10 @@ export interface ServerBrowserHandle {
   readonly reload: (options?: { readonly ignoreCache?: boolean }) => void;
   readonly viewport: (setting: PreviewViewportSetting) => void;
   readonly canvas: () => HTMLCanvasElement | null;
+  /** Take over the tab. A touch press leaves the keyboard down. */
+  readonly takeControl: (options?: { readonly touch?: boolean }) => void;
+  /** Hand the tab back; nothing takes it again until the next Take over. */
+  readonly releaseControl: () => void;
 }
 
 const RESIZE_DEBOUNCE_MS = 150;
@@ -65,6 +69,23 @@ const TAP_SLOP_PX = 8;
 const MULTI_CLICK_MS = 500;
 const MULTI_CLICK_SLOP_PX = 4;
 const WHEEL_LINE_PX = 16;
+// Control belongs to one socket, and a new socket starts without it. A surface that
+// was driving takes it back, waiting this long at most for the old socket's release.
+const RETAKE_WAIT_MS = 5_000;
+
+/**
+ * Tabs whose surface unmounted while the user was driving, by expiry time. Docking
+ * or floating a tab replaces its surface; the next one takes control within the window.
+ */
+const drivingHandoffs = new Map<string, number>();
+
+interface SocketControl {
+  /** This socket has held control. */
+  sawYou: boolean;
+  /** `takeControl` goes out at most once per socket. */
+  takeSent: boolean;
+  firstControlAt: number;
+}
 
 type MouseInput = Extract<PreviewStreamInput, { type: "mouse" }>;
 type WheelInput = Extract<PreviewStreamInput, { type: "wheel" }>;
@@ -151,6 +172,8 @@ export function ServerBrowserSurface(props: {
   readonly onFirstFrame?: () => void;
   readonly onViewport?: (viewport: PreviewStreamViewport) => void;
   readonly onControl?: (control: PreviewStreamControl | null) => void;
+  /** False when the caller shows Take over itself; the bar keeps the status. */
+  readonly controlButton?: boolean;
   readonly className?: string;
   readonly ref?: Ref<ServerBrowserHandle>;
 }) {
@@ -164,6 +187,7 @@ export function ServerBrowserSurface(props: {
     onFirstFrame,
     onViewport,
     onControl,
+    controlButton = true,
     className,
     ref,
   } = props;
@@ -177,6 +201,14 @@ export function ServerBrowserSurface(props: {
   const hasFrameRef = useRef(false);
   const controlRef = useRef<PreviewStreamControl | null>(null);
   const [control, setControl] = useState<PreviewStreamControl | null>(null);
+  const handoffKey = `${environmentId}\n${threadId}\n${tabId}`;
+  /** The user is driving, or was when the last socket closed. Cleared by Hand back. */
+  const drivingRef = useRef(false);
+  /** Hand back arrived while a take was on its way; release as soon as it lands. */
+  const releaseOnGrantRef = useRef(false);
+  /** An explicit, non-touch Take over moves the keyboard to the page once granted. */
+  const focusOnGrantRef = useRef(false);
+  const takeOverPointerRef = useRef<string | null>(null);
   const [promptText, setPromptText] = useState("");
   const [fileChooser, setFileChooser] = useState<PreviewStreamFileChooser | null>(null);
   const [agentCursor, setAgentCursor] = useState<AgentCursorPlacement | null>(null);
@@ -310,6 +342,25 @@ export function ServerBrowserSurface(props: {
 
   const focusInput = () => inputRef.current?.focus({ preventScroll: true });
 
+  const takeControl = useCallback(
+    (options?: { readonly touch?: boolean }) => {
+      if (!controlRef.current?.canOperate || controlRef.current.controller === "you") return;
+      releaseOnGrantRef.current = false;
+      focusOnGrantRef.current = options?.touch !== true;
+      send({ type: "takeControl" });
+    },
+    [send],
+  );
+
+  const releaseControl = useCallback(() => {
+    drivingRef.current = false;
+    focusOnGrantRef.current = false;
+    drivingHandoffs.delete(handoffKey);
+    if (controlRef.current?.controller === "you") send({ type: "releaseControl" });
+    // A take already on its way would otherwise land after this.
+    else releaseOnGrantRef.current = true;
+  }, [handoffKey, send]);
+
   useImperativeHandle(
     ref,
     () => ({
@@ -319,9 +370,26 @@ export function ServerBrowserSurface(props: {
         send({ type: "reload", ...(options?.ignoreCache ? { ignoreCache: true } : {}) }),
       viewport: (setting) => send({ type: "viewport", setting }),
       canvas: () => (hasFrameRef.current ? canvasRef.current : null),
+      takeControl,
+      releaseControl,
     }),
-    [send],
+    [releaseControl, send, takeControl],
   );
+
+  useEffect(
+    () => () => {
+      if (drivingRef.current) drivingHandoffs.set(handoffKey, Date.now() + RETAKE_WAIT_MS);
+    },
+    [handoffKey],
+  );
+
+  const driving = control?.controller === "you";
+  useEffect(() => {
+    if (!driving || !focusOnGrantRef.current) return;
+    focusOnGrantRef.current = false;
+    // The input is disabled until this render, so focus cannot move any earlier.
+    inputRef.current?.focus({ preventScroll: true });
+  }, [driving]);
 
   useEffect(() => {
     const element = canvasRef.current?.parentElement;
@@ -364,6 +432,7 @@ export function ServerBrowserSurface(props: {
     const canvas = canvasRef.current;
     if (!visible || accessDenied || hostSetup || !access || !cap || !canvas) return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let socket: SocketControl | null = null;
     const painter = createPreviewFramePainter(canvas, () => {
       if (hasFrameRef.current) return;
       hasFrameRef.current = true;
@@ -410,15 +479,44 @@ export function ServerBrowserSurface(props: {
             next.dialog?.defaultValue !== previous?.dialog?.defaultValue
           )
             setPromptText(next.dialog?.defaultValue ?? "");
+          socket ??= { sawYou: false, takeSent: false, firstControlAt: Date.now() };
           if (next.controller !== "you") {
             clearInput();
-          } else if (previous?.controller !== "you") {
+            if (socket.sawYou) {
+              // Lost on a live socket: another viewer took over, or the user handed back.
+              drivingRef.current = false;
+              return;
+            }
+            const handoff = drivingHandoffs.get(handoffKey);
+            if (handoff !== undefined) {
+              drivingHandoffs.delete(handoffKey);
+              if (handoff >= Date.now()) drivingRef.current = true;
+            }
+            if (!drivingRef.current || socket.takeSent || !next.canOperate) return;
+            if (next.controller === "another-viewer") {
+              // Usually the socket this one replaced, released a moment later.
+              if (Date.now() - socket.firstControlAt > RETAKE_WAIT_MS) drivingRef.current = false;
+              return;
+            }
+            socket.takeSent = client.send({ type: "takeControl" });
+            return;
+          }
+          socket.sawYou = true;
+          if (releaseOnGrantRef.current) {
+            releaseOnGrantRef.current = false;
+            client.send({ type: "releaseControl" });
+            return;
+          }
+          drivingRef.current = true;
+          if (previous?.controller !== "you") {
             const size = sizeRef.current;
             if (followSize && size) client.send({ type: "resize", ...size });
           }
         },
         onConnectedChange: (connected) => {
           if (connected) return;
+          socket = null;
+          releaseOnGrantRef.current = focusOnGrantRef.current = false;
           setFileChooser(null);
           controlRef.current = null;
           setControl(null);
@@ -448,6 +546,7 @@ export function ServerBrowserSurface(props: {
       client.stop();
       if (clientRef.current === client) clientRef.current = null;
       controlRef.current = null;
+      releaseOnGrantRef.current = focusOnGrantRef.current = false;
       setControl(null);
       controlChanged(null);
       clearInput();
@@ -459,6 +558,7 @@ export function ServerBrowserSurface(props: {
     clearInput,
     environmentId,
     followSize,
+    handoffKey,
     hostSetup,
     tabId,
     threadId,
@@ -722,22 +822,29 @@ export function ServerBrowserSurface(props: {
     >
       <div
         className={cn(
-          "visible relative z-20 flex shrink-0 items-center justify-between gap-2 border-border bg-background px-2 py-1",
+          // Stays clickable where the page beneath an empty or failed state is not.
+          "pointer-events-auto visible relative z-20 flex shrink-0 items-center justify-between gap-2 border-border bg-background px-2 py-1",
           controlPosition === "bottom" ? "order-last border-t" : "border-b",
         )}
       >
         <span role="status" className="text-xs text-muted-foreground">
           {previewStreamControlLabel(control)}
         </span>
-        {control?.canOperate ? (
+        {controlButton && control?.canOperate ? (
           <Button
             variant="outline"
             size="xs"
             disabled={control.controller === "another-viewer"}
             title={previewStreamControlAction(control).hint}
-            onClick={() =>
-              send({ type: control.controller === "you" ? "releaseControl" : "takeControl" })
-            }
+            onPointerDown={(event) => {
+              takeOverPointerRef.current = event.pointerType;
+            }}
+            onClick={() => {
+              const touch = takeOverPointerRef.current === "touch";
+              takeOverPointerRef.current = null;
+              if (control.controller === "you") releaseControl();
+              else takeControl({ touch });
+            }}
           >
             {previewStreamControlAction(control).label}
           </Button>
