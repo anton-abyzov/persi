@@ -4,6 +4,7 @@ import androidx.compose.runtime.saveable.SaverScope
 import com.specwithcode.android.app.AppSession
 import com.specwithcode.android.app.CoordinatorBesideSetting
 import com.specwithcode.android.app.EngineMode
+import com.specwithcode.android.app.SidebarCollapsedSetting
 import com.specwithcode.android.ui.chat.ComposerFocusPolicy
 import com.specwithcode.android.ui.chat.CoordinatorDestination
 import com.specwithcode.android.ui.home.LandingStep
@@ -11,6 +12,7 @@ import com.specwithcode.android.ui.home.RootEmpty
 import com.specwithcode.android.ui.home.RootPlace
 import com.specwithcode.android.ui.home.RootRouter
 import com.specwithcode.android.ui.home.SwitcherNav
+import com.specwithcode.android.ui.home.WidePanes
 import com.specwithcode.sync.AppEngine
 import com.specwithcode.sync.AppModel
 import com.specwithcode.sync.AppState
@@ -468,5 +470,74 @@ class RootRouterTest {
         assertEquals(RootEmpty.None, RootEmpty.of(AppState(isLoading = false)))
         assertEquals(RootEmpty.Loading, RootEmpty.of(AppState(isLoading = true, machines = listOf(machine))))
         assertEquals(RootEmpty.Offline, RootEmpty.of(AppState(isLoading = false, machines = listOf(machine.copy(status = MachineStatus.Offline)))))
+    }
+
+    @Test fun thePaneChoicePicksOneOrBothPanesOverTheHiddenColumn() {
+        // As the iPhone's `thePaneSwitchPicksOneOrBothPanes`.
+        val preferences = MemoryPhonePreferences()
+        val router = RootRouter(preferences, live = true)
+        assertEquals(WidePanes.Both, router.panes)
+        assertFalse(router.sidebarCollapsed)
+
+        router.panes = WidePanes.Column
+        assertEquals(WidePanes.Column, router.panes)
+        assertFalse(router.sidebarCollapsed)
+
+        // "Thread only" is the hidden column.
+        router.panes = WidePanes.Detail
+        assertTrue(router.sidebarCollapsed)
+        router.panes = WidePanes.Both
+        assertFalse(router.sidebarCollapsed)
+
+        // Hiding the column ends "Coordinator only"; bringing it back shows both.
+        router.panes = WidePanes.Column
+        router.collapseSidebar()
+        assertEquals(WidePanes.Detail, router.panes)
+        router.showSidebar()
+        assertEquals(WidePanes.Both, router.panes)
+    }
+
+    @Test fun aHiddenColumnIsRememberedAcrossARotationAndARelaunch() {
+        val preferences = MemoryPhonePreferences()
+        val router = RootRouter(preferences, live = true)
+        router.collapseSidebar()
+        assertEquals("true", preferences.string(SidebarCollapsedSetting.KEY))
+
+        val saver = RootRouter.saver(preferences, live = true)
+        val rotated = saver.restore(with(saver) { SaverScope { true }.save(router) }!!)!!
+        assertTrue(rotated.sidebarCollapsed)
+        assertEquals(WidePanes.Detail, rotated.panes)
+
+        // A relaunch reads the phone's preference.
+        assertTrue(RootRouter(preferences, live = true).sidebarCollapsed)
+        rotated.showSidebar()
+        assertEquals("false", preferences.string(SidebarCollapsedSetting.KEY))
+        assertFalse(RootRouter(preferences, live = true).sidebarCollapsed)
+        // Off until the person hides it.
+        assertFalse(RootRouter(MemoryPhonePreferences(), live = true).sidebarCollapsed)
+    }
+
+    @Test fun coordinatorOnlyOutlivesARotationButNotARelaunch() {
+        val preferences = MemoryPhonePreferences()
+        val router = RootRouter(preferences, live = true)
+        router.panes = WidePanes.Column
+        val saver = RootRouter.saver(preferences, live = true)
+        val rotated = saver.restore(with(saver) { SaverScope { true }.save(router) }!!)!!
+        assertEquals(WidePanes.Column, rotated.panes)
+        assertEquals(WidePanes.Both, RootRouter(preferences, live = true).panes)
+    }
+
+    @Test fun openingAThreadEndsCoordinatorOnlyButKeepsTheColumnHidden() {
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        router.showAllProjects = true
+        router.panes = WidePanes.Column
+        router.threadOpened()
+        assertEquals(WidePanes.Both, router.panes)
+        assertFalse(router.showAllProjects)
+
+        router.collapseSidebar()
+        router.threadOpened()
+        assertTrue(router.sidebarCollapsed)
+        assertEquals(WidePanes.Detail, router.panes)
     }
 }
