@@ -77,6 +77,7 @@ function preamble(
   nativeTurnId: string,
   prompt: string,
   beforeTurnStarted: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry> = [],
+  fullAccess = false,
 ) {
   return [
     {
@@ -158,9 +159,9 @@ function preamble(
           input: [{ type: "text", text: prompt }],
           cwd: "/workspace",
           model: "gpt-5.4",
-          approvalPolicy: "untrusted",
+          approvalPolicy: fullAccess ? "never" : "untrusted",
           approvalsReviewer: "user",
-          sandboxPolicy: { type: "readOnly" },
+          sandboxPolicy: fullAccess ? { type: "dangerFullAccess" } : { type: "readOnly" },
           summary: "detailed",
         },
       },
@@ -179,6 +180,8 @@ const transcript = (input: {
   readonly scenario: string;
   /** The request arrives after `turn/start` is sent, before Codex answers it. */
   readonly whileTurnStarts?: boolean;
+  /** The turn runs in Full access (`never`). */
+  readonly fullAccess?: boolean;
   readonly before?: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>;
   readonly method?: string;
   readonly request: Record<string, unknown>;
@@ -202,6 +205,7 @@ const transcript = (input: {
         nativeTurnId,
         input.scenario,
         input.whileTurnStarts ? [request] : [],
+        input.fullAccess,
       ),
       ...(input.before ?? []),
       ...(input.whileTurnStarts ? [] : [request]),
@@ -218,6 +222,7 @@ const transcript = (input: {
 const runTurn = (
   replay: CodexReplay.CodexAppServerReplayTranscript,
   decision?: ProviderApprovalDecision,
+  runtimePolicy: ProviderAdapterV2RuntimePolicy = RUNTIME_POLICY,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -268,12 +273,12 @@ const runTurn = (
       threadId,
       providerSessionId: ProviderSessionId.make(`provider-session-${replay.scenario}`),
       modelSelection: MODEL_SELECTION,
-      runtimePolicy: RUNTIME_POLICY,
+      runtimePolicy,
     });
     const providerThread: OrchestrationV2ProviderThread = yield* runtime.ensureThread({
       threadId,
       modelSelection: MODEL_SELECTION,
-      runtimePolicy: RUNTIME_POLICY,
+      runtimePolicy,
     });
     const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
     const terminal = yield* Deferred.make<void>();
@@ -331,7 +336,7 @@ const runTurn = (
         attachments: [],
       },
       modelSelection: MODEL_SELECTION,
-      runtimePolicy: RUNTIME_POLICY,
+      runtimePolicy,
     };
     yield* runtime.startTurn(turnInput);
     let request: OrchestrationV2RuntimeRequest | undefined;
@@ -405,7 +410,7 @@ describe("Codex access prompts in a Supervised turn", () => {
     }),
   );
 
-  it.effect("sends a subagent thread's prompt without a turn id to its parent's turn", () =>
+  it.effect("answers cancel for a working subagent's prompt without a turn id", () =>
     Effect.gen(function* () {
       const scenario = "access-subagent-parent";
       const childThreadId = `${scenario}-child-thread`;
@@ -430,7 +435,7 @@ describe("Codex access prompts in a Supervised turn", () => {
             }),
           ],
           request: {
-            // The child thread has no turn of its own yet.
+            // A parent turn never answers for a subagent (2026 review round 3).
             threadId: childThreadId,
             turnId: null,
             serverName: "browser",
@@ -438,11 +443,9 @@ describe("Codex access prompts in a Supervised turn", () => {
             message: "Allow access to example.com?",
             requestedSchema: accessForm,
           },
-          answer: { action: "accept", content: { approval: "once" } },
+          answer: { action: "cancel" },
         }),
-        "accept",
       );
-      assert.equal(result.request?.kind, "mcp-elicitation");
       assert.deepEqual(result.statuses, ["completed"]);
     }),
   );
@@ -482,6 +485,30 @@ describe("Codex access prompts in a Supervised turn", () => {
           },
           answer: { action: "cancel" },
         }),
+      );
+      assert.deepEqual(result.statuses, ["completed"]);
+    }),
+  );
+
+  it.effect("answers cancel for a prompt without a turn id in a Full access turn", () =>
+    Effect.gen(function* () {
+      const scenario = "access-full-access-no-turn-id";
+      const result = yield* runTurn(
+        transcript({
+          scenario,
+          fullAccess: true,
+          request: {
+            threadId: `${scenario}-thread`,
+            turnId: null,
+            serverName: "browser",
+            mode: "form",
+            message: "Allow access to example.com?",
+            requestedSchema: accessForm,
+          },
+          answer: { action: "cancel" },
+        }),
+        undefined,
+        ProviderAdapterV2RuntimePolicy.make({ ...RUNTIME_POLICY, runtimeMode: "full-access" }),
       );
       assert.deepEqual(result.statuses, ["completed"]);
     }),

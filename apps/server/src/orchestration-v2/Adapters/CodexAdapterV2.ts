@@ -6193,14 +6193,8 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
             const context =
               payload.turnId === undefined || payload.turnId === null
                 ? yield* awaitCodexElicitationTurn(
-                    Effect.map(
-                      Effect.all([Ref.get(activeTurns), Ref.get(subagentThreads)]),
-                      (all) =>
-                        codexElicitationTurnWithoutTurnId(
-                          payload.threadId,
-                          all[0].values(),
-                          all[1],
-                        ),
+                    Effect.map(Ref.get(activeTurns), (turns) =>
+                      codexElicitationTurnWithoutTurnId(payload.threadId, turns.values()),
                     ),
                     Effect.map(Ref.get(pendingRootTurns), (pending) =>
                       pending.has(payload.threadId),

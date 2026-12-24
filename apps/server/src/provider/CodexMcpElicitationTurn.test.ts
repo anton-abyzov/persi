@@ -11,93 +11,66 @@ import {
 interface Turn {
   readonly name: string;
   readonly providerThread: { readonly nativeThreadRef?: { readonly nativeId: string } | null };
+  readonly subagent: { readonly parent: string } | null;
+  readonly input: { readonly runtimePolicy: { readonly runtimeMode: string } };
 }
 
-const turn = (name: string, nativeThreadId: string): Turn => ({
+const turn = (
+  name: string,
+  nativeThreadId: string,
+  options: { readonly runtimeMode?: string; readonly subagentOf?: string } = {},
+): Turn => ({
   name,
   providerThread: { nativeThreadRef: { nativeId: nativeThreadId } },
+  subagent: options.subagentOf === undefined ? null : { parent: options.subagentOf },
+  input: { runtimePolicy: { runtimeMode: options.runtimeMode ?? "approval-required" } },
 });
 
 describe("the turn an MCP prompt without a turn id belongs to", () => {
   const rootTurn = turn("root", "root-thread");
-  const childTurn = turn("child", "child-thread");
-  const live = { status: "running" } as const;
-  const subagents = new Map([
-    ["child-thread", { parentContext: rootTurn, task: live }],
-    ["grandchild-thread", { parentContext: childTurn, task: live }],
-  ]);
 
-  it("is the thread's own active turn", () => {
+  it("is the thread's own active root turn", () => {
     NodeAssert.equal(
-      codexElicitationTurnWithoutTurnId("child-thread", [rootTurn, childTurn], subagents),
-      childTurn,
-    );
-  });
-
-  it("is the parent thread's active turn for a subagent thread with none", () => {
-    NodeAssert.equal(
-      codexElicitationTurnWithoutTurnId("child-thread", [rootTurn], subagents),
+      codexElicitationTurnWithoutTurnId("root-thread", [turn("other", "other-thread"), rootTurn]),
       rootTurn,
     );
-  });
-
-  it("walks up through a nested subagent to the first ancestor with an active turn", () => {
-    NodeAssert.equal(
-      codexElicitationTurnWithoutTurnId("grandchild-thread", [rootTurn], subagents),
-      rootTurn,
-    );
-  });
-
-  it("is none when no thread in the chain has an active turn", () => {
-    NodeAssert.equal(
-      codexElicitationTurnWithoutTurnId("child-thread", new Array<Turn>(), subagents),
-      undefined,
-    );
-    NodeAssert.equal(
-      codexElicitationTurnWithoutTurnId("unknown-thread", [rootTurn], subagents),
-      undefined,
-    );
-  });
-
-  it("never reaches a parent's turn from a subagent that is no longer working", () => {
-    // A finished or idle subagent's MCP server can still ask; the parent's
-    // later turn (perhaps in Full access) must not answer for it (2026 review round 2).
-    for (const status of ["idle", "completed", "failed", "cancelled", "interrupted"] as const) {
-      const ended = new Map([["child-thread", { parentContext: rootTurn, task: { status } }]]);
-      NodeAssert.equal(
-        codexElicitationTurnWithoutTurnId("child-thread", [rootTurn], ended),
+    for (const runtimeMode of ["approval-required", "auto-accept-edits", "auto"])
+      NodeAssert.notEqual(
+        codexElicitationTurnWithoutTurnId("root-thread", [
+          turn("root", "root-thread", { runtimeMode }),
+        ]),
         undefined,
-        status,
+        runtimeMode,
       );
-    }
-    for (const status of ["pending", "running", "waiting"] as const) {
-      const working = new Map([["child-thread", { parentContext: rootTurn, task: { status } }]]);
-      NodeAssert.equal(
-        codexElicitationTurnWithoutTurnId("child-thread", [rootTurn], working),
-        rootTurn,
-        status,
-      );
-    }
-    // An ended subagent in the middle of the chain stops the walk too.
-    const midEnded = new Map([
-      ["child-thread", { parentContext: rootTurn, task: { status: "completed" as const } }],
-      ["grandchild-thread", { parentContext: childTurn, task: live }],
-    ]);
+  });
+
+  it("is never a parent's turn for a subagent thread, working or not", () => {
+    // A parent turn may run in another mode or for another owner (2026 review rounds 2 and 3).
+    NodeAssert.equal(codexElicitationTurnWithoutTurnId("child-thread", [rootTurn]), undefined);
     NodeAssert.equal(
-      codexElicitationTurnWithoutTurnId("grandchild-thread", [rootTurn], midEnded),
+      codexElicitationTurnWithoutTurnId("child-thread", [
+        rootTurn,
+        turn("child", "child-thread", { subagentOf: "root-thread" }),
+      ]),
       undefined,
     );
   });
 
-  it("stops on a subagent map that loops", () => {
-    const looped = new Map([
-      ["a-thread", { parentContext: turn("a", "b-thread"), task: live }],
-      ["b-thread", { parentContext: turn("b", "a-thread"), task: live }],
-    ]);
+  it("is never a Full access turn, which Codex does not ask under never", () => {
     NodeAssert.equal(
-      codexElicitationTurnWithoutTurnId("a-thread", new Array<Turn>(), looped),
+      codexElicitationTurnWithoutTurnId("root-thread", [
+        turn("root", "root-thread", { runtimeMode: "full-access" }),
+      ]),
       undefined,
     );
+  });
+
+  it("is none when the thread has no active turn", () => {
+    NodeAssert.equal(
+      codexElicitationTurnWithoutTurnId("root-thread", new Array<Turn>()),
+      undefined,
+    );
+    NodeAssert.equal(codexElicitationTurnWithoutTurnId("unknown-thread", [rootTurn]), undefined);
   });
 });
 
