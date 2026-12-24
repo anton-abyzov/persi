@@ -44,6 +44,8 @@ pub fn remove(path: &Path) -> io::Result<()> {
 /// it was locked, so a crash at any point leaves the machine to be locked rather than open.
 pub struct ArmedFile {
     now: Armed,
+    /// The file does not say what `now` says, because writing it failed.
+    stale: bool,
 }
 
 impl ArmedFile {
@@ -54,7 +56,7 @@ impl ArmedFile {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Armed::default(),
             Err(_) => Armed::parse(""),
         };
-        Self { now }
+        Self { now, stale: false }
     }
 
     pub fn get(&self) -> &Armed {
@@ -62,7 +64,7 @@ impl ArmedFile {
     }
 
     fn set(&mut self, armed: Armed) -> io::Result<()> {
-        if armed == self.now {
+        if armed == self.now && !self.stale {
             return Ok(());
         }
         let path = Path::new(armed::PATH);
@@ -72,13 +74,18 @@ impl ArmedFile {
             write_whole(path, armed.text().as_bytes(), 0o600, None)?;
         }
         self.now = armed;
+        self.stale = false;
         Ok(())
     }
 
+    /// Also when it cannot be written down, this process remembers it and locks the session.
     pub fn arm_session(&mut self, id: &str) -> io::Result<()> {
         let mut armed = self.now.clone();
         armed.session(id);
-        self.set(armed)
+        self.set(armed.clone()).inspect_err(|_| {
+            self.now = armed;
+            self.stale = true;
+        })
     }
 
     pub fn arm_login(&mut self) -> io::Result<()> {

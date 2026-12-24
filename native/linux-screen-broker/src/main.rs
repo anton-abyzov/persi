@@ -26,6 +26,12 @@ fn main() -> std::process::ExitCode {
             eprintln!("the rules did not start: {error}");
             ExitCode::FAILURE
         }
+        ["start-windows", app, agent] => {
+            let agent = agent.parse().unwrap_or(0);
+            let error = agent::become_windows(Path::new(app), agent);
+            eprintln!("the windows did not start: {error}");
+            ExitCode::FAILURE
+        }
         ["check-password"] => ExitCode::from(password::run().exit_code()),
         ["relock-if-armed"] => match relock::run() {
             Ok(()) => ExitCode::SUCCESS,

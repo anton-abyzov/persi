@@ -23,6 +23,7 @@ pub enum Done {
 
 /// One piece of work under way.
 pub struct Work {
+    pub since: Instant,
     stop: Arc<AtomicBool>,
     thread: JoinHandle<Done>,
 }
@@ -33,6 +34,7 @@ impl Work {
         wake: impl Fn() + Send + 'static,
         work: impl FnOnce(&Seat, &AtomicBool) -> Done + Send + 'static,
     ) -> Self {
+        let since = Instant::now();
         let stop = Arc::new(AtomicBool::new(false));
         let (seat, stopped) = (Arc::clone(seat), Arc::clone(&stop));
         let thread = thread::spawn(move || {
@@ -40,7 +42,11 @@ impl Work {
             wake();
             done
         });
-        Self { stop, thread }
+        Self {
+            since,
+            stop,
+            thread,
+        }
     }
 
     pub fn check(seat: &Arc<Seat>, wake: impl Fn() + Send + 'static, secret: Secret) -> Self {

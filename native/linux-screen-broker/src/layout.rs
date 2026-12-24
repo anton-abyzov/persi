@@ -17,6 +17,8 @@ pub struct Output {
     pub label: String,
     pub width: u32,
     pub height: u32,
+    /// The desktop uses it. One that is only plugged in is not part of the arrangement.
+    pub lit: bool,
 }
 
 /// One display of the desktop's arrangement, as the session agent reports it.
@@ -129,19 +131,32 @@ fn overlap(a: &Display, b: &Display) -> bool {
     a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
 
+fn same_place(a: &Display, b: &Display) -> bool {
+    (a.x, a.y, a.width, a.height) == (b.x, b.y, b.width, b.height)
+}
+
 fn reported(outputs: &[Output], placed: &[Placed]) -> Option<Vec<Display>> {
-    let displays: Vec<_> = placed
+    let mut displays: Vec<Display> = Vec::new();
+    for placed in placed {
+        let mut new = place(outputs, placed)?;
+        if displays.iter().any(|other| other.id == new.id) {
+            return None;
+        }
+        // Mirrored displays share one place. Only the first of them is called the primary one.
+        let mirror = displays.iter().find(|other| same_place(other, &new));
+        if mirror.is_some_and(|other| other.primary == new.primary) {
+            new.primary = false;
+        } else if displays.iter().any(|other| overlap(other, &new)) {
+            return None;
+        }
+        displays.push(new);
+    }
+    // A report from before a display was switched on would put the pointer in the wrong place.
+    let whole = outputs
         .iter()
-        .map(|placed| place(outputs, placed))
-        .collect::<Option<_>>()?;
-    let sound = !displays.is_empty()
-        && displays.iter().filter(|display| display.primary).count() == 1
-        && displays.iter().enumerate().all(|(at, a)| {
-            displays[..at]
-                .iter()
-                .all(|b| a.id != b.id && !overlap(a, b))
-        });
-    sound.then_some(displays)
+        .all(|output| !output.lit || displays.iter().any(|display| display.id == output.id));
+    let one = displays.iter().filter(|display| display.primary).count() == 1;
+    (whole && one).then_some(displays)
 }
 
 /// The layout from the kernel's displays and the agent's report, when there is one.
@@ -228,6 +243,7 @@ mod tests {
             label: format!("{id} label"),
             width,
             height,
+            lit: true,
         }
     }
 
@@ -313,6 +329,32 @@ mod tests {
             assert_eq!(layout.displays.len(), 2);
             assert_eq!(layout.extent, None, "{report:?}");
         }
+    }
+
+    #[test]
+    fn a_report_must_name_every_display_in_use() {
+        let mut outputs = shown(&[output("DP-1", 1920, 1080), output("DP-2", 1920, 1080)]);
+        let report = [placed("DP-1", 0, 0, 1.0, true)];
+        assert_eq!(arrange(&outputs, Some(&report)).extent, None);
+        outputs.shown[1].lit = false;
+        assert!(arrange(&outputs, Some(&report)).extent.is_some());
+    }
+
+    #[test]
+    fn mirrored_displays_share_a_place() {
+        let outputs = shown(&[output("DP-1", 1920, 1080), output("DP-2", 1920, 1080)]);
+        let both = |second: bool| {
+            [
+                placed("DP-1", 0, 0, 1.0, true),
+                placed("DP-2", 0, 0, 1.0, second),
+            ]
+        };
+        let layout = arrange(&outputs, Some(&both(true)));
+        assert_eq!(layout.extent.map(|extent| extent.width), Some(1920));
+        let primary: Vec<_> = layout.displays.iter().map(|d| d.primary).collect();
+        assert_eq!(primary, [true, false]);
+        // Two places that are the same but do not agree make no sense.
+        assert_eq!(arrange(&outputs, Some(&both(false))).extent, None);
     }
 
     #[test]

@@ -87,7 +87,7 @@ fn is_kept(service: &Entry, uid: u32) -> bool {
     same && folder.is_ok_and(|meta| meta.is_dir() && meta.uid() == service.uid)
 }
 
-fn remove_folder(path: &str) -> io::Result<()> {
+fn remove_folder(path: &Path) -> io::Result<()> {
     match fs::remove_dir_all(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
@@ -98,7 +98,7 @@ fn remove_folder(path: &str) -> io::Result<()> {
 fn make_state(service: &Entry, uid: u32) -> io::Result<String> {
     if !is_kept(service, uid) {
         remove(Path::new(OWNER))?;
-        remove_folder(STATE)?;
+        remove_folder(Path::new(STATE))?;
         DirBuilder::new().mode(0o700).create(STATE)?;
         chown(STATE, Some(service.uid), Some(service.gid))?;
         write_whole(Path::new(OWNER), uid.to_string().as_bytes(), 0o644, None)?;
@@ -108,6 +108,12 @@ fn make_state(service: &Entry, uid: u32) -> io::Result<String> {
     let pair = KeyPair::from_seed(Seed::new(*seed));
     let owner = Some((service.uid, service.gid));
     let key = Path::new(STATE).join("host-key.pem");
+    // The service could have put a folder in the way, which a file does not replace.
+    for path in [key.with_extension("new"), key.clone()] {
+        if path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+            remove_folder(&path)?;
+        }
+    }
     write_whole(&key, pem::private_key(&seed).as_bytes(), 0o600, owner)?;
     Ok(pem::public_key(&pair.pk))
 }

@@ -6,7 +6,7 @@ use crate::desk::{Lines, object};
 use crate::layout::Placed;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -117,8 +117,11 @@ fn read_lines(mut stream: UnixStream, events: Sender<Event>) {
     });
 }
 
-fn say(stream: &mut UnixStream, message: &Value) -> bool {
-    stream.write_all(format!("{message}\n").as_bytes()).is_ok()
+/// A broker that let go may have said why, so what it sent is still read before the end is seen.
+fn say(stream: &mut UnixStream, message: &Value) {
+    if stream.write_all(format!("{message}\n").as_bytes()).is_err() {
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+    }
 }
 
 /// A wait that doubles each time, up to a minute.
@@ -189,9 +192,10 @@ impl Windows {
         if Instant::now() < self.not_before {
             return;
         }
-        let child = Command::new(&self.app)
-            .args(["--screen-share-windows", "--ozone-platform=x11"])
-            .env_remove("ELECTRON_RUN_AS_NODE")
+        let child = Command::new("/proc/self/exe")
+            .arg("start-windows")
+            .arg(&self.app)
+            .arg(std::process::id().to_string())
             .stdin(Stdio::null())
             .spawn();
         match child {
@@ -214,6 +218,23 @@ impl Windows {
         self.wait = Wait::new();
         self.not_before = Instant::now();
     }
+}
+
+/// The `start-windows` step: becomes the windows program, which the kernel ends with the agent.
+/// `agent` is the process that started this step. Returns only when it failed.
+pub fn become_windows(app: &Path, agent: u32) -> io::Error {
+    let ending = Some(rustix::process::Signal::TERM);
+    if let Err(error) = rustix::process::set_parent_process_death_signal(ending) {
+        return error.into();
+    }
+    // The agent may have ended just before that.
+    if std::os::unix::process::parent_id() != agent {
+        return io::Error::other("the agent is gone");
+    }
+    Command::new(app)
+        .args(["--screen-share-windows", "--ozone-platform=x11"])
+        .env_remove("ELECTRON_RUN_AS_NODE")
+        .exec()
 }
 
 impl Drop for Windows {
@@ -257,9 +278,7 @@ fn serve(
     windows: &mut Windows,
 ) -> Left {
     moved.store(true, Ordering::Release);
-    if !say(stream, &json!({"t": "hello", "v": 1, "role": "agent"})) {
-        return Left::Closed;
-    }
+    say(stream, &json!({"t": "hello", "v": 1, "role": "agent"}));
     let (mut wait, mut ask_at) = (Wait::new(), Instant::now());
     loop {
         if Instant::now() >= ask_at
@@ -269,9 +288,7 @@ fn serve(
             match arrangement(bus) {
                 Some(displays) => {
                     wait = Wait::new();
-                    if !say(stream, &json!({"t": "layout", "displays": displays})) {
-                        return Left::Closed;
-                    }
+                    say(stream, &json!({"t": "layout", "displays": displays}));
                 }
                 // The desktop may still be starting, or be one that does not tell.
                 None => {
