@@ -30,6 +30,7 @@ import com.specwithcode.android.app.secure.KeystoreDpopKeyStore
 import com.specwithcode.android.app.secure.KeystoreSecretBox
 import com.specwithcode.android.app.secure.SecureValues
 import com.specwithcode.android.push.AgentAlerts
+import com.specwithcode.android.push.AlertSync
 import com.specwithcode.android.push.FirebasePush
 import com.specwithcode.android.push.ForegroundThread
 import com.specwithcode.sync.ConnectDevice
@@ -40,6 +41,7 @@ import com.specwithcode.transport.ConnectConfig
 import com.specwithcode.transport.CredentialStore
 import com.specwithcode.transport.MachineHttp
 import com.specwithcode.transport.MachineRegistry
+import com.specwithcode.transport.PhoneUserAgent
 import com.specwithcode.transport.phoneIdentityHint
 import java.io.File
 import java.util.UUID
@@ -124,6 +126,9 @@ class AppGraph(context: Context) {
     /** Retries dropped connections when the network changes. */
     val network = ConnectivityWatcher(appContext) { sessions.current.model.engine.networkChanged() }
 
+    /** Clears alerts of threads opened, answered, resolved or no longer waiting. */
+    val alerts = AlertSync(appContext, sessions.session)
+
     /** The signed-in account's id, in the `connect` preferences that stay out of backups. */
     private class PrefsSubjectStore(context: Context) : ConnectSubjectStore {
         private val prefs = context.getSharedPreferences("connect", Context.MODE_PRIVATE)
@@ -157,10 +162,12 @@ class SpecWithCodeApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        PhoneUserAgent.install(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toString())
         graph = AppGraph(this)
         graph.warmUp()
         graph.network.start()
         AgentAlerts.ensureChannel(this)
+        graph.alerts.start()
         // Also when the system starts the app for a push: the engine learns the current token
         // (or that notifications are off) without waiting for a screen.
         if (FirebasePush.configured) FirebasePush.refresh(this, graph.liveEngine)
@@ -205,6 +212,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // Foreground: connect now, or cut a reconnect backoff short.
         graph.sessions.setActive(true)
+        graph.alerts.foreground()
     }
 
     override fun onResume() {
@@ -226,6 +234,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         graph.sessions.setActive(false)
+        graph.alerts.background(isChangingConfigurations)
         super.onStop()
     }
 
