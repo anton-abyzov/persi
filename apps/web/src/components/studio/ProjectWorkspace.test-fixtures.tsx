@@ -653,6 +653,7 @@ vi.mock("@effect/atom-react", async () => ({
   useAtomValue: (atom: unknown) =>
     atom === serverConfigFixture.atom ? serverConfigFixture.configs : [],
   useAtomRefresh: () => state.shellRefresh,
+  useAtomSubscribe: () => {},
 }));
 vi.mock("../../state/filesystem", () => ({
   filesystemEnvironment: { browse: (input: unknown) => input },
@@ -904,6 +905,8 @@ vi.mock("../../studio/fleet", () => ({
     loaded: true,
   }),
   useStudioFleet: () => ({ snapshot: null, loading: false, failed: false, refresh: () => {} }),
+  usePrimaryFleetSnapshot: () => null,
+  usePrimaryFleetPending: () => false,
 }));
 vi.mock("./shell/LibraryPane", () => ({ LibraryPane: () => <p>Library pane</p> }));
 // The handoff dialog reads the source checkout's git status; these surfaces never open it.
