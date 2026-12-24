@@ -625,6 +625,13 @@ public final class ChatSession: Identifiable {
   /// A run is in progress right now. A transcript cached mid-run is not live,
   /// so it shows as settled: no live row and no typing dots until the machine answers.
   public var showsRunning: Bool { isRunning && !isStale }
+
+  /// Nothing has been said here yet; nil while that is not known (not loaded,
+  /// or the load failed).
+  public var isEmptyConversation: Bool? {
+    if !rows.isEmpty || historyCursor != nil { return false }
+    return isLoaded && loadError == nil ? true : nil
+  }
 }
 
 // MARK: - Settings
