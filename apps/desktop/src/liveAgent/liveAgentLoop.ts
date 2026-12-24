@@ -2096,6 +2096,7 @@ export class LiveAgentLoop {
           this.#opened.warmPending = false;
           if (
             !this.#windowChoice &&
+            this.#openAsk(this.#voice.heard) === null &&
             !showBar(this.#voice.heard) &&
             !windowRequest(this.#voice.heard)
           )
@@ -2723,6 +2724,13 @@ export class LiveAgentLoop {
       this.#finish(previous, this.#overtaken(previous));
     } else if (previous) this.#discard(previous);
     const now = this.#deps.now();
+    const final = !bound && !carry && !this.#finalCapped;
+    // Read before the questions of this Mac are taken: the last question asked is the one answered.
+    const answers = final && !busy ? this.#openAsk(text) : null;
+    // "No" opened an answer, and its question ran out since: then it only stops.
+    if (final && !busy && !answers && this.#assistantAsk && opensWithNo(text))
+      return this.#stopTask();
+    if (answers) this.#assistantAsk = null;
     const taken = this.#takeChoice();
     const takenTests = this.#takeTestsAsk();
     const targetTaken = this.#takeTargetChoice();
@@ -2734,9 +2742,7 @@ export class LiveAgentLoop {
     // What came before: the plan this one replaces, else the request it finishes.
     const base = inherit ?? carry?.source ?? null;
     const prefix = carry?.prefix ?? "";
-    const final = !bound && !carry && !this.#finalCapped;
     const fast = final ? speedInstruction(text) : null;
-    const answers = final && !busy ? this.#takeAssistantAsk(text) : null;
     const split =
       final &&
       !answers &&
@@ -6924,6 +6930,7 @@ export class LiveAgentLoop {
     return asked &&
       this.#deps.now() - asked.at < ASSISTANT_ASK_TTL_MS &&
       this.#deps.grants.grant?.session === asked.session &&
+      !this.#askedSince(asked.at) &&
       !this.#isLocalJarvisRequest(text) &&
       !showBar(text) &&
       parseRunTests(text) === null &&
@@ -6932,11 +6939,16 @@ export class LiveAgentLoop {
       : null;
   }
 
-  /** The question these new words answer, taken once. */
-  #takeAssistantAsk(text: string): AssistantAsk | null {
-    const asked = this.#openAsk(text);
-    if (asked) this.#assistantAsk = null;
-    return asked;
+  /** Whether this Mac asked something of its own since then, and it can still be answered. */
+  #askedSince(at: number): boolean {
+    const now = this.#deps.now();
+    const window = this.#windowChoice;
+    return [
+      this.#choice,
+      this.#testsAsk,
+      this.#targetChoice,
+      window && !("expiredName" in window) ? window : null,
+    ].some((own) => own !== null && own.at >= at && now - own.at <= CHOICE_TTL_MS);
   }
 
   /** Shows the words as the answer to the assistant's question; only a click on Send sends them. */

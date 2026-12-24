@@ -2560,10 +2560,15 @@ describe("the turn loop", () => {
     ]);
   });
 
-  const askingRig = (answer: () => object, next: TurnScript = stream("done\n")) => {
+  const askingRig = (
+    answer: () => object,
+    next: TurnScript = stream("done\n"),
+    more: Parameters<typeof loopRig>[1] = {},
+  ) => {
     let state: object = { state: "needs-you", ask: { id: "ask-1", text: "Which month?" } };
     const r = loopRig("act", {
-      answers: { handoff: answer },
+      ...more,
+      answers: { ...more.answers, handoff: answer },
       turns: [stream('ask persi "Compare my invoices"\n'), next],
       server: (base) => ({
         ...base,
@@ -2652,8 +2657,8 @@ describe("the turn loop", () => {
   });
 
   it("closes the question on a stop, and takes No as its answer only while nothing runs", async () => {
-    const asked = async (running?: TurnScript) => {
-      const rig = askingRig(() => ({ answer: "send", text: "No" }), running);
+    const asked = async (running?: TurnScript, more?: Parameters<typeof loopRig>[1]) => {
+      const rig = askingRig(() => ({ answer: "send", text: "No" }), running, more);
       rig.r.typed("compare my invoices");
       await vi.waitFor(() => expect(rig.r.server.handoff).toHaveBeenCalledTimes(1));
       await vi.waitFor(() => expect(rig.r.rows).toHaveLength(1));
@@ -2703,15 +2708,70 @@ describe("the turn loop", () => {
       [ASSISTANT_ASK_TTL_MS, "no, don't close that tab"],
       [0, "no, stop"],
     ] as const) {
-      const late = await asked();
-      late.r.advance(wait);
-      await flush();
-      late.r.typed(text);
-      late.r.loop.handle({ event: "final", utterance: 1, revision: 1, text });
-      await flush();
-      expect(late.r.count("handoff"), text).toBe(1);
-      expect(late.r.turnRequests, text).toHaveLength(1);
+      for (const event of ["typed", "final"] as const) {
+        const { r } = await asked();
+        r.advance(wait);
+        await flush();
+        if (event === "typed") r.typed(text);
+        else r.loop.handle({ event, utterance: 1, revision: 1, text });
+        await flush();
+        expect(r.count("handoff"), `${event}: ${text}`).toBe(1);
+        expect(r.turnRequests, `${event}: ${text}`).toHaveLength(1);
+        r.typed("scroll down a bit in this list");
+        await vi.waitFor(() => expect(r.rows).toHaveLength(2));
+        expect(r.count("handoff"), `${event}: ${text}`).toBe(1);
+      }
     }
+
+    // The question runs out while its "no" is still being spoken: no look and no plan start.
+    const expiring = await asked();
+    expiring.r.advance(ASSISTANT_ASK_TTL_MS - 1_000);
+    const looks = expiring.r.count("observe");
+    const held = { utterance: 1, revision: 1, text: "no, don't close that tab" };
+    expiring.r.loop.handle({ event: "partial", ...held });
+    expiring.r.advance(1_000);
+    await flush();
+    expiring.r.loop.handle({ event: "final", ...held, revision: 2 });
+    await flush();
+    expect(expiring.r.count("observe")).toBe(looks);
+    expect(expiring.r.turnRequests).toHaveLength(1);
+    expect(expiring.r.count("handoff")).toBe(1);
+
+    // It runs out between the two reads of the clock for the same words: they only stop.
+    let tick = 0;
+    const edge = await asked(undefined, {
+      grants: (clock) => ({
+        get grant() {
+          clock.now += tick;
+          return grant;
+        },
+        check: async () => true,
+      }),
+    });
+    edge.r.advance(ASSISTANT_ASK_TTL_MS - 1);
+    tick = 1;
+    edge.r.loop.handle({ event: "final", ...held });
+    tick = 0;
+    await flush();
+    expect(edge.r.turnRequests).toHaveLength(1);
+    expect(edge.r.count("handoff")).toBe(1);
+
+    // A question this Mac asked later is the one "no" turns down.
+    const windows = ["Notes", "Calendar"].map((name, index) => ({
+      app: { name, bundleId: `com.example.${name}`, pid: 40 + index },
+      windowId: 8 + index,
+      more: false,
+    }));
+    const local = await asked(undefined, {
+      capabilities: ["focusFrame", "windowTargets", "showInput"],
+      answers: { windowTargets: () => ({ persi: true, reply: true, windows }) },
+    });
+    local.r.typed("Make it bigger");
+    await vi.waitFor(() => expect(local.r.rows).toHaveLength(2));
+    expect(local.r.rows[1]?.outcome).toBe("asked");
+    local.r.typed("no");
+    await flush();
+    expect(local.r.count("handoff")).toBe(1);
 
     // A correction of the request that runs is never the answer.
     const busy = await asked(() => new Promise<never>(() => {}));

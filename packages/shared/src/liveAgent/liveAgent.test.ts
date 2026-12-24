@@ -1084,6 +1084,16 @@ describe("voice intent", () => {
     expect(voice.onQuiet(1, 2, 50)).toMatchObject([{ type: "plan", revision: 2 }]);
   });
 
+  it("never plans on a no that was held as a possible answer", () => {
+    const voice = new VoiceIntent();
+    expect(voice.onPartial(1, 1, "no, don't close that tab", 0, true)).toEqual([]);
+    expect(voice.onQuiet(1, 1, 10)).toEqual([]);
+    expect(voice.onTick(2_000)).toEqual([]);
+    expect(voice.onFinal(1, 2, "no, don't close that tab", 2_100)).toMatchObject([
+      { type: "stop" },
+    ]);
+  });
+
   it("ignores speech while muted, while Persi speaks and in the tail after", () => {
     const voice = new VoiceIntent({ speakingTailMs: 600 });
     voice.onPartial(1, 1, "find my files", 0);

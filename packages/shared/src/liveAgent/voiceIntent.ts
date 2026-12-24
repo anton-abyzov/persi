@@ -555,6 +555,8 @@ export class VoiceIntent {
     if (!quiet && nowMs - u.changedAt < this.#stableMs * 2 ** u.plans) return [];
     const words = u.normalized ? u.normalized.split(" ").length : 0;
     if (words < this.#minWords || this.#isInstant(u.text) || endsOpen(u.text)) return [];
+    // A "no" held as a possible answer waits for its final words, even if the question closes.
+    if (stopPhrase(u.text) !== null) return [];
     if (u.revision <= u.planned) return [];
     u.plan = { revision: u.revision, key: u.key };
     u.planned = u.revision;
