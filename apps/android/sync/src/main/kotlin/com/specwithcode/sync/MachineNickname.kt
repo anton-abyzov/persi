@@ -1,5 +1,6 @@
 package com.specwithcode.sync
 
+import com.specwithcode.wire.MachineColor
 import com.specwithcode.wire.MachineNicknameEntry
 import com.specwithcode.wire.WireDates
 
@@ -20,24 +21,85 @@ object MachineNickname {
      * the shared `mergeMachineNicknames`: the newest stamp wins, and equal stamps keep the
      * greater name so every device agrees.
      */
-    fun merge(maps: List<Map<String, MachineNicknameEntry>>): Map<String, String> {
+    fun merge(maps: List<Map<String, MachineNicknameEntry>>): Map<String, String> = mergeEntries(maps).mapValues { it.value.name }
+
+    /**
+     * [merge] with each machine's whole entry. Name and colour each keep their newest stated
+     * value by the stamp it was chosen at, so an entry that states no colour (a rename made on an
+     * older build) takes the newest one another states, and merging again in any order or
+     * grouping gives the same answer.
+     */
+    fun mergeEntries(maps: List<Map<String, MachineNicknameEntry>>): Map<String, MachineNicknameEntry> {
         val merged = LinkedHashMap<String, MachineNicknameEntry>()
         for (map in maps) {
             for ((environmentId, entry) in map) merged[environmentId] = newer(merged[environmentId], entry)
         }
-        return merged.mapValues { it.value.name }
+        return merged
     }
+
+    /** [entries] by name as they are, each with the newer of its own colour and the one [known] holds for its machine. */
+    fun keepingColors(known: Map<String, MachineNicknameEntry>, entries: Map<String, MachineNicknameEntry>): Map<String, MachineNicknameEntry> =
+        entries.mapValues { (id, entry) -> known[id]?.let { withNewestColor(entry, entry, it) } ?: entry }
 
     internal fun newer(current: MachineNicknameEntry?, incoming: MachineNicknameEntry): MachineNicknameEntry {
         current ?: return incoming
-        val difference = stamp(incoming) - stamp(current)
-        if (difference != 0L) return if (difference > 0) incoming else current
+        return withNewestColor(if (nameWins(incoming, current)) incoming else current, current, incoming)
+    }
+
+    private fun withNewestColor(named: MachineNicknameEntry, a: MachineNicknameEntry, b: MachineNicknameEntry): MachineNicknameEntry {
+        val chosen = if (a.color == null || (b.color != null && colorWins(b, a))) b else a
+        val chosenAt = chosen.colorUpdatedAt ?: chosen.updatedAt
+        return named.copy(
+            color = chosen.color,
+            colorUpdatedAt = if (chosen.color == null || chosenAt == named.updatedAt) null else chosenAt,
+        )
+    }
+
+    private fun nameWins(incoming: MachineNicknameEntry, current: MachineNicknameEntry): Boolean {
+        val difference = stamp(incoming.updatedAt) - stamp(current.updatedAt)
+        if (difference != 0L) return difference > 0
         // Kotlin compares strings by UTF-16 code unit, as JavaScript does.
-        return if (current.name < incoming.name) incoming else current
+        return current.name < incoming.name
+    }
+
+    private fun colorWins(incoming: MachineNicknameEntry, current: MachineNicknameEntry): Boolean {
+        val difference = stamp(incoming.colorUpdatedAt ?: incoming.updatedAt) - stamp(current.colorUpdatedAt ?: current.updatedAt)
+        if (difference != 0L) return difference > 0
+        return (incoming.color?.rawValue ?: "") > (current.color?.rawValue ?: "")
+    }
+
+    /**
+     * Every known machine's colour: the one picked for it, else a default from its id, stepping
+     * past colours already taken. Machines with an entry settle first, from the synced entries
+     * alone. Mirrors the shared `assignMachineColors`, so phone and desktop show one machine in
+     * one colour.
+     */
+    fun colors(environmentIds: Iterable<String>, entries: Map<String, MachineNicknameEntry>): Map<String, MachineColor> {
+        val named = entries.keys.sorted()
+        val others = (environmentIds.toSet() - entries.keys).sorted()
+        val colors = LinkedHashMap<String, MachineColor>()
+        for ((id, entry) in entries) entry.color?.let { colors[id] = it }
+        val taken = colors.values.toMutableSet()
+        val all = MachineColor.entries
+        for (id in named + others) {
+            if (colors[id] != null) continue
+            val start = (hash(id).toLong() and 0xffffffffL).rem(all.size).toInt()
+            val color = all.indices.map { all[(start + it) % all.size] }.firstOrNull { it !in taken } ?: all[start]
+            colors[id] = color
+            taken += color
+        }
+        return colors
+    }
+
+    /** FNV-1a over UTF-16 units, as the web hashes a machine id. */
+    private fun hash(id: String): Int {
+        var value = 0x811c9dc5.toInt()
+        for (unit in id) value = (value xor unit.code) * 0x01000193
+        return value
     }
 
     /** Milliseconds, as `Date.parse`; an unreadable stamp loses to any real one. */
-    private fun stamp(entry: MachineNicknameEntry): Long = WireDates.parse(entry.updatedAt)?.toEpochMilli() ?: 0L
+    private fun stamp(updatedAt: String): Long = WireDates.parse(updatedAt)?.toEpochMilli() ?: 0L
 
     /** The machine's nickname, else its label without the owner, else its id. */
     fun resolve(environmentId: String, label: String, nicknames: Map<String, String> = emptyMap()): String =
