@@ -51,7 +51,8 @@ import com.specwithcode.sync.ChatTarget
 /**
  * The wide layout's column, as the iPhone's `NavigationColumn`: beside an open thread it holds the
  * thread's coordinator ([beside]) under a header to switch to the thread list and back, choose
- * the panes, or go back to all projects; otherwise the project list ([sidebar]).
+ * the panes, or go back to all projects. With no thread open it holds the root chat's coordinator
+ * while the screen beside it lists that coordinator's threads. Otherwise the project list ([sidebar]).
  * [threadCoordinator] is the open thread's coordinator whether or not it is shown.
  */
 @Composable
@@ -64,8 +65,10 @@ fun NavigationColumn(
     coordinator: @Composable (ChatTarget) -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
-        if (threadCoordinator != null && !router.showAllProjects) {
-            ColumnHeader(router, state, threadCoordinator, showsCoordinator = beside != null)
+        // Beside a thread, or holding the root chat's coordinator with its threads beside it.
+        val headed = threadCoordinator ?: beside
+        if (headed != null && !router.showAllProjects) {
+            ColumnHeader(router, state, headed, showsCoordinator = beside != null, showsModes = threadCoordinator != null)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (beside != null) {
@@ -81,7 +84,7 @@ fun NavigationColumn(
 }
 
 @Composable
-private fun ColumnHeader(router: RootRouter, state: AppState, coordinator: ChatTarget, showsCoordinator: Boolean) {
+private fun ColumnHeader(router: RootRouter, state: AppState, coordinator: ChatTarget, showsCoordinator: Boolean, showsModes: Boolean) {
     val scope = state.projectOf(coordinator)?.let { state.project(it) }
     val title = if (coordinator is ChatTarget.Aide) "Persi" else scope?.title
     val waiting = scope?.let { project -> state.threads(project.ref).count { it.needsAttention } } ?: 0
@@ -105,7 +108,8 @@ private fun ColumnHeader(router: RootRouter, state: AppState, coordinator: ChatT
                 Text("All projects", style = MaterialTheme.typography.titleMedium, color = Weave.colors.ink, modifier = Modifier.weight(1f).semantics { heading() })
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s1)) {
+        // What the column holds beside an open thread: its coordinator or the thread list.
+        if (showsModes) Row(horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s1)) {
             FilterChip(
                 selected = router.coordinatorBeside,
                 onClick = { router.keepCoordinatorBeside(true) },

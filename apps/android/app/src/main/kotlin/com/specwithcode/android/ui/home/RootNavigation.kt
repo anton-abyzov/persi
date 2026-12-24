@@ -38,8 +38,11 @@ import kotlinx.coroutines.launch
 /** The chat an entry shows, or null for any other screen. */
 fun NavBackStackEntry.chatTarget(): ChatTarget? = if (destination.hasRoute<ChatRoute>()) toRoute<ChatRoute>().target() else null
 
-/** The screen on top as navigation sees it: its chat, the chat under it, and whether Home is the only screen. */
-data class NavPlace(val current: ChatTarget?, val previous: ChatTarget?, val onHome: Boolean, val homeOnly: Boolean, val known: Boolean) {
+/**
+ * The screen on top as navigation sees it: its chat, the chat under it, whether Home is the only
+ * screen, and whether the screen on top sits directly over Home ([overHome]).
+ */
+data class NavPlace(val current: ChatTarget?, val previous: ChatTarget?, val onHome: Boolean, val homeOnly: Boolean, val known: Boolean, val overHome: Boolean = false) {
     /** The chat at the root: the chat under a thread, else the chat on top. */
     val root: ChatTarget? get() = current?.let { RootPlace.of(it, previous).root }
 
@@ -52,7 +55,7 @@ fun rememberNavPlace(nav: NavHostController): NavPlace {
     val top = entry
     val previous = nav.previousBackStackEntry
     val onHome = top?.destination?.hasRoute<HomeRoute>() == true
-    return NavPlace(top?.chatTarget(), previous?.chatTarget(), onHome, onHome && previous == null, top != null)
+    return NavPlace(top?.chatTarget(), previous?.chatTarget(), onHome, onHome && previous == null, top != null, previous?.destination?.hasRoute<HomeRoute>() == true)
 }
 
 /**

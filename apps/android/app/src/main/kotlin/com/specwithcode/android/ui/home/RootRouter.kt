@@ -170,8 +170,11 @@ class RootRouter(
      * What a row, a search result or a new chat opens: a project on the machine picked for it,
      * Persi on the seat the phone talks to. A copy opened by name stays that copy.
      */
-    fun opening(target: ChatTarget, state: AppState): ChatTarget =
-        PersiRouting.onTalkSeat(PersiRouting.remembered(target, state) { defaultCoordinator(it, state) }, state)
+    fun opening(target: ChatTarget, state: AppState): ChatTarget {
+        // A chat opened at the root ends the copy viewed in the column, as the iPhone's `openExact`.
+        if (target !is ChatTarget.Thread) chosenBeside = null
+        return PersiRouting.onTalkSeat(PersiRouting.remembered(target, state) { defaultCoordinator(it, state) }, state)
+    }
 
     /** "New chat": Persi on the seat the phone talks to, else the current project; its composer takes focus once. */
     fun newChat(root: ChatTarget?, state: AppState): ChatTarget? {
@@ -308,12 +311,46 @@ class RootRouter(
         PersiRouting.aideReturnIsHeld(current, chosenBeside, state, holds)
 
     /**
-     * The coordinator the wide column shows beside the open thread ([current]); null shows the
-     * project list. [previous] is the chat the thread was opened over.
+     * The coordinator the wide column shows, as the iPhone's `besideCoordinator`: beside the open
+     * thread ([current]) its coordinator, and with no thread open the root chat's coordinator
+     * ([landingCoordinator]), so it stays put while a thread opens and closes beside it. Null shows
+     * the project list. [previous] is the chat the thread was opened over; [overHome] says the
+     * chat on top sits directly over Home, so it is the root.
      */
-    fun besideCoordinator(current: ChatTarget?, previous: ChatTarget?, state: AppState): ChatTarget? {
+    fun besideCoordinator(current: ChatTarget?, previous: ChatTarget?, state: AppState, overHome: Boolean = false): ChatTarget? {
         if (!coordinatorBeside || showAllProjects) return null
-        return threadCoordinator(current, previous, state)
+        return threadCoordinator(current, previous, state) ?: landingCoordinator(current, overHome, state)
+    }
+
+    /**
+     * With no thread open, the coordinator on screen ([current], directly over Home) moves into the
+     * column, so the screen beside it holds its threads. The copy viewed in the switcher wins.
+     */
+    fun landingCoordinator(current: ChatTarget?, overHome: Boolean, state: AppState): ChatTarget? {
+        if (!overHome || current == null) return null
+        return when (current) {
+            is ChatTarget.Thread -> null
+            is ChatTarget.Project -> {
+                val chosen = chosenBeside
+                if (chosen != null && state.project(current.project)?.contains(chosen) == true) ChatTarget.Project(chosen) else current
+            }
+            is ChatTarget.Aide -> state.project(current.project)?.let { PersiRouting.aideChat(it, chosenBeside, current) } ?: current
+        }
+    }
+
+    /**
+     * The project whose threads the screen beside the column lists while [landingCoordinator] is
+     * in the column; null when the screen shows a chat. Persi's threads for Persi.
+     */
+    fun threadsBeside(current: ChatTarget?, previous: ChatTarget?, state: AppState, overHome: Boolean): ProjectRef? {
+        val beside = besideCoordinator(current, previous, state, overHome) ?: return null
+        landingCoordinator(current, overHome, state) ?: return null
+        val project = when (beside) {
+            is ChatTarget.Aide -> beside.project
+            is ChatTarget.Project -> beside.project
+            is ChatTarget.Thread -> return null
+        }
+        return state.project(project)?.ref ?: project
     }
 
     /** The open thread's coordinator, shown in the column or not. */

@@ -84,7 +84,8 @@ fun ProjectOverviewScreen(
     project: ProjectRef,
     state: AppState,
     host: RowActionHost?,
-    onBack: () -> Unit,
+    /** Null beside the coordinator in the wide column, where the list is a pane with no Back. */
+    onBack: (() -> Unit)?,
     onOpenThread: (ThreadRef) -> Unit,
     /** The machines' message matches for the thread search. */
     searchContent: suspend (String) -> List<com.specwithcode.sync.ThreadContentMatch> = { emptyList() },
@@ -128,8 +129,10 @@ fun ProjectOverviewScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Weave.colors.canvas),
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("overview.back")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    if (onBack != null) {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("overview.back")) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
                     }
                 },
                 title = {

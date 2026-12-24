@@ -372,6 +372,43 @@ class RootRouterTest {
         assertNull(router.besideCoordinator(chat, null, model.value))
     }
 
+    /**
+     * As the iPhone's `landingCoordinator`: on a wide screen with no thread open, the root chat's
+     * coordinator moves into the column and the screen beside it lists its threads.
+     */
+    @Test fun withNoThreadOpenTheRootCoordinatorMovesIntoTheColumn() = runTest {
+        val (model, _) = fixture()
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        router.coldStart(model.value, onHomeOnly = true)
+        val persi = ChatTarget.Aide(studio)
+        assertEquals(persi, router.besideCoordinator(persi, null, model.value, overHome = true))
+        assertEquals(model.value.project(studio)!!.ref, router.threadsBeside(persi, null, model.value, overHome = true))
+        // Not the root: over another screen the column shows the list.
+        assertNull(router.besideCoordinator(persi, null, model.value, overHome = false))
+        // A thread open beside it keeps its own coordinator, and the screen shows the thread.
+        val thread = ChatTarget.Thread(model.threads(studio).first().ref)
+        assertEquals(persi, router.besideCoordinator(thread, persi, model.value))
+        assertNull(router.threadsBeside(thread, persi, model.value, overHome = false))
+        // "Threads" in the column, or all projects, shows the list again.
+        router.showAllProjects = true
+        assertNull(router.threadsBeside(persi, null, model.value, overHome = true))
+    }
+
+    @Test fun theRootProjectCoordinatorInTheColumnUsesTheCopyViewedThere() = runTest {
+        val (model, engine) = fixture(FixtureScenario.Default)
+        val project = model.value.projects.first { it.members.size > 1 && !it.isAutomated }
+        val other = project.members.first { it.ref != project.ref }.ref
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        val root = ChatTarget.Project(project.ref)
+        assertEquals(root, router.besideCoordinator(root, null, model.value, overHome = true))
+        assertEquals(project.ref, router.threadsBeside(root, null, model.value, overHome = true))
+        router.open(CoordinatorDestination.View(other), project.ref, beside = true, model.value, engine)
+        assertEquals(ChatTarget.Project(other), router.besideCoordinator(root, null, model.value, overHome = true))
+        // Opening a chat at the root ends that view.
+        router.opening(root, model.value)
+        assertNull(router.chosenBeside)
+    }
+
     @Test fun theColumnBesideAThreadUsesThePick() = runTest {
         val (model, engine) = fixture(FixtureScenario.Default)
         val project = model.value.projects.first { it.members.size > 1 && !it.isAutomated }
