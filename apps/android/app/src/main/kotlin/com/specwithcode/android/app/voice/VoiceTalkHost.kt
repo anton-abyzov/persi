@@ -123,7 +123,7 @@ interface VoicePlatform {
     fun clipPlayer(): AudioClipPlayer
     fun audio(use: VoiceAudioUse)
 
-    /** The microphone service and its notification, around each turn. */
+    /** The microphone service and its notification, for a turn that opens the microphone; [ended] lets it go. */
     fun began()
     fun phase(phase: VoicePhase, spoken: String?)
     fun ended()
@@ -307,8 +307,10 @@ class VoiceTalkHost(
         )
         // The engine stays connected for the whole turn, with the screen off or the app behind
         // another: leaving the front closes the sockets only once the turn ends.
+        // The microphone service starts only for a turn that opens the microphone; a typed
+        // question keeps the engine hold (added below) without it.
         val turnHooks = VoiceTalk.Hooks(
-            began = { if (!next.isSample) devicePlatform().began() },
+            capture = { if (!next.isSample) devicePlatform().began() },
             phase = { phase, spoken -> if (!next.isSample) devicePlatform().phase(phase, spoken) },
             ended = {
                 if (!next.isSample) devicePlatform().ended()

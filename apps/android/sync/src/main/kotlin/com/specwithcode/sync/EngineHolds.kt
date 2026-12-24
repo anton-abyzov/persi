@@ -93,6 +93,7 @@ class EngineHolds(
             hooks.ended()
             release(VOICE)
         },
+        capture = hooks.capture,
     )
 
     private fun tell(value: Boolean) {

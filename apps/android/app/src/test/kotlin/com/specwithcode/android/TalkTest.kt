@@ -365,4 +365,41 @@ class TalkTest {
         assertFalse(TalkUi(isRunning = true, phase = VoicePhase.Thinking).animatesWaveform)
         assertFalse(TalkUi(isRunning = false, phase = VoicePhase.Listening).animatesWaveform)
     }
+
+    /**
+     * A typed question ("What needs me", "Ask a question") holds the engine but never starts the
+     * microphone service or its notification; a Talk tap starts it before it listens, and the
+     * service and the hold end together.
+     */
+    @Test fun aTypedQuestionHoldsTheEngineButStartsNoMicrophoneService() = runTest {
+        val engine = FixtureEngine(FixtureScenario.Default, aideEnabled = true, scope = backgroundScope)
+        engine.latencyMs = 0
+        engine.streamDelayMs = 0
+        val sessions = MutableStateFlow(AppSession(AppModel(engine), EngineMode.Live, backgroundScope))
+        val platform = FakePlatform()
+        val holds = com.specwithcode.sync.EngineHolds { platform.events += "engine:$it" }
+        val host = VoiceTalkHost(sessions, MemoryPhonePreferences(), backgroundScope, platform = { platform }, now = { testScheduler.currentTime }, holds = holds)
+        host.start()
+        runCurrent()
+        host.askWhatNeedsMe()
+        runCurrent()
+        assertEquals(setOf(com.specwithcode.sync.EngineHolds.VOICE), holds.holds, "the question holds the engine")
+        settle()
+        assertEquals(PersiVoiceController.WHAT_NEEDS_ME, engine.spokenSends.single().text)
+        assertFalse("began" in platform.events, "no microphone service for a typed question: ${platform.events}")
+        assertTrue(holds.holds.isEmpty())
+        platform.events.clear()
+        platform.phrases += "What changed today?"
+        host.talk()
+        settle()
+        assertTrue(platform.events.indexOf("began") in 0 until platform.events.indexOf("listen"))
+        assertTrue(platform.events.indexOf("ended") > platform.events.indexOf("listen"))
+        assertTrue(holds.holds.isEmpty(), "the hold went with the service")
+    }
+
+    /** The notification never says Listening before the turn reports that the microphone is open. */
+    @Test fun theNotificationSaysStartingUntilTheMicrophoneOpens() {
+        assertEquals(VoiceTurnNotice("Persi", VoiceTurnNotice.STARTING, listening = false), VoiceTurnNotice.of(null))
+        assertEquals(VoiceTurnNotice("Persi", "Listening", listening = true), VoiceTurnNotice.of(VoicePhase.Listening))
+    }
 }

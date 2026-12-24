@@ -88,7 +88,7 @@ class VoiceTalkTest {
             runLive = runLive ?: { VoiceTurnStart.LiveOpen.Failed(com.specwithcode.wire.LiveUnavailable.Unsupported) },
             traces = traces,
         )
-        talk.hooks = VoiceTalk.Hooks(began = { events += "began" }, ended = { events += "ended" })
+        talk.hooks = VoiceTalk.Hooks(began = { events += "began" }, ended = { events += "ended" }, capture = { events += "capture" })
         return Parts(talk, engine, listener, speaker, settings, events, model)
     }
 
@@ -335,5 +335,22 @@ class VoiceTalkTest {
         assertTrue(parts.engine.spokenSends.isEmpty(), "nothing was sent after Stop")
         assertTrue(parts.speaker.spoken.isEmpty())
         assertEquals(listOf("began", "ended"), parts.events.filter { it == "began" || it == "ended" })
+    }
+
+    /** A typed question holds the engine but never starts the microphone service; a Talk turn does, before it listens. */
+    @Test fun onlyATurnThatListensStartsTheMicrophoneService() = runTest {
+        val parts = make()
+        backgroundScope.launch { parts.talk.ask(PersiVoiceController.WHAT_NEEDS_ME) }
+        settle()
+        assertEquals(PersiVoiceController.WHAT_NEEDS_ME, parts.engine.spokenSends.single().text)
+        assertEquals(listOf("began", "ended"), parts.events.filter { it == "began" || it == "ended" || it == "capture" })
+        parts.listener.phrases += "Hello"
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        assertEquals(
+            listOf("began", "ended", "began", "capture", "ended"),
+            parts.events.filter { it == "began" || it == "ended" || it == "capture" },
+        )
+        assertEquals(1, parts.listener.listens)
     }
 }

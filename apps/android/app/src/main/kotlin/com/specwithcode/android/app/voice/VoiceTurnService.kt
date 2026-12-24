@@ -28,7 +28,12 @@ data class VoiceTurnNotice(val title: String, val text: String, val listening: B
         const val TITLE = "Persi"
         const val STOP = "Stop"
 
-        fun of(phase: VoicePhase): VoiceTurnNotice = VoiceTurnNotice(TITLE, phase.label, phase == VoicePhase.Listening)
+        /** Said from the service's start until the turn reports its first phase: the microphone is not open yet. */
+        const val STARTING = "Starting"
+
+        /** Null is a turn that has not reported a phase yet: it never says Listening. */
+        fun of(phase: VoicePhase?): VoiceTurnNotice =
+            if (phase == null) VoiceTurnNotice(TITLE, STARTING, listening = false) else VoiceTurnNotice(TITLE, phase.label, phase == VoicePhase.Listening)
     }
 }
 
@@ -88,7 +93,8 @@ class VoiceTurnService : Service() {
         const val CHANNEL_ID = "voice-turn"
         private const val NOTIFICATION_ID = 73101
         private const val ACTION_STOP = "com.specwithcode.android.voice.STOP"
-        private var latest = VoicePhase.Listening
+        /** The turn's last phase; null until it reports one, so the notification never says Listening early. */
+        private var latest: VoicePhase? = null
         private val lifecycle = VoiceServiceLifecycle()
 
         fun ensureChannel(context: Context) {
@@ -102,9 +108,9 @@ class VoiceTurnService : Service() {
             )
         }
 
-        /** A turn began: the service starts, if the microphone is allowed. */
+        /** A turn is opening the microphone: the service starts, if the microphone is allowed. */
         fun begin(context: Context) {
-            latest = VoicePhase.Listening
+            latest = null
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
             ensureChannel(context)
             if (!lifecycle.begin()) {
@@ -119,7 +125,7 @@ class VoiceTurnService : Service() {
         }
 
         /** The turn's phase changed: the notification says so, while the service owns it. */
-        fun update(context: Context, phase: VoicePhase) {
+        fun update(context: Context, phase: VoicePhase?) {
             latest = phase
             if (!lifecycle.postsNotification) return
             try {
@@ -135,7 +141,7 @@ class VoiceTurnService : Service() {
             NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
         }
 
-        private fun notification(context: Context, phase: VoicePhase): Notification {
+        private fun notification(context: Context, phase: VoicePhase?): Notification {
             val notice = VoiceTurnNotice.of(phase)
             val open = PendingIntent.getActivity(
                 context, NOTIFICATION_ID,

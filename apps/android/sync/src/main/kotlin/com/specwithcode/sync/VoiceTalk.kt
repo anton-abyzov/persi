@@ -100,11 +100,16 @@ class VoiceTalk(
     private val liveSupported: Boolean = liveSupported || live != null
     private val now = now
 
-    /** What the app does around a turn: start the microphone service and its notification, then let both go. */
+    /**
+     * What the app does around a turn: [began] at its start (the engine hold), [capture] once the
+     * turn is going to open the microphone (the microphone service and its notification; never
+     * for a typed question), and [ended] when it is over, which lets all of them go together.
+     */
     class Hooks(
         val began: () -> Unit = {},
         val phase: (VoicePhase, String?) -> Unit = { _, _ -> },
         val ended: () -> Unit = {},
+        val capture: () -> Unit = {},
     )
 
     var hooks = Hooks()
@@ -145,6 +150,9 @@ class VoiceTalk(
     /** The question [ask] runs, until its words went; Stop cancels it. */
     private var asking: Job? = null
 
+    /** The running turn opens the microphone, so its microphone service was started. */
+    private var capturing = false
+
     /** The seat that received the turn: the computer whose voice reads the reply. */
     val replyEnvironmentId: String? get() = link?.replyEnvironmentId
 
@@ -171,7 +179,7 @@ class VoiceTalk(
         starting = attempt
         try {
             val voice = controller()
-            begin()
+            begin(capture = true)
             waitForModel()
             if (starting !== attempt) return ""
             turnStart.prepare()
@@ -209,7 +217,8 @@ class VoiceTalk(
         asking = job
         try {
             val voice = controller()
-            begin()
+            // A typed question holds the engine but opens no microphone, so no microphone service.
+            begin(capture = false)
             waitForModel()
             if (starting !== attempt) return
             voice.ask(words) { starting === attempt }
@@ -282,11 +291,15 @@ class VoiceTalk(
         link = null
     }
 
-    private fun begin() {
+    private fun begin(capture: Boolean) {
         val was = isRunning
         settle?.cancel()
         mutableState.update { it.copy(isRunning = true) }
         if (!was) hooks.began()
+        if (capture && !capturing) {
+            capturing = true
+            hooks.capture()
+        }
     }
 
     private suspend fun start(current: () -> Boolean): VoiceTurnStart.Start {
@@ -363,6 +376,7 @@ class VoiceTalk(
         if (isRunning) {
             val phase = controller?.phase ?: VoicePhase.Ready
             controller?.closeTurn()
+            capturing = false
             mutableState.update { it.copy(isRunning = false, phase = phase, live = null) }
             hooks.ended()
         }
