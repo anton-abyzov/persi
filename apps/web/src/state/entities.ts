@@ -14,6 +14,7 @@ import {
 } from "@specweave-studio/client-runtime/state/threads";
 import type { ScopedProjectRef, ScopedThreadRef, ServerConfig } from "@specweave-studio/contracts";
 import { EnvironmentId, type OrchestrationV2ProjectedTurnItem } from "@specweave-studio/contracts";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { useContext } from "react";
 import { SelectedThreadShell, resolveSelectedThreadShell } from "./selectedThreadShell";
@@ -131,6 +132,19 @@ export function useEnvironmentShellLive(environmentId: string | null): boolean {
     environmentId === null
       ? NO_SHELL_LIVE_ATOM
       : environmentShellLiveAtom(EnvironmentId.make(environmentId)),
+  );
+}
+
+const environmentShellLoadedAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.map(environmentShell.stateValueAtom(environmentId), (shell) =>
+    Option.isSome(shell.snapshot),
+  ).pipe(Atom.withLabel(`web-environment-shell-loaded:${environmentId}`)),
+);
+
+/** The machine has sent its chats and projects, live or as they were last known. */
+export function useEnvironmentShellLoaded(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null ? NO_SHELL_LIVE_ATOM : environmentShellLoadedAtom(environmentId),
   );
 }
 

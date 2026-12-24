@@ -40,6 +40,15 @@ export interface EnvironmentShellState {
   readonly error: Option.Option<string>;
 }
 
+/**
+ * A machine's threads, or projects, while its list is live; null until then. The reducer
+ * keeps both lists until one of their rows changes, so a reader of these skips the rest.
+ */
+export const liveShellThreads = (state: EnvironmentShellState) =>
+  state.status === "live" && Option.isSome(state.snapshot) ? state.snapshot.value.threads : null;
+export const liveShellProjects = (state: EnvironmentShellState) =>
+  state.status === "live" && Option.isSome(state.snapshot) ? state.snapshot.value.projects : null;
+
 const EMPTY_SHELL_STATE: EnvironmentShellState = {
   snapshot: Option.none(),
   status: "empty",

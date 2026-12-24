@@ -17,6 +17,7 @@ import {
   type ProjectAction,
 } from "@specweave-studio/shared/projectAttention";
 import { presentThreadShell, threadRunHealth } from "@specweave-studio/client-runtime/state/models";
+import { liveShellThreads } from "@specweave-studio/client-runtime/state/shell";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isProviderNativeSubagentThread,
@@ -25,7 +26,6 @@ import {
   type ThreadId,
   type ProjectId,
 } from "@specweave-studio/contracts";
-import * as Option from "effect/Option";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -322,7 +322,8 @@ function EnvironmentNotifications({
   alertToasts: AlertToastRegistry;
 }) {
   const connected = useNotificationsConnected();
-  const shell = useAtomValue(environmentShell.stateValueAtom(environmentId));
+  // Not the whole shell state, which is new whenever any thread or the cursor moves.
+  const threads = useAtomValue(environmentShell.stateValueAtom(environmentId), liveShellThreads);
   // Who this app is, for the serving machine's choice of notification device.
   const ownEnvironmentId = usePrimaryEnvironmentId();
   const knownEnvironmentIds = useEnvironmentIds();
@@ -339,10 +340,6 @@ function EnvironmentNotifications({
   useLayoutEffect(() => {
     identityOfRef.current = { identityOf, environmentLabel };
   }, [identityOf, environmentLabel]);
-  // The shell reducer keeps the thread list and unchanged thread objects
-  // stable, so this only rescans when a thread actually changed.
-  const threads =
-    shell.status === "live" && Option.isSome(shell.snapshot) ? shell.snapshot.value.threads : null;
   const mode = useClientSettings((settings) => settings.notificationMode);
   const inAppNotificationsEnabled = useClientSettings(
     (settings) => settings.inAppNotificationsEnabled,

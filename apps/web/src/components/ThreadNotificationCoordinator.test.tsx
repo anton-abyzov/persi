@@ -158,10 +158,11 @@ function mockThreadShell() {
 let liveRows: ReturnType<typeof mockThreadShell>[] | undefined;
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => ({
-    status: state.live ? "live" : "disconnected",
-    snapshot: Option.some({ threads: liveRows ?? (state.present ? [mockThreadShell()] : []) }),
-  }),
+  useAtomValue: (_atom: unknown, read: (shell: unknown) => unknown) =>
+    read({
+      status: state.live ? "live" : "disconnected",
+      snapshot: Option.some({ threads: liveRows ?? (state.present ? [mockThreadShell()] : []) }),
+    }),
 }));
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => state.navigate,

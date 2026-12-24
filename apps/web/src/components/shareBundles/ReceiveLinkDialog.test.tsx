@@ -186,7 +186,6 @@ vi.mock("../../state/environments", () => ({
     serverConfig: {},
   }),
 }));
-vi.mock("../../state/shell", () => ({ environmentShell: { stateAtom: () => null } }));
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({ data: { snapshot: { _tag: "Some" } } }),
 }));
@@ -194,7 +193,10 @@ vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => async () => ({ _tag: "Success", value: { matches: [] } }),
 }));
 vi.mock("../../state/projects", () => ({ projectEnvironment: {} }));
-vi.mock("../../state/entities", () => ({ useProjects: () => [] }));
+vi.mock("../../state/entities", () => ({
+  useProjects: () => [],
+  useEnvironmentShellLoaded: () => true,
+}));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("../LazyFeature", () => ({
   FeatureSlot: ({ children }: { children: ReactNode }) => children,
