@@ -819,7 +819,8 @@ internal class SessionHub(private val engine: LiveEngine) {
         val prepared = withContext(engine.engineDispatcher) {
             blockedReason(target, offline = false)?.let { throw SyncError.SendBlocked(it) }
             // Said again, an utterance shows no second "sending" row: the machine may hold the first.
-            val again = utteranceId?.let { !engine.attemptedUtterances.add(it) } ?: false
+            // Keyed as its message id is, so one utterance in another letter case is the same.
+            val again = utteranceId?.let { !engine.attemptedUtterances.add(if (commandId == "utterance-$messageId") messageId else it) } ?: false
             val entry = engine.machines[target.environmentId]
             val descriptor = entry?.status?.descriptor ?: entry?.config?.environment
             // Words said aloud go alone, with where they were said beside them, only to a
@@ -888,14 +889,16 @@ internal class SessionHub(private val engine: LiveEngine) {
             }
         } catch (e: Exception) {
             val error = SyncError.wrap(e)
+            // A cancelled send is not a failure to show: only its row and suggestion are undone.
+            val shown = if (e is CancellationException) null else error.message
             withContext(NonCancellable + engine.engineDispatcher) {
                 prepared.session?.let { session ->
                     session.suggestion.finish(sendId, accepted = false)
-                    session.update { it.copy(promptSuggestion = session.suggestion.visible, lastError = error.message) }
+                    session.update { it.copy(promptSuggestion = session.suggestion.visible, lastError = shown ?: it.lastError) }
                 }
                 (controllers[target] ?: controller)?.let {
                     it.pending.removeAll { p -> p.messageId == messageId }
-                    it.session.update { state -> state.copy(lastError = error.message) }
+                    if (shown != null) it.session.update { state -> state.copy(lastError = shown) }
                     render(it)
                 }
             }
