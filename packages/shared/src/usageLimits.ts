@@ -1047,31 +1047,42 @@ export function sameUsageLimitCommandCoverage(
   return before.size === after.size && [...before].every((driver) => after.has(driver));
 }
 
+const offeringUsageLimits = new WeakMap<ServerProvider, ServerProvider>();
+
+/** The provider with the command in every catalog. One copy per provider, shared by every client. */
+function withUsageLimitsCommand(provider: ServerProvider): ServerProvider {
+  const made = offeringUsageLimits.get(provider);
+  if (made !== undefined) return made;
+  const commands = (items: readonly ServerProviderSlashCommand[]) => [
+    ...items.filter((command) => command.name !== USAGE_LIMITS_COMMAND.name),
+    USAGE_LIMITS_COMMAND,
+  ];
+  const offering: ServerProvider = {
+    ...provider,
+    slashCommands: commands(provider.slashCommands),
+    ...(provider.workspaceSnapshots
+      ? {
+          workspaceSnapshots: provider.workspaceSnapshots.map((snapshot) => ({
+            ...snapshot,
+            slashCommands: commands(snapshot.slashCommands),
+          })),
+        }
+      : {}),
+  };
+  offeringUsageLimits.set(provider, offering);
+  return offering;
+}
+
 /** Advertise on workspace catalogs too, which replace the global command list. */
 export function withUsageLimitsCommands(
   providers: readonly ServerProvider[],
   sources: UsageLimitSourceSnapshots,
 ): ServerProvider[] {
-  return providers.map((provider) => {
-    if (!hasProviderUsageLimits(provider.driver, providers, sources, provider.openModelPreset))
-      return provider;
-    const commands = (items: readonly ServerProviderSlashCommand[]) => [
-      ...items.filter((command) => command.name !== USAGE_LIMITS_COMMAND.name),
-      USAGE_LIMITS_COMMAND,
-    ];
-    return {
-      ...provider,
-      slashCommands: commands(provider.slashCommands),
-      ...(provider.workspaceSnapshots
-        ? {
-            workspaceSnapshots: provider.workspaceSnapshots.map((snapshot) => ({
-              ...snapshot,
-              slashCommands: commands(snapshot.slashCommands),
-            })),
-          }
-        : {}),
-    };
-  });
+  return providers.map((provider) =>
+    hasProviderUsageLimits(provider.driver, providers, sources, provider.openModelPreset)
+      ? withUsageLimitsCommand(provider)
+      : provider,
+  );
 }
 
 /** A point-in-time report; never refreshes or guesses which pooled account serves a turn. */
