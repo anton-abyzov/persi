@@ -1,3 +1,4 @@
+import { ENV, makeDevice, rig, SID } from "./screenShareSession.testkit.ts";
 import {
   SCREEN_SHARE_AUDIT_LIMIT,
   SCREEN_SHARE_COOLDOWN_WINDOW_MS,
@@ -957,4 +958,33 @@ describe("view renewal for an approved device", () => {
     expect(store.touchDeviceGrants("t1", io.now())).toBe(true);
     expect(store.hasUnlockGrant("t1")).toBe(false);
   });
+});
+
+it("refuses a viewer without auditing over a sealed file that temporarily cannot open", async () => {
+  const { io, file } = disk();
+  const original = new ScreenShareStore(io);
+  original.setEnabled(true);
+  original.addGrant(DEVICE);
+  const bytes = file.bytes;
+  let locked = true;
+  let writes = 0;
+  const stored = new ScreenShareStore({
+    ...io,
+    unseal: (data) => {
+      if (locked) throw new Error("temporarily unavailable");
+      return io.unseal(data);
+    },
+    write: () => {
+      writes++;
+    },
+  });
+  const r = rig({ stored, enabled: false });
+  r.sessions.opened(SID, ENV, (await makeDevice()).device);
+  expect(r.closes).toEqual([{ sid: SID, reason: "off" }]);
+  expect(writes).toBe(0);
+  expect(file.bytes).toBe(bytes);
+  locked = false;
+  expect(stored.retryRead()).toBe(true);
+  expect(stored.hasGrant("t1")).toBe(true);
+  expect(stored.audit).toEqual([]);
 });
