@@ -1,0 +1,242 @@
+package com.specwithcode.android
+
+import com.specwithcode.android.app.AppSession
+import com.specwithcode.android.app.EngineMode
+import com.specwithcode.android.app.voice.QuietVoiceSpeaker
+import com.specwithcode.android.app.voice.ScriptedVoiceListener
+import com.specwithcode.android.app.voice.TalkMicrophone
+import com.specwithcode.android.app.voice.TalkUi
+import com.specwithcode.android.app.voice.VoiceAudioRules
+import com.specwithcode.android.app.voice.VoicePlatform
+import com.specwithcode.android.app.voice.VoiceTalkHost
+import com.specwithcode.android.app.voice.VoiceTurnNotice
+import com.specwithcode.android.ui.voice.TalkLabels
+import com.specwithcode.sync.AppModel
+import com.specwithcode.sync.AudioClipPlayer
+import com.specwithcode.sync.FixtureEngine
+import com.specwithcode.sync.FixtureScenario
+import com.specwithcode.sync.MemoryPhonePreferences
+import com.specwithcode.sync.PersiVoiceController
+import com.specwithcode.sync.VoiceAudioUse
+import com.specwithcode.sync.VoiceEngineChoice
+import com.specwithcode.sync.VoiceListener
+import com.specwithcode.sync.VoicePhase
+import com.specwithcode.sync.VoiceSettings
+import com.specwithcode.sync.VoiceSpeaker
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.test.fail
+
+/**
+ * Talk in the app: which parts a turn uses on sample data and on real machines, the microphone
+ * service around each turn, the refused microphone, and the words of the controls and the
+ * notification. A fake platform stands in for the recognizer, the voices and the service.
+ */
+class TalkTest {
+    private class FakePlatform : VoicePlatform {
+        val events = mutableListOf<String>()
+        val phrases = ArrayDeque<String>()
+        val spoken = mutableListOf<String>()
+
+        override fun listener() = object : VoiceListener {
+            override suspend fun listen(locale: String, hints: List<String>): String {
+                events += "listen"
+                return phrases.removeFirstOrNull() ?: ""
+            }
+
+            override fun cancel() {}
+        }
+
+        private val voice = object : VoiceSpeaker {
+            override var onFinish: (() -> Unit)? = null
+            override var onStop: (() -> Unit)? = null
+            override fun speak(text: String) {
+                spoken += text
+                onFinish?.invoke()
+            }
+
+            override fun stop() {}
+        }
+
+        override fun systemVoice() = voice
+        override fun clipPlayer() = object : AudioClipPlayer {
+            override fun play(mp3: ByteArray, onEnd: (Boolean) -> Unit): Boolean = fail("sample computers have no voice of their own")
+            override fun stop() {}
+        }
+
+        override fun audio(use: VoiceAudioUse) {
+            events += "audio:$use"
+        }
+
+        override fun began() {
+            events += "began"
+        }
+
+        override fun phase(phase: VoicePhase, spoken: String?) {
+            events += "phase:${phase.label}"
+        }
+
+        override fun ended() {
+            events += "ended"
+        }
+    }
+
+    private class Setup(val host: VoiceTalkHost, val engine: FixtureEngine, val platform: FakePlatform, val sessions: MutableStateFlow<AppSession>)
+
+    private fun TestScope.setup(sample: Boolean): Setup {
+        val engine = FixtureEngine(FixtureScenario.Default, aideEnabled = true, scope = backgroundScope)
+        engine.latencyMs = 0
+        engine.streamDelayMs = 0
+        val mode = if (sample) EngineMode.Sample(FixtureScenario.Default) else EngineMode.Live
+        val sessions = MutableStateFlow(AppSession(AppModel(engine), mode, backgroundScope))
+        val platform = FakePlatform()
+        val host = VoiceTalkHost(sessions, MemoryPhonePreferences(), backgroundScope, platform = { if (sample) fail("sample data uses no phone parts") else platform }, now = { testScheduler.currentTime })
+        host.start()
+        runCurrent()
+        return Setup(host, engine, platform, sessions)
+    }
+
+    private fun TestScope.settle() {
+        advanceTimeBy(30_000)
+        runCurrent()
+    }
+
+    @Test fun sampleDataHearsTheScriptedWordsWithoutAMicrophone() = runTest {
+        val setup = setup(sample = true)
+        assertTrue(setup.host.ui.value.available)
+        assertFalse(setup.host.needsMicrophone, "sample data asks for no microphone")
+        setup.host.talk()
+        runCurrent()
+        assertTrue(setup.host.ui.value.isRunning)
+        settle()
+        assertEquals(PersiVoiceController.FIXTURE_WORDS, setup.engine.spokenSends.single().text)
+        assertFalse(setup.host.ui.value.isRunning)
+        assertEquals("", setup.host.ui.value.phaseLabel)
+    }
+
+    @Test fun realMachinesUseThePhonesPartsAndTheServiceAroundEachTurn() = runTest {
+        val setup = setup(sample = false)
+        assertTrue(setup.host.needsMicrophone)
+        setup.platform.phrases += "What changed today?"
+        setup.host.talk()
+        settle()
+        assertEquals("What changed today?", setup.engine.spokenSends.single().text)
+        val events = setup.platform.events
+        assertEquals(1, events.count { it == "began" })
+        assertEquals(1, events.count { it == "ended" })
+        assertTrue(events.indexOf("began") < events.indexOf("listen"))
+        assertTrue("phase:Listening" in events && "phase:Thinking" in events)
+        assertEquals("audio:Idle", events.last { it.startsWith("audio:") }, "the audio focus is given back")
+        // The sample computer has no voice of its own: the phone's voice read the reply once.
+        assertEquals(1, setup.platform.spoken.size)
+    }
+
+    @Test fun whatNeedsMeAsksWithoutListening() = runTest {
+        val setup = setup(sample = false)
+        setup.host.askWhatNeedsMe()
+        settle()
+        assertEquals(PersiVoiceController.WHAT_NEEDS_ME, setup.engine.spokenSends.single().text)
+        assertFalse("listen" in setup.platform.events)
+    }
+
+    @Test fun aRefusedMicrophoneSaysSoBesideTalkUntilTheNextTap() = runTest {
+        val setup = setup(sample = false)
+        setup.host.microphoneDenied()
+        runCurrent()
+        assertEquals(TalkMicrophone.DENIED, setup.host.ui.value.notice)
+        setup.host.dismissNotice()
+        runCurrent()
+        assertNull(setup.host.ui.value.notice)
+        setup.host.microphoneDenied()
+        setup.host.talk()
+        runCurrent()
+        assertNull(setup.host.ui.value.notice)
+        setup.host.stop()
+        settle()
+    }
+
+    @Test fun leavingSampleDataEndsTheTurn() = runTest {
+        val setup = setup(sample = true)
+        backgroundScope.launch { setup.host.talk() }
+        runCurrent()
+        assertTrue(setup.host.ui.value.isRunning)
+        val engine = FixtureEngine(FixtureScenario.Empty, aideEnabled = false, scope = backgroundScope)
+        setup.sessions.value = AppSession(AppModel(engine), EngineMode.Sample(FixtureScenario.Empty), backgroundScope)
+        settle()
+        assertFalse(setup.host.ui.value.isRunning)
+        assertTrue(setup.engine.spokenSends.isEmpty(), "the stopped turn sent nothing")
+        assertFalse(setup.host.ui.value.available, "no Persi in the new session")
+    }
+
+    @Test fun choosingAVoiceIsKeptAndShownInTheMenu() = runTest {
+        val setup = setup(sample = false)
+        val preferences = MemoryPhonePreferences()
+        val settings = VoiceSettings(preferences)
+        settings.engine = VoiceEngineChoice.GptLive
+        settings.apply(com.specwithcode.sync.FixtureVoice.status)
+        val ui = VoiceTalkHost.ui(available = true, turn = com.specwithcode.sync.VoiceTalkState(substitute = "Cedar"), settings = settings, notice = null)
+        assertTrue(ui.showsVoiceMenu)
+        assertEquals("Marin", ui.voiceLabel)
+        assertEquals("gpt:marin", ui.chosenVoiceId, "the computer's default shows as chosen")
+        assertEquals(listOf("ElevenLabs", "GPT-Live"), ui.voiceGroups.map { it.title })
+        setup.host.chooseVoice("gpt:cedar")
+        runCurrent()
+        assertEquals("gpt:cedar", setup.host.ui.value.chosenVoiceId)
+    }
+
+    @Test fun theControlsAndTheNotificationSayWhatTheTurnDoes() {
+        assertEquals("Talk live with Persi", TalkLabels.composer(isRunning = false))
+        assertEquals("End live talk", TalkLabels.composer(isRunning = true))
+        assertEquals("Talk to Persi", TalkLabels.TALK)
+        assertEquals("Thinking", TalkUi(isRunning = true, phase = VoicePhase.Thinking).phaseLabel)
+        assertEquals("", TalkUi(isRunning = false, phase = VoicePhase.NeedsYou).phaseLabel)
+        assertEquals(VoiceTurnNotice("Persi", "Listening", listening = true), VoiceTurnNotice.of(VoicePhase.Listening))
+        assertEquals(VoiceTurnNotice("Persi", "Needs you", listening = false), VoiceTurnNotice.of(VoicePhase.NeedsYou))
+        assertEquals("Stop", VoiceTurnNotice.STOP)
+        assertTrue(TalkMicrophone.asksFirst(needsMicrophone = true, granted = false))
+        assertFalse(TalkMicrophone.asksFirst(needsMicrophone = true, granted = true))
+        assertFalse(TalkMicrophone.asksFirst(needsMicrophone = false, granted = false))
+        assertFalse(VoiceAudioRules.holdsFocus(VoiceAudioUse.Idle))
+        assertTrue(VoiceAudioUse.entries.filter { it != VoiceAudioUse.Idle }.all(VoiceAudioRules::holdsFocus))
+        // The welcome says what Talk adds, in the iPhone's words.
+        assertEquals(
+            "Talk to Persi, follow your projects and answer approvals while you're away from your desk.",
+            com.specwithcode.android.ui.welcome.WELCOME_TALK_LINE,
+        )
+    }
+
+    @Test fun sampleVoicesHearScriptedWordsAndFinishAfterAMoment() = runTest {
+        val listener = ScriptedVoiceListener("What needs me?")
+        var heard: String? = null
+        launch { heard = listener.listen("en-US", emptyList()) }
+        advanceTimeBy(301)
+        assertEquals("What needs me?", heard)
+        launch { heard = listener.listen("en-US", emptyList()) }
+        runCurrent()
+        listener.cancel()
+        runCurrent()
+        assertEquals("", heard, "a cancel hears nothing")
+        val speaker = QuietVoiceSpeaker(this)
+        var finished = 0
+        var stopped = 0
+        speaker.onFinish = { finished += 1 }
+        speaker.onStop = { stopped += 1 }
+        speaker.speak("Hello")
+        advanceTimeBy(801)
+        assertEquals(1, finished)
+        speaker.speak("Again")
+        speaker.stop()
+        advanceTimeBy(1_000)
+        assertEquals(1, finished)
+        assertEquals(1, stopped)
+    }
+}
