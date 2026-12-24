@@ -17,8 +17,12 @@ import * as DateTime from "effect/DateTime";
 import { useMemo } from "react";
 
 import { useThreadShellsForProjectRefs } from "../state/entities";
+import { HostIds } from "./threadRows";
 import { shortMachineName } from "./shellModel";
 import { subagentDescendants } from "./threadSubagents";
+
+const NO_THREADS: ReadonlyArray<EnvironmentThreadShell> = [];
+const NONE_WAITING: ReadonlyArray<AccessWaitingThread> = [];
 
 export interface AccessWaitingThread {
   readonly thread: EnvironmentThreadShell;
@@ -61,15 +65,13 @@ export function remoteWorkerThreads(
     Pick<StudioFleetRemoteWorker, "environmentId" | "remoteThreadId" | "state">
   >,
 ): ReadonlyArray<EnvironmentThreadShell> {
-  const wanted = new Set(
-    workers.flatMap((worker) =>
-      worker.remoteThreadId === null || worker.state === "disposed"
-        ? []
-        : [`${worker.environmentId}:${worker.remoteThreadId}`],
-    ),
-  );
-  if (wanted.size === 0) return [];
-  return shells.filter((shell) => wanted.has(`${shell.environmentId}:${shell.id}`));
+  const wanted = new HostIds();
+  for (const worker of workers) {
+    if (worker.remoteThreadId === null || worker.state === "disposed") continue;
+    wanted.add(worker.environmentId, worker.remoteThreadId);
+  }
+  if (wanted.empty) return NO_THREADS;
+  return shells.filter((shell) => wanted.has(shell.environmentId, shell.id));
 }
 
 /**
@@ -127,6 +129,9 @@ export function accessWaitingWithSubagents(
   coordinatorIds: ReadonlySet<string>,
   machineOf: (thread: EnvironmentThreadShell) => string | null,
 ): ReadonlyArray<AccessWaitingThread> {
+  // Hardly any thread asks for access: do not walk every subagent to find none.
+  const asks = (thread: EnvironmentThreadShell) => pendingAccessRequest(thread) !== null;
+  if (!threads.some(asks) && !shells.some(asks)) return NONE_WAITING;
   const workers = new Map<string, EnvironmentThreadShell>();
   const expanded = threads.flatMap((thread) => [
     thread,
@@ -148,13 +153,17 @@ export function useAccessWaitingThreads(
   machineNames: (environmentId: string, fallbackLabel?: string | null) => string,
 ): ReadonlyArray<AccessWaitingThread> {
   // Nested subagents live in their worker's project, on its machine.
-  const refsKey = [
-    ...new Set(
-      [...workers, ...remoteWorkers].map(
-        (thread) => `${thread.environmentId}\n${thread.projectId}`,
-      ),
-    ),
-  ].join("\t");
+  const refsKey = useMemo(() => {
+    const listed = new HostIds();
+    const keys: string[] = [];
+    for (const list of [workers, remoteWorkers])
+      for (const { environmentId, projectId } of list) {
+        if (listed.has(environmentId, projectId)) continue;
+        listed.add(environmentId, projectId);
+        keys.push(`${environmentId}\n${projectId}`);
+      }
+    return keys.join("\t");
+  }, [workers, remoteWorkers]);
   const refs = useMemo(
     () =>
       refsKey === ""

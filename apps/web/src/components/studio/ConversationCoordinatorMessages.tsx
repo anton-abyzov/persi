@@ -19,6 +19,7 @@ import {
   repliesTo,
   rowMessages,
 } from "../../studio/coordinatorMessages";
+import { HostIds } from "../../studio/threadRows";
 import { useCoordinatorMessages } from "../../studio/useCoordinatorMessages";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { viewerIso } from "../../viewerDate";
@@ -72,31 +73,21 @@ export function useConversationCoordinatorMessages(
   );
   // Collect only threads actually referenced by coordinator message chips so large
   // projects never serialize thousands of unrelated thread statuses on every render.
-  const referencedThreadKeys = useMemo(() => {
-    if (list.length === 0) return null;
-    const keys = new Set<string>();
-    for (const message of list) {
-      for (const ref of message.refs) {
-        if (ref.kind === "thread") {
-          keys.add(`${ref.environmentId}:${ref.threadId}`);
-        }
-      }
-    }
-    return keys.size > 0 ? keys : null;
+  const referencedThreads = useMemo(() => {
+    const referenced = new HostIds();
+    for (const message of list)
+      for (const ref of message.refs)
+        if (ref.kind === "thread") referenced.add(ref.environmentId, ref.threadId);
+    return referenced;
   }, [list]);
-  const statusKey =
-    referencedThreadKeys === null
-      ? ""
-      : (() => {
-          const lines: string[] = [];
-          for (const thread of threads) {
-            const key = `${thread.environmentId}:${thread.id}`;
-            if (referencedThreadKeys.has(key)) {
-              lines.push(`${key}=${thread.runtime?.status ?? ""}`);
-            }
-          }
-          return lines.join("\n");
-        })();
+  const statusKey = useMemo(() => {
+    if (referencedThreads.empty) return "";
+    const lines: string[] = [];
+    for (const thread of threads)
+      if (referencedThreads.has(thread.environmentId, thread.id))
+        lines.push(`${thread.environmentId}:${thread.id}=${thread.runtime?.status ?? ""}`);
+    return lines.join("\n");
+  }, [referencedThreads, threads]);
   const threadStatus = useMemo(() => {
     if (statusKey === "") {
       return () => null;
