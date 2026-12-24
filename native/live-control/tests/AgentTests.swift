@@ -4359,9 +4359,40 @@ struct AgentTests {
   /// TEST_LABEL_SKIPS of testRuns.ts.
   static let testSkips = ["test-explorer-tree", "xterm"]
 
+  /// A native leaf precedes Electron's web area in both the cold and published trees.
+  /// macOS can reject index zero for an empty array even when its count is readable.
+  static func electronChildren() {
+    let leaf = LabelNode("AXButton")
+    let cold = LabelNode("AXWindow", [leaf, LabelNode("AXWebArea")])
+    let warm = LabelNode("AXWindow", [leaf, LabelNode("AXWebArea", [LabelNode("AXGroup")])])
+    func probe(_ root: LabelNode, count: Int? = 0, error: AXError = .illegalArgument) -> AgentFound {
+      AgentLabels.webContent(root, role: { .value($0.role as CFString) }, children: { node, limit in
+        guard let children = node.children else { return nil }
+        if children.isEmpty {
+          return AgentAX.childList(error, values: nil, count: { count })
+        }
+        return AgentAX.childList(.success, values: Array(children.prefix(limit))) {
+          fatalError("a successful range needs no count")
+        }
+      }, expired: { false })
+    }
+    let start = AgentElectronAccess.step(mine: nil) {
+      AgentElectronAccess.probe { _ in probe(cold) }
+    }
+    expect(start == .set, "a confirmed empty AXChildren must not prevent Electron activation")
+    expect(probe(warm) == .found, "a published web area is reachable past the empty button")
+    expect(AgentElectronAccess.step(mine: nil) { probe(warm) } == .leave,
+           "another client's published tree stays untouched")
+    for failed in [probe(cold, count: nil), probe(cold, count: 1), probe(cold, error: .cannotComplete)] {
+      expect(failed == .unknown && AgentElectronAccess.step(mine: nil) { failed } == .leave,
+             "an unreadable or nonempty list never proves it is safe to switch")
+    }
+  }
+
   /// Capabilities `labels` and `chords`: the wire mirrors, the walk over a window shaped after VS
   /// Code's (a failing test run), and when the second stroke of a chord may post.
   @MainActor static func labelsAndChords(_ folder: String) {
+    electronChildren()
     let protocolText = source(folder, "protocol.ts")
     let numbers: [(String, Int)] = [
       ("LIVE_AGENT_MAX_LABEL_MARKS", AgentWire.maxLabelMarks), ("LIVE_AGENT_MAX_LABEL_FLAGS", AgentWire.maxLabelFlags),
