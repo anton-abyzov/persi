@@ -1,10 +1,9 @@
 import { useT, useTx } from "../../../i18n";
-import { aggregateProjectAttention } from "@specweave-studio/client-runtime/state/projectAttention";
 import {
-  useAttentionMembers,
-  projectAttentionRoots,
-  expandAttentionProjects,
-} from "../../../studio/useProjectAttention";
+  attentionByProjectOf,
+  attentionMembersByProject,
+} from "../../../studio/projectAttentionScope";
+import { useAttentionMembers } from "../../../studio/useProjectAttention";
 import { usePublishRemoteWorkerLaunchers } from "../../../studio/remoteWorkerLaunchers";
 import { useAttentionRaise } from "../../../studio/attentionRaise";
 import { firstNeedsYouTarget } from "../../../studio/firstNeedsYouTarget";
@@ -119,6 +118,7 @@ import {
   groupNotificationLevel,
 } from "../../../studio/projectListVisibility";
 import { useProjectLinkSuggestions } from "./useProjectLinkSuggestions";
+import { useQuotaBoostProjects } from "./useQuotaBoostProjects";
 import {
   projectShowsWaitingCount,
   type ProjectNotificationLevel,
@@ -157,6 +157,7 @@ import { requestThreadMove } from "../../ThreadMoveDialog";
 import { threadMoveBlockedReason } from "../../threadMove.logic";
 import { useProjectPaneThreadParam } from "../../../studio/useProjectPaneThreadParam";
 import {
+  askedOncePerThread,
   buildChatGroups,
   CHAT_ACTIVITY_FILTERS,
   CHAT_GROUPINGS,
@@ -427,27 +428,13 @@ export default function StudioSidebar() {
   // Alerts read the remote worker launchers from here instead of polling their own.
   usePublishRemoteWorkerLaunchers("sidebar", attentionMembers);
   const raisesAttention = useAttentionRaise();
+  const membersByProject = useMemo(
+    () => attentionMembersByProject(projectGroups, attentionScopes, attentionMembers),
+    [projectGroups, attentionScopes, attentionMembers],
+  );
   const attentionByProject = useMemo(
-    () =>
-      new Map(
-        projectGroups.map((group) => {
-          const members = attentionMembers.filter((member) =>
-            expandAttentionProjects(attentionScopes.get(group.projectKey) ?? []).some(
-              (p) => p.environmentId === member.environmentId && p.id === member.projectId,
-            ),
-          );
-          return [
-            group.projectKey,
-            aggregateProjectAttention({
-              members,
-              roots: projectAttentionRoots(threads, members),
-              threads,
-              raises: raisesAttention,
-            }),
-          ];
-        }),
-      ),
-    [projectGroups, attentionScopes, attentionMembers, threads, raisesAttention],
+    () => attentionByProjectOf(membersByProject, threads, raisesAttention),
+    [membersByProject, threads, raisesAttention],
   );
   const waitingByProject = useMemo(
     () => new Map([...attentionByProject].map(([key, attention]) => [key, attention.count])),
@@ -513,9 +500,23 @@ export default function StudioSidebar() {
       }),
     [isStandaloneChat, projectByMember, threadByKey, tx],
   );
+  // Threads a project started open from its project row, not from the chat list.
+  const isProjectThread = useMemo(
+    () =>
+      askedOncePerThread((thread) => {
+        if (requestedBy(thread)?.group !== undefined) return true;
+        const group = projectByMember.get(`${thread.environmentId}:${thread.projectId}`);
+        return isProjectOwnedChat(thread, group, {
+          displayedCheckout: group ? displayedCheckouts.get(group.projectKey) : undefined,
+          lookup: (threadId) => threadByKey.get(`${thread.environmentId}:${threadId}`),
+        });
+      }),
+    [displayedCheckouts, projectByMember, requestedBy, threadByKey],
+  );
   const chatGroupInput = useMemo(
     () => ({
       now,
+      isProjectThread,
       projectLabel: (thread: EnvironmentThreadShell) =>
         requestedBy(thread)?.label ??
         projectByMember.get(`${thread.environmentId}:${thread.projectId}`)?.displayName ??
@@ -524,17 +525,8 @@ export default function StudioSidebar() {
         const location = locateChat(thread);
         return { id: location.executionMachineId, label: location.label.split(" → ").at(-1)! };
       },
-      // Threads a project started open from its project row, not from the chat list.
-      isProjectThread: (thread: EnvironmentThreadShell) => {
-        if (requestedBy(thread)?.group !== undefined) return true;
-        const group = projectByMember.get(`${thread.environmentId}:${thread.projectId}`);
-        return isProjectOwnedChat(thread, group, {
-          displayedCheckout: group ? displayedCheckouts.get(group.projectKey) : undefined,
-          lookup: (threadId) => threadByKey.get(`${thread.environmentId}:${threadId}`),
-        });
-      },
     }),
-    [displayedCheckouts, locateChat, now, projectByMember, requestedBy, threadByKey],
+    [isProjectThread, locateChat, now, projectByMember, requestedBy],
   );
   // Every chat the list could show whatever its status and activity filters say, so the
   // column and the machine choices hold still while those filters change.
@@ -943,12 +935,7 @@ export default function StudioSidebar() {
   );
   const arranged = { pinned: ordered.pinned, unpinned: localCopiesFirst(ordered.unpinned) };
   const codeProjects = [...arranged.pinned, ...arranged.unpinned];
-  // What "use it until it resets" can cover: each listed project, on every machine.
-  const boostProjects = codeProjects.map((group) => ({
-    name: displayNameOf(group, displayedCheckouts.get(group.projectKey)),
-    ids: [...new Set([group.id, ...(group.memberProjectRefs ?? []).map((ref) => ref.projectId)])],
-    modelSelection: group.defaultModelSelection ?? null,
-  }));
+  const boostProjects = useQuotaBoostProjects(codeProjects, displayedCheckouts);
   // A row with no copy here names its machine in a colored chip; its hint does not repeat it.
   const nameHints = sameNameHints(
     codeProjects,

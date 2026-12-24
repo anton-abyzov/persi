@@ -406,6 +406,18 @@ export function threadGroupHeading(group: string): string {
 
 const STATUS_GROUP_ORDER: readonly ProjectThreadGroup[] = PROJECT_THREAD_GROUPS;
 
+/** `ask`, with its answer kept for each thread: several lists ask about the same threads. */
+export function askedOncePerThread(
+  ask: (thread: EnvironmentThreadShell) => boolean,
+): (thread: EnvironmentThreadShell) => boolean {
+  const answers = new Map<EnvironmentThreadShell, boolean>();
+  return (thread) => {
+    let answer = answers.get(thread);
+    if (answer === undefined) answers.set(thread, (answer = ask(thread)));
+    return answer;
+  };
+}
+
 /**
  * The sidebar's chats: live sessions that are not an orchestrator, narrowed by
  * the saved filter, sorted, then cut into the chosen groups. A group with no
