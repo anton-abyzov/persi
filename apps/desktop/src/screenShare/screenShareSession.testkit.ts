@@ -80,6 +80,7 @@ export const frame = (digest: string): ScreenShareGrab => ({
 });
 
 export function rig(options?: {
+  readonly stored?: ScreenShareStore;
   readonly enabled?: boolean;
   readonly supported?: boolean;
   /** 1519: the machine can be controlled (helper here, Accessibility on). */
@@ -119,7 +120,7 @@ export function rig(options?: {
     unseal: (bytes) => decoder.decode(bytes),
     now: () => now,
   };
-  const store = new ScreenShareStore(io);
+  const store = options?.stored ?? new ScreenShareStore(io);
   if (options?.enabled !== false) store.setEnabled(true);
 
   const events: Array<string> = [];

@@ -588,7 +588,11 @@ export type ScreenControlStart =
    * `exited`, on a failure after the process was spawned (1519 security review round 3): settles
    * once that process really exited. Until then it is waited on like any other helper's exit.
    */
-  | { readonly kind: "unavailable"; readonly exited?: Promise<void> };
+  | {
+      readonly kind: "unavailable";
+      readonly why?: "live_control_busy";
+      readonly exited?: Promise<void>;
+    };
 
 /** Every `UnlockReason`, so a helper's reason is read only when this app knows it. */
 const UNLOCK_REASONS = {

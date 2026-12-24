@@ -18,6 +18,20 @@ Screen sharing is off on every machine until a person turns it on at that machin
 There is no way to turn it on from another machine, from a thread, or from a settings file.
 Turning it off needs no authentication and ends a session that is running.
 
+## Before you travel
+
+Set up each device while someone is at the Mac. In the installed Persi app, verify the machine link, then request a view. At the unlocked Mac, choose **Always allow** and complete the code check. Request control from that same device. At the Mac, choose **Always allow** with **Can unlock** checked and authenticate. If control is already allowed, you can enable **Can unlock** for that device in Settings > Machines > Screen sharing. If control expired, request it again while the Mac is unlocked.
+
+Open **Ready while away** under that device on the Mac. The checks are read-only and stay on the Mac. An unknown result means Persi could not verify the setting. Check it locally before leaving.
+
+- **Sharing and storage.** Keep Persi running and connected with sharing on. It must be able to read and save grants. If a file cannot be opened, Persi preserves a sealed copy when possible. Try reopening Persi before turning sharing on again. If the file still cannot be read, authenticated setup can start a fresh list.
+- **Permissions and helper.** Allow Screen Recording and Accessibility in System Settings. Reopen Persi if macOS asks. The installed helper must support lock-screen control.
+- **Link and dates.** Check the device link and the end dates for viewing, control and unlocking. The earliest date limits unattended access. Each view admitted by a saved grant from the linked desktop app renews existing control and unlock permissions for 30 days, even if control never starts. Browser views do not renew them. Expired permissions require fresh approval. A warning appears with less than 7 days left. The viewing app keeps the last confirmed end date and check time locally for the machine list. Reconnect to check for changes. Remove revokes the device’s grants.
+- **Last unlock.** Lock the Mac and use the other device’s Unlock panel. Enter the Mac login password there. Persi does not save it. Confirm you can control the desktop, end the session and check that the Mac locks again. Repeat after changing grants.
+- **Updates.** Check the app and service separately. Resolve failures or holds and let pending work finish if an update is waiting for quiet. Test again after installation.
+- **Power and sleep.** Connect AC power, keep the lid open on a laptop and prevent automatic system sleep on AC. Check that Persi opens at sign-in and that automatic logout will not end the session. The display can sleep. Require the password immediately after locking.
+- **Restarts.** Check when automatic macOS installs could restart the Mac. Arrange local help after a restart. Persi cannot unlock FileVault before startup, sign in at the login window or switch users. Leave FileVault enabled.
+
 ## Set up a Mac from another device
 
 Only a person at the Mac can turn sharing on and grant macOS permissions. Another device can see
@@ -195,7 +209,7 @@ long, and how it was allowed or why it was refused. Pictures are never kept.
 When the Mac offers control, a live view shows **Request control**. The Mac then shows "Work
 laptop (ID 7F3A) wants to control this Mac" with **Deny** and **Always allow control**. Always
 allow asks for Touch ID or the account password at the Mac. After that the device can control the
-Mac with nobody there, until 30 days after it last did. Allowing a device to view never lets it
+Mac with nobody there, until 30 days after its last control session or approved view from the linked app. Allowing a device to view never lets it
 control, and a control grant never lets a device view without the view rules above. Removing a
 device in Settings removes both.
 

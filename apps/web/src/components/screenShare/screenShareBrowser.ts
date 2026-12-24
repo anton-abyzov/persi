@@ -296,16 +296,21 @@ const announceFrom = (
 export const browserScreenViewerDeps = (
   environmentId: EnvironmentId,
   onAnnounce?: (result: ScreenShareViewerAnnounce) => void,
+  identify?: (thumbprint: string) => void,
 ): Pick<
   ScreenViewerDeps,
   "environmentId" | "open" | "deviceKey" | "announce" | "pins" | "now" | "every"
 > => {
   const announce = announceFrom(environmentId, onAnnounce);
-  return { ...(announce === undefined ? {} : { announce }), ...viewerDeps(environmentId) };
+  return {
+    ...(announce === undefined ? {} : { announce }),
+    ...viewerDeps(environmentId, identify),
+  };
 };
 
 const viewerDeps = (
   environmentId: EnvironmentId,
+  identify?: (thumbprint: string) => void,
 ): Pick<ScreenViewerDeps, "environmentId" | "open" | "deviceKey" | "pins" | "now" | "every"> => ({
   environmentId,
   open: async () => {
@@ -316,6 +321,7 @@ const viewerDeps = (
   },
   deviceKey: async () => {
     const key = await Effect.runPromise(readStoredBrowserDpopKey());
+    if (key) identify?.(key.thumbprint);
     return key === null
       ? null
       : { publicJwk: key.publicJwk, sign: (data) => signBytesWithDeviceKey(key, data) };

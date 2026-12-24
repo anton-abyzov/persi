@@ -5,6 +5,82 @@ import type { Messages } from "./en";
  * fallback. Both machine nouns (Mac, poste) are masculine and take "ce".
  */
 export const fr: Messages = {
+  "Check that Persi opens at sign-in.": "Vérifiez que Persi s’ouvre à la connexion.",
+  "Keep the lid open if this Mac has one.": "Si ce Mac a un capot, laissez-le ouvert.",
+  "Check whether macOS logs you out after inactivity.":
+    "Vérifiez si macOS ferme votre session en cas d’inactivité.",
+  "Caps Lock is on at {machine}.": "Le verrouillage des majuscules est activé sur {machine}.",
+  "Someone at {machine} must unlock it and allow this device to view the screen.":
+    "Quelqu’un doit déverrouiller {machine} sur place et autoriser cet appareil à voir l’écran.",
+  "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
+    "Le contrôle de {machine} depuis cet appareil a expiré. Une fois {machine} déverrouillé sur place, demandez le contrôle ici et choisissez sur place Toujours autoriser en cochant Peut déverrouiller.",
+  "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":
+    "Quelqu’un doit déverrouiller {machine} sur place et activer Peut déverrouiller pour cet appareil dans les réglages du partage d’écran.",
+  "Someone at {machine} must unlock it and verify this device’s link.":
+    "Quelqu’un doit déverrouiller {machine} sur place et vérifier la liaison de cet appareil.",
+  "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.":
+    "Utilisez l’application de bureau Persi. Quelqu’un doit déverrouiller {machine} sur place et approuver cet appareil.",
+  "Someone at {machine} must unlock it and check this device in Settings > Machines > Screen sharing.":
+    "Quelqu’un doit déverrouiller {machine} sur place et vérifier cet appareil dans Réglages > Machines > Partage d’écran.",
+  "Someone at {machine} must unlock it and approve control.":
+    "Quelqu’un doit déverrouiller {machine} sur place et autoriser le contrôle.",
+  "Someone must unlock this screen at {machine}.":
+    "Il faut déverrouiller cet écran directement sur {machine}.",
+  "Wait for {machine} to lock again, then retry.":
+    "Attendez que {machine} se verrouille à nouveau, puis réessayez.",
+  "Someone at {machine} must check the control helper.":
+    "Quelqu’un doit vérifier l’utilitaire de contrôle sur {machine}.",
+  "Control of {machine} is busy. Try again shortly.":
+    "Le contrôle de {machine} est occupé. Réessayez dans un instant.",
+  "Someone at {machine} must restore write access to the screen sharing file.":
+    "Quelqu’un doit rétablir sur {machine} l’accès en écriture au fichier du partage d’écran.",
+  "Reconnect in the Persi desktop app to request lock-screen access to {machine}.":
+    "Reconnectez-vous dans l’application de bureau Persi pour demander l’accès à l’écran verrouillé de {machine}.",
+  "Remote unlock of {machine} works until {date}":
+    "Déverrouillage à distance de {machine} possible jusqu’au {date}",
+  "Less than 7 days left.": "Il reste moins de 7 jours.",
+  "Keep screen sharing on and Persi connected.":
+    "Gardez le partage d’écran actif et Persi connecté.",
+  "Check that sharing settings can be read and saved.":
+    "Vérifiez que les réglages de partage sont accessibles en lecture et en écriture.",
+  "Allow Screen Recording for Persi.": "Autorisez l’enregistrement de l’écran pour Persi.",
+  "Allow Persi in {permission}.": "Autorisez Persi dans {permission}.",
+  "Check lock screen support in the installed app.":
+    "Vérifiez que l’app installée prend en charge l’écran verrouillé.",
+  "Verify the link to {device}.": "Vérifiez le lien avec {device}.",
+  "Always allow viewing from {device}.": "Autorisez toujours l’affichage depuis {device}.",
+  "Always allow control from {device}.": "Autorisez toujours le contrôle depuis {device}.",
+  "Turn on Can unlock for {device}.": "Activez « Peut déverrouiller » pour {device}.",
+  "Lock this Mac and test unlocking from {device}.":
+    "Verrouillez ce Mac et testez le déverrouillage depuis {device}.",
+  "Check for Persi app updates.": "Recherchez les mises à jour de l’app Persi.",
+  "Check for Persi service updates.": "Recherchez les mises à jour du service Persi.",
+  "Keep this Mac plugged in.": "Gardez ce Mac branché au secteur.",
+  "Prevent automatic sleep on AC power.": "Empêchez la mise en veille automatique sur secteur.",
+  "Plan for local sign-in after a FileVault restart.":
+    "Prévoyez une connexion sur place après un redémarrage avec FileVault.",
+  "Check when macOS updates can restart this Mac.":
+    "Vérifiez quand les mises à jour de macOS peuvent redémarrer ce Mac.",
+  "Require a password immediately after locking.": "Exigez un mot de passe dès le verrouillage.",
+  "Up to date": "À jour",
+  Held: "Suspendu",
+  Failed: "Échec",
+  "Waiting for quiet": "En attente d’inactivité",
+  Unknown: "Inconnu",
+  Pass: "Validé",
+  Review: "À vérifier",
+  "Ready while away": "Prêt pour votre absence",
+  "Remote unlock from {device} works until {date}":
+    "Le déverrouillage à distance depuis {device} fonctionne jusqu’au {date}",
+  "On this Mac: {step}": "Sur ce Mac : {step}",
+  "Since {date}": "Depuis le {date}",
+  "Last unlocked {date}": "Dernier déverrouillage le {date}",
+  "Until {date}": "Jusqu’au {date}",
+  "Allowing control with this box unchecked removes any previous permission to unlock this Mac.":
+    "Si vous autorisez le contrôle sans cocher cette case, toute autorisation antérieure de déverrouiller ce Mac sera retirée.",
+  "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
+    "Persi n’a pas pu enregistrer l’autorisation de déverrouillage. Vérifiez cet appareil dans les réglages du partage d’écran.",
+  "Last checked {date}": "Dernière vérification le {date}",
   "common.sentenceSpace": " ",
   "settings.language.title": "Langue",
   "settings.language.description":

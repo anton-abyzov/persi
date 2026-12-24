@@ -2,6 +2,84 @@ import type { Messages } from "./en";
 
 /** Russian. "Тред" for thread, "провайдер" for provider, "резервная модель" for fallback. */
 export const ru: Messages = {
+  "Check that Persi opens at sign-in.": "Проверьте, открывается ли Persi при входе в систему.",
+  "Keep the lid open if this Mac has one.": "Если у этого Mac есть крышка, оставьте её открытой.",
+  "Check whether macOS logs you out after inactivity.":
+    "Проверьте, завершает ли macOS сеанс при бездействии.",
+  "Caps Lock is on at {machine}.": "На {machine} включён Caps Lock.",
+  "Someone at {machine} must unlock it and allow this device to view the screen.":
+    "Нужно на месте разблокировать {machine} и разрешить этому устройству просмотр экрана.",
+  "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
+    "Срок управления {machine} с этого устройства истёк. Разблокируйте {machine} на месте, запросите управление отсюда и выберите там «Всегда разрешать», отметив «Может разблокировать».",
+  "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":
+    "Нужно на месте разблокировать {machine} и включить «Может разблокировать» для этого устройства в настройках общего экрана.",
+  "Someone at {machine} must unlock it and verify this device’s link.":
+    "Нужно на месте разблокировать {machine} и подтвердить связь с этим устройством.",
+  "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.":
+    "Используйте настольное приложение Persi. Нужно на месте разблокировать {machine} и одобрить это устройство.",
+  "Someone at {machine} must unlock it and check this device in Settings > Machines > Screen sharing.":
+    "Нужно на месте разблокировать {machine} и проверить это устройство в разделе «Настройки > Машины > Общий экран».",
+  "Someone at {machine} must unlock it and approve control.":
+    "Нужно на месте разблокировать {machine} и разрешить управление.",
+  "Someone must unlock this screen at {machine}.":
+    "Этот экран нужно разблокировать непосредственно на {machine}.",
+  "Wait for {machine} to lock again, then retry.":
+    "Дождитесь повторной блокировки {machine} и попробуйте снова.",
+  "Someone at {machine} must check the control helper.":
+    "Нужно проверить помощник управления на {machine}.",
+  "Control of {machine} is busy. Try again shortly.":
+    "Управление {machine} занято. Повторите попытку чуть позже.",
+  "Someone at {machine} must restore write access to the screen sharing file.":
+    "Нужно восстановить доступ на запись к файлу общего экрана на {machine}.",
+  "Reconnect in the Persi desktop app to request lock-screen access to {machine}.":
+    "Подключитесь ещё раз в настольном приложении Persi, чтобы запросить доступ к экрану блокировки {machine}.",
+  "Remote unlock of {machine} works until {date}":
+    "Удалённая разблокировка {machine} доступна до {date}",
+  "Less than 7 days left.": "Осталось меньше 7 дней.",
+  "Keep screen sharing on and Persi connected.":
+    "Не отключайте общий доступ к экрану и подключение Persi.",
+  "Check that sharing settings can be read and saved.":
+    "Проверьте, можно ли прочитать и сохранить настройки общего доступа.",
+  "Allow Screen Recording for Persi.": "Разрешите Persi запись экрана.",
+  "Allow Persi in {permission}.": "Разрешите доступ Persi в разделе «{permission}».",
+  "Check lock screen support in the installed app.":
+    "Проверьте поддержку экрана блокировки в установленном приложении.",
+  "Verify the link to {device}.": "Проверьте привязку к устройству {device}.",
+  "Always allow viewing from {device}.": "Всегда разрешайте просмотр с устройства {device}.",
+  "Always allow control from {device}.": "Всегда разрешайте управление с устройства {device}.",
+  "Turn on Can unlock for {device}.":
+    "Включите разрешение на разблокировку для устройства {device}.",
+  "Lock this Mac and test unlocking from {device}.":
+    "Заблокируйте этот Mac и проверьте разблокировку с устройства {device}.",
+  "Check for Persi app updates.": "Проверьте обновления приложения Persi.",
+  "Check for Persi service updates.": "Проверьте обновления службы Persi.",
+  "Keep this Mac plugged in.": "Не отключайте этот Mac от электросети.",
+  "Prevent automatic sleep on AC power.":
+    "Отключите автоматический переход в режим сна при питании от сети.",
+  "Plan for local sign-in after a FileVault restart.":
+    "При включённом FileVault после перезапуска войдите в систему на самом Mac.",
+  "Check when macOS updates can restart this Mac.":
+    "Уточните, когда обновления macOS могут перезапустить этот Mac.",
+  "Require a password immediately after locking.": "Включите запрос пароля сразу после блокировки.",
+  "Up to date": "Актуально",
+  Held: "Приостановлено",
+  Failed: "Ошибка",
+  "Waiting for quiet": "Ожидание простоя",
+  Unknown: "Неизвестно",
+  Pass: "В порядке",
+  Review: "Проверить",
+  "Ready while away": "Готовность к отъезду",
+  "Remote unlock from {device} works until {date}":
+    "Удалённая разблокировка с устройства {device} доступна до {date}",
+  "On this Mac: {step}": "На этом Mac: {step}",
+  "Since {date}": "С {date}",
+  "Last unlocked {date}": "Последняя разблокировка: {date}",
+  "Until {date}": "До {date}",
+  "Allowing control with this box unchecked removes any previous permission to unlock this Mac.":
+    "Если разрешить управление без этого флажка, прежнее разрешение на разблокировку этого Mac будет отменено.",
+  "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
+    "Persi не удалось сохранить разрешение на разблокировку. Проверьте устройство в настройках общего доступа к экрану.",
+  "Last checked {date}": "Последняя проверка {date}",
   "common.sentenceSpace": " ",
   "settings.language.title": "Язык",
   "settings.language.description":

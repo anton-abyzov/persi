@@ -1,7 +1,7 @@
 import { packScreenShareUnlock } from "@specweave-studio/contracts";
 import { KeyboardIcon } from "lucide-react";
 import { type FormEvent, useId, useLayoutEffect, useRef, useState } from "react";
-import { useTx } from "../../i18n";
+import { useT, useTx } from "../../i18n";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { screenViewerCanRequestControl, type ScreenViewerModel } from "./screenViewer.logic";
@@ -33,6 +33,7 @@ export function ScreenViewerLockPanel({
   keyboardHere: boolean;
 }) {
   const tx = useTx();
+  const t = useT();
   const field = useRef<HTMLInputElement>(null);
   const statusId = useId();
   const [error, setError] = useState<"empty" | "too_long" | null>(null);
@@ -84,7 +85,9 @@ export function ScreenViewerLockPanel({
         <div className="min-w-0">
           <h3 className="truncate text-sm font-medium">{tx(words.title, { machine })}</h3>
           <p className="mt-1 text-xs text-muted-foreground" id={statusId} role="status">
-            {tx(words.status, { machine, time: words.time ?? "" })}
+            {words.status === "Caps Lock is on at {machine}."
+              ? t(words.status, { machine })
+              : tx(words.status, { machine, time: words.time ?? "" })}
           </p>
         </div>
         {model.control.mode === "viewing" && onRequestControl ? (

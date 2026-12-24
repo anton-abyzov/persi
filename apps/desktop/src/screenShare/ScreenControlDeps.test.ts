@@ -232,7 +232,10 @@ describe("Live Control admission on this Mac", () => {
     try {
       expect(liveControlGate.active).toBe(true);
       expect(liveControlGate.begin()).toBe(false);
-      await expect(controls.start(events)).resolves.toEqual({ kind: "unavailable" });
+      await expect(controls.start(events)).resolves.toEqual({
+        kind: "unavailable",
+        why: "live_control_busy",
+      });
       expect(startScreenControlHelper).not.toHaveBeenCalled();
       await expect(liveControlGate.withAgent(run)).rejects.toThrow("Stop Live Control");
       expect(run).not.toHaveBeenCalled();

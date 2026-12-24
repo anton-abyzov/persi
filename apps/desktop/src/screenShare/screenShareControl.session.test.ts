@@ -257,7 +257,11 @@ describe("the control grant (AC-10, D-05)", () => {
     r.control.startResult = "unavailable";
     const viewer = await live(r, device);
     await viewer.tell(SCREEN_SHARE_RECORD.controlRequest, {});
-    expect(viewer.controls.at(-1)).toEqual({ mode: "viewing", reason: "unavailable" });
+    expect(viewer.controls.at(-1)).toEqual({
+      mode: "viewing",
+      reason: "unavailable",
+      why: "helper_blocked",
+    });
     await r.advance(120_000);
     expect(r.store.hasControlGrant(device.device.thumbprint)).toBe(false);
   });
@@ -338,7 +342,11 @@ describe("control fails closed (AC-12)", () => {
     r.file.failWhen = (stored) => JSON.stringify(stored).includes('"control":{');
     await r.sessions.answerPrompt(SID, "always");
     await viewer.drain();
-    expect(viewer.controls.at(-1)).toEqual({ mode: "viewing", reason: "unavailable" });
+    expect(viewer.controls.at(-1)).toEqual({
+      mode: "viewing",
+      reason: "unavailable",
+      why: "store_unwritable",
+    });
     expect(r.banners.at(-1)?.controlling).toBeUndefined();
     expect(r.control.starts).toBe(0);
   });
@@ -589,7 +597,11 @@ describe("every end of control lets go of what is held (AC-14)", () => {
     await viewer.drain();
     expect(r.control.orphaned).toEqual([{ keys: ["KeyA"], buttons: [] }]);
     expect(r.control.controlled).toBe(false);
-    expect(viewer.controls.at(-1)).toEqual({ mode: "viewing", reason: "unavailable" });
+    expect(viewer.controls.at(-1)).toEqual({
+      mode: "viewing",
+      reason: "unavailable",
+      why: "helper_blocked",
+    });
   });
 
   it("the viewer leaving while controlling lets go and resumes computer use", async () => {

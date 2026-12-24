@@ -1,3 +1,4 @@
+import { expiryObserver } from "./screenShareExpiry";
 /**
  * One view of another machine's screen, start to end (1490, 1519). Used by the
  * dialog over an app window and by a machine's own viewer window. A new view
@@ -224,11 +225,17 @@ function ScreenViewerSessionRun({
   }, [over, finishRef]);
 
   useEffect(() => {
+    const expiry = expiryObserver(environmentId);
     const session = new ScreenViewerSession({
-      ...browserScreenViewerDeps(environmentId, (result) => {
-        measure.announce = result;
-      }),
+      ...browserScreenViewerDeps(
+        environmentId,
+        (result) => {
+          measure.announce = result;
+        },
+        expiry.identify,
+      ),
       onModel: (next) => {
+        expiry.observe(next, Date.now());
         // Never auto-focus a remote app when the password field goes away.
         const lock = screenViewerLockScreen(next) !== null;
         if (lock) setPanelSeen(true);
