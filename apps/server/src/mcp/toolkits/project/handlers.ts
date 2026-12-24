@@ -95,7 +95,8 @@ import {
   workGrantOf,
 } from "../../workGrantAccess.ts";
 import { receiveAgentCopy } from "../../../fleet/folderTransfer/agentCopy.ts";
-import { agentClone, isAgentClone } from "./agentClone.ts";
+import { agentClone } from "./agentClone.ts";
+import { agentRegisteredFolderUntrusted } from "./agentRegistrationTrust.ts";
 import { addProjectToMachine } from "./addToMachine.ts";
 import {
   createProjectOnMachine,
@@ -1625,6 +1626,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               // A personal one comes back as this machine's assistant when one exists.
               ...(input.kind === undefined ? {} : { kind: input.kind }),
               ...(wantsSpecweave ? { specweave: true, specweaveOnlyIfNew: true } : {}),
+              // An existing clone it binds starts untrusted, as with workspaceRoot.
+              ...(input.kind === "personal"
+                ? {}
+                : { untrustedIfBound: agentRegisteredFolderUntrusted }),
             })
             .pipe(Effect.mapError(createFailure));
           const project = yield* projects
@@ -1699,8 +1704,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...(input.defaultModelSelection == null
               ? {}
               : { initialWorkerModelSelection: input.defaultModelSelection }),
-            // A folder studio_project_clone cloned from a URL starts untrusted.
-            ...(isAgentClone(workspaceRoot) ? { untrustedCheckout: true } : {}),
+            // A clone, by studio_project_clone or any other route, starts untrusted.
+            ...(agentRegisteredFolderUntrusted(workspaceRoot) ? { untrustedCheckout: true } : {}),
           })
           .pipe(
             // A folder that is already a project returns that project; nothing is made.

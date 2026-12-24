@@ -53,6 +53,7 @@ const setup = (
   const named: NamedInput[] = [];
   const folderless: Array<{ readonly name: string }> = [];
   const published: SourceControlPublishRepositoryInput[] = [];
+  const registrations: Array<Parameters<Project.ProjectService["Service"]["create"]>[0]> = [];
   const caller = {
     id: callerId,
     projectId: ProjectId.make("project"),
@@ -87,8 +88,9 @@ const setup = (
     }),
     Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
     Layer.mock(Project.ProjectService)({
-      create: (input) =>
-        input.workspaceRoot === registered.workspaceRoot && input.workspaceRoot !== null
+      create: (input) => {
+        registrations.push(input);
+        return input.workspaceRoot === registered.workspaceRoot && input.workspaceRoot !== null
           ? Effect.fail(
               new Project.ProjectConflictError({
                 projectId: input.projectId,
@@ -96,7 +98,8 @@ const setup = (
                 conflictingProjectId: registeredId,
               }),
             )
-          : Effect.succeed({ ...created, id: input.projectId, workspaceRoot: input.workspaceRoot }),
+          : Effect.succeed({ ...created, id: input.projectId, workspaceRoot: input.workspaceRoot });
+      },
       getById: (id) =>
         Effect.succeed(
           id === folderlessId
@@ -168,7 +171,7 @@ const setup = (
       ),
       Effect.map((results) => results.at(-1)?.result as unknown as Record<string, unknown>),
     );
-  return { create, named, published, folderless };
+  return { create, named, published, folderless, registrations };
 };
 
 describe("studio_project_create in a parent folder", () => {
@@ -183,6 +186,7 @@ describe("studio_project_create in a parent folder", () => {
           parentPath: "/home/example/Projects",
           specweave: true,
           specweaveOnlyIfNew: true,
+          untrustedIfBound: expect.any(Function),
         });
         expect(result).toMatchObject({
           id: createdId,
@@ -332,4 +336,42 @@ describe("studio_project_create with no folder", () => {
       expect(folderless).toHaveLength(1);
     });
   });
+});
+
+describe("studio_project_create and checkout trust", () => {
+  // A folder an agent cloned in its own shell, or before a restart, carries its remote.
+  const cloneAndPlain = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "project-create-trust-" });
+    const clone = NodePath.join(root, "clone");
+    yield* fs.makeDirectory(NodePath.join(clone, ".git"), { recursive: true });
+    yield* fs.writeFileString(
+      NodePath.join(clone, ".git", "config"),
+      '[remote "origin"]\n\turl = https://example.invalid/repo.git\n',
+    );
+    const plain = NodePath.join(root, "plain");
+    yield* fs.makeDirectory(plain);
+    return { clone, plain };
+  });
+
+  it.effect("registers a folder holding a clone untrusted, whoever cloned it", () =>
+    Effect.gen(function* () {
+      const { clone, plain } = yield* cloneAndPlain;
+      const { create, registrations } = setup();
+      yield* create({ title: "Clone", workspaceRoot: clone });
+      yield* create({ title: "Plain", workspaceRoot: plain });
+      expect(registrations.map((input) => input.untrustedCheckout)).toEqual([true, undefined]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("has a title-only create bind an existing clone untrusted", () =>
+    Effect.gen(function* () {
+      const { clone, plain } = yield* cloneAndPlain;
+      const { create, named } = setup({ existingFolder: true });
+      yield* create({ title: "Clone", parentPath: clone });
+      const judge = named[0]?.untrustedIfBound;
+      expect(judge?.(clone)).toBe(true);
+      expect(judge?.(plain)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

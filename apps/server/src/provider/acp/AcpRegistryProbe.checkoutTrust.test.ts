@@ -70,10 +70,18 @@ it.effect("starts Gemini for session list and delete in an untrusted checkout un
   }),
 );
 
-it.effect("leaves the folder trust of a trusted checkout and of other agents alone", () =>
+it.effect("leaves the folder trust of a trusted checkout alone", () =>
   Effect.gen(function* () {
     assert.deepStrictEqual(yield* toldTrust("gemini", undefined), [null, null]);
     assert.deepStrictEqual(yield* toldTrust("gemini", false), [null, null]);
-    assert.deepStrictEqual(yield* toldTrust("mock-agent", true), [null, null]);
+    assert.deepStrictEqual(yield* toldTrust("mock-agent", undefined), [null, null]);
+  }),
+);
+
+// Gemini started under another name (npx, node .../gemini.js) is not recognised,
+// so every agent in an untrusted checkout is told; other agents ignore it.
+it.effect("tells every agent in an untrusted checkout the folder is untrusted", () =>
+  Effect.gen(function* () {
+    assert.deepStrictEqual(yield* toldTrust("mock-agent", true), ["false", "false"]);
   }),
 );

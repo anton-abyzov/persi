@@ -267,6 +267,8 @@ export class ManagedProjectFolders extends Context.Service<
        */
       readonly specweaveOnlyIfNew?: boolean | undefined;
       readonly sample?: "first-feature" | undefined;
+      /** An existing folder bound as a new project starts untrusted when this says so. */
+      readonly untrustedIfBound?: ((workspaceRoot: string) => boolean) | undefined;
     }) => Effect.Effect<
       {
         readonly projectId: ProjectId;
@@ -900,6 +902,7 @@ const make = Effect.gen(function* () {
     name: string,
     workspaceRoot: string,
     specweave: boolean,
+    untrustedIfBound: ((workspaceRoot: string) => boolean) | undefined,
   ) {
     const owner = yield* projects
       .getByWorkspaceRoot(workspaceRoot)
@@ -922,6 +925,7 @@ const make = Effect.gen(function* () {
         title: name,
         kind: "code",
         workspaceRoot,
+        ...(untrustedIfBound?.(workspaceRoot) === true ? { untrustedCheckout: true } : {}),
       })
       .pipe(Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })));
     return {
@@ -1047,6 +1051,7 @@ const make = Effect.gen(function* () {
             input.name,
             existing.value,
             input.specweave === true && input.specweaveOnlyIfNew !== true,
+            input.untrustedIfBound,
           );
         }
       }

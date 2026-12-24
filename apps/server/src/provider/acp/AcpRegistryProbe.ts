@@ -703,7 +703,6 @@ const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.makeManagem
     const runtimeContext = yield* Layer.build(
       AcpSessionRuntime.layer({
         spawn: withUntrustedCheckoutSpawn(
-          input.settings,
           yield* Effect.promise(() =>
             backgroundCopilotSpawn(input.settings, resolved, input.cwd, input.environment),
           ),

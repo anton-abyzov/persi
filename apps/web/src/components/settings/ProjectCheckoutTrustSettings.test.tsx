@@ -91,6 +91,9 @@ describe("ProjectCheckoutTrustSettingsView", () => {
     expect(html).toContain("project MCP servers");
     expect(html).toContain("your own MCP servers");
     expect(html).toContain("use their own trust settings");
+    // Over ACP, Claude Agent and Cursor cannot be kept from the checkout's settings.
+    expect(html).toContain("Claude Agent and Cursor from the ACP Registry do not start");
+    expect(html).toContain("a cloned folder an agent adds as a project");
     expect(html).toContain('aria-checked="true"');
   });
 

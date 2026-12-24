@@ -74,6 +74,21 @@ it.effect("finds a folder's checkout trust from the project that owns it", () =>
   }).pipe(Effect.provide(stores())),
 );
 
+it.effect("judges a folder inside a thread's worktree by that thread's project", () =>
+  Effect.gen(function* () {
+    const untrusted = (cwd: string) => checkoutUntrustedForCwd(cwd);
+    // A worktree set opens pull requests from a repository below the thread folder.
+    assert.isTrue(yield* untrusted("/worktrees/clone-branch/repositories/x/repo"));
+    assert.isTrue(yield* untrusted("/worktrees/clone-branch/"));
+    assert.isTrue(yield* untrusted("/repos/clone/"));
+    assert.isFalse(yield* untrusted("/worktrees/trusted-branch/repositories/x/repo"));
+    // A thread folder whose name only starts the same is another folder.
+    assert.isFalse(yield* untrusted("/worktrees/clone-branch-2"));
+    // A deleted thread's folder still belongs to no project.
+    assert.isFalse(yield* untrusted("/worktrees/deleted/sub"));
+  }).pipe(Effect.provide(stores())),
+);
+
 it.effect("treats a folder whose project could not be read as untrusted", () =>
   Effect.gen(function* () {
     assert.isTrue(
