@@ -35,7 +35,13 @@ class AppConfigurationTest {
     fun deviceAndAccountBoundPreferencesStayOutOfEveryBackup() {
         // phone.xml: machine ids, seats, last opened thread, voice trace. talk.xml: whether Talk asked
         // for notifications. Both are bound to this phone and its account, as credentials are.
-        val bound = listOf("credentials.xml", "connect.xml", "agent_alerts.xml", "agent_activity.xml", "phone.xml", "talk.xml")
+        // device_requests.xml: dismissed device requests; approval_block.xml: the hidden approval
+        // codes block; linked-projects.xml: prompt memory keyed by machine. All name machines or
+        // account sessions this phone paired, which a new phone never did.
+        val bound = listOf(
+            "credentials.xml", "connect.xml", "agent_alerts.xml", "agent_activity.xml", "phone.xml", "talk.xml",
+            "device_requests.xml", "approval_block.xml", "linked-projects.xml",
+        )
         val legacy = xml("src/main/res/xml/backup_rules.xml")
         val modern = xml("src/main/res/xml/data_extraction_rules.xml")
         val sections = mapOf(
