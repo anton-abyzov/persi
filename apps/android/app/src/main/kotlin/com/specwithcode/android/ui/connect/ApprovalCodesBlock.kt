@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import com.specwithcode.sync.ApprovalBlock
 import com.specwithcode.sync.ApprovalBlockHideStore
 import java.time.Instant
@@ -62,6 +63,7 @@ fun ApprovalCodesBlock(
     waiting: List<MachineSummary>,
     thisPhoneLine: String?,
     onStopAsking: (List<String>) -> Unit,
+    modifier: Modifier = Modifier,
     /** The machines still waiting when Stop asking is confirmed; only these are paused. */
     stillWaiting: () -> Set<String> = { waiting.map { it.id }.toSet() },
     /** Where the Hide is kept, per phone short ID; sample data keeps it in memory. */
@@ -69,7 +71,6 @@ fun ApprovalCodesBlock(
     thisPhoneShortId: String? = null,
     /** The screen below already shows a waiting machine's code. */
     screenShowsCodes: Boolean = false,
-    modifier: Modifier = Modifier,
 ) {
     if (waiting.isEmpty()) return
     var stopIds by remember { mutableStateOf<List<String>?>(null) }
@@ -221,7 +222,7 @@ fun rememberApprovalBlockHideStore(isSample: Boolean): ApprovalBlockHideStore {
             val prefs = context.getSharedPreferences("approval_block", android.content.Context.MODE_PRIVATE)
             ApprovalBlockHideStore(
                 read = { prefs.getString(it, null) },
-                write = { key, value -> prefs.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply() },
+                write = { key, value -> prefs.edit { if (value == null) remove(key) else putString(key, value) } },
             )
         }
     }

@@ -1,6 +1,7 @@
 package com.specwithcode.android.ui.connect
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -92,7 +93,7 @@ class DeviceRequestDismissals(
             val prefs = context.applicationContext.getSharedPreferences("device_requests", Context.MODE_PRIVATE)
             return DeviceRequestDismissals(
                 read = { prefs.getStringSet(it, null)?.toSet().orEmpty() },
-                write = { key, ids -> prefs.edit().apply { if (ids.isEmpty()) remove(key) else putStringSet(key, ids) }.apply() },
+                write = { key, ids -> prefs.edit { if (ids.isEmpty()) remove(key) else putStringSet(key, ids) } },
             )
         }
     }
@@ -158,7 +159,7 @@ class DeviceRequestsPoller(
 
 /** Polls while [active] (home on screen) and the app is in front. */
 @Composable
-fun DeviceRequestsEffect(poller: DeviceRequestsPoller, machines: List<MachineSummary>, active: Boolean): List<String> {
+fun rememberDeviceRequestIds(poller: DeviceRequestsPoller, machines: List<MachineSummary>, active: Boolean): List<String> {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val ids = DeviceRequests.eligible(machines, active && lifecycle.isAtLeast(Lifecycle.State.RESUMED))
     LaunchedEffect(ids) { poller.run(ids) }

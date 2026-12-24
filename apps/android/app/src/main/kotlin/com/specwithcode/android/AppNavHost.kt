@@ -36,7 +36,7 @@ import com.specwithcode.android.ui.connect.ConnectAccountCard
 import com.specwithcode.android.ui.connect.ConnectPhonesCard
 import com.specwithcode.android.ui.connect.ConnectNoComputers
 import com.specwithcode.android.ui.connect.ConnectSignInCard
-import com.specwithcode.android.ui.connect.DeviceRequestsEffect
+import com.specwithcode.android.ui.connect.rememberDeviceRequestIds
 import com.specwithcode.android.ui.connect.DeviceRequestsStrip
 import com.specwithcode.android.ui.connect.rememberApprovalBlockHideStore
 import com.specwithcode.android.ui.connect.rememberDeviceRequestsPoller
@@ -206,7 +206,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         val waitingForApproval = machinesAwaitingApproval(state.machines)
         val showsApproval = showsSidebar && waitingForApproval.isNotEmpty()
         val requests = rememberDeviceRequestsPoller(model.engine, session.isSample)
-        val requestIds = DeviceRequestsEffect(requests, state.machines, active = destination?.hasRoute<HomeRoute>() == true)
+        val requestIds = rememberDeviceRequestIds(requests, state.machines, active = destination?.hasRoute<HomeRoute>() == true)
         val requestsWaiting by requests.waiting.collectAsStateWithLifecycle()
         val hideStore = rememberApprovalBlockHideStore(session.isSample)
         val machineOnScreen = when {
