@@ -98,10 +98,10 @@ fun RootEffects(
             place.homeOnly -> router.save(null, latest)
         }
     }
-    // Automatic for a linked Persi opens the seat it picks once the engine has published it.
+    // Automatic for a linked Persi opens the seat it picks once the engine has published it. A
+    // sheet choice, so the draft stays on the seat it was typed on.
     LaunchedEffect(state, router.awaitingSeat, place.current) {
         val next = router.awaitedSeat(place.current, state) as? SwitcherNav.Open ?: return@LaunchedEffect
-        place.current?.let { drafts.carry(it, next.target) }
         nav.navigate(ChatRoute.of(next.target)) { popUpTo<ChatRoute> { inclusive = true } }
     }
     // Opening another thread brings the column and both panes back.

@@ -2,6 +2,9 @@ package com.specwithcode.android
 
 import android.content.Intent
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -98,6 +101,37 @@ class PersiDrawerAndCoordinatorTest {
             compose.onNodeWithTag("coordinator.save").assertDoesNotExist()
             compose.onNodeWithTag("coordinator.cancel").performClick()
             compose.waitUntilDoesNotExist(hasTestTag("coordinator.sheet"), timeoutMillis = 10_000)
+        }
+    }
+
+    /**
+     * A machine chosen in the coordinator sheet leaves the draft where it was typed, as on the
+     * iPhone: only "Continue on <machine>'s coordinator" takes it along.
+     */
+    @Test fun aSeatChosenInTheSheetLeavesTheDraftOnItsOwnSeat() {
+        launch("one-percy").use {
+            openDrawer()
+            val row = "drawer.percy.${FixtureOnePercy.studio.environmentId}"
+            compose.waitUntilExactlyOneExists(hasTestTag(row), timeoutMillis = 10_000)
+            compose.onNodeWithTag(row).performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("composer.input"), timeoutMillis = 10_000)
+            compose.onNodeWithTag("composer.input").performTextInput("Only for Studio")
+
+            fun choose(environmentId: String) {
+                compose.onNodeWithTag("chat.coordinator").performClick()
+                val view = "coordinator.view.$environmentId"
+                compose.waitUntilExactlyOneExists(hasTestTag(view), timeoutMillis = 10_000)
+                compose.onNodeWithTag(view).performClick()
+                compose.waitUntilDoesNotExist(hasTestTag("coordinator.sheet"), timeoutMillis = 10_000)
+                compose.waitUntilExactlyOneExists(hasTestTag("composer.input"), timeoutMillis = 10_000)
+            }
+            choose(FixtureOnePercy.laptop.environmentId)
+            compose.waitForIdle()
+            compose.onNodeWithTag("composer.input").assert(hasText("Only for Studio", substring = true).not())
+            choose(FixtureOnePercy.studio.environmentId)
+            compose.waitUntil(timeoutMillis = 10_000) {
+                runCatching { compose.onNodeWithTag("composer.input").assertTextContains("Only for Studio") }.isSuccess
+            }
         }
     }
 }

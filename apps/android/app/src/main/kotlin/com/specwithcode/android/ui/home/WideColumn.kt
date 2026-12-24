@@ -1,5 +1,6 @@
 package com.specwithcode.android.ui.home
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,9 +37,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
@@ -65,8 +69,10 @@ fun NavigationColumn(
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (beside != null) {
-                // Its own view models, dropped when the column shows another chat or the list.
-                ScopedViewModels(beside) { coordinator(beside) }
+                // Its own view models and its own screen state, dropped when the column shows
+                // another chat or the list: as on the iPhone, each chat is its own view, so no
+                // draft, sheet or seat hold carries from one coordinator to the next.
+                key(beside) { ScopedViewModels(beside) { coordinator(beside) } }
             } else {
                 sidebar()
             }
@@ -148,16 +154,43 @@ private fun PanesMenu(router: RootRouter) {
 }
 
 /**
+ * The wide column's view model stores, kept by the activity's own store so a rotation or another
+ * configuration change does not clear them: a send, a coordinator save or a continuation going out
+ * from the column carries on, as it does in a chat on the navigation stack.
+ */
+class ScopedViewModelStores : ViewModel() {
+    private val stores = mutableMapOf<Any, ViewModelStore>()
+
+    fun store(key: Any): ViewModelStore = stores.getOrPut(key) { ViewModelStore() }
+
+    /** Clears [key]'s view models: its chat left the column. */
+    fun release(key: Any) {
+        stores.remove(key)?.clear()
+    }
+
+    override fun onCleared() {
+        stores.values.forEach { it.clear() }
+        stores.clear()
+    }
+}
+
+/**
  * Gives [content] its own view models for [key], cleared when the key changes or the content
- * leaves, so a chat shown beside the screen keeps no session alive after it goes.
+ * leaves, so a chat shown beside the screen keeps no session alive after it goes. A configuration
+ * change keeps them for the recreated screen. One left behind by a rotation into a narrow layout
+ * is cleared with the activity.
  */
 @Composable
 fun ScopedViewModels(key: Any, content: @Composable () -> Unit) {
-    val owner = remember(key) {
+    val stores: ScopedViewModelStores = viewModel()
+    val activity = LocalActivity.current
+    val owner = remember(key, stores) {
         object : ViewModelStoreOwner {
-            override val viewModelStore = ViewModelStore()
+            override val viewModelStore = stores.store(key)
         }
     }
-    DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
+    DisposableEffect(owner) {
+        onDispose { if (activity?.isChangingConfigurations != true) stores.release(key) }
+    }
     CompositionLocalProvider(LocalViewModelStoreOwner provides owner) { content() }
 }

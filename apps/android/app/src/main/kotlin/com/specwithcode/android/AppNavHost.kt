@@ -215,26 +215,47 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         val threadCoordinator = root.threadCoordinator(navPlace.current, navPlace.previous, state)
         val besideCoordinator = root.besideCoordinator(navPlace.current, navPlace.previous, state)
         val appContext = LocalContext.current.applicationContext
-        fun openReplacing(from: ChatTarget, next: ChatTarget) {
-            app.composerDrafts.carry(from, next)
+        // Only "Continue on <machine>'s coordinator" takes the draft along ([carriesDraft]); a
+        // choice in the coordinator sheet leaves it where it was typed, as on the iPhone.
+        fun openReplacing(from: ChatTarget, next: ChatTarget, carriesDraft: Boolean) {
+            if (carriesDraft) app.composerDrafts.carry(from, next)
             nav.navigate(ChatRoute.of(next)) { popUpTo<ChatRoute> { inclusive = true } }
         }
         // Persi is set up in this build and this is not sample data.
         val connectConfigured = !session.isSample && signIn.methods.isNotEmpty()
         // Where a chat's buttons lead. The coordinator sheet's machine choices go through the
         // router, which keeps them on this phone; in the wide column ([beside]) they change the
-        // column, not the screen. A machine switch carries the draft to the chat it opens.
+        // column, not the screen.
         fun chatLinks(target: ChatTarget, beside: Boolean) = com.specwithcode.android.ui.chat.ChatLinks(
-            replace = { next -> if (beside) replaceDetail(ChatRoute.of(next)) else openReplacing(target, next) },
+            replace = { next, carries ->
+                if (beside) {
+                    if (carries) app.composerDrafts.carry(target, next)
+                    replaceDetail(ChatRoute.of(next))
+                } else {
+                    openReplacing(target, next, carries)
+                }
+            },
             openMachine = { nav.navigate(MachineRoute(it)) },
             openMachines = { nav.navigate(MachinesRoute) },
             openPersiSettings = if (connectConfigured) { { nav.navigate(SettingsRoute) } } else null,
             openOverview = { nav.navigate(ProjectThreadsRoute(it.environmentId, it.projectId)) },
-            choose = { destination, from ->
+            choose = { destination, from, carries ->
+                val chosenBefore = root.chosenBeside
                 when (val next = root.open(destination, from, beside, model.value, model.engine) { model.value }) {
-                    is com.specwithcode.android.ui.home.SwitcherNav.Open -> if (beside) replaceDetail(ChatRoute.of(next.target)) else openReplacing(target, next.target)
+                    is com.specwithcode.android.ui.home.SwitcherNav.Open -> if (beside) {
+                        if (carries) app.composerDrafts.carry(target, next.target)
+                        replaceDetail(ChatRoute.of(next.target))
+                    } else {
+                        openReplacing(target, next.target, carries)
+                    }
                     is com.specwithcode.android.ui.home.SwitcherNav.Machine -> nav.navigate(MachineRoute(next.environmentId))
-                    com.specwithcode.android.ui.home.SwitcherNav.Stay -> Unit
+                    com.specwithcode.android.ui.home.SwitcherNav.Stay -> {
+                        // Continued in the column: the draft goes to the coordinator now beside the thread.
+                        val chosen = root.chosenBeside
+                        if (carries && beside && chosen != null && chosen != chosenBefore) {
+                            app.composerDrafts.carry(target, if (target is ChatTarget.Aide) ChatTarget.Aide(chosen) else ChatTarget.Project(chosen))
+                        }
+                    }
                 }
             },
             holdSeat = { reporter, held -> root.holdSeat(target, reporter, held) },

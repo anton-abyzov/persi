@@ -37,8 +37,12 @@ import com.specwithcode.sync.ProjectRef
 
 /** Where a chat's buttons lead outside it. A null way is not offered. */
 data class ChatLinks(
-    /** Shows another chat in place of this one, with the draft: another machine's coordinator, or Persi's seat. */
-    val replace: ((ChatTarget) -> Unit)? = null,
+    /**
+     * Shows another chat in place of this one: another machine's coordinator, or Persi's seat.
+     * With `carriesDraft` the unsent text and photos go along, which only "Continue on
+     * <machine>'s coordinator" asks for; a choice in the coordinator sheet leaves them in place.
+     */
+    val replace: ((target: ChatTarget, carriesDraft: Boolean) -> Unit)? = null,
     /** A machine's page, for its connection. */
     val openMachine: ((String) -> Unit)? = null,
     val openMachines: (() -> Unit)? = null,
@@ -49,17 +53,18 @@ data class ChatLinks(
     /**
      * Carries out a coordinator choice made from the chat of a project ([ProjectRef]): the app's
      * router keeps it and navigates. Null resolves it in the chat itself and uses [replace].
+     * `carriesDraft` as for [replace].
      */
-    val choose: ((CoordinatorDestination, ProjectRef) -> Unit)? = null,
+    val choose: ((destination: CoordinatorDestination, from: ProjectRef, carriesDraft: Boolean) -> Unit)? = null,
     /**
      * Whether something keeps this chat on the seat it shows (a draft, photos still being
      * prepared, a send going out, a reply running), for the app's Persi seat watcher.
      */
     val holdSeat: ((reporter: Any, held: Boolean) -> Unit)? = null,
 ) {
-    fun go(destination: CoordinatorDestinations.Go) {
+    fun go(destination: CoordinatorDestinations.Go, carriesDraft: Boolean = false) {
         when (destination) {
-            is CoordinatorDestinations.Go.Open -> replace?.invoke(destination.target)
+            is CoordinatorDestinations.Go.Open -> replace?.invoke(destination.target, carriesDraft)
             is CoordinatorDestinations.Go.Machine -> openMachine?.invoke(destination.environmentId)
             // Only the app's router waits for the engine; a chat on its own stays where it is.
             is CoordinatorDestinations.Go.AwaitSeat -> Unit
@@ -72,13 +77,18 @@ data class ChatLinks(
  * seat watcher (`RootEffects`) moves a linked Persi only when nothing holds it.
  */
 @Composable
-internal fun SeatHoldReport(held: Boolean, report: ((Any, Boolean) -> Unit)?) {
+internal fun SeatHoldReport(target: ChatTarget, held: Boolean, report: ((Any, Boolean) -> Unit)?) {
     if (report == null) return
     val latest by rememberUpdatedState(report)
     // This chat on screen, told apart from the same chat open in the wide column.
     val reporter = remember { Any() }
-    LaunchedEffect(held) { latest(reporter, held) }
-    DisposableEffect(Unit) { onDispose { latest(reporter, false) } }
+    // Per target: a screen reused for another chat first lets go of the one it showed, through
+    // the way it reported that chat by, so no hold outlives its chat.
+    DisposableEffect(target) {
+        val reported = latest
+        onDispose { reported(reporter, false) }
+    }
+    LaunchedEffect(target, held) { latest(reporter, held) }
 }
 
 /** "3 agents" beside the sidebar: a coordinator's working threads, or a thread's running subagents. */

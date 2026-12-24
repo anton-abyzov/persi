@@ -201,14 +201,15 @@ fun ChatScreen(
     val continuePersonal: (() -> Unit)? = if (viewModel.isPersonal()) ({ sheet = ChatSheet.Personal }) else null
     // A linked Persi goes back to the machine chosen on this phone once it is connected again and
     // nothing holds the chat where it is: the app's seat watcher reads this chat's hold.
-    SeatHoldReport(viewModel.target is ChatTarget.Aide && ui.seatHold.holds, links.holdSeat)
+    SeatHoldReport(viewModel.target, viewModel.target is ChatTarget.Aide && ui.seatHold.holds, links.holdSeat)
     fun act(action: ConnectionAction) {
         when (action) {
             ConnectionAction.Reconnect -> viewModel.reconnect()
             ConnectionAction.ConnectionOptions -> onConnectionOptions?.invoke()
             ConnectionAction.Persi -> links.openPersiSettings?.invoke()
             ConnectionAction.Machines -> links.openMachines?.invoke()
-            is ConnectionAction.ContinueOn -> chooseCoordinator(viewModel, links, CoordinatorDestination.View(action.member.ref))
+            // The one move that takes the draft along, as the iPhone's `showOrchestrator`.
+            is ConnectionAction.ContinueOn -> chooseCoordinator(viewModel, links, CoordinatorDestination.View(action.member.ref), carriesDraft = true)
         }
     }
     val baseActions = remember(viewModel) {
@@ -603,11 +604,14 @@ fun ChatScreen(
 }
 
 /** How far the end of the last row is below the visible bottom, in pixels; far when it is not laid out. */
-/** A coordinator choice: the app's router keeps it and navigates, else the chat resolves it itself. */
-private fun chooseCoordinator(viewModel: ChatViewModel, links: ChatLinks, destination: CoordinatorDestination) {
+/**
+ * A coordinator choice: the app's router keeps it and navigates, else the chat resolves it itself.
+ * Only [carriesDraft] moves the unsent draft to the chat it opens.
+ */
+private fun chooseCoordinator(viewModel: ChatViewModel, links: ChatLinks, destination: CoordinatorDestination, carriesDraft: Boolean = false) {
     val from = viewModel.coordinatorProject ?: (destination as? CoordinatorDestination.View)?.ref
     val route = links.choose
-    if (route != null && from != null) route(destination, from) else viewModel.coordinatorDestination(destination)?.let { links.go(it) }
+    if (route != null && from != null) route(destination, from, carriesDraft) else viewModel.coordinatorDestination(destination)?.let { links.go(it, carriesDraft) }
 }
 
 private fun distanceToEnd(listState: androidx.compose.foundation.lazy.LazyListState): Int {
