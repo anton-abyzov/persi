@@ -498,6 +498,12 @@ class LiveEngineTest {
         Unit
     }
 
+    /** The iPhone's `shellSaveInterval`: a live thread list is written to the phone at most every 120 s, to spare the battery. */
+    @Test
+    fun aLiveThreadListIsSavedAtMostEveryTwoMinutes() {
+        assertEquals(120_000L, LiveEngine.SHELL_SAVE_INTERVAL_MILLIS)
+    }
+
     /** Without a turn, leaving the front closes the sockets as before. */
     @Test
     fun leavingTheFrontWithoutATurnClosesTheSockets() = runBlocking {

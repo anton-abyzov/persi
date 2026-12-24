@@ -1226,7 +1226,7 @@ class LiveEngine(
 
     companion object {
         /** A live thread list is saved on the phone at most this often. */
-        internal const val SHELL_SAVE_INTERVAL_MILLIS = 60_000L
+        internal const val SHELL_SAVE_INTERVAL_MILLIS = 120_000L
 
         /** A machine is asked for its fleet roster at most this often. */
         internal const val FLEET_LINK_INTERVAL_MILLIS = 10 * 60_000L

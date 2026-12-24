@@ -327,9 +327,10 @@ Since built: Connect sign-in and FCM agent alerts (`POST /v1/mobile/devices` wit
 - `network_security_config` that permits cleartext, since manual LAN `http://`/`ws://` pairings are an existing product path
 - brand: Persi purple gradient (`#8E72E6`, `#5E3FB6`, `#28106A`) adaptive icon background, DM Sans font
 
-**Reconnect policy** (`connection/supervisor.ts:45-63,172-200,1121-1137`):
-- Delay is a random value in `[c/2, c]`, where `c = min(300 s, 1 s·2^(failures+1))`.
-- Reset the failure count after 30 s of stable connection.
+**Reconnect policy** (the iPhone's `MachineConnection.Backoff`, `apps/ios/SWCKit/Sources/SWCTransport/MachineConnection.swift`):
+- Delay is `0.5 s·2^failures`, times a random factor in `1 ± 0.2`, kept within 0.5 s and 300 s. A long outage probes every 4 to 5 minutes.
+- Reset the failure count after 10 s of stable connection.
+- A phone waiting for its owner's approval asks again every 4 s.
 - On a network change (ConnectivityManager callback) or a return to foreground, retry immediately.
 - A 429's `retryAfterSeconds` is the minimum delay.
 - On 401, enter `blocked` and stop retrying.
