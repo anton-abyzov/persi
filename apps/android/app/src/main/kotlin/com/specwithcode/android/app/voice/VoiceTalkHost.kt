@@ -24,6 +24,11 @@ import com.specwithcode.sync.VoiceSeats
 import com.specwithcode.sync.UtteranceRecorder
 import com.specwithcode.sync.ScribeVoiceListener
 import com.specwithcode.sync.ReplyVoiceEditor
+import com.specwithcode.sync.LiveAudioDevice
+import com.specwithcode.sync.LivePhase
+import com.specwithcode.sync.LiveRelayChannel
+import com.specwithcode.sync.QuietLiveAudio
+import com.specwithcode.sync.RpcLiveRelayChannel
 import com.specwithcode.wire.LiveVoice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -53,6 +58,8 @@ data class TalkUi(
     val notice: String? = null,
     /** The Voice card in Settings. */
     val settings: VoiceCardUi = VoiceCardUi(),
+    /** The GPT-Live turn running now, for the live panel; null for built-in or no turn. */
+    val live: LivePhase? = null,
 ) {
     /** The Talk button's state description: the phase while a turn runs. */
     val phaseLabel: String get() = if (isRunning) phase.label else ""
@@ -98,6 +105,15 @@ interface VoicePlatform {
     /** This phone can give the recognizer its own capture (Android 13 and newer), so Scribe can hear it. */
     val capturesAudio: Boolean get() = false
 
+    /** This phone can run a GPT-Live turn: it has [liveAudio]. */
+    val supportsLive: Boolean get() = false
+
+    /**
+     * The echo-cancelled microphone and speaker for one GPT-Live turn; null where there is none.
+     * [onStopped] says why the audio stopped by itself (the route went, the system restarted audio).
+     */
+    fun liveAudio(onStopped: (String) -> Unit): LiveAudioDevice? = null
+
     /** The phone's own voice, shared by every turn. */
     fun systemVoice(): VoiceSpeaker
     fun clipPlayer(): AudioClipPlayer
@@ -124,6 +140,12 @@ class VoiceTalkHost(
 ) {
     private var session: AppSession? = null
     private var talk: VoiceTalk? = null
+
+    /**
+     * A GPT-Live relay for sample data, read when a session starts; null (the default) keeps
+     * sample turns built-in. Instrumented tests set it to drive the live panel without a computer.
+     */
+    var sampleLive: (() -> LiveRelayChannel)? = null
     private var picker: VoiceMachinePicker? = null
     private var devicePlatform: VoicePlatform? = null
     private val notice = MutableStateFlow<String?>(null)
@@ -232,11 +254,13 @@ class VoiceTalkHost(
         session = next
         val preferences = if (next.isSample) next.samplePreferences else phonePreferences
         val model = next.model
-        // GPT-Live is not on Android yet: a ready computer never chooses it for this phone.
-        val settings = VoiceSettings(preferences, liveSupported = false)
+        lateinit var created: VoiceTalk
+        val live = liveParts(next, model) { created }
+        // Without live parts (sample data, a phone without live audio) a ready computer never
+        // chooses GPT-Live for this phone.
+        val settings = VoiceSettings(preferences, liveSupported = live != null)
         val picker = VoiceMachinePicker(preferences, scope, now) { (model.engine.voiceStatus(it) as? VoiceStatusAnswer.Answered)?.status }
         this.picker = picker
-        lateinit var created: VoiceTalk
         created = VoiceTalk(
             model = model,
             scope = scope,
@@ -245,6 +269,7 @@ class VoiceTalkHost(
             makeController = { link -> controller(next, model, link, created) },
             now = now,
             traces = VoiceTurnTraceStore(preferences),
+            live = live,
         )
         created.hooks = VoiceTalk.Hooks(
             began = { if (!next.isSample) devicePlatform().began() },
@@ -257,6 +282,28 @@ class VoiceTalkHost(
         )
         talk = created
         talks.value = created
+    }
+
+    /**
+     * The GPT-Live parts for a session (1690 D-08): on real machines the voice machine's relay
+     * and this phone's call-path audio; on sample data the test relay with a silent speaker, or
+     * none. The session's locale is the phone's language as a BCP 47 tag.
+     */
+    private fun liveParts(session: AppSession, model: AppModel, talk: () -> VoiceTalk): VoiceTalk.LiveParts? {
+        val locale = { java.util.Locale.getDefault().toLanguageTag() }
+        if (session.isSample) {
+            val relay = sampleLive ?: return null
+            return VoiceTalk.LiveParts(channel = { relay() }, audio = { QuietLiveAudio(scope) }, locale = locale)
+        }
+        val device = devicePlatform()
+        if (!device.supportsLive) return null
+        return VoiceTalk.LiveParts(
+            channel = { machine -> model.engine.voiceRpc(machine)?.let { RpcLiveRelayChannel(it, scope, now = now) } },
+            audio = { device.liveAudio { what -> talk().liveAudioStopped(what) } },
+            locale = locale,
+            // The built-in turn's focus goes too, in case it was held.
+            release = { device.audio(VoiceAudioUse.Idle) },
+        )
     }
 
     private fun controller(session: AppSession, model: AppModel, link: com.specwithcode.sync.EnginePersiLink, talk: VoiceTalk): PersiVoiceController {
@@ -308,6 +355,7 @@ class VoiceTalkHost(
             chosenVoiceId = settings.liveVoiceId ?: LiveVoice.DEFAULT_ID.takeIf { id -> settings.voices.any { it.id == id } },
             notice = notice,
             settings = card(settings, scribeShown, replyMachine),
+            live = turn.live.takeIf { turn.isRunning },
         )
 
         /** The Voice card: GPT-Live rows stay off while this phone cannot run it. */

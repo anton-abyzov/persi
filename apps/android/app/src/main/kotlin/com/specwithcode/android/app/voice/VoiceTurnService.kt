@@ -169,6 +169,8 @@ class AndroidVoicePlatform(private val context: Context) : VoicePlatform {
     override fun systemVoice() = voice
     override fun clipPlayer() = MemoryClipPlayer()
     override fun audio(use: com.specwithcode.sync.VoiceAudioUse) = focus.apply(use)
+    override val supportsLive: Boolean get() = true
+    override fun liveAudio(onStopped: (String) -> Unit): com.specwithcode.sync.LiveAudioDevice = AndroidLiveAudio(context, onStopped)
     override fun began() = VoiceTurnService.begin(context)
     override fun phase(phase: VoicePhase, spoken: String?) = VoiceTurnService.update(context, phase)
     override fun ended() = VoiceTurnService.end(context)
