@@ -54,6 +54,7 @@ class VoiceTalkTest {
         val speaker: FakeSpeaker,
         val settings: VoiceSettings,
         val events: MutableList<String>,
+        val model: AppModel,
     )
 
     private fun TestScope.make(
@@ -88,7 +89,7 @@ class VoiceTalkTest {
             traces = traces,
         )
         talk.hooks = VoiceTalk.Hooks(began = { events += "began" }, ended = { events += "ended" })
-        return Parts(talk, engine, listener, speaker, settings, events)
+        return Parts(talk, engine, listener, speaker, settings, events, model)
     }
 
     /** Runs the turn's background work: the sample engine, the reply wait and the quiet poll. */
@@ -267,5 +268,21 @@ class VoiceTalkTest {
         assertFalse(LiveVoiceSections.showsMenu(settings), "no voices listed yet")
         settings.apply(FixtureVoice.status)
         assertTrue(LiveVoiceSections.showsMenu(settings))
+    }
+
+    /** Persi turned off after a turn: the next turn sends nothing to the seat the first one opened. */
+    @Test fun aTurnFollowsPersisSeatAsItIsNow() = runTest {
+        val parts = make()
+        parts.listener.phrases += PersiVoiceController.FIXTURE_WORDS
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        assertEquals(1, parts.engine.spokenSends.size)
+        parts.model.update { it.copy(aide = null) }
+        parts.listener.phrases += "Anything else?"
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        assertEquals(1, parts.engine.spokenSends.size, "nothing went to the old seat")
+        assertEquals(PersiVoiceController.NO_PERSI_LINE, parts.speaker.spoken.last())
+        assertFalse(parts.talk.isRunning)
     }
 }

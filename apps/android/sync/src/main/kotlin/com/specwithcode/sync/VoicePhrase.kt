@@ -47,6 +47,8 @@ sealed interface VoiceRecognizerOutcome {
             VoiceRecognizerError.NotAllowed -> Refused(VoiceListenException.Reason.NotAllowed)
             VoiceRecognizerError.Language -> if (onDevice && heard.isEmpty()) TrySystemRecognizer else heardOr(heard)
             VoiceRecognizerError.Silence -> Heard(heard)
+            // Listening had started: the phrase ends with what was heard, silently, as the iPhone's.
+            VoiceRecognizerError.Lost -> Heard(heard)
             VoiceRecognizerError.Other -> heardOr(heard)
         }
 
@@ -66,6 +68,9 @@ enum class VoiceRecognizerError {
     /** Nothing was said, or nothing matched. */
     Silence,
 
-    /** The microphone, the network, a busy recognizer. */
+    /** The audio, the network or the server failed after listening started. */
+    Lost,
+
+    /** The recognizer could not take the phrase at all: busy, or the client failed. */
     Other,
 }

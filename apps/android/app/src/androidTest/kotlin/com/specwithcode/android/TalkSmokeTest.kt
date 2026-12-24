@@ -41,10 +41,13 @@ class TalkSmokeTest {
 
     private val app: SpecWithCodeApp get() = ApplicationProvider.getApplicationContext()
 
-    private fun launch(link: String? = null): ActivityScenario<MainActivity> {
+    /** [shortcut] opens the link as the launcher shortcut does, through its alias; [browser] as a web page does. */
+    private fun launch(link: String? = null, shortcut: Boolean = false, browser: Boolean = false): ActivityScenario<MainActivity> {
         // A new sample session per test: its sends, voice choices and turn start empty.
         onMain { app.graph.sessions.switchTo(EngineMode.Sample(FixtureScenario.Empty), persist = false) }
         val intent = Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_FIXTURE, "default")
+        if (shortcut) intent.setClassName(app, com.specwithcode.android.app.DeepLink.SHORTCUT_ACTIVITY)
+        if (browser) intent.addCategory(Intent.CATEGORY_BROWSABLE)
         if (link != null) intent.setAction(Intent.ACTION_VIEW).setData(Uri.parse(link))
         return ActivityScenario.launch(intent)
     }
@@ -111,6 +114,20 @@ class TalkSmokeTest {
         }
     }
 
+    /** Only the launcher shortcut may have the phone read what needs you; a web page cannot open the microphone. */
+    @Test fun talkLinksFromOtherAppsOrWebPagesDoNotRun() {
+        launch("specwithcode://talk/what-needs-me").use {
+            compose.waitUntilExactlyOneExists(hasTestTag("thread.list"), timeoutMillis = 15_000)
+            val asked = runCatching { compose.waitUntil(timeoutMillis = 4_000) { spokenSends().isNotEmpty() } }.isSuccess
+            check(!asked) { "another app's link asked Persi aloud" }
+        }
+        launch("specwithcode://talk", browser = true).use {
+            compose.waitUntilExactlyOneExists(hasTestTag("thread.list"), timeoutMillis = 15_000)
+            val talked = runCatching { compose.waitUntil(timeoutMillis = 4_000) { spokenSends().isNotEmpty() } }.isSuccess
+            check(!talked) { "a web page's link started Talk" }
+        }
+    }
+
     @Test fun theTalkLinkStartsATurn() {
         launch("specwithcode://talk").use {
             compose.waitUntil(timeoutMillis = 20_000) { PersiVoiceController.FIXTURE_WORDS in spokenSends() }
@@ -118,7 +135,7 @@ class TalkSmokeTest {
     }
 
     @Test fun theWhatNeedsMeLinkAsksWithoutListening() {
-        launch("specwithcode://talk/what-needs-me").use {
+        launch("specwithcode://talk/what-needs-me", shortcut = true).use {
             compose.waitUntil(timeoutMillis = 20_000) { PersiVoiceController.WHAT_NEEDS_ME in spokenSends() }
             check(PersiVoiceController.FIXTURE_WORDS !in spokenSends()) { "nothing was heard" }
         }

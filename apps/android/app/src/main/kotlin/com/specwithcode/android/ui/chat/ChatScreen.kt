@@ -231,8 +231,15 @@ fun ChatScreen(
     val actions = remember(baseActions, changeModel != null) { baseActions.withChangeModel(changeModel) }
     val context = LocalContext.current
     // "Voice or video memo" from the Attach menu: one recording at a time, closed with the sheet.
-    var memo by remember { mutableStateOf<com.specwithcode.sync.RecordedMemoFlow?>(null) }
+    // Held by the view model, so the sheet and its camera result survive a rotation.
+    val memo by viewModel.memo.collectAsStateWithLifecycle()
     val memoParts = LocalMemoParts.current
+    // Talk started from anywhere (the sidebar, a shortcut) stops this chat's dictation first.
+    val talkHost = com.specwithcode.android.ui.voice.LocalTalk.current
+    DisposableEffect(talkHost, viewModel) {
+        val unregister = talkHost?.stopsDictation(viewModel::stopDictation)
+        onDispose { unregister?.invoke() }
+    }
     // Toasts and leaving after an action, each once.
     LaunchedEffect(viewModel) {
         viewModel.chatEvents.collect { event ->
@@ -608,7 +615,7 @@ fun ChatScreen(
                             onDictationDenied = viewModel::dictationDenied,
                             onError = viewModel::showError,
                             onStopDictation = viewModel::stopDictation,
-                            onMemo = { memo = viewModel.recordedMemo(memoParts.transcriber(context)) },
+                            onMemo = { viewModel.openMemo(memoParts.transcriber(context.applicationContext)) },
                         )
                     },
                 )
@@ -617,7 +624,7 @@ fun ChatScreen(
     }
     ChatSheets(sheet, ui, viewModel, thread, onOpenThread, context, state, links, onToast = { text -> scope.launch { snackbar.showSnackbar(text) } }) { sheet = null }
     memo?.let { flow ->
-        RecordedMemoSheet(flow, memoParts, onAddToDraft = viewModel::appendToDraft) { memo = null }
+        RecordedMemoSheet(flow, memoParts, onAddToDraft = viewModel::appendToDraft) { viewModel.closeMemo() }
     }
     ChatHostFiles(viewModel, hostFiles, imageLoader, onChange = { hostFiles = it }) { url, label -> viewModel.openThreadLink(url, label, onOpenThread) }
 }

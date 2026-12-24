@@ -171,10 +171,27 @@ class VoiceTalkHost(
         }.onEach { mutableUi.value = it }.launchIn(scope)
     }
 
+    /** Stops for dictation that may hold the recognizer, registered by the screens that dictate. */
+    private val dictationStops = mutableListOf<() -> Unit>()
+
+    /**
+     * A screen's dictation, stopped before any Talk turn starts from anywhere (the composer, the
+     * sidebar, a shortcut), so the turn's recognizer is never busy. Returns the unregister.
+     */
+    fun stopsDictation(stop: () -> Unit): () -> Unit {
+        dictationStops += stop
+        return { dictationStops.remove(stop) }
+    }
+
+    private fun stopDictation() {
+        dictationStops.toList().forEach { it() }
+    }
+
     /** One Talk turn, or the tap rules of the one running. */
     fun talk() {
         notice.value = null
         val current = talk ?: return
+        if (!current.isRunning) stopDictation()
         scope.launch { current.talk() }
     }
 
@@ -182,6 +199,7 @@ class VoiceTalkHost(
     fun askWhatNeedsMe() {
         notice.value = null
         val current = talk ?: return
+        stopDictation()
         scope.launch { current.ask(PersiVoiceController.WHAT_NEEDS_ME) }
     }
 

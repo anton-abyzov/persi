@@ -47,6 +47,11 @@ fun interface MemoTranscriber {
 }
 
 /** Reads a picked or captured file, at most [limit] bytes; a longer file comes back one byte over. */
+/** Which memo cache files are left over. Pure, so it is unit tested. */
+object MemoCache {
+    fun stale(lastModified: Long, now: Long, olderThanMs: Long): Boolean = lastModified in 1..(now - olderThanMs)
+}
+
 object MemoFiles {
     fun read(context: Context, uri: Uri, limit: Int): ByteArray? = runCatching {
         context.contentResolver.openInputStream(uri)?.use { readCapped(it, limit) }
@@ -62,6 +67,18 @@ object MemoFiles {
         }
         return out.toByteArray()
     }
+
+    /**
+     * Deletes memo files older than [olderThanMs]: a video the camera app wrote while the app was
+     * gone, which nothing would read. Files in use are newer.
+     */
+    fun sweep(context: Context, olderThanMs: Long = SWEEP_AGE_MS, now: Long = System.currentTimeMillis()) {
+        File(context.cacheDir, "memo").listFiles()?.forEach { file ->
+            if (MemoCache.stale(file.lastModified(), now, olderThanMs)) file.delete()
+        }
+    }
+
+    const val SWEEP_AGE_MS = 60_000L
 
     /** A new empty file in the app's cache for memos, shared with the camera app only for "Record video". */
     fun newFile(context: Context, extension: String): File {

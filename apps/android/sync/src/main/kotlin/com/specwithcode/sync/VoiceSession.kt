@@ -74,7 +74,8 @@ data class VoiceConversation(
             val problem = chat.sendBlockedReason ?: chat.loadError ?: chat.lastError
             return VoiceConversation(
                 isLoaded = chat.isLoaded,
-                isRunning = chat.isRunning,
+                // A run flag from the cache is not a run yet (`session.showsRunning` on the iPhone).
+                isRunning = chat.isRunning && !chat.isStale,
                 machineOnline = chat.machineOnline,
                 replyId = replyId,
                 reply = reply,

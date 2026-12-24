@@ -137,6 +137,7 @@ class VoiceTalk(
         private set
 
     private var controller: PersiVoiceController? = null
+    private var controllerSeat: Any? = null
     private var link: EnginePersiLink? = null
     private var starting: Any? = null
     private var settle: Job? = null
@@ -154,8 +155,8 @@ class VoiceTalk(
     suspend fun talk(): String {
         val live = liveTurn
         if (isRunning && live != null && live.isSpeaking) {
+            // The live turn's own interrupt callback records the tap in the trace, once.
             live.interrupt()
-            turnStart.interrupted(local = true, delayMs = 0)
             return ""
         }
         if (isRunning && (phase == VoicePhase.Listening || live != null || starting != null)) {
@@ -170,7 +171,8 @@ class VoiceTalk(
             begin()
             waitForModel()
             if (starting !== attempt) return ""
-            val start = start()
+            turnStart.prepare()
+            val start = start { starting === attempt }
             if (starting !== attempt) return ""
             when (start) {
                 VoiceTurnStart.Start.Running -> {
@@ -241,7 +243,7 @@ class VoiceTalk(
         if (!was) hooks.began()
     }
 
-    private suspend fun start(): VoiceTurnStart.Start {
+    private suspend fun start(current: () -> Boolean): VoiceTurnStart.Start {
         // No GPT-Live on this phone: an engine never chosen is built-in without a word, and the
         // status read that would choose GPT-Live for it is skipped. One chosen on purpose still
         // hears why it cannot run.
@@ -250,7 +252,7 @@ class VoiceTalk(
             lastPath = turnStart.lastPath
             return start
         }
-        val start = turnStart.start()
+        val start = turnStart.start(current)
         lastPath = turnStart.lastPath
         mutableState.update { it.copy(substitute = turnStart.voice.substitute) }
         return start
@@ -270,7 +272,16 @@ class VoiceTalk(
     }
 
     private fun controller(): PersiVoiceController {
-        controller?.let { return it }
+        // Persi's seat, or Persi being on at all, can change between turns: a turn goes to the
+        // seat chosen now, never to the one the first turn opened.
+        val seat = model.value.aide?.takeIf { model.value.aideEnabled }?.ref
+        controller?.let { current ->
+            if (seat == controllerSeat) return current
+            current.end()
+            controller = null
+            link = null
+        }
+        controllerSeat = seat
         val persi = EnginePersiLink(model, scope)
         val voice = makeController(persi)
         voice.onPhase = { phase ->

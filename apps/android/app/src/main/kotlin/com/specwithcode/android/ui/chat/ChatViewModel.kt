@@ -599,6 +599,20 @@ class ChatViewModel(
             send = { words -> model.engine.send(words, target = target) },
         )
 
+    private val memoSheet = kotlinx.coroutines.flow.MutableStateFlow<com.specwithcode.sync.RecordedMemoFlow?>(null)
+
+    /** The open memo sheet's flow, kept across a rotation so a recording returned by the camera app still lands. */
+    val memo: kotlinx.coroutines.flow.StateFlow<com.specwithcode.sync.RecordedMemoFlow?> = memoSheet
+
+    /** Opens the memo sheet; [onDevice] must not hold an activity, since the flow outlives one. */
+    fun openMemo(onDevice: com.specwithcode.android.app.voice.MemoTranscriber) {
+        memoSheet.value = recordedMemo(onDevice)
+    }
+
+    fun closeMemo() {
+        memoSheet.value = null
+    }
+
     /** Shows [message] above the composer, as a failed action does. */
     fun showError(message: String) = local.update { it.copy(error = message) }
 

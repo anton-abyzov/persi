@@ -170,6 +170,9 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> VoiceRecognizerError.NotAllowed
                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> VoiceRecognizerError.Language
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> VoiceRecognizerError.Silence
+                SpeechRecognizer.ERROR_AUDIO, SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_SERVER_DISCONNECTED, SpeechRecognizer.ERROR_TOO_MANY_REQUESTS,
+                -> VoiceRecognizerError.Lost
                 else -> VoiceRecognizerError.Other
             }
             when (val outcome = VoiceRecognizerOutcome.of(kind, current.heard, onDevice)) {
