@@ -193,6 +193,12 @@ The action risk check is a separate role. It rates each planned step for risk
 before it runs and never picks a step. You choose it in setup and in
 Settings.
 
+On the ChatGPT plan, Persi Jarvis can ask a stronger model on the same plan for
+help when a step is hard, at most twice in a request. The bar then says
+**Asking a stronger model.** That model gets your request, the question and the
+current screen. Its answer is advice only: it never clicks or types, and every
+step that needs your approval still asks you.
+
 ### Set it up
 
 Everything you need is set up in this one window, in five steps: welcome,
@@ -221,8 +227,8 @@ model, access, voice and the summary. Nothing opens Settings.
      key, or choose **Jev**. Voice is set up separately.
      Once the plan is ready, pick its model and speed. The models your plan
      offers with pictures are listed, **GPT-6.1 Terra** first and marked
-     recommended for planning; one that was not tested says so. A different model asks you
-     to agree again to who receives your screen. **Standard** uses your plan
+     recommended for planning; one that was not tested says so. Another model
+     of the plan keeps your agreement to who receives your screen. **Standard** uses your plan
      at its normal rate, and each step also readies the next one, about one
      more turn of your plan. **Faster** answers sooner, but each step uses
      more of your plan. **Ultrafast** uses your plan fastest. Only some
@@ -584,8 +590,8 @@ Persi Jarvis settings**. Each opens Settings at that row; closing Settings
 brings you back. At the top of the section, **Model · Picks each step** and
 **Action risk check · Rates each step for risk** show what is chosen now, each with
 **Change**. On your ChatGPT plan the model line includes the speed that
-really runs. Changing the model or the check asks you to agree again before
-the next start.
+really runs. Changing the check asks you to agree again before the next
+start, and so does changing the model, except to another model of your ChatGPT plan.
 
 1. Turn on **Use Persi Jarvis**.
 2. Choose **Where the model runs**. The model sees the screen and decides each step:
@@ -602,7 +608,7 @@ the next start.
    - **Your ChatGPT plan (signed-in Codex app)**: no API key; it uses your
      ChatGPT plan allowance, shared by ChatGPT and Codex. Choosing it shows the same plan status as setup,
      with **Check again**, and the same model and speed choice, saved at
-     once. A model change ends any session and asks you to agree again. On a Persi build that cannot check the plan, it is
+     once. Another model of the plan keeps your agreement, because your screen still goes to ChatGPT. On a Persi build that cannot check the plan, it is
      listed only when it is already the saved choice.
 3. For OpenAI, choose a model your API account supports. Persi fills in
    its standard prices. Choose **Custom model or prices** for another model
@@ -652,9 +658,11 @@ turns off because it lost access, the input failed or cloud speech hit a
 limit, the bar explains why. Once the issue clears, click the mic to retry.
 
 For audio replies, turn on **Speak replies** in **Settings → Persi Jarvis** before
-starting. To type, click the mark or the text field. The field takes the
-keyboard only after that click, so words typed anywhere else go to the app in
-front, Persi included. Press **Return** to send. In the first-call steps,
+starting. When you open a session from the menu or the sidebar, the text field is
+ready to type in at once. During a session, click the mark or the text field to
+type. The field takes the keyboard only then, so words typed anywhere else go to
+the app in front, Persi included. A long request wraps, and the field grows to
+four lines. Press **Return** to send. In the first-call steps,
 **Show the bar** opens the typing field on the same display as the tips and
 leaves the card clear where space permits. Replies stay up until the next
 request or for up to two minutes. You can also say **“Show the bar”**. Dictation leaves
@@ -677,12 +685,34 @@ It does not require a browser connection.
 
 Click **Stop** to stop, or press **Escape** twice.
 Changing provider settings ends a running session. Start it again to continue.
+Choosing another model or speed of your ChatGPT plan in the bar does not.
 
-A simple question gets a one-line reply under the bar. When Persi Jarvis asks
-you a question, answer by speaking or typing. A step that sends, pays, deletes
-or similar always shows a separate card. The card names the step and, when it
-is known, what the step does. Only a click on **Approve** on this Mac runs it:
-saying "yes" never does.
+A simple question gets a one-line reply under the bar. To read the whole last
+reply, click the arrow beside the microphone. You can select and copy the text.
+When Persi Jarvis asks you a question, answer by speaking or typing.
+
+### Approve a step or a message
+
+You approve, send, type and speak in one place: the bar. A step that sends,
+pays, deletes or similar opens a section in the bar. It names the exact step
+and, when it is known, what the step does. The bar moves aside if it would cover
+the control the step is about. Only a click on **Approve** on this Mac runs the
+step. Saying "yes" or pressing Return never does. **Cancel**, **Escape** or the
+end of the countdown skips it.
+
+A message for the Persi assistant opens in the bar too. Edit it, then click
+**Send**. A message for a project shows as it will be sent. You can send or
+cancel it, not change it. A request you were typing waits under the section and
+comes back after your answer.
+
+### Choose the model and speed in the bar
+
+The bar shows the model and the speed that really runs. Click them to choose
+another. With **ChatGPT plan** you see the models your plan offers and only the
+speeds the chosen model has. A new speed applies at once. A new model starts
+with your next request, and the session goes on: your screen still goes to
+ChatGPT, so you do not agree again. With another provider the bar shows the
+model's name. **Settings…** in the same menu opens the Persi Jarvis settings.
 
 ### Show what Persi Jarvis heard
 
@@ -762,8 +792,8 @@ One stretch of speech lasts at most 20 seconds. If you keep talking past that,
 Persi Jarvis keeps listening and joins what you say next to it. Cut off on its
 own, it never runs: Persi Jarvis asks you to say it again in shorter parts.
 
-A request keeps going while its steps make progress, for at most 12 model
-turns and two minutes. If two turns in a row add nothing new, such as the same
+A request keeps going while its steps make progress, for at most 60 model
+turns and 15 minutes. It stops two minutes after its last progress. If two turns in a row add nothing new, such as the same
 step refused again, the same step repeated on the same screen, or a window seen
 before, Persi Jarvis stops. It says what it did, what blocked it and
 what to say next.

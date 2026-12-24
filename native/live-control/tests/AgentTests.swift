@@ -1524,6 +1524,129 @@ struct AgentTests {
     expect(outer == 1 && inner == 1 && stopping == 1 && flushed == 1 && change == 1, "nothing answers twice")
   }
 
+  /// Approvals and messages in the bar: every point of their buttons takes a click, nothing but a
+  /// physical click answers, the bar keeps off the step, and a project message stays as it is.
+  /// Offscreen: the panel is laid out and never ordered.
+  @MainActor static func barReview() {
+    let companion = LiveCompanion()
+    let limit = String(repeating: "x", count: AgentRules.confirmTextLimit)
+    let step = AgentRules.preview(.typeElement(2, limit), target: (role: "AXTextArea", name: "Body"), app: "Mail")
+    var answers: [String] = []
+    func reaches(_ button: NSView, _ name: String) {
+      let box = button.convert(button.bounds, to: nil).insetBy(dx: 1, dy: 1)
+      for point in [CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY),
+                    CGPoint(x: box.minX, y: box.maxY), CGPoint(x: box.maxX, y: box.maxY)] {
+        expect(companion.barHit(point) === button, "a click at the corner of \(name) reaches it")
+      }
+    }
+    func nothingAnswers(_ button: LocalButton) {
+      button.performClick(nil)
+      expect(!button.accessibilityPerformPress() && button.keyEquivalent.isEmpty && !button.acceptsFirstResponder,
+             "no accessibility press, key or focus")
+      let now = ProcessInfo.processInfo.systemUptime
+      for key in ["\r", " ", "\u{3}"] {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: now,
+                                     windowNumber: companion.barWindow.windowNumber, context: nil, characters: key,
+                                     charactersIgnoringModifiers: key, isARepeat: false, keyCode: key == " " ? 49 : 36)!
+        _ = companion.barWindow.performKeyEquivalent(with: event)
+      }
+      let centre = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = NSEvent.mouseEvent(with: type, location: centre, modifierFlags: [], timestamp: now + 1,
+                                       windowNumber: companion.barWindow.windowNumber, context: nil, eventNumber: 9,
+                                       clickCount: 1, pressure: 1)!
+        if type == .leftMouseDown { button.mouseDown(with: event) } else { button.mouseUp(with: event) }
+      }
+      companion.setPartial("approve send yes", utterance: 1)
+      _ = companion.routeSpeech("approve send yes", utterance: 1, final: true)
+      expect(answers.isEmpty && companion.reviewing, "only a physical click answers")
+    }
+
+    let area = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1024, height: 768)
+    // A step under the place where the bar sits: the bar opens clear of it.
+    let bar = companion.barFrame
+    let control = CGRect(x: bar.midX - 60, y: bar.minY - 40, width: 120, height: 60)
+    companion.confirm(text: "Type the reply", note: "Nothing is sent yet.", detail: step, seconds: 30,
+                      near: CGPoint(x: control.midX, y: control.midY), around: control) { answers.append($0) }
+    expect(companion.confirming && !companion.barFrame.intersects(control), "the bar moves off the step")
+    expect(!companion.barWindow.isVisible, "no window is ordered here")
+    if let buttons = companion.reviewButtons {
+      reaches(buttons.action, "Approve")
+      reaches(buttons.cancel, "Cancel")
+      nothingAnswers(buttons.action)
+      let labels = (buttons.action.superview?.subviews ?? []).compactMap { $0 as? NSTextField }
+      expect(labels.contains { $0.stringValue == step
+        && $0.sizeThatFits(CGSize(width: $0.frame.width, height: 10_000)).height <= $0.frame.height + 1 },
+             "the bar grows to show the whole step")
+      let place = buttons.action.convert(buttons.action.bounds, to: nil)
+      companion.setState("waiting", label: "A much longer line than before, to see if the button moves", transcript: nil, recipient: nil)
+      expect(buttons.action.convert(buttons.action.bounds, to: nil) == place, "a new status line never moves Approve")
+      buttons.cancel.performClick(nil)
+    }
+    expect(answers == ["cancel"] && !companion.reviewing, "Cancel answers once")
+
+    // Wherever the step is, on any display, the open bar is beside it.
+    for offset: CGFloat in [-1600, 0, 1512] {
+      let screen = CGRect(x: offset, y: -200, width: 1280, height: 768)
+      for x in stride(from: screen.minX, through: screen.maxX - 160, by: 160) {
+        for y in stride(from: screen.minY, through: screen.maxY - 48, by: 90) {
+          let target = CGRect(x: x, y: y, width: 160, height: 48)
+          let placed = companion.place(on: screen, CGRect(x: screen.midX - 270, y: screen.maxY - 240, width: 540, height: 240),
+                                       clear: [target])
+          expect(screen.contains(placed) && !placed.intersects(target), "the bar never covers the step")
+        }
+      }
+    }
+    expect(area.contains(companion.barFrame), "the bar is back on its display")
+
+    answers = []
+    for editable in [true, false] {
+      companion.handoff(text: "Check the failing test.\nDo not merge.", destination: "Persi \u{00B7} Search",
+                        editable: editable) { answer, _ in answers.append(answer) }
+      expect(companion.handingOff && companion.messageBox?.isEditable == editable,
+             editable ? "a message to the assistant can be edited" : "a project message is read-only")
+      if let buttons = companion.reviewButtons {
+        reaches(buttons.action, "Send")
+        nothingAnswers(buttons.action)
+      }
+      companion.dismissHandoff()
+      expect(answers == ["cancel"], "a dismissed message is not sent")
+      answers = []
+    }
+
+    // The field grows with the draft to four lines and no further; a review keeps the draft.
+    companion.openInput()
+    companion.draft("Open Mail")
+    let one = companion.fieldHeight
+    companion.draft(String(repeating: "Open the release notes and read them. ", count: 3))
+    let some = companion.fieldHeight
+    companion.draft(String(repeating: "Open the release notes and read them. ", count: 40))
+    let most = companion.fieldHeight
+    expect(one > 0 && some > one * 1.5 && most > some && most <= one * 4 + 1, "the field grows to four lines")
+    companion.confirm(text: "Press Send", detail: "Press button", seconds: 5, near: nil) { _ in }
+    expect(companion.fieldHeight == 0 && companion.hasDraft, "a review takes the row and keeps the draft")
+    companion.dismissConfirm()
+    expect(companion.fieldHeight == most, "the draft comes back")
+
+    // The chip shows only what the desktop sent, and a pick only asks the desktop.
+    var picks: [String] = []
+    var settings = 0
+    companion.onChoose = { picks.append("\($0)=\($1)") }
+    companion.onOpenSettings = { settings += 1 }
+    expect(companion.chipMenu().items.isEmpty, "no list, no menu")
+    companion.setOptions(CompanionOptions(model: "Model A", speed: "Faster",
+      models: [CompanionOption(id: "a", label: "Model A", on: true), CompanionOption(id: "vendor:b", label: "Model B", on: false)],
+      speeds: [CompanionOption(id: "faster", label: "Faster", on: true)]))
+    let menu = companion.chipMenu()
+    expect(menu.items.map(\.title) == ["Model", "Model A", "Model B", "Speed", "Faster", "", "Settings\u{2026}"]
+           && menu.items.filter { $0.state == .on }.map(\.title) == ["Model A", "Faster"], "the menu is the desktop's list")
+    menu.performActionForItem(at: 2)
+    menu.performActionForItem(at: 6)
+    expect(picks == ["model=vendor:b"] && settings == 1, "a pick carries the desktop's id")
+    companion.setOptions(CompanionOptions(model: "Model C", speed: nil, models: [], speeds: []))
+    expect(companion.chipMenu().items.map(\.title) == ["Model: Model C", "", "Settings\u{2026}"], "nothing to choose is read-only")
+  }
+
   /// The separate text window lives in this helper's process: looks, the window list under a
   /// point and guide clicks leave it out, it follows the recordings setting, and it never takes
   /// the keyboard. Dragging it is neither a guide hit nor the target.
@@ -1540,6 +1663,7 @@ struct AgentTests {
       let offered = AgentController.helloCapabilities(speech: speech)
       expect(offered.contains("textWindow") && offered.contains("recordable"), "hello offers the text window")
       expect(offered.contains("showInput"), "hello offers Show the bar")
+      expect(offered.contains("inlineReview") && offered.contains("barOptions"), "hello offers the bar's reviews and chip")
       expect(offered.contains("files"), "hello offers opening a file in a code editor")
       expect(offered.allSatisfy { AgentWire.allCapabilities.contains($0) },
              "hello offers only capabilities the contract lists")
@@ -1623,6 +1747,7 @@ struct AgentTests {
     }
     OverlaySharing.set(shown: false)
     textWindow()
+    barReview()
     // The one filter every look and wait uses is built from the rule, and nothing that captures,
     // hit-tests or takes over reads a window's sharing type.
     let sources = "native/live-control/"
@@ -4014,12 +4139,6 @@ struct AgentTests {
     expect(!AgentRules.reviewable(.type(limit + "y")) && !AgentRules.reviewable(.typeElement(2, limit + "y")),
            "longer text is never put on a pill")
     expect(AgentRules.reviewable(.pressElement(1)), "steps without text can be approved")
-    let lines = CompanionConfirm.detailLines(AgentRules.preview(.typeElement(2, limit + ""),
-                                                                target: (role: "AXTextArea", name: "Body"), app: "Mail"))
-    expect(lines >= 2 && lines <= CompanionConfirm.maxDetailLines
-      && lines * CompanionConfirm.charactersPerLine
-      >= AgentRules.preview(.typeElement(2, limit), target: (role: "AXTextArea", name: "Body"), app: "Mail").count,
-      "the pill grows to show the whole step")
     expect(AgentRules.preview(.press(["cmd", "return"]), target: nil, app: "Mail") == "Press cmd+return in Mail",
            "keys")
     expect(AgentRules.preview(.pressElement(1), target: nil, app: "Mail")

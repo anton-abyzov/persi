@@ -152,6 +152,11 @@ export function jpegSize(base64: string): { width: number; height: number } | nu
  */
 export type SpendLane = "turn" | "check" | "voice";
 /**
+ * Risk checks of one session that may be in flight at once: the lines of one reply. Only for
+ * checks no one is billed for (the ChatGPT plan); a paid check stays one at a time (`reserve`).
+ */
+export const LIVE_AGENT_MAX_CHECKS = 3;
+/**
  * `entered`: priced at the person's entered prices, so its usage must be reported to be trusted.
  * `reviewed`: priced at a reviewed fixed price that already bounds the bill (no usage expected).
  */
@@ -174,8 +179,8 @@ interface SessionSpend {
   capUsd: number;
   committedUsd: number;
   reservedUsd: number;
-  /** The lanes with a call in flight on this meter. */
-  readonly busy: Set<SpendLane>;
+  /** The calls in flight on this meter, by lane. */
+  readonly busy: Record<SpendLane, number>;
   /**
    * A call was billed above its reservation, or an entered-price call finished without usage: the
    * estimate cannot be trusted, so nothing more is sent on this meter.
@@ -290,7 +295,7 @@ const make = Effect.gen(function* () {
             capUsd,
             committedUsd: 0,
             reservedUsd: 0,
-            busy: new Set(),
+            busy: { turn: 0, check: 0, voice: 0 },
             stopped: false,
           });
           return;
@@ -308,10 +313,10 @@ const make = Effect.gen(function* () {
         const spend = sessions.get(session);
         if (spend === undefined || spend.stopped || !Number.isFinite(worstUsd) || worstUsd < 0)
           return null;
-        if (spend.busy.has(lane)) return null;
+        if (spend.busy[lane] > 0) return null;
         if (spend.committedUsd + spend.reservedUsd + worstUsd > spend.capUsd) return null;
         spend.reservedUsd += worstUsd;
-        spend.busy.add(lane);
+        spend.busy[lane] += 1;
         const reservation: Reservation = { session, worstUsd, lane, basis };
         meters.set(reservation, spend);
         return reservation;
@@ -345,7 +350,7 @@ const make = Effect.gen(function* () {
         const charged = reported ? outcome : reservation.worstUsd;
         spend.reservedUsd = Math.max(0, spend.reservedUsd - reservation.worstUsd);
         spend.committedUsd += charged;
-        spend.busy.delete(reservation.lane);
+        spend.busy[reservation.lane] -= 1;
         // The real bill is always recorded; one above the worst case means the estimate for this
         // model is wrong. A paid call at entered prices that finished without usage can never be
         // checked. Either way the session sends no more paid calls.

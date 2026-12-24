@@ -83,8 +83,8 @@ const PLAN_STATES = {
   api_key: ["Signed in with an API key", "bills per use", "codex login"],
   untested_version: [
     "Untested Codex version",
-    "Codex 0.180.0 has not been tested with Persi Jarvis",
-    "It was tested with 0.177.3, 0.177.4, 0.178.0 and 0.179.0",
+    "Codex 0.181.0 has not been tested with Persi Jarvis",
+    "It was tested with 0.177.3, 0.177.4, 0.178.0, 0.179.0 and 0.180.0",
     "Choose another model, or check again after a Persi update",
   ],
   no_model: ["Model not offered", "does not offer GPT-6.1 Terra"],

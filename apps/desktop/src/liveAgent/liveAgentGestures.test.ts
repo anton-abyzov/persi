@@ -97,6 +97,7 @@ type Answer = (body: HelperRequestBody) => object | Promise<object>;
 const DEFAULTS: Record<HelperReplyOp, Answer> = {
   hello: () => ({ version: LIVE_AGENT_PROTOCOL_VERSION, capabilities: [], permissions: {} }),
   permissions: () => ({ permissions: {} }),
+  options: () => ({ shown: true }),
   start: () => ({ started: true }),
   observe: () => look(),
   act: () => ({ outcome: "done", t: 20 }),

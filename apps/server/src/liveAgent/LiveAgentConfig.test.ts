@@ -346,3 +346,34 @@ describe("a sharing choice from a PC (1954)", () => {
       ).toEqual(agreedScreen);
   });
 });
+
+describe("the consent when the model changes", () => {
+  const consent = { ...agreed, recipients: ["ChatGPT"], audio: [] };
+  const plan = {
+    ...base,
+    provider: "codex-plan",
+    model: "gpt-6.1-terra",
+    decider: "planner",
+    consent,
+  } as const;
+
+  it("stays for another model of the same ChatGPT plan, and for nothing else", () => {
+    const next = applyPatch(plan, { model: "gpt-6.3-astra" });
+    // The version still moves, so a running grant ends and a new one names the new model.
+    expect(next).toMatchObject({ model: "gpt-6.3-astra", version: plan.version + 1, consent });
+    expect(applyPatch(plan, { model: "gpt-6.3-astra", decider: "off" })?.consent).toBeNull();
+    expect(
+      applyPatch(plan, { model: "gpt-6.3-astra", speechBackend: "openai-realtime" })?.consent,
+    ).toBeNull();
+    expect(applyPatch(plan, { provider: "openai", model: "gpt-6.3-astra" })?.consent).toBeNull();
+    expect(
+      applyPatch({ ...plan, provider: "openai" }, { provider: "codex-plan" })?.consent,
+    ).toBeNull();
+    for (const provider of ["openai", "openai-compatible", "anthropic"] as const)
+      expect(
+        applyPatch({ ...plan, provider, model: "claude-opus-5-5" }, { model: "claude-sonnet-5-5" })
+          ?.consent ?? null,
+        provider,
+      ).toBeNull();
+  });
+});

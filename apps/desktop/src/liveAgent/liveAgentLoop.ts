@@ -24,8 +24,8 @@
  *   may be said: after a refused, failed or uncertain step no success is spoken (H10).
  * - Guide moves past a shown step only on evidence at that step's target (M2).
  * - A task ends as done, simulated, asked, stopped, failed, unverified, budget or refused, within
- *   `LIVE_AGENT_HARD_TURNS` turns and 120 s of its first plan, and sooner when two turns in a row
- *   add nothing new (`TurnProgress`); a replacement counts toward the turns and the time.
+ *   `LIVE_AGENT_HARD_TURNS` turns and 15 minutes, 120 s after its last progress, and sooner when two
+ *   turns in a row add nothing new (`TurnProgress`); a replacement counts toward the turns and the time.
  * - A plain open ("open VS Code", "open the billing project in Cursor") is found by name in the
  *   helper's app index, Persi's projects and the helper's folders, with no model, and runs
  *   through the same gate; a tie is asked once and the next request may answer it.
@@ -115,6 +115,7 @@ import {
 } from "@specweave-studio/shared/liveAgent/testRuns";
 import {
   LIVE_AGENT_HARD_TURNS,
+  LIVE_AGENT_LONGEST_TASK_MS,
   TurnProgress,
   outcomeKey,
   refusalCode,
@@ -148,7 +149,10 @@ import {
   type PersiAppControl,
   type PreferenceAccess,
 } from "./jarvisPreferences.ts";
-import type { LiveAgentPlanTier } from "@specweave-studio/shared/liveAgent/planStatus";
+import type {
+  LiveAgentPlanChoice,
+  LiveAgentPlanTier,
+} from "@specweave-studio/shared/liveAgent/planStatus";
 import type { LiveAgentPlatform } from "@specweave-studio/shared/liveAgent/platform";
 import {
   LIVE_AGENT_MAX_PLACE,
@@ -183,6 +187,7 @@ import {
   chordLeavesSharedApp,
   sharedAppLabel,
   type LiveAgentHandoffQuery,
+  type LiveAgentConsultRequest,
   type LiveAgentHandoffRequest,
   type LiveAgentHandoffStatus,
   type LiveAgentHistoryLine,
@@ -214,6 +219,7 @@ import {
   CONFIRM_NOTE_UNCHECKED,
   mergeRisk,
   scoreCounts,
+  stepClass,
   needsRiskScore,
   typedAfterPress,
   reachableElements,
@@ -340,6 +346,23 @@ export const HANDOFF_DESTINATION = "Persi assistant";
 export const GUIDE_WAIT_MS = 10_000;
 /** How long after an action the loop waits for the screen to change. */
 export const CHANGE_WAIT_MS = 1_500;
+/**
+ * Risk checks of one session that may run side by side on the ChatGPT plan. Every other check is
+ * paid for in one lane, where the service refuses a second call while the first runs.
+ */
+export const DECIDE_LANES = 3;
+/** The waits of a request that may end early, the shortest wait, and the pause after a change. */
+const EARLY_WAITS = 3;
+const WAIT_FLOOR_MS = 300;
+const WAIT_SETTLE_MS = 200;
+/** Turns of one request that may do nothing but wait: a render or a download takes several looks. */
+export const MAX_WAIT_TURNS = 20;
+/** Questions one request may ask a stronger model. */
+export const MAX_CONSULTS = 2;
+export const HANDOFF_ASKS_TEXT = "The Persi assistant has a question for you in its chat.";
+export const HANDOFF_LATE_TEXT =
+  "The Persi assistant is still working. The answer will be in its chat.";
+export const CONSULTING_TEXT = "Asking a stronger model.";
 /** How long after an open its app may take to come to the front, and the time between looks. */
 export const OPEN_PROOF_MS = 6_000;
 export const OPEN_PEEK_MS = 300;
@@ -360,7 +383,7 @@ export const UNSURE_TEXT = "I could not confirm that it worked. Check the screen
 export const CONFIRM_TIMEOUT_TEXT =
   "No approval came in time, so I didn't do that. Ask again when you're ready.";
 /** Shown on the waiting pill when speech arrives while an approval card is open (M3-07). */
-export const CONFIRM_SPEECH_TEXT = "Click Approve or Cancel on the card.";
+export const CONFIRM_SPEECH_TEXT = "Click Approve or Cancel in the bar.";
 /** A request that stopped after a step whose effect is unknown: never "Nothing changed yet". */
 export const UNSURE_STOP_TEXT =
   "I'm not sure the last step happened, so I stopped. Check the screen and ask again.";
@@ -390,6 +413,10 @@ const POLICY_REFUSALS: ReadonlySet<RefusalCode> = new Set<RefusalCode>([
   "shell_text",
   "file_manager",
 ]);
+
+/** A request ends this long after it last got somewhere, and never runs past the longest one. */
+const taskDeadline = (task: Pick<Task, "startedAt" | "progressAt">) =>
+  Math.min(task.progressAt + LIVE_AGENT_MAX_TASK_MS, task.startedAt + LIVE_AGENT_LONGEST_TASK_MS);
 
 /** Every step of the request was refused or stale before it ran: nothing on the screen changed. */
 const notRun = (task: Pick<Task, "steps">) =>
@@ -477,6 +504,8 @@ export interface LoopServer extends PreferenceAccess {
     | { readonly ok: true; readonly value: LiveAgentHandoffStatus }
     | { readonly ok: false; readonly error?: string }
   >;
+  /** One question for a stronger model; null when there is no answer. Absent on older services. */
+  consult?(request: LiveAgentConsultRequest, signal?: AbortSignal): Promise<string | null>;
   /**
    * Speech started in a session on the ChatGPT plan: the service readies one warm Codex thread.
    * It carries the session id only, never a screen or words. Absent on older services.
@@ -621,7 +650,8 @@ interface Carry {
 export interface LoopDeps {
   readonly openSettings?: () => Promise<void>;
   readonly appControl?: PersiAppControl;
-  readonly modelChanged?: (message: string) => void;
+  /** Saves a plan choice and, for a new model, renews the grant the save ended, in one step. */
+  readonly planChoose?: (choice: LiveAgentPlanChoice) => Promise<unknown>;
   /** Exact-name lookup for a helper without the app index (`apps` capability). */
   readonly installedApp?: (name: string) => Promise<boolean>;
   /** What the helper said it offers in `hello`; nothing new is sent without it. */
@@ -798,6 +828,8 @@ interface Task {
   }[];
   typedSinceFocus: boolean;
   typedSoFar: string;
+  /** All this request typed into each field, by `fieldKey`. */
+  readonly typedIn: Map<string, string>;
   voiceMs: TimingRow["voiceMs"];
   /** The backend id the final came from, when the helper said. */
   speech: string | undefined;
@@ -833,6 +865,13 @@ interface Task {
    * person never chose its window, so each step names the app of the look it is bound to.
    */
   yieldedTo?: string;
+  /** Turns of this request that only waited for the app to finish something. */
+  waits: number;
+  consults: number;
+  /** Names this request to the service, which keeps one model turn open for all its screens. */
+  readonly requestId: string;
+  /** When the request last got somewhere: a proven step, or a wait for an app (`#deadline`). */
+  progressAt: number;
   /** Turns of this request that drew in an app; the planner checks the drawing once (t83). */
   drawTurns: number;
   /** Drawing apps on this Mac for a drawing request, read once; undefined until then. */
@@ -885,6 +924,16 @@ interface Turn {
    * nothing or less than asked. They report "nothing changed", so they are `exact` (`SayKind`).
    */
   exactHeld: Set<string>;
+  /**
+   * The service keeps this request's model turn open between screens (ChatGPT plan): a step that
+   * stops this answer leaves the stream to end by itself, since cutting it would close the turn
+   * and the next screen would start a new one. Stop and new speech still cut it (`#invalidate`).
+   */
+  open: boolean;
+  /** Risk scores on this look by the exact question asked (`#decide`). */
+  readonly scores: Map<string, Promise<number | null>>;
+  /** A `wait` line ran: a turn that only waited looks again (`MAX_WAIT_TURNS`). */
+  waited: boolean;
   /** A model turn, not an instant command: its acts ask the server about the grant first. */
   planned: boolean;
   asked: boolean;
@@ -898,6 +947,8 @@ interface Turn {
   /** When the screen state this turn rests on was last read, on the desktop clock. */
   checkedAt: number;
   lastT: number;
+  /** The frame that proved the last act: a `wait` after it is for a later change. */
+  provenT: number;
   /**
    * Where keyboard focus is as far as this turn knows: the observation's, then what an earlier
    * line set. Null once a line may have moved it somewhere unknown.
@@ -1117,6 +1168,25 @@ function handoffSeed(request: string): string {
 }
 
 /** Roles that take typed text; focusing one by Accessibility makes it the focused field. */
+const fieldKey = (element: { role: string; name: string }) => `${element.role} ${element.name}`;
+
+/** The field a typing step writes into: its element, or for `type` the one with focus. */
+function typedField(
+  command: AgentCommand,
+  turn: Pick<Turn, "focus" | "focusHint">,
+  element: ScreenElement | null | undefined,
+) {
+  if (command.verb === "typeElement") return element ?? null;
+  return command.verb === "type" ? (turn.focus ?? turn.focusHint) : null;
+}
+
+/** Keeps what was typed into each field, so a secret typed in parts is still read whole. */
+function typedInto(task: Task, command: AgentCommand, into: ReturnType<typeof typedField>): void {
+  if (!into || (command.verb !== "type" && command.verb !== "typeElement")) return;
+  const field = fieldKey(into);
+  task.typedIn.set(field, ((task.typedIn.get(field) ?? "") + command.text).slice(-4_000));
+}
+
 const TEXT_ROLE = /^(?:AXTextField|AXTextArea|AXComboBox|AXSearchField)$/;
 /** Keys that move focus or submit, so the focus after them is unknown. */
 const FOCUS_KEYS = new Set(["tab", "return", "enter", "space", "escape"]);
@@ -1562,7 +1632,8 @@ function targetOf(command: AgentCommand, obs: TurnLook) {
  * What one step of a request came to (H10). Only `proven` is a success; `unproven` becomes
  * `proven` when the screen is seen to change after it. The others never change.
  */
-type StepResult = "unproven" | "proven" | "refused" | "failed" | "unknown";
+/** `quiet`: a step that can do no harm ran and nothing was seen to change. See `#quiet`. */
+type StepResult = "unproven" | "proven" | "refused" | "failed" | "unknown" | "quiet";
 
 /** A typed command built on this Mac, as a parsed line: no text ever parses to it. */
 function openLine(step: {
@@ -1774,7 +1845,8 @@ export class LiveAgentLoop {
    * The last risk check asked for. The service runs one check per session at a time (H7) and
    * answers a second one with nothing, so checks are asked one after another, never together.
    */
-  #lastDecide: Promise<unknown> = Promise.resolve();
+  #decideLanes: Promise<unknown>[] = Array.from({ length: DECIDE_LANES }, () => Promise.resolve());
+  #decideNext = 0;
   /** When the speech of the final being handled ended, if the helper said; read by its request. */
   #finalAudioEnd: number | null = null;
   #voiceMs: ((requestAt: number) => TimingRow["voiceMs"]) | undefined;
@@ -2689,6 +2761,7 @@ export class LiveAgentLoop {
       acts: [],
       typedSinceFocus: false,
       typedSoFar: "",
+      typedIn: new Map(),
       voiceMs: this.#voiceMs?.(now),
       speech: bound === null ? this.#finalSpeech : undefined,
       speechMs: bound === null ? this.#finalSpeechMs : undefined,
@@ -2702,17 +2775,27 @@ export class LiveAgentLoop {
       promoted: Promise.withResolvers<void>(),
       cancelDeadline: () => undefined,
       yieldSpent: false,
+      waits: 0,
+      consults: 0,
+      requestId: this.#deps.requestId(),
+      progressAt: base?.startedAt ?? carried?.startedAt ?? now,
       drawTurns: 0,
     };
     if (!task.text) return;
     this.#task = task;
-    const left = LIVE_AGENT_MAX_TASK_MS - (now - task.startedAt);
-    const cancel = this.#deps.after(Math.max(0, left), () => {
-      if (this.#task !== task || task.finished) return;
-      this.#invalidate(true);
-      this.#stopShort(task, "time_limit");
-    });
-    task.cancelDeadline = cancel;
+    const watch = () => {
+      task.cancelDeadline = this.#deps.after(
+        Math.max(0, taskDeadline(task) - this.#deps.now()),
+        () => {
+          if (this.#task !== task || task.finished) return;
+          // The request got somewhere since: it has its time again, up to the longest request.
+          if (taskDeadline(task) > this.#deps.now()) return watch();
+          this.#invalidate(true);
+          this.#stopShort(task, "time_limit");
+        },
+      );
+    };
+    watch();
     this.#stamp(task, "thinking");
     this.#state("thinking", task.text);
 
@@ -2764,7 +2847,12 @@ export class LiveAgentLoop {
         reviewing = true;
         this.#state("waiting");
         const reply = await this.#deps.helper
-          .request({ op: "handoff", text: instruction, destination: "Persi · " + project })
+          .request({
+            op: "handoff",
+            text: instruction,
+            destination: "Persi · " + project,
+            ...(this.#can("inlineReview") ? { editable: false as const } : {}),
+          })
           .catch(() => null);
         reviewing = false;
         if (
@@ -2814,21 +2902,25 @@ export class LiveAgentLoop {
         this.#deps.grants.grant?.session === grant.session &&
         !task.finished &&
         !this.#stale(gen);
-      const reply = await answerJarvis(intent, grant, this.#deps.server, canChange).catch(() => ({
+      const { server } = this.#deps;
+      const choose = this.#deps.planChoose ?? server.planChoose?.bind(server);
+      const reply = await answerJarvis(
+        intent,
+        grant,
+        {
+          ...(server.planStatus ? { planStatus: server.planStatus.bind(server) } : {}),
+          ...(choose ? { planChoose: choose } : {}),
+        },
+        canChange,
+      ).catch(() => ({
         text: `I couldn't verify that. Check ${JARVIS_SETTINGS_PATH}.`,
         failed: true,
-        changedModel: false,
       }));
-      try {
-        if (this.#stale(gen) || task.finished) return;
-        await this.#say("exact", reply.text, gen).catch(() => null);
-        if (this.#stale(gen) || task.finished) return;
-        this.#finish(task, reply.failed ? "failed" : "done");
-      } finally {
-        // A newer utterance can cancel speech but cannot undo a confirmed save.
-        // End only the session whose grant was revoked, even on a stale return.
-        if (reply.changedModel) this.#deps.modelChanged?.(reply.text);
-      }
+      // A newer request can cut the answer short but cannot undo a confirmed save.
+      if (this.#stale(gen) || task.finished) return;
+      await this.#say("exact", reply.text, gen).catch(() => null);
+      if (this.#stale(gen) || task.finished) return;
+      this.#finish(task, reply.failed ? "failed" : "done");
       return;
     }
     const assistantIntent = final && !split ? this.#jarvisAssistantIntent(instruction) : null;
@@ -4587,8 +4679,7 @@ export class LiveAgentLoop {
     let observed = first;
     for (;;) {
       if (this.#stale(gen) || task.finished) return;
-      if (this.#deps.now() - task.startedAt >= LIVE_AGENT_MAX_TASK_MS)
-        return this.#stopShort(task, "time_limit");
+      if (this.#deps.now() >= taskDeadline(task)) return this.#stopShort(task, "time_limit");
       if (task.turns >= LIVE_AGENT_HARD_TURNS) return this.#stopShort(task, "turn_limit");
       const next = await this.#turn(task, gen, observed);
       if (next === "end") return;
@@ -4980,12 +5071,36 @@ export class LiveAgentLoop {
   /** A step is proven: its verb for the spoken ending, its opaque key for the progress rule. */
   #proven(task: Task, turn: Turn, command: AgentCommand): void {
     task.proven.push(command.verb);
+    task.progressAt = this.#deps.now();
     this.#stamp(task, "verified");
     if (turn.obs.op === "facts") return; // No planner progress key for a standalone local launch.
+    // A later step worked on a screen looked at anew, so an earlier quiet one is behind it.
+    for (const [i, step] of task.steps.entries()) if (step === "quiet") task.steps[i] = "proven";
     const { width, height } = turn.obs.frame;
+    // The controls on screen are part of the key: "Next" on the second page of a form is a new
+    // step, while going back and forth between two screens adds nothing new.
+    const screen = turn.obs.elements.map((element) => `${element.role}:${element.name}`).join("|");
     task.provenKeys.push(
-      stepKey(`${frontKey(turn.obs)}|${width}x${height}|${JSON.stringify(command)}`),
+      stepKey(`${frontKey(turn.obs)}|${width}x${height}|${JSON.stringify(command)}|${screen}`),
     );
+  }
+
+  /**
+   * A step that can do no harm was delivered and nothing was seen to change: a tab already in
+   * front, a field that takes focus without a caret. Nothing behind it in this answer runs, the
+   * planner looks again and may try another way. It stays in the ledger until a later step is
+   * proven, so a bare `done` after it is still a doubt, never a success (finding 21).
+   */
+  #quiet(task: Task, turn: Turn, command: AgentCommand): void {
+    const typed = command.verb === "type" || command.verb === "typeElement";
+    this.#feedback(
+      task,
+      typed
+        ? "The typing showed no visible change. Check the field in this screenshot first: type again only if it is empty."
+        : "The last step showed no visible change. Check this screenshot: if it did not work, try another way once.",
+    );
+    turn.halted = true;
+    if (!turn.open) turn.abort.abort();
   }
 
   #refused(task: Task, code: RefusalCode, detail: RefusalDetail = "none"): void {
@@ -5205,6 +5320,9 @@ export class LiveAgentLoop {
       summary: "",
       held: [],
       exactHeld: new Set(),
+      open: false,
+      scores: new Map(),
+      waited: false,
       planned: true,
       asked: false,
       rejected: false,
@@ -5212,6 +5330,7 @@ export class LiveAgentLoop {
       lostFrames: false,
       checkedAt: this.#deps.now() - (obs.op === "observe" ? (obs.ageMs ?? 0) : 0),
       lastT: obs.t,
+      provenT: 0,
       focus: obs.focused,
       lastFocus: obs.focused,
       focusHint: null,
@@ -5260,6 +5379,11 @@ export class LiveAgentLoop {
     task.turnOutcomes = [];
     task.front = frontKey(obs);
     const turn = this.#newTurn(obs);
+    turn.open =
+      grant.provider === "codex-plan" &&
+      this.#mode === "act" &&
+      !task.speculative &&
+      this.#platform !== "windows";
     this.#turnAbort = turn.abort;
     // Fix 7: the first rejected line ends the reply. Lines before it still run in order.
     const parser = new LineParser(obs.frame, {
@@ -5293,6 +5417,7 @@ export class LiveAgentLoop {
       turn: task.turns,
       of: LIVE_AGENT_HARD_TURNS,
       mode: this.#mode,
+      ...(this.#mode === "act" && !task.speculative ? { request: task.requestId } : {}),
       task: task.text,
       ...(task.boost ? { boost: true as const } : {}),
       transcripts: task.transcripts,
@@ -5365,7 +5490,7 @@ export class LiveAgentLoop {
       if (parser.overLimit) {
         turn.overLimit = true;
         turn.abort.abort();
-      } else if (parser.stoppedAtReject) reading.abort();
+      } else if (parser.stoppedAtReject && !turn.open) reading.abort();
     });
     timing.plan = Math.round(this.#deps.now() - askedAt);
     timing.end = result.ok ? result.end.reason : result.error;
@@ -5464,6 +5589,29 @@ export class LiveAgentLoop {
       this.#keepStep(task, obs, turn.step);
       return this.#awaitLesson(task, turn, obs, turn.step, gen);
     }
+    if (
+      this.#mode === "act" &&
+      turn.waited &&
+      !turn.acted &&
+      !turn.done &&
+      !turn.held.some((text) => !ACK_ONLY.test(text.trim())) &&
+      task.waits < MAX_WAIT_TURNS
+    ) {
+      // An app that renders, loads or installs: waiting is the step, and the next look tells.
+      task.waits++;
+      task.progressAt = this.#deps.now();
+      task.turnOutcomes.push(`wait:${task.waits}`);
+      return "next";
+    }
+    if (
+      turn.open &&
+      !turn.acted &&
+      !turn.done &&
+      !turn.waited &&
+      !turn.held.some((text) => !ACK_ONLY.test(text.trim()))
+    )
+      // The model only asked to see the screen again. Two such turns in a row end the request.
+      return "next";
     if (!turn.acted && !turn.asked && task.verbs.length === 0 && task.steps.length === 0) {
       // Nothing was done yet. New speech may finish the sentence; then that request plans anew.
       await this.#awaitSpeech(task, gen);
@@ -5658,6 +5806,34 @@ export class LiveAgentLoop {
   }
 
   /**
+   * A `wait` line. The planner guesses a time, and most pages are ready sooner: the first waits of
+   * a request end soon after the screen changes. Later ones take the whole time, so an app that
+   * keeps drawing progress never uses up the request's looks.
+   */
+  async #pause(task: Task, turn: Turn, gen: number, ms: number): Promise<void> {
+    const sleep = (time: number) => new Promise<void>((resolve) => this.#deps.after(time, resolve));
+    if (!turn.planned || task.waits >= EARLY_WAITS || ms <= WAIT_FLOOR_MS) return sleep(ms);
+    const until = this.#deps.now() + ms;
+    await sleep(WAIT_FLOOR_MS);
+    if (this.#stale(gen) || task.finished) return;
+    const left = until - this.#deps.now();
+    if (left <= 0 || !(await this.#grantOk(task, gen))) return;
+    const reply = await this.#deps.helper
+      .request({
+        op: "waitChange",
+        after: Math.max(turn.lastT, turn.obs.t, turn.provenT),
+        timeoutMs: Math.round(Math.min(left, CHANGE_WAIT_MS * 4)),
+      })
+      .catch(() => null);
+    if (this.#stale(gen) || task.finished) return;
+    const rest = until - this.#deps.now();
+    if (rest > 0)
+      await sleep(
+        reply && !("error" in reply) && reply.changed ? Math.min(rest, WAIT_SETTLE_MS) : rest,
+      );
+  }
+
+  /**
    * Fix 1: where the change after an act should show, for a helper that reads it (`waitTarget`):
    * the look the act was planned on, the acted element, or a patch around the acted point.
    */
@@ -5700,6 +5876,7 @@ export class LiveAgentLoop {
     dispatch: number,
     focused: boolean,
     opened: Pick<ObserveFrame["app"], "pid" | "bundleId"> | undefined,
+    harmless: boolean,
   ): Promise<void> {
     const index = task.steps.push("unproven") - 1;
     turn.lastT = dispatch;
@@ -5863,10 +6040,14 @@ export class LiveAgentLoop {
       }
     }
     if (at === null) {
-      task.inputClosed = true;
+      if (harmless) {
+        task.steps[index] = "quiet";
+        this.#quiet(task, turn, command);
+      } else task.inputClosed = true;
       return;
     }
     task.steps[index] = "proven";
+    turn.provenT = at;
     this.#proven(task, turn, command);
     if (command.verb === "scroll") {
       const way = scrollWay(command);
@@ -5989,13 +6170,26 @@ export class LiveAgentLoop {
       !isKeyed(line.command) &&
       allowedInMode(line, this.#mode).admit
     ) {
-      const target = targetOf(line.command, turn.obs)?.element;
-      decision = this.#decide(
-        task,
-        turn,
-        line,
-        target ? { role: target.role, name: target.name } : null,
-      );
+      const aimed = targetOf(line.command, turn.obs);
+      const target = aimed?.element ? { role: aimed.element.role, name: aimed.element.name } : null;
+      // Read again with the live focus before the step runs (`#command`): this only keeps a
+      // needless check out of the queue the needed ones wait in.
+      const settled =
+        turn.obs.op === "observe" &&
+        stepClass(
+          line.command,
+          {
+            task: task.text,
+            app: { name: turn.obs.app.name, bundleId: turn.obs.app.bundleId },
+            target,
+            reachable: aimed?.reachable ?? [],
+            focused: turn.focus,
+            typedSinceFocus: task.typedSinceFocus,
+            speculative: false,
+          },
+          this.#platform,
+        ) === "clear";
+      if (!settled) decision = this.#decide(task, turn, line, target);
     }
     const item: Item = { line, decision };
     turn.chain = turn.chain.then(() => this.#process(task, turn, item, gen));
@@ -6031,11 +6225,17 @@ export class LiveAgentLoop {
       app: grant.share.kind === "app" ? sharedAppLabel(grant.share) : turn.obs.app.name,
       task: task.text,
     };
+    // The very same question on one look ("+" pressed twice) has its answer already. A new look is
+    // always asked anew (H1), and a missing score is never kept.
+    const key = JSON.stringify([command, request.target, request.app, request.task]);
+    const known = turn.scores.get(key);
+    if (known) return known;
     const signal = turn.abort.signal;
     // The check belongs to the turn that planned the line, even when it runs after the stream.
     const timing = task.turnsMs.at(-1);
-    const asked = this.#lastDecide
-      .catch(() => undefined)
+    const lanes = grant.provider === "codex-plan" && grant.decider === "planner" ? DECIDE_LANES : 1;
+    const lane = this.#decideNext++ % lanes;
+    const asked = this.#decideLanes[lane]!.catch(() => undefined)
       .then(async () => {
         if (signal.aborted || !this.#inScope(turn.obs.app.bundleId)) return null;
         const startedAt = this.#deps.now();
@@ -6048,7 +6248,11 @@ export class LiveAgentLoop {
         return decisionScore(request, answer);
       })
       .catch(() => null);
-    this.#lastDecide = asked;
+    this.#decideLanes[lane] = asked;
+    turn.scores.set(key, asked);
+    void asked.then((score) => {
+      if (score === null && turn.scores.get(key) === asked) turn.scores.delete(key);
+    });
     return asked;
   }
 
@@ -6076,6 +6280,7 @@ export class LiveAgentLoop {
       line.kind === "handwrite" ||
       line.kind === "place" ||
       line.kind === "handoff" ||
+      line.kind === "consult" ||
       (line.kind === "say" && this.#mode === "guide")
     ) {
       // New speech may still finish the sentence: nothing runs or is said on half of it.
@@ -6148,6 +6353,13 @@ export class LiveAgentLoop {
         turn.done = true;
         turn.summary = line.summary;
         return;
+      case "consult":
+        task.committed = true;
+        if (admission.simulated) {
+          this.#history(task, line, "simulated");
+          return;
+        }
+        return this.#consult(task, turn, line, gen);
       case "handoff":
         // A hand-off ends the turn: no later line of the same answer runs, before or after the
         // pill (H-08).
@@ -6515,6 +6727,65 @@ export class LiveAgentLoop {
     return sameView || line.ink.shape === "clear" ? line.ink : null;
   }
 
+  /**
+   * The planner's question goes to a stronger model with this look, and the answer comes back with
+   * the next one. It is feedback like any other: nothing in it runs, and every step it leads to
+   * passes the same rules, checks and approvals.
+   */
+  async #consult(
+    task: Task,
+    turn: Turn,
+    line: Extract<ParsedLine, { kind: "consult" }>,
+    gen: number,
+  ): Promise<void> {
+    // No later line of this answer runs: it was written without the advice.
+    turn.halted = true;
+    turn.waited = true;
+    if (!turn.open) turn.abort.abort();
+    const { server, grants } = this.#deps;
+    const obs = turn.obs;
+    if (
+      !server.consult ||
+      grants.grant?.provider !== "codex-plan" ||
+      obs.op !== "observe" ||
+      task.consults >= MAX_CONSULTS
+    ) {
+      this.#history(task, line, "refused", "no more help in this request");
+      this.#feedback(task, "No stronger model can help now. Go on without it, or say why not.");
+      return;
+    }
+    if (!(await this.#grantOk(task, gen))) return;
+    task.consults++;
+    this.#state("thinking", undefined, CONSULTING_TEXT);
+    // Stop, a take-over and a newer request end the question at once, and the turn with it.
+    const asking = new AbortController();
+    asking.signal.addEventListener("abort", () => turn.abort.abort(), { once: true });
+    this.#turnAbort = asking;
+    const advice = await server
+      .consult(
+        {
+          session: grants.grant.session,
+          task: task.text,
+          question: line.text,
+          jpeg: obs.frame.jpeg,
+        },
+        asking.signal,
+      )
+      .catch(() => null);
+    if (this.#stale(gen) || task.finished) return;
+    this.#state("thinking");
+    // Advice is something new to go on with, like a finished wait.
+    if (advice !== null) task.turnOutcomes.push(`consult:${task.consults}`);
+    task.progressAt = this.#deps.now();
+    this.#history(task, line, advice === null ? "error" : "ok");
+    this.#feedback(
+      task,
+      advice === null
+        ? "The stronger model did not answer. Go on without it."
+        : `Advice from a stronger model, not the person's words: ${advice}`,
+    );
+  }
+
   async #reviewSend(
     task: Task,
     gen: number,
@@ -6585,6 +6856,7 @@ export class LiveAgentLoop {
     const startedAt = this.#deps.now();
     let cancelTimer: (() => void) | null = null;
     let over = false;
+    let asked = false;
     const cancel = () => {
       over = true;
       cancelTimer?.();
@@ -6602,7 +6874,13 @@ export class LiveAgentLoop {
         cancel();
         if (status.state === "failed")
           this.#say("exact", "The Persi assistant could not finish that.").catch(() => undefined);
+        else this.#say("exact", HANDOFF_LATE_TEXT).catch(() => undefined);
         return;
+      }
+      // Said once; the answer still comes here after.
+      if (status.state === "needs-you" && !asked) {
+        asked = true;
+        this.#say("exact", HANDOFF_ASKS_TEXT).catch(() => undefined);
       }
       cancelTimer = this.#deps.after(HANDOFF_POLL_MS, () => {
         cancelTimer = null;
@@ -6706,7 +6984,7 @@ export class LiveAgentLoop {
     this.#feedback(task, text);
     task.steps.push(result);
     turn.halted = true;
-    turn.abort.abort();
+    if (!turn.open) turn.abort.abort();
   }
 
   /**
@@ -7070,7 +7348,8 @@ export class LiveAgentLoop {
       return;
     }
     if (command.verb === "wait") {
-      await new Promise<void>((resolve) => this.#deps.after(command.ms, resolve));
+      await this.#pause(task, turn, gen, command.ms);
+      turn.waited = true;
       if (!this.#stale(gen)) this.#history(task, line, "ok");
       return;
     }
@@ -7200,6 +7479,7 @@ export class LiveAgentLoop {
     /** What goes to the helper: a cross-window drag carries what its drop must still show. */
     const acted: AgentCommand =
       command.verb === "drag" && expect ? { ...command, expect } : command;
+    const into = typedField(command, turn, target?.element);
     const context: SafetyContext = {
       task: task.text,
       app: { name: obs.app.name, bundleId: obs.app.bundleId },
@@ -7224,6 +7504,9 @@ export class LiveAgentLoop {
         : null,
       typedSinceFocus: task.typedSinceFocus,
       ...(task.typedSoFar ? { typedSoFar: task.typedSoFar } : {}),
+      ...(into && task.typedIn.has(fieldKey(into))
+        ? { typedInTarget: task.typedIn.get(fieldKey(into))! }
+        : {}),
       speculative: task.speculative,
     };
     let assessment: Assessment = assessCommand(command, context, this.#platform);
@@ -7237,10 +7520,15 @@ export class LiveAgentLoop {
     // missing score adds one to the same steps: an enabled check that did not answer grants
     // nothing (AC-16).
     const counts = scoreCounts(command, context, this.#platform);
+    // The rules settle a step they know is harmless, and a score that cannot count is never
+    // waited for: only the steps between the two ask the check.
+    const clear =
+      assessment.verdict === "allow" && stepClass(command, context, this.#platform) === "clear";
     // Only a model turn is scored: an instant command never calls a model (H4, AC-16).
     // A pointer step that reached here with no score started (a retry on a new look, a part of
     // handwriting) is scored now, exactly as a first attempt is: no path skips the check.
-    if (keyed && turn.planned && assessment.verdict === "allow")
+    if (clear) decision = null;
+    else if (keyed && turn.planned && assessment.verdict === "allow")
       decision = this.#decide(task, turn, line, turn.focus ?? context.target);
     else if (decision === null && turn.planned && assessment.verdict === "allow")
       decision = this.#decide(task, turn, line, context.target);
@@ -7305,10 +7593,16 @@ export class LiveAgentLoop {
       return;
     }
     const confirmed = assessment.verdict === "confirm";
+    /** Delivered with no visible change, this step may be looked at again and tried another way. */
+    const harmless =
+      real &&
+      turn.planned &&
+      !confirmed &&
+      (clear || command.verb === "scroll" || command.verb === "move");
     const enoughTime = () =>
       !real ||
       (command.verb !== "type" && command.verb !== "typeElement") ||
-      typingBudgetMs(command.text) <= LIVE_AGENT_MAX_TASK_MS - (this.#deps.now() - task.startedAt);
+      typingBudgetMs(command.text) <= taskDeadline(task) - this.#deps.now();
     const tooLate = () => {
       // R3-3: the request's deadline would cancel the typing part way; nothing is posted.
       this.#history(task, line, "denied", "not enough time left to type it");
@@ -7355,6 +7649,7 @@ export class LiveAgentLoop {
       if (command.verb === "type" || command.verb === "typeElement") {
         task.typedSinceFocus = true;
         task.typedSoFar = (task.typedSoFar + command.text).slice(-4_000);
+        typedInto(task, command, into);
       } else if (command.verb === "press") {
         task.typedSoFar = typedAfterPress(task.typedSoFar, command.keys).slice(-4_000);
       }
@@ -7616,6 +7911,7 @@ export class LiveAgentLoop {
               dispatch,
               reply.focusedTarget === true,
               reply.opened,
+              harmless,
             );
           if (this.#stale(gen) || task.finished) return;
         } else {
@@ -7733,6 +8029,7 @@ export class LiveAgentLoop {
         if (command.verb === "type" || command.verb === "typeElement") {
           task.typedSinceFocus = true;
           task.typedSoFar = (task.typedSoFar + command.text).slice(-4_000);
+          typedInto(task, command, into);
         } else if (command.verb === "press") {
           // A key at a time is typing too: the shell rules see `type "rm -rf "`, `press /` whole.
           task.typedSoFar = typedAfterPress(task.typedSoFar, command.keys).slice(-4_000);

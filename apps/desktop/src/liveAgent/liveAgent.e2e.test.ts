@@ -388,6 +388,8 @@ function fakeHelper(socket: NodeNet.Socket, liveVoice = false) {
         return { id, op: request.op, error: "unsupported" };
       case "showInput":
         return { id, op: "showInput", shown: false };
+      case "options":
+        return { id, op: "options", shown: true };
       case "observe":
         return {
           id,
@@ -683,7 +685,8 @@ describe("Ask Persi end to end on this Mac", () => {
       "act",
     ]);
     expect(effects.every((request) => "obs" in request && request.obs === observed)).toBe(true);
-    expect(provider.decisions()).toBe(3);
+    // The field and the Search button are clear by rule: only the named press is checked.
+    expect(provider.decisions()).toBe(1);
     expect(provider.bodies[0]).toContain("Everything else in the picture is black");
     expect(JSON.stringify([provider.bodies, rows, notices])).not.toContain(share.path);
     expect(notices).toEqual([]);
@@ -778,10 +781,10 @@ describe("Ask Persi end to end on this Mac", () => {
             await until(() => live.rows.length === 1);
             expect(live.rows[0]).toMatchObject({ outcome: "done", turns: 2 });
             expect(live.helper.acts()).toEqual([{ verb: "typeElement", n: 1, text: "Jev" }]);
-            expect(messages).toHaveLength(3);
+            // Typing into a plain field needs no risk check: two turns are all that is sent.
+            expect(messages).toHaveLength(2);
             expect(messages[0]).toContain('"data":"AAAA"');
-            expect(messages[1]).not.toContain("image/jpeg");
-            expect(messages[2]).toContain("-> ok");
+            expect(messages[1]).toContain("-> ok");
           } finally {
             await live.stop();
           }
@@ -796,7 +799,7 @@ describe("Ask Persi end to end on this Mac", () => {
             expect(refused.helper.ops()).not.toContain("start");
             expect(refused.helper.ops()).not.toContain("listen");
             expect(refused.helper.ops()).not.toContain("observe");
-            expect(messages).toHaveLength(3);
+            expect(messages).toHaveLength(2);
           } finally {
             await refused.stop();
           }
