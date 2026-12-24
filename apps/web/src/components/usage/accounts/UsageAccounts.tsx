@@ -261,6 +261,11 @@ function LimitsBlock({
         {limits.readOn ? ` on ${limits.readOn}` : ""}
         {row.offline ? ", now out of reach" : ""}
       </span>
+      {limits.failedOn.length > 0 ? (
+        <span className="text-warning-foreground [overflow-wrap:anywhere]" data-reading="failed">
+          Limits not read on {machineList(limits.failedOn)}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -327,8 +332,13 @@ function AccountRow({
         ) : null}
       </div>
       <div className="flex min-w-0 flex-col gap-2.5">
-        {account.limits.map((limits) => (
-          <LimitsBlock key={limits.row.key} limits={limits} account={account} now={now} />
+        {account.limits.map((limits, index) => (
+          <LimitsBlock
+            key={`${index} ${limits.row.key}`}
+            limits={limits}
+            account={account}
+            now={now}
+          />
         ))}
         {account.unread.map((unread, index) => (
           <UnreadBlock key={`${index} ${unread.machines.join(" ")}`} unread={unread} />

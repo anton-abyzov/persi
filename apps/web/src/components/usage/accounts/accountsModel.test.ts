@@ -633,12 +633,13 @@ describe("two plans at one address", () => {
     expect(row.unread).toMatchObject([
       { plan: "Claude Team Subscription", machines: ["two"], message: "Could not read limits." },
     ]);
-    // The same plan is covered by the reading the other machine has.
+    // One subscription, whose failed read is named beside the reading the other machine has.
     const same = only([
       { name: "one", providers: [max] },
       { name: "two", providers: [signedIn("Claude Max Subscription", failed)] },
     ]);
-    expect(same).toMatchObject({ subscriptions: 1, unread: [], attention: [] });
+    expect(same).toMatchObject({ subscriptions: 1, unread: [], attention: ["noReading"] });
+    expect(same.limits).toMatchObject([{ readOn: "one", failedOn: ["two"] }]);
   });
 
   it("keeps two plans apart that turn over at the same moment", () => {
@@ -654,6 +655,121 @@ describe("two plans at one address", () => {
     ]);
     expect(row).toMatchObject({ subscriptions: 2, attention: ["atLimit"] });
     expect(left(row)).toEqual([0, 90]);
+  });
+});
+
+describe("readings that disagree at one address", () => {
+  /** What the row shows, whichever way round the machines are listed. */
+  const shown = (machines: readonly Machine[]) => {
+    const views = [machines, machines.toReversed()].map((order) => {
+      const row = overviewOf(order).providers[0]!.rows[0]!;
+      return {
+        left: row.limits.map((entry) => entry.row.windows[0]!.leftPercent),
+        plans: row.limits.map((entry) => entry.row.plan),
+        unread: row.unread.map((entry) => entry.plan),
+        subscriptions: row.subscriptions,
+        attention: row.attention,
+      };
+    });
+    expect(views[1]).toEqual(views[0]);
+    return views[0]!;
+  };
+  const hub = (id: string, usageLimits: object, plan?: string): Machine => ({
+    name: id,
+    providers: [],
+    hubs: [
+      {
+        id: `cliproxy-${id}`,
+        label: id,
+        accounts: [{ id, driver: "codex", email: A, plan, usageLimits }],
+      },
+    ] as unknown as AccountMachineSource["usageLimitSources"],
+  });
+  const codex = (name: string, label: string, usageLimits: object, connected = true): Machine => ({
+    name,
+    connected,
+    providers: [provider("codex", { email: A, label }, { usageLimits })],
+  });
+  const pool = { quotaPoolId: digest("codex", "a") };
+
+  it("shows a spent workspace whichever hub is read first", () => {
+    const a = hub("a", reading(100, 10, {}, 20), "Business");
+    const b = hub("b", reading(0, 1, {}, 90), "Business");
+    const c = hub("c", reading(12, 4, {}, 90), "Business");
+    for (const order of [
+      [a, b, c],
+      [a, c, b],
+      [b, a, c],
+    ]) {
+      const view = shown(order);
+      expect(view).toMatchObject({ subscriptions: 1, attention: ["atLimit"] });
+      expect(view.left).toEqual([0, 100, 88]);
+    }
+    expect(shown([a, b]).left).toEqual([0, 100]);
+    const native = codex("n", "Business", reading(100, 10, pool, 20));
+    expect(shown([native, hub("b", reading(0, 1, {}, 90))]).left).toEqual([0, 100]);
+    // The free workspace's reading is the older one here.
+    expect(
+      shown([hub("a", reading(100, 1, {}, 20)), hub("b", reading(0, 9, {}, 90))]).left,
+    ).toEqual([0, 100]);
+  });
+
+  it("keeps two organizations on one plan apart when their limits turn over together", () => {
+    const team = (name: string, used: number, ago: number, fill: string): Machine => ({
+      name,
+      providers: [
+        provider(
+          "claudeAgent",
+          { email: A, label: "Claude Team" },
+          { usageLimits: reading(used, ago, { subscriptionKey: digest("claude", fill) }) },
+        ),
+      ],
+    });
+    expect(shown([team("one", 100, 30, "a"), team("two", 10, 2, "b")])).toMatchObject({
+      left: [0, 90],
+      subscriptions: 2,
+      attention: ["atLimit"],
+    });
+  });
+
+  it("names the plan that came with the reading shown", () => {
+    const view = shown([
+      codex("one", "Plus", reading(100, 90, pool, 20), false),
+      codex("two", "Pro 20x", reading(10, 1, pool, 90)),
+    ]);
+    expect(view).toMatchObject({ left: [90], plans: ["Pro 20x"], subscriptions: 1 });
+  });
+
+  it("joins an unused limit whose reset moved, and one hub two machines read", () => {
+    expect(
+      shown([
+        codex("one", "Plus", reading(0, 60, pool, 100)),
+        hub("h", reading(4, 1, {}, 101), "Plus"),
+      ]).left,
+    ).toEqual([96]);
+    const read = (name: string, usageLimits: object): Machine => ({
+      ...hub("shared", usageLimits, "Plus"),
+      name,
+    });
+    expect(
+      shown([read("one", reading(80, 50, {}, 20)), read("two", reading(1, 2, {}, 160))]).left,
+    ).toEqual([99]);
+  });
+
+  it("names every plan whose read failed beside a reading that names none", () => {
+    const failed = {
+      checkedAt: minutesAgo(5),
+      windows: [],
+      unavailable: { reason: "probeFailed", message: "Could not read limits." },
+    };
+    const view = shown([
+      hub("a", reading(10)),
+      codex("m", "Plus", failed),
+      codex("t", "Team", failed),
+    ]);
+    expect(view.left).toEqual([90]);
+    expect(view.unread.toSorted()).toEqual(["Plus", "Team"]);
+    expect(view.attention).toEqual(["noReading"]);
   });
 });
 
