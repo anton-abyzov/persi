@@ -107,6 +107,7 @@ import type { LiveAgentPlanVoiceCheck } from "@specweave-studio/shared/liveAgent
 
 import * as jarvisSpeech from "./jarvisSpeech";
 import { OPENAI_KEYS_URL, OPENAI_PLAN_LIMITS_URL } from "./jarvisSpeech";
+import { JarvisSpeechSetup } from "./JarvisSpeechSetup";
 import type { HandsBridge } from "./liveAgentBridge";
 import { LocalSpeechSeam, type LocalSpeechModel } from "./LocalSpeechModel";
 import { planVoiceCheckNote, SpeechBackendChoice, usePlanVoiceCheck } from "./SpeechBackendChoice";
@@ -417,6 +418,29 @@ describe("SpeechBackendChoice", () => {
     expect(text()).not.toContain("GPT-Live");
   });
 
+  it("keeps the key input in setup and hides the transcription explanation for live voice", async () => {
+    for (const speechBackend of ["openai-realtime", "openai-live"] as const) {
+      await act(async () => {
+        renderer = create(
+          <JarvisSpeechSetup
+            config={{ ...LIVE_AGENT_DEFAULT_CONFIG, speechBackend }}
+            local={null}
+            busy={false}
+            save={vi.fn()}
+            live
+          />,
+        );
+      });
+      expect(hosts((node) => node.type === "input" && node.props.type === "password")).toHaveLength(
+        1,
+      );
+      expect(text().includes("only turns your speech into text")).toBe(
+        speechBackend === "openai-realtime",
+      );
+      await act(async () => renderer.unmount());
+    }
+  });
+
   it("offers GPT-Live voice with its price only by its own option, and keeps this Mac the default", async () => {
     const save = await render({ provider: "anthropic", hasKey: true }, true, true);
     expect(radios("Speech to text")).toEqual(["apple", "openai-realtime", "openai-live"]);
@@ -432,6 +456,7 @@ describe("SpeechBackendChoice", () => {
     expect(save).toHaveBeenCalledExactlyOnceWith({ speechBackend: "openai-live" });
     expect(group().props["data-value"]).toBe("openai-live");
     expect(text()).toContain("OpenAI API key for speech");
+    expect(text()).not.toContain("only turns your speech into text");
     expect(text()).toContain(NO_KEY_LINE);
     expect(text()).toContain("OpenAI bills at least 15 seconds of every session.");
     expect(text()).toContain(LIVE_FALLBACK_LINE);

@@ -81,7 +81,7 @@ function normalizeUtterance(raw: string): {
   if (isQuotedOrWrapped(raw)) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  const isQuestion = /\?\s*$/.test(trimmed);
+  const isQuestion = /\?[.!?\s]*$/.test(trimmed);
   const words = trimmed
     .toLowerCase()
     .replace(/[’‘]/g, "'")
@@ -89,7 +89,8 @@ function normalizeUtterance(raw: string): {
     .replace(/^(?:hey |hi |ok |okay )?(?:persi )?jarvis[,: ]+/, "")
     .replace(/^(?:hey |hi )?persi[,: ]+/, "")
     .replace(/^please /, "")
-    .replace(/[.!?]+$/, "")
+    // Accept spaced punctuation in questions without widening the command grammar.
+    .replace(isQuestion ? /[.!?\s]+$/ : /[.!]+$/, "")
     .replace(/,? please$/, "")
     .trim();
   if (!words) return null;
@@ -102,8 +103,8 @@ function normalizeUtterance(raw: string): {
  *
  * Safety invariants:
  * - Multiline prompts and quoted strings return null.
- * - Questions (trailing "?" or "how do I / can I / could you / should I / would you") never
- *   return a mutating intent (`font_change`, `font_set`, `zoom_change`, `open_*`).
+ * - Questions (including "?" anywhere in the trailing punctuation) never return a
+ *   mutating intent (`font_change`, `font_set`, `zoom_change`, `open_*`).
  * - Compound requests mentioning project files or additional tasks return null.
  */
 export function parseJarvisAssistantIntent(text: string): JarvisAssistantIntent | null {
