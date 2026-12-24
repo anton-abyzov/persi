@@ -195,6 +195,34 @@ describe("ServerBrowserSurface control", () => {
     expect(status(viewOnly.host)).toBe("View only");
   });
 
+  it("gives up when someone else still drives after 5 seconds or wins the take", async () => {
+    await drive("tab-other-viewer");
+    await dropSocket();
+    await control("another-viewer");
+    vi.advanceTimersByTime(5_001);
+    // The other viewer hands back much later: the tab is the agent's.
+    await control("agent");
+    expect(takes()).toHaveLength(1);
+
+    await drive("tab-lost-race");
+    await dropSocket();
+    await control("agent");
+    expect(takes()).toHaveLength(2);
+    await control("another-viewer");
+    await dropSocket();
+    await control("agent");
+    expect(takes()).toHaveLength(2);
+  });
+
+  it("keeps a Take over whose answer a reconnect overtook", async () => {
+    const { host } = await mount("tab-early-resize");
+    await control("agent");
+    await press(host);
+    await resize(900, 700);
+    await control("agent");
+    expect(takes()).toHaveLength(1);
+  });
+
   it("does not take the tab from the agent when control was never asked for", async () => {
     // An unclaimed tab is handed to its viewer; the agent claims it while the socket is down.
     await mount("tab-granted");

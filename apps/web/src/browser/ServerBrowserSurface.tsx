@@ -354,6 +354,8 @@ export function ServerBrowserSurface(props: {
       releaseOnGrantRef.current = false;
       focusOnGrantRef.current = options?.touch !== true;
       takeRequestedRef.current = true;
+      // Set before the answer, so a reconnect that overtakes it still ends with the user driving.
+      drivingRef.current = true;
       send({ type: "takeControl" });
     },
     [send],
@@ -385,7 +387,9 @@ export function ServerBrowserSurface(props: {
 
   useEffect(
     () => () => {
-      if (drivingRef.current) drivingHandoffs.set(handoffKey, Date.now() + RETAKE_WAIT_MS);
+      const now = Date.now();
+      for (const [key, expiry] of drivingHandoffs) if (expiry < now) drivingHandoffs.delete(key);
+      if (drivingRef.current) drivingHandoffs.set(handoffKey, now + RETAKE_WAIT_MS);
     },
     [handoffKey],
   );
@@ -499,12 +503,21 @@ export function ServerBrowserSurface(props: {
               drivingHandoffs.delete(handoffKey);
               if (handoff >= Date.now()) drivingRef.current = true;
             }
-            if (!drivingRef.current || socket.takeSent || !next.canOperate) return;
-            if (next.controller === "another-viewer") {
-              // Usually the socket this one replaced, released a moment later.
-              if (Date.now() - socket.firstControlAt > RETAKE_WAIT_MS) drivingRef.current = false;
+            if (!drivingRef.current || !next.canOperate) return;
+            if (Date.now() - socket.firstControlAt > RETAKE_WAIT_MS) {
+              // Whoever drives now was not the socket this one replaced. Taking the tab
+              // when they hand it back would take it from the agent without a press.
+              drivingRef.current = false;
               return;
             }
+            if (socket.takeSent || takeRequestedRef.current) {
+              // The take was refused: another viewer got there first.
+              if (next.controller === "another-viewer")
+                drivingRef.current = takeRequestedRef.current = false;
+              return;
+            }
+            // Usually the socket this one replaced, released a moment later.
+            if (next.controller === "another-viewer") return;
             socket.takeSent = client.send({ type: "takeControl" });
             return;
           }

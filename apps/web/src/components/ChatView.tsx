@@ -3086,7 +3086,10 @@ function useChatViewState(props: ChatViewProps) {
     canMaximizeRightPanel && maximizedRightPanelThreadKey === routeThreadKey;
   // The sheet has no Maximize control; a browser tab's Full size button fills it.
   const rightPanelSheetMaximized =
-    rightPanelOpen && shouldUsePlanSidebarSheet && maximizedRightPanelThreadKey === routeThreadKey;
+    rightPanelOpen &&
+    shouldUsePlanSidebarSheet &&
+    renderedRightPanelSurface?.kind === "preview" &&
+    maximizedRightPanelThreadKey === routeThreadKey;
   useFileReaderLayoutReport(
     inViewerOverlay ? null : activeThreadTarget,
     workspaceLayoutWidth,
@@ -7587,10 +7590,13 @@ function useChatViewActions(
           .getState()
           .open(activeThreadTarget, { kind: "device", ...activeRightPanelSurface.target });
       }
-      setMaximizedRightPanelThreadKey(null);
+      // Another pane's thread may be the maximized one.
+      setMaximizedRightPanelThreadKey((threadKey) =>
+        threadKey === routeThreadKey ? null : threadKey,
+      );
       useRightPanelStore.getState().close(activeThreadTarget);
     }
-  }, [activeRightPanelSurface, activeThreadTarget, setMaximizedRightPanelThreadKey]);
+  }, [activeRightPanelSurface, activeThreadTarget, routeThreadKey, setMaximizedRightPanelThreadKey]);
   const togglePreviewPanel = useCallback(() => {
     if (!activeThreadTarget || !browserAvailable) return;
     if (previewPanelOpen) {
