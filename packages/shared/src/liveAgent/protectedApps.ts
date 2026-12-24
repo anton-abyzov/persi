@@ -166,3 +166,34 @@ const WINDOWS_WSL_LAUNCHER_ID =
 export function isWindowsWslLauncher(appId: string): boolean {
   return WINDOWS_WSL_LAUNCHER_ID.test(appIdForm(appId));
 }
+
+/**
+ * Remote-desktop, mirroring and display-sharing apps whose control grants stay
+ * independent of Full access (increment 2011).
+ */
+export const REMOTE_DESKTOP_APP_NAMES: ReadonlyArray<string> = [
+  "iPhone Mirroring",
+  "Screen Sharing",
+  "Windows App",
+  "Microsoft Remote Desktop",
+  "TeamViewer",
+  "AnyDesk",
+  "VNC Viewer",
+  "RealVNC Viewer",
+  "Jump Desktop",
+  "Parsec",
+  "RustDesk",
+  "Chrome Remote Desktop",
+];
+
+export const REMOTE_DESKTOP_BUNDLE_IDS: ReadonlyArray<string> = [
+  "com.apple.ScreenContinuity",
+  "com.apple.ScreenSharing",
+  "com.microsoft.rdc.macos",
+  "com.teamviewer.TeamViewer",
+  "com.philandro.anydesk",
+  "com.realvnc.vncviewer",
+  "com.p5sys.jump.mac.viewer",
+  "tv.parsec.www",
+  "com.carriez.rustdesk",
+];

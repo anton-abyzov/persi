@@ -225,7 +225,7 @@ describe("ensureAccess", () => {
         "AnyDesk",
         "VNC Viewer",
       ]) {
-        assert.equal(AccessGate.fullAccessCoversApp({ name: excluded }), false, excluded);
+        assert.equal(AccessGate.fullAccessCoversApp({ name: excluded, bundleId: "com.example.unknown" }), false, excluded);
       }
       assert.equal(AccessGate.fullAccessCoversApp({ name: "Simulator", bundleId: "com.apple.iphonesimulator" }), false);
     }),

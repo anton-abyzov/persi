@@ -13,7 +13,12 @@ import {
   ComputerUseToolError,
   type DeviceSummary,
 } from "@specweave-studio/contracts";
-import { isDeniedApp, isPersiBundleId } from "@specweave-studio/shared/liveAgent/protectedApps";
+import {
+  isDeniedApp,
+  isPersiBundleId,
+  REMOTE_DESKTOP_APP_NAMES,
+  REMOTE_DESKTOP_BUNDLE_IDS,
+} from "@specweave-studio/shared/liveAgent/protectedApps";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -147,7 +152,7 @@ export const OWNER_SIGN_IN_REFUSAL =
  * Apps Full access does not cover, so the thread still asks on a card (2011
  * AC-02): password and authenticator managers, saved passwords, System
  * Settings (whose Privacy & Security panes stay the owner's), and device
- * simulators, mirroring and screen-sharing windows (whose device/remote grants
+ * simulators, mirroring and remote-desktop windows (whose device/remote grants
  * stay independent). Bundle ids also check `isDeniedApp` from `protectedApps`.
  */
 const FULL_ACCESS_EXCLUDED_NAMES: ReadonlySet<string> = new Set(
@@ -192,20 +197,9 @@ const FULL_ACCESS_EXCLUDED_NAMES: ReadonlySet<string> = new Set(
     "KeeWeb",
     "Elpass",
     "Password Safe",
-    // Device simulators, mirroring & remote screen-sharing windows
+    // Device simulators, mirroring & remote-desktop windows
     "Simulator",
-    "iPhone Mirroring",
-    "Screen Sharing",
-    "Windows App",
-    "Microsoft Remote Desktop",
-    "TeamViewer",
-    "AnyDesk",
-    "VNC Viewer",
-    "RealVNC Viewer",
-    "Jump Desktop",
-    "Parsec",
-    "RustDesk",
-    "Chrome Remote Desktop",
+    ...REMOTE_DESKTOP_APP_NAMES,
     "Android Emulator",
     "qemu-system-aarch64",
     "qemu-system-x86_64",
@@ -240,18 +234,10 @@ const FULL_ACCESS_EXCLUDED_BUNDLE_IDS: ReadonlySet<string> = new Set(
     "net.antelle.keeweb",
     "com.elpass.Elpass",
     "com.pwsafe.pwsafe",
-    // Device simulators, mirroring & remote screen-sharing windows
+    // Device simulators, mirroring & remote-desktop windows
     "com.apple.iphonesimulator",
     "com.apple.CoreSimulator.SimulatorTrampoline",
-    "com.apple.ScreenContinuity",
-    "com.apple.ScreenSharing",
-    "com.microsoft.rdc.macos",
-    "com.teamviewer.TeamViewer",
-    "com.philandro.anydesk",
-    "com.realvnc.vncviewer",
-    "com.p5sys.jump.mac.viewer",
-    "tv.parsec.www",
-    "com.carriez.rustdesk",
+    ...REMOTE_DESKTOP_BUNDLE_IDS,
   ].map((id) => id.toLowerCase()),
 );
 
@@ -286,7 +272,7 @@ const legacyNameFromGrantKey = (key: string): string | undefined =>
 /**
  * Whether an app identity read from the Mac host is an ordinary app covered by
  * Full access: never Persi, never sign-in/lock-screen/consent prompts, never
- * password apps, System Settings, simulators or screen-sharing windows.
+ * password apps, System Settings, simulators or remote-desktop windows.
  */
 export const fullAccessCoversApp = (app: AppIdentity): boolean =>
   !isExcludedBundleId(app.bundleId) &&
@@ -298,7 +284,7 @@ export const fullAccessCoversApp = (app: AppIdentity): boolean =>
  * Whether the calling thread's Full access stands in for the person's Allow
  * on this subject: ordinary apps, which are always on this machine (the
  * desktop this server drives; `hostLabel` only names it). Devices, permissions
- * (Full Disk Access), System Settings, simulators, screen sharing and
+ * (Full Disk Access), System Settings, simulators, remote-desktop and
  * credential apps keep their card.
  */
 export const fullAccessCovers = (subject: AccessRequestSubject): boolean => {

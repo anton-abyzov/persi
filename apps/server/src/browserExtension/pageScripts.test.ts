@@ -63,14 +63,15 @@ function runPageScript<T>(
         },
       });
     } else if (el.contentDocument !== undefined) {
+      const contentDocument = el.contentDocument;
       Object.defineProperty(node, "contentDocument", {
         get: () =>
-          el.contentDocument === null
+          contentDocument === null
             ? null
             : {
                 activeElement:
-                  el.contentDocument.activeElement != null
-                    ? wrap(el.contentDocument.activeElement)
+                  contentDocument.activeElement != null
+                    ? wrap(contentDocument.activeElement)
                     : null,
               },
       });
