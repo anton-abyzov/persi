@@ -326,10 +326,13 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
             composable<ChatRoute> { entry ->
                 val route = entry.toRoute<ChatRoute>()
                 val target = remember(route) { route.target() }
-                // Alerts for the thread on screen are not shown.
-                DisposableEffect(target) {
-                    ForegroundThread.show(model.engine.shownThread(target))
-                    onDispose { ForegroundThread.thread = null }
+                // Alerts for the thread on screen are not shown. Read again as the state changes, as a
+                // coordinator's thread is known only once the projects load.
+                val shown = remember(target, state) { model.engine.shownThread(target) }
+                DisposableEffect(shown) {
+                    ForegroundThread.show(shown)
+                    // A chat leaving after the next one opened must not clear the next one's thread.
+                    onDispose { ForegroundThread.hide(shown) }
                 }
                 val appContext = LocalContext.current.applicationContext
                 val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts) }
