@@ -172,6 +172,8 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
         );
 
   const openInPanel = () => {
+    // The view-only window would otherwise stay open beside the docked tab.
+    closeServerPictureInPicture(serverPictureInPictureKey(threadRef.threadId, tabId));
     usePreviewMiniPlayerStore.getState().close(threadRef);
     useRightPanelStore.getState().openBrowser(threadRef, tabId);
   };
@@ -195,7 +197,9 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: serverTab ? "Unable to pop out preview" : "Unable to update popped-out preview",
+        title: serverTab
+          ? "Unable to open the floating window"
+          : "Unable to update popped-out preview",
         description: error instanceof Error ? error.message : "An error occurred.",
       });
     }
@@ -208,6 +212,14 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
       : pageLabel(snapshot.navStatus.title, snapshot.navStatus.url);
   const poppedOut = serverTab ? serverPictureInPicture : Boolean(desktopOverlay?.pictureInPicture);
   const canPopOut = serverTab ? supportsServerPictureInPicture() : true;
+  // A streamed tab floats as a video: it shows the page and takes no input.
+  const popOutLabel = serverTab
+    ? poppedOut
+      ? "Close floating window"
+      : "Watch in a floating window (view only)"
+    : poppedOut
+      ? "Close separate window"
+      : "Pop into separate window";
 
   return (
     <MiniPlayerShell
@@ -227,7 +239,11 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
                   variant={poppedOut ? "secondary" : "ghost"}
                   size="icon-xs"
                   aria-label={
-                    poppedOut ? "Close popped-out preview" : "Pop preview into separate window"
+                    serverTab
+                      ? popOutLabel
+                      : poppedOut
+                        ? "Close popped-out preview"
+                        : "Pop preview into separate window"
                   }
                   disabled={!serverTab && !desktopOverlay?.hasWebContents}
                   onClick={toggleNativePictureInPicture}
@@ -236,9 +252,7 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
             >
               <PictureInPicture2 />
             </TooltipTrigger>
-            <TooltipPopup side="top">
-              {poppedOut ? "Close separate window" : "Pop into separate window"}
-            </TooltipPopup>
+            <TooltipPopup side="top">{popOutLabel}</TooltipPopup>
           </Tooltip>
         ) : null
       }
