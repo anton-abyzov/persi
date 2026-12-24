@@ -1,4 +1,5 @@
 import { CLAUDE_READ_ONLY_STUDIO_MCP_ALLOWED_TOOLS } from "./claudeReadOnlyMcpTools.ts";
+import { claudeImportForkSource, makeClaudeImportForks } from "./claudeImportFork.ts";
 import {
   unknownToolInventory,
   workflowExecutionPathOf,
@@ -508,6 +509,12 @@ type ClaudeAgentSdkThreadIdentity =
   | {
       readonly sessionId?: never;
       readonly resume: string;
+    }
+  | {
+      // Forks `resume` into a new session named `sessionId`; the source is never written.
+      readonly sessionId: string;
+      readonly resume: string;
+      readonly forkSession: true;
     };
 
 export type ClaudeAgentSdkQueryOptions = Omit<
@@ -686,6 +693,7 @@ export interface ClaudeAgentSdkLoggedQueryOptions {
   readonly permissionMode: ClaudeAgentSdkQueryOptions["permissionMode"];
   readonly sessionId?: string;
   readonly resume?: string;
+  readonly forkSession?: true;
   readonly resumeSessionAt?: ClaudeAgentSdkQueryOptions["resumeSessionAt"];
   readonly cwd?: ClaudeAgentSdkQueryOptions["cwd"];
   readonly allowedTools?: ClaudeAgentSdkQueryOptions["allowedTools"];
@@ -810,6 +818,7 @@ export function loggedClaudeQueryOptions(
     permissionMode: options.permissionMode,
     ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
     ...(options.resume === undefined ? {} : { resume: options.resume }),
+    ...(options.forkSession === true ? { forkSession: true } : {}),
     ...(options.resumeSessionAt === undefined ? {} : { resumeSessionAt: options.resumeSessionAt }),
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     ...(options.allowedTools === undefined ? {} : { allowedTools: options.allowedTools }),
@@ -1232,6 +1241,8 @@ export function makeClaudeQueryOptions(input: {
   readonly modelCatalog?: ClaudeModelCatalog;
   readonly nativeThreadId: string;
   readonly resume: boolean;
+  /** An imported session the program forks into `nativeThreadId`; wins over `resume`. */
+  readonly forkFrom?: string;
   readonly resumeSessionAt?: string;
   readonly cwd: string | null;
   /**
@@ -1334,9 +1345,12 @@ export function makeClaudeQueryOptions(input: {
     if (input.hideClaudeInChrome === true) extraArgs["no-chrome"] = null;
     else if (input.claudeInChromeDefault === true) extraArgs.chrome = null;
   }
-  const threadIdentity: ClaudeAgentSdkThreadIdentity = input.resume
-    ? { resume: input.nativeThreadId }
-    : { sessionId: input.nativeThreadId };
+  const threadIdentity: ClaudeAgentSdkThreadIdentity =
+    input.forkFrom !== undefined
+      ? { resume: input.forkFrom, forkSession: true, sessionId: input.nativeThreadId }
+      : input.resume
+        ? { resume: input.nativeThreadId }
+        : { sessionId: input.nativeThreadId };
   const selectedTools = input.tools ?? CLAUDE_CODE_PRESET_TOOLS;
   const selectionSettings =
     Object.keys(compiledSelection.settings).length === 0
@@ -4310,6 +4324,13 @@ export function makeClaudeAdapterV2(
             Effect.orElseSucceed(() => "unknown" as const),
           );
         });
+        const importForks = makeClaudeImportForks();
+        const transcriptPresence = (nativeId: string, cwd: string | null | undefined) => {
+          const home = claudeHomeForTranscripts();
+          return home === null
+            ? Effect.succeed("unknown" as const)
+            : nativeTranscriptExists(home, nativeId, cwd ?? undefined);
+        };
         const requireNativeTranscript = Effect.fnUntraced(function* (threadInput: {
           readonly providerThread: OrchestrationV2ProviderThread;
           readonly nativeThreadHasTurns?: boolean;
@@ -4317,6 +4338,26 @@ export function makeClaudeAdapterV2(
         }) {
           const nativeId = threadInput.providerThread.nativeThreadRef?.nativeId;
           if (nativeId === undefined || nativeId === null || !isClaudeSessionId(nativeId)) return;
+          // A fork not yet made needs its imported source; a gone source
+          // fails here so the turn starts fresh with the history as a handoff.
+          const forkSource = claudeImportForkSource(threadInput.providerThread);
+          // Turn rows do not count: one is written when the process opens,
+          // before the CLI accepts or rejects the fork.
+          if (forkSource !== undefined) {
+            const cwd = threadInput.runtimePolicy?.cwd;
+            if ((yield* transcriptPresence(nativeId, cwd)) === true) return;
+            const source = importForks.sourceMissing(forkSource)
+              ? false
+              : yield* transcriptPresence(forkSource, cwd);
+            if (source !== false) return;
+            yield* Effect.logWarning("claude.import-fork.source-missing", {
+              providerThreadId: threadInput.providerThread.id,
+            });
+            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: CLAUDE_PROVIDER,
+              detail: "The imported Claude session has no transcript to fork.",
+            });
+          }
           const resumes =
             threadInput.nativeThreadHasTurns === true ||
             threadInput.providerThread.nativeConversationHeadRef !== null;
@@ -6241,6 +6282,12 @@ export function makeClaudeAdapterV2(
             return;
           }
           input.context.finalizing = true;
+          if (input.status === "failed") {
+            importForks.noteFailure(input.context.input.providerThread, [
+              input.failure?.message,
+              ...(input.result?.subtype === "success" ? [] : (input.result?.errors ?? [])),
+            ]);
+          }
           if (
             input.status === "failed" &&
             [
@@ -6559,6 +6606,9 @@ export function makeClaudeAdapterV2(
           const context = yield* Ref.get(activeTurn);
           if (context === null) {
             return;
+          }
+          if (cause !== undefined) {
+            importForks.noteFailure(context.input.providerThread, [Cause.pretty(cause)]);
           }
           if (cause !== undefined && CLAUDE_MISSING_CONVERSATION.test(Cause.pretty(cause))) {
             yield* forgetMissingNativeThread(context);
@@ -9077,8 +9127,25 @@ export function makeClaudeAdapterV2(
           // a new native id, which must be created before it can be resumed.
           const hasPersistedProviderTurn =
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
+          // An imported session's fork is made by this open or resumed once it
+          // exists; this process having opened the id proves neither.
+          const importForkSource =
+            resumeSessionAt === undefined
+              ? claudeImportForkSource(turnInput.providerThread)
+              : undefined;
+          const forkFrom =
+            importForkSource === undefined ||
+            importForks.forkExists({
+              forkId: nativeThreadId,
+              transcript: yield* transcriptPresence(nativeThreadId, turnInput.runtimePolicy.cwd),
+            })
+              ? undefined
+              : importForkSource;
           const shouldResume =
-            resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
+            importForkSource !== undefined ||
+            resumeSessionAt !== undefined ||
+            openedWithResume ||
+            hasPersistedProviderTurn;
           // This process's forms: Stop, steer and close mark only them.
           const forms = mcpElicitations.forQuery();
           const queryOptions = makeClaudeQueryOptions({
@@ -9086,6 +9153,7 @@ export function makeClaudeAdapterV2(
             modelSelection: turnInput.modelSelection,
             nativeThreadId,
             resume: shouldResume,
+            ...(forkFrom === undefined ? {} : { forkFrom }),
             ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
             cwd: turnInput.runtimePolicy.cwd,
             ...(turnInput.projectAdditionalDirectories === undefined
@@ -9208,6 +9276,7 @@ export function makeClaudeAdapterV2(
               contextTokens: advisorContextTokens,
             });
           }
+          if (forkFrom !== undefined) importForks.noteForkOpened(nativeThreadId);
           yield* Ref.update(openedNativeThreads, (current) => {
             if (current.has(nativeThreadId)) {
               return current;
@@ -10223,6 +10292,39 @@ export function makeClaudeAdapterV2(
           ),
           forkThread: Effect.fn("ClaudeAdapterV2.forkThread")(
             function* (forkInput) {
+              if (forkInput.importedSession === true) {
+                // The CLI makes the fork at the first turn in this instance's
+                // home. Only the new id is bound here (kept once bound), with
+                // the original beside it; nothing is opened or written yet.
+                const source = forkInput.sourceProviderThread;
+                const pendingSource = claudeImportForkSource(source);
+                const original = pendingSource ?? (yield* getNativeThreadId(source));
+                const forkId =
+                  pendingSource === undefined
+                    ? yield* queryRunner.allocateSessionId
+                    : source.nativeThreadRef!.nativeId!;
+                const bound: OrchestrationV2ProviderThread = {
+                  ...source,
+                  providerSessionId: input.providerSessionId,
+                  nativeThreadRef: {
+                    driver: CLAUDE_PROVIDER,
+                    nativeId: forkId,
+                    strength: "strong",
+                  },
+                  nativeConversationHeadRef: null,
+                  nativeMetadata: { ...source.nativeMetadata, forkSourceNativeId: original },
+                  status: "idle",
+                  updatedAt: yield* DateTime.now,
+                };
+                yield* requireNativeTranscript({
+                  providerThread: bound,
+                  nativeThreadHasTurns: false,
+                  ...(forkInput.runtimePolicy === undefined
+                    ? {}
+                    : { runtimePolicy: forkInput.runtimePolicy }),
+                });
+                return bound;
+              }
               const currentTurn = yield* Ref.get(activeTurn);
               if (currentTurn !== null) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({

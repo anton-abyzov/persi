@@ -749,9 +749,12 @@ function stableClaudeQueryOptions(
     ...(options.resumeSessionAt === undefined ? {} : { resumeSessionAt: options.resumeSessionAt }),
     ...(options.forkSession === true ? { forkSession: true } : {}),
   };
+  // A fork names its new session beside the session it forks.
   return options.resume === undefined
     ? { ...stable, sessionId: options.sessionId }
-    : { ...stable, resume: options.resume };
+    : options.forkSession === true && options.sessionId !== undefined
+      ? { ...stable, resume: options.resume, sessionId: options.sessionId, forkSession: true }
+      : { ...stable, resume: options.resume };
 }
 
 function makeClaudeQueryOpenFrame(
