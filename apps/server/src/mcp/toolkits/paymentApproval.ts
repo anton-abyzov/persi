@@ -180,8 +180,11 @@ export const checkPayment = Effect.fn("mcp.checkPayment")(function* (
     .pipe(Effect.mapError(() => fail));
   const now = DateTime.toEpochMillis(yield* DateTime.now);
   for (const [id, expiry] of spent) if (expiry <= now) spent.delete(id);
+  // The signal only words the card. A card field that loads after the first
+  // attempt must not open a second card or orphan the answer to the first.
+  const { signal: _signal, ...facts } = page;
   const digest = sha256(
-    [salt, stringifyJson([threadId, target, action, page, canAllow ? input : null])],
+    [salt, stringifyJson([threadId, target, action, facts, canAllow ? input : null])],
     "hex",
   );
   const prefix = "payment:v1:" + digest + ":";

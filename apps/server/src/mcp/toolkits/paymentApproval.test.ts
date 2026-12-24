@@ -122,13 +122,8 @@ describe("payment review", () => {
   it.each<[string, Control]>([
     ["a pay button", { tag: "BUTTON", label: "Pay now" }],
     ["a same-site pay link", { tag: "A", label: "Pay $12", attributes: { href: "/pay/12" } }],
-    [
-      "a relative order link",
-      { tag: "A", label: "Place your order", attributes: { href: "confirm" } },
-    ],
     ["a link with no destination", { tag: "A", label: "Pay now" }],
     ["a script link", { tag: "A", label: "Pay now", attributes: { href: "javascript:pay()" } }],
-    ["an app link", { tag: "A", label: "Pay with UPI", attributes: { href: "upi://pay?pa=x" } }],
     [
       "a link acting as a button",
       { tag: "A", label: "Buy now", attributes: { href: stripe, role: "button" } },

@@ -1122,7 +1122,10 @@ describe("payment actions", () => {
       const click = () => a.exit("payment", "chrome_click", { ref: "e1" });
       // The card offers Allow once, so the hold may name it.
       expect(JSON.stringify(yield* click())).toContain("Allow once");
+      // A card field that appears later rewords nothing and opens no second card.
+      a.chrome!.paymentProbe = { ...page, signal: "field" };
       expect(Exit.isFailure(yield* click())).toBe(true);
+      a.chrome!.paymentProbe = page;
       expect(cards.recorded).toHaveLength(1);
       expect(cards.recorded[0]!.questions[0]!.question).toContain("$42");
       expect(cards.recorded[0]!.questions[0]!.options[0]!.label).toBe(PAYMENT_DECLINE);

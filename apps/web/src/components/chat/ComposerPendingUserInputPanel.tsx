@@ -812,7 +812,13 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                                 "min-w-0 flex-1 truncate [&_:not([data-link-favicon],[data-link-favicon]_*)]:inline",
                           )}
                         >
-                          {renderText(presented.description, "description")}
+                          {renderText(
+                            // A line break would grow the one-line row past its clip.
+                            expanded
+                              ? presented.description
+                              : presented.description.replace(/\s*\n+\s*/g, " "),
+                            "description",
+                          )}
                         </div>
                       ) : null}
                     </div>
