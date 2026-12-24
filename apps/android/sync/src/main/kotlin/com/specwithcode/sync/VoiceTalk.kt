@@ -185,8 +185,9 @@ class VoiceTalk(
         // status read that would choose GPT-Live for it is skipped. One chosen on purpose still
         // hears why it cannot run.
         if (!liveSupported && !settings.engineChosen) {
-            lastPath = "built-in: no live voice on this phone"
-            return VoiceTurnStart.Start.BuiltIn(null)
+            val start = turnStart.builtInOnly("no live voice on this phone")
+            lastPath = turnStart.lastPath
+            return start
         }
         val start = turnStart.start()
         lastPath = turnStart.lastPath

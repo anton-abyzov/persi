@@ -35,7 +35,14 @@ sealed interface VoiceStatusAnswer {
  * Port of the iOS `VoiceSettings`, without Talk while locked: Android has no lock-screen entry, so
  * a turn started unlocked keeps the full session.
  */
-class VoiceSettings(private val preferences: PhonePreferences) {
+class VoiceSettings(
+    private val preferences: PhonePreferences,
+    /**
+     * This phone can run GPT-Live. False on Android until GPT-Live is ported: a ready computer
+     * then never chooses it for an engine nobody chose, so turns stay built-in without a notice.
+     */
+    val liveSupported: Boolean = true,
+) {
     /** What the computer last reported. Not saved: read again on each visit. */
     var status: VoiceStatus = VoiceStatus.Unavailable
         private set
@@ -95,7 +102,7 @@ class VoiceSettings(private val preferences: PhonePreferences) {
     /** Takes the computer's status. Never chosen: GPT-Live once the computer has it ready (1886 AC-01). */
     fun apply(status: VoiceStatus) {
         this.status = status
-        if (!engineChosen && status.gptLiveReady) engine = VoiceEngineChoice.GptLive
+        if (!engineChosen && liveSupported && status.gptLiveReady) engine = VoiceEngineChoice.GptLive
     }
 
     /** Takes one answer to a status read: a failed call reads as unavailable; offline keeps everything. */

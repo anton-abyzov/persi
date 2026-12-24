@@ -359,6 +359,19 @@ class VoiceTurnStart(
         }
     }
 
+    /**
+     * A built-in turn on a phone without GPT-Live, for an engine nobody chose: no status wait.
+     * With Scribe on, the status is read beside listening, as for a chosen Built-in, so Scribe
+     * knows whether the computer can transcribe.
+     */
+    fun builtInOnly(why: String): Start {
+        tappedAt = now()
+        trace = VoiceTurnTrace(at = wallClock().toString())
+        val machine = picker.voiceEnvironment(seats())
+        if (settings.transcribeWithElevenLabs && machine != null) scope.launch { readStatus(machine) }
+        return builtIn(why, null)
+    }
+
     /** The first answer audio of the live turn played. */
     fun replyStarted() {
         if (trace?.firstAudioMs == -1L) record { it.copy(firstAudioMs = sinceTap()) }

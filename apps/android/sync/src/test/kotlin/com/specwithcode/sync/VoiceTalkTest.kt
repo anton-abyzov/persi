@@ -62,13 +62,14 @@ class VoiceTalkTest {
         link: FakeLink? = null,
         configure: (VoiceSettings) -> Unit = {},
         runLive: (suspend (String) -> VoiceTurnStart.LiveOpen)? = null,
+        traces: VoiceTurnTraceStore? = null,
     ): Parts {
         val engine = FixtureEngine(FixtureScenario.Default, aideEnabled = true, scope = backgroundScope)
         engine.latencyMs = 0
         engine.streamDelayMs = 0
         val model = AppModel(engine)
         val preferences = MemoryPhonePreferences()
-        val settings = VoiceSettings(preferences).also(configure)
+        val settings = VoiceSettings(preferences, liveSupported = liveSupported).also(configure)
         val clock = { testScheduler.currentTime }
         val picker = VoiceMachinePicker(preferences, backgroundScope, clock) { (engine.voiceStatus(it) as? VoiceStatusAnswer.Answered)?.status }
         val listener = HeldListener()
@@ -84,6 +85,7 @@ class VoiceTalkTest {
             now = clock,
             liveSupported = liveSupported,
             runLive = runLive ?: { VoiceTurnStart.LiveOpen.Failed(com.specwithcode.wire.LiveUnavailable.Unsupported) },
+            traces = traces,
         )
         talk.hooks = VoiceTalk.Hooks(began = { events += "began" }, ended = { events += "ended" })
         return Parts(talk, engine, listener, speaker, settings, events)
@@ -193,6 +195,23 @@ class VoiceTalkTest {
         assertFalse(parts.settings.engineChosen, "a ready computer does not choose GPT-Live for a phone that lacks it")
         assertTrue(parts.speaker.spoken.none { it.contains("GPT-Live") })
         assertEquals("Hello", parts.engine.spokenSends.single().text)
+    }
+
+    @Test fun withScribeOnANeverChosenEngineReadsStatusBesideListeningAndLeavesATrace() = runTest {
+        val traces = VoiceTurnTraceStore(MemoryPhonePreferences())
+        val parts = make(traces = traces, configure = { it.transcribeWithElevenLabs = true })
+        parts.listener.phrases += "Hello"
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        // Scribe learns the computer can transcribe; GPT-Live is still not chosen for this phone.
+        assertTrue(parts.settings.scribeReady)
+        assertFalse(parts.settings.engineChosen)
+        assertEquals(VoiceEngineChoice.BuiltIn, parts.settings.engine)
+        val trace = traces.turns.single()
+        assertEquals("built-in: no live voice on this phone", trace.path)
+        assertTrue(trace.readyMs >= 0)
+        // No words in the trace.
+        assertFalse(trace.toString().contains("Hello"))
     }
 
     @Test fun gptLiveChosenOnAPhoneWithoutItSaysWhyThenListens() = runTest {
