@@ -11,7 +11,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.core.content.edit
+import android.widget.Toast
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalUriHandler
+import com.specwithcode.android.ui.components.SafeUriHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -211,8 +216,14 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) app.handleDeepLink(intent.dataString)
         setContent {
             val prefs by app.prefs.collectAsStateWithLifecycle()
-            WeaveTheme(appearance = prefs.appearance, dynamicColor = prefs.dynamicColor) {
-                AppNavHost(app, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, onPushPermission = ::refreshPush)
+            val system = LocalUriHandler.current
+            val links = remember(system) {
+                SafeUriHandler(system) { Toast.makeText(applicationContext, SafeUriHandler.FAILURE_MESSAGE, Toast.LENGTH_SHORT).show() }
+            }
+            CompositionLocalProvider(LocalUriHandler provides links) {
+                WeaveTheme(appearance = prefs.appearance, dynamicColor = prefs.dynamicColor) {
+                    AppNavHost(app, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, onPushPermission = ::refreshPush)
+                }
             }
         }
     }
