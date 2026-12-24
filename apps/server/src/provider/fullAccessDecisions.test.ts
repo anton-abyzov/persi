@@ -91,9 +91,11 @@ describe("asking the user on a Full access thread (2027)", () => {
       "New sign-ins, changed credentials or permissions and native permission prompts still need the user",
     );
     const ask = OrchestratorToolkit.tools.ask_user.description ?? "";
-    expect(ask).toContain("is not an auth change and needs no card there");
     expect(ask).toContain(
-      "a new sign-in, changed credentials or permissions, or a native permission prompt does",
+      "On Full access outside plan mode, a sign-in already saved on the machine, used in its own app for the assigned task, is not an auth change and needs no card",
+    );
+    expect(ask).toContain(
+      "a new sign-in, changed credentials or permissions, or a native permission prompt still needs the user",
     );
   });
 
