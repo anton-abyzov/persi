@@ -1,10 +1,15 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no createHmac.
 import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- lists and stats the store's own folder; the store offers neither.
+import * as NodeFSP from "node:fs/promises";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- joins a listed name to the store's own folder.
+import * as NodePath from "node:path";
 
 import { ProviderInstanceId, ThreadId } from "@specweave-studio/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -20,6 +25,7 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import { forkParked } from "../serverActivation.ts";
 import * as McpProviderSession from "./McpProviderSession.ts";
 
 export interface McpCredentialRequest {
@@ -83,6 +89,31 @@ export interface McpSessionRegistryShape {
     threadId: ThreadId,
   ) => Effect.Effect<void, McpCredentialRevocationError>;
   readonly revokeAll: Effect.Effect<void>;
+  /**
+   * Removes credential files that no credential stands behind any more. A
+   * released, expired or settled session drops its record but leaves its
+   * file, so without this the secrets folder gains one file per thread and
+   * provider instance for good. A file goes only when no record names it and
+   * it was last written longer ago than the liveness window; the next issue
+   * for that thread writes it again with the same token. Nobody's access
+   * changes: the server never reads these files.
+   */
+  readonly sweepOrphanCredentialFiles: (
+    options?: McpCredentialFileSweepOptions,
+  ) => Effect.Effect<McpCredentialFileSweepResult>;
+}
+
+export interface McpCredentialFileSweepOptions {
+  readonly batchSize?: number;
+  /** Waited between batches, outside every lock. */
+  readonly batchPause?: Duration.Duration;
+}
+
+export interface McpCredentialFileSweepResult {
+  /** Credential files found in the folder. */
+  readonly matched: number;
+  readonly removed: number;
+  readonly failed: number;
 }
 
 export class McpCredentialRevocationError extends Schema.TaggedError<McpCredentialRevocationError>()(
@@ -177,6 +208,18 @@ const CREDENTIAL_KEY_SECRET = "mcp-credential-key";
 const CREDENTIAL_KEY_BYTES = 32;
 const CREDENTIAL_STATE_SECRET = "mcp-credentials";
 const TOKEN_DERIVATION_LABEL = "specwithcode-mcp-credential/v1";
+
+/** Exactly the names `credentialFileSecretName` makes, as files: never the key or the state. */
+const CREDENTIAL_FILE_NAME = /^mcp-session-[0-9a-f]{32}\.bin$/;
+const CREDENTIAL_FILE_SUFFIX = ".bin";
+const SWEEP_BATCH_SIZE = 250;
+/**
+ * Every removal changes the folder, and a protected-path scan that sees the
+ * folder change twice in a row refuses the read it guards. A second between
+ * batches lets scans finish.
+ */
+const SWEEP_BATCH_PAUSE = Duration.seconds(1);
+const SWEEP_INTERVAL = Duration.hours(1);
 
 const PersistedRecord = Schema.Struct({
   tokenHash: Schema.String,
@@ -765,8 +808,9 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     // The new generations must be durable, or the retired tokens would be
     // honored again after a restart.
     yield* persistRevocation;
-    // Files of already-revoked records stay behind, but they can only hold
-    // a token of a retired generation, which is never honored again.
+    // Files of records dropped earlier (a released or expired session) are
+    // not known here; `sweepOrphanCredentialFiles` removes them. Until then
+    // they hold a token of a retired generation, which is never honored again.
     yield* Effect.forEach(
       removed,
       ([threadId, providerInstanceId]) => removeCredentialFile(threadId, providerInstanceId),
@@ -784,6 +828,75 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       ...current,
       records: new Map(Array.from(current.records).filter(([, record]) => !predicate(record))),
     })).pipe(Effect.andThen(persistRevocation));
+
+  const emptySweep: McpCredentialFileSweepResult = { matched: 0, removed: 0, failed: 0 };
+  const mtimeMsOf = (filePath: string) =>
+    Effect.promise(() =>
+      NodeFSP.stat(filePath).then(
+        (info) => (info.isFile() ? info.mtimeMs : undefined),
+        () => undefined,
+      ),
+    );
+
+  const sweepOrphanCredentialFiles: McpSessionRegistryShape["sweepOrphanCredentialFiles"] =
+    Effect.fn("McpSessionRegistry.sweepOrphanCredentialFiles")(function* (options) {
+      const directory = secretStore?.directory;
+      if (secretStore === undefined || directory === undefined) return emptySweep;
+      const batchSize = Math.max(1, Math.floor(options?.batchSize ?? SWEEP_BATCH_SIZE));
+      const batchPause = options?.batchPause ?? Duration.zero;
+      const names = yield* Effect.promise(() =>
+        NodeFSP.readdir(directory).then(
+          (entries) => entries.filter((name) => CREDENTIAL_FILE_NAME.test(name)),
+          () => [] as Array<string>,
+        ),
+      );
+      // The file's mtime is its last issue, not its session's last sign of
+      // life, so age alone never decides: a live record keeps its file. Age
+      // guards the files of another server process over the same folder (the
+      // one this server is replacing), whose records this one may not hold.
+      const isOld = (mtimeMs: number | undefined, nowMs: number) =>
+        mtimeMs !== undefined && nowMs - mtimeMs > livenessWindowMs;
+      const startedAt = yield* currentTimeMillis;
+      const old: Array<string> = [];
+      for (const name of names) {
+        if (isOld(yield* mtimeMsOf(NodePath.join(directory, name)), startedAt)) old.push(name);
+      }
+      let removed = 0;
+      let failed = 0;
+      for (let index = 0; index < old.length; index += batchSize) {
+        if (index > 0 && Duration.toMillis(batchPause) > 0) yield* Effect.sleep(batchPause);
+        const batch = old.slice(index, index + batchSize);
+        // Issue writes its record and its file under this lock, so a file a
+        // new credential just wrote is seen as live here and kept.
+        yield* mutationLock.withPermits(1)(
+          Effect.gen(function* () {
+            const current = yield* SynchronizedRef.get(state);
+            const live = new Set(
+              Array.from(
+                current.records.values(),
+                (record) =>
+                  `${credentialFileSecretName(
+                    environmentId,
+                    record.scope.thread.threadId,
+                    record.scope.thread.providerInstanceId,
+                  )}${CREDENTIAL_FILE_SUFFIX}`,
+              ),
+            );
+            const nowMs = yield* currentTimeMillis;
+            for (const name of batch) {
+              if (live.has(name)) continue;
+              if (!isOld(yield* mtimeMsOf(NodePath.join(directory, name)), nowMs)) continue;
+              const outcome = yield* Effect.exit(
+                secretStore.remove(name.slice(0, -CREDENTIAL_FILE_SUFFIX.length)),
+              );
+              if (outcome._tag === "Success") removed += 1;
+              else failed += 1;
+            }
+          }),
+        );
+      }
+      return { matched: names.length, removed, failed };
+    });
 
   // Retire persisted credentials of threads archived or deleted meanwhile. If
   // that cannot be checked, retire them all: a thread that is still active
@@ -833,6 +946,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       ...current,
       records: new Map(),
     })).pipe(Effect.andThen(persistRevocation)),
+    sweepOrphanCredentialFiles,
   });
 });
 
@@ -857,7 +971,31 @@ const makeActive = (options?: McpSessionRegistryOptions) =>
 
 const make = makeActive();
 
-export const layer = Layer.effect(McpSessionRegistry, make);
+/**
+ * Sweeps once after activation and then hourly. Not before: until then the
+ * server this one replaces may still issue credentials into the same folder.
+ */
+const sweepCredentialFilesForever = (registry: McpSessionRegistryShape) =>
+  Effect.forever(
+    registry
+      .sweepOrphanCredentialFiles({ batchSize: SWEEP_BATCH_SIZE, batchPause: SWEEP_BATCH_PAUSE })
+      .pipe(
+        Effect.tap((summary) =>
+          summary.removed > 0 || summary.failed > 0
+            ? Effect.logInfo("Removed MCP credential files no session holds.", summary)
+            : Effect.void,
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not sweep MCP credential files.", { cause }),
+        ),
+        Effect.andThen(Effect.sleep(SWEEP_INTERVAL)),
+      ),
+  );
+
+export const layer = Layer.effect(
+  McpSessionRegistry,
+  make.pipe(Effect.tap((registry) => forkParked(sweepCredentialFilesForever(registry)))),
+);
 
 /** Retired: archived, deleted, or absent from the orchestration projection. */
 export const layerRetiredThreads = Layer.effect(
