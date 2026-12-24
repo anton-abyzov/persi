@@ -140,6 +140,13 @@ describe("accountPoolKey for providers that report no email", () => {
     });
     expect(accountPoolKey(muse)).toBe("muse:person@example.com");
     expect(legacyAccountFingerprint(muse)).toBeNull();
+    // Antigravity's email is looked up from Google, which older machines never did.
+    const antigravity = provider({
+      driver: ProviderDriverKind.make("antigravity"),
+      auth: { status: "authenticated", type: "oauth-personal", email: "Person@Example.com" },
+    });
+    expect(accountPoolKey(antigravity)).toBe("antigravity:person@example.com");
+    expect(legacyAccountFingerprint(antigravity)).toBeNull();
   });
 
   it("marks a list of spent accounts only when there is one to name and room for it", () => {

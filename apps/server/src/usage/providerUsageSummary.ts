@@ -46,7 +46,7 @@ export function accountPoolKey(
 }
 
 /** Drivers that began reporting an email together with the later fallbacks. */
-const LATER_EMAIL_DRIVERS: ReadonlySet<string> = new Set(["muse"]);
+const LATER_EMAIL_DRIVERS: ReadonlySet<string> = new Set(["antigravity", "muse"]);
 
 export const accountFingerprint = (key: string) =>
   `sha256:${NodeCrypto.createHash("sha256").update(`${FINGERPRINT_SALT}${key}`).digest("hex")}`;

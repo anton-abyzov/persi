@@ -25,6 +25,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { HttpClient } from "effect/http";
 import type { AvailableCommand, SessionConfigOption } from "@specweave-studio/effect-acp/compat";
 import type { ServerProviderUsageLimits } from "@specweave-studio/contracts";
 import {
@@ -33,6 +34,10 @@ import {
   supportsAntigravityUsageCommand,
 } from "../antigravityUsageLimits.ts";
 import type { AcpError } from "@specweave-studio/effect-acp/errors";
+import {
+  lookUpAntigravityAccountEmail,
+  makeAntigravityAccountEmail,
+} from "../antigravityAccountEmail.ts";
 import { makeUnavailableUsageLimits } from "../providerUsageLimits.ts";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
@@ -53,6 +58,7 @@ import {
   ANTIGRAVITY_PERSONAL_AUTH,
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
+  ANTIGRAVITY_DATA_FOLDERS,
   antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
@@ -107,6 +113,7 @@ export type AntigravityDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
   | Crypto.Crypto
   | FileSystem.FileSystem
+  | HttpClient.HttpClient
   | IdAllocator.IdAllocatorV2
   | ModelManifest.ModelManifest
   | Path.Path
@@ -183,6 +190,25 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         ),
       );
       const profileDirectory = directories.profile;
+      // Only the app's own Google sign-in is saved in the profile. An API key
+      // names no account, and the CLI's sign-in is the machine's.
+      const httpClient = yield* HttpClient.HttpClient;
+      const scope = yield* Effect.scope;
+      const accountEmail =
+        launcher === "bundle" && antigravityAuthUsesBrowser(auth.authMethod)
+          ? yield* makeAntigravityAccountEmail({
+              tokenPath: path.join(
+                profileDirectory,
+                ANTIGRAVITY_DATA_FOLDERS.bundle,
+                "acp_token.json",
+              ),
+              cachePath: path.join(profileDirectory, "persi-account.json"),
+              lookUp: (signIn) =>
+                lookUpAntigravityAccountEmail(signIn).pipe(
+                  Effect.provideService(HttpClient.HttpClient, httpClient),
+                ),
+            }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
+          : undefined;
       // No process of this instance exists yet, so every runtime temp
       // directory it owns is an orphan from a killed server. Older builds
       // unpacked inside the profile.
@@ -485,7 +511,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
             Effect.timeoutOrElse({ duration: "15 seconds", orElse: () => Effect.succeed("") }),
             Effect.orElseSucceed(() => ""),
           );
-          yield* provider.onSessionStarted(
+          yield* onSessionStarted(
             started,
             undefined,
             readQuota.pipe(
@@ -599,6 +625,14 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         // A custom executable, or one a person put on PATH. An install made in
         // the app is announced by the install itself. The CLI is always a
         // configured path or name.
+        ...(accountEmail
+          ? {
+              // A stale token left in the profile says nothing once the CLI runs.
+              accountEmail: Effect.suspend(() =>
+                runtimeLauncher === "bundle" ? accountEmail.read : Effect.succeed(undefined),
+              ),
+            }
+          : {}),
         installProbe: {
           command:
             launcher === "cli"
@@ -626,6 +660,11 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
       const defaultModel = modelManifest.current.pipe(
         Effect.map((manifest) => ModelManifest.manifestDefaultModel(manifest, DRIVER)),
       );
+      // Naming the account asks Google once per sign-in; a session never waits for it.
+      const onSessionStarted: typeof provider.onSessionStarted = (...args) =>
+        provider
+          .onSessionStarted(...args)
+          .pipe(Effect.tap(() => Effect.forkIn(provider.refreshAccountEmail, scope)));
       const orchestrationAdapter = makeAntigravityAdapterV2({
         ...(settings.loadUserMcpServers ? { userMcpHome: userHome } : {}),
         instanceId,
@@ -639,7 +678,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         withProcess: authFlow.withProcess,
         defaultModel,
         launcher: () => runtimeLauncher,
-        onSessionStarted: provider.onSessionStarted,
+        onSessionStarted,
         onSessionEvent: (event) => {
           if (event._tag === "ConfigOptionsUpdated") {
             return provider.onConfigOptionsUpdated(event.configOptions);
