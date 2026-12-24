@@ -121,7 +121,7 @@ export function JarvisSpeechSetup({
       {usesSpeechKey(backend) && (
         <>
           <p className="text-sm text-muted-foreground">{speechKeySource(config, tx)}</p>
-          <SpeechKeyWhy config={config} />
+          {backend === "openai-realtime" && <SpeechKeyWhy config={config} />}
           {!hasSpeechKey(config) && (
             <form
               className="grid gap-1.5"
