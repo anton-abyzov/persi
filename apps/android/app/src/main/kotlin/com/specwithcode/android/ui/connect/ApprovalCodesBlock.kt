@@ -36,14 +36,26 @@ import com.specwithcode.android.ui.theme.WeaveCodeStyle
 import com.specwithcode.android.ui.theme.WeaveRadius
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.Icon
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.unit.dp
 import com.specwithcode.sync.ApprovalBlock
+import com.specwithcode.sync.ApprovalBlockHideStore
+import java.time.Instant
 import com.specwithcode.sync.MachineSummary
 import com.specwithcode.sync.approvalUnreachableNote
 
 /**
- * "Allow this phone": while machines wait to let this phone in, the home screen shows each
- * one's current code (tap copies it), this phone's name and short ID, and Stop asking, which
- * pauses this phone on every machine listed.
+ * "Allow this phone": while machines wait to let this phone in, every screen shows each one's
+ * current code (tap copies it), this phone's name and short ID, and Stop asking, which pauses
+ * this phone on every machine listed. Hide folds it to one row until a machine that was not
+ * waiting then starts waiting, or 30 days pass. On a chat or machine page whose own machine is
+ * waiting ([screenShowsCodes]), it starts folded without writing a Hide; Show codes opens it.
  */
 @Composable
 fun ApprovalCodesBlock(
@@ -52,28 +64,80 @@ fun ApprovalCodesBlock(
     onStopAsking: (List<String>) -> Unit,
     /** The machines still waiting when Stop asking is confirmed; only these are paused. */
     stillWaiting: () -> Set<String> = { waiting.map { it.id }.toSet() },
+    /** Where the Hide is kept, per phone short ID; sample data keeps it in memory. */
+    hideStore: ApprovalBlockHideStore? = null,
+    thisPhoneShortId: String? = null,
+    /** The screen below already shows a waiting machine's code. */
+    screenShowsCodes: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     if (waiting.isEmpty()) return
     var stopIds by remember { mutableStateOf<List<String>?>(null) }
+    var hide by remember(hideStore, thisPhoneShortId) { mutableStateOf(hideStore?.load(thisPhoneShortId)) }
+    var openedByTap by remember { mutableStateOf(false) }
     @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
     val colors = Weave.colors
+    val ids = waiting.map { it.id }
+    val folded = ApprovalBlock.isCollapsed(ids, hide, Instant.now()) || (!openedByTap && screenShowsCodes)
+    if (folded) {
+        Row(
+            modifier
+                .fillMaxWidth()
+                .background(colors.irisTint)
+                .heightIn(min = WeaveSize.minTap)
+                .clickable(role = Role.Button, onClickLabel = "Shows each machine's code for this phone") {
+                    openedByTap = true
+                    if (hide != null) {
+                        hideStore?.save(null, thisPhoneShortId)
+                        hide = null
+                    }
+                }
+                .padding(horizontal = WeaveSpacing.gutter)
+                .testTag("approval-block.show"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s2),
+        ) {
+            Icon(Icons.Filled.Key, contentDescription = null, tint = colors.irisStrong, modifier = Modifier.size(18.dp))
+            Text(
+                ApprovalBlock.collapsedLine(waiting.size),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.irisStrong,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = colors.irisStrong, modifier = Modifier.size(18.dp))
+        }
+        return
+    }
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(WeaveRadius.card))
             .background(colors.irisTint)
-            .padding(horizontal = WeaveSpacing.s4, vertical = WeaveSpacing.s3)
+            .padding(horizontal = WeaveSpacing.gutter, vertical = WeaveSpacing.s2)
             .testTag("approval-block"),
         verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s2),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s1)) {
-            Text(
-                ApprovalBlock.title(waiting),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.ink,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(ApprovalBlock.SUBTITLE, style = MaterialTheme.typography.bodySmall, color = colors.muted)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    ApprovalBlock.title(waiting),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.ink,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(ApprovalBlock.SUBTITLE, style = MaterialTheme.typography.bodySmall, color = colors.muted)
+            }
+            TextButton(
+                onClick = {
+                    val record = ApprovalBlock.hide(ids, hideStore?.load(thisPhoneShortId), Instant.now())
+                    openedByTap = false
+                    hideStore?.save(record, thisPhoneShortId)
+                    hide = record
+                },
+                modifier = Modifier
+                    .heightIn(min = WeaveSize.minTap)
+                    .semantics { onClick(label = "Folds the codes into one row", action = null) }
+                    .testTag("approval-block.hide"),
+            ) { Text("Hide", color = colors.irisStrong, fontWeight = FontWeight.SemiBold) }
         }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(WeaveRadius.lg)).background(colors.panel)) {
             waiting.forEachIndexed { index, machine ->
@@ -102,6 +166,12 @@ fun ApprovalCodesBlock(
                         code,
                         style = WeaveCodeStyle.copy(fontSize = MaterialTheme.typography.titleMedium.fontSize, letterSpacing = 2.sp),
                         color = if (machine.approvalReachable) colors.ink else colors.muted,
+                    )
+                    Icon(
+                        Icons.Filled.ContentCopy,
+                        contentDescription = null,
+                        tint = colors.muted,
+                        modifier = Modifier.padding(start = WeaveSpacing.s2).size(16.dp),
                     )
                 }
             }
@@ -137,5 +207,22 @@ fun ApprovalCodesBlock(
             },
             dismissButton = { TextButton(onClick = { stopIds = null }) { Text("Cancel") } },
         )
+    }
+}
+
+/** Where the "Allow this phone" Hide is kept: this phone's preferences, or memory with sample data. */
+@Composable
+fun rememberApprovalBlockHideStore(isSample: Boolean): ApprovalBlockHideStore {
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    return remember(isSample) {
+        if (isSample) {
+            ApprovalBlockHideStore.inMemory()
+        } else {
+            val prefs = context.getSharedPreferences("approval_block", android.content.Context.MODE_PRIVATE)
+            ApprovalBlockHideStore(
+                read = { prefs.getString(it, null) },
+                write = { key, value -> prefs.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply() },
+            )
+        }
     }
 }

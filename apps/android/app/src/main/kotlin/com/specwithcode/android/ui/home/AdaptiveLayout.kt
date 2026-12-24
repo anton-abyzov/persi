@@ -6,6 +6,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
@@ -66,7 +70,13 @@ val LocalSidebarVisible = staticCompositionLocalOf { false }
  * a rotation) keeps its state.
  */
 @Composable
-fun AdaptiveLayout(showsSidebar: Boolean, sidebar: @Composable () -> Unit, content: @Composable () -> Unit) {
+fun AdaptiveLayout(
+    showsSidebar: Boolean,
+    sidebar: @Composable () -> Unit,
+    /** Shown above [content] under the status bar, e.g. "Allow this phone"; null shows nothing. */
+    banner: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val visible = showsSidebar && WeaveLayoutClass.of(maxWidth) == WeaveLayoutClass.Wide
         Row(Modifier.fillMaxSize()) {
@@ -78,8 +88,15 @@ fun AdaptiveLayout(showsSidebar: Boolean, sidebar: @Composable () -> Unit, conte
                 ) { sidebar() }
                 VerticalDivider(color = Weave.colors.line)
             }
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                CompositionLocalProvider(LocalSidebarVisible provides visible) { content() }
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                if (banner != null) {
+                    Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) { banner() }
+                }
+                // Under a banner the status bar is already cleared: screens below skip it.
+                val below = if (banner != null) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier
+                Box(Modifier.weight(1f).fillMaxWidth().then(below)) {
+                    CompositionLocalProvider(LocalSidebarVisible provides visible) { content() }
+                }
             }
         }
     }
