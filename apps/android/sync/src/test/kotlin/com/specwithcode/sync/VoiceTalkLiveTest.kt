@@ -186,6 +186,20 @@ class VoiceTalkLiveTest {
         parts.talk.stop()
     }
 
+    /** The Talk notification follows a live reply: Speaking while Persi's audio plays, Listening again after. */
+    @Test fun theNotificationSaysSpeakingWhileALiveReplyPlays() = runTest {
+        val (parts, relay) = started()
+        val phases = mutableListOf<VoicePhase>()
+        val base = parts.talk.hooks
+        parts.talk.hooks = VoiceTalk.Hooks(began = base.began, ended = base.ended, phase = { phase, _ -> phases += phase })
+        relay.push(LiveDownlink.Audio(ByteArray(960) { 1 }))
+        assertEquals(VoicePhase.Talking, phases.lastOrNull(), "the service hears that Persi speaks: $phases")
+        parts.device.playing = false
+        settle(VoiceTalk.SPEAKING_POLL_MS + 1)
+        assertEquals(VoicePhase.Listening, phases.lastOrNull(), "and that the microphone listens again: $phases")
+        parts.talk.stop()
+    }
+
     @Test fun speakingOverPersiStopsTheReplyAndKeepsTheSession() = runTest {
         val (parts, relay) = started()
         relay.push(LiveDownlink.Audio(ByteArray(960) { 1 }))
