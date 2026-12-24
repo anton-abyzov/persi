@@ -39,6 +39,7 @@ import {
   mcpCallerProvenance,
   provenanceOf,
 } from "./CardAnswerGate.ts";
+import { codexUnturnedNativeRequestId } from "./CodexToolApprovalQuestion.ts";
 
 const person: CardAnswerProvenance = { presence: "person", route: "own-app" };
 const system: CardAnswerProvenance = { presence: "system", route: "server" };
@@ -485,5 +486,33 @@ describe("a Codex MCP tool approval asked as a question (2026 finding 3)", () =>
     // A question from elsewhere without a landed card is unchanged too.
     assert.equal(acceptRuleOf(question), "anyone");
     assert.isTrue(cardAnswerAllowed(question, { answers: { q1: "Allow" } }, agent));
+  });
+});
+
+describe("a Codex prompt that came without a turn id (2026 review round 4)", () => {
+  const unturned = (nativeId: string, driver = "codex"): AnsweredCard => ({
+    request: {
+      id: RuntimeRequestId.make("codex-unturned"),
+      kind: "mcp-elicitation",
+      nativeRequestRef: { driver: ProviderDriverKind.make(driver), nativeId, strength: "strong" },
+    },
+    item: confirmOnly.item,
+  });
+
+  it("takes its accept from the person only, never Full access", () => {
+    const card = unturned(codexUnturnedNativeRequestId("mcp-elicitation:github"));
+    assert.equal(acceptRuleOf(card), "person");
+    for (const decision of accepts) {
+      assert.isTrue(cardAnswerAllowed(card, { decision }, person));
+      assert.isFalse(cardAnswerAllowed(card, { decision }, system));
+    }
+    for (const decision of declines) assert.isTrue(cardAnswerAllowed(card, { decision }, system));
+  });
+
+  it("leaves a confirm-only prompt inside a turn to Full access, as before", () => {
+    assert.equal(acceptRuleOf(unturned("mcp-elicitation:github")), "person-or-full-access");
+    // Only the Codex driver marks prompts this way.
+    const other = unturned(codexUnturnedNativeRequestId("x"), "opencode");
+    assert.equal(acceptRuleOf(other), "person-or-full-access");
   });
 });

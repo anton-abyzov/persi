@@ -50,6 +50,24 @@ export function isCodexToolApprovalCard(card: QuestionCard): boolean {
   return item === undefined && card.request.nativeRequestRef?.driver === CODEX_DRIVER;
 }
 
+const CODEX_UNTURNED_PREFIX = "unturned:";
+
+/**
+ * The native id of a Codex prompt that came without a turn id. Such a prompt
+ * may have been asked before the thread was raised to Full access, so only
+ * the person may accept it (2026 review round 4).
+ */
+export const codexUnturnedNativeRequestId = (nativeId: string): string =>
+  `${CODEX_UNTURNED_PREFIX}${nativeId}`;
+
+/** Whether a request is a Codex prompt that came without a turn id. */
+export function isCodexUnturnedPrompt(
+  request: Partial<Pick<OrchestrationV2RuntimeRequest, "nativeRequestRef">>,
+): boolean {
+  const ref = request.nativeRequestRef;
+  return ref?.driver === CODEX_DRIVER && ref.nativeId?.startsWith(CODEX_UNTURNED_PREFIX) === true;
+}
+
 /** Whether one answer value declines: `Cancel`, or the install question's skip. */
 const declines = (questionId: string, value: unknown) =>
   value === CODEX_TOOL_APPROVAL_CANCEL ||

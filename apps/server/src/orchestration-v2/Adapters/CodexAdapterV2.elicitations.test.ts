@@ -36,6 +36,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import packageJson from "../../../package.json" with { type: "json" };
+import { isCodexUnturnedPrompt } from "../CodexToolApprovalQuestion.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import {
   ProviderAdapterOpenSessionError,
@@ -380,6 +381,8 @@ describe("Codex access prompts in a Supervised turn", () => {
           "accept",
         );
         assert.equal(result.request?.kind, "mcp-elicitation");
+        // Without a turn id the card is marked, so Full access never accepts it.
+        assert.equal(isCodexUnturnedPrompt(result.request ?? {}), turnIdKind === "null");
         assert.deepEqual(result.statuses, ["completed"]);
       }),
   );

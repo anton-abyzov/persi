@@ -154,6 +154,7 @@ import {
 } from "../../provider/ClaudeMcpElicitation.ts";
 import { isClaudeTurnWithoutPerson } from "../../provider/ClaudeMcpUrlElicitation.ts";
 import { randomUuidV4 } from "../RandomUuid.ts";
+import { codexUnturnedNativeRequestId } from "../CodexToolApprovalQuestion.ts";
 import {
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
@@ -6278,10 +6279,15 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               );
             }
 
-            const nativeRequestId =
+            const askedId =
               payload.mode === "url"
                 ? payload.elicitationId
                 : `mcp-elicitation:${payload.serverName}`;
+            // Without a turn id only the person may accept it (2026 review round 4).
+            const nativeRequestId =
+              payload.turnId === undefined || payload.turnId === null
+                ? codexUnturnedNativeRequestId(askedId)
+                : askedId;
             const described = describeMcpElicitation(payload);
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,

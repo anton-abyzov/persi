@@ -40,6 +40,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   codexToolApprovalAnswersAccept,
   isCodexToolApprovalCard,
+  isCodexUnturnedPrompt,
 } from "./CodexToolApprovalQuestion.ts";
 
 /** What a refused accept answers; the card stays open. */
@@ -112,7 +113,8 @@ export function acceptRuleOf(card: AnsweredCard): CardAcceptRule {
   if (kind === "user_input") return isCodexToolApprovalCard(card) ? "person" : "anyone";
   if (TOOL_APPROVAL_KINDS.has(kind)) return "person-or-full-access";
   if (kind === "mcp-elicitation")
-    return isConfirmOnlyElicitation(card.item?.type === "approval_request" ? card.item : undefined)
+    return !isCodexUnturnedPrompt(card.request) &&
+      isConfirmOnlyElicitation(card.item?.type === "approval_request" ? card.item : undefined)
       ? "person-or-full-access"
       : "person";
   // `auth_refresh` and any kind added later: fail closed.
