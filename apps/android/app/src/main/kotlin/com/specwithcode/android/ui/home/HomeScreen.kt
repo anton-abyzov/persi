@@ -183,7 +183,7 @@ fun HomeScreen(
                         ActionThreadRow(thread, host, showProject = true) { open(ChatTarget.Thread(thread.ref)) }
                     }
                 }
-                if (noMachines != null && state.machines.isEmpty()) {
+                if (noMachines != null && state.machines.isEmpty() && !state.isLoading) {
                     item("noMachines") { noMachines() }
                 } else if (overview.isEmpty && !state.isLoading) {
                     item("empty") {
