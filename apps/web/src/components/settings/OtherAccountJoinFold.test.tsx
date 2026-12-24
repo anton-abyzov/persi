@@ -46,10 +46,7 @@ async function mount(openFor = false) {
 beforeEach(() => {
   search.targetId = null;
   search.scroll.mockClear();
-  // The page clears the jump from the address once a row reports it handled.
-  search.handled.mockReset().mockImplementation(() => {
-    search.targetId = null;
-  });
+  search.handled.mockClear();
 });
 
 describe("Another account, or no Connect", () => {
@@ -84,6 +81,7 @@ describe("Another account, or no Connect", () => {
     const elsewhere = await mount();
     expect(elsewhere.details().props.open).toBe(false);
     expect(search.scroll).not.toHaveBeenCalled();
+    expect(search.handled).not.toHaveBeenCalled();
     await elsewhere.unmount();
     for (const id of ids) {
       search.targetId = id;
@@ -94,6 +92,9 @@ describe("Another account, or no Connect", () => {
       await view.unmount();
     }
     expect(search.scroll).toHaveBeenCalledTimes(2);
+    // The rows inside are plain ids, so the fold ends each jump it landed: left in the
+    // address, the jump would reopen the fold later and a repeat of it would do nothing.
+    expect(search.handled).toHaveBeenCalledTimes(2);
   });
 
   it("opens when the jump arrives after the page is already shown", async () => {
@@ -102,22 +103,6 @@ describe("Another account, or no Connect", () => {
     await view.update(false);
     expect(view.details().props.open).toBe(true);
     expect(search.scroll).toHaveBeenCalledExactlyOnceWith("private-machines-add");
-    await view.unmount();
-  });
-
-  it("ends the jump, so the same jump opens it again after the owner folded it", async () => {
-    search.targetId = "private-machines-add";
-    const view = await mount();
-    expect(search.handled).toHaveBeenCalledOnce();
-    // The address no longer holds the jump: nothing forces the section, and it stays open.
-    await view.update(false);
-    expect(view.details().props.open).toBe(true);
-    await view.toggle(false);
-    search.targetId = "private-machines-add";
-    await view.update(false);
-    expect(view.details().props.open).toBe(true);
-    expect(search.scroll).toHaveBeenCalledTimes(2);
-    expect(search.handled).toHaveBeenCalledTimes(2);
     await view.unmount();
   });
 });

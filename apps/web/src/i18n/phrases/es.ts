@@ -1671,8 +1671,8 @@ export const es: PhraseCatalog = {
     "La línea lleva la dirección de Persi de este equipo, así que tu equipo principal puede llegar a él desde cualquier lugar. Se actualiza sola cuando Connect se vincule aquí. Tu equipo principal no necesita tener la sesión iniciada.",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "Persi está vinculado en este equipo, así que puedes crear la línea ahora. No hace falta iniciar sesión en esta ventana.",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, so link Connect here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "Después tu equipo principal podrá iniciar trabajo aquí. La línea lleva la dirección de Persi de este equipo, así que vincula Connect aquí primero. A partir de ahí, las claves del propio equipo principal llegan a este equipo; nadie necesita mantener la sesión iniciada.",
+  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
+    "Después tu equipo principal podrá iniciar trabajo aquí. La línea lleva la dirección de Persi de este equipo, su dirección de Tailscale o ambas, así que activa aquí primero el Acceso remoto de Persi o Tailscale. A partir de ahí, las claves del propio equipo principal llegan a este equipo; nadie necesita mantener la sesión iniciada.",
   "Search fonts…": "Buscar fuentes…",
   "No fonts found.": "No se encontraron fuentes.",
   "Hidden account": "Cuenta oculta",
@@ -2861,7 +2861,8 @@ export const es: PhraseCatalog = {
   "Without its window, run this command on that machine instead:":
     "Sin su ventana, ejecuta en ese equipo este comando:",
   "join line command": "comando de línea de unión",
-  "It works once, within an hour.": "Funciona una vez, durante una hora.",
+  "A line with a Persi address works once, within an hour. A Tailscale-only line stays valid longer, so treat it like a password.":
+    "Una línea con dirección de Persi funciona una vez, durante una hora. Una línea solo de Tailscale sigue siendo válida más tiempo, así que trátala como una contraseña.",
   "Invitation from the other machine": "Invitación del otro equipo",
   "swc-machine-…": "swc-machine-…",
   "Add machine": "Añadir equipo",
@@ -3858,7 +3859,7 @@ export const es: PhraseCatalog = {
     "{label} no está autenticado en este servidor. Inicia sesión o configura credenciales con la herramienta {tool} en el host del servidor para activar las funciones de solicitudes de cambio.",
   "Could not verify {label}. {detail}": "No se pudo verificar {label}. {detail}",
   "Turn on Persi remote access there under Settings > Machines, or run this command. Any Connect account works, and this machine does not need to be signed in.":
-    "Allí, activa el Acceso remoto de Persi en Ajustes > Máquinas o ejecuta este comando. Sirve cualquier cuenta de Connect, y esta máquina no necesita tener sesión iniciada.",
+    "Allí, activa el Acceso remoto de Persi en Ajustes > Equipos o ejecuta este comando. Sirve cualquier cuenta de Connect, y este equipo no necesita tener sesión iniciada.",
   "Both machines on the same Tailscale network? You can skip this step: the join line uses Tailscale instead.":
     "¿Ambos equipos están en la misma red de Tailscale? Puedes saltarte este paso: la línea de unión usa Tailscale en su lugar.",
   "There, choose Join one of your machines under Settings > Machines and enter this machine’s ID:":

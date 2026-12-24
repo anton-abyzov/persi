@@ -1340,7 +1340,11 @@ export function StudioFleetRoster({
                   />
                 </AddMachineStep>
                 <AddMachineStep title={tx("Paste the join line here")}>
-                  <p>{tx("It works once, within an hour.")}</p>
+                  <p>
+                    {tx(
+                      "A line with a Persi address works once, within an hour. A Tailscale-only line stays valid longer, so treat it like a password.",
+                    )}
+                  </p>
                   <TeamRulesInert lock={linkLock}>
                     <div className="flex min-w-0 gap-2">
                       <input

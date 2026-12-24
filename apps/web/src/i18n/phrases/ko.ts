@@ -1651,8 +1651,8 @@ export const ko: PhraseCatalog = {
     "문자열에 이 컴퓨터의 Persi 주소가 담겨 있어 주 컴퓨터가 어디서든 접근할 수 있습니다. 여기서 Connect를 연결하면 자동으로 업데이트됩니다. 주 컴퓨터는 로그인할 필요가 없습니다.",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "이 컴퓨터에 Persi가 연결되어 있어 지금 문자열을 만들 수 있습니다. 이 창에서 로그인할 필요는 없습니다.",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, so link Connect here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "그러면 주 컴퓨터가 여기서 작업을 시작할 수 있습니다. 문자열에 이 컴퓨터의 Persi 주소가 담기므로 먼저 여기서 Connect를 연결하세요. 그 후에는 주 컴퓨터의 자체 키로 이 컴퓨터에 접근하며, 누구도 로그인 상태를 유지할 필요가 없습니다.",
+  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
+    "그러면 주 컴퓨터가 여기서 작업을 시작할 수 있습니다. 문자열에 이 컴퓨터의 Persi 주소나 Tailscale 주소, 또는 둘 다 담기므로 먼저 여기서 Persi 원격 액세스나 Tailscale을 켜세요. 그 후에는 주 컴퓨터의 자체 키로 이 컴퓨터에 접근하며, 누구도 로그인 상태를 유지할 필요가 없습니다.",
   "Search fonts…": "글꼴 검색…",
   "No fonts found.": "글꼴이 없습니다.",
   "Hidden account": "숨겨진 계정",
@@ -2820,7 +2820,8 @@ export const ko: PhraseCatalog = {
   "Without its window, run this command on that machine instead:":
     "창이 없다면 대신 그 컴퓨터에서 이 명령을 실행하세요:",
   "join line command": "참여 명령",
-  "It works once, within an hour.": "한 시간 안에 한 번만 사용할 수 있습니다.",
+  "A line with a Persi address works once, within an hour. A Tailscale-only line stays valid longer, so treat it like a password.":
+    "Persi 주소가 담긴 줄은 한 시간 안에 한 번만 사용할 수 있습니다. Tailscale만 쓰는 줄은 더 오래 유효하니 비밀번호처럼 다루세요.",
   "Invitation from the other machine": "다른 컴퓨터에서 온 초대",
   "swc-machine-…": "swc-machine-…",
   "Add machine": "컴퓨터 추가",
@@ -2828,7 +2829,7 @@ export const ko: PhraseCatalog = {
     "임대한 Linux 서버를 추가하나요? {a}부터 시작하세요.",
   "Linux worker guide": "Linux 워커 가이드",
   "Make a line here to paste on your main machine. This machine needs Persi remote access or Tailscale first.":
-    "메인 컴퓨터에 붙여 넣을 줄을 여기에서 만드세요. 이 컴퓨터에는 먼저 Persi 원격 액세스나 Tailscale이 필요합니다.",
+    "주 컴퓨터에 붙여 넣을 줄을 여기에서 만드세요. 이 컴퓨터에는 먼저 Persi 원격 액세스나 Tailscale이 필요합니다.",
   "Make a join line": "참여 줄 만들기",
   "Turn Auto off": "Auto 끄기",
   "Long audio is transcribed first (speech to text), the transcript is split into chunks that fit the model's context, and the cheaper model works through the chunks. Auto never sends audio to a model that cannot hear it.":

@@ -1606,8 +1606,8 @@ export const zh: PhraseCatalog = {
     "邀请码包含这台电脑的 Persi 地址，因此你的主电脑可以从任何地方访问它。在这里关联 Connect 后会自动更新。你的主电脑无需登录。",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "Persi 已在这台电脑上关联，现在就可以生成邀请码。无需在此窗口中登录。",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, so link Connect here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "之后你的主电脑就可以在这里开始工作。邀请码包含这台电脑的 Persi 地址，所以请先在这里关联 Connect。之后，主电脑自己的密钥即可访问这台电脑；无需任何人保持登录。",
+  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
+    "之后你的主电脑就可以在这里开始工作。邀请码包含这台电脑的 Persi 地址、Tailscale 地址，或两者都有，所以请先在这里开启 Persi 远程访问或 Tailscale。之后，主电脑自己的密钥即可访问这台电脑；无需任何人保持登录。",
   "Search fonts…": "搜索字体…",
   "No fonts found.": "未找到字体。",
   "Hidden account": "隐藏的账户",
@@ -2743,7 +2743,8 @@ export const zh: PhraseCatalog = {
   "Without its window, run this command on that machine instead:":
     "没有它的窗口时，请在那台电脑上运行此命令：",
   "join line command": "加入命令",
-  "It works once, within an hour.": "仅可使用一次，一小时内有效。",
+  "A line with a Persi address works once, within an hour. A Tailscale-only line stays valid longer, so treat it like a password.":
+    "包含 Persi 地址的加入代码仅可使用一次，一小时内有效。仅含 Tailscale 的加入代码有效期更长，请像密码一样对待。",
   "Invitation from the other machine": "来自另一台电脑的邀请",
   "swc-machine-…": "swc-machine-…",
   "Add machine": "添加电脑",

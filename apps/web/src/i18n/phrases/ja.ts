@@ -1666,8 +1666,8 @@ export const ja: PhraseCatalog = {
     "この行にはこのマシンの Persi アドレスが含まれるため、メインマシンはどこからでもアクセスできます。ここで Connect をリンクすると自動で更新されます。メインマシンでのサインインは不要です。",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "このマシンでは Persi がリンク済みなので、今すぐ行を作成できます。このウィンドウでのサインインは不要です。",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, so link Connect here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "その後、メインマシンからここで作業を開始できます。この行にはこのマシンの Persi アドレスが含まれるため、先にここで Connect をリンクしてください。以降はメインマシン自身の鍵でこのマシンにアクセスでき、誰もサインインしたままでいる必要はありません。",
+  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
+    "その後、メインマシンからここで作業を開始できます。この行にはこのマシンの Persi アドレス、Tailscale アドレス、またはその両方が含まれるため、先にここで Persi のリモートアクセスか Tailscale をオンにしてください。以降はメインマシン自身の鍵でこのマシンにアクセスでき、誰もサインインしたままでいる必要はありません。",
   "Search fonts…": "フォントを検索…",
   "No fonts found.": "フォントが見つかりません。",
   "Hidden account": "非表示のアカウント",
@@ -2848,7 +2848,8 @@ export const ja: PhraseCatalog = {
   "Without its window, run this command on that machine instead:":
     "そのウィンドウがない場合は、代わりにそのマシンで次のコマンドを実行してください:",
   "join line command": "参加用コマンド",
-  "It works once, within an hour.": "1 時間以内に 1 回だけ使えます。",
+  "A line with a Persi address works once, within an hour. A Tailscale-only line stays valid longer, so treat it like a password.":
+    "Persi アドレスを含む行は 1 時間以内に 1 回だけ使えます。Tailscale のみの行はより長く有効なので、パスワードと同じように扱ってください。",
   "Invitation from the other machine": "別のマシンからの招待",
   "swc-machine-…": "swc-machine-…",
   "Add machine": "マシンを追加",

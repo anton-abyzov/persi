@@ -1673,8 +1673,8 @@ export const fr: PhraseCatalog = {
     "La ligne contient l'adresse Persi de cette machine, pour que votre machine principale puisse la joindre de n'importe où. Elle se met à jour toute seule dès que Connect est lié ici. Votre machine principale n'a pas besoin d'être connectée.",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "Persi est lié sur cette machine, vous pouvez donc créer la ligne maintenant. Aucune connexion n'est nécessaire dans cette fenêtre.",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, so link Connect here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "Votre machine principale pourra ensuite lancer du travail ici. La ligne contient l'adresse Persi de cette machine, alors liez d'abord Connect ici. Ensuite, les propres clés de la machine principale atteignent cette machine ; personne n'a besoin de rester connecté.",
+  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
+    "Votre machine principale pourra ensuite lancer du travail ici. La ligne contient l’adresse Persi de cette machine, son adresse Tailscale ou les deux, alors activez d’abord ici l’Accès à distance de Persi ou Tailscale. Ensuite, les propres clés de la machine principale atteignent cette machine ; personne n’a besoin de rester connecté.",
   "Search fonts…": "Rechercher des polices…",
   "No fonts found.": "Aucune police trouvée.",
   "Hidden account": "Compte masqué",
@@ -2866,7 +2866,8 @@ export const fr: PhraseCatalog = {
   "Without its window, run this command on that machine instead:":
     "Sans sa fenêtre, exécutez plutôt cette commande sur cette machine :",
   "join line command": "commande de ligne d’adhésion",
-  "It works once, within an hour.": "Fonctionne une fois, dans l’heure.",
+  "A line with a Persi address works once, within an hour. A Tailscale-only line stays valid longer, so treat it like a password.":
+    "Une ligne avec une adresse Persi fonctionne une fois, dans l’heure. Une ligne Tailscale seule reste valable plus longtemps : traitez-la comme un mot de passe.",
   "Invitation from the other machine": "Invitation de l’autre machine",
   "swc-machine-…": "swc-machine-…",
   "Add machine": "Ajouter la machine",

@@ -201,12 +201,16 @@ function AddDeviceBody({
                   ? tx("This build pairs phones over your own network.")
                   : tx("This build adds computers with a join line or a code.")
                 : tx(plan.fallback.text.text)}
+              {plan.fallback.quiet ? (
+                <>
+                  {" "}
+                  <InlineButton tone="muted" onClick={showFallback}>
+                    {tx(plan.fallback.action.text)}
+                  </InlineButton>
+                </>
+              ) : null}
             </p>
-            {plan.fallback.quiet ? (
-              <InlineButton tone="muted" className="text-xs" onClick={showFallback}>
-                {tx(plan.fallback.action.text)}
-              </InlineButton>
-            ) : (
+            {plan.fallback.quiet ? null : (
               <Button size="xs" variant="outline" onClick={showFallback}>
                 {tx(plan.fallback.action.text)}
               </Button>

@@ -1663,8 +1663,8 @@ export const ru: PhraseCatalog = {
     "Строка содержит адрес Persi этой машины, поэтому главная машина сможет достучаться до неё откуда угодно. Обновится само, как только Connect будет связан здесь. Входить на главной машине не нужно.",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "Persi связан на этой машине, поэтому строку можно создать сейчас. Входить в этом окне не нужно.",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, so link Connect here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "После этого главная машина сможет запускать работу здесь. Строка содержит адрес Persi этой машины, поэтому сначала свяжите Connect здесь. Дальше собственные ключи главной машины будут доступны этой машине; никому не нужно оставаться в системе.",
+  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
+    "После этого главная машина сможет запускать работу здесь. Строка содержит адрес Persi этой машины, её адрес Tailscale или оба, поэтому сначала включите здесь удалённый доступ Persi или Tailscale. Дальше собственные ключи главной машины будут доступны этой машине; никому не нужно оставаться в системе.",
   "Search fonts…": "Поиск шрифтов…",
   "No fonts found.": "Шрифты не найдены.",
   "Hidden account": "Скрытый аккаунт",
@@ -2840,7 +2840,8 @@ export const ru: PhraseCatalog = {
   "Without its window, run this command on that machine instead:":
     "Без её окна выполните эту команду на той машине:",
   "join line command": "команда со строкой подключения",
-  "It works once, within an hour.": "Работает один раз, в течение часа.",
+  "A line with a Persi address works once, within an hour. A Tailscale-only line stays valid longer, so treat it like a password.":
+    "Строка с адресом Persi работает один раз, в течение часа. Строка только с Tailscale действует дольше, поэтому обращайтесь с ней как с паролем.",
   "Invitation from the other machine": "Приглашение с другой машины",
   "swc-machine-…": "swc-machine-…",
   "Add machine": "Добавить машину",
@@ -2848,7 +2849,7 @@ export const ru: PhraseCatalog = {
     "Добавляете арендованный Linux-сервер? Начните с {a}.",
   "Linux worker guide": "руководства по Linux-воркеру",
   "Make a line here to paste on your main machine. This machine needs Persi remote access or Tailscale first.":
-    "Создайте здесь строку для вставки на основной машине. Этой машине сначала нужен удалённый доступ Persi или Tailscale.",
+    "Создайте здесь строку для вставки на главной машине. Этой машине сначала нужен удалённый доступ Persi или Tailscale.",
   "Make a join line": "Создать строку подключения",
   "Turn Auto off": "Выключить Auto",
   "Long audio is transcribed first (speech to text), the transcript is split into chunks that fit the model's context, and the cheaper model works through the chunks. Auto never sends audio to a model that cannot hear it.":
