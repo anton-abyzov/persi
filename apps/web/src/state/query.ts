@@ -1,5 +1,6 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { isRpcTransportError } from "@specweave-studio/client-runtime/errors";
+import { INTERRUPTED_REQUEST_MESSAGE } from "@specweave-studio/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -27,6 +28,8 @@ export interface EnvironmentQueryView<A, E = unknown> {
  * keeps its message, as it did before. `failure` still carries the error.
  */
 export function formatEnvironmentQueryError(cause: Cause.Cause<unknown>): string | null {
+  // Squashing an interrupt-only cause gives Effect's own "All fibers interrupted without error".
+  if (Cause.hasInterruptsOnly(cause)) return INTERRUPTED_REQUEST_MESSAGE;
   const error = Cause.squash(cause);
   if (isRpcTransportError(error)) {
     return null;

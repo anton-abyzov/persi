@@ -105,6 +105,8 @@ import { useBoardScroll } from "./useBoardScroll";
 
 /** How often an open board asks again; the server re-reads only files that changed. */
 const BOARD_REFRESH_MS = 30_000;
+/** Timer ticks a read may stay pending before it is asked again: 2 minutes. */
+const BOARD_PENDING_TICKS = 4;
 /**
  * The panel width from which the increment view sits beside the board. Below
  * it the view takes the panel: at min(500px, 45%) for the view, the list
@@ -228,7 +230,10 @@ const groupStatus: Record<BoardGroupId, string> = {
 };
 
 export function BoardPane(props: BoardPaneProps) {
-  if (props.specweave) return <BoardCards {...props} />;
+  // Keyed by project: the last reply, search, notices and opened files are one project's own.
+  if (props.specweave) {
+    return <BoardCards key={`${props.environmentId}:${props.projectId}`} {...props} />;
+  }
   return (
     <>
       <ProjectPaneBar {...props.bar} />
@@ -374,10 +379,20 @@ function BoardCards({
     if (threadsAnswered) settlePromotions();
   }, [settlePromotions, threadsAnswered]);
   const refresh = query.refresh;
+  // A refresh interrupts the read that is running and starts it again, so a board slower than the
+  // timer would never land: the timer leaves a pending read alone, up to BOARD_PENDING_TICKS.
+  const pending = useRef(query.isPending);
   useEffect(() => {
+    pending.current = query.isPending;
+  }, [query.isPending]);
+  useEffect(() => {
+    let pendingTicks = 0;
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       settlePromotions();
+      pendingTicks = pending.current ? pendingTicks + 1 : 0;
+      if (pendingTicks > 0 && pendingTicks < BOARD_PENDING_TICKS) return;
+      pendingTicks = 0;
       refresh();
     }, BOARD_REFRESH_MS);
     return () => window.clearInterval(timer);
@@ -1227,6 +1242,19 @@ function BoardCards({
               onPick={setHealthChoice}
             />
           ) : null}
+          {board !== null && query.error ? (
+            <div className="sws-board-move-notice" role="status">
+              <span>{`These cards may be out of date. The board could not be updated: ${query.error}`}</span>
+              <button
+                type="button"
+                className="sws-board-move-dismiss"
+                disabled={query.isPending}
+                onClick={refresh}
+              >
+                {query.isPending ? "Trying…" : "Try again"}
+              </button>
+            </div>
+          ) : null}
           {moveNotice ? (
             <div className="sws-board-move-notice" role="alert">
               <span>{moveNotice}</span>
@@ -1247,9 +1275,18 @@ function BoardCards({
             onPick={setMachineChoice}
           />
           {board === null ? (
-            <p className="sws-empty sws-pane-empty" role="status">
-              {query.error ? `The board could not be read: ${query.error}` : "Reading increments…"}
-            </p>
+            query.error ? (
+              <div className="sws-empty sws-pane-empty sws-board-empty" role="status">
+                <p>{`The board could not be read: ${query.error}`}</p>
+                <Button size="sm" variant="outline" disabled={query.isPending} onClick={refresh}>
+                  {query.isPending ? "Trying…" : "Try again"}
+                </Button>
+              </div>
+            ) : (
+              <p className="sws-empty sws-pane-empty" role="status">
+                Reading increments…
+              </p>
+            )
           ) : boardIsEmpty(board) && visibleRoutines.length === 0 ? (
             searched === "" ? (
               <div className="sws-empty sws-pane-empty sws-board-empty" role="status">

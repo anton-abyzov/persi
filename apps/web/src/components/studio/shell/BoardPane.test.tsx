@@ -16,6 +16,7 @@ const runtime = vi.hoisted(() => ({
   detailInputs: [] as Array<{ incrementId: string; includeDone?: boolean }>,
   reply: null as unknown,
   error: null as string | null,
+  pending: false,
   detail: null as unknown,
   detailError: null as string | null,
   refresh: vi.fn(),
@@ -72,7 +73,12 @@ vi.mock("../../../state/query", () => ({
             isPending: false,
             refresh: runtime.refresh,
           }
-        : { data: runtime.reply, error: runtime.error, isPending: false, refresh: runtime.refresh },
+        : {
+            data: runtime.reply,
+            error: runtime.error,
+            isPending: runtime.pending,
+            refresh: runtime.refresh,
+          },
 }));
 vi.mock("../../../browser/useOpenLink", () => ({ useOpenLink: () => runtime.openLink }));
 vi.mock("../../../hooks/useNowMinute", () => ({ useNowMinute: () => "2026-11-14T12:00" }));
@@ -184,6 +190,7 @@ describe("BoardPane", () => {
     runtime.viewed.length = 0;
     runtime.reply = null;
     runtime.error = null;
+    runtime.pending = false;
     runtime.detail = null;
     runtime.detailError = null;
     runtime.refresh.mockClear();
@@ -535,6 +542,47 @@ describe("BoardPane", () => {
     await render();
     await act(async () => vi.advanceTimersByTime(61_000));
     expect(runtime.refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a read that is still running alone, and asks again after 2 minutes", async () => {
+    runtime.pending = true;
+    await render();
+    await act(async () => vi.advanceTimersByTime(119_000));
+    expect(runtime.refresh).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTime(2_000));
+    expect(runtime.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops one project's cards, search and errors when another project opens", async () => {
+    runtime.reply = board([card("0002-build", "active")]);
+    await render();
+    await type("0002");
+    expect(article("0002-build")).not.toBeNull();
+
+    runtime.reply = null;
+    await render({ project: "borealis" });
+    expect(article("0002-build")).toBeNull();
+    expect(container.textContent).toContain("Reading increments…");
+    expect(runtime.inputs.at(-1)).toEqual({ projectId: "borealis" });
+  });
+
+  it("says why a read failed, with a way to ask again", async () => {
+    runtime.error = "Repository not found.";
+    await render();
+    const again = () =>
+      [...container.querySelectorAll("button")].find((entry) => entry.textContent === "Try again")!;
+    expect(container.textContent).toContain("The board could not be read: Repository not found.");
+    await act(async () => again().click());
+    expect(runtime.refresh).toHaveBeenCalledTimes(1);
+
+    // Cards already read stay, and the failed update is said beside them.
+    runtime.reply = board([card("0002-build", "active")]);
+    await render();
+    expect(article("0002-build")).not.toBeNull();
+    expect(container.textContent).toContain(
+      "The board could not be updated: Repository not found.",
+    );
+    expect(again()).toBeDefined();
   });
 
   describe("column by thread evidence", () => {

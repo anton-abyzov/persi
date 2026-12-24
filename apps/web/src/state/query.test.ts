@@ -1,3 +1,4 @@
+import { INTERRUPTED_REQUEST_MESSAGE } from "@specweave-studio/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { RpcClientError } from "effect/rpc";
@@ -39,6 +40,10 @@ describe("formatEnvironmentQueryError", () => {
     expect(formatEnvironmentQueryError(Cause.fail(new Error("Expected a GitHub login.")))).toBe(
       "Expected a GitHub login.",
     );
+  });
+
+  it("never shows the runtime's own words for an interrupted request", () => {
+    expect(formatEnvironmentQueryError(Cause.interrupt(1))).toBe(INTERRUPTED_REQUEST_MESSAGE);
   });
 
   it("keeps genuine failures visible", () => {

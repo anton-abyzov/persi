@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { readAutoStartCards, selectAutoStartCandidates } from "./BoardAutoStartService.ts";
 import {
   boardColumn,
   boardCopiesFor,
@@ -909,6 +910,102 @@ describe("ledgerHasTaskEvents and board health fields", () => {
     expect(zero.ledgerAt).toBeNull();
     expect(started.hasTaskEvents).toBe(true);
     expect(started.ledgerAt).toBe("2026-11-14T11:05:00.000Z");
+  });
+});
+
+describe("board passes", () => {
+  it("shares one pass between readers, and never across a move", async () => {
+    const root = await project();
+    await increment(root, "0001-shared", { status: "planned", tasks: 1 });
+    readFileCalls.mockClear();
+    const [left, right] = await Promise.all([
+      readProjectBoard(root, { now: NOW }),
+      readProjectBoard(root, { now: NOW, doneLimit: 1 }),
+    ]);
+    expect(right.cards).toEqual(left.cards);
+    expect(incrementReads().filter((file) => file.endsWith("metadata.json"))).toHaveLength(1);
+
+    // A pass that is running when the card moves does not answer the read after the move.
+    let running: Promise<unknown> = Promise.resolve();
+    const metadata = NodePath.join(root, ".specweave/increments/0001-shared/metadata.json");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await moveProjectBoardCard(root, {
+      incrementId: "0001-shared",
+      target: "active",
+      now: NOW,
+      runSpecweaveCli: async () => {
+        const planned = await NodeFSP.readFile(metadata, "utf8");
+        await NodeFSP.writeFile(metadata, `${planned} `);
+        const reading = new Promise<void>((resolve) => {
+          readFileCalls.mockImplementationOnce((async () => {
+            resolve();
+            await held;
+            return Buffer.from(planned);
+          }) as never);
+        });
+        running = readProjectBoard(root, { now: NOW });
+        await reading;
+        await NodeFSP.writeFile(metadata, JSON.stringify({ status: "active" }));
+        return { exitCode: 0, stdout: "", stderr: "" };
+      },
+    });
+    const after = await readProjectBoard(root, { now: NOW });
+    release();
+    await running;
+    expect(after.cards[0]).toMatchObject({ incrementId: "0001-shared", status: "active" });
+  });
+
+  it("lists a quiet worktree copy up to a minute late, and opens or launches from it at once", async () => {
+    const id = "0001-quiet";
+    const root = await repository("project-board-quiet-", roots);
+    await increment(root, id, { status: "planned", tasks: 2, metadata: { authorized: true } });
+    const lane = await worktree(root, "lane", commitAll(root, "one"), roots);
+    const ledger = NodePath.join(lane, ".specweave/increments", id, "ledger.jsonl");
+    const listed = async () => (await readProjectBoard(root, { now: NOW })).cards[0];
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    try {
+      // A copy written a moment ago is looked at on every read.
+      await listed();
+      await NodeFSP.writeFile(ledger, `${event("T-01", "claim")}\n`);
+      expect((await listed())?.source).toMatchObject({ kind: "worktree" });
+
+      vi.setSystemTime(Date.now() + 11 * 60_000);
+      await listed();
+      await NodeFSP.appendFile(ledger, `${event("T-01", "done", { evidence: "abc1234" })}\n`);
+      await increment(lane, id, { status: "active", tasks: 2 });
+      expect((await listed())?.status).toBe("planned");
+      // Neither the opened card nor a launch waits for the next check.
+      expect((await cardAt(root, id, NOW))?.status).toBe("active");
+
+      vi.setSystemTime(Date.now() + 60_000);
+      expect((await listed())?.status).toBe("active");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives the auto-start sweep a candidate's current card", async () => {
+    const id = "0001-candidate";
+    const root = await repository("project-board-sweep-", roots);
+    await increment(root, id, { status: "planned", tasks: 1, metadata: { authorized: true } });
+    const lane = await worktree(root, "lane", commitAll(root, "one"), roots);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 11 * 60_000 });
+    try {
+      expect(selectAutoStartCandidates(await readAutoStartCards(root, { now: NOW }))).toHaveLength(
+        1,
+      );
+      await increment(lane, id, {
+        status: "active",
+        tasks: 1,
+        updated: "2026-11-02T00:00:00.000Z",
+        ledger: [event("T-01", "claim")],
+      });
+      expect((await readProjectBoard(root, { now: NOW })).cards[0]?.status).toBe("planned");
+      expect(selectAutoStartCandidates(await readAutoStartCards(root, { now: NOW }))).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

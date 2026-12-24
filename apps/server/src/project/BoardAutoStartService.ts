@@ -44,8 +44,10 @@ import * as CoordinatorRole from "./CoordinatorRole.ts";
 import * as CoordinatorWakeGate from "./CoordinatorWakeGate.ts";
 import * as ProjectAdmission from "./ProjectAdmission.ts";
 import {
+  boardCopiesFor,
   canonicalRootPath,
   moveProjectBoardCard,
+  readBoardCard,
   readProjectBoard,
   type MoveProjectBoardCardResult,
 } from "./ProjectBoard.ts";
@@ -207,6 +209,31 @@ export function selectAutoStartCandidates(
   return cards
     .filter(isAutoStartEligibleCard)
     .toSorted((left, right) => compareIncrementFolders(left.incrementId, right.incrementId));
+}
+
+/**
+ * The board's cards for a sweep. The list may show a worktree copy nobody
+ * touched lately up to a minute late, so each card a worker could be launched
+ * for is read again from its files: work that began a moment ago is not
+ * started twice.
+ */
+export async function readAutoStartCards(
+  workspaceRoot: string,
+  options: { readonly now: number; readonly cacheDir?: string },
+): Promise<ReadonlyArray<ProjectBoardCard>> {
+  const { cards } = await readProjectBoard(workspaceRoot, { ...options, doneLimit: 1 });
+  const candidates = selectAutoStartCandidates(cards);
+  if (candidates.length === 0) return cards;
+  const copies = await boardCopiesFor(workspaceRoot, options);
+  const current = new Map<string, ProjectBoardCard | null>();
+  for (const { incrementId } of candidates) {
+    const built = await readBoardCard(copies, incrementId, options.now);
+    current.set(incrementId, built?.card ?? null);
+  }
+  return cards.flatMap((card) => {
+    const read = current.get(card.incrementId);
+    return read === undefined ? [card] : read === null ? [] : [read];
+  });
 }
 
 function autoStartPrompt(card: ProjectBoardCard): string {
@@ -574,13 +601,7 @@ const makeLive = Effect.gen(function* () {
       wakeGate.check(coordinatorThreadId).pipe(Effect.orElseSucceed(() => null)),
     withProjectLock: (projectId, effect) => admission.withLock(projectId, effect),
     readBoard: (workspaceRoot, now) =>
-      Effect.promise(() =>
-        readProjectBoard(workspaceRoot, {
-          now,
-          cacheDir: boardCopiesDir,
-          doneLimit: 1,
-        }).then((result) => result.cards),
-      ),
+      Effect.promise(() => readAutoStartCards(workspaceRoot, { now, cacheDir: boardCopiesDir })),
     queryLiveExecution: (projects = []) =>
       Effect.gen(function* () {
         const coordinatorThreadIds = new Set<string>();
