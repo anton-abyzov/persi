@@ -118,4 +118,11 @@ class MachineNicknameTest {
         assertEquals(MachineColor.Rose, kept["a"]?.color)
         assertEquals(setOf("a", "b"), kept.keys)
     }
+
+    @Test fun edgeSpacesAreTrimmedAsTheWebTrimsThem() {
+        assertEquals("1234567890123456", MachineNickname.normalize("\u00A01234567890123456"))
+        assertEquals("1234567890123456", MachineNickname.normalize("\uFEFF1234567890123456"))
+        assertEquals("Mac", MachineNickname.shortName("\u202FSam's Mac\u2007"))
+        assertEquals("Mac", MachineNickname.shortName("\uFEFFSam's Mac"))
+    }
 }
