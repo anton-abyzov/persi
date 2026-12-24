@@ -147,7 +147,7 @@ class PersiVoiceController(
     private var announcedRequest: String? = null
 
     init {
-        // Only while Persi's chat is open for a turn: after [end] no later reply is read aloud.
+        // Only while Persi's chat is open for a turn: after [closeTurn] or [end] no later reply is read aloud.
         link.onConversation = { if (opened) receive(it) }
         speaker.onFinish = { spokenToTheEnd() }
         speaker.onStop = { spokenToTheEnd() }
