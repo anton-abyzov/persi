@@ -985,7 +985,7 @@ export function FleetInviteDialog({
           <DialogTitle>{tx("Join one of your machines")}</DialogTitle>
           <DialogDescription>
             {tx(
-              "Your main machine can then start work here. The line carries this machine’s Persi address, so link Connect here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.",
+              "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.",
             )}
           </DialogDescription>
         </DialogHeader>
