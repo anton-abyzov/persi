@@ -52,6 +52,16 @@ import com.specwithcode.android.ui.theme.WeaveSpacing
 import com.specwithcode.sync.AppEngine
 import com.specwithcode.sync.AppState
 import com.specwithcode.sync.ProjectKind
+import com.specwithcode.sync.ProjectIcon
+import com.specwithcode.android.ui.components.ProjectAvatar
+import com.specwithcode.android.ui.theme.WeaveSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
 /** Name, goal, instructions, coordinator model and pause for a project or Persi, saved on its machine. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,6 +78,7 @@ fun ProjectSettingsScreen(
     val isPersonal = summary?.kind == ProjectKind.Personal
     var confirmArchive by rememberSaveable { mutableStateOf(false) }
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    var pickingIcon by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(ui.done) {
         val done = ui.done ?: return@LaunchedEffect
         if (done.archived) onArchived() else onClose()
@@ -115,14 +126,28 @@ fun ProjectSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s6),
             ) {
                 ui.saveError?.let { Banner(it, Tone.Fail, Modifier.testTag("projectSettings.error"), actionLabel = "Dismiss", onAction = viewModel::dismissError) }
+                val shownIcon = draft.icon ?: summary?.icon ?: ProjectIcon.None
                 OutlinedTextField(
                     value = draft.title,
                     onValueChange = { text -> viewModel.edit { it.copy(title = text) } },
                     label = { Text("Name") },
                     placeholder = { Text("Project name") },
                     singleLine = true,
+                    leadingIcon = { ProjectIconButton(shownIcon, draft.title, enabled = !ui.saving) { pickingIcon = true } },
                     modifier = Modifier.fillMaxWidth().testTag("projectSettings.name"),
                 )
+                if (pickingIcon) {
+                    ProjectIconPicker(
+                        title = draft.title.ifBlank { summary?.title.orEmpty() },
+                        current = shownIcon,
+                        personal = isPersonal,
+                        onDismiss = { pickingIcon = false },
+                        onPick = { picked ->
+                            pickingIcon = false
+                            viewModel.pickIcon(picked, summary?.icon)
+                        },
+                    )
+                }
                 OutlinedTextField(
                     value = draft.goal,
                     onValueChange = { text -> viewModel.edit { it.copy(goal = text) } },
@@ -205,5 +230,29 @@ fun ProjectSettingsScreen(
             },
             dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } },
         )
+    }
+}
+
+/** The project's icon inside the Name field, with a pencil badge: opens the icon picker. */
+@Composable
+private fun ProjectIconButton(icon: ProjectIcon, title: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(WeaveSize.minTap)
+            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Change icon" }
+            .testTag("project.icon"),
+        contentAlignment = Alignment.Center,
+    ) {
+        ProjectAvatar(icon, title, size = 31.dp)
+        Box(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(4.dp)
+                .size(16.dp)
+                .clip(CircleShape)
+                .background(Weave.colors.panel),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.Edit, contentDescription = null, tint = Weave.colors.muted, modifier = Modifier.size(10.dp)) }
     }
 }

@@ -31,6 +31,18 @@ data class SignInState(
     val known: Boolean = true,
     /** The signed-in person's email or name, when known. */
     val accountLabel: String? = null,
+    /** The signed-in person's name, when the account has one. */
+    val displayName: String? = null,
+    /** This phone was removed from the account; cleared by the next sign-in here. */
+    val wasRemoved: Boolean = false,
+    /** A sentence about the sign-in, e.g. the relay refusing it while it retries. */
+    val notice: String? = null,
+    /** The providers to offer, one button each; empty in a build without Persi. */
+    val methods: List<String> = emptyList(),
+    /** The provider whose sign-in is running. */
+    val pendingMethod: String? = null,
+    /** "Check again" is listing the account's computers. */
+    val refreshing: Boolean = false,
 )
 
 /** App-wide state and actions: engine choice, appearance, Connect sign-in and deep links. */
@@ -81,7 +93,19 @@ class AppViewModel(
         viewModelScope.launch { holder.session.collect { composerDrafts.reset(persist = !it.isSample) } }
         viewModelScope.launch {
             val signedIn = readSignedIn()
-            mutableSignIn.update { it.copy(signedIn = signedIn, known = true, accountLabel = readAccountLabel(signedIn)) }
+            mutableSignIn.update { it.copy(signedIn = signedIn, known = true, accountLabel = readAccountLabel(signedIn), displayName = readDisplayName(signedIn)) }
+        }
+        viewModelScope.launch {
+            val methods = withContext(io) { runCatching { connect.methods }.getOrDefault(emptyList()) }
+            mutableSignIn.update { it.copy(methods = methods) }
+        }
+        viewModelScope.launch {
+            val changes = withContext(io) { connect.wasRemovedChanges } ?: return@launch
+            changes.collect { removed -> mutableSignIn.update { it.copy(wasRemoved = removed) } }
+        }
+        viewModelScope.launch {
+            val changes = withContext(io) { connect.noticeChanges } ?: return@launch
+            changes.collect { notice -> mutableSignIn.update { it.copy(notice = notice) } }
         }
         // A session that ends elsewhere (this phone removed on another one) updates the screens.
         viewModelScope.launch {
@@ -93,11 +117,30 @@ class AppViewModel(
     private suspend fun readAccountLabel(signedIn: Boolean): String? =
         if (signedIn) withContext(io) { runCatching { connect.accountLabel }.getOrNull() } else null
 
+    private suspend fun readDisplayName(signedIn: Boolean): String? =
+        if (signedIn) withContext(io) { runCatching { connect.displayName }.getOrNull() } else null
+
     /** Reads the sign-in again, e.g. after this phone was removed from the account. */
     fun refreshSignIn() {
         viewModelScope.launch {
             val signedIn = readSignedIn()
-            mutableSignIn.update { it.copy(signedIn = signedIn, known = true, accountLabel = readAccountLabel(signedIn)) }
+            mutableSignIn.update { it.copy(signedIn = signedIn, known = true, accountLabel = readAccountLabel(signedIn), displayName = readDisplayName(signedIn)) }
+        }
+    }
+
+    /**
+     * Lists the account's computers again ("Check again", and the account card on screen), so a
+     * session that ended elsewhere turns into Sign in.
+     */
+    fun refreshAccount() {
+        if (mutableSignIn.value.refreshing) return
+        mutableSignIn.update { it.copy(refreshing = true) }
+        viewModelScope.launch {
+            runCatching { withContext(io) { connect.refresh() } }
+            val signedIn = readSignedIn()
+            mutableSignIn.update {
+                it.copy(refreshing = false, signedIn = signedIn, accountLabel = readAccountLabel(signedIn), displayName = readDisplayName(signedIn))
+            }
         }
     }
 
@@ -155,16 +198,19 @@ class AppViewModel(
         holder.switchTo(EngineMode.Live)
     }
 
-    fun signIn() {
+    fun signIn() = signIn(null)
+
+    /** Signs in with [provider], or the first offered one. */
+    fun signIn(provider: String?) {
         if (mutableSignIn.value.busy) return
-        mutableSignIn.update { it.copy(busy = true, error = null) }
+        mutableSignIn.update { it.copy(busy = true, error = null, pendingMethod = provider ?: it.methods.firstOrNull()) }
         viewModelScope.launch {
-            val result = connect.signIn()
+            val result = if (provider == null) connect.signIn() else connect.signIn(provider)
             val signedIn = readSignedIn()
             mutableSignIn.update {
                 it.copy(
                     busy = false, signedIn = signedIn, error = result.exceptionOrNull()?.message, known = true,
-                    accountLabel = readAccountLabel(signedIn),
+                    accountLabel = readAccountLabel(signedIn), displayName = readDisplayName(signedIn), pendingMethod = null,
                 )
             }
             // Signed in from sample data: show the account's real computers.
@@ -179,7 +225,7 @@ class AppViewModel(
         newThreadDrafts.clear()
         viewModelScope.launch {
             connect.signOut()
-            mutableSignIn.value = SignInState(signedIn = readSignedIn())
+            mutableSignIn.update { SignInState(signedIn = readSignedIn(), methods = it.methods, wasRemoved = it.wasRemoved) }
             if (holder.current.isSample) exitSampleData()
         }
     }

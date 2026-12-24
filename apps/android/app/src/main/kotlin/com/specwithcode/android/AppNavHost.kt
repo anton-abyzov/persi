@@ -33,6 +33,14 @@ import com.specwithcode.android.ui.connect.AllowDeviceCard
 import com.specwithcode.android.ui.connect.ApprovalCodesBlock
 import com.specwithcode.android.ui.connect.ConnectAccountCard
 import com.specwithcode.android.ui.connect.ConnectPhonesCard
+import com.specwithcode.android.ui.connect.ConnectNoComputers
+import com.specwithcode.android.ui.connect.ConnectSignInCard
+import com.specwithcode.android.ui.connect.rememberDeviceRequestIds
+import com.specwithcode.android.ui.connect.DeviceRequestsStrip
+import com.specwithcode.android.ui.connect.rememberApprovalBlockHideStore
+import com.specwithcode.android.ui.connect.rememberDeviceRequestsPoller
+import com.specwithcode.android.ui.settings.thisPhoneSummary
+import com.specwithcode.sync.connectMachineRowSubtitle
 import com.specwithcode.sync.machinesAwaitingApproval
 import com.specwithcode.sync.thisPhoneLine
 import com.specwithcode.android.ui.chat.ChatViewModel
@@ -112,7 +120,8 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object LicensesRoute
 
-@Serializable data class MachineRoute(val machineId: String)
+/** [approvalFirst]: opened from Device requests, so "Allow a device" leads the page. */
+@Serializable data class MachineRoute(val machineId: String, val approvalFirst: Boolean = false)
 
 @Serializable data object AddDeviceRoute
 
@@ -190,11 +199,44 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
             onProjectThreads = { replaceDetail(ProjectThreadsRoute(it.environmentId, it.projectId)) },
             onEditProject = { replaceDetail(ProjectSettingsRoute(it.environmentId, it.projectId)) },
         )
-        AdaptiveLayout(showsSidebar, sidebar = { ProjectSidebar(state, sidebar, sidebarActions, host) }) { NavHost(nav, startDestination = start) {
+        // Persi is set up in this build and this is not sample data.
+        val connectConfigured = !session.isSample && signIn.methods.isNotEmpty()
+        // "Allow this phone" above every screen but Welcome, Pair and a device; Device requests above home.
+        val waitingForApproval = machinesAwaitingApproval(state.machines)
+        val showsApproval = showsSidebar && waitingForApproval.isNotEmpty()
+        val requests = rememberDeviceRequestsPoller(model.engine, session.isSample)
+        val requestIds = rememberDeviceRequestIds(requests, state.machines, active = destination?.hasRoute<HomeRoute>() == true)
+        val requestsWaiting by requests.waiting.collectAsStateWithLifecycle()
+        val hideStore = rememberApprovalBlockHideStore(session.isSample)
+        val machineOnScreen = when {
+            destination?.hasRoute<MachineRoute>() == true -> entry?.toRoute<MachineRoute>()?.machineId
+            destination?.hasRoute<ChatRoute>() == true -> entry?.toRoute<ChatRoute>()?.environmentId
+            else -> null
+        }
+        val showsRequests = requestsWaiting.isNotEmpty() && requests.shown(requestIds, state.machines).isNotEmpty()
+        val banner: (@Composable () -> Unit)? = if (!showsApproval && !showsRequests) null else {
+            {
+                androidx.compose.foundation.layout.Column {
+                    if (showsApproval) {
+                        ApprovalCodesBlock(
+                            waiting = waitingForApproval,
+                            thisPhoneLine = thisPhoneLine(state.thisPhoneName, state.thisPhoneShortId),
+                            onStopAsking = { ids -> app.stopAsking(ids) },
+                            stillWaiting = { machinesAwaitingApproval(model.value.machines).map { it.id }.toSet() },
+                            hideStore = hideStore,
+                            thisPhoneShortId = state.thisPhoneShortId,
+                            screenShowsCodes = machineOnScreen != null && waitingForApproval.any { it.id == machineOnScreen },
+                        )
+                    }
+                    DeviceRequestsStrip(requests, requestIds, state.machines) { nav.navigate(MachineRoute(it.id, approvalFirst = true)) }
+                }
+            }
+        }
+        AdaptiveLayout(showsSidebar, sidebar = { ProjectSidebar(state, sidebar, sidebarActions, host) }, banner = banner) { NavHost(nav, startDestination = start) {
             composable<WelcomeRoute> {
                 WelcomeScreen(
                     signIn = signIn,
-                    onSignIn = app::signIn,
+                    onSignIn = { app.signIn(it) },
                     onPair = { app.clearSignInError(); nav.navigate(PairRoute()) },
                     onSampleData = { app.useSampleData() },
                 )
@@ -215,14 +257,9 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     onProjectThreads = { nav.navigate(ProjectThreadsRoute(it.environmentId, it.projectId)) },
                     onEditProject = { nav.navigate(ProjectSettingsRoute(it.environmentId, it.projectId)) },
                     header = {
-                        ApprovalCodesBlock(
-                            waiting = machinesAwaitingApproval(state.machines),
-                            thisPhoneLine = thisPhoneLine(state.thisPhoneName, state.thisPhoneShortId),
-                            onStopAsking = { ids -> app.stopAsking(ids) },
-                            stillWaiting = { machinesAwaitingApproval(model.value.machines).map { it.id }.toSet() },
-                        )
                         com.specwithcode.android.ui.home.PercySetupRow(state, model.engine, homeScope) { nav.navigate(ChatRoute.of(it)) }
                     },
+                    noMachines = if (connectConfigured && signIn.signedIn) { { ConnectNoComputers(signIn, onCheckAgain = app::refreshAccount) } } else null,
                 )
             }
             composable<PairRoute> { entry ->
@@ -230,21 +267,22 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                 val vm = viewModel { PairingViewModel({ link, expected -> model.engine.pair(link, expected) }, route.machineId, route.link) }
                 PairingScreen(
                     viewModel = vm,
-                    pairingAgain = route.machineId?.let { model.machine(it)?.displayName },
+                    pairingAgain = route.machineId?.let { model.machine(it)?.label },
                     isSample = session.isSample,
                     onExitSample = app::exitSampleData,
                     onBack = { nav.popBackStack() },
                     onPaired = { nav.goHome() },
+                    connect = connectConfigured,
                 )
             }
             composable<MachinesRoute> {
                 MachinesScreen(
                     machines = state.machines,
-                    engine = model.engine,
                     onBack = { nav.popBackStack() },
                     onPair = { nav.navigate(PairRoute(machineId = it?.id)) },
                     onOpen = { nav.navigate(MachineRoute(it.id)) },
-                    onAddDevice = { nav.navigate(AddDeviceRoute) },
+                    onAddDevice = if (connectConfigured) { { nav.navigate(AddDeviceRoute) } } else null,
+                    signedIn = signIn.signedIn,
                 )
             }
             composable<MachineRoute> { entry ->
@@ -252,13 +290,14 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                 MachineDetailScreen(
                     machine = state.machine(route.machineId),
                     engine = model.engine,
-                    signedIn = signIn.signedIn,
+                    connectSubtitle = if (connectConfigured) connectMachineRowSubtitle(signIn.signedIn, signIn.accountLabel, signIn.displayName) else null,
                     onBack = { nav.popBackStack() },
                     onPair = { nav.navigate(PairRoute(machineId = it)) },
                     onMachines = { nav.popBackStack() },
                     onAccount = { nav.navigate(SettingsRoute) },
+                    approvalFirst = route.approvalFirst,
+                    allowCard = { machine -> if (!session.isSample) AllowDeviceCard(machine, model.engine) },
                     extra = { machine ->
-                        if (!session.isSample) AllowDeviceCard(machine, model.engine)
                         MachineDevicesCard(machine, state) { nav.navigate(DeviceViewerRoute(machine.id, it.id)) }
                     },
                 )
@@ -266,7 +305,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
             composable<AddDeviceRoute> {
                 AddDeviceScreen(
                     signedIn = signIn.signedIn,
-                    account = null,
+                    account = signIn.accountLabel ?: signIn.displayName,
                     onBack = { nav.popBackStack() },
                     onPair = { nav.navigate(PairRoute()) },
                 )
@@ -372,6 +411,8 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                         machines = state.machines,
                         versionName = versionName,
                         versionCode = versionCode,
+                        connectConfigured = connectConfigured,
+                        thisPhone = thisPhoneSummary(android.os.Build.MANUFACTURER, android.os.Build.MODEL, android.os.Build.VERSION.SDK_INT),
                     ),
                     onBack = { nav.popBackStack() },
                     onAppearance = app::setAppearance,
@@ -379,7 +420,8 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     onTimelineDetail = app::setTimelineDetail,
                     onSampleData = { on -> if (on) app.useSampleData() else app.exitSampleData() },
                     onMachines = { nav.navigate(MachinesRoute) },
-                    onRemoveMachine = app::removeMachine,
+                    onOpenMachine = { nav.navigate(MachineRoute(it)) },
+                    onAddMachine = { nav.navigate(if (connectConfigured) AddDeviceRoute else PairRoute()) },
                     onLicenses = { nav.navigate(LicensesRoute) },
                     onSignOut = app::signOut,
                     machineCards = {
@@ -393,9 +435,14 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     },
                     connectSection = {
                         if (signIn.signedIn && !session.isSample) {
-                            ConnectAccountCard(signIn.accountLabel, signIn.busy, onDelete = app::deleteAccount)
+                            ConnectAccountCard(
+                                signIn.accountLabel, signIn.busy, onDelete = app::deleteAccount,
+                                displayName = signIn.displayName, onSignOut = app::signOut, onRefresh = app::refreshAccount,
+                            )
                             ConnectPhonesCard(model.engine, onThisPhoneRemoved = app::refreshSignIn)
                             (model.engine as? com.specwithcode.sync.LiveEngine)?.let { com.specwithcode.android.ui.settings.AgentActivityCard(it) }
+                        } else if (connectConfigured) {
+                            ConnectSignInCard(signIn) { app.signIn(it) }
                         }
                     },
                 )

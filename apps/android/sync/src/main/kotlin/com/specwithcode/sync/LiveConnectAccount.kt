@@ -126,10 +126,20 @@ internal suspend fun LiveEngine.connectHandleRemoval(error: Throwable) {
         is TransportException.Connect -> error.error.isDeviceRemoved
         else -> false
     }
-    if (!removed || !runtime.isSignedIn()) return
-    syncLog.log(Level.INFO, "This phone was removed from the Connect account; signing out")
-    withContext(NonCancellable) {
-        connectForgetRegistration()
-        connectSignOut()
+    val session = runtime.session
+    if (!removed || session.handlingRemoval || session.flags.wasRemoved || runtime.push.signingOut) return
+    // The account may already have dropped the session the removal ended; the refusal still
+    // counts while this phone was signed in. One after a sign-out here is a stale request.
+    if (!runtime.isSignedIn() && !session.flags.wasSignedIn && !session.sessionEndedElsewhere) return
+    session.handlingRemoval = true
+    try {
+        syncLog.log(Level.INFO, "This phone was removed from the Connect account; signing out")
+        session.setRemoved(true)
+        withContext(NonCancellable) {
+            connectForgetRegistration()
+            connectSignOut()
+        }
+    } finally {
+        session.handlingRemoval = false
     }
 }

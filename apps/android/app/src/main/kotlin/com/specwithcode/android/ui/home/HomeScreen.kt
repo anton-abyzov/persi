@@ -66,6 +66,8 @@ fun HomeScreen(
     host: RowActionHost? = null,
     onProjectThreads: (ProjectRef) -> Unit = {},
     onEditProject: ((ProjectRef) -> Unit)? = null,
+    /** Shown in place of "No projects yet" while there are no machines, e.g. signed in with no computers. */
+    noMachines: (@Composable () -> Unit)? = null,
 ) {
     val overview = remember(state) { OverviewUi.from(state) }
     // Beside a persistent sidebar the drawer and its button go away.
@@ -181,11 +183,13 @@ fun HomeScreen(
                         ActionThreadRow(thread, host, showProject = true) { open(ChatTarget.Thread(thread.ref)) }
                     }
                 }
-                if (overview.isEmpty && !state.isLoading) {
+                if (noMachines != null && state.machines.isEmpty()) {
+                    item("noMachines") { noMachines() }
+                } else if (overview.isEmpty && !state.isLoading) {
                     item("empty") {
                         EmptyState(
                             "No projects yet",
-                            if (state.machines.isEmpty()) "Pair a computer to see its projects here." else "Projects you create in Persi on your computer show up here.",
+                            if (state.machines.isEmpty()) "Pair a machine to see its projects here." else "Projects you create in Persi on your computer show up here.",
                         )
                     }
                 }
