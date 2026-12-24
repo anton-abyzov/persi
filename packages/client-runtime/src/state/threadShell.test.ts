@@ -3,12 +3,15 @@ import {
   ProjectId,
   ThreadId,
   type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadShell,
 } from "@specweave-studio/contracts";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
+import { createBackgroundGate, type BackgroundGate } from "./backgroundGate.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { createEnvironmentThreadShellAtoms } from "./threadShell.ts";
@@ -17,7 +20,10 @@ const environmentId = EnvironmentId.make("environment-v2");
 const remoteEnvironmentId = EnvironmentId.make("remote-environment-v2");
 const otherProjectId = ProjectId.make("other-project");
 
-function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environmentId]) {
+function makeHarness(
+  environmentIds: ReadonlyArray<EnvironmentId> = [environmentId],
+  listGate?: BackgroundGate,
+) {
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<OrchestrationV2ShellSnapshot | null>(v2ShellSnapshot),
   );
@@ -43,7 +49,11 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     registry: AtomRegistry.make(),
     snapshotAtom,
     catalogValueAtom,
-    threads: createEnvironmentThreadShellAtoms({ catalogValueAtom, snapshotAtom }),
+    threads: createEnvironmentThreadShellAtoms({
+      catalogValueAtom,
+      snapshotAtom,
+      ...(listGate === undefined ? {} : { listGate }),
+    }),
   };
 }
 
@@ -237,5 +247,123 @@ describe("v2 thread shell lists", () => {
       disposeList();
       harness.registry.dispose();
     }
+  });
+});
+
+describe("lists behind a background gate", () => {
+  /** Two machines with two threads each, and what a list on screen was given to render. */
+  function screen({ firstRenderMs = 0 } = {}) {
+    vi.useFakeTimers();
+    const harness = makeHarness(
+      [environmentId, remoteEnvironmentId],
+      createBackgroundGate(() => 1_000),
+    );
+    const { registry, snapshotAtom, threads } = harness;
+    const snapshots = new Map<EnvironmentId, OrchestrationV2ShellSnapshot>();
+    const put = (id: EnvironmentId, snapshot: OrchestrationV2ShellSnapshot) => {
+      snapshots.set(id, snapshot);
+      registry.set(snapshotAtom(id), snapshot);
+    };
+    for (const id of [environmentId, remoteEnvironmentId])
+      put(id, {
+        ...v2ShellSnapshot,
+        threads: ["a", "b"].map((thread) => ({ ...v2ThreadShell, id: ThreadId.make(thread) })),
+      });
+    const shown: Array<ReadonlyArray<string>> = [];
+    const row = (thread: EnvironmentThreadShell) =>
+      `${thread.id} ${thread.title} ${thread.visibleItemCount}`;
+    registry.get(threads.threadShellsAtom);
+    const dispose = registry.subscribe(threads.threadShellsAtom, (list) => {
+      shown.push(list.map(row));
+      if (shown.length === 1) vi.advanceTimersByTime(firstRenderMs);
+    });
+    return {
+      shown,
+      update: (id: EnvironmentId, thread: string, change: Partial<OrchestrationV2ThreadShell>) => {
+        const snapshot = snapshots.get(id)!;
+        const before = snapshot.threads.find((entry) => entry.id === thread)!;
+        put(
+          id,
+          applyShellStreamEvent(snapshot, {
+            kind: "thread.updated",
+            location: "active",
+            sequence: snapshot.snapshotSequence + 1,
+            thread: { ...before, ...change },
+          }),
+        );
+      },
+      remove: (id: EnvironmentId, thread: string) => {
+        const snapshot = snapshots.get(id)!;
+        put(id, { ...snapshot, threads: snapshot.threads.filter((entry) => entry.id !== thread) });
+      },
+      open: (id: EnvironmentId, thread: string) =>
+        row(
+          registry.get(
+            threads.threadShellAtom({ environmentId: id, threadId: ThreadId.make(thread) }),
+          )!,
+        ),
+      close: () => {
+        dispose();
+        registry.dispose();
+        vi.useRealTimers();
+      },
+    };
+  }
+  const title = v2ThreadShell.title;
+  const items = v2ThreadShell.visibleItemCount;
+
+  it("shows progress together, with nothing lost, and a thread's own shell at once", () => {
+    const { shown, update, open, close } = screen();
+    update(environmentId, "a", { visibleItemCount: 11 });
+    expect(shown).toEqual([
+      [`a ${title} 11`, `b ${title} ${items}`, `a ${title} ${items}`, `b ${title} ${items}`],
+    ]);
+    for (const count of [12, 13, 14]) update(environmentId, "a", { visibleItemCount: count });
+    update(remoteEnvironmentId, "b", { visibleItemCount: 21 });
+    expect(shown).toHaveLength(1);
+    expect(open(environmentId, "a")).toBe(`a ${title} 14`);
+    vi.advanceTimersByTime(1_000);
+    expect(shown).toHaveLength(2);
+    expect(shown[1]).toEqual([
+      `a ${title} 14`,
+      `b ${title} ${items}`,
+      `a ${title} ${items}`,
+      `b ${title} 21`,
+    ]);
+    vi.advanceTimersByTime(60_000);
+    expect(shown).toHaveLength(2);
+    close();
+  });
+
+  it("rests longer after an update that took long to render", () => {
+    const { shown, update, close } = screen({ firstRenderMs: 300 });
+    update(environmentId, "a", { visibleItemCount: 11 });
+    update(environmentId, "a", { visibleItemCount: 12 });
+    vi.advanceTimersByTime(2_600);
+    expect(shown).toHaveLength(1);
+    vi.advanceTimersByTime(100);
+    expect(shown).toHaveLength(2);
+    close();
+  });
+
+  it("shows any other change at once, with the progress that waited", () => {
+    const { shown, update, remove, close } = screen();
+    update(environmentId, "a", { visibleItemCount: 11 });
+    update(environmentId, "a", { visibleItemCount: 12 });
+    update(remoteEnvironmentId, "a", { title: "Renamed" });
+    expect(shown.at(-1)).toEqual([
+      `a ${title} 12`,
+      `b ${title} ${items}`,
+      `a Renamed ${items}`,
+      `b ${title} ${items}`,
+    ]);
+    // Progress of a thread that is then removed must not bring it back.
+    update(environmentId, "b", { visibleItemCount: 31 });
+    remove(environmentId, "b");
+    expect(shown).toHaveLength(3);
+    vi.advanceTimersByTime(60_000);
+    expect(shown).toHaveLength(3);
+    expect(shown[2]).toEqual([`a ${title} 12`, `a Renamed ${items}`, `b ${title} ${items}`]);
+    close();
   });
 });
