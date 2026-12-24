@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -342,7 +343,7 @@ fun CodeBlock(code: String, modifier: Modifier = Modifier, language: String? = n
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    if (copied) Icons.Filled.Check else WeaveGlyphs.ContentCopy,
+                    if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
                     contentDescription = null,
                     tint = if (copied) colors.pass else colors.muted,
                     modifier = Modifier.size(16.dp),

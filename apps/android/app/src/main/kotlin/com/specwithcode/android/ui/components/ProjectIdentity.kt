@@ -136,7 +136,7 @@ object ProjectIdentity {
      * The glyph for a Lucide icon name a project stores, from the icons this app carries; a folder
      * when there is no close match, as on the iPhone.
      */
-    fun lucideIcon(name: String): ImageVector = glyph(name) ?: WeaveGlyphs.Folder
+    fun lucideIcon(name: String): ImageVector = glyph(name) ?: Icons.Filled.Folder
 
     /** The nearest Material symbol for a Lucide name, or null when the app has none (port of `WeaveLucide`). */
     fun glyph(name: String): ImageVector? = name.trim().lowercase().let { extended[it] ?: lucide[it] }
@@ -213,7 +213,7 @@ object ProjectIdentity {
             map(Icons.AutoMirrored.Filled.List, "list-checks", "list-todo", "clipboard-list", "kanban")
             map(Icons.Filled.Edit, "pencil", "pen-tool", "notebook-pen", "feather", "brush")
             map(Icons.Filled.PlayArrow, "film", "clapperboard")
-            map(WeaveGlyphs.Folder, "folder", "folder-code", "folder-open", "folder-git-2")
+            map(Icons.Filled.Folder, "folder", "folder-code", "folder-open", "folder-git-2")
         }
     }
 }

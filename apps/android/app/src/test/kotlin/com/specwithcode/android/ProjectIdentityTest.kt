@@ -1,7 +1,8 @@
 package com.specwithcode.android
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Folder
 import com.specwithcode.android.ui.components.ProjectIdentity
-import com.specwithcode.android.ui.components.WeaveGlyphs
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -36,7 +37,7 @@ class ProjectIdentityTest {
         assertEquals("\uD83D\uDCA1", ProjectIdentity.displayEmoji("\uD83E\uDDE0"))
         assertEquals("\uD83D\uDE80", ProjectIdentity.displayEmoji("\uD83D\uDE80"))
         // A Lucide name the app has no glyph for draws a folder, never initials.
-        assertEquals(WeaveGlyphs.Folder, ProjectIdentity.lucideIcon("unknown-icon"))
-        assertNotEquals(WeaveGlyphs.Folder, ProjectIdentity.lucideIcon("Wrench"))
+        assertEquals(Icons.Filled.Folder, ProjectIdentity.lucideIcon("unknown-icon"))
+        assertNotEquals(Icons.Filled.Folder, ProjectIdentity.lucideIcon("Wrench"))
     }
 }
