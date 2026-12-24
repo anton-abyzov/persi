@@ -1924,6 +1924,18 @@ class LiveEngineTest {
     }
 
     @Test
+    fun settingsReadByACallKeepANewerColour() = runBlocking {
+        configExtra = ""","settings":{"machineNicknames":{"env-1":{"name":"Studio","updatedAt":"2026-11-02T00:00:00.000Z","color":"rose"}}}"""
+        answers["server.getSettings"] = success("""{"machineNicknames":{"env-1":{"name":"Studio","updatedAt":"2026-11-01T00:00:00.000Z"}}}""")
+        val (live, model) = start()
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.displayName == "Studio" } }
+        live.loadMachineSettings("env-1")
+        // The older answer of a call never wipes the colour the stream already holds.
+        val color = withContext(live.engineDispatcher) { live.machines.getValue("env-1").settings?.machineNicknames?.get("env-1")?.color }
+        assertEquals(com.specwithcode.wire.MachineColor.Rose, color)
+    }
+
+    @Test
     fun aServerWithoutTheMarkerStillMarksTheListCaughtUp() = runBlocking {
         val (_, model) = start()
         // Notifications are cleared only against a list known to be current.

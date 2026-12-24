@@ -167,10 +167,7 @@ internal suspend fun LiveEngine.readMachineSettings(machineId: String): MachineS
         socket.call(RpcMethod.ServerGetSettings, EmptyInput(), EmptyInput.serializer(), ServerSettings.serializer())
     }
     return withContext(engineDispatcher) {
-        if (machines[machineId] === entry) {
-            entry.config = entry.config?.copy(settings = settings)
-            publish()
-        }
+        settingsChanged(entry, settings)
         MachineSettings(
             defaultRuntimeMode = settings.defaultRuntimeMode?.let { RuntimeModeChoice.fromRaw(it.rawValue) },
             defaultModel = settings.defaultModelSelection?.model,

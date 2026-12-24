@@ -579,12 +579,14 @@ class LiveEngine(
     override suspend fun saveMachineSettings(settings: MachineSettings, machineId: String) {
         val entry = withContext(engineDispatcher) { machines[machineId] } ?: throw SyncError.UnknownMachine
         if (!withContext(engineDispatcher) { canOperate(entry) }) throw SyncError.SendBlocked(READ_ONLY_REASON)
-        val current = withContext(engineDispatcher) { entry.settings }
-        val model = settings.defaultModel?.let { slug ->
-            val instance = current?.defaultModelSelection?.instanceId?.takeIf { current.defaultModelSelection?.model == slug }
-                ?: entry.config?.providers?.firstOrNull { p -> p.models.any { it.slug == slug } }?.instanceId
-                ?: throw SyncError.SendBlocked("That model is not available on ${entry.label}.")
-            ModelSelection(instance, slug)
+        val model = withContext(engineDispatcher) {
+            val current = entry.settings
+            settings.defaultModel?.let { slug ->
+                val instance = current?.defaultModelSelection?.instanceId?.takeIf { current.defaultModelSelection?.model == slug }
+                    ?: entry.config?.providers?.firstOrNull { p -> p.models.any { it.slug == slug } }?.instanceId
+                    ?: throw SyncError.SendBlocked("That model is not available on ${entry.label}.")
+                ModelSelection(instance, slug)
+            }
         }
         val patch = ServerSettingsPatch(
             defaultRuntimeMode = settings.defaultRuntimeMode?.let { RuntimeMode(it.rawValue) },
@@ -594,10 +596,7 @@ class LiveEngine(
         val updated = sessions.withRetry(machineId) { socket ->
             socket.call(RpcMethod.ServerUpdateSettings, UpdateServerSettingsInput(patch), UpdateServerSettingsInput.serializer(), ServerSettings.serializer())
         }
-        withContext(engineDispatcher) {
-            entry.config = entry.config?.copy(settings = updated)
-            publish()
-        }
+        withContext(engineDispatcher) { settingsChanged(entry, updated) }
     }
 
     override suspend fun setReplyStyle(style: ReplyStyle, project: ProjectRef) {
@@ -613,10 +612,19 @@ class LiveEngine(
         val updated = sessions.withRetry(project.environmentId) { socket ->
             socket.call(RpcMethod.ServerUpdateSettings, UpdateServerSettingsInput(patch), UpdateServerSettingsInput.serializer(), ServerSettings.serializer())
         }
-        withContext(engineDispatcher) {
-            entry.config = entry.config?.copy(settings = updated)
-            publish()
-        }
+        withContext(engineDispatcher) { settingsChanged(entry, updated) }
+    }
+
+    /**
+     * Settings a call answered with, taken as the settings stream's are: names and colours keep
+     * their newest, the phone's copy is saved, and a machine removed meanwhile is left alone.
+     * Runs on the engine lane.
+     */
+    internal fun settingsChanged(entry: MachineEntry, settings: ServerSettings) {
+        if (machines[entry.environmentId] !== entry) return
+        entry.config = entry.config?.copy(settings = adoptSettings(entry, settings))
+        rememberAide(entry)
+        publish()
     }
 
     /**
