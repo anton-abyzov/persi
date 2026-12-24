@@ -988,8 +988,7 @@ class LiveEngine(
         }
     }
 
-    /** Rebuilds [AppState] soon: changes within [LiveTiming.publishIntervalMillis] are coalesced into one. */
-    /** Coalesces bursts (settings, catalog, devices) into one publish after [LiveTiming.publishIntervalMillis]. */
+    /** Coalesces bursts (the settings stream, a catalog reload) into one publish after [LiveTiming.publishIntervalMillis]. */
     internal fun schedulePublish() {
         if (publishJob != null) return
         publishJob = scope.launch {

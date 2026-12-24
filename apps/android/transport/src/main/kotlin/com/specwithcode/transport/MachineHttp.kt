@@ -296,10 +296,9 @@ class MachineHttp(
             .addPathSegment(threadId).addPathSegment(suffix).query(null).fragment(null).build()
 
     /**
-     * Posts bytes to a signed URL the machine issued. The token in the path is the credential,
-     * so this works on any route.
+     * Posts [body] to a signed URL the machine issued, on its own origin, and returns the
+     * machine's reply. The token in the path is the credential, so this works on any route.
      */
-    /** Posts [body] to a signed URL on the machine's own origin and returns the machine's reply. */
     suspend fun uploadSigned(body: ByteArray, contentType: String, relativeUrl: String, httpBase: String, timeoutMillis: Long = 120_000): ByteArray {
         if (!relativeUrl.startsWith("/") || relativeUrl.startsWith("//")) throw TransportException.InvalidAddress(relativeUrl)
         val base = httpBase.toHttpBase()
