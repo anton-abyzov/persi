@@ -21,6 +21,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import com.specwithcode.android.ui.chat.hidesKeyboardOnDrag
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -111,6 +112,7 @@ fun NewThreadScreen(viewModel: NewThreadViewModel, onBack: () -> Unit, onCreated
                 .fillMaxSize()
                 .padding(padding)
                 .imePadding()
+                .hidesKeyboardOnDrag()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = WeaveSpacing.gutter, vertical = WeaveSpacing.s4)
                 .testTag("newThread.screen"),
