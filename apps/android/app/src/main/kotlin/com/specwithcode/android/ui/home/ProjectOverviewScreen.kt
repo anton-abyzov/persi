@@ -179,9 +179,8 @@ fun ProjectOverviewScreen(
             state = listState,
             contentPadding = PaddingValues(start = WeaveSpacing.gutter, end = WeaveSpacing.gutter, bottom = WeaveSpacing.s8),
         ) {
-            if (lines.showsCoordinatorBanner) {
-                item("coordinator.banner") { coordinatorBanner() }
-            }
+            // As the iPhone: the search field, the coordinator banner, the machine filter,
+            // "Catching up", then the offline seats' lines.
             if (searching) {
                 item("search") {
                     OverviewSearchField(query, { query = it }, noun) {
@@ -190,10 +189,8 @@ fun ProjectOverviewScreen(
                 }
                 item("search.error") { FinderMicError(finder) }
             }
-            lines.offlineSeats.forEachIndexed { index, line ->
-                item("percy.offline/$index") {
-                    Text(line, style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted, modifier = Modifier.padding(vertical = WeaveSpacing.s2).testTag("percy.offline-seat"))
-                }
+            if (lines.showsCoordinatorBanner) {
+                item("coordinator.banner") { coordinatorBanner() }
             }
             if (showsMachine) {
                 item("machines") {
@@ -217,6 +214,11 @@ fun ProjectOverviewScreen(
             lines.catchingUp?.let { line ->
                 item("stale") {
                     Banner(line, Tone.Neutral, Modifier.padding(vertical = WeaveSpacing.s2))
+                }
+            }
+            lines.offlineSeats.forEachIndexed { index, line ->
+                item("percy.offline/$index") {
+                    Text(line, style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted, modifier = Modifier.padding(vertical = WeaveSpacing.s2).testTag("percy.offline-seat"))
                 }
             }
             if (groups.isEmpty) {
