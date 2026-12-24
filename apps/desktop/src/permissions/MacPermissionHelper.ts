@@ -15,6 +15,9 @@ import {
   type MacPermission,
 } from "./MacPermission.ts";
 
+/** The largest file icon size Electron can read on macOS without aborting. */
+export const MAC_DRAG_ITEM_ICON_SIZE = "normal";
+
 /** What the helper offers to drag: the app itself, or the agents' launchd executable. */
 export interface MacPermissionDragItem {
   readonly path: string;
@@ -151,10 +154,14 @@ export class MacPermissionHelper {
       .find((image) => !image.isEmpty());
     if (!appIcon) throw new Error("The packaged Persi icon is missing.");
     // A bare executable shows Finder's own icon for it, so the row matches System Settings.
+    // Never ask for "large": on macOS Electron aborts the whole process for that size, and
+    // no catch can stop it. "normal" carries a 64 pixel image, which is what the row draws.
     const itemIcon =
-      dragItem === undefined
+      dragItem === undefined || dragItem.path === appBundle
         ? undefined
-        : await Electron.app.getFileIcon(dragItem.path, { size: "large" }).catch(() => undefined);
+        : await Electron.app
+            .getFileIcon(dragItem.path, { size: MAC_DRAG_ITEM_ICON_SIZE })
+            .catch(() => undefined);
     const icon = (itemIcon && !itemIcon.isEmpty() ? itemIcon : appIcon).resize({
       width: 64,
       height: 64,
