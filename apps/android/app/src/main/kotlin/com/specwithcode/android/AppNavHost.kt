@@ -366,6 +366,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                 HomeScreen(
                     state = state,
                     isSample = session.isSample,
+                    onDrawerOpenChange = { root.homeDrawerOpen = it },
                     onOpenChat = { nav.navigate(ChatRoute.of(root.opening(it, model.value))) },
                     onNewThread = { nav.navigate(NewThreadRoute(it?.environmentId, it?.projectId)) },
                     onMachines = { nav.navigate(MachinesRoute) },

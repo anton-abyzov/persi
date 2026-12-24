@@ -29,6 +29,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -87,6 +88,37 @@ class RootRouterTest {
         assertIs<LandingStep.Go>(step)
         assertEquals(chat, step.push)
         assertIs<ChatTarget.Aide>(step.open)
+    }
+
+    /**
+     * The iPhone's `applyRestore`: the drawer opened while the saved chat loads means the person
+     * is choosing something else. Nothing lands over the drawer, and the saved place is kept.
+     */
+    @Test fun aDrawerOpenedDuringTheWaitIsNotCoveredByTheRestore() = runTest {
+        val (model, _) = fixture()
+        val preferences = MemoryPhonePreferences()
+        val first = RootRouter(preferences, live = true)
+        first.coldStart(model.value, onHomeOnly = true)
+        val chat = model.threads(laptop).first().ref
+        first.save(RootPlace.of(ChatTarget.Thread(chat), ChatTarget.Aide(laptop)), model.value)
+
+        val relaunch = RootRouter(preferences, live = true)
+        relaunch.homeDrawerOpen = true
+        assertEquals(LandingStep.Stay, relaunch.coldStart(model.value, onHomeOnly = true))
+        assertFalse(relaunch.landingPending)
+        assertNull(relaunch.pendingRestore)
+        // Closing the drawer again does not bring the landing back.
+        relaunch.homeDrawerOpen = false
+        assertEquals(LandingStep.Stay, relaunch.coldStart(model.value, onHomeOnly = true))
+        // Still saved for the next launch.
+        assertNotNull(relaunch.saved())
+    }
+
+    /** The iPhone's `PaneSwitch`: the detail word follows what the screen beside the column shows. */
+    @Test fun thePanesMenuSaysThreadsBesideTheThreadList() {
+        assertEquals(listOf("Coordinator only", "Coordinator and thread", "Thread only"), WidePanes.labels(threadsBeside = false).map { it.second })
+        assertEquals(listOf("Coordinator only", "Coordinator and threads", "Threads only"), WidePanes.labels(threadsBeside = true).map { it.second })
+        assertEquals(listOf(WidePanes.Column, WidePanes.Both, WidePanes.Detail), WidePanes.labels(true).map { it.first })
     }
 
     @Test fun aSavedThreadThatIsGoneIsForgottenAndPersiOpens() = runTest {

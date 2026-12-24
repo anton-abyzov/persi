@@ -46,7 +46,20 @@ data class RootPlace(val root: ChatTarget, val threadOnTop: ThreadRef? = null) {
  * What the wide layout shows: the column with the coordinator, the screen beside it, or both.
  * [Detail] is the column hidden, beside a coordinator or not ([RootRouter.sidebarCollapsed]).
  */
-enum class WidePanes { Both, Column, Detail }
+enum class WidePanes {
+    Both, Column, Detail;
+
+    companion object {
+        /**
+         * The panes menu's choices, as the iPhone's `PaneSwitch`: the detail is "Threads" when the
+         * screen beside the column lists the coordinator's threads, else "Thread".
+         */
+        fun labels(threadsBeside: Boolean): List<Pair<WidePanes, String>> {
+            val detail = if (threadsBeside) "Threads" else "Thread"
+            return listOf(Column to "Coordinator only", Both to "Coordinator and ${detail.lowercase()}", Detail to "$detail only")
+        }
+    }
+}
 
 /** Where a switcher tap leads once its choice is kept. */
 sealed interface SwitcherNav {
@@ -95,6 +108,12 @@ class RootRouter(
     /** The cold start has not landed yet. */
     var landingPending by mutableStateOf(live)
         private set
+
+    /**
+     * Home's drawer is open or opening. Opened while the cold start waits, the person is choosing
+     * something else: the saved chat is not restored over it, as the iPhone's `applyRestore`.
+     */
+    var homeDrawerOpen by mutableStateOf(false)
 
     /** A request for one chat's composer to take focus, why ("New chat", a thread's "Thread in …" line), and when it was made. */
     data class FocusRequest(
@@ -270,6 +289,13 @@ class RootRouter(
      */
     fun coldStart(state: AppState, onHomeOnly: Boolean, exists: (ThreadRef) -> Boolean? = { PersiRouting.threadExists(it, state, null) }): LandingStep {
         if (!landingPending) return LandingStep.Stay
+        // The drawer opened during the wait: nothing lands over it, and the saved place stays on
+        // the phone for the next launch, as PersiRouting.restoreStep keeps it.
+        if (homeDrawerOpen) {
+            landingPending = false
+            pendingRestore = null
+            return LandingStep.Stay
+        }
         if (!onHomeOnly) {
             landingPending = false
             pendingRestore = null
