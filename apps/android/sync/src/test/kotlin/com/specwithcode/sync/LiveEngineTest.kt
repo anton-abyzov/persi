@@ -66,6 +66,9 @@ class LiveEngineTest {
     private var engine: LiveEngine? = null
     @Volatile private var listConnectMachines = false
 
+    /** The address the Connect account lists env-1 at; null lists the direct one. */
+    @Volatile private var listedRoute: MachineRoute? = null
+
     @Volatile private var capabilities = """{"connectionProbe":true}"""
     private val descriptor: String get() =
         """{"environmentId":"env-1","label":"M4","platform":{"os":"darwin","arch":"arm64"},"serverVersion":"1.0.0","orchestrationProtocolVersion":2,"capabilities":$capabilities}"""
@@ -186,7 +189,8 @@ class LiveEngineTest {
                     }
                     "/ws" -> MockResponse().withWebSocketUpgrade(FakeMachineSocket().also { peers += it })
                     "/v1/environments" -> if (listConnectMachines) {
-                        json("""{"environments":[{"environmentId":"env-1","label":"M4","endpoint":{"httpBaseUrl":"${directRoute.httpBase}","wsBaseUrl":"${directRoute.wsBase}"}}]}""")
+                        val listed = listedRoute ?: directRoute
+                        json("""{"environments":[{"environmentId":"env-1","label":"M4","endpoint":{"httpBaseUrl":"${listed.httpBase}","wsBaseUrl":"${listed.wsBase}"}}]}""")
                     } else {
                         json("""{"environments":[]}""")
                     }
@@ -472,6 +476,28 @@ class LiveEngineTest {
         Unit
     }
 
+    /** The iPhone's adoptConnectEnvironments: a listed computer whose Connect route changed reconnects; an unchanged one does not. */
+    @Test
+    fun aListedComputerWhoseRouteChangedReconnects() = runBlocking {
+        listConnectMachines = true
+        val account = FakeAccount()
+        val (live, model) = start(account = account)
+        eventually { model.value.takeIf { it.machines.singleOrNull()?.status == MachineStatus.Connected } }
+        eventually { runBlocking { registry.machine("env-1") }?.connectRoute?.takeIf { it.httpBase == directRoute.httpBase } }
+        val first = eventually { peers.lastOrNull()?.takeIf { !it.closed } }
+        val opened = peers.size
+        live.refreshConnect(throwing = true)
+        delay(300)
+        assertEquals(opened, peers.size, "the same route keeps the socket")
+        assertFalse(first.closed)
+        listedRoute = connectRoute
+        live.refreshConnect(throwing = true)
+        assertEquals(connectRoute.httpBase, registry.machine("env-1")?.connectRoute?.httpBase)
+        eventually { first.closed.takeIf { it } }
+        eventually { model.value.takeIf { peers.size > opened && it.machines.single().status == MachineStatus.Connected } }
+        Unit
+    }
+
     /** Without a turn, leaving the front closes the sockets as before. */
     @Test
     fun leavingTheFrontWithoutATurnClosesTheSockets() = runBlocking {
@@ -666,6 +692,9 @@ class LiveEngineTest {
 
     @Test
     fun signingOutDropsConnectFromMachinesAlsoPairedDirectly() = runBlocking {
+        // The account lists the machine, so the launch refresh keeps its Connect route (an
+        // unlisted one now loses it at once, as on the iPhone).
+        listConnectMachines = true
         val account = FakeAccount()
         val (live, model) = start(direct = true, viaConnect = true, account = account)
         eventually { model.value.machines.singleOrNull()?.takeIf { it.status == MachineStatus.Connected } }

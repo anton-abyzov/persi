@@ -229,7 +229,13 @@ internal suspend fun LiveEngine.connectFinishEndedSession() {
     connectSignOut()
 }
 
+/**
+ * Adds the account's computers and stops reaching removed ones through Connect (the iPhone's
+ * `adoptConnectEnvironments`): a listed computer whose route changed reconnects on the new one,
+ * and every saved Connect route the account no longer lists is dropped.
+ */
 private suspend fun LiveEngine.applyConnectEnvironments(environments: List<ConnectEnvironment>) {
+    val listed = environments.map { it.environmentId }.toSet()
     for (environment in environments) {
         val route = ConnectAuthorizer.route(environment.endpoint) ?: continue
         val id = environment.environmentId
@@ -237,22 +243,56 @@ private suspend fun LiveEngine.applyConnectEnvironments(environments: List<Conne
         // comes back whole) instead of dropping the live entry after the registry kept it.
         withContext(engineDispatcher) {
             machineLock(id).withLock {
+                val changed = machines[id]?.let { it.record.connectRoute != route } ?: false
                 val record = runCatching { registry.recordConnect(id, environment.label, route) }.getOrNull() ?: return@withLock
-                adoptFromConnect(record)
+                adoptFromConnect(record, routeChanged = changed)
             }
         }
     }
+    val unlisted = runCatching { registry.all() }.getOrDefault(emptyList())
+        .filter { it.connectRoute != null && it.environmentId !in listed }
+    for (record in unlisted) {
+        withContext(engineDispatcher) { machineLock(record.environmentId).withLock { dropConnectRoute(record.environmentId) } }
+    }
 }
 
-private suspend fun LiveEngine.adoptFromConnect(record: MachineRecord) {
+private suspend fun LiveEngine.adoptFromConnect(record: MachineRecord, routeChanged: Boolean) {
     val existing = machines[record.environmentId]
     if (existing == null) {
         addMachine(record)
         // The registry record replaced any removal mark, so the cache keeps its threads again.
         undismiss(record.environmentId)
     } else {
-        existing.record = record
-        existing.connection.update(record)
-        existing.connection.setActive(isActive && record.enabled)
+        // Local intent wins, even over a list asked for before a Disconnect here.
+        val kept = record.copy(enabled = existing.record.enabled)
+        existing.record = kept
+        existing.connection.update(kept)
+        existing.connection.setActive(isActive && kept.enabled)
+        // The tunnel moved: the open socket is on the old one.
+        if (routeChanged) existing.connection.reconnect()
     }
+}
+
+/**
+ * The account no longer lists this computer. Reached only through Connect, it goes from the
+ * phone; also paired directly, it keeps its direct routes and reconnects on them.
+ */
+private suspend fun LiveEngine.dropConnectRoute(environmentId: String) {
+    val record = runCatching { registry.all() }.getOrDefault(emptyList()).firstOrNull { it.environmentId == environmentId } ?: return
+    if (record.connectRoute == null) return
+    if (record.routes.isEmpty()) {
+        syncLog.log(Level.INFO, "The Connect account no longer lists $environmentId")
+        runCatching { registry.remove(environmentId) }
+        dismissFromFleet(environmentId)
+        machines.remove(environmentId)?.close()
+        runCatching { credentials.remove(environmentId) }
+        sessions.machineRemoved(environmentId)
+        return
+    }
+    val updated = runCatching { registry.update(environmentId) { it.copy(connectRoute = null) } }.getOrNull() ?: return
+    val entry = machines[environmentId] ?: return
+    val kept = updated.copy(enabled = entry.record.enabled)
+    entry.record = kept
+    entry.connection.update(kept)
+    entry.connection.reconnect()
 }

@@ -406,9 +406,10 @@ class LiveEngine(
             // Back in front with sockets that stayed open: they may have stalled unnoticed, so
             // the lists and open chats catch up from where they were.
             if (active && wasActive) resyncLive()
-            // Coming back to the foreground also picks up machines added to the Connect account.
+            // Coming back to the foreground also picks up machines added to or dropped from the
+            // Connect account after a minute, and notices at once a session that ended meanwhile.
             val now = System.currentTimeMillis()
-            if (active && started && connect?.isSignedIn() == true && now - lastConnectRefresh > CONNECT_REFRESH_MILLIS) {
+            if (active && started && connect != null && connectForegroundRefreshDue(lastConnectRefresh, now)) {
                 lastConnectRefresh = now
                 refreshConnect()
             }
@@ -1224,8 +1225,6 @@ class LiveEngine(
     }
 
     companion object {
-        private const val CONNECT_REFRESH_MILLIS = 5 * 60_000L
-
         /** A live thread list is saved on the phone at most this often. */
         internal const val SHELL_SAVE_INTERVAL_MILLIS = 60_000L
 
