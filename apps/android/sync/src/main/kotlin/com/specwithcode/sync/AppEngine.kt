@@ -233,6 +233,9 @@ interface AppEngine {
      */
     suspend fun synthesizeReply(text: String, environmentId: String): ByteArray? = null
 
+    /** The voice calls on one computer, for a GPT-Live turn relayed through it; null where there are none (sample data). */
+    fun voiceRpc(environmentId: String): VoiceRpc? = null
+
     /** One utterance to the computer's ElevenLabs Scribe (`voice.transcribe`): the words it heard. */
     suspend fun transcribe(request: com.specwithcode.wire.VoiceTranscribeRequest, environmentId: String): String? = null
 

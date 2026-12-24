@@ -1,5 +1,8 @@
 package com.specwithcode.android
 
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxSize
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -239,7 +242,13 @@ class MainActivity : ComponentActivity() {
             }
             CompositionLocalProvider(LocalUriHandler provides links, com.specwithcode.android.ui.voice.LocalTalk provides graph.voice, com.specwithcode.android.ui.chat.LocalMemoParts provides graph.memoParts) {
                 WeaveTheme(appearance = prefs.appearance, dynamicColor = prefs.dynamicColor) {
-                    AppNavHost(app, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, onPushPermission = ::refreshPush)
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                        AppNavHost(app, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, onPushPermission = ::refreshPush)
+                        // A GPT-Live turn shows its panel over every screen.
+                        com.specwithcode.android.ui.voice.LiveTalkPanel(
+                            androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter).navigationBarsPadding().imePadding(),
+                        )
+                    }
                 }
             }
         }

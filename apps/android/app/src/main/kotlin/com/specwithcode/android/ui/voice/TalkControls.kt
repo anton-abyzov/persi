@@ -4,7 +4,18 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import com.specwithcode.android.ui.theme.WeaveRadius
+import com.specwithcode.sync.LivePhase
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -240,11 +251,84 @@ fun TalkNotice(tag: String, modifier: Modifier = Modifier) {
     )
 }
 
+/**
+ * The live panel while a GPT-Live turn runs (1690 AC-03, 1886 AC-03): where the turn is
+ * (connecting, listening, Persi speaking), the voice used instead of the chosen one, "Stop
+ * reply" while Persi speaks, and "End". The microphone notification says the same with the
+ * screen off. Shown over every screen, at the bottom.
+ */
+@Composable
+fun LiveTalkPanel(modifier: Modifier = Modifier) {
+    val host = LocalTalk.current ?: return
+    val ui = rememberTalkUi() ?: return
+    val live = ui.live ?: return
+    Surface(
+        color = Weave.colors.panel,
+        contentColor = Weave.colors.ink,
+        shape = RoundedCornerShape(WeaveRadius.card),
+        border = BorderStroke(WeaveSize.hairline, Weave.colors.line),
+        shadowElevation = 6.dp,
+        modifier = modifier
+            .widthIn(max = WeaveSize.readableColumn)
+            .fillMaxWidth()
+            .padding(horizontal = WeaveSpacing.gutter, vertical = WeaveSpacing.s2)
+            .semantics(mergeDescendants = false) {
+                contentDescription = TalkLabels.LIVE_TITLE
+                stateDescription = live.label
+            }
+            .testTag("live.panel"),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s3),
+            modifier = Modifier.padding(start = WeaveSpacing.s4, end = WeaveSpacing.s2, top = WeaveSpacing.s2, bottom = WeaveSpacing.s2),
+        ) {
+            Icon(
+                TalkIcons.Waveform,
+                contentDescription = null,
+                tint = if (live == LivePhase.Speaking) Weave.colors.iris else Weave.colors.muted,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(Modifier.weight(1f)) {
+                Text(TalkLabels.LIVE_TITLE, style = MaterialTheme.typography.labelLarge, color = Weave.colors.ink)
+                Text(
+                    live.label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Weave.colors.muted,
+                    modifier = Modifier.testTag("live.state"),
+                )
+                ui.substitute?.let { used ->
+                    Text(
+                        TalkLabels.liveVoice(used),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Weave.colors.warn,
+                        modifier = Modifier.testTag("live.substitute"),
+                    )
+                }
+            }
+            if (live == LivePhase.Speaking) {
+                TextButton(onClick = { host.talk() }, modifier = Modifier.heightIn(min = WeaveSize.minTap).testTag("live.interrupt")) {
+                    Text(TalkLabels.STOP_REPLY)
+                }
+            }
+            TextButton(onClick = { host.stop() }, modifier = Modifier.heightIn(min = WeaveSize.minTap).testTag("live.end")) {
+                Text(TalkLabels.END, color = Weave.colors.fail)
+            }
+        }
+    }
+}
+
 /** The words of the Talk controls, as on the iPhone. */
 object TalkLabels {
     const val TALK = "Talk to Persi"
     const val TALK_LIVE = "Talk live with Persi"
     const val END_LIVE = "End live talk"
+    const val LIVE_TITLE = "Live with Persi"
+    const val STOP_REPLY = "Stop reply"
+    const val END = "End"
+
+    /** The live panel's line while another voice than the chosen one answers. */
+    fun liveVoice(used: String): String = "Answering in $used"
 
     /** The composer button's label for a turn running or not. */
     fun composer(isRunning: Boolean): String = if (isRunning) END_LIVE else TALK_LIVE
