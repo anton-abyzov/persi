@@ -18,7 +18,8 @@
 # Environment: STUDIO_TEST_NODE (Node 22 for the tests; default: node on PATH), PYTHON
 # (default: python3), FLEET_TEST_TIMEOUT (seconds per test, default 900). Every test gets
 # GIT_CONFIG_GLOBAL=/dev/null and GIT_CONFIG_NOSYSTEM=1, so personal git hooks and aliases
-# cannot change a fixture, and the headless browser settings. Ctrl-C or a TERM stops every
+# cannot change a fixture, and the headless browser settings, and PYTHONPATH starts with
+# fixtures/roomy-disk, so the host's free disk space cannot fail a test. Ctrl-C or a TERM stops every
 # running test and the processes it started.
 #
 # Python tests run with `python3 -B`, never -I: -I drops the script directory from sys.path,
@@ -123,6 +124,9 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 PWDEBUG=0 PLAYWRIGHT_HT
 # Never M4's real fleet rollout lock (fleet_rollout.lock_path): a test neither waits for nor blocks a release.
 export STUDIO_FLEET_ROLLOUT_LOCK="${TMPDIR:-/tmp}/fleet-rollout-test-$$.lock"
 export PYTHONDONTWRITEBYTECODE=1
+# A full disk on this host must not fail the tests: fixtures/roomy-disk/sitecustomize.py reports
+# 1 TB free to every Python test and the Python processes it starts.
+export PYTHONPATH="$HERE/fixtures/roomy-disk${PYTHONPATH:+:$PYTHONPATH}"
 
 cd "$HERE"
 LIST="$OUT/tests.txt"
