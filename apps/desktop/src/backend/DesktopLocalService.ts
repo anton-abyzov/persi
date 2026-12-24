@@ -38,6 +38,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import { DesktopServiceBearerRenewal, renewalDue } from "./desktopServiceBearerRenewal.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
@@ -337,6 +338,7 @@ export class DesktopLocalService extends Context.Service<
      * Never true while attached to a running service.
      */
     readonly ownsBundledService: Effect.Effect<boolean>;
+    readonly rejectBearerToken?: (token: string) => Effect.Effect<void>;
     /** A bearer for the attached service, minted through that installation's own CLI. */
     readonly bearerToken: Effect.Effect<
       string,
@@ -481,7 +483,7 @@ export const make = Effect.gen(function* () {
   const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
   const attachedRef = yield* Ref.make(Option.none<AttachedLocalService>());
   const spawnedRef = yield* Ref.make(false);
-  const tokenRef = yield* Ref.make(Option.none<string>());
+  const tokenRef = yield* Ref.make(new DesktopServiceBearerRenewal());
   const mutex = yield* Semaphore.make(1);
   const readRuntime = (stateDir: string) =>
     Effect.sync(() => {
@@ -1013,13 +1015,22 @@ export const make = Effect.gen(function* () {
           new DesktopLocalServicePairingError({ reason: "the token exchange failed", cause }),
       ),
     );
-    return session.access_token;
+    return {
+      token: session.access_token,
+      expiresAt: (yield* Clock.currentTimeMillis) + session.expires_in * 1000,
+    };
   });
 
   const bearerToken = mutex.withPermits(1)(
     Effect.gen(function* () {
-      const cached = yield* Ref.get(tokenRef);
-      if (Option.isSome(cached)) return cached.value;
+      const cache = yield* Ref.get(tokenRef);
+      const lookup = cache.lookup(yield* Clock.currentTimeMillis);
+      if (lookup.kind === "cached") return lookup.token;
+      if (lookup.kind === "backoff")
+        return yield* new DesktopLocalServicePairingError({
+          reason: "retrying service login shortly",
+        });
+      const expiries = new Map<string, number>();
       const attached = yield* Ref.get(attachedRef);
       if (Option.isNone(attached)) return yield* new DesktopLocalServiceNotAttachedError();
       const service = attached.value;
@@ -1030,6 +1041,7 @@ export const make = Effect.gen(function* () {
         crypto: safeStorage,
         isReusable: (bearerToken) =>
           Effect.gen(function* () {
+            if (cache.replacing(bearerToken)) return false;
             const responseRef = yield* Ref.make(
               Option.none<HttpClientResponse.HttpClientResponse>(),
             );
@@ -1045,7 +1057,15 @@ export const make = Effect.gen(function* () {
               ),
               Effect.flatMap((state) =>
                 DateTime.now.pipe(
-                  Effect.map((now) => storedBearerVerdict(state, DateTime.toEpochMillis(now))),
+                  Effect.map((now) => {
+                    const at = DateTime.toEpochMillis(now);
+                    if (state.expiresAt !== undefined) {
+                      const expiresAt = DateTime.toEpochMillis(state.expiresAt);
+                      expiries.set(bearerToken, expiresAt);
+                      if (renewalDue(expiresAt, at)) return false;
+                    }
+                    return storedBearerVerdict(state, at);
+                  }),
                 ),
               ),
               Effect.catchTags({
@@ -1079,13 +1099,18 @@ export const make = Effect.gen(function* () {
               ),
             );
           }),
-        mint: mintBearer(service),
+        mint: mintBearer(service).pipe(
+          Effect.map(({ token, expiresAt }) => {
+            expiries.set(token, expiresAt);
+            return token;
+          }),
+        ),
       });
       // Cached only for the service it came from: a reattach while this lookup
       // ran cleared the cache for the new service, and must not be undone.
       const still = yield* Ref.get(attachedRef);
       if (Option.isSome(still) && still.value === service) {
-        yield* Ref.set(tokenRef, Option.some(token));
+        cache.remember(token, expiries.get(token), yield* Clock.currentTimeMillis);
       }
       return token;
     }),
@@ -1097,7 +1122,7 @@ export const make = Effect.gen(function* () {
     usesDefaultHome,
     attach: (service) =>
       Ref.set(attachedRef, Option.some(service)).pipe(
-        Effect.andThen(Ref.set(tokenRef, Option.none())),
+        Effect.andThen(Ref.set(tokenRef, new DesktopServiceBearerRenewal())),
       ),
     attached: Ref.get(attachedRef),
     answers: (origin) => Effect.map(probeDescriptor(origin), Option.isSome),
@@ -1137,6 +1162,8 @@ export const make = Effect.gen(function* () {
       Effect.all([Ref.get(spawnedRef), Ref.get(attachedRef)]),
       ([spawned, attached]) => spawned && Option.isNone(attached),
     ),
+    rejectBearerToken: (token) =>
+      mutex.withPermits(1)(Effect.map(Ref.get(tokenRef), (cache) => cache.reject(token))),
     bearerToken,
   });
 });
