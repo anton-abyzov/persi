@@ -50,6 +50,9 @@ import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
 
 /** The iPhone's signed-out welcome line, with "computers" and "phone" for Macs and iPhone. */
+/** What the app is for, as the iPhone's pairing welcome says it. */
+const val WELCOME_TALK_LINE = "Talk to Persi, follow your projects and answer approvals while you're away from your desk."
+
 const val WELCOME_SIGN_IN_TEXT =
     "Sign in with the same Persi account as on your computer. Your computers appear here, wherever you are. " +
         "Every phone you sign in on gets the same computers."
@@ -92,11 +95,13 @@ fun WelcomeScreen(signIn: SignInState, onSignIn: (String) -> Unit, onPair: () ->
                 color = colors.muted,
                 textAlign = TextAlign.Center,
             )
+            // The iPhone's welcome line, now that Talk is on this phone too.
             Text(
-                "Follow your projects, answer approvals and keep work moving on your computers, from your phone.",
+                WELCOME_TALK_LINE,
                 style = MaterialTheme.typography.bodyLarge,
                 color = colors.muted,
                 textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("welcome.talkLine"),
             )
             Spacer(Modifier.heightIn(min = WeaveSpacing.s4))
             Text(
