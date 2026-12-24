@@ -61,7 +61,9 @@ interface PcmSink {
  * Copies [source] into [sink] on its own thread, handing each block to [onSamples] first. [stop]
  * never waits for that thread: it closes the sink first, so a write the reader no longer drains
  * fails instead of holding the pump, stops the source so a blocked read returns, and leaves
- * releasing the source to the pump thread once its loop ends.
+ * releasing the source to the pump thread once its loop ends. After a [stop] the pump thread
+ * releases the source only once [stop] has stopped it, never before: a released `AudioRecord`
+ * refuses `stop()`.
  */
 class PcmPump(
     private val source: PcmSource,
@@ -70,6 +72,8 @@ class PcmPump(
     private val onSamples: (ShortArray, Int) -> Unit,
 ) {
     @Volatile private var running = false
+    @Volatile private var stopAsked = false
+    private val stopped = java.util.concurrent.CountDownLatch(1)
     private var thread: Thread? = null
 
     fun start() {
@@ -93,15 +97,24 @@ class PcmPump(
             }
         } finally {
             running = false
+            // The write failed because stop() closed the sink: let it stop the source first.
+            if (stopAsked) stopped.await(STOP_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
             runCatching { source.release() }
         }
     }
 
     fun stop() {
+        stopAsked = true
         running = false
         runCatching { sink.close() }
         runCatching { source.stop() }
+        stopped.countDown()
         thread = null
+    }
+
+    companion object {
+        /** How long the pump thread waits for [stop] to stop the source before releasing it anyway. */
+        const val STOP_WAIT_MS = 1_000L
     }
 }
 

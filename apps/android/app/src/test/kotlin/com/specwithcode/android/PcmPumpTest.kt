@@ -50,6 +50,35 @@ class PcmPumpTest {
         }
     }
 
+    /** A recognizer whose close lets the blocked write fail and then takes a moment to return. */
+    private inner class SlowClosingSink(private val microphone: Microphone) : PcmSink {
+        val writing = CountDownLatch(1)
+        private val closed = CountDownLatch(1)
+        override fun write(bytes: ByteArray, length: Int): Boolean {
+            writing.countDown()
+            closed.await()
+            return false
+        }
+        override fun close() {
+            events += "sink closed"
+            closed.countDown()
+            // Time for the pump thread to finish its loop before stop() reaches the source.
+            microphone.released.await(300, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    @Test
+    fun thePumpReleasesTheMicrophoneOnlyAfterStopStoppedIt() {
+        val microphone = Microphone()
+        val sink = SlowClosingSink(microphone)
+        val pump = PcmPump(microphone, sink, blockSize = 320) { _, _ -> }
+        pump.start()
+        assertTrue(sink.writing.await(5, TimeUnit.SECONDS))
+        pump.stop()
+        assertTrue("the pump never released the microphone", microphone.released.await(5, TimeUnit.SECONDS))
+        assertEquals(listOf("sink closed", "source stopped", "source released"), events.toList())
+    }
+
     @Test
     fun stopClosesThePipeFirstAndLeavesReleasingToThePumpThread() {
         val sink = StuckSink()
