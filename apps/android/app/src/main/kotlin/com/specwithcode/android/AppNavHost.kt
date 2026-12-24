@@ -237,7 +237,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     com.specwithcode.android.ui.home.SwitcherNav.Stay -> Unit
                 }
             },
-            holdSeat = { held -> root.holdSeat(target, held) },
+            holdSeat = { reporter, held -> root.holdSeat(target, reporter, held) },
         )
         // "Allow this phone" above every screen but Welcome, Pair and a device; Device requests above home.
         val waitingForApproval = machinesAwaitingApproval(state.machines)

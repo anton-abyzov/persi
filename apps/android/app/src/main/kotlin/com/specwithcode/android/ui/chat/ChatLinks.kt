@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,7 +55,7 @@ data class ChatLinks(
      * Whether something keeps this chat on the seat it shows (a draft, photos still being
      * prepared, a send going out, a reply running), for the app's Persi seat watcher.
      */
-    val holdSeat: ((Boolean) -> Unit)? = null,
+    val holdSeat: ((reporter: Any, held: Boolean) -> Unit)? = null,
 ) {
     fun go(destination: CoordinatorDestinations.Go) {
         when (destination) {
@@ -71,11 +72,13 @@ data class ChatLinks(
  * seat watcher (`RootEffects`) moves a linked Persi only when nothing holds it.
  */
 @Composable
-internal fun SeatHoldReport(held: Boolean, report: ((Boolean) -> Unit)?) {
+internal fun SeatHoldReport(held: Boolean, report: ((Any, Boolean) -> Unit)?) {
     if (report == null) return
     val latest by rememberUpdatedState(report)
-    LaunchedEffect(held) { latest(held) }
-    DisposableEffect(Unit) { onDispose { latest(false) } }
+    // This chat on screen, told apart from the same chat open in the wide column.
+    val reporter = remember { Any() }
+    LaunchedEffect(held) { latest(reporter, held) }
+    DisposableEffect(Unit) { onDispose { latest(reporter, false) } }
 }
 
 /** "3 agents" beside the sidebar: a coordinator's working threads, or a thread's running subagents. */

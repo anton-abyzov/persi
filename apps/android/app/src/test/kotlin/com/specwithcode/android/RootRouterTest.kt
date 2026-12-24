@@ -222,6 +222,20 @@ class RootRouterTest {
         assertNull(router.awaitingSeat)
     }
 
+    @Test fun oneOfTwoChatsClosingKeepsTheOthersHold() {
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        val chat = ChatTarget.Aide(laptop)
+        val column = Any()
+        val detail = Any()
+        router.holdSeat(chat, column, held = true)
+        router.holdSeat(chat, detail, held = true)
+        // The chat beside the thread closes: the column's draft still holds the seat.
+        router.holdSeat(chat, detail, held = false)
+        assertTrue(router.chatHolds(chat))
+        router.holdSeat(chat, column, held = false)
+        assertFalse(router.chatHolds(chat))
+    }
+
     @Test fun onlyACoordinatorOrPersiOverHomeAfterTheLandingIsTheRootChat() = runTest {
         val (model, _) = fixture()
         val router = RootRouter(MemoryPhonePreferences(), live = true)

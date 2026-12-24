@@ -104,15 +104,22 @@ class RootRouter(val preferences: PhonePreferences, val live: Boolean) {
     /** "Persi is back on Studio" and the like, over every screen. */
     val toast = SnackbarHostState()
 
-    /** Persi chats on screen that hold their seat (a draft, photos, a send, a reply), as each chat reports it. */
-    private val seatHolds = mutableStateMapOf<ChatTarget, Boolean>()
+    /**
+     * Persi chats on screen that hold their seat (a draft, photos, a send, a reply), by the chat
+     * that reports it: the same chat can be open twice on a wide screen, in the column and beside
+     * it, and one closing must not clear the other's hold.
+     */
+    private val seatHolds = mutableStateMapOf<ChatTarget, Set<Any>>()
 
-    fun holdSeat(target: ChatTarget, held: Boolean) {
-        if (held) seatHolds[target] = true else seatHolds.remove(target)
+    /** [reporter] is the chat on screen saying whether it holds [target]'s seat. */
+    fun holdSeat(target: ChatTarget, reporter: Any, held: Boolean) {
+        val holders = seatHolds[target].orEmpty()
+        val next = if (held) holders + reporter else holders - reporter
+        if (next.isEmpty()) seatHolds.remove(target) else seatHolds[target] = next
     }
 
-    /** Whether the chat on screen for [target] says it holds its seat. */
-    fun chatHolds(target: ChatTarget): Boolean = seatHolds[target] == true
+    /** Whether any chat on screen for [target] says it holds its seat. */
+    fun chatHolds(target: ChatTarget): Boolean = seatHolds[target]?.isNotEmpty() == true
 
     /**
      * What survives a rotation or the process being stopped in the background: whether the cold
