@@ -1,0 +1,595 @@
+import type { ServerProvider, UsageMachineReport, UsageSummary } from "@specweave-studio/contracts";
+import { usageAccountKey } from "@specweave-studio/shared/usageAccountKey";
+import { mergeMachineShare, shareMachineInput } from "@specweave-studio/shared/usageMachineShare";
+import { describe, expect, it } from "vite-plus/test";
+
+import { machineReadState } from "../machines/machineReadState";
+import {
+  type AccountMachineSource,
+  buildAccountsOverview,
+  filterAccounts,
+  scopeAccounts,
+} from "./accountsModel";
+
+const NOW = Date.parse("2026-12-20T12:00:00.000Z");
+const DAY = "2026-12-19";
+const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+const weekly = (usedPercent: number, resetInHours: number) => ({
+  id: "seven_day",
+  kind: "weekly",
+  label: "Weekly",
+  usedPercent,
+  resetsAt: new Date(NOW + resetInHours * 3_600_000).toISOString(),
+});
+const reading = (usedPercent: number, agoMinutes = 5, over: object = {}, resetInHours = 72) => ({
+  checkedAt: minutesAgo(agoMinutes),
+  windows: [weekly(usedPercent, resetInHours)],
+  ...over,
+});
+const digest = (kind: string, fill: string) => `${kind}:sha256:${fill.repeat(64)}`;
+
+function provider(
+  driver: string,
+  auth: object,
+  over: Omit<Partial<ServerProvider>, "usageLimits" | "instanceId"> & {
+    usageLimits?: object;
+    instanceId?: string;
+  } = {},
+): ServerProvider {
+  return {
+    instanceId: driver,
+    driver,
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    checkedAt: minutesAgo(5),
+    models: [],
+    slashCommands: [],
+    skills: [],
+    auth: { status: "authenticated", ...auth },
+    ...over,
+  } as unknown as ServerProvider;
+}
+const claude = (email: string, over: Parameters<typeof provider>[2] = {}) =>
+  provider("claudeAgent", { email, label: "Max" }, over);
+const copilot = (auth: object, over: Parameters<typeof provider>[2] = {}) =>
+  provider("acpRegistry", auth, {
+    displayName: "GitHub Copilot",
+    iconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/github-copilot-cli.svg",
+    ...over,
+  });
+
+interface Machine {
+  readonly name: string;
+  readonly providers: readonly ServerProvider[];
+  readonly connected?: boolean;
+  /** Tokens per usage key; absent when the machine sent no report. */
+  readonly tokens?: Readonly<Record<string, number>>;
+  /** The transcript folder the use was read from. */
+  readonly folder?: string;
+  /** Hubs the machine reads limits from. */
+  readonly hubs?: AccountMachineSource["usageLimitSources"];
+  /** Tokens per transcript provider, from a version too old to send a report. */
+  readonly summary?: Readonly<Record<string, number>>;
+  /** The names a report gives its accounts. */
+  readonly labels?: Readonly<Record<string, string>>;
+}
+
+const summaryOf = (tokens: Readonly<Record<string, number>>) =>
+  ({
+    readAt: minutesAgo(1),
+    timeZone: "UTC",
+    sinceDay: DAY,
+    untilDay: DAY,
+    sources: [],
+    buckets: Object.entries(tokens).map(([kind, uncachedInputTokens]) => ({
+      day: DAY,
+      provider: kind,
+      model: "m",
+      totals: {
+        uncachedInputTokens,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+      },
+      costUsd: 1,
+      records: 1,
+      unpricedRecords: 0,
+      sessions: 1,
+    })),
+  }) as unknown as UsageSummary;
+
+function overviewOf(machines: readonly Machine[]) {
+  const inputs = machines.map((machine) => {
+    const report = machine.tokens
+      ? ({
+          version: 2,
+          readAt: minutesAgo(1),
+          timeZone: "UTC",
+          sinceDay: DAY,
+          untilDay: DAY,
+          accounts: Object.keys(machine.tokens).map((accountKey) => ({
+            accountKey,
+            driver: accountKey.split(":")[0],
+            label: machine.labels?.[accountKey],
+            identity: "recorded",
+            signedIn: !accountKey.endsWith(":unknown"),
+          })),
+          sources: [{ key: machine.folder ?? machine.name, provider: "claude" }],
+          projects: [],
+          cells: Object.entries(machine.tokens).map(([accountKey, tokens]) => ({
+            day: DAY,
+            accountKey,
+            model: "m",
+            origin: "app",
+            source: 0,
+            tokens,
+            costUsd: tokens / 1000,
+            requests: 1,
+            unpricedRequests: 0,
+            sessions: 1,
+          })),
+          hourly: [],
+          hourlySinceMs: 0,
+        } as unknown as UsageMachineReport)
+      : null;
+    const connected = machine.connected !== false;
+    return shareMachineInput({
+      machineId: machine.name,
+      name: machine.name,
+      connected,
+      canReport: machine.summary === undefined,
+      permitted: true,
+      heldAccountKeys: machine.providers.map((entry) => usageAccountKey(entry)),
+      answer: connected && !machine.summary ? (report ?? "failed") : null,
+      kept: connected ? null : report,
+      summary: machine.summary ? summaryOf(machine.summary) : null,
+    });
+  });
+  return buildAccountsOverview({
+    machines: machines.map((machine, index) => ({
+      machineId: machine.name,
+      name: machine.name,
+      connected: machine.connected !== false,
+      providers: machine.providers,
+      usageLimitSources: machine.hubs,
+      report: inputs[index]!.report,
+      state: machineReadState(inputs[index]!, {
+        connected: machine.connected !== false,
+        reading: false,
+      }),
+    })),
+    share: mergeMachineShare(inputs, { sinceDay: DAY, untilDay: DAY, periodEndMs: NOW }),
+    now: NOW,
+  });
+}
+
+const apiKeyAuth = {
+  status: "authenticated",
+  email: "alex.rivers@example.com",
+  apiKeyBilling: true,
+} as ServerProvider["auth"];
+const A = "alex.rivers@example.com";
+const B = "morgan.lee@example.org";
+
+describe("buildAccountsOverview", () => {
+  it("counts an account shared by machines once, with the freshest limits and all of its use", () => {
+    const overview = overviewOf([
+      {
+        name: "one",
+        providers: [claude(A, { usageLimits: reading(40, 50) })],
+        tokens: { [`claudeAgent:${A}`]: 1000 },
+      },
+      {
+        name: "two",
+        providers: [claude("Alex.Rivers@Example.com", { usageLimits: reading(60, 2) })],
+        tokens: { [`claudeAgent:${A}`]: 500 },
+      },
+      {
+        name: "three",
+        providers: [claude(B, { usageLimits: reading(10) })],
+        tokens: { [`claudeAgent:${B}`]: 70 },
+      },
+    ]);
+    const [group] = overview.providers;
+    expect(group).toMatchObject({ accounts: 2, shared: 1, machines: 3, subscriptions: 2 });
+    const [first] = group!.rows;
+    expect(first!.machines.map((machine) => machine.name)).toEqual(["one", "two"]);
+    expect(first!.limits).toHaveLength(1);
+    expect(first!.limits[0]).toMatchObject({ readOn: "two", old: false });
+    expect(first!.limits[0]!.row.windows[0]!.leftPercent).toBe(40);
+    expect(first!.use?.tokens).toBe(1500);
+  });
+
+  it("counts a transcript folder two machines both read once", () => {
+    const use = { [`claudeAgent:${A}`]: 1000 };
+    const [group] = overviewOf([
+      { name: "one", providers: [claude(A)], tokens: use, folder: "shared" },
+      { name: "two", providers: [claude(A)], tokens: use, folder: "shared" },
+    ]).providers;
+    expect(group!.rows[0]!.use?.tokens).toBe(1000);
+  });
+
+  it("keeps two accounts on one machine apart and folds two sign-ins to one", () => {
+    const [group] = overviewOf([
+      {
+        name: "one",
+        providers: [
+          claude(A, { instanceId: "work", displayName: "Work" }),
+          claude(A, { instanceId: "spare", displayName: "Spare" }),
+          claude(B, { instanceId: "home", displayName: "Home" }),
+        ],
+        tokens: { [`claudeAgent:${A}`]: 9, [`claudeAgent:${B}`]: 5 },
+      },
+    ]).providers;
+    expect(group).toMatchObject({ accounts: 2, shared: 0, machines: 1 });
+    expect(group!.rows.map((row) => row.machines[0])).toMatchObject([
+      { signIns: 2, instances: ["Work", "Spare"], use: { tokens: 9 } },
+      { signIns: 1, instances: ["Home"], use: { tokens: 5 } },
+    ]);
+  });
+
+  it("never merges or counts sign-ins that name nobody, even under one instance id", () => {
+    const key = "acpRegistry:instance:acpRegistry";
+    const [group] = overviewOf([
+      { name: "one", providers: [copilot({})], tokens: { [key]: 10 } },
+      { name: "two", providers: [copilot({})], tokens: { [key]: 20 } },
+    ]).providers;
+    expect(group).toMatchObject({ accounts: 0, unnamed: 2, shared: 0 });
+    expect(group!.rows.map((row) => row.use?.tokens).toSorted()).toEqual([10, 20]);
+  });
+
+  it("joins a login to the one address that carries it, and guesses none of several", () => {
+    const same = [
+      { name: "one", providers: [copilot({ email: A, login: "octo" })] },
+      { name: "two", providers: [copilot({ login: "Octo" })] },
+    ];
+    expect(overviewOf(same).providers[0]).toMatchObject({ accounts: 1, shared: 1 });
+    const overview = overviewOf([
+      ...same,
+      { name: "three", providers: [copilot({ email: B, login: "octo" })] },
+    ]);
+    expect(overview.providers[0]).toMatchObject({ accounts: 2, shared: 0, unnamed: 1 });
+    expect(overview.providers[0]!.rows.find((row) => row.kind === "unnamed")!.ambiguous).toBe(true);
+    // Hiding the machine that makes it doubtful must not settle it.
+    const scoped = scopeAccounts(overview.providers, {
+      drivers: new Set(),
+      machineIds: new Set(["one", "two"]),
+    });
+    expect(scoped[0]).toMatchObject({ accounts: 1, unnamed: 1 });
+  });
+
+  it("ties unnamed sign-ins by credential, but never by a Codex workspace", () => {
+    const keyed = (fingerprint: string) =>
+      provider(
+        "opencode",
+        {},
+        { usageLimits: reading(5, 5, { credentialFingerprint: fingerprint }) },
+      );
+    expect(
+      overviewOf([
+        { name: "one", providers: [keyed("aa11")] },
+        { name: "two", providers: [keyed("aa11")] },
+        { name: "three", providers: [keyed("bb22")] },
+      ]).providers[0],
+    ).toMatchObject({ accounts: 0, unnamed: 2 });
+    const codex = { usageLimits: reading(5, 5, { quotaPoolId: digest("codex", "a") }) };
+    expect(
+      overviewOf([
+        { name: "one", providers: [provider("codex", { email: A }, codex)] },
+        { name: "two", providers: [provider("codex", {}, codex)] },
+      ]).providers[0],
+    ).toMatchObject({ accounts: 1, shared: 0, unnamed: 1 });
+  });
+
+  it("shows two subscriptions of one address apart, each with its own reading", () => {
+    const [group] = overviewOf([
+      {
+        name: "one",
+        providers: [
+          claude(A, {
+            usageLimits: reading(90, 5, { subscriptionKey: digest("claude", "a") }, 20),
+          }),
+        ],
+      },
+      {
+        name: "two",
+        providers: [
+          claude(A, {
+            usageLimits: reading(10, 5, { subscriptionKey: digest("claude", "b") }, 90),
+          }),
+        ],
+      },
+    ]).providers;
+    expect(group).toMatchObject({ accounts: 1, subscriptions: 2, shared: 1 });
+    expect(
+      group!.rows[0]!.limits.map((entry) => [entry.readOn, entry.row.windows[0]!.leftPercent]),
+    ).toEqual([
+      ["one", 10],
+      ["two", 90],
+    ]);
+  });
+
+  it("reads one subscription that two versions describe differently once", () => {
+    const described = (fill: string) =>
+      claude(A, { usageLimits: reading(30, 5, { subscriptionKey: digest("claude", fill) }) });
+    const [group] = overviewOf([
+      { name: "one", providers: [described("a")] },
+      { name: "two", providers: [described("b")] },
+    ]).providers;
+    expect(group!.subscriptions).toBe(1);
+    expect(group!.rows[0]!.limits).toHaveLength(1);
+  });
+
+  it("keeps API keys and open models out of the count, and off the address they share", () => {
+    const overview = overviewOf([
+      {
+        name: "one",
+        providers: [
+          claude(A),
+          claude(A, { instanceId: "vendor", displayName: "DeepSeek", openModelPreset: "deepseek" }),
+        ],
+      },
+      { name: "two", providers: [provider("claudeAgent", { email: A, apiKeyBilling: true })] },
+    ]);
+    expect(overview.accounts).toBe(1);
+    expect(overview.providers.map((group) => [group.key, group.accounts, group.apiKeys])).toEqual(
+      expect.arrayContaining([
+        ["claudeAgent", 1, 1],
+        ["deepseek", 0, 1],
+      ]),
+    );
+  });
+
+  it("does not call an API key unused when its use is filed under a subscription", () => {
+    const [group] = overviewOf([
+      {
+        name: "one",
+        providers: [claude(A), claude(A, { instanceId: "console", auth: apiKeyAuth })],
+        tokens: { [`claudeAgent:${A}`]: 7 },
+      },
+    ]).providers;
+    expect(group!.rows).toMatchObject([
+      { kind: "account", use: { tokens: 7 }, useIncludesApiKey: true },
+      { kind: "apiKey", use: null, machines: [{ useCountedElsewhere: true }] },
+    ]);
+  });
+
+  it("says what is old, out of reach or missing instead of showing zero", () => {
+    const overview = overviewOf([
+      { name: "live", providers: [claude(A)], tokens: { [`claudeAgent:${A}`]: 5 } },
+      { name: "silent", providers: [claude(A)] },
+      {
+        name: "away",
+        connected: false,
+        providers: [claude(B, { usageLimits: reading(20, 600) })],
+      },
+      { name: "never", connected: false, providers: [] },
+    ]);
+    const [shared, away] = overview.providers[0]!.rows;
+    expect(shared).toMatchObject({ usePartial: true, use: { tokens: 5 } });
+    expect(shared!.machines.find((machine) => machine.name === "silent")!.use).toBeNull();
+    expect(away).toMatchObject({ use: null, attention: ["oldReading", "outOfReach"] });
+    expect(overview.providers[0]!.lastSeen).toBe(1);
+    expect(overview.unseenMachines).toEqual(["never"]);
+  });
+
+  it("files use of an account signed in elsewhere, nowhere or unknown without adding accounts", () => {
+    const [group] = overviewOf([
+      {
+        name: "one",
+        providers: [claude(A)],
+        tokens: {
+          [`claudeAgent:${A}`]: 1,
+          [`claudeAgent:${B}`]: 2,
+          "claudeAgent:gone@example.net": 3,
+          "claudeAgent:unknown": 4,
+        },
+      },
+      { name: "two", providers: [claude(B)], tokens: {} },
+    ]).providers;
+    expect(group!.accounts).toBe(2);
+    expect(group!.shared).toBe(0);
+    expect(group!.rows.map((row) => [row.kind, row.use?.tokens])).toEqual([
+      ["account", 2],
+      ["account", 1],
+      ["past", 3],
+      ["unattributed", 4],
+    ]);
+  });
+});
+
+describe("what the reports and snapshots leave open", () => {
+  it("takes an agent that never confirms its sign-in as signed in, and a failed check as last known", () => {
+    const status = (over: object) =>
+      overviewOf([
+        { name: "one", providers: [copilot({ status: "unknown", login: "octo" }, over)] },
+      ]).providers[0]!.rows[0]!;
+    expect(status({})).toMatchObject({ kind: "account", attention: [] });
+    expect(status({}).machines[0]!.signIn).toBe("in");
+    const failed = { lastKnownAuth: { status: "authenticated", login: "octo" }, status: "error" };
+    expect(status(failed).machines[0]!.signIn).toBe("lastKnown");
+  });
+
+  it("bills Codex on Amazon Bedrock per token", () => {
+    const [group] = overviewOf([
+      { name: "one", providers: [provider("codex", { type: "amazonBedrock" })] },
+    ]).providers;
+    expect(group).toMatchObject({ accounts: 0, unnamed: 0, apiKeys: 1 });
+  });
+
+  it("never reads two Codex workspaces as one, and joins a hub's reading to the one it matches", () => {
+    const pool = (fill: string, usedPercent: number, resetInHours: number) =>
+      provider(
+        "codex",
+        { email: A },
+        {
+          usageLimits: reading(
+            usedPercent,
+            5,
+            { quotaPoolId: digest("codex", fill) },
+            resetInHours,
+          ),
+        },
+      );
+    const together = overviewOf([
+      { name: "one", providers: [pool("a", 100, 72)] },
+      { name: "two", providers: [pool("b", 5, 72)] },
+    ]).providers[0]!;
+    expect(together.subscriptions).toBe(2);
+    expect(together.rows[0]!.attention).toContain("atLimit");
+    const hubs = [
+      {
+        id: "cliproxy-hub",
+        label: "Hub",
+        accounts: [{ id: "h", driver: "codex", email: A, usageLimits: reading(30, 1, {}, 20) }],
+      },
+    ] as unknown as AccountMachineSource["usageLimitSources"];
+    const apart = overviewOf([
+      { name: "one", providers: [pool("a", 30, 20)] },
+      { name: "two", providers: [pool("b", 5, 90)], hubs },
+    ]).providers[0]!;
+    expect(apart.rows[0]!.limits).toHaveLength(2);
+  });
+
+  it("says when one of two subscriptions has no reading", () => {
+    const key = (fill: string) => ({ subscriptionKey: digest("claude", fill) });
+    const failed = {
+      checkedAt: minutesAgo(5),
+      windows: [],
+      unavailable: { reason: "probeFailed", message: "Could not read limits." },
+      ...key("b"),
+    };
+    const row = overviewOf([
+      { name: "one", providers: [claude(A, { usageLimits: reading(10, 5, key("a")) })] },
+      { name: "two", providers: [claude(A, { usageLimits: failed })] },
+    ]).providers[0]!.rows[0]!;
+    expect(row).toMatchObject({ subscriptions: 2, noLimits: null, attention: ["noReading"] });
+    expect(row.unread).toMatchObject([{ machines: ["two"], message: "Could not read limits." }]);
+  });
+
+  it("does not call use zero that an older version's totals cannot name", () => {
+    const overview = overviewOf([
+      {
+        name: "old",
+        providers: [
+          claude(A, { instanceId: "a" }),
+          claude(B, { instanceId: "b" }),
+          provider("cursor", { email: A }),
+          provider("codex", { email: A }),
+        ],
+        summary: { claude: 100, cursor: 5 },
+      },
+    ]);
+    const use = (key: string) =>
+      overview.providers
+        .find((group) => group.key === key)!
+        .rows.map((row) => [row.kind, row.use?.tokens ?? null]);
+    expect(use("claudeAgent")).toEqual([
+      ["account", null],
+      ["account", null],
+      ["unattributed", 100],
+    ]);
+    expect(use("cursor")).toEqual([["account", null]]);
+    expect(use("codex")).toEqual([["account", 0]]);
+  });
+
+  it("does not call an open model unused when its use is filed under a Claude address", () => {
+    const overview = overviewOf([
+      {
+        name: "one",
+        providers: [claude(A), claude(A, { instanceId: "kimi", openModelPreset: "kimi" })],
+        tokens: { [`claudeAgent:${A}`]: 7 },
+      },
+    ]);
+    const row = (key: string) => overview.providers.find((group) => group.key === key)!.rows[0]!;
+    expect(row("kimi")).toMatchObject({ use: null, machines: [{ useCountedElsewhere: true }] });
+    expect(row("claudeAgent")).toMatchObject({ use: { tokens: 7 }, useIncludesApiKey: true });
+  });
+
+  it("groups a machine known only by its report under the agent, not the instance's name", () => {
+    const limits = { usageLimits: reading(5, 5, { subscriptionKey: digest("copilot", "a") }) };
+    const key = `acpRegistry:subscription:${digest("copilot", "a")}`;
+    const { providers } = overviewOf([
+      { name: "one", providers: [copilot({ login: "octo" }, limits)] },
+      {
+        name: "away",
+        connected: false,
+        providers: [],
+        tokens: { [key]: 5 },
+        labels: { [key]: "Work" },
+      },
+    ]);
+    expect(providers.map((group) => [group.label, group.accounts, group.shared])).toEqual([
+      ["GitHub Copilot", 1, 1],
+    ]);
+  });
+
+  it("does not claim an account is signed out where its provider is off", () => {
+    const [group] = overviewOf([
+      {
+        name: "one",
+        providers: [provider("codex", { email: A }, { enabled: false })],
+        tokens: { [`codex:${A}`]: 5 },
+      },
+    ]).providers;
+    expect(group!.rows[0]).toMatchObject({ kind: "past", machines: [{ signInUnknown: true }] });
+  });
+
+  it("prints no address from a name a person gave an agent", () => {
+    const named = (displayName: string) =>
+      provider("acpRegistry", { login: "octo" }, { displayName, iconUrl: undefined });
+    const { providers } = overviewOf([
+      { name: "one", providers: [named(`Agent (${A})`)] },
+      { name: "two", providers: [named(B)] },
+    ]);
+    const printed = providers.flatMap((group) => [
+      group.label,
+      ...group.rows.flatMap((row) => [row.provider, row.noLimits?.message]),
+    ]);
+    expect(printed.join("\n")).not.toMatch(/alex\.rivers|morgan\.lee/);
+  });
+});
+
+describe("scopeAccounts", () => {
+  it("narrows every count to the selected machine, and keeps what its hub reports", () => {
+    const hubs = [
+      {
+        id: "cliproxy-hub",
+        label: "Hub",
+        accounts: [{ id: "h", driver: "codex", email: B, usageLimits: reading(30) }],
+      },
+    ] as unknown as AccountMachineSource["usageLimitSources"];
+    const { providers } = overviewOf([
+      { name: "one", providers: [claude(A)], hubs },
+      { name: "two", providers: [claude(B)] },
+      { name: "three", providers: [claude(B)] },
+      { name: "four", providers: [provider("claudeAgent", { status: "unauthenticated" })] },
+    ]);
+    const scoped = scopeAccounts(providers, { drivers: new Set(), machineIds: new Set(["one"]) });
+    const group = (key: string) => scoped.find((entry) => entry.key === key);
+    expect(group("claudeAgent")).toMatchObject({ accounts: 1, machines: 1, signedOutOn: [] });
+    expect(group("codex")).toMatchObject({ accounts: 1, machines: 0 });
+  });
+});
+
+describe("filterAccounts", () => {
+  it("searches by address and narrows by sharing, leaving the counts alone", () => {
+    const { providers } = overviewOf([
+      { name: "one", providers: [claude(A)] },
+      { name: "two", providers: [claude(A), claude(B, { instanceId: "b" })] },
+    ]);
+    const rows = (text: string, show: "all" | "shared" | "single") =>
+      filterAccounts(providers, { text, show }).flatMap((group) =>
+        group.rows.map((row) => row.name),
+      );
+    expect(rows("morgan.lee", "all")).toHaveLength(1);
+    expect(rows("", "shared")).toEqual(rows("alex.rivers", "all"));
+    expect(rows("morgan.lee", "shared")).toEqual([]);
+    expect(filterAccounts(providers, { text: "", show: "single" })[0]!.accounts).toBe(2);
+    // The shown name never holds the address.
+    expect(rows("", "all").join()).not.toContain("alex.rivers");
+  });
+});

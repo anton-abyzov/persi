@@ -1,0 +1,1053 @@
+/**
+ * Usage > Accounts (2007): every provider account across all machines, once.
+ *
+ * A sign-in is one provider instance on one machine. Sign-ins become accounts
+ * by what the provider reports: the email, else the login. A credential or
+ * subscription digest names nobody, so it only ties sign-ins together, and a
+ * sign-in with nothing to go by stands alone: it is never merged with another
+ * machine's and never added to the account count. Identities are resolved over
+ * every machine before any filter, so hiding one cannot make a doubtful login
+ * look certain.
+ *
+ * Limits come from the views' own pooling (`collectLimitAccounts`), run on one
+ * subscription's sign-ins at a time, and use from the merged machine reports.
+ * Pure, so it is testable without a page.
+ */
+import type {
+  EnvironmentId,
+  ServerProvider,
+  ServerProviderUsageLimits,
+  UsageLimitSourceSnapshots,
+} from "@specweave-studio/contracts";
+import { maskedAccountText } from "@specweave-studio/shared/accountIdentity";
+import { accountMaskNumbers } from "@specweave-studio/shared/maskEmail";
+import { openModelPresetById } from "@specweave-studio/shared/openModelPresets";
+import { isPerTokenProvider } from "@specweave-studio/shared/providerFallback";
+import {
+  usageAccountKey,
+  usageAccountKeyDriver,
+  usageAccountKeyName,
+} from "@specweave-studio/shared/usageAccountKey";
+import {
+  collectLimitAccounts,
+  collectUnreportedLimitAccounts,
+} from "@specweave-studio/shared/usageLimits";
+import type {
+  MachineShare,
+  ShareReport,
+  ShareTotals,
+} from "@specweave-studio/shared/usageMachineShare";
+
+import type { MachineReadState } from "../machines/machineReadState";
+import { useFromLastReport } from "../machines/machineUseWords";
+import {
+  isOpenModelGroup,
+  type ProviderGroupSource,
+  providerDisplayLabel,
+  providerGroupOf,
+} from "../subscriptions/providerGroups";
+import { type SubscriptionRow, subscriptionRows } from "../subscriptions/subscriptionRows";
+import {
+  accountProviderKeyResolver,
+  driverOfProviderKey,
+  keepsProviderKey,
+  providerKeyLabel,
+  providerSourceLabel,
+  sortProviderKeys,
+} from "../usageProviderFilter";
+
+/** A limit reading older than this is called old, as quota alerts do. */
+export const OLD_READING_MS = 60 * 60_000;
+/** Two readings of one weekly limit report its reset this close together. */
+const SAME_RESET_MS = 5 * 60_000;
+
+/**
+ * - `account`: the provider named it. Only these are counted as accounts.
+ * - `unnamed`: signed in, but nothing says as whom, or it could be one of several.
+ * - `apiKey`: billed per token, so it has no plan to share.
+ * - `local`: a model on the machine itself.
+ * - `past`: used in the period, signed in nowhere now.
+ * - `unattributed`: use no record names an account for.
+ */
+export type AccountKind = "account" | "unnamed" | "apiKey" | "local" | "past" | "unattributed";
+
+/** `lastSeen`: the machine is out of reach. `lastKnown`: it could not check the sign-in now. */
+export type SignInStatus = "in" | "lastSeen" | "lastKnown" | "reported";
+
+export interface AccountMachineSource {
+  readonly machineId: string;
+  readonly name: string;
+  readonly connected: boolean;
+  /** The providers as this device last knew them; empty when it never saw the machine. */
+  readonly providers: readonly ServerProvider[];
+  readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
+  readonly report: ShareReport | null;
+  readonly state: MachineReadState | undefined;
+}
+
+export interface AccountMachine {
+  readonly machineId: string;
+  readonly name: string;
+  /** Null when the account was only used here and is not signed in now. */
+  readonly signIn: SignInStatus | null;
+  /** The provider is off here or its sign-in could not be checked, so "not signed in" is not known. */
+  readonly signInUnknown: boolean;
+  /** When a sign-in that is not live was last checked. */
+  readonly checkedAt: number | null;
+  /** Sign-ins to this one account on the machine. */
+  readonly signIns: number;
+  /** The instances' own names, when the machine has several of this provider. */
+  readonly instances: readonly string[];
+  /**
+   * The machine files this sign-in's use under another account at the same address,
+   * so it is counted there and nothing says how much was this one's.
+   */
+  readonly useCountedElsewhere: boolean;
+  /** Null when no report says what the machine used. */
+  readonly use: ShareTotals | null;
+  readonly state: MachineReadState | undefined;
+}
+
+export interface AccountLimits {
+  readonly row: SubscriptionRow;
+  /** The machines signed in to this subscription. */
+  readonly machines: readonly string[];
+  /** The machine or hub whose reading is shown. */
+  readonly readOn: string | null;
+  readonly old: boolean;
+}
+
+/** A subscription the address holds whose limits no machine could read. */
+export interface UnreadLimits {
+  readonly plan: string | null;
+  readonly machines: readonly string[];
+  readonly message: string;
+}
+
+export type AttentionReason = "atLimit" | "oldReading" | "noReading" | "outOfReach" | "notNamed";
+
+export interface UsageAccount {
+  /** Safe to print in markup: it holds no address, login or key. */
+  readonly id: string;
+  readonly kind: AccountKind;
+  readonly providerKey: string;
+  readonly provider: string;
+  readonly driver: string;
+  readonly openModelPreset: string | null;
+  readonly iconUrl: string | null;
+  /** The masked address or login; null when nothing names the account. */
+  readonly name: string | null;
+  /** The login or credential fits several accounts, so it is not guessed. */
+  readonly ambiguous: boolean;
+  readonly plans: readonly string[];
+  readonly machines: readonly AccountMachine[];
+  /** Machines signed in to it. */
+  readonly signedInOn: number;
+  readonly hubs: readonly string[];
+  /** The machines whose hubs report it; they are not signed in to it. */
+  readonly hubMachineIds: readonly string[];
+  /** One per subscription with a reading. */
+  readonly limits: readonly AccountLimits[];
+  /** The other subscriptions, when some have a reading and these have none. */
+  readonly unread: readonly UnreadLimits[];
+  /** Distinct subscriptions reported for the address; 1 when nothing tells them apart. */
+  readonly subscriptions: number;
+  /** Why no limits show; null when some do or none are expected. */
+  readonly noLimits: { readonly message: string; readonly failed: boolean } | null;
+  /** Null when no machine that holds it sent a report. */
+  readonly use: ShareTotals | null;
+  /** Some machine that holds it sent no report, or only an old one: the use is a minimum. */
+  readonly usePartial: boolean;
+  /** Some use was matched by who is signed in now, not by a record from the time. */
+  readonly useInferred: boolean;
+  /** Holds use of an API key or another model at the same address, which the records do not tell apart. */
+  readonly useIncludesApiKey: boolean;
+  /** Use of it by other Persi accounts on these machines, not in `use`. */
+  readonly otherPersiUse: ShareTotals | null;
+  readonly attention: readonly AttentionReason[];
+  /** Lowercase words the search looks in. Never rendered. */
+  readonly search: string;
+}
+
+export interface MachineRef {
+  readonly machineId: string;
+  readonly name: string;
+}
+
+export interface AccountProviderGroup {
+  readonly key: string;
+  readonly label: string;
+  readonly driver: string;
+  readonly openModelPreset: string | null;
+  readonly iconUrl: string | null;
+  readonly rows: readonly UsageAccount[];
+  /** Distinct named accounts signed in somewhere. */
+  readonly accounts: number;
+  /** Of those, signed in on two machines or more. */
+  readonly shared: number;
+  /** At least `accounts`; more when one address holds several subscriptions. */
+  readonly subscriptions: number;
+  /** Of `accounts`, those seen only on machines out of reach or not checked now. */
+  readonly lastSeen: number;
+  readonly unnamed: number;
+  readonly apiKeys: number;
+  /** Machines with any sign-in to the provider. */
+  readonly machines: number;
+  readonly signedOutOn: readonly MachineRef[];
+  readonly notCheckedOn: readonly MachineRef[];
+}
+
+export interface AccountsOverview {
+  /** Providers with an account, a sign-in or use. */
+  readonly providers: readonly AccountProviderGroup[];
+  /** Providers set up somewhere, with no sign-in seen and no use. */
+  readonly quiet: readonly AccountProviderGroup[];
+  readonly accounts: number;
+  /** Machines whose sign-ins this device never saw. */
+  readonly unseenMachines: readonly string[];
+}
+
+interface Mark {
+  readonly key: string;
+  readonly label: string;
+  readonly driver: string;
+  readonly openModelPreset: string | null;
+  readonly iconUrl: string | null;
+}
+
+interface SignIn {
+  readonly mark: Mark;
+  /** Null for an account a hub reports, which is signed in on no machine. */
+  readonly machine: AccountMachineSource | null;
+  readonly hub: string | null;
+  /** The machine whose hub reports it. */
+  readonly hubMachineId: string | null;
+  readonly instanceId: string;
+  readonly instance: string | null;
+  readonly status: SignInStatus;
+  readonly kind: "account" | "apiKey" | "local";
+  readonly email: string | null;
+  readonly login: string | null;
+  /** Digests that prove two unnamed sign-ins are the same one. */
+  readonly tokens: readonly string[];
+  readonly plan: string | null;
+  readonly checkedAt: number | null;
+  readonly limits: ServerProviderUsageLimits | undefined;
+  /** The keys this machine's report files its use under. */
+  readonly useKeys: readonly string[];
+  /** Another account's key that the machine files this sign-in's use under. */
+  readonly filedUnder: string | null;
+  /** The machine or hub with only this sign-in, for the limit views' own pooling. */
+  readonly presentation: Presentation;
+  readonly presentationId: string;
+}
+
+type LimitPresentationMap = Parameters<typeof collectLimitAccounts>[0];
+type Presentation = LimitPresentationMap extends ReadonlyMap<EnvironmentId, infer P> ? P : never;
+
+interface Draft {
+  readonly identity: string;
+  readonly mark: Mark;
+  kind: AccountKind;
+  ambiguous: boolean;
+  /** The address or login as reported, before masking. */
+  rawName: string | null;
+  readonly signIns: SignIn[];
+  readonly use: Map<string, ShareTotals>;
+  otherPersiUse: ShareTotals | null;
+  inferred: boolean;
+  includesApiKey: boolean;
+  /** Machines whose use of this sign-in is filed under another account. */
+  readonly countedElsewhere: Set<string>;
+}
+
+/** The same rule as `collectLimitAccounts`. */
+const LOOPBACK_HUB = /^cliproxy-(?:127\.0\.0\.1|localhost|1)(?:-\d+)?$/;
+
+const ZERO: ShareTotals = { costUsd: 0, tokens: 0, requests: 0, unpricedRequests: 0 };
+const plus = (a: ShareTotals, b: ShareTotals): ShareTotals => ({
+  costUsd: a.costUsd + b.costUsd,
+  tokens: a.tokens + b.tokens,
+  requests: a.requests + b.requests,
+  unpricedRequests: a.unpricedRequests + b.unpricedRequests,
+});
+const isUsed = (totals: ShareTotals) =>
+  totals.tokens > 0 || totals.requests > 0 || totals.costUsd > 0;
+
+const clean = (value: string | null | undefined) => value?.trim().toLowerCase() || null;
+const timeOf = (value: string | null | undefined) => {
+  const at = value ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(at) ? at : null;
+};
+
+/** A registry agent can carry the name a person gave it, which may hold an address. */
+const safeLabel = (label: string) => maskedAccountText(label) ?? "Other registry agents";
+
+function markOf(source: ProviderGroupSource): Mark {
+  const group = providerGroupOf(source);
+  return {
+    key: group.key,
+    label: safeLabel(providerSourceLabel(source)),
+    driver: String(source.driver),
+    openModelPreset: source.openModelPreset ?? null,
+    iconUrl: group.iconUrl,
+  };
+}
+
+/**
+ * Codex's pool digest is a workspace, which several people can share, so it
+ * tells subscriptions apart but never proves two sign-ins are one account.
+ */
+function identityTokens(limits: ServerProviderUsageLimits | undefined): string[] {
+  return [
+    limits?.credentialFingerprint && `credential:${limits.credentialFingerprint}`,
+    limits?.subscriptionKey && `subscription:${limits.subscriptionKey}`,
+  ].filter((token): token is string => Boolean(token));
+}
+
+const subscriptionOf = (limits: ServerProviderUsageLimits | undefined) =>
+  limits?.subscriptionKey ?? limits?.quotaPoolId ?? null;
+
+/** An address reported as a login is an address. */
+function whoOf(auth: { readonly email?: string | undefined; readonly login?: string | undefined }) {
+  const login = clean(auth.login);
+  const email = clean(auth.email) ?? (login?.includes("@") ? login : null);
+  return { email, login: login?.includes("@") ? null : login };
+}
+
+type Seen =
+  | { readonly kind: "signIn"; readonly signIn: SignIn }
+  | { readonly kind: "signedOut" | "notChecked" | "off"; readonly mark: Mark };
+
+function seeProvider(machine: AccountMachineSource, provider: ServerProvider): Seen | null {
+  if (provider.installed === false) return null;
+  const mark = markOf(provider);
+  if (!provider.enabled) return { kind: "off", mark };
+  const live = provider.auth.status !== "unknown";
+  const auth = live ? provider.auth : (provider.lastKnownAuth ?? provider.auth);
+  if (auth.status === "unauthenticated") return { kind: "signedOut", mark };
+  const openModel = isOpenModelGroup(providerGroupOf(provider));
+  const local = openModel && openModelPresetById(provider.openModelPreset)?.kind === "local";
+  const known = { ...provider, auth };
+  const perToken =
+    !local && (openModel || isPerTokenProvider(known) || auth.type === "amazonBedrock");
+  // An open model runs from a home that may name a Claude account; the key is the vendor's.
+  const who = openModel ? { email: null, login: null } : whoOf(auth);
+  const tokens = openModel ? [] : identityTokens(provider.usageLimits);
+  if (auth.status === "unknown" && who.email === null && who.login === null && !tokens.length) {
+    return { kind: "notChecked", mark };
+  }
+  // Several registry agents never confirm a sign-in: "unknown" beside a name from a
+  // check that worked is their normal state. `lastKnownAuth` marks one that failed.
+  const confirmed = live
+    ? auth.status === "authenticated"
+    : provider.lastKnownAuth === undefined && provider.status !== "error";
+  const recorded = usageAccountKey(known);
+  return {
+    kind: "signIn",
+    signIn: {
+      mark,
+      machine,
+      hub: null,
+      hubMachineId: null,
+      instanceId: String(provider.instanceId),
+      instance: maskedAccountText(provider.displayName) ?? providerDisplayLabel(provider),
+      status: !machine.connected ? "lastSeen" : confirmed ? "in" : "lastKnown",
+      kind: local ? "local" : perToken ? "apiKey" : "account",
+      ...who,
+      tokens,
+      plan: provider.usageLimits?.planLabel?.trim() || auth.label?.trim() || null,
+      checkedAt: timeOf(provider.checkedAt),
+      limits: provider.usageLimits,
+      useKeys: openModel
+        ? [
+            `${mark.key}:instance:${provider.instanceId}`,
+            // Under a Claude address the use is Claude's to claim, not the vendor's.
+            ...(recorded.includes(":instance:") ? [recorded] : []),
+          ]
+        : [recorded],
+      filedUnder: openModel && !recorded.includes(":instance:") ? recorded : null,
+      presentationId: machine.machineId,
+      presentation: {
+        entry: { target: { label: machine.name } },
+        connection: { phase: machine.connected ? "connected" : "disconnected" },
+        // Without its own name: the limit notices print it, and it may hold an address.
+        serverConfig: { providers: [{ ...known, displayName: undefined }] },
+      },
+    },
+  };
+}
+
+/** What a kept report says was signed in, for a machine this device has no snapshot of. */
+function signInsOfReport(
+  machine: AccountMachineSource,
+  report: ShareReport,
+  markOfKey: (accountKey: string, label: string | null) => Mark,
+): SignIn[] {
+  return report.accounts.flatMap((account): SignIn[] => {
+    if (!account.signedIn) return [];
+    const name = clean(usageAccountKeyName(account.accountKey));
+    const rest = account.accountKey.slice(usageAccountKeyDriver(account.accountKey).length + 1);
+    // The label is the instance's own name; the key says which agent it is.
+    const mark = markOfKey(account.accountKey, account.label ?? null);
+    return [
+      {
+        mark,
+        machine,
+        hub: null,
+        hubMachineId: null,
+        instanceId: account.accountKey,
+        instance: maskedAccountText(account.label) ?? mark.label,
+        status: "reported",
+        kind: mark.key === "deepseek" ? "apiKey" : "account",
+        email: name?.includes("@") ? name : null,
+        login: name?.includes("@") ? null : name,
+        tokens: /^(?:credential|subscription):/.test(rest) ? [rest] : [],
+        plan: null,
+        checkedAt: timeOf(report.readAt),
+        limits: undefined,
+        useKeys: [account.accountKey],
+        filedUnder: null,
+        presentationId: machine.machineId,
+        presentation: {
+          entry: { target: { label: machine.name } },
+          connection: { phase: "disconnected" },
+          serverConfig: { providers: [] },
+        },
+      },
+    ];
+  });
+}
+
+/** Accounts a usage hub reads. They have limits, but no machine is signed in to them. */
+function signInsOfHubs(machine: AccountMachineSource): SignIn[] {
+  return (machine.usageLimitSources ?? []).flatMap((source) =>
+    source.accounts.map((account): SignIn => ({
+      mark: markOf({ driver: account.driver }),
+      machine: null,
+      hub: maskedAccountText(source.label) ?? "a usage hub",
+      hubMachineId: machine.machineId,
+      // A loopback address names a different hub on each machine; any other is one shared hub.
+      instanceId: LOOPBACK_HUB.test(source.id)
+        ? `${machine.machineId}:${source.id}:${account.id}`
+        : `${source.id}:${account.id}`,
+      instance: maskedAccountText(account.id.replace(/\.json$/i, "")),
+      status: machine.connected ? "in" : "lastSeen",
+      kind: "account",
+      ...whoOf(account),
+      tokens: identityTokens(account.usageLimits),
+      plan: account.usageLimits.planLabel?.trim() || account.plan?.trim() || null,
+      checkedAt: timeOf(account.usageLimits.checkedAt),
+      limits: account.usageLimits,
+      useKeys: [],
+      filedUnder: null,
+      presentationId: `${machine.machineId}:hub`,
+      presentation: {
+        entry: { target: { label: machine.name } },
+        connection: { phase: machine.connected ? "connected" : "disconnected" },
+        serverConfig: {
+          providers: [],
+          usageLimitSources: [{ ...source, accounts: [account] }],
+        },
+      },
+    })),
+  );
+}
+
+const addTo = <K, V>(map: Map<K, Set<V>>, key: K, value: V) => {
+  map.set(key, (map.get(key) ?? new Set<V>()).add(value));
+};
+const only = <V>(set: ReadonlySet<V> | undefined): V | null =>
+  set?.size === 1 ? [...set][0]! : null;
+
+/** One provider's sign-ins to accounts. The rules are in the module comment. */
+function resolveIdentities(signIns: readonly SignIn[]) {
+  const emailsOfLogin = new Map<string, Set<string>>();
+  for (const { email, login, kind } of signIns) {
+    if (kind === "account" && email && login) addTo(emailsOfLogin, login, `email:${email}`);
+  }
+  const named = (email: string | null, login: string | null) => {
+    if (email) return { identity: `email:${email}`, ambiguous: false };
+    if (!login) return null;
+    const emails = emailsOfLogin.get(login);
+    return {
+      identity: only(emails) ?? `login:${login}`,
+      ambiguous: (emails?.size ?? 0) > 1,
+    };
+  };
+  const namesOfToken = new Map<string, Set<string>>();
+  for (const signIn of signIns) {
+    const who = signIn.kind === "account" ? named(signIn.email, signIn.login) : null;
+    if (who && !who.ambiguous)
+      for (const token of signIn.tokens) addTo(namesOfToken, token, who.identity);
+  }
+  const identify = (signIn: SignIn): { identity: string; ambiguous: boolean; named: boolean } => {
+    const alone = `alone:${signIn.machine?.machineId ?? "hub"}:${signIn.instanceId}`;
+    if (signIn.kind !== "account") {
+      // A Console sign-in under a subscription's address is its own bill.
+      const who = signIn.email ?? signIn.login ?? signIn.tokens[0];
+      return { identity: who ? `api:${who}` : alone, ambiguous: false, named: false };
+    }
+    const who = named(signIn.email, signIn.login);
+    if (who) return { ...who, named: !who.ambiguous };
+    for (const token of signIn.tokens) {
+      const names = namesOfToken.get(token);
+      const name = only(names);
+      if (name) return { identity: name, ambiguous: false, named: true };
+      if (names) return { identity: alone, ambiguous: true, named: false };
+    }
+    return { identity: signIn.tokens[0] ?? alone, ambiguous: false, named: false };
+  };
+  return { identify, named };
+}
+
+/** Groups an account's sign-ins by subscription, so two quotas are never read as one. */
+function splitSubscriptions(signIns: readonly SignIn[], now: number) {
+  const byKey = new Map<string, SignIn[]>();
+  const unkeyed: SignIn[] = [];
+  for (const signIn of signIns) {
+    const key = subscriptionOf(signIn.limits);
+    if (key === null) unkeyed.push(signIn);
+    else byKey.set(key, [...(byKey.get(key) ?? []), signIn]);
+  }
+  // Two versions of a CLI can describe one subscription differently. A weekly limit
+  // that turns over at the same moment is the same limit.
+  const weeklyResets = (group: readonly SignIn[]) =>
+    group.flatMap((signIn) =>
+      (signIn.limits?.windows ?? []).flatMap((window) => {
+        const at = window.kind === "weekly" ? timeOf(window.resetsAt) : null;
+        return at !== null && at > now ? [{ id: window.id, at }] : [];
+      }),
+    );
+  const sameReset = (a: readonly SignIn[], b: readonly SignIn[]) => {
+    const resets = weeklyResets(b);
+    return weeklyResets(a).some((seen) =>
+      resets.some((reset) => reset.id === seen.id && Math.abs(reset.at - seen.at) <= SAME_RESET_MS),
+    );
+  };
+  // A Codex pool is the workspace itself, so two of them are never one subscription.
+  const poolsOf = (group: readonly SignIn[]) =>
+    new Set(group.flatMap((signIn) => signIn.limits?.quotaPoolId ?? []));
+  const otherPool = (a: readonly SignIn[], b: readonly SignIn[]) => {
+    const [left, right] = [poolsOf(a), poolsOf(b)];
+    return left.size > 0 && right.size > 0 && ![...left].some((pool) => right.has(pool));
+  };
+  const groups: SignIn[][] = [];
+  for (const candidate of byKey.values()) {
+    const same = groups.find(
+      (group) => !otherPool(group, candidate) && sameReset(group, candidate),
+    );
+    if (same) same.push(...candidate);
+    else groups.push([...candidate]);
+  }
+  if (groups.length === 0) return { groups: [unkeyed], subscriptions: 1 };
+  if (groups.length === 1) return { groups: [[...groups[0]!, ...unkeyed]], subscriptions: 1 };
+  // One that turns over with exactly one of them read that one. Which subscription the
+  // others read is not known, so they stay apart and uncounted.
+  const apart: SignIn[] = [];
+  const joined = unkeyed.map((signIn) => {
+    const matches = groups.filter((group) => sameReset(group, [signIn]));
+    return { signIn, group: matches.length === 1 ? matches[0]! : apart };
+  });
+  for (const { signIn, group } of joined) group.push(signIn);
+  return {
+    groups: apart.length > 0 ? [...groups, apart] : groups,
+    subscriptions: groups.length,
+  };
+}
+
+function presentationsOf(signIns: readonly SignIn[]): LimitPresentationMap {
+  const map = new Map<EnvironmentId, Presentation>();
+  for (const { presentationId, presentation } of signIns) {
+    const id = presentationId as EnvironmentId;
+    const seen = map.get(id);
+    map.set(
+      id,
+      seen === undefined
+        ? presentation
+        : {
+            ...seen,
+            serverConfig: {
+              providers: [
+                ...(seen.serverConfig?.providers ?? []),
+                ...(presentation.serverConfig?.providers ?? []),
+              ],
+              usageLimitSources: [
+                ...(seen.serverConfig?.usageLimitSources ?? []),
+                ...(presentation.serverConfig?.usageLimitSources ?? []),
+              ],
+            },
+          },
+    );
+  }
+  return map;
+}
+
+const placeOf = (signIn: SignIn) => signIn.machine?.name ?? signIn.hub;
+const unique = <T>(values: readonly (T | null | undefined)[]): T[] => [
+  ...new Set(values.filter((value): value is T => value !== null && value !== undefined)),
+];
+
+function limitsOf(signIns: readonly SignIn[], now: number): AccountLimits | null {
+  // One subscription can still pool under two keys (an email here, only a login there).
+  const row = subscriptionRows(
+    collectLimitAccounts(presentationsOf(signIns)),
+    [],
+    {},
+    now,
+  ).toSorted(
+    (a, b) => Number(a.offline) - Number(b.offline) || (b.checkedAt ?? 0) - (a.checkedAt ?? 0),
+  )[0];
+  if (row === undefined) return null;
+  const source = signIns.find(
+    (signIn) => row.checkedAt !== null && timeOf(signIn.limits?.checkedAt) === row.checkedAt,
+  );
+  return {
+    row,
+    machines: unique(signIns.map((signIn) => signIn.machine?.name)),
+    readOn: source ? placeOf(source) : null,
+    old: row.checkedAt === null || now - row.checkedAt > OLD_READING_MS,
+  };
+}
+
+/** Why these sign-ins show no limits. */
+function noLimitsOf(signIns: readonly SignIn[], provider: string) {
+  const message = collectUnreportedLimitAccounts(presentationsOf(signIns), [], {
+    drivers: "all",
+    driverLabel: () => provider,
+  })[0]?.message;
+  return {
+    // A provider's own words can name the account.
+    message: maskedAccountText(message) ?? "No limit reading from any machine.",
+    failed: signIns.some((signIn) => signIn.limits?.unavailable?.reason === "probeFailed"),
+  };
+}
+
+/**
+ * Whether a machine's report would hold this driver's use if there were any. A
+ * usage summary, all an older version sends, leaves Cursor out and names an
+ * account only when the machine has one of that driver.
+ */
+function reportCovers(machine: AccountMachineSource, driver: string): boolean {
+  if (machine.report === null) return false;
+  if (machine.state?.kind !== "summary") return true;
+  const held = machine.providers.filter(
+    (provider) =>
+      provider.auth.status === "authenticated" &&
+      usageAccountKeyDriver(usageAccountKey(provider)) === driver,
+  );
+  return (driver === "claudeAgent" || driver === "codex") && held.length === 1;
+}
+
+const STATUS_ORDER: Record<SignInStatus, number> = {
+  in: 0,
+  lastKnown: 1,
+  lastSeen: 2,
+  reported: 3,
+};
+const KIND_ORDER: Record<AccountKind, number> = {
+  account: 0,
+  unnamed: 1,
+  apiKey: 2,
+  local: 3,
+  past: 4,
+  unattributed: 5,
+};
+
+export function buildAccountsOverview(input: {
+  /** Every machine, whatever the page selects: `filterAccounts` narrows afterwards. */
+  readonly machines: readonly AccountMachineSource[];
+  /** The machines' reports merged for the period, with shared folders counted once. */
+  readonly share: MachineShare;
+  readonly now: number;
+}): AccountsOverview {
+  const { machines, share, now } = input;
+  const machineById = new Map(machines.map((machine) => [machine.machineId, machine]));
+  const marks = new Map<string, Mark>();
+  const signIns = new Map<string, SignIn[]>();
+  const signedOut = new Map<string, Set<string>>();
+  const notChecked = new Map<string, Set<string>>();
+  /** Machine and provider pairs where who is signed in is not known. */
+  const signInUnknown = new Set<string>();
+  /** How many instances of a provider a machine has, so their names show only when needed. */
+  const instances = new Map<string, number>();
+  const noteMark = (mark: Mark) => {
+    const seen = marks.get(mark.key);
+    if (!seen) marks.set(mark.key, mark);
+    // An icon comes from a live provider, which also names the agent best.
+    else if (!seen.iconUrl && mark.iconUrl) marks.set(mark.key, mark);
+  };
+  const providerKeyOf = accountProviderKeyResolver(machines.flatMap((entry) => entry.providers));
+  const markOfKey = (accountKey: string, label: string | null): Mark => {
+    const key = providerKeyOf(accountKey, label);
+    const preset = openModelPresetById(key) ? key : null;
+    return (
+      marks.get(key) ?? {
+        key,
+        label: safeLabel(providerKeyLabel(key)),
+        driver: preset ? "claudeAgent" : driverOfProviderKey(key),
+        openModelPreset: preset,
+        iconUrl: null,
+      }
+    );
+  };
+  const addSignIn = (signIn: SignIn) => {
+    noteMark(signIn.mark);
+    signIns.set(signIn.mark.key, [...(signIns.get(signIn.mark.key) ?? []), signIn]);
+    if (signIn.machine) {
+      const key = `${signIn.machine.machineId}\u0000${signIn.mark.key}`;
+      instances.set(key, (instances.get(key) ?? 0) + 1);
+    }
+  };
+  const unseenMachines: string[] = [];
+  for (const machine of machines) {
+    if (machine.providers.length === 0) {
+      if (machine.report) signInsOfReport(machine, machine.report, markOfKey).forEach(addSignIn);
+      else unseenMachines.push(machine.name);
+    }
+    for (const provider of machine.providers) {
+      const seen = seeProvider(machine, provider);
+      if (seen === null) continue;
+      if (seen.kind === "signIn") {
+        addSignIn(seen.signIn);
+        continue;
+      }
+      if (seen.kind !== "signedOut")
+        signInUnknown.add(`${machine.machineId}\u0000${seen.mark.key}`);
+      if (seen.kind === "off") continue;
+      noteMark(seen.mark);
+      addTo(seen.kind === "signedOut" ? signedOut : notChecked, seen.mark.key, machine.machineId);
+    }
+    signInsOfHubs(machine).forEach(addSignIn);
+  }
+
+  const drafts = new Map<string, Draft>();
+  const draftOf = (mark: Mark, identity: string, kind: AccountKind): Draft => {
+    const key = `${mark.key}\u0000${identity}`;
+    let draft = drafts.get(key);
+    if (draft === undefined) {
+      draft = {
+        identity,
+        mark,
+        kind,
+        ambiguous: false,
+        rawName: null,
+        signIns: [],
+        use: new Map(),
+        otherPersiUse: null,
+        inferred: false,
+        includesApiKey: false,
+        countedElsewhere: new Set(),
+      };
+      drafts.set(key, draft);
+    }
+    return draft;
+  };
+  const resolvers = new Map<string, ReturnType<typeof resolveIdentities>>();
+  const byMachineKey = new Map<string, Draft>();
+  /** Keys on a machine that also hold the use of a sign-in listed elsewhere. */
+  const sharedKeys = new Set<string>();
+  for (const [key, list] of signIns) {
+    const resolver = resolveIdentities(list);
+    resolvers.set(key, resolver);
+    for (const signIn of list) {
+      const { identity, ambiguous, named } = resolver.identify(signIn);
+      const kind = signIn.kind === "account" ? (named ? "account" : "unnamed") : signIn.kind;
+      const draft = draftOf(signIn.mark, identity, kind);
+      draft.ambiguous ||= ambiguous;
+      draft.rawName ??= signIn.email ?? signIn.login;
+      if (signIn.email) draft.rawName = signIn.email;
+      draft.signIns.push(signIn);
+      if (!signIn.machine) continue;
+      if (signIn.filedUnder) {
+        draft.countedElsewhere.add(signIn.machine.machineId);
+        sharedKeys.add(`${signIn.machine.machineId}\u0000${signIn.filedUnder}`);
+      }
+      for (const useKey of signIn.useKeys) {
+        const at = `${signIn.machine.machineId}\u0000${useKey}`;
+        const holder = byMachineKey.get(at);
+        // A subscription and a Console sign-in can share an address, and so a key.
+        const wins = !holder || KIND_ORDER[draft.kind] < KIND_ORDER[holder.kind];
+        if (wins) byMachineKey.set(at, draft);
+        if (!holder || holder === draft) continue;
+        (wins ? holder : draft).countedElsewhere.add(signIn.machine.machineId);
+        (wins ? draft : holder).includesApiKey = true;
+      }
+    }
+  }
+
+  // Use, filed under the account that ran it. A key that only names an instance means
+  // that instance on that machine: the same id elsewhere can be anyone's.
+  const holderOf = (accountKey: string, machineId: string | null, label: string | null): Draft => {
+    const here = machineId && byMachineKey.get(`${machineId}\u0000${accountKey}`);
+    if (here) return here;
+    const mark = markOfKey(accountKey, label);
+    const providerKey = mark.key;
+    noteMark(mark);
+    const find = (identity: string) => drafts.get(`${providerKey}\u0000${identity}`);
+    const name = clean(usageAccountKeyName(accountKey));
+    if (name) {
+      const email = name.includes("@") ? name : null;
+      const who = resolvers.get(providerKey)?.named(email, email ? null : name);
+      const identity = who?.identity ?? (email ? `email:${name}` : `login:${name}`);
+      const known = find(identity) ?? find(`api:${name}`);
+      if (known) return known;
+      const past = draftOf(mark, identity, "past");
+      past.rawName = name;
+      return past;
+    }
+    const token = accountKey.slice(usageAccountKeyDriver(accountKey).length + 1);
+    const holders = [...drafts.values()].filter(
+      (draft) =>
+        draft.mark.key === providerKey &&
+        draft.signIns.some((signIn) => signIn.tokens.includes(token)),
+    );
+    return holders.length === 1 ? holders[0]! : draftOf(mark, "unattributed", "unattributed");
+  };
+  for (const subscription of share.subscriptions) {
+    for (const machine of subscription.machines) {
+      if (!isUsed(machine.total)) continue;
+      const draft = holderOf(subscription.accountKey, machine.machineId, subscription.label);
+      draft.use.set(
+        machine.machineId,
+        plus(draft.use.get(machine.machineId) ?? ZERO, machine.total),
+      );
+      if (subscription.identity === "current") draft.inferred = true;
+      if (sharedKeys.has(`${machine.machineId}\u0000${subscription.accountKey}`))
+        draft.includesApiKey = true;
+    }
+    if (isUsed(subscription.otherAccounts)) {
+      const draft = holderOf(subscription.accountKey, null, subscription.label);
+      draft.otherPersiUse = plus(draft.otherPersiUse ?? ZERO, subscription.otherAccounts);
+    }
+  }
+
+  const numbers = accountMaskNumbers([...drafts.values()].map((draft) => draft.rawName));
+  const finish = (draft: Draft, index: number): UsageAccount => {
+    const { kind, mark } = draft;
+    const holding = kind === "account" || kind === "unnamed";
+    const machineIds = unique([
+      ...draft.signIns.map((signIn) => signIn.machine?.machineId),
+      ...draft.use.keys(),
+    ]);
+    const rows = machineIds.map((machineId): AccountMachine => {
+      const machine = machineById.get(machineId);
+      const here = draft.signIns
+        .filter((signIn) => signIn.machine?.machineId === machineId)
+        .toSorted((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]);
+      const best = here[0];
+      return {
+        machineId,
+        name: machine?.name ?? machineId,
+        signIn: best?.status ?? null,
+        signInUnknown: !best && signInUnknown.has(`${machineId}\u0000${mark.key}`),
+        checkedAt: best && best.status !== "in" ? best.checkedAt : null,
+        signIns: here.length,
+        instances:
+          (instances.get(`${machineId}\u0000${mark.key}`) ?? 0) > 1
+            ? unique(here.map((signIn) => signIn.instance))
+            : [],
+        useCountedElsewhere: draft.countedElsewhere.has(machineId) && !draft.use.has(machineId),
+        use:
+          draft.use.get(machineId) ??
+          (machine && reportCovers(machine, mark.driver) && !draft.countedElsewhere.has(machineId)
+            ? ZERO
+            : null),
+        state: machine?.state,
+      };
+    });
+    const totals = rows.flatMap((row) => (row.use ? [row.use] : []));
+    const use = totals.length > 0 ? totals.reduce(plus, ZERO) : null;
+    const split = splitSubscriptions(draft.signIns, now);
+    const read = holding
+      ? split.groups.map((group) => ({ group, limits: limitsOf(group, now) }))
+      : [];
+    const limits = read.flatMap((entry) => entry.limits ?? []);
+    const missing =
+      limits.length === 0
+        ? []
+        : read
+            .filter((entry) => entry.limits === null)
+            .map(({ group }) => ({
+              plan: maskedAccountText(unique(group.map((signIn) => signIn.plan))[0]),
+              machines: unique(group.map(placeOf)),
+              ...noLimitsOf(group, mark.label),
+            }));
+    const usePartial = rows.some(
+      (row) => row.use === null || (row.state !== undefined && useFromLastReport(row.state)),
+    );
+    const noLimits = holding && limits.length === 0 ? noLimitsOf(draft.signIns, mark.label) : null;
+    const signedIn = rows.filter((row) => row.signIn !== null);
+    const reachable =
+      signedIn.some((row) => row.signIn === "in") ||
+      draft.signIns.some((signIn) => signIn.hub !== null && signIn.status === "in");
+    const attention: AttentionReason[] = [];
+    if (limits.some((entry) => entry.row.atLimit)) attention.push("atLimit");
+    if (limits.some((entry) => entry.old)) attention.push("oldReading");
+    if (noLimits?.failed || missing.some((entry) => entry.failed)) attention.push("noReading");
+    if (draft.signIns.length > 0 && !reachable) attention.push("outOfReach");
+    if (kind === "unnamed") attention.push("notNamed");
+    const plans = unique([
+      ...limits.map((entry) => entry.row.plan),
+      // A plan only an unread sign-in names still shows, unless a reading already names one.
+      ...(limits.some((entry) => entry.row.plan) ? [] : draft.signIns.map((signIn) => signIn.plan)),
+    ]).flatMap((plan) => maskedAccountText(plan) ?? []);
+    const name = maskedAccountText(draft.rawName, numbers.get(draft.rawName ?? ""));
+    const hubs = unique(draft.signIns.map((signIn) => signIn.hub));
+    return {
+      id: `account-${index + 1}`,
+      kind,
+      providerKey: mark.key,
+      provider: marks.get(mark.key)?.label ?? mark.label,
+      driver: mark.driver,
+      openModelPreset: mark.openModelPreset,
+      iconUrl: marks.get(mark.key)?.iconUrl ?? mark.iconUrl,
+      name,
+      ambiguous: draft.ambiguous,
+      plans,
+      machines: rows.toSorted(
+        (a, b) =>
+          Number(a.signIn === null) - Number(b.signIn === null) ||
+          (b.use?.tokens ?? 0) - (a.use?.tokens ?? 0) ||
+          a.name.localeCompare(b.name),
+      ),
+      signedInOn: signedIn.length,
+      hubs,
+      hubMachineIds: unique(draft.signIns.map((signIn) => signIn.hubMachineId)),
+      limits,
+      unread: missing.map(({ plan, machines: on, message }) => ({ plan, machines: on, message })),
+      subscriptions: holding ? split.subscriptions : 1,
+      noLimits,
+      use,
+      usePartial,
+      useInferred: draft.inferred,
+      useIncludesApiKey: draft.includesApiKey,
+      otherPersiUse: draft.otherPersiUse,
+      attention,
+      search: [
+        draft.rawName,
+        name,
+        mark.label,
+        ...plans,
+        ...hubs,
+        ...rows.flatMap((row) => [row.name, ...row.instances]),
+      ]
+        .filter(Boolean)
+        .join("\n")
+        .toLowerCase(),
+    };
+  };
+  const finished = [...drafts.values()].map(finish);
+
+  const refsOf = (ids: ReadonlySet<string> | undefined): MachineRef[] =>
+    [...(ids ?? [])].map((machineId) => ({
+      machineId,
+      name: machineById.get(machineId)?.name ?? machineId,
+    }));
+  const labelOf = (key: string) => marks.get(key)?.label ?? providerKeyLabel(key);
+  const groups = sortProviderKeys(marks.keys(), labelOf).map((key): AccountProviderGroup => {
+    const mark = marks.get(key)!;
+    const rows = finished
+      .filter((account) => account.providerKey === key)
+      .toSorted(
+        (a, b) =>
+          KIND_ORDER[a.kind] - KIND_ORDER[b.kind] ||
+          (b.use?.costUsd ?? 0) - (a.use?.costUsd ?? 0) ||
+          (b.use?.tokens ?? 0) - (a.use?.tokens ?? 0) ||
+          (a.name ?? "").localeCompare(b.name ?? ""),
+      );
+    return {
+      key,
+      label: mark.label,
+      driver: mark.driver,
+      openModelPreset: mark.openModelPreset,
+      iconUrl: mark.iconUrl,
+      ...countsOf(rows),
+      signedOutOn: refsOf(signedOut.get(key)),
+      notCheckedOn: refsOf(notChecked.get(key)),
+    };
+  });
+  return {
+    providers: groups.filter((group) => group.rows.length > 0),
+    quiet: groups.filter((group) => group.rows.length === 0),
+    accounts: groups.reduce((sum, group) => sum + group.accounts, 0),
+    unseenMachines,
+  };
+}
+
+function countsOf(rows: readonly UsageAccount[]) {
+  const accounts = rows.filter((account) => account.kind === "account");
+  return {
+    rows,
+    accounts: accounts.length,
+    shared: accounts.filter((account) => account.signedInOn > 1).length,
+    subscriptions: accounts.reduce((sum, account) => sum + account.subscriptions, 0),
+    lastSeen: accounts.filter((account) => account.attention.includes("outOfReach")).length,
+    unnamed: rows.filter((account) => account.kind === "unnamed").length,
+    apiKeys: rows.filter((account) => account.kind === "apiKey").length,
+    machines: new Set(
+      rows.flatMap((account) =>
+        account.machines.flatMap((machine) => (machine.signIn ? [machine.machineId] : [])),
+      ),
+    ).size,
+  };
+}
+
+export type AccountSharing = "all" | "shared" | "single" | "attention";
+
+export interface AccountFilter {
+  readonly text: string;
+  readonly show: AccountSharing;
+  /** The page's Providers filter keys; empty keeps every provider. */
+  readonly drivers: ReadonlySet<string>;
+  /** The page's machines; null keeps every machine. An account kept still shows all of its own. */
+  readonly machineIds: ReadonlySet<string> | null;
+}
+
+/** The page's own filters, which narrow the counts too. */
+export function scopeAccounts(
+  providers: readonly AccountProviderGroup[],
+  filter: Pick<AccountFilter, "drivers" | "machineIds">,
+): readonly AccountProviderGroup[] {
+  return providers.flatMap((group) => {
+    if (!keepsProviderKey(filter.drivers, group.key)) return [];
+    const machineIds = filter.machineIds;
+    if (machineIds === null) return [group];
+    const rows = group.rows.filter(
+      (account) =>
+        account.machines.some((machine) => machineIds.has(machine.machineId)) ||
+        account.hubMachineIds.some((id) => machineIds.has(id)),
+    );
+    if (rows.length === 0) return [];
+    const selected = (machine: MachineRef) => machineIds.has(machine.machineId);
+    return [
+      {
+        ...group,
+        ...countsOf(rows),
+        signedOutOn: group.signedOutOn.filter(selected),
+        notCheckedOn: group.notCheckedOn.filter(selected),
+      },
+    ];
+  });
+}
+
+/** The tab's own search and view, which narrow the list but not the counts. */
+export function filterAccounts(
+  providers: readonly AccountProviderGroup[],
+  filter: Pick<AccountFilter, "text" | "show">,
+): readonly AccountProviderGroup[] {
+  const words = filter.text.toLowerCase().split(/\s+/).filter(Boolean);
+  return providers.flatMap((group) => {
+    const rows = group.rows.filter(
+      (account) =>
+        words.every((word) => account.search.includes(word)) &&
+        (filter.show === "all" ||
+          (filter.show === "attention"
+            ? account.attention.length > 0
+            : filter.show === "shared"
+              ? account.signedInOn > 1
+              : account.signedInOn === 1)),
+    );
+    return rows.length > 0 ? [{ ...group, rows }] : [];
+  });
+}

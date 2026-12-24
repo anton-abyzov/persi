@@ -14,6 +14,7 @@ import {
   GaugeIcon,
   MonitorIcon,
   PackageCheckIcon,
+  UsersIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
@@ -79,6 +80,7 @@ import { resetExpiryAccounts } from "./alerts/resetExpiry";
 import { UsageLimitsSection } from "./UsageLimitsSection";
 import { ResetExpiryBanner } from "./alerts/ResetExpiryBanner";
 import { resetBannerModel } from "./alerts/resetBanner.logic";
+import { UsageAccountsSection } from "./accounts/UsageAccountsSection";
 import { UsageMachinesSection } from "./machines/UsageMachinesSection";
 import { ProviderAccountPicker } from "./machines/ProviderAccounts";
 import {
@@ -200,10 +202,11 @@ export function UsagePage({
   });
   const metric = preferences.metric;
   const showingLimits = metric === "limits";
+  const showingAccounts = metric === "accounts";
   const showingMachines = metric === "machines";
   const showingDelivered = metric === "delivered";
-  // Limits, Machines and Delivered read on their own; only Limits keeps its own period.
-  const ownsPeriod = showingLimits || showingMachines || showingDelivered;
+  // These read on their own; only Limits keeps its own period.
+  const ownsPeriod = showingLimits || showingAccounts || showingMachines || showingDelivered;
   const [machinesRefreshKey, setMachinesRefreshKey] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
@@ -361,7 +364,7 @@ export function UsagePage({
     ? formatUsageRange(window.sinceDay, window.untilDay, today)
     : rangeLabel;
   const scopeNotes = [
-    ...(wholeDays && (metric === "machines" || metric === "delivered")
+    ...(wholeDays && (showingAccounts || showingMachines || showingDelivered)
       ? [`Past 24h covers whole days on this tab: ${dayRangeLabel}.`]
       : []),
     ...notAppliedNotes(metric, {
@@ -549,7 +552,7 @@ export function UsagePage({
     if (refreshingRef.current) return;
 
     if (ownsPeriod) {
-      if (showingMachines || showingDelivered) {
+      if (!showingLimits) {
         // A preset rolls forward: after midnight, Refresh reads the new days.
         const rolled = usageRangeWindow(range);
         if (
@@ -666,9 +669,11 @@ export function UsagePage({
           aria-label={
             showingLimits
               ? "Refresh limits"
-              : showingMachines
-                ? "Refresh machines"
-                : "Refresh usage"
+              : showingAccounts
+                ? "Refresh accounts"
+                : showingMachines
+                  ? "Refresh machines"
+                  : "Refresh usage"
           }
           aria-busy={isRefreshing}
           disabled={isRefreshing || (!ownsPeriod && !canReadDiagnostics)}
@@ -718,9 +723,11 @@ export function UsagePage({
           aria-label={
             showingLimits
               ? "Refresh limits"
-              : showingMachines
-                ? "Refresh machines"
-                : "Refresh usage"
+              : showingAccounts
+                ? "Refresh accounts"
+                : showingMachines
+                  ? "Refresh machines"
+                  : "Refresh usage"
           }
           aria-busy={isRefreshing}
           disabled={isRefreshing || (!ownsPeriod && !canReadDiagnostics)}
@@ -790,9 +797,7 @@ export function UsagePage({
                 }
                 driverOptions={driverOptions}
                 projectOptions={projectOptions}
-                periodLabel={
-                  showingLimits || showingMachines || showingDelivered ? null : periodLabel
-                }
+                periodLabel={ownsPeriod ? null : periodLabel}
                 notes={scopeNotes}
               />
             ) : null}
@@ -802,6 +807,17 @@ export function UsagePage({
                   ? `Connect an environment to see ${showingLimits ? "limits" : "usage"}.`
                   : `Select an environment to see ${showingLimits ? "limits" : "usage"}.`}
               </p>
+            ) : showingAccounts ? (
+              <UsageAccountsSection
+                selectedEnvironmentIds={selectedEnvironmentIds}
+                usage={environments}
+                refreshKey={machinesRefreshKey}
+                now={Math.max(limitsNow, billingNow)}
+                range={window}
+                rangeLabel={dayRangeLabel}
+                drivers={filters.drivers}
+                onDriversChange={(drivers) => setFilters((current) => ({ ...current, drivers }))}
+              />
             ) : showingMachines ? (
               <UsageMachinesSection
                 selectedEnvironmentIds={selectedEnvironmentIds}
@@ -1384,6 +1400,7 @@ const METRIC_ICONS: Record<UsageMetric, typeof CircleDollarSignIcon> = {
   cost: CircleDollarSignIcon,
   tokens: CoinsIcon,
   limits: GaugeIcon,
+  accounts: UsersIcon,
   machines: MonitorIcon,
   delivered: PackageCheckIcon,
 };

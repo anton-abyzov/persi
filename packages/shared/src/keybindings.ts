@@ -217,6 +217,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "c", command: "usage.cost", when: "usagePageOpen" },
   { key: "t", command: "usage.tokens", when: "usagePageOpen" },
   { key: "l", command: "usage.limits", when: "usagePageOpen" },
+  { key: "a", command: "usage.accounts", when: "usagePageOpen" },
   { key: "m", command: "usage.machines", when: "usagePageOpen" },
   { key: "d", command: "usage.delivered", when: "usagePageOpen" },
   { key: "mod+shift+1", command: "usage.period.day", when: "usagePageOpen" },
