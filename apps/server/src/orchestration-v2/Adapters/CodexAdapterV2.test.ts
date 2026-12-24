@@ -70,6 +70,7 @@ import * as ServerConfig from "../../config.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import type { EventNdjsonLogger } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "../../provider/ProviderEventLoggers.ts";
+import { specweaveAgentScope } from "../../provider/RuntimeInstructions.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as Orchestrator from "../Orchestrator.ts";
@@ -731,6 +732,8 @@ describe("CodexAdapterV2 process spawning", () => {
             "shell_environment_policy.set.SPECWEAVE_STUDIO_THREAD_ID": "thread-codex-mcp",
             "shell_environment_policy.set.SPECWEAVE_TOOL": "codex",
             "shell_environment_policy.set.SPECWEAVE_MODEL": "",
+            "shell_environment_policy.set.SPECWEAVE_AGENT_SCOPE":
+              specweaveAgentScope("thread-codex-mcp"),
             mcp_servers: {
               "studio-code": {
                 url: "http://127.0.0.1:43123/mcp",
@@ -828,6 +831,8 @@ describe("CodexAdapterV2 process spawning", () => {
         'shell_environment_policy.set.SPECWEAVE_TOOL="codex"',
         "-c",
         'shell_environment_policy.set.SPECWEAVE_MODEL=""',
+        "-c",
+        `shell_environment_policy.set.SPECWEAVE_AGENT_SCOPE="${specweaveAgentScope("thread-launch-args")}"`,
       ];
       assert.deepEqual(spawnedArgs, [
         ["app-server", "--strict-config", "-c", "model_reasoning_summary=detailed", ...identity],
@@ -2793,6 +2798,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               "thread-inject-thread-not-loaded",
             "shell_environment_policy.set.SPECWEAVE_TOOL": "codex",
             "shell_environment_policy.set.SPECWEAVE_MODEL": "",
+            "shell_environment_policy.set.SPECWEAVE_AGENT_SCOPE": specweaveAgentScope(
+              "thread-inject-thread-not-loaded",
+            ),
           },
         },
       ]);

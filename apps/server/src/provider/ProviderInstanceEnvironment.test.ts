@@ -376,6 +376,7 @@ describe("thread credentials in the server environment", () => {
     STUDIO_ACP_MCP_AUTHORIZATION: "Bearer other-thread",
     studio_acp_mcp_endpoint: "http://127.0.0.1:1/mcp",
     SPECWEAVE_STUDIO_THREAD_ID: "thread-other",
+    SPECWEAVE_AGENT_SCOPE: "scope-other",
   };
 
   it("agent environments never inherit another thread's MCP credentials or identity", () => {
@@ -384,6 +385,7 @@ describe("thread credentials in the server environment", () => {
       expect(merged.STUDIO_ACP_MCP_AUTHORIZATION).toBeUndefined();
       expect(merged.studio_acp_mcp_endpoint).toBeUndefined();
       expect(merged.SPECWEAVE_STUDIO_THREAD_ID).toBeUndefined();
+      expect(merged.SPECWEAVE_AGENT_SCOPE).toBeUndefined();
       expect(merged.HOME).toBe("/home/a");
     }
   });

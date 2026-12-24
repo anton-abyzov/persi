@@ -62,6 +62,7 @@ import * as ServerConfig from "../../config.ts";
 import { ADVISOR_GUIDANCE } from "@specweave-studio/shared/advisor";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import * as AcpSessionRuntime from "../../provider/acp/AcpSessionRuntime.ts";
+import { specweaveAgentScope } from "../../provider/RuntimeInstructions.ts";
 import { windowsSystem32Path } from "../../process/windowsSystemTools.ts";
 import {
   extractXAiAcpSubagentEndNotice,
@@ -949,6 +950,7 @@ describe("AcpAdapterV2", () => {
         SPECWEAVE_STUDIO_THREAD_ID: threadId,
         SPECWEAVE_TOOL: ACP_TEST_DRIVER,
         SPECWEAVE_MODEL: "",
+        SPECWEAVE_AGENT_SCOPE: specweaveAgentScope(threadId),
       });
       assert.notProperty(runtimeInput?.processEnvironment ?? {}, "SPECWEAVE_STUDIO_THREAD_ID");
     }).pipe(Effect.provide(layerTest), Effect.scoped),
