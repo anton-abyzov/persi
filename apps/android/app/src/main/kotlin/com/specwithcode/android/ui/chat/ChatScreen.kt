@@ -92,11 +92,11 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -110,20 +110,24 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.specwithcode.android.ui.components.ProjectAvatar
+import com.specwithcode.android.ui.components.ProjectSummaryAvatar
 import com.specwithcode.android.ui.components.markdown.LocalMarkdownImageLoader
 import com.specwithcode.android.ui.components.markdown.MarkdownImageLoader
 import com.specwithcode.android.ui.components.markdown.copyText
+import com.specwithcode.android.ui.home.LocalSidebarVisible
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveRadius
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
-import com.specwithcode.android.ui.home.LocalSidebarVisible
 import com.specwithcode.sync.AppState
 import com.specwithcode.sync.ChatTarget
-import com.specwithcode.sync.ProjectRef
 import com.specwithcode.sync.CoordinatorRecovery
 import com.specwithcode.sync.HistoryReveal
+import com.specwithcode.sync.ProjectIcon
 import com.specwithcode.sync.ProjectKind
+import com.specwithcode.sync.ProjectRef
+import com.specwithcode.sync.ProjectSummary
 import com.specwithcode.sync.RuntimeModeChoice
 import com.specwithcode.sync.ThreadAction
 import com.specwithcode.sync.ThreadRef
@@ -362,7 +366,14 @@ fun ChatScreen(
                     }
                 },
                 title = {
+                    // A coordinator's or Persi's chat leads with its avatar; Persi's bell draws as the Persi mark.
+                    val avatarProject = when (val t = viewModel.target) {
+                        is ChatTarget.Aide -> state.project(t.project)
+                        is ChatTarget.Project -> state.project(t.project)
+                        is ChatTarget.Thread -> null
+                    }
                     ChatTitle(
+                        avatar = if (viewModel.target is ChatTarget.Thread) null else ({ ChatTitleAvatar(avatarProject, chat.title) }),
                         title = chat.title,
                         line = kindLine?.text ?: chat.subtitle,
                         isThread = viewModel.target is ChatTarget.Thread,
@@ -599,6 +610,33 @@ private fun isShortScreen(): Boolean = with(LocalDensity.current) { LocalWindowI
 /** The chat's title and the line under it. Tapping the title opens details; the line can go back to the coordinator. */
 @Composable
 private fun ChatTitle(
+    avatar: (@Composable () -> Unit)?,
+    title: String,
+    line: String,
+    isThread: Boolean,
+    onTitle: (() -> Unit)?,
+    lineHint: String?,
+    onLine: (() -> Unit)?,
+) {
+    if (avatar == null) {
+        ChatTitleText(title, line, isThread, onTitle, lineHint, onLine)
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
+        avatar()
+        ChatTitleText(title, line, isThread, onTitle, lineHint, onLine)
+    }
+}
+
+/** The project's or Persi's avatar beside the title, as the iPhone's title capsule draws it. */
+@Composable
+private fun ChatTitleAvatar(project: ProjectSummary?, title: String) {
+    val modifier = Modifier.testTag("chat.avatar")
+    if (project != null) ProjectSummaryAvatar(project, modifier, size = WeaveSize.titleTile) else ProjectAvatar(ProjectIcon.None, title, modifier, size = WeaveSize.titleTile)
+}
+
+@Composable
+private fun ChatTitleText(
     title: String,
     line: String,
     isThread: Boolean,

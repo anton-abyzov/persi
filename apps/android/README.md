@@ -122,6 +122,7 @@ Tests:
 - A cold start on live data opens Persi, or the chat and thread open last time, pushed over Home. A thread that no longer exists is forgotten. The router keeps the landing through rotation, so Home is not left again.
 - "New chat" opens Persi on the machine the phone talks to and focuses the composer once. Drawer search ranks threads by meaning (`sync/MeaningSearch.kt`), then asks the machines for matching content 350 ms after the last keystroke and drops stale answers (`FinderSearch`). The search field has a mic.
 - On a wide screen the column keeps the open thread's coordinator beside it, with its own sheet. There, a machine choice changes only the column. Settings > Appearance > "Coordinator beside threads" turns this off.
+- Persi's bell and sparkles icons draw as the Persi mark (`ui/components/PersiMark.kt`) in the drawer, search, the chat title, project settings and the icon picker; any other icon a Persi chose is its own. `PersiMarkGeometry.kt` is generated from the web's and the iPhone's numbers: `node apps/android/scripts/persi-mark-geometry.mjs` writes it from `scripts/brand/persi-glyph.mjs`, and `--check` fails when it is stale.
 - "Continue on another machine…" in a Persi chat copies the conversation to a new topic on another linked machine (`PersonalContinuationSheet`). The draft follows only if it did not change. The preview and a copy in flight live in the chat's view model, so they survive rotation.
 
 ## Thread status and groups
