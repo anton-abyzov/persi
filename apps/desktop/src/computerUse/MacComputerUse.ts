@@ -843,9 +843,11 @@ function resolveWindowCaptureContext(
 export async function runComputerUseAction(
   action: ComputerUseAction,
   onPermissionPrompt: (permission: MacPermission) => void,
+  beforeAction?: () => Promise<void>,
 ): Promise<ComputerUseActionResult> {
   const required = computerUsePermissionFor(action.kind);
   if (required !== undefined) await ensurePermission(required, onPermissionPrompt);
+  if (beforeAction !== undefined) await beforeAction();
   const permissions = await currentPermissions();
   const display = primaryDisplay();
 
@@ -979,6 +981,12 @@ export async function runComputerUseAction(
           frontmost = ax.frontmostApplication ?? undefined;
           delivery = "background_ax";
           break;
+        }
+        if (ax.reason === "ax-secure-text-field") {
+          backgroundFields.delete(sessionKey);
+          throw new ComputerUseInputError(
+            `This field in "${action.application ?? "the target app"}" is a secure password field. Only the owner types into password fields: ask them to enter it on this Mac, then take a fresh screenshot.`,
+          );
         }
         if (
           ax.reason === "ax-window-occluded" ||
@@ -1129,9 +1137,11 @@ export async function runComputerUseAction(
             break;
           }
           const reason =
-            ax.reason === "ax-set-uncertain" || ax.reason === "ax-selection-replaced"
-              ? `Background text input into "${action.application}" reported an uncertain or conflicting Accessibility write (${ax.reason}). Take a fresh screenshot to inspect the field before retrying.`
-              : `The previously selected field in "${action.application}" could not be updated in the background (${ax.reason ?? "ax-failed"}). Take a fresh screenshot and click the field again before typing.`;
+            ax.reason === "ax-secure-text-field"
+              ? `This field in "${action.application}" is a secure password field. Only the owner types into password fields: ask them to enter it on this Mac, then take a fresh screenshot.`
+              : ax.reason === "ax-set-uncertain" || ax.reason === "ax-selection-replaced"
+                ? `Background text input into "${action.application}" reported an uncertain or conflicting Accessibility write (${ax.reason}). Take a fresh screenshot to inspect the field before retrying.`
+                : `The previously selected field in "${action.application}" could not be updated in the background (${ax.reason ?? "ax-failed"}). Take a fresh screenshot and click the field again before typing.`;
           setBounded(backgroundFields, sessionKey, {
             status: "invalidated",
             application: action.application,

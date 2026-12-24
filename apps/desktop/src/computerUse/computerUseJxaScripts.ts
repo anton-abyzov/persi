@@ -1026,6 +1026,11 @@ function run(argv) {
   try {
     var roleAttr = copyStringAttr(el, "AXRole");
     var role = roleAttr.ok ? roleAttr.value : "";
+    var subroleAttr = copyStringAttr(el, "AXSubrole");
+    var subrole = subroleAttr.ok ? subroleAttr.value : "";
+    if (subrole === "AXSecureTextField") {
+      return JSON.stringify({ ok: false, reason: "ax-secure-text-field", role: role, frontmostApplication: frontName() });
+    }
     var winInfo = readElementWindowInfo(el, role);
     var elWinErr = verifyElementWindow(winInfo, req);
     if (elWinErr !== null) {

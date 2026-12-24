@@ -8,8 +8,8 @@ export const iphoneJa: PhraseCatalog = {
   "Ready to try": "試せます",
   "Needs Mac apps first": "先に Mac アプリを許可",
   "Open iPhone Mirroring": "iPhone ミラーリングを開く",
-  "Open iPhone Mirroring and enter your iPhone's passcode once.":
-    "iPhone ミラーリングを開き、iPhone のパスコードを一度入力します。",
+  "Open iPhone Mirroring. Apple may ask for your iPhone's passcode the first time. Persi never asks for it.":
+    "iPhone ミラーリングを開きます。初回は Apple が iPhone のパスコードを求めることがあります。Persi が求めることはありません。",
   "Allow Mac apps above.": "上で Mac アプリを許可します。",
   "Ask an agent, and approve the access card for iPhone Mirroring the first time.":
     "エージェントに頼み、初回は iPhone ミラーリングのアクセスカードを承認します。",
@@ -19,7 +19,8 @@ export const iphoneJa: PhraseCatalog = {
   'Tell the agent where to stop, for example "stop before Share and ask me".':
     "どこで止まるかをエージェントに伝えてください。たとえば「共有の前で止まって確認して」。",
   "One Mac and one iPhone at a time.": "同時に使えるのは Mac 1 台と iPhone 1 台です。",
-  "Not available in the EU.": "EU では利用できません。",
+  "Apple does not offer iPhone Mirroring in the EU.":
+    "Apple は EU で iPhone ミラーリングを提供していません。",
   "The iPhone's camera and microphone do not work while mirrored, Face ID included.":
     "ミラーリング中は iPhone のカメラとマイクは使えません。Face ID も含みます。",
   "It pauses after a while with no activity, and stops when the iPhone is unlocked.":

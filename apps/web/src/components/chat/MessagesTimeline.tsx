@@ -409,7 +409,7 @@ import { AccessRequestCard, accessAgentLabel } from "./AccessRequestCard";
 import { ThreadDecisionCard } from "./ThreadDecisionCard";
 import { CardAnswerLineText } from "./CardAnswerNote";
 import { resolvedCardAnswer } from "./cardAnswerLine";
-import { linkifyQuestionPaths } from "./questionCard.logic";
+import { QuestionMarkdown } from "./QuestionMarkdown";
 
 import { SkillChipIcon, SkillInlineText } from "./SkillInlineText";
 import * as DateTime from "effect/DateTime";
@@ -3881,8 +3881,8 @@ function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event"
         item={item}
         environmentId={ctx.activeThreadEnvironmentId}
         renderText={(text) => (
-          <ChatMarkdown
-            text={linkifyQuestionPaths(text)}
+          <QuestionMarkdown
+            text={text}
             cwd={ctx.markdownCwd}
             threadRef={ctx.threadRef ?? undefined}
             className="text-sm leading-snug text-foreground"

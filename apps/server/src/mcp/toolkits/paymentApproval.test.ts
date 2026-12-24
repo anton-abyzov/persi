@@ -30,6 +30,7 @@ describe("payment review", () => {
     };
     expect(paymentPage(page)).toEqual({
       site: page.origin,
+      signal: "control",
       amount: "Unknown",
       payee: "Unknown",
       unreadable: false,
@@ -39,6 +40,9 @@ describe("payment review", () => {
       unreadable: true,
     });
     expect(paymentPage(null)).toMatchObject({ unreadable: true });
+    // Only a fixed signal name leaves the page, never its wording.
+    expect(paymentPage({ ...page, signal: "field" })).toMatchObject({ signal: "field" });
+    expect(paymentPage({ ...page, signal: "Allow once" })).toMatchObject({ signal: "control" });
   });
   it("recognises fields and payment buttons without reading form values", () => {
     const probe = new Function("document", "location", "performance", "return " + PAYMENT_PROBE);
@@ -67,5 +71,85 @@ describe("payment review", () => {
     expect(check("Send", "name")).toBeNull();
     expect(check("Send", "cc-number")).toMatchObject({ amount: "$12.30", payee: "North Shop" });
     expect(check("Pay now", "")).toMatchObject({ site: "https://shop.test" });
+  });
+  // The page as the probe sees it: links and buttons with their attributes.
+  type Control = { tag: string; label: string; attributes?: Record<string, string> };
+  const probePage = (controls: ReadonlyArray<Control>, text = "", field = "") => {
+    const probe = new Function("document", "location", "performance", "return " + PAYMENT_PROBE);
+    const element = (tag: string, label: string, attributes: Record<string, string> = {}) => ({
+      tagName: tag,
+      innerText: label,
+      getAttribute: (key: string) => attributes[key] ?? null,
+    });
+    return paymentPage(
+      probe(
+        {
+          readyState: "complete",
+          body: { innerText: text },
+          querySelectorAll: (selector: string) =>
+            selector.startsWith("button")
+              ? controls.map((c) => element(c.tag, c.label, c.attributes))
+              : [
+                  element("INPUT", "", { name: "website" }),
+                  element("IFRAME", "", { title: "reCAPTCHA" }),
+                  ...(field ? [element("INPUT", "", { autocomplete: field })] : []),
+                ],
+        },
+        { origin: "https://terminaltrove.com", href: "https://terminaltrove.com/submit/" },
+        { timeOrigin: 1 },
+      ),
+    );
+  };
+  const stripe = "https://buy.stripe.com/7sY28rb0YbHp2bs8AtcAo02";
+  const upsell = { tag: "A", label: "Pay for the Express Lane", attributes: { href: stripe } };
+
+  it("does not treat a free form with a paid link to another site as a checkout", () => {
+    // Terminal Trove's submission page on December 24, 2026: a free form, two
+    // links to a Stripe payment page and a Submit button.
+    expect(
+      probePage(
+        [
+          { ...upsell, attributes: { href: stripe, target: "_blank", rel: "noopener" } },
+          upsell,
+          { tag: "BUTTON", label: "Submit" },
+          { tag: "A", label: "Submit a Tool", attributes: { href: "/submit/" } },
+        ],
+        "Submit a Tool\nTool name\nWebsite\nPay for the Express Lane",
+      ),
+    ).toBeNull();
+  });
+
+  it.each<[string, Control]>([
+    ["a pay button", { tag: "BUTTON", label: "Pay now" }],
+    ["a same-site pay link", { tag: "A", label: "Pay $12", attributes: { href: "/pay/12" } }],
+    ["a link with no destination", { tag: "A", label: "Pay now" }],
+    ["a script link", { tag: "A", label: "Pay now", attributes: { href: "javascript:pay()" } }],
+    [
+      "a link acting as a button",
+      { tag: "A", label: "Buy now", attributes: { href: stripe, role: "button" } },
+    ],
+    [
+      "a link with an inline handler",
+      { tag: "A", label: "Pay now", attributes: { href: stripe, onclick: "pay()" } },
+    ],
+    [
+      "a link that posts",
+      { tag: "A", label: "Subscribe now", attributes: { href: stripe, "data-method": "post" } },
+    ],
+    [
+      "a Turbo link that posts",
+      { tag: "A", label: "Purchase", attributes: { href: stripe, "data-turbo-method": "post" } },
+    ],
+    [
+      "a button inside the page beside an outside link",
+      { tag: "INPUT", label: "", attributes: { value: "Place order" } },
+    ],
+  ])("still holds %s", (_name, control) => {
+    expect(probePage([upsell, control])).toMatchObject({ signal: "control", unreadable: false });
+  });
+
+  it("still holds card fields and card text beside a link to another site", () => {
+    expect(probePage([upsell], "", "cc-number")).toMatchObject({ signal: "field" });
+    expect(probePage([upsell], "Card number\nExpiry")).toMatchObject({ signal: "text" });
   });
 });

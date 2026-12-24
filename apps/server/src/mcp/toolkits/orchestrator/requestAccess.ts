@@ -168,12 +168,20 @@ export const requestAccess = (
       timeoutMs: input.timeoutMs,
       clientRequestId: input.clientRequestId,
     });
+    const note =
+      result.status !== "allowed"
+        ? undefined
+        : !result.asked
+          ? result.byFullAccess === true
+            ? "Allowed by this thread's Full access, with no card. Nothing was saved: if the thread leaves Full access, the user is asked again."
+            : "Everything you asked for was already allowed."
+          : result.byFullAccess === true
+            ? "Ordinary apps covered by this thread's Full access were allowed without a card and were not saved; the scope applies only to the subjects shown on the card."
+            : undefined;
     return {
       status: result.status,
       ...(result.status === "allowed" && result.scope !== undefined ? { scope: result.scope } : {}),
       allowed: result.status === "allowed" ? names : [],
-      ...(result.status === "allowed" && !result.asked
-        ? { note: "Everything you asked for was already allowed." }
-        : {}),
+      ...(note === undefined ? {} : { note }),
     } satisfies OrchestratorMcpRequestAccessResult;
   });
