@@ -144,6 +144,15 @@ class ComposerDrafts(
     private var dirty = false
     private var generation = 0
 
+    /** The saved drafts are being read. Nothing is written until they are merged, or the file would lose them. */
+    private var restoring = false
+
+    /** Chats edited while [restoring]: what was typed or cleared there wins over the saved text. */
+    private val touched = HashSet<ChatTarget>()
+
+    /** Machines removed while [restoring]: their saved drafts are not brought back. */
+    private val forgotten = HashSet<String>()
+
     /** Reads and writes run here in the order they were asked for, so an older save never lands last. */
     private val disk: CoroutineDispatcher = io.limitedParallelism(1)
 
@@ -194,8 +203,45 @@ class ComposerDrafts(
             mutable.value = emptyMap()
             recent = emptyList()
             persisting = persist && store != null
+            restoring = persisting && scope != null
+            touched.clear()
+            forgotten.clear()
         }
         if (persisting) restore()
+    }
+
+    /**
+     * Forgets every draft, in memory and on disk, also while sample data is shown: signing out or
+     * deleting the account must not leave pasted text behind for the next person.
+     */
+    fun clearAll() {
+        pendingSave?.cancel()
+        synchronized(this) {
+            generation++
+            mutable.value = emptyMap()
+            recent = emptyList()
+            restoring = false
+            touched.clear()
+            forgotten.clear()
+            dirty = false
+        }
+        val store = store ?: return
+        val scope = scope ?: return store.save(emptyMap())
+        scope.launch(disk + NonCancellable) { store.save(emptyMap()) }
+    }
+
+    /** Forgets the drafts of machines removed from this phone and writes the change now. */
+    fun removeMachines(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        synchronized(this) {
+            if (restoring) {
+                forgotten += ids
+                // The file may hold their drafts: write it once the restore is done.
+                dirty = true
+            }
+        }
+        for (target in mutable.value.keys.filter { it.environmentId in ids }) update(target) { ChatDraft() }
+        flush()
     }
 
     /**
@@ -217,17 +263,26 @@ class ComposerDrafts(
         val started = generation
         val load: suspend () -> Unit = {
             val saved = withContext(disk) { store.load() }
-            synchronized(this) {
+            val held = synchronized(this) {
                 if (started == generation && persisting) {
-                    // Words typed before the file was read win over the saved ones.
+                    // Words typed or cleared before the file was read win over the saved ones.
+                    fun kept(target: ChatTarget) = target !in touched && target.environmentId !in forgotten
                     var map = mutable.value
                     for ((target, text) in saved.drafts) {
-                        if ((map[target]?.text ?: "").isEmpty()) map = map + (target to (map[target] ?: ChatDraft()).copy(text = text))
+                        if (kept(target) && (map[target]?.text ?: "").isEmpty()) map = map + (target to (map[target] ?: ChatDraft()).copy(text = text))
                     }
                     mutable.value = map
-                    recent = recent + saved.recent.filter { it !in recent }
+                    recent = recent + saved.recent.filter { it !in recent && kept(it) && it in map }
+                    restoring = false
+                    touched.clear()
+                    forgotten.clear()
+                    dirty
+                } else {
+                    false
                 }
             }
+            // What changed meanwhile was held back; write it now with the saved drafts.
+            if (held) saveSoon()
         }
         val scope = scope
         if (scope == null) runBlocking { load() } else scope.launch { load() }
@@ -239,6 +294,7 @@ class ComposerDrafts(
             recent = recent.filter { it != target }
             if (text.isNotEmpty()) recent = listOf(target) + recent
             dirty = true
+            if (restoring) touched += target
         }
         pendingSave?.cancel()
         val scope = scope ?: return saveSoon()
@@ -255,6 +311,8 @@ class ComposerDrafts(
     private fun saveSoon() {
         val store = store ?: return
         val (texts, order) = synchronized(this) {
+            // Writing before the saved drafts are merged would drop them; the restore writes instead.
+            if (restoring) return
             dirty = false
             mutable.value.mapValues { it.value.text }.filterValues { it.isNotEmpty() } to recent
         }
