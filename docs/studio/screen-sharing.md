@@ -278,6 +278,9 @@ on the display, but not who is connected. After you sign in, nothing is shown un
   password prompt, as it could without Persi. It can also press Stop or Deny.
 - **GNOME's overview covers the banner.** The banner sits above ordinary and full-screen windows, but
   while the overview is open GNOME hides it. The session goes on.
+- **A desktop that is very slow to start.** Pictures and input wait until the banner is drawn and the
+  desktop has had 1.5 seconds to show it. Persi does not look for the banner on the screen itself, so
+  a desktop that takes longer than that can be shown for a moment before the banner appears.
 - **A person who approves without reading**, as on a Mac.
 
 ### After an update, and how to undo it

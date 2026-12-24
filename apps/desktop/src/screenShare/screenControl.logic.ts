@@ -502,6 +502,8 @@ export interface ScreenControlConfig {
 export interface ScreenControlUnlockResult {
   readonly ok: boolean;
   readonly reason?: UnlockReason;
+  /** 2018, Linux, with `unavailable`: the whole machine takes no password for this long. */
+  readonly pauseMs?: number;
 }
 
 /** 1958: the helper's own lock reading. `screenLocked` null: the session could not be read. */
@@ -639,6 +641,7 @@ export const parseHelperLine = (
       readonly t: typeof SCREEN_CONTROL_LOCK.unlock;
       readonly ok: boolean;
       readonly reason?: UnlockReason;
+      readonly pauseMs?: number;
     }
   | { readonly t: "relocked"; readonly ok: boolean }
   | { readonly t: "left_unlocked" }
@@ -707,6 +710,11 @@ export const parseHelperLine = (
       ok: message.ok,
       ...(typeof message.reason === "string" && Object.hasOwn(UNLOCK_REASONS, message.reason)
         ? { reason: message.reason as UnlockReason }
+        : {}),
+      ...(message.reason === "unavailable" &&
+      Number.isSafeInteger(message.pauseMs) &&
+      (message.pauseMs as number) > 0
+        ? { pauseMs: message.pauseMs as number }
         : {}),
     };
   if (message.t === "relocked" && typeof message.ok === "boolean")

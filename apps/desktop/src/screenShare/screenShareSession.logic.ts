@@ -372,7 +372,7 @@ export class ScreenShareSessions {
   /** A message from the viewer of `sid`, as the server passed it on. */
   received(sid: string, payload: Uint8Array): void {
     const session = this.session;
-    if (session === null || session.sid !== sid || payload.length === 0) return;
+    if (session === null || session.sid !== sid || session.closing || payload.length === 0) return;
     // Counted before the payload is kept: a viewer over the budget ends its session, and what
     // it queued is let go of, not opened.
     if (
@@ -404,14 +404,22 @@ export class ScreenShareSessions {
       if (this.session !== session) {
         session.inboxQueue.length = 0;
         session.inboxBytes = 0;
-      }
+      } else if (session.closing) this.end(session, "viewer_ended");
     }
   }
 
   /** The viewer's socket closed, or the server ended it with a reason of its own. */
   closed(sid: string, reason?: ScreenShareEndReason): void {
     const session = this.session;
-    if (session !== null && session.sid === sid) this.end(session, reason ?? "viewer_ended");
+    if (session === null || session.sid !== sid) return;
+    if (reason !== undefined || session.phase !== "live" || !session.inboxRunning)
+      return this.end(session, reason ?? "viewer_ended");
+    // Its last record, which may say to leave the machine unlocked, is still being opened. Nothing
+    // else is done for this viewer: no look, no input, and what it held is let go.
+    session.closing = true;
+    session.cancelTick?.();
+    delete session.cancelTick;
+    this.releaseHeld(session);
   }
 
   /** The server went away: every session it carried is over. */
@@ -634,6 +642,7 @@ export class ScreenShareSessions {
       const record = await session.opener.open(body);
       try {
         if (this.session !== session) return;
+        if (session.closing && record.type !== SCREEN_SHARE_RECORD.end) return;
         if (record.type === SCREEN_SHARE_RECORD.unlock)
           return this.lock.unlock(session, record.data);
         return this.record(session, record.type, record.data);
@@ -892,7 +901,7 @@ export class ScreenShareSessions {
 
   /** One turn of the frame loop, then the next one soon while the picture changes. */
   private tick(session: Session): void {
-    if (this.session !== session || session.phase !== "live") return;
+    if (this.session !== session || session.phase !== "live" || session.closing) return;
     if (this.deps.now() - session.lastHeard > SCREEN_SHARE_SILENCE_MS)
       return this.end(session, "viewer_silent");
     if (
@@ -927,7 +936,7 @@ export class ScreenShareSessions {
     if (wait > 0 || session.unconfirmed !== null || session.grabbing) return;
     void this.track(
       grabSessionFrame(session, this.lookDeps(session), now, {
-        current: () => this.session === session && session.phase === "live",
+        current: () => this.session === session && session.phase === "live" && !session.closing,
         allowLock: () => this.lock.pictureAllowed(session),
         locked: (picture) => this.showLocked(session, picture),
         desktop: () => {
@@ -1597,7 +1606,7 @@ export class ScreenShareSessions {
 
   /** The next look in `ms` at the latest: sooner than its timer, never later. */
   private lookSoon(session: Session, ms: number): void {
-    if (this.session !== session || session.phase !== "live") return;
+    if (this.session !== session || session.phase !== "live" || session.closing) return;
     const at = this.deps.now() + ms;
     if (session.nextTickAt !== undefined && session.nextTickAt <= at) return;
     session.cancelTick?.();

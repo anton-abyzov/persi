@@ -11,7 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 const mocks = vi.hoisted(() => ({
   listeners: [] as Array<(event: unknown, message: unknown) => void>,
   windows: [] as Array<unknown>,
-  displayAdded: null as ((event: unknown, display: unknown) => void) | null,
+  displays: [] as Array<unknown>,
+  heard: {} as Record<string, () => void>,
 }));
 
 vi.mock("node:fs", () => ({ existsSync: () => true }));
@@ -22,10 +23,10 @@ vi.mock("electron", () => ({
     removeListener: () => {},
   },
   screen: {
-    getAllDisplays: () => [{ id: 1, workArea: { x: 0, y: 0, width: 1512, height: 944 } }],
+    getAllDisplays: () => mocks.displays,
     getPrimaryDisplay: () => ({ id: 1, workArea: { x: 0, y: 0, width: 1512, height: 944 } }),
-    on: (_name: string, listener: (event: unknown, display: unknown) => void) => {
-      mocks.displayAdded = listener;
+    on: (name: string, listener: () => void) => {
+      mocks.heard[name] = listener;
     },
     removeListener: () => {},
   },
@@ -71,6 +72,15 @@ import {
   SCREEN_SHARE_CONTROL_PROMPT_SIZE,
   SCREEN_SHARE_PROMPT_SIZE,
 } from "./screenShareWindows.logic.ts";
+
+const display = (id: number, x: number, width: number) => ({
+  id,
+  bounds: { x, y: 0, width, height: 982 },
+  workArea: { x, y: 0, width, height: 944 },
+});
+beforeEach(() => {
+  mocks.displays = [display(1, 0, 1512)];
+});
 
 type FakeWindow = NodeEvents.EventEmitter & {
   webContents: { mainFrame: unknown };
@@ -191,7 +201,8 @@ describe("banner readiness", () => {
     windows.showBanner({ ...view, controlling: true });
     // The same session's old banner covers its display meanwhile.
     expect(windows.ready()).toBe(true);
-    mocks.displayAdded?.({}, { id: 2, workArea: { x: 1512, y: 0, width: 2560, height: 1440 } });
+    mocks.displays.push(display(2, 1512, 2560));
+    mocks.heard["display-added"]?.();
     expect(windows.ready()).toBe(false);
     say(mocks.windows[1] as FakeWindow, "ready");
     expect(windows.ready()).toBe(false);
@@ -219,12 +230,54 @@ describe("banners for displays known elsewhere first (2018)", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(ready).toBeUndefined();
     expect(windows.ready()).toBe(false);
-    mocks.displayAdded?.({}, { id: 2, workArea: { x: 1512, y: 0, width: 2560, height: 1440 } });
+    mocks.displays.push(display(2, 1512, 2560));
+    mocks.heard["display-added"]?.();
     say(mocks.windows[1] as FakeWindow, "ready");
     await vi.advanceTimersByTimeAsync(0);
     expect(ready).toBe(true);
     windows.dispose();
     vi.useRealTimers();
+  });
+});
+
+describe("displays that mirror each other (2018)", () => {
+  let windows: ScreenShareWindows;
+  beforeEach(() => {
+    mocks.listeners.length = 0;
+    mocks.windows.length = 0;
+    windows = new ScreenShareWindows("/preload.js", {
+      answer: () => {},
+      stop: () => {},
+      bannerLost: () => {},
+    });
+  });
+  afterEach(() => windows.dispose());
+
+  it("share one banner on the narrower, and get their own once they are apart", () => {
+    mocks.displays = [display(1, 0, 3840), display(2, 0, 1920)];
+    windows.showBanner(view, 1);
+    expect(mocks.windows).toHaveLength(1);
+    expect((mocks.windows[0] as { options: { x: number } }).options.x).toBeLessThan(960);
+    say(mocks.windows[0] as FakeWindow, "ready");
+    expect(windows.ready()).toBe(true);
+    // The service hears that they are apart before Electron does.
+    windows.showBanner(view, 2);
+    say(mocks.windows[1] as FakeWindow, "ready");
+    expect(windows.ready()).toBe(false);
+    mocks.displays = [display(1, 0, 3840), display(2, 3840, 1920)];
+    mocks.heard["display-metrics-changed"]?.();
+    expect(mocks.windows).toHaveLength(3);
+    say(mocks.windows[2] as FakeWindow, "ready");
+    expect(windows.ready()).toBe(true);
+  });
+
+  it("a new main display that moves the first one still gets a banner", () => {
+    windows.showBanner(view);
+    say(mocks.windows[0] as FakeWindow, "ready");
+    mocks.displays = [display(1, 2560, 1512), display(2, 0, 2560)];
+    mocks.heard["display-added"]?.();
+    expect(mocks.windows).toHaveLength(2);
+    expect(windows.ready()).toBe(false);
   });
 });
 

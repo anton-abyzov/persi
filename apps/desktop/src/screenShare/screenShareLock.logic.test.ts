@@ -234,6 +234,63 @@ describe("lock-screen control", () => {
     expect(r.control.configs.at(-1)).toMatchObject({ lockScreen: true });
   });
 
+  it.each([true, false])(
+    "reads the viewer's last word when its socket closes right after it (leave unlocked: %s)",
+    async (leaveUnlocked) => {
+      const { r, v, succeed } = await start();
+      await succeed();
+      await r.advance(1000);
+      const posted = r.control.posted.flat().length;
+      // Sealed first, so all of it is there when the close comes.
+      const seal = (type: number, body: unknown) =>
+        v.sealer.seal(type, new TextEncoder().encode(JSON.stringify(body)));
+      const records = [
+        await seal(R.input, { displayId: "1", events: [key] }),
+        await seal(R.end, { leaveUnlocked }),
+      ];
+      for (const record of records)
+        r.sessions.received(v.sid, new Uint8Array([SCREEN_SHARE_WIRE.sealed, ...record]));
+      r.sessions.closed(v.sid);
+      await r.sessions.idle();
+      expect(r.closes.at(-1)).toEqual({ sid: v.sid, reason: "viewer_ended" });
+      expect(r.control.leaves).toBe(leaveUnlocked ? 1 : 0);
+      expect(r.control.posted.flat()).toHaveLength(posted);
+      await r.advance(45_000);
+      expect(r.control.relocks).toBe(leaveUnlocked ? 0 : 1);
+    },
+  );
+
+  it("a stop at the machine is not undone by a last word still being read", async () => {
+    const { r, v, succeed } = await start();
+    await succeed();
+    await r.advance(1000);
+    await duringReply({ r, v }, R.end, { leaveUnlocked: true });
+    r.sessions.closed(v.sid);
+    r.sessions.disconnected();
+    await r.sessions.idle();
+    expect(r.closes.at(-1)).toMatchObject({ reason: "no_host" });
+    expect(r.control.leaves).toBe(0);
+    await r.advance(45_000);
+    expect(r.control.relocks).toBe(1);
+  });
+
+  it("shows a pause of the whole machine to a device that made no mistake, and ends it", async () => {
+    const { r, v, submit } = await start();
+    r.control.result = { ok: false, reason: "unavailable", pauseMs: 60_000 };
+    await submit();
+    const until = r.now() + 60_000;
+    await v.drain();
+    expect(v.states.at(-1)).toMatchObject({ lockScreen: { state: "paused", pausedUntil: until } });
+    expect(v.states.at(-1)).not.toHaveProperty("lockScreen.failure");
+    await r.advance(30_000);
+    await v.tell(R.frameReceived, { seq: 0 });
+    await submit();
+    expect(r.control.unlocks).toHaveLength(1);
+    await r.advance(30_000);
+    await v.drain();
+    expect(v.states.at(-1)).toMatchObject({ lockScreen: { state: "locked" } });
+  });
+
   it("arms on a plain-key unlock and restores the banner before the first desktop frame", async () => {
     const { r, v, input } = await start();
     await input({ ...key, code: "NumpadEnter" });
