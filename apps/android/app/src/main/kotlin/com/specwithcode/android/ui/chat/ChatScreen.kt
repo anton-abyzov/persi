@@ -565,6 +565,16 @@ fun ChatScreen(
                     hardwareKeyboard = hardwareKeyboard,
                     grantsFocus = { isEmpty -> focusIsFresh() && ComposerFocusPolicy.grants(focusReason, isEmpty, wideScreen, hardwareKeyboard) },
                     focusesOnOpen = ComposerFocusPolicy.focusesOnOpen(hardwareKeyboard, inColumn, threadBeside),
+                    placeholder = ComposerRules.placeholder(
+                        viewModel.target,
+                        ui.showsRunning,
+                        besideCoordinator = inColumn,
+                        coordinatorChoices = (viewModel.target as? ChatTarget.Project)?.let { t ->
+                            state.project(t.project)?.let { com.specwithcode.sync.CoordinatorSwitcher.choices(it.members, t.project).size }
+                        } ?: 0,
+                        machine = chat.machineLabel,
+                        sidebarVisible = LocalSidebarVisible.current,
+                    ),
                     ui = ui,
                     onDraft = { text, edit -> viewModel.setDraft(text, edit) },
                     onSend = {
@@ -1033,6 +1043,8 @@ fun Composer(
     hardwareKeyboard: Boolean = false,
     /** A hardware keyboard focuses the field as the chat comes on screen ([ComposerFocusPolicy.focusesOnOpen]). */
     focusesOnOpen: Boolean = false,
+    /** The field's hint; null uses the chat's own ([ChatUi.composerHint]). */
+    placeholder: String? = null,
     /** Whether the request is granted, once it is known whether the conversation is empty (null: not known). */
     grantsFocus: (isEmpty: Boolean?) -> Boolean = { true },
 ) {
@@ -1198,7 +1210,7 @@ fun Composer(
                         true
                     }
                     .testTag("composer.input"),
-                placeholder = { Text(if (ui.isDictating) "Listening…" else ui.composerHint) },
+                placeholder = { Text(placeholder ?: ui.composerHint) },
                 // Typing stays on while sending is blocked: turning the field off would close the
                 // keyboard and cut dictation off mid-sentence.
                 enabled = chat.loadError == null,

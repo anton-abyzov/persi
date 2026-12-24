@@ -251,11 +251,24 @@ internal object ComposerRules {
     /** Whether the mic keeps the main slot as dictation starts or stops: only one begun there. */
     fun micHeld(listening: Boolean, micIsMain: Boolean): Boolean = listening && micIsMain
 
-    /** "Queue a message…" while a run works; otherwise what this kind of chat is for. */
-    fun placeholder(target: ChatTarget?, running: Boolean): String = when {
+    /**
+     * "Queue a message…" while a run works; otherwise what this kind of chat is for, as the
+     * iPhone's `ChatView.placeholder`. A coordinator in the column beside a thread, with more than
+     * one machine to choose from, says whose it is; a thread beside the sidebar names where it works.
+     */
+    fun placeholder(
+        target: ChatTarget?,
+        running: Boolean,
+        besideCoordinator: Boolean = false,
+        coordinatorChoices: Int = 0,
+        machine: String = "",
+        sidebarVisible: Boolean = false,
+    ): String = when {
         running -> "Queue a message…"
         target is ChatTarget.Aide -> "Ask Persi anything…"
-        target is ChatTarget.Project -> "Message the coordinator…"
+        target is ChatTarget.Project ->
+            if (besideCoordinator && coordinatorChoices > 1 && machine.isNotEmpty()) "Message the coordinator on $machine…" else "Message the coordinator…"
+        target is ChatTarget.Thread && sidebarVisible && machine.isNotEmpty() -> "Work on $machine"
         else -> "Message…"
     }
 

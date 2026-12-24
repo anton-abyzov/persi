@@ -6,6 +6,9 @@ import com.specwithcode.android.ui.chat.ComposerFocusReason
 import com.specwithcode.android.ui.chat.ComposerKey
 import com.specwithcode.android.ui.chat.ComposerKeyAction
 import com.specwithcode.android.ui.chat.ComposerRules
+import com.specwithcode.sync.ChatTarget
+import com.specwithcode.sync.ProjectRef
+import com.specwithcode.sync.ThreadRef
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -104,5 +107,21 @@ class ComposerIntentTest {
         assertFalse(ComposerFocusPolicy.resignsOnNavigation(hardwareKeyboard = true))
         assertTrue(ComposerFocusPolicy.resignsOnDisconnect(hasDraft = false))
         assertFalse(ComposerFocusPolicy.resignsOnDisconnect(hasDraft = true))
+    }
+
+    /** As the iPhone's `ChatView.placeholder`: the coordinator beside a thread and a thread beside the sidebar name the machine. */
+    @Test fun thePlaceholderNamesTheMachineWhereThatHelps() {
+        val project = ChatTarget.Project(ProjectRef("m", "p"))
+        val thread = ChatTarget.Thread(ThreadRef("m", "t"))
+        assertEquals("Ask Persi anything…", ComposerRules.placeholder(ChatTarget.Aide(ProjectRef("m", "p")), running = false))
+        assertEquals("Message the coordinator…", ComposerRules.placeholder(project, running = false))
+        assertEquals("Message the coordinator on M4…", ComposerRules.placeholder(project, false, besideCoordinator = true, coordinatorChoices = 2, machine = "M4"))
+        assertEquals("Message the coordinator…", ComposerRules.placeholder(project, false, besideCoordinator = true, coordinatorChoices = 1, machine = "M4"), "one machine needs no name")
+        assertEquals("Message the coordinator…", ComposerRules.placeholder(project, false, besideCoordinator = false, coordinatorChoices = 2, machine = "M4"))
+        assertEquals("Message the coordinator…", ComposerRules.placeholder(project, false, besideCoordinator = true, coordinatorChoices = 2, machine = ""))
+        assertEquals("Work on M4", ComposerRules.placeholder(thread, false, machine = "M4", sidebarVisible = true))
+        assertEquals("Message…", ComposerRules.placeholder(thread, false, machine = "M4", sidebarVisible = false))
+        assertEquals("Message…", ComposerRules.placeholder(thread, false, machine = "", sidebarVisible = true))
+        assertEquals("Queue a message…", ComposerRules.placeholder(thread, true, machine = "M4", sidebarVisible = true))
     }
 }
