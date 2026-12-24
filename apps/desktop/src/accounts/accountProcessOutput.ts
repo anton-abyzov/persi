@@ -31,6 +31,11 @@ const REDACT_CHUNK = 8_192;
 // read through a pipe is rarely coloured, so little is lost.
 // oxlint-disable-next-line no-control-regex -- Control characters are what is matched.
 const CONTROLS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/u;
+const CONTROL_BYTES = new RegExp(CONTROLS.source, "gu");
+// Formatting must not turn an opening quote into an apostrophe or break a scheme.
+// Only inspect this text for context. The original line and this version stay hidden.
+const terminalSyntax = (line: string) =>
+  NodeUtil.stripVTControlCharacters(line).replace(CONTROL_BYTES, "");
 // The shared redactor reads up to eight blanks between an authorization scheme and its
 // value; a logger that pads the scheme to a column writes more.
 const PADDED_SCHEME = /\b(Bearer|Basic|token)\s+/giu;
@@ -54,7 +59,7 @@ interface RedactState {
 
 // The shared redactor unescapes quotes before matching values. An escaped delimiter
 // could end a match too soon, even in a complete string. Hide the entire string instead.
-function ambiguousQuotes(line: string, state: RedactState): boolean {
+function ambiguousQuotes(line: string, state: RedactState, discarded = false): boolean {
   let hide = state.quote !== null;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
@@ -65,7 +70,7 @@ function ambiguousQuotes(line: string, state: RedactState): boolean {
       state.escaped = true;
     } else if (state.quote !== null) {
       if (c === state.quote) state.quote = null;
-    } else if (c === '"' || (c === "'" && (i === 0 || !/\w/u.test(line[i - 1] ?? "")))) {
+    } else if (c === '"' || (c === "'" && (discarded || !/\w/u.test(line[i - 1] ?? "")))) {
       state.quote = c;
     }
   }
@@ -94,21 +99,19 @@ const redact = (input: string, homeDir: string | null, state: RedactState): stri
     const controls = CONTROLS.test(line);
     const split = /^[:=]/u.test(trimmed);
     const valueOfName = state.afterFieldName || split;
-    // Only use the terminal's plain text to detect an empty line or a scheme.
-    // Never emit it. A hidden line can itself introduce another value.
+    const syntax = controls ? terminalSyntax(line) : line;
+    // A hidden line can itself introduce another value.
     if (controls) {
-      const plain = NodeUtil.stripVTControlCharacters(trimmed).trim();
+      const plain = syntax.trim();
       state.afterFieldName =
-        /[:=]/u.test(line) ||
-        SCHEME_END.test(plain) ||
-        (valueOfName && (plain === "" || CONTROLS.test(plain)));
+        /[:=]/u.test(line) || SCHEME_END.test(plain) || (valueOfName && plain === "");
     } else {
       state.afterFieldName =
         (/[:=]$/u.test(trimmed) &&
           (split || line.length >= REDACT_CHUNK || SENSITIVE.test(line))) ||
         SCHEME_END.test(trimmed);
     }
-    const ambiguous = ambiguousQuotes(line, state);
+    const ambiguous = ambiguousQuotes(syntax, state);
     state.escaped = false;
     if (line.length >= REDACT_CHUNK) {
       out += `[line of ${line.length} characters hidden]\n`;
@@ -196,7 +199,9 @@ export function makeAccountProcessOutput(input: {
     // to recognize a trailing separator or "Bearer" across arbitrary pipe boundaries.
     let cutSuffix: string | null = null;
     const observeCut = (part: string) => {
-      ambiguousQuotes(part, redactState);
+      // Formatting itself can straddle a cut. A quote after a partial escape
+      // sequence might open a value even if the previous character is a letter.
+      ambiguousQuotes(terminalSyntax(part), redactState, true);
       redactState.afterFieldName ||= CONTROLS.test(part);
       cutSuffix = ((cutSuffix ?? "") + part).trimEnd().slice(-8);
     };
@@ -265,7 +270,7 @@ export function makeAccountProcessOutput(input: {
           dropped += text.length;
           // A dropped chunk can open or close a multi-line quoted value. Track the
           // delimiters without retaining the chunk or passing it to the redactor.
-          ambiguousQuotes(text, redactState);
+          ambiguousQuotes(terminalSyntax(text), redactState, true);
           redactState.afterFieldName = true;
           cutSuffix = text.endsWith("\n") ? null : "";
         } else {

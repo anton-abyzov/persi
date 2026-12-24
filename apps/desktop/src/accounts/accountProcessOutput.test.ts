@@ -444,6 +444,10 @@ describe("an account process's error output", () => {
     ['password="'.padEnd(63, "a") + "\\", '"x\nprivate_marker99\nend"\nlast\n'],
     ['password="'.padEnd(64, "a") + "\n", 'one\nprivate_marker99\nend"\nlast\n'],
     ["loading\u001b[2K\u001b[1GBearer\n", "private_marker99\nlast\n"],
+    ["password=\u001b[31m'first\n", "one\nprivate_marker99'\nlast\n"],
+    ["Bearer\u0007\n", "private_marker99\nlast\n"],
+    ["password=".padStart(61, " ") + "\u001b[3", "1m'first\none\nprivate_marker99'\nlast\n"],
+    ["password=\u001b[31m'first".padEnd(64, "x") + "\n", "one\nprivate_marker99'\nlast\n"],
   ])("preserves quoting and scheme context across discarded output (%#)", (first, second) => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
     dirs.push(dir);
