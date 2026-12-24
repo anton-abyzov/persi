@@ -11,6 +11,9 @@ import com.specwithcode.transport.MachineRegistry
 import com.specwithcode.transport.MachineRoute
 import com.specwithcode.transport.PairingLink
 import com.specwithcode.transport.RetryPolicy
+import com.specwithcode.wire.ReplyVoiceEdit
+import com.specwithcode.wire.ReplyVoiceSettings
+import com.specwithcode.wire.VoiceTranscribeRequest
 import com.specwithcode.wire.WireJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -688,6 +691,62 @@ class LiveEngineTest {
             WireJson.parseToJsonElement("""{"patch":{"defaultRuntimeMode":"approval-required"}}"""),
             payloads("server.updateSettings").single(),
         )
+    }
+
+    /** `voice.status` on the machine: an answer, a refusal that reads as unavailable, and no machine at all. */
+    @Test
+    fun voiceStatusIsAnsweredFailedOrUnreached() = runBlocking {
+        values["voice.status"] = TestData.text("voice.status.result.json")
+        val (live, model) = start()
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.status == MachineStatus.Connected } }
+        val answered = assertIs<VoiceStatusAnswer.Answered>(live.voiceStatus("env-1"))
+        assertTrue(answered.status.liveKeySaved)
+        answers["voice.status"] = """{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"_tag":"VoiceConverseError","reason":"no-live-key","message":"No key."}}]}"""
+        assertEquals(VoiceStatusAnswer.Failed, live.voiceStatus("env-1"))
+        assertEquals(VoiceStatusAnswer.None, live.voiceStatus("env-unknown"))
+    }
+
+    /** The computer reads a reply aloud only when its reply voice is ElevenLabs with a key saved (1707). */
+    @Test
+    fun aReplyIsSynthesizedOnlyInTheComputersOwnVoice() = runBlocking {
+        answers["server.getSettings"] = success("""{"voice":{"provider":"system","elevenLabsApiKey":"••••••"}}""")
+        values["voice.synthesize"] = """{"audio":"SUQz"}"""
+        val (live, model) = start()
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.status == MachineStatus.Connected } }
+        assertNull(live.synthesizeReply("Done.", "env-1"))
+        assertTrue(payloads("voice.synthesize").isEmpty())
+        answers["server.getSettings"] = success("""{"voice":{"provider":"elevenlabs","elevenLabsVoiceId":"v1","elevenLabsApiKey":"••••••"}}""")
+        val audio = live.synthesizeReply("Done.", "env-1")
+        assertEquals("ID3", audio?.decodeToString())
+        assertEquals(WireJson.parseToJsonElement("""{"text":"Done."}"""), payloads("voice.synthesize").single())
+    }
+
+    @Test
+    fun oneUtteranceGoesToScribeAsBase64Pcm() = runBlocking {
+        values["voice.transcribe"] = """{"text":"Ship it","language":"en"}"""
+        val (live, model) = start()
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.status == MachineStatus.Connected } }
+        val heard = live.transcribe(VoiceTranscribeRequest(byteArrayOf(1, 2, 3), "en"), "env-1")
+        assertEquals("Ship it", heard)
+        assertEquals(WireJson.parseToJsonElement("""{"pcm":"AQID","language":"en"}"""), payloads("voice.transcribe").single())
+    }
+
+    /** Each reply-voice edit goes alone: a voice change never carries a key typed earlier. */
+    @Test
+    fun theReplyVoiceIsReadAndSavedOneFieldAtATime() = runBlocking {
+        answers["server.getSettings"] = success("""{"voice":{"provider":"elevenlabs","elevenLabsVoiceId":"v1","elevenLabsApiKey":"••••••"}}""")
+        updatedSettings = """{"voice":{"provider":"elevenlabs","elevenLabsVoiceId":"v2","elevenLabsApiKey":"••••••"}}"""
+        val (live, model) = start()
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.status == MachineStatus.Connected } }
+        assertEquals(ReplyVoiceSettings("elevenlabs", "v1", true), live.loadReplyVoice("env-1"))
+        assertEquals("v2", live.saveReplyVoice(ReplyVoiceEdit.Voice("v2"), "env-1").elevenLabsVoiceId)
+        assertEquals(
+            WireJson.parseToJsonElement("""{"patch":{"voice":{"elevenLabsVoiceId":"v2"}}}"""),
+            payloads("server.updateSettings").single(),
+        )
+        updatedSettings = """{"defaultRuntimeMode":"auto-accept-edits"}"""
+        val refused = runCatching { live.saveReplyVoice(ReplyVoiceEdit.Key("sk-test"), "env-1") }.exceptionOrNull()
+        assertEquals(ReplyVoiceText.updateFailed("M4"), refused?.message)
     }
 
     @Test

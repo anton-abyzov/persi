@@ -220,6 +220,30 @@ interface AppEngine {
     suspend fun analyzeRecording(data: ByteArray, mime: String, target: ChatTarget, consent: Boolean): RecordingAnalysis =
         throw SyncError.SendBlocked("Recorded memos can't be sent from this connection.")
 
+    // Voice (1690, 1886). Each call names the computer it goes to: the voice machine
+    // ([VoiceMachinePicker]) or the seat that received the question ([EnginePersiLink]).
+
+    /** `voice.status` on one computer: what it can do for this phone's voice now. */
+    suspend fun voiceStatus(environmentId: String): VoiceStatusAnswer = VoiceStatusAnswer.None
+
+    /**
+     * The computer's ElevenLabs reading of [text] as MP3 (`voice.synthesize`), or null when it
+     * reads replies in no voice of its own ([ComputerVoice.uses]). Throws when a call fails;
+     * [ComputerVoiceSpeaker] then reads the reply in the system voice.
+     */
+    suspend fun synthesizeReply(text: String, environmentId: String): ByteArray? = null
+
+    /** One utterance to the computer's ElevenLabs Scribe (`voice.transcribe`): the words it heard. */
+    suspend fun transcribe(request: com.specwithcode.wire.VoiceTranscribeRequest, environmentId: String): String? = null
+
+    /** The computer's reply voice (`ServerSettings.voice`). */
+    suspend fun loadReplyVoice(machineId: String): com.specwithcode.wire.ReplyVoiceSettings =
+        throw SyncError.SendBlocked(ReplyVoiceText.readFailed(""))
+
+    /** Saves one reply-voice field on the computer and returns what it saved. */
+    suspend fun saveReplyVoice(edit: com.specwithcode.wire.ReplyVoiceEdit, machineId: String): com.specwithcode.wire.ReplyVoiceSettings =
+        throw SyncError.SendBlocked(ReplyVoiceText.updateFailed(""))
+
     /**
      * Reads the machine's model catalog again, then the project's settings, keeping nothing
      * stale: an explicit refresh recovers from an empty catalog at startup.
