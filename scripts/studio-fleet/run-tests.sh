@@ -125,7 +125,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 PWDEBUG=0 PLAYWRIGHT_HT
 export STUDIO_FLEET_ROLLOUT_LOCK="${TMPDIR:-/tmp}/fleet-rollout-test-$$.lock"
 export PYTHONDONTWRITEBYTECODE=1
 # A full disk on this host must not fail the tests: fixtures/roomy-disk/sitecustomize.py reports
-# 1 TB free to every Python test and the Python processes it starts.
+# 1 TB free to every Python test and to Python it starts without -I or -E (those ignore PYTHONPATH).
 export PYTHONPATH="$HERE/fixtures/roomy-disk${PYTHONPATH:+:$PYTHONPATH}"
 
 cd "$HERE"
