@@ -39,4 +39,21 @@ class AlertShadeTest {
         assertEquals(1, removal.cancel.size)
         assertFalse(removal.keepsSummary)
     }
+
+    /** The Needs-you count reaches the launcher: the alerts' numbers add up to it, the summary carries it, other channels are left alone. */
+    @Test fun theBadgeNumbersAddUpToTheNeedsYouCount() {
+        val older = AlertShade.Entry(DeliveredNotifications.tag(a1), 2, AgentAlerts.CHANNEL_ID, false, postedAtMillis = 10)
+        val newer = AlertShade.Entry(DeliveredNotifications.tag(a2), 2, AgentAlerts.CHANNEL_ID, false, postedAtMillis = 20)
+        val entries = listOf(older, newer, shade[4], shade[5])
+        val badge = AlertShade.badge(5, entries)
+        assertEquals(mapOf(AlertShade.key(newer.tag, 2) to 4, AlertShade.key(older.tag, 2) to 1), badge.alerts)
+        assertEquals(5, badge.summary)
+        // Not known yet: one per alert, as before.
+        assertEquals(mapOf(AlertShade.key(newer.tag, 2) to 1, AlertShade.key(older.tag, 2) to 1), AlertShade.badge(null, entries).alerts)
+        assertEquals(2, AlertShade.badge(null, entries).summary)
+        // Never fewer than the alerts shown: each counts at least one on a launcher.
+        assertEquals(2, AlertShade.badge(0, entries).summary)
+        assertEquals(setOf(1), AlertShade.badge(0, entries).alerts.values.toSet())
+        assertEquals(AlertShade.Badge(emptyMap(), 3), AlertShade.badge(3, emptyList()))
+    }
 }

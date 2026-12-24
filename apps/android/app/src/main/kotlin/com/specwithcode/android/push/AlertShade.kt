@@ -31,4 +31,21 @@ object AlertShade {
         val cancel = alerts.filter { key(it.tag, it.id) in wanted }
         return Removal(cancel, alerts.size > cancel.size)
     }
+
+    /**
+     * The launcher badge as Android allows it: launchers add up the alerts' numbers (each counts
+     * at least 1) and leave the group summary out, so the newest alert carries what the others do
+     * not, and the summary carries the whole count for launchers that read it. [badge]
+     * is the iPhone's badge, the Needs-you count; null (not known yet) counts one per alert.
+     */
+    data class Badge(val alerts: Map<String, Int>, val summary: Int)
+
+    fun badge(badge: Int?, entries: List<Entry>): Badge {
+        val alerts = alerts(entries).sortedByDescending { it.postedAtMillis }
+        val total = maxOf(badge ?: alerts.size, alerts.size)
+        val numbers = alerts.mapIndexed { index, entry ->
+            key(entry.tag, entry.id) to if (index == 0) total - (alerts.size - 1) else 1
+        }.toMap()
+        return Badge(numbers, total)
+    }
 }
