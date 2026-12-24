@@ -112,7 +112,17 @@ function ReadinessRow({
         ) : item.settings === "computer-access" ? (
           <Link
             to="/settings/integrations/access"
+            search={{ machine: environmentId }}
             hash="agent-computer-access"
+            className="text-xs font-medium text-primary underline underline-offset-2"
+          >
+            {tx("Open Agent access")}
+          </Link>
+        ) : item.settings === "browser-access" ? (
+          <Link
+            to="/settings/integrations/access"
+            search={{ machine: environmentId }}
+            hash="agent-browser-access"
             className="text-xs font-medium text-primary underline underline-offset-2"
           >
             {tx("Open Agent access")}

@@ -41,16 +41,26 @@ const PERMISSIONS_POLL_MS = 1_500;
 /** The server shares one desktop probe for 3 s; reading every 5 s keeps it cheap. */
 const SERVER_POLL_MS = 5_000;
 
-/** Re-reads a query when the popover opens and on an interval while it stays open. */
+/**
+ * Re-reads a query when the window regains focus (so a closed chip refreshes
+ * after unlocking or changing System Settings), and on an interval while the
+ * popover stays open.
+ */
 function useRefreshWhileOpen(refresh: () => void, open: boolean, enabled: boolean, ms: number) {
   // Held in a ref: a new refresh function must not restart the timer or read again.
   const latest = useRef(refresh);
   latest.current = refresh;
   useEffect(() => {
-    if (!open || !enabled) return;
+    if (!enabled) return;
+    const onFocus = () => latest.current();
+    window.addEventListener("focus", onFocus);
+    if (!open) return () => window.removeEventListener("focus", onFocus);
     latest.current();
     const timer = window.setInterval(() => latest.current(), ms);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(timer);
+    };
   }, [open, enabled, ms]);
 }
 
@@ -136,7 +146,8 @@ function useToolReadinessInput(
   const permissions = useLocalPermissions(local, open);
   const chromeLocked = teamRulesToolLock(config?.teamRules, "chrome") !== null;
   const computerLocked = teamRulesToolLock(config?.teamRules, "computerUse") !== null;
-  const reading = online && canRead && !chromeLocked;
+  const browserEnabled = config?.settings.enableAgentBrowserAccess;
+  const reading = online && canRead && !chromeLocked && browserEnabled !== false;
   const query = useEnvironmentQuery(
     reading ? projectWorkspace.browserExtensionStatus({ environmentId, input: {} }) : null,
   );
@@ -175,6 +186,7 @@ function useToolReadinessInput(
       local,
     },
     chrome: {
+      enabled: browserEnabled,
       kind: chrome.kind,
       profiles: status?.profiles.map((p) => p.label) ?? NO_PROFILES,
       peers,

@@ -451,6 +451,9 @@ const requireAppAccess = (
           }),
       ),
     );
+    // Re-read the thread's mode after the card returns: a downgrade while the
+    // card was open must apply to the post-card check too (2011).
+    fullAccess = undefined;
     if (result.status !== "allowed") {
       return yield* new ComputerUseToolError({
         reason: AccessGate.accessRefusal(result.status, title),

@@ -70,6 +70,27 @@ it("opens the missing pane on this Mac and links Chrome pairing for that machine
   await act(() => renderer.unmount());
 });
 
+it("links Agent access settings to the execution machine for both computer and browser access", async () => {
+  const renderer = await render({
+    ...BASE,
+    computer: { ...BASE.computer, enabled: false },
+    chrome: { ...BASE.chrome, enabled: false, kind: "paired", profiles: ["Work"] },
+  });
+  const links = renderer.root.findAll(
+    (node) => node.props.href === "/settings/integrations/access",
+  );
+  expect(links).toHaveLength(2);
+  expect(links.map((node) => node.props["data-search"])).toEqual([
+    { machine: environmentId },
+    { machine: environmentId },
+  ]);
+  expect(links.map((node) => node.props["data-hash"])).toEqual([
+    "agent-computer-access",
+    "agent-browser-access",
+  ]);
+  await act(() => renderer.unmount());
+});
+
 it("names the machine and macOS path instead of a link for another Mac", async () => {
   const renderer = await render({
     ...BASE,

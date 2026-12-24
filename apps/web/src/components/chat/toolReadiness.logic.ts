@@ -51,6 +51,8 @@ export interface ToolReadinessInput {
     readonly local: boolean;
   };
   readonly chrome: {
+    /** Settings > Integrations > Agent access (Agent browser access); defaults to enabled when omitted. */
+    readonly enabled?: boolean | undefined;
     readonly kind: ChromeRowStateKind;
     /** Connected Persi Browser profiles on that machine. */
     readonly profiles: readonly string[];
@@ -85,7 +87,7 @@ export interface ToolReadinessItem {
   /** macOS panes the owner allows Persi in. Empty for everyone else. */
   readonly panes: readonly ToolReadinessPaneStep[];
   /** Where in Settings this is fixed; null when Settings cannot help. */
-  readonly settings: "computer-access" | "chrome" | null;
+  readonly settings: "computer-access" | "browser-access" | "chrome" | null;
 }
 
 export interface ToolReadiness {
@@ -189,6 +191,20 @@ function computerItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadi
       detail: "Wake {machine}. If it asks for the password, the owner types it there.",
     };
   }
+  if (reading?.state === "busy") {
+    return {
+      ...base,
+      level: "unknown",
+      summary: "An agent is using the desktop on {machine}. Checking again shortly.",
+    };
+  }
+  if (reading?.state === "error") {
+    return {
+      ...base,
+      level: "unknown",
+      summary: "The Persi app on {machine} did not answer the status check.",
+    };
+  }
   const ownerPanes = (panes: readonly SystemSettingsPane[], opensHere: boolean) =>
     input.owner ? panes.map((pane) => ({ pane, opensHere })) : [];
   const permissions =
@@ -200,20 +216,6 @@ function computerItem(input: ToolReadinessInput, fullAccess: boolean): ToolReadi
         level: "unknown",
         summary: "{machine} did not report its computer use status.",
         detail: "If Persi on {machine} is older than this window, update it there.",
-      };
-    }
-    if (reading?.state === "busy") {
-      return {
-        ...base,
-        level: "unknown",
-        summary: "An agent is using the desktop on {machine}. Checking again shortly.",
-      };
-    }
-    if (reading?.state === "error") {
-      return {
-        ...base,
-        level: "unknown",
-        summary: "The Persi app on {machine} did not answer the status check.",
       };
     }
     return { ...base, level: "unknown", summary: "Checking macOS permissions on {machine}." };
@@ -249,8 +251,17 @@ export const CHROME_PAIRING_STEPS =
 
 function chromeItem(input: ToolReadinessInput): ToolReadinessItem {
   const local = chromeLocalItem(input);
-  if (local.level !== "restricted" || input.chrome.kind === "approval") return local;
-  return chromeThroughPeer(local, input.chrome.peers ?? []);
+  if (
+    local.level === "ready" ||
+    input.chrome.enabled === false ||
+    input.chrome.kind === "offline" ||
+    input.chrome.kind === "loading" ||
+    input.chrome.kind === "not-allowed" ||
+    input.chrome.kind === "team-rules"
+  ) {
+    return local;
+  }
+  return chromeThroughPeer(local, input.chrome.peers ?? [], input.chrome.kind === "approval");
 }
 
 /**
@@ -261,6 +272,7 @@ function chromeItem(input: ToolReadinessInput): ToolReadinessItem {
 function chromeThroughPeer(
   local: ToolReadinessItem,
   peers: readonly ToolReadinessChromePeer[],
+  preserveLocalOnNoAllow: boolean,
 ): ToolReadinessItem {
   const allowed = peers.filter((peer) => peer.state === "allowed" && peer.profiles.length > 0);
   if (allowed.length > 0) {
@@ -271,6 +283,7 @@ function chromeThroughPeer(
       summary: `No Chrome profile is paired on {machine}. Chrome on ${where} has allowed {machine}, so agents use it there while that machine is reachable.`,
     };
   }
+  if (preserveLocalOnNoAllow) return local;
   const pending = peers.find((peer) => peer.state === "pending");
   if (pending) {
     return {
@@ -292,13 +305,26 @@ function chromeThroughPeer(
 
 function chromeLocalItem(input: ToolReadinessInput): ToolReadinessItem {
   const base = { tool: "chrome" as const, panes: [], settings: null, detail: null };
+  if (input.chrome.kind === "offline") {
+    return {
+      ...base,
+      level: "unknown",
+      summary: "{machine} is offline, so Chrome's status is unknown.",
+    };
+  }
+  if (input.chrome.kind === "team-rules") {
+    return { ...base, level: "unavailable", summary: "Team rules turn Chrome off on {machine}." };
+  }
+  if (input.chrome.enabled === false) {
+    return {
+      ...base,
+      level: "restricted",
+      summary: "Agent browser access is off on {machine}.",
+      detail: input.owner ? "Turn it on in Settings > Integrations > Agent access." : null,
+      settings: input.owner ? "browser-access" : null,
+    };
+  }
   switch (input.chrome.kind) {
-    case "offline":
-      return {
-        ...base,
-        level: "unknown",
-        summary: "{machine} is offline, so Chrome's status is unknown.",
-      };
     case "loading":
       return { ...base, level: "unknown", summary: "Checking Chrome on {machine}." };
     case "not-allowed":
@@ -307,8 +333,6 @@ function chromeLocalItem(input: ToolReadinessInput): ToolReadinessItem {
         level: "unknown",
         summary: "You cannot read Chrome's status on {machine}.",
       };
-    case "team-rules":
-      return { ...base, level: "unavailable", summary: "Team rules turn Chrome off on {machine}." };
     case "chrome-missing":
       return {
         ...base,
@@ -368,7 +392,7 @@ const SEVERITY: Record<ToolReadinessLevel, number> = {
 
 export function toolReadiness(input: ToolReadinessInput): ToolReadiness {
   // T-01's gate: Full access stands in for the app card only in the Default
-  // interaction mode, and never for credential apps or sign-in prompts.
+  // interaction mode, and never for credential apps, simulators or sign-in prompts.
   const fullAccess = input.runtimeMode === "full-access" && !input.planMode;
   const items = [computerItem(input, fullAccess), chromeItem(input)];
   // The chip shows the state that needs attention: a fixable restriction first.
@@ -379,7 +403,7 @@ export function toolReadiness(input: ToolReadinessInput): ToolReadiness {
   return {
     level,
     modeNote: fullAccess
-      ? "Full access: agents use ordinary apps on {machine} without an app card. System Settings, Keychain Access, Passwords and sign-in prompts still ask, and so do payments, public posts and deletions."
+      ? "Full access: agents use ordinary apps on {machine} without an app card. System Settings, Keychain Access, Passwords and devices still ask; sign-in prompts are owner-only, and payments, public posts and deletions still ask."
       : input.runtimeMode === "full-access"
         ? "Full access skips app cards only in Build mode. In Plan mode, each app asks on a card before agents use it on {machine}."
         : "Each app asks on a card before agents use it on {machine}. Full access skips that card for ordinary apps.",

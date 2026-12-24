@@ -70,15 +70,57 @@ export function snapshotScript(maxTextChars: number): string {
 }
 
 /**
- * Whether an element is a sign-in secret field: a password input, or one a
- * site marks for a password or one-time code. Only the owner types there
- * (1715), through chrome_sign_in_needed. Takes the element as `el`.
+ * Whether an element is a sign-in secret field: a password input, one a site
+ * marks for a password or one-time code, or an input whose name, id or label
+ * identifies a password, passcode or OTP (including revealed "Show password"
+ * inputs). Only the owner types there (2011), through chrome_sign_in_needed.
  */
 const IS_SECRET_FIELD = `(function (el) {
   if (!el || !el.tagName) return false;
   const type = el.tagName === 'INPUT' ? String(el.type || '').toLowerCase() : '';
+  if (type === 'password') return true;
   const ac = String((el.getAttribute && el.getAttribute('autocomplete')) || '').toLowerCase();
-  return type === 'password' || /(^|\\s)(current-password|new-password|one-time-code)(\\s|$)/.test(ac);
+  if (/(^|\\s)(current-password|new-password|one-time-code)(\\s|$)/.test(ac)) return true;
+  if (el.tagName === 'INPUT' && (type === '' || type === 'text' || type === 'tel' || type === 'number')) {
+    const idName = [
+      (el.getAttribute && el.getAttribute('name')) || '',
+      (el.getAttribute && el.getAttribute('id')) || '',
+    ].join(' ');
+    if (/(?:^|[\\s_-])(?:passw(?:or)?d|passcode|otp|one[-_ ]?time[-_ ]?code|verification[-_ ]?code|security[-_ ]?code|2fa|mfa|totp|pin[-_ ]?code)(?:$|[\\s_-])/i.test(idName)) return true;
+    const label = String((el.getAttribute && el.getAttribute('aria-label')) || '');
+    if (/\\b(?:password|passcode|one[- ]time code|verification code|2fa code|otp)\\b/i.test(label)) return true;
+  }
+  return false;
+})`;
+
+/**
+ * Resolves the deepest active element through open shadow roots and
+ * same-origin iframes and checks whether it is a sign-in secret field.
+ * Fails closed (returns true) if focus sits inside a cross-origin frame whose
+ * document cannot be inspected.
+ */
+const IS_SECRET_ACTIVE = `(function () {
+  const isSecret = ${IS_SECRET_FIELD};
+  let el = document.activeElement;
+  for (let depth = 0; el && depth < 32; depth++) {
+    if (el.shadowRoot && el.shadowRoot.activeElement) {
+      el = el.shadowRoot.activeElement;
+      continue;
+    }
+    if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+      let inner = null;
+      try {
+        inner = el.contentDocument && el.contentDocument.activeElement;
+      } catch (error) {
+        return true;
+      }
+      if (!inner) return true;
+      el = inner;
+      continue;
+    }
+    break;
+  }
+  return isSecret(el);
 })`;
 
 export const SECRET_FOCUS_MARK = "swc-secret-focus";
@@ -86,13 +128,11 @@ export const SECRET_FOCUS_MARK = "swc-secret-focus";
 /** Whether the focused element is a sign-in secret field, for keys pressed into it. */
 export const SECRET_FOCUS_SCRIPT = `(() => {
   /* ${SECRET_FOCUS_MARK} */
-  let el = document.activeElement;
-  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
-  return ${IS_SECRET_FIELD}(el);
+  return ${IS_SECRET_ACTIVE}();
 })()`;
 
 export const SECRET_FIELD_REFUSAL =
-  "This is a password or sign-in code field. Only the owner types there: call chrome_sign_in_needed so they sign in themselves, and never type, press or paste a password or code.";
+  "This is a password or sign-in code field. Only the owner types there: call chrome_sign_in_needed so they sign in themselves, and never type, press, paste or script a password or code.";
 
 export interface ElementTarget {
   readonly ref?: string | undefined;
@@ -102,7 +142,10 @@ export interface ElementTarget {
 /**
  * Finds the target, scrolls it into view and reports its center. With
  * `focus`, also focuses it and, with `clear`, selects its current value so
- * typed text replaces it.
+ * typed text replaces it. With `refuseSecret`, checks both the target element
+ * and the deepest active element after focusing (covering non-focusable
+ * targets while a secret field holds focus, delegatesFocus shadow roots and
+ * iframes) before clearing or returning.
  */
 export function locateScript(
   target: ElementTarget,
@@ -112,6 +155,7 @@ export function locateScript(
   const ref = ${JSON.stringify(target.ref ?? null)};
   const selector = ${JSON.stringify(target.selector ?? null)};
   const nameOf = ${NAME_OF};
+  const refuseSecret = ${JSON.stringify(options.refuseSecret === true)};
   let el = null;
   try {
     el = ref ? document.querySelector('[data-swc-ref="' + CSS.escape(ref) + '"]') : document.querySelector(selector);
@@ -119,11 +163,12 @@ export function locateScript(
     return { found: false, error: String(error && error.message || error) };
   }
   if (!el) return { found: false };
-  if (${JSON.stringify(options.refuseSecret === true)} && ${IS_SECRET_FIELD}(el)) return { found: true, secret: true };
+  if (refuseSecret && ${IS_SECRET_FIELD}(el)) return { found: true, secret: true };
   el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   const rect = el.getBoundingClientRect();
   if (${JSON.stringify(options.focus === true)}) {
     el.focus();
+    if (refuseSecret && ${IS_SECRET_ACTIVE}()) return { found: true, secret: true };
     if (${JSON.stringify(options.clear === true)}) {
       if (typeof el.select === 'function' && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) el.select();
       else if (el.isContentEditable) document.execCommand('selectAll');

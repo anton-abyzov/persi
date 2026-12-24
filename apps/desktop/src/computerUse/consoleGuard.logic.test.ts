@@ -6,6 +6,7 @@ import {
   parseConsoleState,
   secureInputRefusal,
 } from "./consoleGuard.logic.ts";
+import { JXA_AX_ACTION_SCRIPT } from "./computerUseJxaScripts.ts";
 
 const ioreg = (fields: { locked?: "Yes" | "No"; screenLocked?: boolean; securePid?: number }) =>
   [
@@ -28,6 +29,25 @@ describe("parseConsoleState", () => {
     expect(parseConsoleState(ioreg({ locked: "No", screenLocked: true })).locked).toBe(true);
     expect(parseConsoleState(ioreg({ locked: "No", securePid: 812 })).secureInputPid).toBe(812);
     expect(parseConsoleState("")).toEqual({ locked: undefined, secureInputPid: undefined });
+  });
+
+  it("ignores another logged-in session's lock or secure input when the active console session is unlocked", () => {
+    const multiSession = [
+      "+-o Root  <class IORegistryEntry, id 0x100000100, retain 49>",
+      "    {",
+      '      "IOConsoleLocked" = No',
+      '      "IOConsoleUsers" = ({"kCGSSessionOnConsoleKey"=No,"CGSSessionScreenIsLocked"=Yes,"kCGSSessionSecureInputPID"=999,"kCGSSessionUserIDKey"=502},{"kCGSSessionOnConsoleKey"=Yes,"CGSSessionScreenIsLocked"=No,"kCGSSessionUserIDKey"=501})',
+      "    }",
+    ].join("\n");
+    expect(parseConsoleState(multiSession)).toEqual({
+      locked: false,
+      secureInputPid: undefined,
+    });
+  });
+
+  it("still refuses background Accessibility actions on AXSecureTextField", () => {
+    expect(JXA_AX_ACTION_SCRIPT).toContain("AXSecureTextField");
+    expect(JXA_AX_ACTION_SCRIPT).toContain("ax-secure-text-field");
   });
 });
 

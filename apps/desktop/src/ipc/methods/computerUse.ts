@@ -200,7 +200,10 @@ export const installComputerUse = Effect.fn("desktop.ipc.installComputerUse")(fu
       ]);
       return screenLocked === undefined ? result : { ...result, screenLocked };
     }
-    return runComputerUseAction(action, showHelper);
+    return runComputerUseAction(action, showHelper, async () => {
+      const postWaitRefusal = await consoleGuard.check(action);
+      if (postWaitRefusal !== null) throw new Error(postWaitRefusal);
+    });
   };
   // The drag-to-allow helper sits next to System Settings while the action waits.
   const showHelper = (permission: MacPermission) =>

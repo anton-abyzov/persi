@@ -36,7 +36,8 @@ describe("toolReadiness", () => {
     const readiness = toolReadiness(READY);
     expect(readiness.level).toBe("ready");
     expect(readiness.modeNote).toContain("ordinary apps on {machine} without an app card");
-    expect(readiness.modeNote).toContain("Keychain Access, Passwords and sign-in prompts");
+    expect(readiness.modeNote).toContain("Keychain Access, Passwords and devices still ask");
+    expect(readiness.modeNote).toContain("sign-in prompts are owner-only");
     expect(item(READY, "chrome").summary).toContain("Chrome (Work)");
     expect(item(READY, "computer-use").panes).toEqual([]);
   });
@@ -178,6 +179,17 @@ describe("toolReadiness", () => {
     expect(of("no-host").summary).toContain("not open on {machine}");
     expect(of("busy").summary).toContain("An agent is using the desktop");
     expect(of("error").level).toBe("unknown");
+    // On the local Mac, a server error must not fall back to local permissions and claim Ready.
+    const localError = item(
+      withComputer({
+        local: true,
+        permissions: { screenRecording: true, accessibility: true },
+        server: { state: "error", platform: "macos", checkedAt: "x" },
+      }),
+      "computer-use",
+    );
+    expect(localError.level).toBe("unknown");
+    expect(localError.summary).toContain("did not answer");
   });
 
   it("reports the server's team rules and unsupported OS", () => {
@@ -307,5 +319,32 @@ describe("toolReadiness", () => {
     expect(of("not-allowed")).toBe("unknown");
     expect(of("loading")).toBe("unknown");
     expect(of("offline")).toBe("unknown");
+  });
+
+  it("marks Chrome restricted when agent browser access is off even if a profile is paired", () => {
+    const off = item({ ...READY, chrome: { ...READY.chrome, enabled: false } }, "chrome");
+    expect(off.level).toBe("restricted");
+    expect(off.summary).toContain("Agent browser access is off");
+    expect(off.settings).toBe("browser-access");
+    expect(
+      item({ ...READY, owner: false, chrome: { ...READY.chrome, enabled: false } }, "chrome")
+        .settings,
+    ).toBeNull();
+  });
+
+  it("shows an allowed peer Chrome even when Chrome is missing locally or has a pending request", () => {
+    const peer = [{ machine: "Desk", state: "allowed" as const, profiles: ["Work"] }];
+    const missing = item(
+      { ...READY, chrome: { kind: "chrome-missing", profiles: [], peers: peer } },
+      "chrome",
+    );
+    expect(missing.level).toBe("unknown");
+    expect(missing.summary).toContain("Chrome on Desk (Work) has allowed {machine}");
+    const approval = item(
+      { ...READY, chrome: { kind: "approval", profiles: [], peers: peer } },
+      "chrome",
+    );
+    expect(approval.level).toBe("unknown");
+    expect(approval.summary).toContain("Chrome on Desk (Work) has allowed {machine}");
   });
 });

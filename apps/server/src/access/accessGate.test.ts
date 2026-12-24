@@ -179,13 +179,44 @@ describe("ensureAccess", () => {
           bundleApp("1Password", "com.1password.1password"),
           bundleApp("Vault", "com.apple.Passwords"),
           bundleApp("Persi", "com.specweave.studio"),
+          bundleApp("Proton Pass", "ch.protonmail.pass"),
+          bundleApp("Enpass", "in.sinew.Enpass-Desktop"),
+          bundleApp("NordPass", "com.nordpass.macos.NordPass"),
+          bundleApp("Keeper", "com.keepersecurity.passwordmanager"),
+          bundleApp("My Password Manager", "com.example.vault"),
+          bundleApp("UserNotificationCenter", "com.apple.UserNotificationCenter"),
+          bundleApp("Simulator", "com.apple.iphonesimulator"),
+          bundleApp("iPhone Mirroring", "com.apple.ScreenContinuity"),
+          bundleApp("Screen Sharing", "com.apple.ScreenSharing"),
         ],
         shell: { runtimeMode: "full-access" },
       });
       assert.deepEqual(
         asked[0]!.subjects.map((subject) => subject.label),
-        ["Persi", "SpecWithCode", "loginwindow", "Passwords.app", "Settings", "1Password", "Vault", "Persi"],
+        [
+          "Persi",
+          "SpecWithCode",
+          "loginwindow",
+          "Passwords.app",
+          "Settings",
+          "1Password",
+          "Vault",
+          "Persi",
+          "Proton Pass",
+          "Enpass",
+          "NordPass",
+          "Keeper",
+          "My Password Manager",
+          "UserNotificationCenter",
+          "Simulator",
+          "iPhone Mirroring",
+          "Screen Sharing",
+        ],
       );
+      assert.equal(AccessGate.isOwnerSignInApp({ name: "UserNotificationCenter", bundleId: "com.apple.UserNotificationCenter" }), true);
+      assert.equal(AccessGate.fullAccessCoversApp({ name: "Compass", bundleId: "com.example.compass" }), true);
+      assert.equal(AccessGate.fullAccessCoversApp({ name: "Proton Pass", bundleId: "com.example.unknown" }), false);
+      assert.equal(AccessGate.fullAccessCoversApp({ name: "Simulator", bundleId: "com.apple.iphonesimulator" }), false);
     }),
   );
 

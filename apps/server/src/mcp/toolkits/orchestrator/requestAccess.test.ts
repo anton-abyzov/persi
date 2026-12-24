@@ -227,6 +227,15 @@ describe("requestAccess", () => {
         note: "Allowed by this thread's Full access, with no card. Nothing was saved: if the thread leaves Full access, the user is asked again.",
       });
       assert.equal(asked.length, 0);
+
+      const mixed = yield* requestAccess(scope, {
+        reason: "To check notes and test on iPad.",
+        apps: ["Notes"],
+        devices: [{ deviceId: "ipad air" }],
+      }).pipe(Effect.provide(Layer.merge(layer([], asked), fullAccessThread)));
+      assert.equal(mixed.status, "allowed");
+      assert.equal(asked.length, 1);
+      assert.include(mixed.note ?? "", "not saved");
     }),
   );
 

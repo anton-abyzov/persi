@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   errors: {} as Record<string, unknown>,
   refreshed: [] as string[],
   connected: ["exec", "desk"] as string[],
+  browserEnabled: true as boolean | undefined,
 }));
 
 vi.mock("../../state/environments", () => ({
@@ -21,7 +22,10 @@ vi.mock("../../state/environments", () => ({
           connection: { phase: "connected" },
           serverConfig: {
             environment: { platform: { os: "darwin" } },
-            settings: { enableAgentComputerAccess: true },
+            settings: {
+              enableAgentComputerAccess: true,
+              enableAgentBrowserAccess: state.browserEnabled,
+            },
             teamRules: undefined,
           },
         },
@@ -76,6 +80,7 @@ beforeEach(() => {
   state.errors = {};
   state.refreshed = [];
   state.connected = ["exec", "desk"];
+  state.browserEnabled = true;
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -222,4 +227,36 @@ it("keeps readiness in the overflow menu when the access block is hidden", async
     root.render(<CompactComposerControlsMenu {...props} />);
   });
   expect(document.querySelector("[data-testid=tool-readiness-menu-section]")).toBeNull();
+});
+
+it("marks Chrome restricted when Agent browser access is off and refreshes on window focus", async () => {
+  state.browserEnabled = false;
+  state.connected = ["exec"];
+  state.data["exec:computerUseReadiness"] = {
+    state: "ready",
+    platform: "macos",
+    permissions: { screenRecording: true, accessibility: true },
+    locked: false,
+    checkedAt: "2026-12-08T00:00:00.000Z",
+  };
+  state.data["exec:browserExtensionStatus"] = {
+    bundledVersion: "1.4.0",
+    profiles: [{ id: "p", label: "Work", extensionVersion: "1.4.0" }],
+  };
+  await act(async () => {
+    root.render(
+      <ComposerToolReadinessSection
+        environmentId={exec}
+        runtimeMode="full-access"
+        planMode={false}
+      />,
+    );
+  });
+  expect(row("chrome").getAttribute("data-level")).toBe("restricted");
+  expect(row("chrome").textContent).toContain("Agent browser access is off on Office Mac");
+  state.refreshed = [];
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(state.refreshed).toContain("exec:computerUseReadiness");
 });

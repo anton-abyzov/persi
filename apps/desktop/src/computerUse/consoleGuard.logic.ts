@@ -1,6 +1,6 @@
 /**
  * What an agent's computer-use action may do while the Mac's console is not
- * the agent's to use (1715): the Mac is locked, or macOS secure keyboard
+ * the agent's to use (2011): the Mac is locked, or macOS secure keyboard
  * entry is on because a password or sign-in field has focus. Pure, so the
  * rule is tested without macOS.
  *
@@ -18,20 +18,36 @@ export interface ConsoleState {
 }
 
 /**
- * Reads the root registry entry: `IOConsoleLocked` (and the session's
- * `CGSSessionScreenIsLocked`) for the lock, `kCGSSessionSecureInputPID` for
- * secure keyboard entry, which macOS turns on while a password field has focus.
+ * Extracts the active console session's dictionary from `IOConsoleUsers` when
+ * `kCGSSessionOnConsoleKey` is present, so a background logged-in account's
+ * lock or secure-input state is never applied to the active console user.
+ */
+function activeConsoleSessionText(ioreg: string): string {
+  const sessionEntries = ioreg.match(/\{[^{}]*"?kCGSSessionOnConsoleKey"?[^{}]*\}/g);
+  if (sessionEntries === null) return ioreg;
+  const active = sessionEntries.filter((entry) =>
+    /"?kCGSSessionOnConsoleKey"?\s*=\s*Yes\b/.test(entry),
+  );
+  return active.join("\n");
+}
+
+/**
+ * Reads the root registry entry: `IOConsoleLocked` (and the active console
+ * session's `CGSSessionScreenIsLocked`) for the lock, and
+ * `kCGSSessionSecureInputPID` for secure keyboard entry, which macOS turns on
+ * while a password field has focus.
  */
 export function parseConsoleState(ioreg: string): ConsoleState {
   const consoleLocked = /"IOConsoleLocked"\s*=\s*(Yes|No)/.exec(ioreg)?.[1];
-  const screenLocked = /"?CGSSessionScreenIsLocked"?\s*=\s*(Yes|No)/.exec(ioreg)?.[1];
+  const sessionText = activeConsoleSessionText(ioreg);
+  const screenLocked = /"?CGSSessionScreenIsLocked"?\s*=\s*(Yes|No)/.exec(sessionText)?.[1];
   const locked =
     consoleLocked === "Yes" || screenLocked === "Yes"
       ? true
-      : consoleLocked === "No"
+      : consoleLocked === "No" || screenLocked === "No"
         ? false
         : undefined;
-  const pid = /"?kCGSSessionSecureInputPID"?\s*=\s*(\d+)/.exec(ioreg)?.[1];
+  const pid = /"?kCGSSessionSecureInputPID"?\s*=\s*(\d+)/.exec(sessionText)?.[1];
   const secureInputPid = pid === undefined ? undefined : Number(pid);
   return {
     locked,
@@ -68,7 +84,7 @@ export const secureInputRefusal = (app: string | undefined) =>
  * registry or the lock event watch says so; nothing is refused on an answer
  * neither could give, so a failed probe does not stop computer use.
  */
-/** Locked when either source says so; unknown only when neither can tell (1715 readiness). */
+/** Locked when either source says so; unknown only when neither can tell (2011 readiness). */
 export function consoleLocked(state: ConsoleState, watched: LockState): boolean | undefined {
   if (state.locked === true || watched === "locked") return true;
   if (state.locked === false || watched === "unlocked") return false;

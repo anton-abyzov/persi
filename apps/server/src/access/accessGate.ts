@@ -100,13 +100,21 @@ export const appAccessDetail = (bundleId: string) => `${APP_ACCESS_DETAIL} (${bu
 const plainAppName = (name: string) => name.trim().toLowerCase().replace(/\.app$/i, "");
 
 /**
- * macOS sign-in and password prompts: the lock screen, the screen saver over
- * it, administrator prompts and Touch ID sheets. The owner types into these
- * (2011): agents never click, type or press keys in them, whatever the
- * thread's mode or grants, so a locked Mac blocks control.
+ * macOS sign-in, password and privacy-consent prompts: the lock screen, the
+ * screen saver over it, administrator prompts, Touch ID sheets, and macOS
+ * TCC/privacy consent dialogs. Only the owner answers these (2011): agents
+ * never click, type or press keys in them, whatever the thread's mode or
+ * grants, so a locked Mac or system consent sheet blocks control.
  */
 const OWNER_SIGN_IN_NAMES: ReadonlySet<string> = new Set(
-  ["loginwindow", "ScreenSaverEngine", "SecurityAgent", "coreautha", "coreauthd"].map(plainAppName),
+  [
+    "loginwindow",
+    "ScreenSaverEngine",
+    "SecurityAgent",
+    "coreautha",
+    "coreauthd",
+    "UserNotificationCenter",
+  ].map(plainAppName),
 );
 
 const OWNER_SIGN_IN_BUNDLE_IDS: ReadonlySet<string> = new Set(
@@ -116,10 +124,11 @@ const OWNER_SIGN_IN_BUNDLE_IDS: ReadonlySet<string> = new Set(
     "com.apple.SecurityAgent",
     "com.apple.LocalAuthentication.UIAgent",
     "com.apple.CoreAuthUI",
+    "com.apple.UserNotificationCenter",
   ].map((id) => id.toLowerCase()),
 );
 
-/** Whether an app is a macOS sign-in or password prompt only the owner types into. */
+/** Whether an app is a macOS sign-in, password or consent prompt only the owner interacts with. */
 export const isOwnerSignInApp = (
   app: string | { readonly name: string; readonly bundleId?: string | undefined },
 ): boolean => {
@@ -136,23 +145,114 @@ export const OWNER_SIGN_IN_REFUSAL =
 
 /**
  * Apps Full access does not cover, so the thread still asks on a card (2011
- * AC-02): password managers, saved passwords, and System Settings, whose
- * Privacy & Security panes (Full Disk Access, Screen Recording, Accessibility)
- * stay the owner's. Bundle ids also check `isDeniedApp` from `protectedApps`.
+ * AC-02): password and authenticator managers, saved passwords, System
+ * Settings (whose Privacy & Security panes stay the owner's), and device
+ * simulators, mirroring and screen-sharing windows (whose device/remote grants
+ * stay independent). Bundle ids also check `isDeniedApp` from `protectedApps`.
  */
-const CREDENTIAL_APP_NAMES: ReadonlySet<string> = new Set(
+const FULL_ACCESS_EXCLUDED_NAMES: ReadonlySet<string> = new Set(
   [
     "Keychain Access",
     "Passwords",
     "System Settings",
     "System Preferences",
+    // Password & authenticator managers
     "1Password",
+    "1Password 7",
     "Bitwarden",
     "LastPass",
     "Dashlane",
     "KeePassXC",
+    "KeePassium",
+    "Proton Pass",
+    "ProtonPass",
+    "Enpass",
+    "NordPass",
+    "Keeper",
+    "Keeper Password Manager",
+    "Strongbox",
+    "RoboForm",
+    "MacPass",
+    "Secrets",
+    "Buttercup",
+    "mSecure",
+    "SafeInCloud",
+    "Sticky Password",
+    "Passbolt",
+    "Zoho Vault",
+    "Vaultwarden",
+    "AuthPass",
+    "Authy",
+    "Authy Desktop",
+    "Google Authenticator",
+    "Raivo",
+    "2FAS",
+    "Ente Auth",
+    "Yubico Authenticator",
+    // Device simulators, mirroring & remote screen-sharing windows
+    "Simulator",
+    "iPhone Mirroring",
+    "Screen Sharing",
+    "Android Emulator",
+    "qemu-system-aarch64",
+    "qemu-system-x86_64",
   ].map(plainAppName),
 );
+
+const FULL_ACCESS_EXCLUDED_BUNDLE_IDS: ReadonlySet<string> = new Set(
+  [
+    // Password & authenticator managers beyond DENYLIST_BUNDLE_IDS
+    "ch.protonmail.pass",
+    "me.proton.pass",
+    "me.proton.pass.electron",
+    "com.proton.pass",
+    "in.sinew.Enpass-Desktop",
+    "in.sinew.Enpass",
+    "com.nordpass.macos.NordPass",
+    "com.nordpass.NordPass",
+    "com.keepersecurity.passwordmanager",
+    "com.keepersecurity.keeper",
+    "com.strongboxsafe.strongbox",
+    "com.siber.roboform",
+    "com.hicknhacksoftware.MacPass",
+    "com.outercorner.secrets",
+    "pw.buttercup.desktop",
+    "com.keepassium.macos",
+    "com.mseven.msecure",
+    "com.safeincloud.SafeInCloud",
+    "com.zoho.vault",
+    "com.authy.desktop",
+    "io.ente.auth",
+    "com.yubico.yubioath",
+    // Device simulators, mirroring & remote screen-sharing windows
+    "com.apple.iphonesimulator",
+    "com.apple.CoreSimulator.SimulatorTrampoline",
+    "com.apple.ScreenContinuity",
+    "com.apple.ScreenSharing",
+  ].map((id) => id.toLowerCase()),
+);
+
+/**
+ * Matches unlisted, versioned or rebranded password managers by name or bundle
+ * id (e.g. "1Password 8", "Proton Pass Beta", "My Password Manager") without
+ * catching unrelated words such as "Compass".
+ */
+const PASSWORD_MANAGER_PATTERN =
+  /(?:^|[\s._-])(?:password\s*manager|passwords|keychain|keepass|1password|bitwarden|lastpass|dashlane|proton\s*pass|protonpass|nordpass|enpass|macpass|roboform|strongbox|vaultwarden|passbolt|passvault|msecure|safeincloud|authpass|yubioath|authenticator)(?:$|[\s._-])/i;
+
+const isExcludedBundleId = (bundleId: string): boolean => {
+  const normalized = bundleId.trim().toLowerCase();
+  return (
+    isDeniedApp(normalized) ||
+    FULL_ACCESS_EXCLUDED_BUNDLE_IDS.has(normalized) ||
+    PASSWORD_MANAGER_PATTERN.test(normalized)
+  );
+};
+
+const isExcludedAppName = (name: string): boolean => {
+  const plain = plainAppName(name);
+  return FULL_ACCESS_EXCLUDED_NAMES.has(plain) || PASSWORD_MANAGER_PATTERN.test(plain);
+};
 
 const bundleIdFromGrantKey = (key: string): string | undefined =>
   key.startsWith("app-bundle:") ? key.slice("app-bundle:".length) : undefined;
@@ -162,34 +262,35 @@ const legacyNameFromGrantKey = (key: string): string | undefined =>
 
 /**
  * Whether an app identity read from the Mac host is an ordinary app covered by
- * Full access: never Persi, never sign-in/lock-screen prompts, never password
- * apps or System Settings.
+ * Full access: never Persi, never sign-in/lock-screen/consent prompts, never
+ * password apps, System Settings, simulators or screen-sharing windows.
  */
 export const fullAccessCoversApp = (app: AppIdentity): boolean =>
-  !isDeniedApp(app.bundleId) &&
+  !isExcludedBundleId(app.bundleId) &&
   !isOwnerSignInApp(app) &&
   !isSpecWithCodeApp(app) &&
-  !CREDENTIAL_APP_NAMES.has(plainAppName(app.name));
+  !isExcludedAppName(app.name);
 
 /**
  * Whether the calling thread's Full access stands in for the person's Allow
  * on this subject: ordinary apps, which are always on this machine (the
  * desktop this server drives; `hostLabel` only names it). Devices, permissions
- * (Full Disk Access), System Settings and credential apps keep their card.
+ * (Full Disk Access), System Settings, simulators, screen sharing and
+ * credential apps keep their card.
  */
 export const fullAccessCovers = (subject: AccessRequestSubject): boolean => {
   if (subject.kind !== "app") return false;
   const bundleId = bundleIdFromGrantKey(subject.key);
   if (
     bundleId !== undefined &&
-    (isDeniedApp(bundleId) || isOwnerSignInApp({ name: "", bundleId }))
+    (isExcludedBundleId(bundleId) || isOwnerSignInApp({ name: "", bundleId }))
   ) {
     return false;
   }
   const legacyName = legacyNameFromGrantKey(subject.key);
   if (
     legacyName !== undefined &&
-    (CREDENTIAL_APP_NAMES.has(plainAppName(legacyName)) ||
+    (isExcludedAppName(legacyName) ||
       isOwnerSignInApp(legacyName) ||
       isSpecWithCodeApp(legacyName))
   ) {
@@ -197,8 +298,8 @@ export const fullAccessCovers = (subject: AccessRequestSubject): boolean => {
   }
   const labelBase = subject.label.replace(/\s*\([^)]*\)$/, "");
   return (
-    !CREDENTIAL_APP_NAMES.has(plainAppName(subject.label)) &&
-    !CREDENTIAL_APP_NAMES.has(plainAppName(labelBase)) &&
+    !isExcludedAppName(subject.label) &&
+    !isExcludedAppName(labelBase) &&
     !isOwnerSignInApp(subject.label) &&
     !isOwnerSignInApp(labelBase) &&
     !isSpecWithCodeApp(subject.label) &&
