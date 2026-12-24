@@ -305,7 +305,9 @@ case "${1:-all}" in
     done
     if [[ ${#linked[@]} == 2 ]]; then
       xcrun lipo -create "${linked[@]}" -output "$out"
-      xcrun lipo "$out" -verify_arch arm64 x86_64
+      # Newer lipo versions take one architecture per call.
+      xcrun lipo "$out" -verify_arch arm64
+      xcrun lipo "$out" -verify_arch x86_64
       xcrun lipo "$out" -info
     else
       xcrun lipo "${linked[0]}" -info
