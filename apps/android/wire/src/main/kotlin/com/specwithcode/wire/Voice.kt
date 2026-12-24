@@ -253,13 +253,22 @@ sealed interface LiveDownlink {
     data class Ended(val reason: String? = null) : LiveDownlink
 }
 
-/** The one key of a voice message, or a decode error for none or several. */
-private fun JsonObject.onlyCase(): Pair<String, JsonObject> {
-    if (size != 1) throw WireDecodingException("expected one voice message key, got ${keys.toList()}")
-    val (key, value) = entries.first()
-    val body = value as? JsonObject ?: throw WireDecodingException("Expected an object for $key")
-    return key to body
+/** Every key a voice message can carry; any other key is metadata from a newer computer and is ignored. */
+private val CASE_KEYS = setOf("audio", "interrupt", "close", "speechStarted", "heard", "interrupted", "voice", "ended")
+
+/**
+ * The one known key of a voice message and its value, or a decode error for none or several.
+ * Unknown keys are ignored, as on iPhone, and a case without fields may carry any value.
+ */
+private fun JsonObject.onlyCase(): Pair<String, JsonElement> {
+    val known = keys.filter { it in CASE_KEYS }
+    if (known.size != 1) throw WireDecodingException("expected one voice message key, got ${keys.toList()}")
+    val key = known.single()
+    return key to getValue(key)
 }
+
+/** The fields of a case that has some. */
+private fun JsonElement.fields(key: String): JsonObject = this as? JsonObject ?: throw WireDecodingException("Expected an object for $key")
 
 private fun JsonReader.pcm(): ByteArray = Base64BytesSerializer.decodeBase64(string("pcm"))
 
@@ -272,7 +281,7 @@ object LiveUplinkSerializer : ElementSerializer<LiveUplink>("LiveUplink") {
         val obj = element as? JsonObject ?: throw WireDecodingException("Expected an object for LiveUplink")
         val (key, body) = obj.onlyCase()
         return when (key) {
-            "audio" -> JsonReader(body, json).run { LiveUplink.Audio(int("seq"), pcm()) }
+            "audio" -> JsonReader(body.fields(key), json).run { LiveUplink.Audio(int("seq"), pcm()) }
             "interrupt" -> LiveUplink.Interrupt
             "close" -> LiveUplink.Close
             else -> throw WireDecodingException("not an uplink message: $key")
@@ -292,7 +301,7 @@ object LiveDownlinkSerializer : ElementSerializer<LiveDownlink>("LiveDownlink") 
     override fun read(element: JsonElement, json: Json): LiveDownlink {
         val obj = element as? JsonObject ?: throw WireDecodingException("Expected an object for LiveDownlink")
         val (key, body) = obj.onlyCase()
-        val reader = JsonReader(body, json)
+        val reader by lazy { JsonReader(body.fields(key), json) }
         return when (key) {
             "audio" -> LiveDownlink.Audio(reader.pcm())
             "speechStarted" -> LiveDownlink.SpeechStarted
