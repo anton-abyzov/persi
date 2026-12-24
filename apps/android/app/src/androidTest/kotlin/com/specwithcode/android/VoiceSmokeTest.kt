@@ -81,8 +81,10 @@ class VoiceSmokeTest {
             compose.onNode(hasText("GPT-Live is not available on this phone yet.")).assertExists()
             compose.onNodeWithTag("settings.voice.scribe").performScrollTo().assertIsDisplayed().performClick()
             compose.onNodeWithTag("settings.voice.footer").performScrollTo().assertIsDisplayed()
-            check(compose.onNodeWithTag("settings.voice").fetchSemanticsNode().boundsInRoot.top < compose.onNodeWithTag("settings.deviceName").fetchSemanticsNode().boundsInRoot.top)
-            check(compose.onNodeWithTag("settings.dictationLanguage").fetchSemanticsNode().boundsInRoot.top < compose.onNodeWithTag("settings.voice").fetchSemanticsNode().boundsInRoot.top)
+            // Positions, not bounds: bounds are clipped to the screen, so a card scrolled away reads as zero.
+            fun top(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot.y
+            check(top("settings.dictationLanguage") < top("settings.voice")) { "Voice comes after Dictation" }
+            check(top("settings.voice") < top("settings.deviceName")) { "Voice comes before the phone's name" }
 
             compose.onNodeWithTag("settings.voice.elevenLabsReplies").performScrollTo().performClick()
             compose.waitUntilExactlyOneExists(hasTestTag("replyVoice.provider.local"), timeoutMillis = 10_000)
