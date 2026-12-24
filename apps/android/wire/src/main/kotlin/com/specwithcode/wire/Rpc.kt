@@ -212,7 +212,8 @@ data class SearchThreadsInput(val query: String, val limit: Int = LIMIT) {
             if (trimmed.length < 2) return null
             // Never cut a surrogate pair in half.
             val end = if (trimmed.length > 200 && trimmed[199].isHighSurrogate()) 199 else 200
-            return trimmed.take(end).trim()
+            // Cutting can leave trailing space to trim, so the bound is checked again after.
+            return trimmed.take(end).trim().takeIf { it.length >= 2 }
         }
     }
 }

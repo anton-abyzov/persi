@@ -171,6 +171,8 @@ class SearchThreadsWireTest {
         assertEquals("ci", SearchThreadsInput.query("ci"))
         assertEquals(200, SearchThreadsInput.query("x".repeat(250))?.length)
         assertEquals("the thread", SearchThreadsInput.query("  the thread  "))
+        // Cut to 200 and trimmed again, a query too short is still refused.
+        assertNull(SearchThreadsInput.query("a" + " ".repeat(199) + "b"))
     }
 
     /** A malformed match is dropped, not the whole answer. */
