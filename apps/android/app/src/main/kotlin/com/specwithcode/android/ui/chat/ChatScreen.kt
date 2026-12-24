@@ -263,11 +263,25 @@ fun ChatScreen(
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Back from the background: a long absence with nothing typed returns to reading; a short one
+    // keeps the keyboard, as a dictation keyboard's trip to its own app must.
+    val leftAt = remember { longArrayOf(0L) }
+    val latestUi by rememberUpdatedState(ui)
+    val hardwareKeyboardNow by rememberUpdatedState(hardwareKeyboardAttached())
     DisposableEffect(lifecycle, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
+                if (leftAt[0] == 0L) leftAt[0] = android.os.SystemClock.elapsedRealtime()
                 viewModel.stopDictation()
                 viewModel.flushDrafts()
+            }
+            if (event == Lifecycle.Event.ON_START && leftAt[0] != 0L) {
+                val away = android.os.SystemClock.elapsedRealtime() - leftAt[0]
+                leftAt[0] = 0L
+                if (composerFocused && ComposerFocusPolicy.resignsOnReturn(away, latestUi.hasDraft, hardwareKeyboardNow)) {
+                    focusManager.clearFocus()
+                    keyboard?.hide()
+                }
             }
         }
         lifecycle.addObserver(observer)

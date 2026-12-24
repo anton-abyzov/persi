@@ -58,4 +58,17 @@ class ComposerIntentTest {
         assertFalse(ComposerFocusPolicy.hardwareKeyboard(Configuration.KEYBOARD_QWERTY, Configuration.HARDKEYBOARDHIDDEN_YES), "folded away")
         assertFalse(ComposerFocusPolicy.hardwareKeyboard(Configuration.KEYBOARD_NOKEYS, Configuration.HARDKEYBOARDHIDDEN_NO))
     }
+
+    /**
+     * As the iPhone's `onlyALongAbsenceWithNothingTypedReturnsToReading`: a dictation keyboard
+     * leaves for its own app for a moment, and that return must find the keyboard still up. So
+     * must a return to a draft.
+     */
+    @Test fun onlyALongAbsenceWithNothingTypedReturnsToReading() {
+        assertEquals(60_000L, ComposerFocusPolicy.AWAY_LIMIT_MILLIS)
+        assertTrue(ComposerFocusPolicy.resignsOnReturn(awayMillis = 61_000, hasDraft = false, hardwareKeyboard = false))
+        assertFalse(ComposerFocusPolicy.resignsOnReturn(awayMillis = 5_000, hasDraft = false, hardwareKeyboard = false))
+        assertFalse(ComposerFocusPolicy.resignsOnReturn(awayMillis = 600_000, hasDraft = true, hardwareKeyboard = false))
+        assertFalse(ComposerFocusPolicy.resignsOnReturn(awayMillis = 600_000, hasDraft = false, hardwareKeyboard = true))
+    }
 }

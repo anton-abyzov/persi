@@ -165,6 +165,9 @@ data class ChatUi(
             approvalMachine = approvalMachine,
         )
 
+    /** Text or pictures wait in the composer, including photos still being prepared. */
+    val hasDraft: Boolean get() = draft.isNotBlank() || photos.isNotEmpty() || preparingPhotos > 0
+
     /** Nothing to send: no text and no photo. */
     val isEmpty: Boolean get() = draft.isBlank() && photos.isEmpty()
 
