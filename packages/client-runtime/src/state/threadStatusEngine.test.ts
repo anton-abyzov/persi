@@ -1459,12 +1459,12 @@ describe("createThreadStatusCache", () => {
     ],
     ["a clock tick inside the window", { nowMs: NOW + 9 * 60_000 }, 1],
     ["the snooze running out", { nowMs: NOW + 10 * 60_000 }, 2],
-    ["a clock set back before the kept window", { nowMs: NOW + 10 * 60_000, then: NOW }, 3],
+    ["a clock set back before the kept window", { nowMs: NOW + 10 * 60_000, later: NOW }, 3],
     ["a changed shell", { thread: { ...thread, title: "Renamed" } }, 2],
     ["a child that finished", { delegation: { working: [], stalled: [], unread: [child] } }, 2],
     ["another wait", { dependencies: { activeCount: 1, summaryLabel: "Waiting for review" } }, 2],
     ["its machine going offline", { hostOffline: true }, 2],
-  ])("%s", (_, { then, ...change }: Record<string, unknown>, calls) => {
+  ])("%s", (_, { later, ...change }: Record<string, unknown>, calls) => {
     let classified = 0;
     const statusOf = createThreadStatusCache((input) => {
       classified += 1;
@@ -1473,7 +1473,7 @@ describe("createThreadStatusCache", () => {
     statusOf(base);
     const next = { ...base, ...change } as typeof base;
     expect(statusOf(next)).toEqual(classifyCanonicalThreadStatus(next));
-    if (then !== undefined) statusOf({ ...base, nowMs: then as number });
+    if (later !== undefined) statusOf({ ...base, nowMs: later as number });
     expect(classified).toBe(calls);
   });
 });
