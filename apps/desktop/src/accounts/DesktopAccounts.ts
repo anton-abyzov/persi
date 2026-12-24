@@ -354,8 +354,9 @@ const make = Effect.gen(function* () {
         stdio: ["ignore", "ignore", "pipe", "ipc"],
       },
     );
-    const output = outputOf(input.id);
-    output.started(child.pid ?? null);
+    // This process's own stream in the account's file: a late flush or late data of an
+    // earlier process never joins this one's lines.
+    const output = outputOf(input.id).started(child.pid ?? null);
     // Always read, so a full pipe never blocks the process's own writes.
     child.stderr?.on("data", (chunk: Buffer) => output.write(chunk));
     child.stderr?.on("error", () => undefined);
@@ -378,8 +379,12 @@ const make = Effect.gen(function* () {
         // that say why it ended: wait for them, briefly, then write out what is left.
         child.once("exit", (code, signal) => {
           const stderr = child.stderr;
+          let drained = false;
           const done = () => {
-            output.flush();
+            if (drained) return;
+            drained = true;
+            // Nothing more is taken from this process, whatever still holds its pipe open.
+            output.close();
             end(code, signal);
           };
           if (stderr === null || stderr.readableEnded || stderr.destroyed) return done();

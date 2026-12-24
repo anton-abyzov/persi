@@ -19,7 +19,7 @@ const CLAUDE_SESSION_ERROR =
   /\b(?:(?:failed to|could not|cannot|can't|unable to) (?:load|resume|fork|read|parse|open) (?:the )?(?:conversation|session)|(?:conversation|session) (?:file |transcript )?(?:is )?(?:corrupt(?:ed)?|invalid|malformed|empty))\b/i;
 // The model API or the network failing: says nothing about the source session.
 const CLAUDE_TRANSIENT_ERROR =
-  /\b(?:API Error|api_error|overloaded(?:_error)?|rate[ _-]?limit(?:ed)?|server[ _]error|(?:HTTP|status(?: code)?) ?(?:408|429|5\d\d)|(?:429|5\d\d) (?:Internal|Bad Gateway|Service Unavailable|Gateway Timeout|Too Many)|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|socket hang up|fetch failed|network|timed out|timeout)\b/i;
+  /\b(?:API Errors?|api_error|overloaded(?:_error)?|rate[ _-]?limit(?:ed)?|server[ _]error|(?:HTTP|status(?: code)?) ?(?:408|429|5\d\d)|(?:429|5\d\d) (?:Internal|Bad Gateway|Service Unavailable|Gateway Timeout|Too Many)|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|socket hang up|fetch failed|network|timed out|timeout)\b/i;
 
 /**
  * Fork-specific failures of one pending fork before its source counts as
@@ -36,6 +36,8 @@ export interface ClaudeForkFailureContext {
   readonly interrupted?: boolean;
   /** The failure's class, when the adapter classified it. */
   readonly failureClass?: string | undefined;
+  /** The CLI's own result says the model API failed (its reason or status). */
+  readonly apiFailure?: boolean | undefined;
 }
 
 type ForkThread = Pick<OrchestrationV2ProviderThread, "nativeThreadRef" | "nativeMetadata">;
@@ -111,6 +113,7 @@ export function makeClaudeImportForks() {
         started !== undefined &&
         outcome === null &&
         context.interrupted !== true &&
+        context.apiFailure !== true &&
         forkSpecificFailure(texts, started, context.failureClass)
       ) {
         failedForks.set(forkId, (failedForks.get(forkId) ?? 0) + 1);

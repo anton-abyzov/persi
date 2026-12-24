@@ -161,4 +161,60 @@ describe("an account process's error output", () => {
       expect(written).not.toContain(" end");
     }
   });
+  it("redacts a coloured credential, also one split across two writes", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n8.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000 },
+    });
+    output.write("\u001B[31msk-syntheticexample123456\u001B[0m\n");
+    output.write("\u001B[1mAuthorization: \u001B[33mBearer abcdefghijklmnop");
+    output.write("qrstuvwxyz0123456789\u001B[0m\n\u001B[32mAKIAIOSFODNN7EXAMPLE\u001B[0m\nlast\n");
+    const tail = output.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    for (const written of [text, tail]) {
+      expect(written).toContain("last");
+      expect(written).not.toContain("syntheticexample123456");
+      expect(written).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
+      expect(written).not.toContain("AKIAIOSFODNN7EXAMPLE");
+      expect(written).not.toContain("[31m");
+    }
+  });
+
+  it("keeps a restarted process's lines apart from the late end of the one before", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n9.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000 },
+    });
+    const first = output.started(1);
+    first.write("first is ending Bearer abcdefghij");
+    const second = output.started(2);
+    second.write("sk-");
+    // The first process's pipe closes late, and something still holding it writes on.
+    first.write("klmnopqrstuvwxyz0123456789\n");
+    first.close();
+    first.write("after the close sk-latesyntheticexample1234\n");
+    first.flush();
+    second.write("syntheticexample123456\nsecond goes on\n");
+    const tail = second.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    expect(text).toContain("--- start pid=1");
+    expect(text).toContain("--- start pid=2");
+    expect(text).toContain("first is ending");
+    expect(tail).not.toContain("first is ending");
+    for (const written of [text, tail]) {
+      expect(written).toContain("second goes on");
+      expect(written).not.toContain("syntheticexample123456");
+      expect(written).not.toContain("abcdefghij");
+      expect(written).not.toContain("0123456789");
+      expect(written).not.toContain("after the close");
+    }
+  });
 });

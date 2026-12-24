@@ -12,7 +12,7 @@ const thread = {
 /** Two failed opens of the same pending fork, then whether the source is given up. */
 const unforkableAfter = (
   texts: ReadonlyArray<string>,
-  context: { readonly failureClass?: string } = {},
+  context: { readonly failureClass?: string; readonly apiFailure?: boolean } = {},
 ): boolean => {
   const forks = makeClaudeImportForks();
   for (let open = 0; open < 2; open += 1) {
@@ -33,5 +33,14 @@ describe("failed opens of a pending Claude fork", () => {
     expect(unforkableAfter(["Failed to load session"], { failureClass: "usage_limit" })).toBe(
       false,
     );
+    // The adapter's own words for an API failure with no hint, and the CLI's structured
+    // reason beside a generic session message.
+    expect(
+      unforkableAfter(["Claude gave up after repeated API errors."], {
+        failureClass: "provider_error",
+      }),
+    ).toBe(false);
+    expect(unforkableAfter(["Failed to load session"], { apiFailure: true })).toBe(false);
+    expect(unforkableAfter([], { apiFailure: true })).toBe(false);
   });
 });

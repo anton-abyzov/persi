@@ -6301,7 +6301,14 @@ export function makeClaudeAdapterV2(
                 input.failure?.message,
                 ...(input.result?.subtype === "success" ? [] : (input.result?.errors ?? [])),
               ],
-              { failureClass: input.failure?.class },
+              {
+                failureClass: input.failure?.class,
+                apiFailure:
+                  input.result !== undefined &&
+                  (input.result.terminal_reason === "api_error" ||
+                    isOverloadedResult(input.result) ||
+                    (input.result.subtype === "success" && input.result.api_error_status != null)),
+              },
             );
           } else {
             importForks.noteSettled(input.context.input.providerThread);

@@ -22,11 +22,18 @@ export const ACCOUNT_OUTPUT_LIMITS = {
 /** The redaction reads a bounded amount per call, and drops what is past it. */
 const REDACT_CHUNK = 8_192;
 
+// Terminal escapes (colour and the like). Left in, the letter that ends one sits against a
+// token and the redactor's word boundary no longer matches.
+const ANSI_ESCAPES =
+  // oxlint-disable-next-line no-control-regex -- The escape character is what is matched.
+  /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|[@-Z\\-_])|\u009B[0-?]*[ -/]*[@-~]/gu;
+
 /**
  * Redacts whole lines only, several per call. A line longer than one call reads cannot be
  * redacted whole, and cut in two it could show a token or a home path: it is replaced.
  */
-const redact = (text: string, homeDir: string | null): string => {
+const redact = (input: string, homeDir: string | null): string => {
+  const text = input.replace(ANSI_ESCAPES, "");
   let out = "";
   let batch = "";
   const flushBatch = () => {
@@ -58,14 +65,23 @@ const dropLastWord = (text: string): string => {
   return text.slice(0, end);
 };
 
-export interface AccountProcessOutput {
-  /** A line that marks a new process in the same file. */
-  readonly started: (pid: number | null) => void;
+/** One process's error output: its own unfinished line, decoder and end. */
+export interface AccountProcessStream {
   readonly write: (chunk: Buffer | string) => void;
   /** Writes everything still held, an unfinished last line included (at exit). */
   readonly flush: () => void;
   /** The redacted end of what this process wrote; also writes what is still pending. */
   readonly tail: () => string;
+  /** Writes what is held and takes nothing more: the process is gone. */
+  readonly close: () => void;
+}
+
+export interface AccountProcessOutput extends Omit<AccountProcessStream, "close"> {
+  /**
+   * A line that marks a new process in the same file, and that process's own stream: what
+   * an earlier process still writes or flushes late never joins this one's lines.
+   */
+  readonly started: (pid: number | null) => AccountProcessStream;
 }
 
 /**
@@ -81,18 +97,6 @@ export function makeAccountProcessOutput(input: {
   const limits = { ...ACCOUNT_OUTPUT_LIMITS, ...input.limits };
   const now = input.now ?? (() => new Date());
   let sink: RotatingFileSink | null = null;
-  // Whole characters across chunks, and an unfinished line kept for the next batch, so a
-  // token split between two writes is redacted whole.
-  let decoder = new StringDecoder("utf8");
-  let pending: Array<string> = [];
-  let pendingBytes = 0;
-  let dropped = 0;
-  let recent = "";
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  // The rest of a line whose start was written as a cut fragment or dropped: it is hidden
-  // up to its newline, because redacting it apart from its start could miss a token.
-  let hideLine = false;
-
   const append = (text: string) => {
     try {
       sink ??= new RotatingFileSink({
@@ -105,77 +109,106 @@ export function makeAccountProcessOutput(input: {
       // No log folder: the output is dropped, the process goes on.
     }
   };
-  // "lines" keeps an unfinished last line back with no timer, until its newline;
-  // "cut" writes it as a fragment (it reached the memory limit); "all" also ends the
-  // decoder (exit).
-  const flush = (mode: "lines" | "cut" | "all") => {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
-    if (mode === "all") {
-      const rest = decoder.end();
-      decoder = new StringDecoder("utf8");
-      if (rest !== "") pending.push(rest);
-    }
-    let raw = pending.join("");
-    pending = [];
-    pendingBytes = 0;
-    if (hideLine) {
-      const lineEnd = raw.indexOf("\n");
-      raw = lineEnd === -1 ? "" : raw.slice(lineEnd + 1);
-      hideLine = lineEnd === -1 && mode !== "all";
-    }
-    let fragment = "";
-    if (mode !== "all") {
-      const lineEnd = raw.lastIndexOf("\n");
-      fragment = raw.slice(lineEnd + 1);
-      raw = raw.slice(0, lineEnd + 1);
-      if (mode === "lines" && fragment !== "") {
-        // Held without a timer: a deadline would have to write it apart from its end.
-        pending = [fragment];
-        pendingBytes = fragment.length;
-        fragment = "";
+  const makeStream = (): AccountProcessStream => {
+    // Whole characters across chunks, and an unfinished line kept for the next batch, so a
+    // token split between two writes is redacted whole.
+    let decoder = new StringDecoder("utf8");
+    let pending: Array<string> = [];
+    let pendingBytes = 0;
+    let dropped = 0;
+    let recent = "";
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let closed = false;
+    // The rest of a line whose start was written as a cut fragment or dropped: it is hidden
+    // up to its newline, because redacting it apart from its start could miss a token.
+    let hideLine = false;
+
+    // "lines" keeps an unfinished last line back with no timer, until its newline;
+    // "cut" writes it as a fragment (it reached the memory limit); "all" also ends the
+    // decoder (exit).
+    const flush = (mode: "lines" | "cut" | "all") => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      if (mode === "all") {
+        const rest = decoder.end();
+        decoder = new StringDecoder("utf8");
+        if (rest !== "") pending.push(rest);
       }
-    }
-    let text = redact(raw, input.homeDir);
-    if (fragment !== "") {
-      const kept = dropLastWord(fragment);
-      // A fragment too long to redact whole is hidden by `redact`, with its own newline.
-      const shown = redact(kept, input.homeDir);
-      text += kept.length > REDACT_CHUNK ? shown : `${shown}[line cut]\n`;
-      hideLine = true;
-    }
-    if (dropped > 0) text += `\n[${dropped} bytes dropped]\n`;
-    dropped = 0;
-    if (text === "") return;
-    recent = (recent + text).slice(-limits.tailChars);
-    append(text);
+      let raw = pending.join("");
+      pending = [];
+      pendingBytes = 0;
+      if (hideLine) {
+        const lineEnd = raw.indexOf("\n");
+        raw = lineEnd === -1 ? "" : raw.slice(lineEnd + 1);
+        hideLine = lineEnd === -1 && mode !== "all";
+      }
+      let fragment = "";
+      if (mode !== "all") {
+        const lineEnd = raw.lastIndexOf("\n");
+        fragment = raw.slice(lineEnd + 1);
+        raw = raw.slice(0, lineEnd + 1);
+        if (mode === "lines" && fragment !== "") {
+          // Held without a timer: a deadline would have to write it apart from its end.
+          pending = [fragment];
+          pendingBytes = fragment.length;
+          fragment = "";
+        }
+      }
+      let text = redact(raw, input.homeDir);
+      if (fragment !== "") {
+        const kept = dropLastWord(fragment);
+        // A fragment too long to redact whole is hidden by `redact`, with its own newline.
+        const shown = redact(kept, input.homeDir);
+        text += kept.length > REDACT_CHUNK ? shown : `${shown}[line cut]\n`;
+        hideLine = true;
+      }
+      if (dropped > 0) text += `\n[${dropped} bytes dropped]\n`;
+      dropped = 0;
+      if (text === "") return;
+      recent = (recent + text).slice(-limits.tailChars);
+      append(text);
+    };
+    return {
+      write: (chunk) => {
+        if (closed) return;
+        const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
+        if (pendingBytes + text.length > limits.pendingBytes) flush("cut");
+        if (text.length > limits.pendingBytes) {
+          dropped += text.length;
+          // What follows continues a line whose middle is lost.
+          hideLine = true;
+        } else {
+          pending.push(text);
+          pendingBytes += text.length;
+        }
+        if (timer === null) {
+          timer = setTimeout(() => flush("lines"), limits.flushMs);
+          timer.unref?.();
+        }
+      },
+      flush: () => flush("all"),
+      tail: () => {
+        flush("all");
+        return recent.trim();
+      },
+      close: () => {
+        flush("all");
+        closed = true;
+      },
+    };
   };
+  let current: AccountProcessStream | null = null;
+  const stream = () => (current ??= makeStream());
   return {
     started: (pid) => {
-      flush("all");
-      recent = "";
+      // The earlier process keeps its own stream until its exit closes it: flushing it
+      // here would write its unfinished line apart from the end still to come.
+      current = makeStream();
       append(`--- start pid=${pid ?? "none"} ${now().toISOString()}\n`);
+      return current;
     },
-    write: (chunk) => {
-      const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
-      if (pendingBytes + text.length > limits.pendingBytes) flush("cut");
-      if (text.length > limits.pendingBytes) {
-        dropped += text.length;
-        // What follows continues a line whose middle is lost.
-        hideLine = true;
-      } else {
-        pending.push(text);
-        pendingBytes += text.length;
-      }
-      if (timer === null) {
-        timer = setTimeout(() => flush("lines"), limits.flushMs);
-        timer.unref?.();
-      }
-    },
-    flush: () => flush("all"),
-    tail: () => {
-      flush("all");
-      return recent.trim();
-    },
+    write: (chunk) => stream().write(chunk),
+    flush: () => stream().flush(),
+    tail: () => stream().tail(),
   };
 }
