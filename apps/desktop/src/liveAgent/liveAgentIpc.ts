@@ -639,7 +639,7 @@ export const make = Effect.gen(function* () {
     yield* method(LIVE_AGENT_ROUTE_CHECK_CHANNEL, (request) => server.routeCheck(request));
     yield* method(LIVE_AGENT_STATUS_CHANNEL, () => server.status());
     yield* method(LIVE_AGENT_PLAN_STATUS_CHANNEL, (recheck) => server.planStatus(recheck === true));
-    yield* method(LIVE_AGENT_PLAN_CHOICE_CHANNEL, (choice) => server.planChoose(choice));
+    yield* method(LIVE_AGENT_PLAN_CHOICE_CHANNEL, (choice) => sessions.planChoose(choice));
     // "Check ChatGPT voice": `true` only from its button, since it uses plan voice allowance. It
     // runs in the same hidden voice window a session uses, and only against this Mac's service.
     const planVoiceCheck = makePlanVoiceCheck({
@@ -764,7 +764,9 @@ export const make = Effect.gen(function* () {
       const result = await open(() => undefined, false, true);
       if (!result.ok) return result;
       const error = await sessions.panelError();
-      return error === null ? result : { ok: false, error };
+      if (error !== null) return { ok: false, error };
+      void sessions.openForTyping();
+      return result;
     });
     yield* method(LIVE_AGENT_START_CHANNEL, async (input, owner) => {
       if (settings.saving()) return { ok: false, error: "unavailable" };
@@ -842,7 +844,13 @@ export const make = Effect.gen(function* () {
     );
   }
 
-  return DesktopLiveAgent.of({ open, start });
+  // The menu never listens, so the session it opens or brings forward is ready to type in.
+  const openFromMenu = async (setup?: () => void) => {
+    const result = await open(setup);
+    if (result.ok) void sessions.openForTyping();
+    return result;
+  };
+  return DesktopLiveAgent.of({ open: openFromMenu, start });
 });
 
 export const layer = Layer.effect(DesktopLiveAgent, make);

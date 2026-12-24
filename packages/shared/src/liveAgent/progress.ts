@@ -2,7 +2,8 @@
  * When a request keeps going, when it stops, and what the person hears when it stops short. It
  * replaces the flat six-turn cap: a request continues while its turns make progress, up to a hard
  * turn limit, and stops early after `LIVE_AGENT_STALL_TURNS` turns in a row that add no new result.
- * The time limit (`LIVE_AGENT_MAX_TASK_MS`) and the spending cap still bound every request.
+ * The time limits (`LIVE_AGENT_MAX_TASK_MS` since the last progress, `LIVE_AGENT_LONGEST_TASK_MS` in
+ * all) and the spending cap still bound every request.
  *
  * Also the vocabulary of the local log: why a request ended and why steps were refused, as fixed
  * codes. No request text, app, window, folder or element name ever goes into a code.
@@ -10,7 +11,9 @@
 import type { AgentVerb } from "./protocol.ts";
 
 /** The most planner turns one request may take, however much progress it makes. */
-export const LIVE_AGENT_HARD_TURNS = 12;
+export const LIVE_AGENT_HARD_TURNS = 60;
+/** The longest one request may run, while it keeps making progress. */
+export const LIVE_AGENT_LONGEST_TASK_MS = 15 * 60_000;
 /** Turns in a row with no new result that end a request. */
 export const LIVE_AGENT_STALL_TURNS = 2;
 

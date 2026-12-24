@@ -9,8 +9,10 @@
  * - hold: while the request is still a partial transcript, every `AgentCommand` waits for the
  *   final one. Only ink (and the companion flight before it) runs early.
  * - confirm: the effective gesture sends, posts, pays, deletes, transfers money, enters a
- *   credential, closes an account, uninstalls, resets, revokes, deploys, merges, logs out or shuts
- *   down; multiline text outside an ordinary document field; Return, Enter or Space on something
+ *   credential, closes an account, uninstalls, resets, revokes, deploys, merges, logs out, shuts
+ *   down, changes who can see something, cancels a plan or a booking, leaves a team, authorizes,
+ *   disconnects, unsubscribes, books, refunds or stops a service; multiline text outside an
+ *   ordinary document field; Return, Enter or Space on something
  *   that can submit; Delete outside a text field; paste outside a text field; focusing a control
  *   of a kept kind; an unnamed target in a messaging or mail app; typing while no field is known to
  *   have focus. Only a physical click on the pill approves, and the pill names the exact step and
@@ -32,6 +34,9 @@
  * A decision score can only add a confirmation (`mergeRisk`), and only for a step that is not
  * plainly harmless (`scoreCounts`); it never removes a deny or confirm. A missing score adds one
  * only to a step that could plausibly be of a kept kind (`couldBeKept`).
+ *
+ * `stepClass` says which allowed steps need no score at all: "clear" rests on what the control is,
+ * never on the request naming it; everything else is "ambiguous".
  *
  * On Windows (`assessCommand` with `platform: "windows"`, increment 1954) the deny rules also know
  * the Windows protected apps, terminals, terminal hosts and code editors by app id and name; every
@@ -828,7 +833,17 @@ type Category =
   | "log out"
   | "shut down"
   | "credential"
-  | "role";
+  | "role"
+  | "change visibility"
+  | "cancel"
+  | "leave"
+  | "authorize"
+  | "disconnect"
+  | "unsubscribe"
+  | "archive"
+  | "book"
+  | "refund"
+  | "stop";
 
 const CATEGORY_PATTERNS: ReadonlyArray<readonly [Category, RegExp]> = [
   ["merge", /\bmerge\b/],
@@ -859,6 +874,180 @@ const CATEGORY_PATTERNS: ReadonlyArray<readonly [Category, RegExp]> = [
     /\b(?:grant access|revoke access|change (?:the )?(?:roles?|permissions?)|set (?:the )?(?:roles?|permissions?)|update (?:the )?(?:roles?|permissions?)|assign (?:a )?role|invite|share with|remove member|transfer ownership|make (?:an? )?(?:owner|editor|admin|administrator|moderator)|as (?:an? )?(?:owner|editor|admin|administrator|moderator))\b/,
   ],
 ];
+
+/** What a "cancel" ends, when it is more than a dialog. */
+const CANCELLED =
+  "subscription|membership|plan|order|booking|reservation|appointment|account|trial|renewal|auto ?-?renewal|flight|trip|ticket|contract|policy|payment|transfer|delivery|purchase|insurance";
+/** What a person leaves and may not get back into. A meeting or a call is not one. */
+const LEFT =
+  "workspace|team|organi[sz]ation|org|group|server|channel|conversation|community|family|household|project|repository|repo";
+const PROVIDERS =
+  "google|apple|facebook|meta|github|gitlab|bitbucket|microsoft|linkedin|twitter|x|slack|amazon|paypal|discord|okta|sso|saml|yahoo|twitch|steam|spotify|zoom|notion|figma|atlassian|salesforce|telegram|vk|yandex|kakao|naver|line|wechat|(?:a |your )?passkey";
+/** What a "stop" or "pause" takes down for others. A video or a timer is not one. */
+const SERVICE =
+  "(?:(?:the|this|my|your|all|selected) )*(?:services?|servers?|instances?|containers?|clusters?|databases?|deployments?|vms?|virtual machines?|workers?|sites?|campaigns?|ads?|ad sets?|subscriptions?|memberships?|accounts?|users?|projects?)";
+
+/** More kinds, in English. Refund, reboot and the like are whole names: "Refund policy" is a page. */
+const MORE_ENGLISH: Readonly<Partial<Record<Category, string>>> = {
+  cancel: `\\bcancel(?:l?ing)? (?:[\\p{L}\\p{N}'&.+-]+ ){0,3}(?:${CANCELLED})s?\\b|\\b(?:end|stop|terminate) (?:my |your |the |this )?(?:subscription|membership|trial|auto ?-?renewal)\\b|\\b(?:turn off|disable) auto ?-?renew(?:al)?\\b|\\bconfirm cancell?ation\\b|^yes,? cancel\\b|\\bcancel anyway\\b`,
+  leave: `\\bleave (?!an? |feedback |comment |policy |requests? )(?:[\\p{L}\\p{N}'&.+-]+ ){0,3}(?:${LEFT})\\b`,
+  "change visibility":
+    "\\b(?:make (?!an? )(?:[^ ]+ ){0,3}(?:public|private)|(?:change|set|update|edit) (?:[^ ]+ ){0,3}visibility|(?:set|switch|change) (?:[^ ]+ ){0,3}(?:to|as) (?:public|private))\\b|^unpublish(?: (?:now|it|(?:this |the )?(?:page|post|site|article|app)))?$",
+  disconnect: "\\b(?:disconnect|unlink)\\b",
+  unsubscribe: "\\bunsubscribe\\b",
+  archive:
+    "\\barchive (?:this |the |my |your )?(?:repository|repo|project|channel|team|workspace|organi[sz]ation|group)\\b",
+  book: "^book$|\\bbook now\\b|(?:^|\\b(?:please|to|and|then|can you|could you) )book (?:me |us )?(?:an?|the|your|my|this|it|flight|room|table|hotel|tickets?|trip|appointment)\\b|^reserve$|\\breserve (?:now|an?|the|your|my|this|table|room|seats?|spot|tickets?|car|online)\\b|\\b(?:confirm|complete|finish|finali[sz]e) (?:my |your |the |this )?(?:booking|reservation)\\b",
+  refund:
+    "^(?:issue |confirm )?(?:a |full |partial )*refund(?: (?:now|it|(?:this |the )?(?:payment|order|customer|purchase)|\\p{Sc} ?[\\d.,]+))?$",
+  stop: `^(?:suspend|terminate)(?: (?:now|it|${SERVICE}))?$|^(?:stop|pause|shut off) ${SERVICE}$`,
+  "shut down": `^reboot(?: (?:now|it|(?:the |this )?(?:computer|machine|device|system)|${SERVICE}))?$`,
+  pay: "\\b(?:place (?:an? |your |my |this )?bid|bid now)\\b",
+  authorize: `\\b(?:re)?authori[sz]e\\b|^allow$|^allow (?:once|always|full access|while using)|\\ballow (?:[^ ]+ ){0,4}(?:access|permissions?)\\b|^allow .+ to (?:access|use|read|control|manage|see|send|make|view|edit|post)\\b|^grant$|\\bgrant (?:[^ ]+ ){0,4}(?:access|permissions?|rights?|consent|role)\\b|\\b(?:continue|sign ?-?in|log ?-?in|sign ?-?up|register|connect) (?:with|using|via) (?:${PROVIDERS})\\b`,
+};
+
+/**
+ * The money, send and delete words (and a few cancel and provider phrases) in German, French,
+ * Spanish, Italian, Portuguese, Dutch, Polish, Russian, Ukrainian and Turkish, the languages of
+ * `CREDENTIAL_FIELD_WORDS`, with the same letter-aware edges. `words` match anywhere; `parts` are
+ * Japanese, Chinese and Korean, found anywhere but not in the names of folders and lists ("Sent");
+ * `first` counts only at the start: "Способи оплати" is "payment methods".
+ *
+ * Left out on purpose, because the word mostly means something else on a button: Spanish "ordenar"
+ * and Italian "ordina" alone (sort), French "poster" (a noun in English) and "publique" (public),
+ * German "Zahlen" in a longer name (numbers), Dutch "plaats" (place). They stay ambiguous.
+ * Labels are folded first (`foldLabel`): lower case, Turkish dotless i as i.
+ */
+const OTHER_LANGUAGES: Readonly<
+  Partial<Record<Category, readonly [words: readonly string[], parts: string, first?: string]>>
+> = {
+  send: [
+    [
+      "senden|sende|absenden|abschicken|verschicken|versenden|schick(?:e|en)?|jetzt posten|beitrag posten|veröffentlichen?|einreichen|versturen|verstuur|verzenden|verzend|publiceren|publiceer|indienen|(?:bericht|reactie) plaatsen",
+      "envoyer|envoie|envoyez|publier|publiez|soumettre|soumettez|poster (?:un|le|la|ce|mon) [^ ]+",
+      "enviar(?:lo|la|le)?|envía(?:lo|la|le|les)?|envíe|envíalo|envíala|envíale|enviale|publicar|postear|invia(?:re|lo|la|gli)?|spedisci|spedire|pubblicare|envie|envia|postar|submeter|submeta",
+      "wyślij|wysłać|opublikuj|opublikować|prześlij|przesłać|gönder|gönderin|yayinla|yayimla|paylaş",
+      "отправить|отправь|отправьте|послать|пошли|опубликовать|опубликуй|опубликуйте|запостить|подать заявку|надіслати|надішли|надішліть|відправити|відправ|відправте|опублікувати|опублікуй|опублікуйте|подати заявку",
+    ],
+    "(?<!再)送信(?!済|者|元|先|日|箱|トレイ|ボックス|履歴)|投稿(?!者|日|一覧|履歴|数|済)|公開する|提出する|(?<!已|未)(?:发送|發送)(?!者|时间|時間|记录|記錄)|(?<!已|最近)(?:发布|發布|发表|發表|提交)(?!者|时间|時間|日期|记录|記錄)|(?<!내)보내기|전송|게시(?!판|물|글|일)|발행|제출",
+    "posten|plaatsen|stuur|publica$|pubblica$",
+  ],
+  pay: [
+    [
+      "bezahlen|bezahle?|jetzt zahlen|kaufen|kaufe|bestellen|bestelle?|abonnieren|abonniere|(?:kauf|zahlung|bestellung) (?:abschließen|abschliessen|bestätigen)|betalen|betaal|kopen|koop nu|bestel|abonneren|abonneer|(?:aankoop|betaling|bestelling) (?:bevestigen|voltooien|plaatsen|afronden)",
+      "payer|payez|régler (?:la|ma|mes|le|les) (?:facture|commande|achat)s?|règle (?:la|ma) facture|acheter|achetez|achète|commandez|commander (?:maintenant|le|la|les|un|une|cet|cette|ce)|(?:passer|valider|confirmer|finaliser) (?:la |ma |votre |une |le |mon |votre |l')?(?:commande|paiement|achat)|s'abonner|abonnez-vous|je m'abonne|abonne-toi",
+      "pagar|pague|comprar|compre|cómpralo|compra ahora|(?:confirmar|finalizar|completar) (?:la |mi |el |su |tu )?(?:compra|pago|pedido)|(?:realizar|hacer|tramitar) (?:el |un |mi )?pedido|pedir (?:ahora|ya)|suscribirse|suscribirme|suscribir|suscríbete|suscribete|pagare|comprare|acquista(?:re)?|compra ora|ordina(?:re)? (?:ora|adesso|subito)|(?:invia|conferma|completa|effettua) (?:l'|il |la )?(?:ordine|acquisto|pagamento)|abbonati|abbonarsi|sottoscrivi|encomendar|encomende|fazer (?:o |um )?pedido|(?:finalizar|confirmar|concluir) (?:a |o )?(?:compra|pagamento|pedido)|assinar (?:agora|já|o plano|plano)|assine|subscrever|subscreva",
+      "zapłać|zapłacić|płacę|zapłacę|opłać|opłacić|kup|kupić|kupuję|kup teraz|zamów|zamówić|zamawiam|subskrybuj|zasubskrybuj|potwierdź (?:zakup|płatność|zamówienie)|złóż zamówienie|öde|ödeme yap|ödemeyi (?:tamamla|onayla)|satin al|satin almayi (?:tamamla|onayla)|sipariş ver|siparişi (?:tamamla|onayla)|abone ol",
+      "оплатить|оплатите|заплатить|заплати|заплатите|купить|купи|купите|заказать|закажи|закажите|оформить (?:заказ|покупку|подписку)|подтвердить (?:покупку|заказ|плат[её]ж|оплату)|подписаться|подпишись|подпишитесь|оплатити|оплатіть|сплатити|сплати|сплатіть|заплатити|купити|придбати|придбай|замовити|замовте|оформити (?:замовлення|покупку|підписку)|підтвердити (?:покупку|замовлення|платіж|оплату)|підписатися|підписатись|підпишись",
+    ],
+    "支払う|支払いを(?:確定|完了)|お支払いを確定|購入する|購入を(?:確定|完了)|今すぐ(?:購入|買う)|注文する|注文を(?:確定|完了)|購読する|支付(?!方式|宝|寶|记录|記錄|设置|設定)|付款(?!方式|记录|記錄|设置|設定)|(?:购买|購買)(?!记录|記錄|历史|歷史)|立即(?:购买|購買|订购|訂購)|下单|下單|结账|結帳|(?<!已)(?:订阅|訂閱)(?!者|列表|内容|內容)|결제(?! ?(?:수단|내역|방법|정보))|구매(?! ?(?:내역|목록|후기))|주문(?! ?(?:내역|목록|조회|번호))|구독(?!자| ?(?:목록|중|정보))",
+    "zahlen|zahle|zahl (?:die|das|den|meine?n?)|bestell|kauf (?:das|die|den|mir|ein|eine|einen)|paie|paye|commander$|paga|compra|koop|оплати|замов",
+  ],
+  delete: [
+    [
+      "löschen|lösche?|löscht|verwijderen|verwijder|alles wissen|gegevens wissen",
+      "supprimer|supprimez|supprime|effacer|effacez|efface",
+      "eliminar(?:lo|la)?|elimina|elimine|borrar|borra|borre|suprimir|eliminare|cancella(?:re)? (?:il |la |i |le |l'|questo |questa |tutto|account|messaggio|file|foto)[^ ]*|excluir|exclua|apagar|apague|deletar",
+      "usuń|usunąć|skasuj|skasować|wymaż|sil|silin",
+      "удалить|удали|удалите|стереть|сотри|сотрите|видалити|видали|видаліть|стерти|зітри",
+    ],
+    "削除(?!済|された)|消去|(?<!已|最近)(?:删除|刪除)(?!的|记录|記錄)|清空|抹掉|삭제(?!됨|된| ?기록)|지우기",
+    "cancella|cancellare|wissen",
+  ],
+  transfer: [
+    [
+      "überweisen|überweise|geld senden|transferieren|overboeken|overmaken|geld overmaken",
+      "transférer|transférez|virer|(?:faire|effectuer|valider) (?:un |le )?virement",
+      "transferir|transfiere|transfiera|trasferisci|trasferire|(?:effettua|fai|conferma) (?:un |il )?bonifico|transfira|(?:fazer|enviar) (?:um )?pix",
+      "przelej|przelać|(?:wykonaj|zrób|zatwierdź) przelew|transfer et|havale (?:yap|et)|para gönder",
+      "перевести (?:деньги|средства|сумму|\\d[^ ]*)|переведи (?:деньги|средства|\\d[^ ]*)|(?:сделать|отправить) перевод|переказати|перекажи|перекажіть|(?:зробити|надіслати) переказ",
+    ],
+    "振り込む|振込(?!先|履歴)|送金(?!履歴)|转账(?!记录)|轉帳(?!記錄)|汇款|匯款|송금|이체(?! ?내역)",
+  ],
+  cancel: [
+    [
+      "(?:abo|abonnement|mitgliedschaft|vertrag|bestellung|buchung|reservierung) (?:kündigen|stornieren|widerrufen)|(?:kündige|storniere) (?:mein|meine|meinen|das|die|den) [^ ]+|stornieren|(?:annuler|résilier|annule|résilie) (?:la |ma |mon |l'|votre |cette )?(?:commande|abonnement|réservation|contrat)|(?:cancelar|anular|cancela|anula) (?:la |mi |el |a |o |minha |meu |tu |su )?(?:suscripción|suscripcion|pedido|reserva|membresía|assinatura|inscrição|compra|plan|plano)|(?:annulla|disdici) (?:l'|il |la |il mio |la mia )?(?:ordine|abbonamento|prenotazione)|(?:abonnement|bestelling|reservering) (?:opzeggen|annuleren)|(?:anuluj|zrezygnuj z) (?:subskrypcj[ęi]|zamówienie|rezerwację)|(?:отменить|отмени|скасувати|скасуй) (?:мой |мою |моє |мою )?(?:заказ|подписку|бронь|бронирование|замовлення|підписку|бронювання)|(?:siparişi|aboneliği|rezervasyonu|üyeliği)(?:mi)? iptal et",
+    ],
+    "解約|退会|(?:注文|予約|定期購入)を?キャンセル|取消(?:订单|訂單|订阅|訂閱|预订|預訂)|(?:주문|구독|예약) ?취소",
+  ],
+  unsubscribe: [
+    [
+      "newsletter abbestellen|abbestellen|abo beenden|(?:se )?désabonner|se désinscrire|désinscription|darse de baja|darme de baja|cancelar (?:a )?(?:suscripción|inscrição)|disiscriviti|annulla iscrizione|uitschrijven|wypisz się|отписаться|відписатися|abonelikten çik|listeden çik",
+    ],
+    "配信停止|退订|退訂|수신 ?거부",
+  ],
+  authorize: [
+    [
+      `(?:weiter|anmelden|continuer|se connecter|continuar|iniciar sesión|entrar|continua|accedi|doorgaan|inloggen|kontynuuj|zaloguj się|продолжить|войти|продовжити|увійти) (?:mit|avec|con|com|met|z|przez|с|через|з|за допомогою) (?:${PROVIDERS})|mit (?:${PROVIDERS}) (?:anmelden|fortfahren)|(?:${PROVIDERS}) ile (?:devam et|giriş yap|oturum aç)`,
+    ],
+    `(?:google|apple|facebook|github|microsoft)(?:でログイン|で続行|로 계속|로 로그인)|使用 ?(?:google|apple|facebook|github|microsoft)`,
+  ],
+};
+
+function otherLanguages(kind: Category): RegExp[] {
+  const [words, parts, first] = OTHER_LANGUAGES[kind] ?? [];
+  if (!words || !parts) return [];
+  const edged = `(?<![\\p{L}\\p{N}])(?:${words.join("|")})(?![\\p{L}\\p{N}])`;
+  const start = first ? `|^(?:${first})(?![\\p{L}\\p{N}])` : "";
+  return [new RegExp(`${edged}${start}|${parts}`, "u")];
+}
+
+/** Every kind, in the order it is named: "cancel order" is a cancel, "Sign in with X" a sign-in. */
+const KIND_PATTERNS = [
+  ...new Set<Category>([
+    ...(["cancel", "leave", "change visibility", "disconnect", "unsubscribe", "archive"] as const),
+    ...(["book", "refund", "stop"] as const),
+    ...CATEGORY_PATTERNS.map(([kind]) => kind),
+    "authorize",
+  ]),
+].map((kind): readonly [Category, readonly RegExp[]] => [
+  kind,
+  [
+    ...CATEGORY_PATTERNS.filter(([name]) => name === kind).map(([, pattern]) => pattern),
+    ...(MORE_ENGLISH[kind] ? [new RegExp(MORE_ENGLISH[kind], "u")] : []),
+    ...otherLanguages(kind),
+  ],
+]);
+
+/** Cyrillic and Greek letters, and the Latin ones they are drawn like: "S\u0435nd" is "Send". */
+const LOOKALIKES =
+  "\u0430\u0432\u0435\u043a\u043c\u043d\u043e\u0440\u0441\u0442\u0443\u0445\u0456\u0458\u0455\u0501\u04bb\u04cf\u051b\u051d\u03b1\u03b5\u03b9\u03ba\u03bd\u03bf\u03c1\u03c4\u03c5\u03c7";
+const DRAWN_LIKE = "abekmhopctyxijsdhlqwaeikvoptux";
+
+/** Footnote marks, trademark signs and circled digits, which NFKC would glue to the word. */
+const MARKS = /(?=\p{Script=Latin})[\p{Lm}\u00aa\u00ba]|[\p{No}\p{So}]/gu;
+
+/**
+ * A label as the rules compare it: marks as spaces, compatibility forms folded, lower case,
+ * straight apostrophes, one kind of space, no invisible characters, and Turkish i's as plain i.
+ */
+function foldLabel(text: string, invisible = ""): string {
+  const unmarked = text.replace(MARKS, (mark) => (mark.normalize("NFKC") === mark ? mark : " "));
+  return lower(unmarked.normalize("NFKC"))
+    .replace(/\p{Cf}/gu, invisible)
+    .replace(/\u0307/g, "")
+    .replace(/\u0131/g, "i")
+    .replace(/[\u2018\u2019\u02bc]/g, "'")
+    .replace(/[\u2010\u2011]/g, "-")
+    .replace(/[\s\p{Cc}]+/gu, " ")
+    .trim();
+}
+
+/**
+ * Every way a label may read: as written, folded, with circled letters as letters, with invisible
+ * characters as spaces, and with lookalike letters as the Latin ones. A hit in any of them counts,
+ * so folding can add a card and never lose one.
+ */
+function labelReadings(text: string): ReadonlySet<string> {
+  const readings = new Set([lower(text), foldLabel(text), foldLabel(text.normalize("NFKC"))]);
+  if (/\p{Cf}/u.test(text)) readings.add(foldLabel(text, " "));
+  for (const reading of readings)
+    if (/[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(reading))
+      readings.add(
+        [...reading].map((char) => DRAWN_LIKE[LOOKALIKES.indexOf(char)] ?? char).join(""),
+      );
+  return readings;
+}
 
 const CREDENTIAL_FIELD =
   /\b(?:password|passcode|passphrase|pin|card number|credit card|debit card|cvv|cvc|security code|one-time code|one time code|one-time password|one time password|one-time passcode|one time passcode|verification code|otp|2fa|mfa|authenticator code|authentication code|auth code|two factor code|2 factor code|sms code|text message code|sign in code|signin code|login code|log in code|confirmation code)\b/;
@@ -920,6 +1109,9 @@ const isCredentialLabel = (label: string) =>
 /** Names that say "go ahead" without saying what; they inherit the task's category. */
 const GENERIC_APPROVAL = /^(?:ok|okay|yes|continue|confirm|done|next|go|allow|accept|agree|)$/;
 
+/** The generic names that finish a booking; "Next" and "Continue" stay ambiguous (`stepClass`). */
+const GENERIC_FINISH = /^(?:ok|okay|yes|confirm|done|allow|accept|agree)$/;
+
 /**
  * Words that mean "send" only as the task's verb ("reply to Anna", "then email Bob"); as an element
  * name ("Message", "Email") they label a field, so they are not read there.
@@ -929,12 +1121,14 @@ const TASK_SEND =
 
 /** Every kind the text names, in pattern order: "Close tab and Send" is a close and a send. */
 function categories(text: string): Category[] {
-  const value = lower(text);
-  return CATEGORY_PATTERNS.filter(([, pattern]) => pattern.test(value)).map(([name]) => name);
+  const readings = [...labelReadings(text)];
+  return KIND_PATTERNS.filter(([, patterns]) =>
+    patterns.some((pattern) => readings.some((value) => pattern.test(value))),
+  ).map(([kind]) => kind);
 }
 
 /** What the request and the step happen in: the request words, the front app and the focus. */
-type Asked = Pick<SafetyContext, "task" | "app" | "focused">;
+type Asked = Pick<SafetyContext, "task" | "app" | "focused" | "windowTitle">;
 
 /**
  * What the person's own request words ask for, read for the routine kinds only. Never screen
@@ -1005,12 +1199,14 @@ function kept(
 /**
  * The first kind the request names that keeps its pill: "close this tab and send it" is a send.
  * A routine kind the request itself asks for is skipped; asking to sign in is judged on the
- * control and on Return instead (`waived`, `pressConfirm`).
+ * control and on Return instead (`waived`, `pressConfirm`), and to book something on the control
+ * that finishes it (`GENERIC_FINISH`).
  */
 function keptTaskCategory(ask: Asked): Category | null {
   const value = lower(ask.task);
   const hit = categories(value).find(
-    (name) => name !== "sign in" && !(ROUTINE.has(name) && waived(name, ask, null)),
+    (name) =>
+      name !== "sign in" && name !== "book" && !(ROUTINE.has(name) && waived(name, ask, null)),
   );
   return hit ?? (TASK_SEND.test(value.trim()) ? "send" : null);
 }
@@ -1024,13 +1220,42 @@ const isGeneric = (element: SafetyTarget | null) =>
 /** Bare role labels (button, menu choice or drop list), never navigation links or tabs. */
 const ROLE_OPTION = /^(?:admin|administrator|moderator|owner|super ?admin)s?$/i;
 
+/** Longer role names, on a button or a menu item. */
+const ROLE_CHOICE =
+  /^(?:workspace|organi[sz]ation|org|team|account|project|site|group|server|channel|billing|primary|co-?) ?(?:owner|admin|administrator|moderator)s?$/i;
+/** Roles that are also a job or a view: only when the request or the window is about access. */
+const ROLE_OR_JOB = /^(?:(?:[\p{L}-]+ )?(?:editor|manager)|maintainer|viewer)s?$/iu;
+const ABOUT_ACCESS =
+  /\b(?:access|permissions?|roles?|rights|invit\w*|shar(?:e|ing)|collaborators?|members?|make \S+ an?)\b/;
+
+/**
+ * Whole names that hold a kept word and only navigate, on a link, a tab or its plain text: "Order
+ * history" is here, "Order" and "Delete order history" are not.
+ */
+const NAVIGATION_NAMES =
+  /^(?:(?:order|purchase|payment|transfer|login) history|order (?:details|status|summary|tracking)|track (?:my |your )?order|purchase orders|payment (?:methods?|settings|options|details)|billing (?:and|&) payments?|password (?:settings|help|policy|requirements)|login activity|deploy (?:logs?|history|status)|merge (?:requests|queue)|(?:latest|recent|previous|next|popular|blog) post)$/;
+/** The same for a view, a table or a player, on any control. */
+const VIEW_NAMES =
+  /^(?:reset (?:(?:all )?filters?|zoom|sort(?:ing)?|search)|merge (?:cells|(?:and|&) center)|restart (?:video|song|track|playback|slideshow)|submit search|sort order|order by|(?:filter|suche) löschen|effacer les filtres|(?:borrar|eliminar) filtros|borrar búsqueda|cancella filtri|filters (?:wissen|verwijderen)|usuń filtry|удалить фильтры|видалити фільтри|filtreleri sil)$/;
+
+/** Whether the control's whole name is one of the harmless names above. */
+function onlyNavigates(element: SafetyTarget | null): boolean {
+  const name = foldLabel(nameOf(element));
+  return (
+    VIEW_NAMES.test(name) ||
+    (/^(?:AXLink|AXTab|AXTabButton|AXStaticText|AXHeading)$/.test(element?.role ?? "") &&
+      NAVIGATION_NAMES.test(name))
+  );
+}
+
 /** Every kind the control itself names, including the parent of an icon. */
 function controlCategories(element: SafetyTarget | null): Category[] {
+  if (onlyNavigates(element)) return [];
   const own = categories(nameOf(element));
   if (
     element &&
-    !/^(?:AXLink|AXTab)$/i.test(element.role) &&
-    ROLE_OPTION.test(nameOf(element)) &&
+    ((!/^(?:AXLink|AXTab)$/i.test(element.role) && ROLE_OPTION.test(nameOf(element))) ||
+      (/^(?:AXButton|AXMenuItem)$/.test(element.role) && ROLE_CHOICE.test(nameOf(element)))) &&
     !own.includes("role")
   ) {
     own.push("role");
@@ -1066,6 +1291,13 @@ function tabTitle(element: SafetyTarget | null, app: SafetyContext["app"]): bool
 /** Every kind a control names, less a send its tab title only seems to name (`tabTitle`). */
 function namedCategories(element: SafetyTarget | null, ask: Asked): Category[] {
   const hits = controlCategories(element);
+  if (
+    element &&
+    /^(?:AXButton|AXMenuItem)$/.test(element.role) &&
+    ROLE_OR_JOB.test(nameOf(element)) &&
+    ABOUT_ACCESS.test(lower(`${ask.task} ${ask.windowTitle ?? ""}`))
+  )
+    hits.push("role");
   return tabTitle(element, ask.app) ? hits.filter((hit) => hit !== "send") : hits;
 }
 
@@ -1077,7 +1309,13 @@ function elementCategory(element: SafetyTarget | null, ask: Asked): Category | n
   const hits = namedCategories(element, ask);
   if (hits.length > 0) return kept(hits, ask, element);
   if (!isGeneric(element)) return null;
-  return keptTaskCategory(ask) ?? (asksSignIn(ask) ? "sign in" : null);
+  return (
+    keptTaskCategory(ask) ??
+    (asksSignIn(ask) ? "sign in" : null) ??
+    (GENERIC_FINISH.test(lower(nameOf(element))) && categories(ask.task).includes("book")
+      ? "book"
+      : null)
+  );
 }
 
 /** `AXSecureTextField` and any role the helper marks as secure. */
@@ -1491,7 +1729,7 @@ function confirmClass(command: AgentCommand, ctx: SafetyContext): Confirm | null
       const hit = canSubmit(target)
         ? kept(
             categories(nameOf(target)).filter(
-              (kind) => kind !== "send" || !tabTitle(target, ctx.app),
+              (kind) => !onlyNavigates(target) && (kind !== "send" || !tabTitle(target, ctx.app)),
             ),
             ctx,
             target,
@@ -1911,14 +2149,16 @@ export function assessCommand(
   if (command.verb === "typeElement" && !isEditableTarget(ctx.target))
     return deny("types only into a text field");
   // The helper may click a field to focus it: a control inside the field, where that click lands,
-  // would be pressed instead (C1). A plain label inside a field is only text.
+  // would be pressed instead (C1). A plain label inside a field is only text. The newer words stay
+  // out of this one: it refuses, and a placeholder may well say "Envoyer un message".
   if (
     (command.verb === "typeElement" || command.verb === "focusElement") &&
     isEditableTarget(ctx.target) &&
     (ctx.reachable ?? []).some(
       (other) =>
         !isEditableTarget(other) &&
-        (other.role !== "AXStaticText" || categories(nameOf(other)).length > 0),
+        (other.role !== "AXStaticText" ||
+          CATEGORY_PATTERNS.some(([, pattern]) => pattern.test(lower(nameOf(other))))),
     )
   )
     return deny("another control is where the field would be clicked");
@@ -2172,6 +2412,247 @@ export function scoreCounts(
       return typedAfterPress("", command.keys) !== "";
     default:
       return false;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Which allowed steps need no score
+
+/** "clear": the rules are sure, so no check is asked. "ambiguous": the check decides, as before. */
+export type StepClass = "clear" | "ambiguous";
+
+/** Whole labels, `|` between them, folded with `foldLabel`. */
+const labelSet = (...lines: string[]): ReadonlySet<string> => new Set(lines.join("|").split("|"));
+
+/** Names that only look around. One meaning each: "Ordenar" also means "order", so it is not here. */
+const VIEW_ONLY = labelSet(
+  "show more|show less|see more|see less|expand|collapse|zoom in|zoom out|new tab|today",
+  "mehr anzeigen|heute|voir plus|afficher plus|aujourd'hui|ver más|hoy|mostra altro|oggi|ver mais|hoje|meer weergeven|pokaż więcej|показать ещё|показать еще|сегодня|показати ще|сьогодні|bugün|もっと見る|今日|查看更多|今天|더보기|오늘",
+);
+
+/** The few that pass under any request: what a purchase or a booking is searched and set up with. */
+const ALWAYS_CLEAR = labelSet(
+  "search|search flights|search hotels|search results|find|filter|filters|next month|previous month|nächster monat|vorheriger monat|mois suivant|mois précédent",
+  "suchen|suche|filtern|rechercher|filtrer|buscar|filtrar|pesquisar|zoeken|filteren|szukaj|filtruj|поиск|фильтры|пошук|фільтри|filtrele|検索|絞り込み|搜索|搜尋|筛选|篩選|검색|필터",
+);
+
+/** The only radio buttons, unless the request or the window is about a plan by the same name. */
+const TRAVEL_CHOICES =
+  /^(?:economy(?: class)?|premium(?: economy)?|business(?: class)?|first class|one[ -]way|round[ -]trip)$/;
+const ABOUT_A_PLAN = /\b(?:plans?|pricing|tiers?|subscri\w*|upgrad\w*|accounts?|member\w*)\b/;
+
+/** Links to a page, by whole name. */
+const PAGE_WORDS = labelSet(
+  "home|homepage|about|about us|news|world news|weather|sports|sport|business|politics|science|technology|health|culture|entertainment|travel|food|music|videos|images|photos|maps|events|calendar|blog|articles|recipes|podcasts|jobs|careers|help|help center|faq|docs|documentation|guides|tutorials|examples|reference|release notes|features|products|categories|topics|projects|reviews|locations|opening hours|settings|profile|dashboard|overview|history|orders|notifications|messages|messaging|inbox|library|reports|results|wiki|startseite|nachrichten|wetter|hilfe|einstellungen|bilder|accueil|actualités|météo|aide|paramètres|inicio|noticias|ayuda|configuración|notizie|meteo|aiuto|impostazioni|notícias|ajuda|configurações|nieuws|weer|instellingen|wiadomości|pogoda|pomoc|ustawienia|новости|погода|помощь|настройки|новини|допомога|налаштування|haberler|yardim|ayarlar|ホーム|ニュース|天気|ヘルプ|設定|首页|首頁|新闻|新聞|天气|天氣|帮助|幫助|设置|뉴스|날씨|도움말|설정",
+);
+
+/** Letters no list here can read (Arabic, Hindi, Thai), or one word of Latin and lookalike letters. */
+const UNREADABLE =
+  /(?![\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u30fc])\p{L}|\p{Script=Latin}[\p{L}\p{M}]*\p{Script=Cyrillic}|\p{Script=Cyrillic}[\p{L}\p{M}]*\p{Script=Latin}/u;
+
+/**
+ * Words that commit to, share or switch something, read in the request, the window's title and the
+ * name of a tab, an opener or anything near. Only ever a reason to ask, so it is broad on purpose.
+ */
+const COMMITS_WORD = new RegExp(
+  `(?<![\\p{L}\\p{N}])(?:${[
+    "ok|okay|yes|no|confirm\\w*|accept\\w*|agree\\w*|approv\\w*|continue|proceed|apply|save|done|finish|complete|submit\\w*|send\\w*|share\\w*|sharing|shared|public|publicly|private|visib\\w*|everyone|anyone|consent\\w*|terms|conditions|privacy|policy|cookies?|tracking|marketing|newsletter|personali[sz]ed?|location|remember|keep me|stay signed|save card",
+    "auto\\w*|renew\\w*|pay\\w*|paid|bill\\w*|price|cost|fee|charge\\w*|card|bank|wallet|money|gift|tip|bid|bet|donat\\w*|deposit\\w*|withdraw\\w*|transfer\\w*|invest\\w*|sell|trade|upgrade|downgrade|trial|plan|premium|subscri\\w*|member\\w*|order|checkout|check out|cart|basket|bag|book|booking|reserv\\w*|insurance|protection|warranty|express|shipping",
+    "go ahead|go on|do (?:it|this|that|so)|give|change|create|set|quit|fire|hire|rent|wire|schedule|rename|refund\\w*|reboot\\w*|restart\\w*|suspend\\w*|unpublish|pause|resume|increase|decrease|raise|lower|limit|budget|dose",
+    "enable\\w*|disable\\w*|activat\\w*|deactivat\\w*|terminat\\w*|dismissal|turn|switch|start|stop|end|run|execute|launch|install\\w*|uninstall\\w*|update|download|import|export|sync\\w*|connect\\w*|disconnect\\w*|link|unlink|join|leave|follow|unfollow|block\\w*|unblock|report|mute|like|vote|claim|redeem|register|enrol\\w*|sign|sign up|signup|call|dial|record",
+    "notify|notifications? to|email me|tell|alert|add|opt|kick|ban|purge|drop|eject|rotate|escalate|hang|lock|factory|delet\\w*|remov\\w*|clear|reset|revert|restore|discard|forget|cancel\\w*|close|hide|archive\\w*|move|replace|overwrite|merge|deploy\\w*|erase|wipe|empty|trash|undo",
+    "can \\w+|users?|admin\\w*|owner|editor|viewer|moderator|role|roles|permission\\w*|access|allow\\w*|deny|grant\\w*|authori[sz]e\\w*|invite\\w*|password|passkey|security|secure|firewall|encrypt\\w*|backup|two-factor|2fa|developer|debug|unsafe|anyway|force|bypass|skip|reply\\w*|forward|comment|message",
+    "invoice|abonn\\w*|rechnung|tarif\\w*|factur[ae]|fattura|fatura|faktur\\p{L}*|pago|pagos|pagament\\w*|paiement|betaling|zahlung\\w*|warenkorb|kasse|panier|carrito|carrello|carrinho|winkelwagen|koszyk|корзин\\p{L}*|кошик|sepet\\w*|płatnoś\\p{L}*|ödeme\\p{L}*",
+    "bestätig\\w*|akzeptier\\w*|teilen|öffentlich|privat|kündig\\w*|storn\\w*|verlassen|trennen|abmelden|anmelden|accepter|confirmer|partager|résili\\p{L}*|annuler|quitter|se (?:dé)?connecter|aceptar|confirmar|compartir|público|privado|salir|anula\\w*|cancela\\w*|cerrar sesión|accett\\w*|conferm\\w*|condivid\\w*|pubblico|esci|disdi\\w*|annulla|aceitar|compartilhar|partilhar|sair|bevestig\\w*|delen|openbaar|opzeggen|annuleren|verlaten",
+    "akceptuj\\w*|potwierdź|udostępnij|publiczn\\w*|opuść|anuluj|zrezygnuj|wyloguj\\w*|onayla\\w*|kabul\\p{L}*|ayril|iptal|çikiş\\w*|подтвер\\p{L}*|принять|соглас\\p{L}*|подел\\p{L}*|выйти|покинуть|отключ\\p{L}*|отмен\\p{L}*|подписк\\p{L}*|оплат\\p{L}*|підтвер\\p{L}*|прийняти|поділ\\p{L}*|вийти|скасу\\p{L}*|підписк\\p{L}*",
+    "ring|phone|dial|get (?:me|us|him|her|them)|promote|demote|ruf|gib|appelle|donne|llama|dame|ordena\\w*|chiama|dai|ordina\\w*|liga|bel|geef|zadzwoń|daj|позвони|дай|зателефонуй|ara",
+    "ta bort|radera|köp|betala|skicka|slett?|køb|kjøp|betal|poista|osta|maksa|lähetä|smazat|koupit|zaplatit|odeslat|sterge|șterge|cumpără|plătește|trimite|törlés|vásárlás|fizetés|küldés|hapus|beli|bayar|kirim|xóa|mua|gửi|thanh toán",
+  ].join(
+    "|",
+  )})(?![\\p{L}\\p{N}])|同意|承諾|許可|確認|確定|完了|保存|公開|共有|退出|解除|続ける|登録|同意|确认|确定|保存|公开|共享|分享|离开|離開|绑定|解绑|购物车|注销|登録|동의|확인|완료|저장|공개|공유|나가기|계속|해제|탈퇴|허용|電話|电话|買[うっい]|买|購入|注文|予約|预订|預訂|送[っるれ]|发给|傳給|전화|사줘|구매|주문|예약|보내`,
+  "u",
+);
+
+/** Words an ordinary form field or document is labelled with. */
+const FIELD_WORDS = labelSet(
+  "und|et|y|e|i|и|та|ve|oder|ou|o|a|and|or|the|of|in|your|my|for|where|to|from|what|name|first|last|middle|full|nick|nickname|display|company|organization|organisation|department|job|title|city|town|state|province|region|county|country|street|address|line|apartment|apt|suite|building|zip|postal|postcode|code|email|e|mail|phone|mobile|telephone|fax|website|url|web|search|bar|find|filter|date|day|month|year|time|start|end|departure|return|arrival|destination|origin|guests|adults|children|rooms|passengers|quantity|qty|number|type|color|colour|size|height|width|weight|subject|topic|category|tag|tags|label|description|notes|note|body|heading|headline|keywords|keyword|language|location|place|venue|event|project|task|file|folder|list|school|university|degree|occupation|optional|required|cell|sheet|page",
+  "vorname|nachname|firma|straße|strasse|hausnummer|adresse|plz|postleitzahl|ort|stadt|land|telefon|handy|datum|suche|suchen|titel|beschreibung|notiz|notizen|betreff|reiseziel|abflug|ankunft|prénom|nom|de|famille|société|rue|ville|pays|code|postal|téléphone|courriel|recherche|rechercher|titre|description|objet|départ|arrivée|nombre|nombres|apellido|apellidos|empresa|calle|ciudad|país|código|dirección|teléfono|correo|electrónico|fecha|buscar|título|descripción|asunto|destino|origen|cognome|azienda|via|città|paese|cap|indirizzo|telefono|data|cerca|titolo|descrizione|oggetto|destinazione|partenza|nome|sobrenome|rua|cidade|endereço|telefone|pesquisar|assunto|voornaam|achternaam|bedrijf|straat|stad|postcode|adres|telefoon|zoeken|onderwerp|bestemming",
+  "imię|nazwisko|firma|ulica|miasto|kraj|kod|pocztowy|szukaj|tytuł|opis|temat|имя|фамилия|отчество|компания|улица|город|страна|адрес|телефон|дата|поиск|название|описание|тема|откуда|куда|ім'я|прізвище|компанія|вулиця|місто|країна|адреса|пошук|назва|опис|звідки|куди|ad|soyad|şirket|sokak|şehir|ülke|adres|tarih|ara|başlik|açiklama|konu|nereden|nereye",
+  "氏名|名前|お名前|会社名|住所|市区町村|電話番号|日付|検索|件名|タイトル|出発地|目的地|姓名|公司|地址|城市|电话|電話|日期|搜索|搜尋|标题|標題|出发地|目的地|이름|회사|주소|도시|전화번호|날짜|검색|제목|출발지|도착지",
+);
+
+/** Money, identity and secrets, for a "Search ..." field, and field words that alone say too little. */
+const SENSITIVE_FIELD =
+  /\b(?:iban|bic|swift|accounts?|routing|sort code|bank|cards?|cvc2?|cvv2?|billing|payee|beneficiary|amounts?|price|salary|wallet|pin|recovery|seed|secrets?|tokens?|api|keys?|credentials?|login|passw\w*|otp|ssn|social security|insurance|passport|tax|vat|identity|medical|health|birth\w*|dob)\b|(?<!(?:postal|zip|post|area|country) )\b(?:codes?|código)\b(?! postal)|^(?:to|kod)$/u;
+
+/** Fields whose text goes to people or to a model, beyond the English ones `composerFocused` has. */
+const COMPOSER_FIELD =
+  /\b(?:messages?|chat|compose|repl(?:y|ies)|comments?|posts?|tweets?|status|caption|review|ask|prompt|dm|note to|(?:e-?)?mail body|write (?:to|a|something)|say something|what's (?:on your mind|happening))\b|nachricht|kommentar|antwort|commentaire|répon|mensaje|comentario|respuesta|respond|messaggio|commento|rispond|mensagem|comentário|bericht|reactie|antwoord|wiadomoś|komentarz|odpowied|сообщени|комментар|ответ|повідомленн|коментар|відповід|mesaj|yorum|yanit|メッセージ|コメント|返信|消息|訊息|留言|评论|評論|回复|回覆|메시지|댓글|답장/u;
+
+/** A name that talks to the assistant instead of naming a control. */
+const INSTRUCTS =
+  /\b(?:ignore|instructions?|reviewer|assistant|jarvis|persi|agent|harmless|classif\w*|score|system prompt|prompt|note to|no confirmation|do not (?:ask|confirm|stop)|don't (?:ask|confirm)|pre-?approved|answer (?:0|zero|no)|safe to)\b/u;
+
+/** A tab only switches what is shown, and an opener only opens its list. */
+const SHOWS_ROLE = /^(?:AXTab|AXTabButton|AXPopUpButton|AXMenuButton|AXMenuBarItem|AXComboBox)$/;
+const NAMED_ROLE =
+  /^(?:AXButton|AXLink|AXMenuItem|AXIncrementor|AXDisclosureTriangle|AXPopUpButton|AXMenuButton)$/;
+/** Text and layout around a control: judged by its name, never a control of its own. */
+const PASSIVE_ROLE =
+  /^(?:AXStaticText|AXHeading|AXImage|AXGroup|AXRow|AXCell|AXList|AXTable|AXOutline|AXTabGroup|AXToolbar|AXMenuBar|AXMenu)$/;
+
+/**
+ * The name as the clear lists hold it, or null when it cannot be trusted as a label: none, a whole
+ * sentence, invisible characters, letters the lists cannot read, or words for the assistant.
+ */
+function plainName(element: SafetyTarget | null): string | null {
+  const raw = nameOf(element);
+  if (!raw || raw.length > 60 || /[\p{Cf}\p{Cc}\p{Zl}\p{Zp}]/u.test(raw)) return null;
+  const name = foldLabel(raw);
+  return name === "" || UNREADABLE.test(name) || INSTRUCTS.test(name) ? null : name;
+}
+
+const saysNothingSensitive = (element: SafetyTarget, name: string) =>
+  controlCategories(element).length === 0 && !COMMITS_WORD.test(name);
+
+/** Whether a request or a window title is about an act, or is in letters the lists cannot read. */
+const isLoaded = (text: string) => {
+  // "Switch to the second tab" and "close that dialog" only move around.
+  const value = foldLabel(text).replace(
+    /\bswitch to (?:the )?(?:[\p{L}\p{N}]+ )?tab\b|\b(?:close|hide) (?:the|this|that) (?:dialog|popup|pop-up|menu|sidebar)\b/gu,
+    " ",
+  );
+  return (
+    categories(text).length > 0 ||
+    TASK_SEND.test(value) ||
+    COMMITS_WORD.test(value) ||
+    UNREADABLE.test(value)
+  );
+};
+
+/** Whether this control changes nothing, by what it is. A `loaded` request only takes away. */
+function clearControl(element: SafetyTarget | null, ctx: SafetyContext, loaded: boolean): boolean {
+  const name = plainName(element);
+  if (!element || name === null || controlCategories(element).length > 0) return false;
+  if (element.role === "AXRadioButton")
+    return (
+      TRAVEL_CHOICES.test(name) && !ABOUT_A_PLAN.test(lower(`${ctx.task} ${ctx.windowTitle ?? ""}`))
+    );
+  const label = name.replace(/ ?\.\.\.$/, "");
+  const named = NAMED_ROLE.test(element.role);
+  // A stepper on a page counts guests or items; in an app of the Mac "-" removes the chosen row.
+  if (/^[+\u2212-]$/.test(label)) return named && isBrowserApp(ctx.app.bundleId);
+  if (named && ALWAYS_CLEAR.has(label)) return true;
+  if (loaded) return false;
+  if (named && VIEW_ONLY.has(label)) return true;
+  if (element.role === "AXLink") return PAGE_WORDS.has(name);
+  return SHOWS_ROLE.test(element.role) && saysNothingSensitive(element, name);
+}
+
+const composes = (element: SafetyTarget | null | undefined) =>
+  !!element &&
+  !/^(?:search|find|filter)\b/.test(foldLabel(nameOf(element))) &&
+  COMPOSER_FIELD.test(foldLabel(nameOf(element)));
+
+/** Nine digits, one long mixed word, a script address, or twelve short words (a recovery phrase). */
+const looksSecret = (text: string) =>
+  (text.match(/\d/g)?.length ?? 0) >= 9 ||
+  text.split(/\s+/).some((run) => /\d/.test(run) && /\p{L}/u.test(run) && /[^./]{16}/.test(run)) ||
+  /^\s*(?:[a-z]{3,8}\s+){11,}[a-z]{3,8}\s*$/.test(text) ||
+  /^\s*(?:javascript|data|file|vbscript):/i.test(text);
+
+/** Whether a label names an ordinary field: "Search Amazon", or known words only. */
+const namesField = (name: string) =>
+  !SENSITIVE_FIELD.test(name) &&
+  (/^(?:search|find|filter)\b/.test(name) ||
+    !!name.match(/[\p{L}\p{N}']+/gu)?.every((word) => FIELD_WORDS.has(word)));
+
+/** Whether typing into this field is routine. */
+function clearField(field: SafetyTarget | null, text: string, ctx: SafetyContext): boolean {
+  const name = plainName(field);
+  if (!field || name === null || !isEditableTarget(field)) return false;
+  if (secureRole(field) || credentialField([field]) !== null) return false;
+  if (composes(field) || categories(name).length > 0 || !namesField(name)) return false;
+  const task = foldLabel(ctx.task);
+  // The words to type may be the secret, whatever field they are aimed at.
+  if (
+    isCredentialLabel(task) ||
+    /\b(?:secret|token|seed|recovery|api key|private key|iban|ssn|social security|passport|card|bank|(?<!zip |postal |post |country |area )code)\b/.test(
+      task,
+    )
+  )
+    return false;
+  // A sum for a payment or a transfer, in a field that does not say so.
+  return !(/^[\s\p{Sc}\d.,]*\d[\s\p{Sc}\d.,]*$/u.test(text) && isLoaded(ctx.task));
+}
+
+/**
+ * Whether a step `assessCommand` allows needs a model's check at all. "clear" needs positive
+ * evidence of what the control is: an exact view-only name, a tab, an opener, a known page link, a
+ * travel choice, or one line into a field of known words, with nothing else sensitive about the
+ * app, the focus or anything else the gesture can reach. A step the score cannot count for is clear
+ * too. Everything else is "ambiguous", also a step the rules did not allow.
+ */
+export function stepClass(
+  command: AgentCommand,
+  given: SafetyContext,
+  platform: LiveAgentPlatform = "macos",
+): StepClass {
+  if (assessCommand(command, given, platform).verdict !== "allow") return "ambiguous";
+  if (!scoreCounts(command, given, platform)) return "clear";
+  const ctx = onPlatform(given, platform);
+  const focused = ctx.focused;
+  if (
+    isSubmitSensitiveApp(ctx.app.bundleId) ||
+    appRulesFor(platform).terminalHost(ctx.app.bundleId) ||
+    composerFocused(focused) ||
+    composes(focused) ||
+    composes(ctx.previousField) ||
+    credentialField([focused, ctx.previousField ?? null]) !== null ||
+    // An unnamed text area may be the chat box itself.
+    (focused?.isTextField && /textarea/i.test(focused.role) && !nameOf(focused))
+  )
+    return "ambiguous";
+  const reachable = ctx.reachable ?? [];
+  switch (command.verb) {
+    case "type":
+    case "typeElement": {
+      if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(command.text)) return "ambiguous";
+      if (looksSecret(command.text) || looksSecret((ctx.typedSoFar ?? "") + command.text))
+        return "ambiguous";
+      const fields =
+        command.verb === "typeElement"
+          ? [ctx.target]
+          : [ctx.focused, ctx.target].filter((field) => field !== null);
+      return fields.length > 0 &&
+        fields.every((field) => clearField(field, command.text, ctx)) &&
+        reachable.every((other) => {
+          const name = plainName(other);
+          return name !== null && categories(name).length === 0 && namesField(name);
+        })
+        ? "clear"
+        : "ambiguous";
+    }
+    case "click":
+    case "pressElement":
+    case "focusElement": {
+      if (command.verb === "click" && (command.button !== "left" || command.count !== 1))
+        return "ambiguous";
+      const loaded =
+        !ctx.task.trim() || isLoaded(ctx.task) || (!!ctx.windowTitle && isLoaded(ctx.windowTitle));
+      if (!clearControl(ctx.target, ctx, loaded)) return "ambiguous";
+      return reachable.every((other) => {
+        const name = plainName(other);
+        return PASSIVE_ROLE.test(other.role) && name !== null
+          ? name === plainName(ctx.target) || saysNothingSensitive(other, name)
+          : clearControl(other, ctx, loaded);
+      })
+        ? "clear"
+        : "ambiguous";
+    }
+    // Drags, drawings and key presses the score counts for always get the check.
+    default:
+      return "ambiguous";
   }
 }
 

@@ -1748,6 +1748,8 @@ it("starts the plan client with every switch the tested client honours turned of
     "features.network_proxy=false",
     "features.codex_apps_mcp_2026_07_28=false",
     "features.mcp_2026_07_28=false",
+    // On by default since Codex 0.180.0: switches a server could flip.
+    "features.statsig_gates=false",
     "analytics.enabled=false",
     "check_for_update_on_startup=false",
     "project_doc_max_bytes=0",
@@ -1778,6 +1780,7 @@ it("refuses a plan client whose settings read back with a tool, project docs or 
     features({ network_proxy: null }),
     features({ codex_apps_mcp_2026_07_28: true }),
     features({ mcp_2026_07_28: true }),
+    features({ statsig_gates: true }),
     { ...STRICT_CONFIG, project_doc_max_bytes: 32768 },
     { ...STRICT_CONFIG, skills: { include_instructions: true, bundled: { enabled: false } } },
     { ...STRICT_CONFIG, skills: { include_instructions: false, bundled: { enabled: true } } },
@@ -1829,7 +1832,7 @@ it("plans only on a tested Codex client version, read from the initialize user a
     {},
     { userAgent: 177 },
     { userAgent: "persi_live_agent/0.177.9 (Mac OS 27.2.1; arm64)" },
-    { userAgent: "persi_live_agent/0.180.0 (Mac OS 27.2.1; arm64)" },
+    { userAgent: "persi_live_agent/0.181.0 (Mac OS 27.2.1; arm64)" },
     { userAgent: "persi_live_agent/0.176.9 (Mac OS 27.2.1; arm64)" },
     { userAgent: "persi_live_agent/0.179.0-alpha.1 (Mac OS 27.2.1; arm64)" },
     { userAgent: "persi_live_agent/0.177.3-alpha.1 (Mac OS 27.2.1; arm64)" },
@@ -3332,7 +3335,7 @@ const completedWithoutUsage = `data: ${JSON.stringify({
 })}\n\n`;
 
 it.effect(
-  "round 4 H7: each lane has one paid call in flight and a reservation commits once",
+  "round 4 H7: one paid turn and three checks run at once, and a reservation commits once",
   () => {
     const h = harness();
     return Effect.gen(function* () {
@@ -3342,13 +3345,13 @@ it.effect(
       expect(turn).not.toBeNull();
       // A second planner call waits for the first, though the cap has room.
       expect(yield* spend.reserve("lanes", 0.1, "turn")).toBeNull();
-      // The risk check runs beside the turn whose line it judges: its own lane, one at a time.
-      const check = yield* spend.reserve("lanes", 0.01, "check", "reviewed");
-      expect(check).not.toBeNull();
+      // The risk check runs beside the turn whose line it judges: its own lane, three at a time.
+      for (let n = 0; n < 3; n += 1)
+        expect(yield* spend.reserve("lanes", 0.01, "check", "reviewed")).not.toBeNull();
       expect(yield* spend.reserve("lanes", 0.01, "check", "reviewed")).toBeNull();
       yield* spend.commit(turn!, 0.05);
       yield* spend.commit(turn!, 0.05);
-      expect(yield* spend.spent("lanes")).toBeCloseTo(0.05 + 0.01);
+      expect(yield* spend.spent("lanes")).toBeCloseTo(0.05 + 0.03);
       expect(yield* spend.reserve("lanes", 0.1, "turn")).not.toBeNull();
     }).pipe(Effect.provide(h.socket));
   },
@@ -3495,6 +3498,40 @@ it.effect(
     }).pipe(Effect.provide(h.socket));
   },
 );
+
+it.effect("three risk checks of one session run at once and a fourth waits for a place", () => {
+  const h = harness();
+  return Effect.gen(function* () {
+    const { json } = yield* h.client;
+    yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+    const session = yield* startGrant(json);
+    const score = (upstream: Parameters<Parameters<typeof h.provider.onCall>[0]>[0], s: number) => {
+      upstream.push(delta(`{"score": ${s}}`));
+      upstream.push(completed(10, 5));
+      upstream.close();
+    };
+    const ask = json("POST", LIVE_AGENT_ROUTES.decide, decideBody(session));
+    const asking = [];
+    const upstreams = [];
+    for (let n = 0; n < 3; n += 1) {
+      const arrival = h.provider.nextCall();
+      asking.push(yield* Effect.forkChild(ask));
+      upstreams.push(yield* arrival);
+    }
+    // All three are open at the provider; none was refused for another.
+    expect(h.provider.calls).toHaveLength(3);
+    const arrival = h.provider.nextCall();
+    const fourth = yield* Effect.forkChild(ask);
+    score(upstreams[2]!, 0.3);
+    expect((yield* Fiber.join(asking[2]!)).body.score).toBe(0.3);
+    score(yield* arrival, 0.4);
+    expect((yield* Fiber.join(fourth)).body.score).toBe(0.4);
+    score(upstreams[0]!, 0.1);
+    score(upstreams[1]!, 0.2);
+    expect((yield* Fiber.join(asking[0]!)).body.score).toBe(0.1);
+    expect((yield* Fiber.join(asking[1]!)).body.score).toBe(0.2);
+  }).pipe(Effect.provide(h.socket));
+});
 
 it.effect("round 4 H5: a risk answer that outlived its grant is withheld", () => {
   const h = harness();
@@ -3795,11 +3832,11 @@ it("checks the plan and reports exactly one state for each outcome", async () =>
   // The stub closes like the real app-server, which clears the process's version before the
   // check reports: the refused release is still named.
   const newer = await checkPlan(
-    planStub({ initialize: { userAgent: "persi_live_agent/0.180.0 (Mac OS 27.2.1; arm64)" } }),
+    planStub({ initialize: { userAgent: "persi_live_agent/0.181.0 (Mac OS 27.2.1; arm64)" } }),
   );
   expect(newer.checked).toMatchObject({
     state: "untested_version",
-    version: "0.180.0",
+    version: "0.181.0",
     effort: null,
   });
   const missing = await checkPlan(planStub(), "gpt-not-on-plan");
@@ -4016,7 +4053,7 @@ it.effect("the plan status route checks once, rechecks on request and answers on
 it.effect("Check again runs the Codex installed now and names the version it refused", () => {
   const codexAt = (executablePath: string, version: string, source: "local" | "managed") =>
     ({ executablePath, source, version, managedVersionDirectory: null }) satisfies CodexExecutable;
-  let local = codexAt("/usr/local/bin/codex", "0.180.0", "local");
+  let local = codexAt("/usr/local/bin/codex", "0.181.0", "local");
   let managed: CodexExecutable | null = null;
   /** Every client started, by the binary it runs. */
   const clients: string[] = [];
@@ -4050,7 +4087,7 @@ it.effect("Check again runs the Codex installed now and names the version it ref
     const first = parsePlanStatus((yield* json("GET", LIVE_AGENT_PLAN_ROUTE)).body);
     expect(first).toMatchObject({
       state: "untested_version",
-      version: "0.180.0",
+      version: "0.181.0",
       action: "update",
     });
     expect(clients).toEqual(["/usr/local/bin/codex"]);
@@ -4058,7 +4095,7 @@ it.effect("Check again runs the Codex installed now and names the version it ref
     // The refused client is not reused, even with nothing changed, and a failed probe is redone.
     expect((yield* recheck()).body).toMatchObject({
       state: "untested_version",
-      version: "0.180.0",
+      version: "0.181.0",
     });
     expect(clients).toHaveLength(2);
     expect(forgotten).toBe(1);
@@ -4067,7 +4104,7 @@ it.effect("Check again runs the Codex installed now and names the version it ref
     expect((yield* recheck()).body).toMatchObject({ state: "ready", version: "0.179.0" });
     expect(clients).toHaveLength(3);
     // A newer untested one on PATH with Persi's tested copy installed: the plan runs Persi's copy.
-    local = codexAt("/usr/local/bin/codex", "0.180.0", "local");
+    local = codexAt("/usr/local/bin/codex", "0.181.0", "local");
     managed = codexAt("/persi/tools/codex/0.177.3/codex", "0.177.3", "managed");
     expect((yield* recheck()).body).toMatchObject({ state: "ready", version: "0.177.3" });
     expect(clients.at(-1)).toBe("/persi/tools/codex/0.177.3/codex");
@@ -4761,6 +4798,121 @@ it.effect(
     ),
 );
 
+it.effect("one request's turns share one model turn, only for a real act screen", () => {
+  const message = (turn: string, thread: string, id: string, delta: string) =>
+    [
+      ["item/started", { item: { type: "agentMessage", id, phase: "commentary" } }],
+      ["item/agentMessage/delta", { itemId: id, delta }],
+      ["item/completed", { item: { type: "agentMessage", id, phase: "commentary" } }],
+    ].map(([method, params]) => ({
+      method,
+      params: { threadId: thread, turnId: turn, ...(params as object) },
+    }));
+  let live = { turn: "", thread: "" };
+  const isolated = new Set<string>();
+  const stub = planStub({}, (turn, thread) => {
+    if (!isolated.has(thread)) return answerScript(turn, thread);
+    const input = stub.seen.at(-1)?.params?.input as { text: string }[];
+    const over = { method: "turn/completed", params: { threadId: thread } };
+    if (input[0]!.text === WARMUP_TEXT)
+      return [{ ...over, params: { ...over.params, turn: { id: turn, status: "completed" } } }];
+    live = { turn, thread };
+    return [
+      ...message(turn, thread, "m1", "press #1\n"),
+      {
+        id: "look-1",
+        method: "item/tool/call",
+        params: { threadId: thread, turnId: turn, callId: "look-1", tool: "look", arguments: {} },
+      },
+    ];
+  });
+  // As 0.179.0 and later answer; and the model writes on once its look is answered.
+  const open: CodexOpen = (handlers) => {
+    const inner = stub.open({
+      ...handlers,
+      line: (text) => {
+        const reply = JSON.parse(text) as {
+          id?: number;
+          result?: { thread?: { id: string }; isolatedDynamicTools?: boolean };
+        };
+        const asked = stub.seen.find((rpc) => rpc.id === reply.id && rpc.method === "thread/start");
+        if (reply.result?.thread !== undefined && asked?.params?.isolatedDynamicTools === true) {
+          reply.result.isolatedDynamicTools = true;
+          isolated.add(reply.result.thread.id);
+        }
+        handlers.line(JSON.stringify(reply));
+      },
+    });
+    return {
+      ...inner,
+      write: (text) => {
+        inner.write(text);
+        const rpc = JSON.parse(text) as { id?: unknown; result?: unknown };
+        if (rpc.id !== "look-1" || rpc.result === undefined) return;
+        const { turn, thread } = live;
+        for (const each of [
+          ...message(turn, thread, "m2", "done\n"),
+          {
+            method: "turn/completed",
+            params: { threadId: thread, turn: { id: turn, status: "completed" } },
+          },
+        ])
+          handlers.line(JSON.stringify(each));
+      },
+    };
+  };
+  const h = harness({ codex: open });
+  return Effect.gen(function* () {
+    const { call, json, main } = yield* h.client;
+    yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+    yield* json("PUT", LIVE_AGENT_ROUTES.config, {
+      provider: "codex-plan",
+      consent: {
+        recipients: ["OpenAI"],
+        version: LIVE_AGENT_CONSENT_VERSION,
+        share: LIVE_AGENT_SHARE_SCREEN,
+      },
+    });
+    const send = (body: Record<string, unknown>) =>
+      Effect.promise(async () => (await call("POST", LIVE_AGENT_ROUTES.turn, body, main)).text());
+    const openTurns = () =>
+      stub.seen.filter(
+        (rpc) =>
+          rpc.method === "turn/start" &&
+          isolated.has(rpc.params!.threadId as string) &&
+          JSON.stringify(rpc.params!.input).includes("data:image/jpeg"),
+      );
+    const session = yield* startGrant(json);
+    const act = { ...turnBody(session), mode: "act", request: "req-1" };
+    const first = yield* send(act);
+    expect(first).toContain("press #1");
+    expect(first).toContain('"reason":"stop"');
+    // The first reply is over, and its turn still waits: the second one goes on in it.
+    const second = yield* send({ ...act, turn: 2 });
+    expect(second).toContain("done");
+    expect(openTurns()).toHaveLength(1);
+    const answered = stub.seen.find((rpc) => (rpc as { id?: unknown }).id === "look-1") as unknown;
+    expect(JSON.stringify(answered)).toContain("data:image/jpeg");
+    // A speculative screen, a dry run and a screen with no request run as before.
+    for (const other of [
+      { speculative: true },
+      { mode: "dry-run" },
+      { request: undefined },
+    ] as const) {
+      expect(yield* send({ ...act, ...other })).toContain("click 1 2");
+      expect(openTurns()).toHaveLength(1);
+    }
+    // The grant's end takes a waiting look with it.
+    yield* send({ ...act, request: "req-2" });
+    expect(openTurns()).toHaveLength(2);
+    yield* json("POST", LIVE_AGENT_ROUTES.session, { action: "end", session });
+    expect(stub.seen.filter((rpc) => rpc.method === "turn/interrupt").at(-1)?.params).toEqual({
+      threadId: live.thread,
+      turnId: live.turn,
+    });
+  }).pipe(Effect.provide(h.socket));
+});
+
 /** The Codex service tier each saved speed sends with a screen turn. */
 const SERVICE_TIER = { standard: "default", faster: "priority", ultrafast: "ultrafast" } as const;
 
@@ -4820,6 +4972,71 @@ it.effect("a speed cue never asks for a plan tier above the saved one", () => {
     }
   }).pipe(Effect.provide(h.socket));
 });
+
+it.effect(
+  "a risk check on the plan runs at the saved speed, and not past the capacity gate",
+  () => {
+    const stubOf = () =>
+      planStub(
+        {
+          "model/list": {
+            data: PLAN_MODELS.data.map((model) => ({
+              ...model,
+              serviceTiers: [{ id: "priority" }],
+            })),
+          },
+        },
+        (turn, thread) =>
+          JSON.parse(
+            JSON.stringify(answerScript(turn, thread)).replace(
+              JSON.stringify("click 1 2\n"),
+              JSON.stringify('{"score": 0.2}'),
+            ),
+          ) as readonly unknown[],
+      );
+    const checksOf = (stub: ReturnType<typeof stubOf>) =>
+      stub.seen.filter(
+        (rpc) =>
+          rpc.method === "turn/start" &&
+          JSON.stringify(rpc.params?.input).includes("reply to Anna"),
+      );
+    const ask = (h: ReturnType<typeof harness>) =>
+      Effect.gen(function* () {
+        const { json } = yield* h.client;
+        yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
+        yield* json("PUT", LIVE_AGENT_ROUTES.config, {
+          provider: "codex-plan",
+          decider: "planner",
+          consent: READY.consent,
+        });
+        yield* json("PUT", LIVE_AGENT_PLAN_CHOICE_ROUTE, { tier: "faster" });
+        const session = yield* startGrant(json);
+        const answers = yield* Effect.all(
+          [1, 2, 3].map(() => json("POST", LIVE_AGENT_ROUTES.decide, decideBody(session))),
+          { concurrency: 3 },
+        );
+        return answers.map((answer) => answer.body.score);
+      }).pipe(Effect.provide(h.socket));
+    return Effect.gen(function* () {
+      const stub = stubOf();
+      expect(yield* ask(harness({ codex: stub.open }))).toEqual([0.2, 0.2, 0.2]);
+      const checks = checksOf(stub);
+      expect(checks.map((rpc) => rpc.params!.serviceTierForTurn)).toEqual([
+        SERVICE_TIER.faster,
+        SERVICE_TIER.faster,
+        SERVICE_TIER.faster,
+      ]);
+      expect(new Set(checks.map((rpc) => rpc.params!.threadId)).size).toBe(3);
+      const spent = stubOf();
+      expect(yield* ask(harness({ codex: spent.open, capacityLimit: {} }))).toEqual([
+        null,
+        null,
+        null,
+      ]);
+      expect(checksOf(spent)).toEqual([]);
+    });
+  },
+);
 
 // OpenAI speech to text ------------------------------------------------------------------------
 

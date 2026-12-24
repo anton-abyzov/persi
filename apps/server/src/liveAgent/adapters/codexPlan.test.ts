@@ -10,6 +10,7 @@ import { voiceCodexTested } from "@specweave-studio/shared/liveAgent/planStatus"
 import {
   CodexPlanClient,
   LANE_IDLE_MS,
+  MAX_PLAN_CHECKS,
   MAX_UNUSED_WARMUPS,
   MAX_WARM_FAILURES,
   WARMUP_TEXT,
@@ -22,7 +23,9 @@ import {
   testedCodexRelease,
   testedCodexVersion,
   type CodexOpen,
+  type CodexRunOptions,
 } from "./codexPlan.ts";
+import { LOOK_TOOL, MAX_OPEN_CONTEXT_TOKENS, OPEN_FOLLOW_UP_MS } from "./codexOpenTurn.ts";
 import type { PlannerEvent } from "./stream.ts";
 import { planModelsOf } from "../LiveAgentPlan.ts";
 import { resolveCodexReleaseAsset } from "../../provider/CodexInstallation.ts";
@@ -109,6 +112,8 @@ function appServer(
     readonly models?: readonly unknown[];
     /** Hold `thread/start` replies until `releaseThreads`. */
     readonly holdThreads?: boolean;
+    /** Starts isolated threads and says so, as 0.179.0 and later do; `error` refuses them. */
+    readonly isolates?: boolean | "error";
     /** The `account/read` reply; a test may change it between checks. */
     readonly account?: { value: unknown };
     /** The `account/rateLimits/read` reply; a test may change it between reads. */
@@ -146,8 +151,13 @@ function appServer(
           waiters.splice(waiters.indexOf(waiter), 1);
           waiter.resolve(rpc);
         }
-        if (rpc.id === undefined) return;
+        if (rpc.id === undefined || rpc.method === undefined) return;
         if (rpc.method === "thread/start") {
+          const isolated = rpc.params!.isolatedDynamicTools === true;
+          if (isolated && options.isolates === "error") {
+            emit({ id: rpc.id, error: { code: -32600, message: "unknown field" } });
+            return;
+          }
           threads += 1;
           const reply = {
             id: rpc.id,
@@ -155,6 +165,7 @@ function appServer(
               model: rpc.params!.model,
               modelProvider: "openai",
               thread: { id: `th-${threads}` },
+              ...(isolated && options.isolates ? { isolatedDynamicTools: true } : {}),
             },
           };
           if (options.holdThreads) heldThreads.push(() => emit(reply));
@@ -764,7 +775,7 @@ describe("tiers and models", () => {
     // Warm-ups stay on the standard tier whatever is chosen.
     expect(
       stub.turns.filter((turn) => turn.warmup).map((turn) => turn.params.serviceTierForTurn),
-    ).toEqual(["default", "default"]);
+    ).toEqual(["default", "priority"]);
     await collect(client.run({ ...call(), model: "gpt-6.3-astra" }, { tier: "faster" }));
     expect(stub.turns.at(-1)!.params).toMatchObject({
       model: "gpt-6.3-astra",
@@ -814,7 +825,7 @@ describe("tiers and models", () => {
       new Set(
         stub.turns.filter((turn) => turn.warmup).map((turn) => turn.params.serviceTierForTurn),
       ),
-    ).toEqual(new Set(["default"]));
+    ).toEqual(new Set(["default", "priority"]));
     // Faster never reaches for ultrafast, even where it is listed.
     expect(resolvePlanTier("faster", { priority: true, ultrafast: true })).toEqual({
       wire: "priority",
@@ -985,7 +996,7 @@ describe("the Codex binary the plan route runs (t101)", () => {
   });
 
   it("runs Persi's own copy when the codex on PATH is an untested version", () => {
-    const brew = { executablePath: "/opt/brew/codex", source: "local", version: "0.180.0" };
+    const brew = { executablePath: "/opt/brew/codex", source: "local", version: "0.181.0" };
     const managed = { executablePath: "/persi/codex", version: "0.177.3" };
     expect(planCodexBinary(brew, managed)).toBe("/persi/codex");
     expect(planCodexBinary(brew, null)).toBe("/opt/brew/codex");
@@ -1057,4 +1068,575 @@ it("turns each named MCP server off by a bare per-server flag, and nothing it ca
   expect(mcpServerNames({ mcp_servers: { "a.b": {} } })).toBeNull();
   expect(mcpServerNames({ mcp_servers: null })).toBeNull();
   expect(mcpServerNames({})).toBeNull();
+});
+
+describe("open turns", () => {
+  const SESSION = "hands-session-1";
+  const OPEN_SYSTEM = "fixed open text";
+  const open = (request: string, more: Partial<CodexRunOptions> = {}): CodexRunOptions => ({
+    session: SESSION,
+    lines: LINES,
+    open: { request, system: OPEN_SYSTEM, lookContext: `later screen of ${request}` },
+    ...more,
+  });
+  const lookCall = (at: StartedTurn, id: string, over: Record<string, unknown> = {}) => ({
+    id,
+    method: "item/tool/call",
+    params: {
+      threadId: at.thread,
+      turnId: at.turn,
+      callId: id,
+      namespace: null,
+      tool: "look",
+      arguments: {},
+      ...over,
+    },
+  });
+  /** One whole message, commentary unless named, with its deltas. */
+  const message = (
+    at: StartedTurn,
+    id: string,
+    deltas: readonly string[],
+    phase = "commentary",
+  ) => [
+    started(at.thread, at.turn, id, phase),
+    ...deltas.map((delta) => delta_(at.thread, at.turn, id, delta)),
+    completedItem(at.thread, at.turn, id, phase),
+  ];
+  const tokens = (at: StartedTurn, inputTokens: number, cachedInputTokens: number) => ({
+    method: "thread/tokenUsage/updated",
+    params: {
+      threadId: at.thread,
+      turnId: at.turn,
+      tokenUsage: { last: { inputTokens, cachedInputTokens, outputTokens: 10 } },
+    },
+  });
+  const replies = (stub: ReturnType<typeof appServer>, id: string) =>
+    stub.seen.filter((rpc) => (rpc as { id?: unknown }).id === id && rpc.method === undefined) as {
+      result?: { success: boolean; contentItems: { type: string }[] };
+      error?: unknown;
+    }[];
+  /** The first screen of `request`, up to its waiting `look`. */
+  async function looking(request = "req-1", first: readonly string[] = ["press #1\n"]) {
+    const stub = appServer({
+      isolates: true,
+      screen: (at) => [...message(at, "m1", first), lookCall(at, "call-1")],
+    });
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan");
+    const events = await collect(client.run(call({ jpeg: "SCREEN1" }), open(request)));
+    return { stub, client, events, at: stub.turns[0]! };
+  }
+
+  it("runs a whole request in one model turn, answering each look with the next screen", async () => {
+    const { stub, client, events, at } = await looking("req-1", ["press", " #1\ntype #2 ", '"hi"']);
+    // Commentary lines leave whole, and the last one once its message completed.
+    expect(texts(events)).toEqual(["press #1\n", 'type #2 "hi"\n']);
+    expect(events.at(-1)).toEqual({ type: "end", reason: "stop" });
+    expect(client.lookWaits(SESSION)).toBe(true);
+    const params = stub.methods("thread/start")[0]!.params!;
+    expect(params).toMatchObject({
+      isolatedDynamicTools: true,
+      environments: [],
+      ephemeral: true,
+      sandbox: "read-only",
+      approvalPolicy: "untrusted",
+      baseInstructions: OPEN_SYSTEM,
+      dynamicTools: [LOOK_TOOL],
+      config: { thread_unload_delay_secs: 0, model_reasoning_effort: "low" },
+    });
+    expect(params.developerInstructions).toEqual(expect.any(String));
+
+    // Lines stream before the message completes, on the frame of the new screen.
+    const second = client.run(
+      call({ context: "whole context", jpeg: "SCREEN2" }),
+      open("req-1", { lines: { ...LINES, elements: [9] } }),
+    );
+    expect((await second.next()).value).toEqual({ type: "headers" });
+    expect(replies(stub, "call-1")).toEqual([
+      {
+        jsonrpc: "2.0",
+        id: "call-1",
+        result: {
+          success: true,
+          contentItems: [
+            { type: "inputText", text: "later screen of req-1" },
+            { type: "inputImage", imageUrl: "data:image/jpeg;base64,SCREEN2" },
+          ],
+        },
+      },
+    ]);
+    stub.send([
+      started(at.thread, at.turn, "m2", "commentary"),
+      delta_(at.thread, at.turn, "m2", "press #9\npre"),
+    ]);
+    expect((await second.next()).value).toEqual({ type: "text", text: "press #9\n" });
+    stub.send([
+      delta_(at.thread, at.turn, "m2", "ss return"),
+      completedItem(at.thread, at.turn, "m2", "commentary"),
+      tokens(at, 3000, 2500),
+      lookCall(at, "call-2"),
+    ]);
+    expect(await collect(second)).toEqual([
+      { type: "text", text: "press return\n" },
+      { type: "usage", inputTokens: 3000, outputTokens: 10, cachedInputTokens: 2500 },
+      { type: "end", reason: "stop" },
+    ]);
+
+    // The model finishes: the reply ends and the thread goes, with every screen in it.
+    const third = client.run(call({ jpeg: "SCREEN3" }), open("req-1"));
+    await third.next();
+    stub.send([
+      ...message(at, "m3", ['done "Sent."\n', "press #1"], "final_answer"),
+      turnDone(at.thread, at.turn),
+    ]);
+    // Nothing leaves after `done`.
+    expect(texts(await collect(third))).toEqual(['done "Sent."\n']);
+    expect(stub.unsubscribed()).toEqual([at.thread]);
+    expect(stub.methods("turn/start")).toHaveLength(1);
+    expect(stub.methods("turn/interrupt")).toHaveLength(0);
+    expect(client.stats).toMatchObject({ openTurns: 1, openLooks: 2 });
+  });
+
+  it("goes on in a new turn of the same thread when the model stopped without done", async () => {
+    let count = 0;
+    const stub = appServer({
+      isolates: true,
+      screen: (at) =>
+        ++count === 1
+          ? [...message(at, "m1", ["press #1\n"], "final_answer"), turnDone(at.thread, at.turn)]
+          : [...message(at, "m1", ["done\n"], "final_answer"), turnDone(at.thread, at.turn)],
+    });
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan");
+    await collect(client.run(call(), open("req-1")));
+    expect(stub.unsubscribed()).toEqual([]);
+    const next = await collect(client.run(call(), open("req-1")));
+    expect(texts(next)).toEqual(["done\n"]);
+    expect(stub.methods("thread/start")).toHaveLength(1);
+    expect(stub.turns.map((at) => at.thread)).toEqual(["th-1", "th-1"]);
+    expect(stub.unsubscribed()).toEqual(["th-1"]);
+  });
+
+  it("a cancel closes the thread at once and never sends a cut line", async () => {
+    const stub = appServer({
+      isolates: true,
+      screen: (at) => [
+        started(at.thread, at.turn, "m1", "commentary"),
+        delta_(at.thread, at.turn, "m1", "press #1\npress #2"),
+      ],
+    });
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan");
+    const controller = new AbortController();
+    const run = client.run(call({ signal: controller.signal }), open("req-1"));
+    await run.next();
+    expect((await run.next()).value).toEqual({ type: "text", text: "press #1\n" });
+    controller.abort();
+    expect(await collect(run)).toEqual([]);
+    expect(stub.methods("turn/interrupt")).toHaveLength(1);
+    expect(stub.unsubscribed()).toEqual(["th-1"]);
+  });
+
+  it.each<[string, (client: CodexPlanClient) => unknown]>([
+    ["the session ends", (client) => client.closeSession(SESSION)],
+    ["the client is replaced", (client) => client.close()],
+    [
+      "the next screen is cancelled before it is sent",
+      async (client) => {
+        const controller = new AbortController();
+        const run = collect(client.run(call({ signal: controller.signal }), open("req-1")));
+        controller.abort();
+        await run;
+      },
+    ],
+  ])("a waiting look is refused and its turn interrupted when %s", async (_, end) => {
+    const { stub, client, at } = await looking();
+    // The reply that ended does not hold the turn: only what comes next decides.
+    expect(stub.unsubscribed()).toEqual([]);
+    await end(client);
+    const after = stub.seen.slice(stub.seen.findIndex((rpc) => rpc.method === "turn/interrupt"));
+    expect(after[0]!.params).toEqual({ threadId: at.thread, turnId: at.turn });
+    expect(after[1]).toMatchObject({ id: "call-1", error: { message: "refused" } });
+    expect(stub.unsubscribed()).toEqual([at.thread]);
+    expect(client.lookWaits(SESSION)).toBe(false);
+  });
+
+  it("a look outlives the reply's own cancel and deadline, and goes after no follow-up", async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const stub = appServer({ isolates: true, screen: (at) => [lookCall(at, "call-1")] });
+      const client = new CodexPlanClient(stub.open, "/Users/example/plan");
+      await collect(client.run(call({ signal: controller.signal }), open("req-1")));
+      // The server aborts every finished call.
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(OPEN_FOLLOW_UP_MS - 1);
+      expect(client.lookWaits(SESSION)).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(client.lookWaits(SESSION)).toBe(false);
+      expect(stub.unsubscribed()).toEqual(["th-1"]);
+      // The next screen starts over with the whole context.
+      await collect(client.run(call({ context: "whole context" }), open("req-1")));
+      expect(stub.turns[1]).toMatchObject({ thread: "th-2" });
+      expect(JSON.stringify(stub.turns[1]!.params.input)).toContain("whole context");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each<[string, Partial<CodexRunOptions>, string]>([
+    ["another request", {}, "req-2"],
+    ["another tier", { tier: "faster" }, "req-1"],
+  ])(
+    "%s closes the open thread and starts its own, with nothing of the first",
+    async (_, more, id) => {
+      const { stub, client, at } = await looking();
+      await collect(client.run(call({ context: "NEW", jpeg: "SCREEN2" }), open(id, more)));
+      expect(stub.unsubscribed()).toEqual([at.thread]);
+      expect(replies(stub, "call-1")[0]!.error).toBeDefined();
+      expect(stub.turns[1]!.thread).toBe("th-2");
+      expect(JSON.stringify(stub.turns[1]!.params)).not.toMatch(/SCREEN1|later screen/);
+      // A late line of the closed thread reaches nobody.
+      stub.send(message(at, "m9", ["press #3\n"]));
+      expect(client.lookWaits(SESSION)).toBe(true);
+    },
+  );
+
+  it("a screen outside the request closes its open turn", async () => {
+    const { stub, client, at } = await looking();
+    await collect(client.run(call(), { session: SESSION, lines: LINES }));
+    expect(stub.unsubscribed()).toContain(at.thread);
+    expect(stub.turns[1]!.thread).toBe("th-2");
+    expect(stub.methods("thread/start")[1]!.params).not.toHaveProperty("dynamicTools");
+  });
+
+  it.each<[string, (at: StartedTurn) => unknown[]]>([
+    ["an unknown tool", (at) => [lookCall(at, "bad", { tool: "shell" })]],
+    ["a look of another namespace", (at) => [lookCall(at, "bad", { namespace: "x" })]],
+    [
+      "an approval request",
+      (at) => [
+        { id: "bad", method: "item/fileChange/requestApproval", params: { threadId: at.thread } },
+      ],
+    ],
+    [
+      "any other item",
+      (at) => [
+        {
+          method: "item/started",
+          params: { threadId: at.thread, turnId: at.turn, item: { type: "commandExecution" } },
+        },
+      ],
+    ],
+    [
+      "two calls announced at once",
+      (at) =>
+        ["c1", "c2"].map((id) => ({
+          method: "item/started",
+          params: {
+            threadId: at.thread,
+            turnId: at.turn,
+            item: { type: "dynamicToolCall", id, tool: "look" },
+          },
+        })),
+    ],
+  ])("%s refuses the turn and closes the thread", async (_, sends) => {
+    const stub = appServer({ isolates: true, screen: sends });
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan");
+    const events = await collect(client.run(call(), open("req-1")));
+    expect(events.at(-1)).toEqual({ type: "end", reason: "refused", code: "provider_bad_output" });
+    expect(stub.methods("turn/interrupt")).toHaveLength(1);
+    expect(stub.unsubscribed()).toEqual(["th-1"]);
+    for (const reply of replies(stub, "bad")) expect(reply.error).toBeDefined();
+  });
+
+  it("a second call while one waits refuses both and closes the thread", async () => {
+    const { stub, client, at } = await looking();
+    stub.send([lookCall(at, "call-2")]);
+    expect(client.lookWaits(SESSION)).toBe(false);
+    for (const id of ["call-1", "call-2"]) expect(replies(stub, id)[0]!.error).toBeDefined();
+    expect(stub.unsubscribed()).toEqual([at.thread]);
+    // The request goes on, on a new thread.
+    const next = await collect(client.run(call(), open("req-1")));
+    expect(next.at(-1)).toEqual({ type: "end", reason: "stop" });
+    expect(stub.turns[1]!.thread).toBe("th-2");
+  });
+
+  it("a process that exits while a look waits takes the thread, and the request starts over", async () => {
+    const { stub, client } = await looking();
+    stub.crash();
+    expect(client.lookWaits(SESSION)).toBe(false);
+    const next = await collect(client.run(call({ context: "whole context" }), open("req-1")));
+    expect(next.at(-1)).toEqual({ type: "end", reason: "stop" });
+    expect(stub.processes()).toBe(2);
+    expect(JSON.stringify(stub.turns[1]!.params.input)).toContain("whole context");
+  });
+
+  it.each([false, "error"] as const)(
+    "a client that cannot isolate a thread (%s) runs today's turn, and is asked once",
+    async (isolates) => {
+      const stub = appServer({ isolates });
+      const client = new CodexPlanClient(stub.open, "/Users/example/plan");
+      for (const request of ["req-1", "req-1"]) {
+        const events = await collect(client.run(call(), open(request)));
+        expect(texts(events)).toEqual(["click 1 2\n"]);
+        expect(events.at(-1)).toEqual({ type: "end", reason: "stop" });
+      }
+      const starts = stub.methods("thread/start").map((rpc) => rpc.params!);
+      expect(starts.filter((params) => params.isolatedDynamicTools === true)).toHaveLength(1);
+      expect(starts.at(-1)!.baseInstructions).toBe(SYSTEM);
+      // The screen never went to the thread that was not isolated.
+      if (isolates === false) {
+        expect(stub.turns.some((at) => at.thread === "th-1")).toBe(false);
+        expect(stub.unsubscribed()).toContain("th-1");
+      }
+    },
+  );
+
+  it("a plan limit reached while a look waits sends no further screen", async () => {
+    const limits = { value: { rateLimits: { primary: { usedPercent: 40 } } } as unknown };
+    const stub = appServer({ isolates: true, limits, screen: (at) => [lookCall(at, "call-1")] });
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan");
+    await collect(client.run(call(), open("req-1")));
+    limits.value = { rateLimits: { primary: { usedPercent: 100 } } };
+    stub.send([{ method: "account/rateLimits/updated", params: limits.value }]);
+    const events = await collect(client.run(call({ jpeg: "SCREEN2" }), open("req-1")));
+    expect(events).toEqual([{ type: "end", reason: "error", code: "provider_rate_limited" }]);
+    expect(JSON.stringify(stub.seen)).not.toContain("SCREEN2");
+    expect(stub.unsubscribed()).toEqual(["th-1"]);
+  });
+
+  it("a thread past its context bound is replaced by one with the desktop's own history", async () => {
+    const { stub, client, at } = await looking();
+    stub.send([tokens(at, MAX_OPEN_CONTEXT_TOKENS, 0)]);
+    await collect(client.run(call({ context: "whole context" }), open("req-1")));
+    expect(stub.turns[1]!.thread).toBe("th-2");
+    expect(JSON.stringify(stub.turns[1]!.params.input)).toContain("whole context");
+  });
+
+  it("warms an isolated thread on the turn's tier and uses it for one request", async () => {
+    const stub = appServer({ isolates: true, screen: (at) => [lookCall(at, "call-1")] });
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan");
+    await client.openSession(SESSION, MODEL, SYSTEM, { tier: "faster", openSystem: OPEN_SYSTEM });
+    await client.warmSettled(SESSION);
+    await collect(client.run(call(), open("req-1", { tier: "faster" })));
+    await client.warmSettled(SESSION);
+    expect(stub.turns.map((at) => [at.warmup, at.thread, at.params.serviceTierForTurn])).toEqual([
+      [true, "th-1", "priority"],
+      [false, "th-1", "priority"],
+      [true, "th-2", "priority"],
+    ]);
+    expect(client.stats).toMatchObject({ warmTurns: 1, freshTurns: 0, openTurns: 1 });
+  });
+
+  it("warms today's kind of thread when the client cannot isolate one", async () => {
+    const stub = appServer();
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan");
+    await client.openSession(SESSION, MODEL, SYSTEM, { openSystem: OPEN_SYSTEM });
+    await client.warmSettled(SESSION);
+    expect(client.prepare(SESSION)).toBe("ready");
+    await collect(client.run(call(), open("req-1")));
+    expect(client.stats).toMatchObject({ warmTurns: 1, openTurns: 0 });
+  });
+
+  it("a late look of a closed thread refuses only that call, never the next request", async () => {
+    const stub = appServer({ isolates: true, screen: () => [] });
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan");
+    const controller = new AbortController();
+    const first = collect(client.run(call({ signal: controller.signal }), open("req-1")));
+    await stub.next("turn/start");
+    controller.abort();
+    await first;
+    const second = client.run(call(), open("req-2"));
+    await second.next();
+    const [old, at] = stub.turns;
+    stub.send([lookCall(old!, "late")]);
+    expect(replies(stub, "late")[0]!.error).toBeDefined();
+    stub.send([...message(at!, "m1", ["press #1\n"]), lookCall(at!, "call-1")]);
+    expect(await collect(second)).toEqual([
+      { type: "text", text: "press #1\n" },
+      { type: "end", reason: "stop" },
+    ]);
+    // A request that names no thread, or one never let go, still refuses every turn.
+    stub.send([{ id: "odd", method: "item/tool/call", params: { threadId: "th-unknown" } }]);
+    expect(client.lookWaits(SESSION)).toBe(false);
+  });
+
+  it("a look after done ends the reply and the thread, so a follow-up starts fresh", async () => {
+    let count = 0;
+    const stub = appServer({
+      isolates: true,
+      screen: (at) =>
+        ++count === 1
+          ? [...message(at, "m1", ["press #1\n", 'done "ok"\n']), lookCall(at, "call-1")]
+          : [...message(at, "m1", ["press #2\n"]), lookCall(at, "call-2")],
+    });
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan");
+    const first = await collect(client.run(call(), open("req-1")));
+    expect(texts(first)).toEqual(["press #1\n", 'done "ok"\n']);
+    expect(first.at(-1)).toEqual({ type: "end", reason: "stop" });
+    expect(client.lookWaits(SESSION)).toBe(false);
+    expect(replies(stub, "call-1")[0]!.error).toBeDefined();
+    expect(stub.unsubscribed()).toEqual(["th-1"]);
+    // The desktop halted before that `done`: its retry is carried out.
+    const retry = await collect(client.run(call({ context: "whole context" }), open("req-1")));
+    expect(texts(retry)).toEqual(["press #2\n"]);
+    expect(JSON.stringify(stub.turns[1]!.params.input)).toContain("whole context");
+  });
+
+  it("one passing thread/start error costs one screen the open turn, not every later one", async () => {
+    const stub = appServer({ isolates: true, screen: answer('say "hi"\n') });
+    let fails = 1;
+    const passing: CodexOpen = (handlers) => {
+      const transport = stub.open(handlers);
+      return {
+        ...transport,
+        write: (text) => {
+          const rpc = JSON.parse(text) as Rpc;
+          if (rpc.method !== "thread/start" || fails-- <= 0) return transport.write(text);
+          const error = { code: -32603, message: "temporary internal error" };
+          handlers.line(JSON.stringify({ id: rpc.id, error }));
+        },
+      };
+    };
+    const client = new CodexPlanClient(passing, "/Users/example/plan");
+    for (const request of ["req-1", "req-2"]) {
+      const events = await collect(client.run(call(), open(request)));
+      expect(events.at(-1)).toEqual({ type: "end", reason: "stop" });
+    }
+    expect(
+      stub.methods("thread/start").map((rpc) => rpc.params!.isolatedDynamicTools === true),
+    ).toEqual([false, true]);
+    expect(client.stats).toMatchObject({ openFallbacks: 1, openTurns: 1 });
+  });
+
+  it("a cancelled reply that unwinds late leaves the retry of its request alone", async () => {
+    const stub = appServer({
+      isolates: true,
+      screen: (at) => [
+        started(at.thread, at.turn, "m1", "commentary"),
+        delta_(at.thread, at.turn, "m1", "press #1\n"),
+      ],
+    });
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan");
+    const controller = new AbortController();
+    const first = client.run(call({ signal: controller.signal }), open("req-1"));
+    await first.next();
+    await first.next();
+    controller.abort();
+    const retry = client.run(call(), open("req-1"));
+    await retry.next();
+    await retry.next();
+    await first.return(undefined);
+    const at = stub.turns[1]!;
+    stub.send([completedItem(at.thread, at.turn, "m1", "commentary"), lookCall(at, "call-1")]);
+    expect(await collect(retry)).toEqual([{ type: "end", reason: "stop" }]);
+    expect(client.lookWaits(SESSION)).toBe(true);
+  });
+});
+
+describe("risk checks", () => {
+  const SESSION = "hands-session-1";
+  const CHECK = "fixed check text";
+  const checking: CodexRunOptions = { session: SESSION, check: true, tier: "faster" };
+  const check = (id: string) => ({
+    model: MODEL,
+    system: CHECK,
+    context: `action ${id}`,
+    maxOutputTokens: 512,
+    signal: new AbortController().signal,
+  });
+  /** An open session with one thread warmed for checks. */
+  async function session(options: Parameters<typeof appServer>[0] = {}) {
+    const stub = appServer(options);
+    const client = new CodexPlanClient(stub.open, "/Users/example/plan");
+    await client.openSession(SESSION, MODEL, SYSTEM, { tier: "faster", checkSystem: CHECK });
+    await client.warmSettled(SESSION);
+    return { stub, client };
+  }
+  /** The threads that served checks, and what each was told. */
+  const served = (stub: ReturnType<typeof appServer>) =>
+    stub.turns.filter((at) => !at.warmup && JSON.stringify(at.params.input).includes("action "));
+
+  it("runs each check on its own thread, warmed on the check text at the saved tier", async () => {
+    const { stub, client } = await session({ screen: answer('{"score":0.1}') });
+    expect(client.checksReady(SESSION)).toBe(1);
+    // The screen's thread came first and stays for a screen.
+    expect(stub.methods("thread/start").map((rpc) => rpc.params!.baseInstructions)).toEqual([
+      SYSTEM,
+      CHECK,
+    ]);
+    for (const id of ["a", "b"]) {
+      expect(texts(await collect(client.run(check(id), checking)))).toEqual(['{"score":0.1}']);
+      await client.warmSettled(SESSION);
+    }
+    expect(served(stub).map((at) => [at.thread, at.params.serviceTierForTurn])).toEqual([
+      ["th-2", "priority"],
+      ["th-3", "priority"],
+    ]);
+    expect(stub.unsubscribed()).toEqual(["th-2", "th-3"]);
+    expect(client.stats).toMatchObject({ warmChecks: 2, freshChecks: 0, warmTurns: 0 });
+    expect(client.warmReady(SESSION)).toBe(true);
+    client.closeSession(SESSION);
+    expect([...stub.unsubscribed()].sort()).toEqual(["th-1", "th-2", "th-3", "th-4"]);
+    // A closed session warms nothing for a late check.
+    const before = client.stats.warmupsStarted;
+    await collect(client.run(check("c"), checking));
+    expect(client.stats.warmupsStarted).toBe(before);
+  });
+
+  it("runs three at once beside an open turn, then keeps a thread for each", async () => {
+    const { stub, client } = await session({ isolates: true, screen: () => [] });
+    const lines = { session: SESSION, lines: LINES };
+    const wanted = { request: "req-1", system: "open text", lookContext: "later" };
+    const screen = client.run(call(), { ...lines, open: wanted });
+    await screen.next();
+    const runs = ["a", "b", "c"].map((id) => client.run(check(id), checking));
+    await Promise.all(runs.map((run) => run.next()));
+    const all = served(stub);
+    expect(new Set(all.map((at) => at.thread)).size).toBe(3);
+    // Last asked, first answered: none waits for another.
+    for (const at of [...all].reverse()) stub.send(answer('{"score":0.2}')(at)!);
+    for (const run of runs) expect(texts(await collect(run))).toEqual(['{"score":0.2}']);
+    expect(client.stats).toMatchObject({ warmChecks: 1, freshChecks: 2, openTurns: 1 });
+    await client.warmSettled(SESSION);
+    expect(client.checksReady(SESSION)).toBe(MAX_PLAN_CHECKS);
+    // The open turn went on untouched.
+    const at = stub.turns.find((each) => JSON.stringify(each.params.input).includes("AAAA"))!;
+    stub.send([
+      completedItem(at.thread, at.turn, "none", "commentary"),
+      turnDone(at.thread, at.turn),
+    ]);
+    expect(await collect(screen)).toEqual([{ type: "end", reason: "stop" }]);
+  });
+
+  it("warms no check thread until a starting screen has gone out", async () => {
+    const options = { holdThreads: false, screen: answer('{"score":0.1}') };
+    const { stub, client } = await session(options);
+    const checkThreads = () =>
+      stub.methods("thread/start").filter((rpc) => rpc.params!.baseInstructions === CHECK).length;
+    options.holdThreads = true;
+    // Another session's screen waits for its thread.
+    const reached = stub.next("thread/start");
+    const screen = collect(client.run(call()));
+    await reached;
+    // A check still runs, on its warm thread, and warms no spare beside that screen.
+    expect(texts(await collect(client.run(check("a"), checking)))).toEqual(['{"score":0.1}']);
+    expect(checkThreads()).toBe(1);
+    options.holdThreads = false;
+    stub.releaseThreads();
+    await screen;
+    await client.warmSettled(SESSION);
+    expect(checkThreads()).toBe(2);
+    expect(client.checksReady(SESSION)).toBe(1);
+  });
+
+  it("every check passes the plan limit, on a warm thread too", async () => {
+    const limits = { value: { rateLimits: { primary: { usedPercent: 40 } } } as unknown };
+    const { stub, client } = await session({ limits });
+    limits.value = { rateLimits: { primary: { usedPercent: 100 } } };
+    stub.send([{ method: "account/rateLimits/updated", params: limits.value }]);
+    const runs = ["a", "b", "c"].map((id) => collect(client.run(check(id), checking)));
+    for (const events of await Promise.all(runs))
+      expect(events).toEqual([{ type: "end", reason: "error", code: "provider_rate_limited" }]);
+    expect(served(stub)).toEqual([]);
+  });
 });

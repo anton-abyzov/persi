@@ -633,6 +633,13 @@ export const LIVE_AGENT_CAPABILITIES = [
    * carry the `reason` the pill shows (an OpenAI speech refusal).
    */
   "micStop",
+  /**
+   * Approvals and messages show inside the bar, and `handoff` reads `editable: false`: the text
+   * can only be sent or cancelled as it is. Without it the desktop leaves the field out.
+   */
+  "inlineReview",
+  /** Answers `options` and sends `choose` and `openSettings`: the bar's model and speed chip. */
+  "barOptions",
 ] as const;
 /**
  * Capabilities of the t83 gestures, kept in their own list until the helper lane joins the two:
@@ -1113,7 +1120,11 @@ export type HelperRequest =
         readonly note?: string;
       }
     >
-  | Req<"handoff", { readonly text: string; readonly destination: string }>
+  /** Capability `inlineReview`: `editable: false` shows the text read-only. Absent: editable. */
+  | Req<
+      "handoff",
+      { readonly text: string; readonly destination: string; readonly editable?: false }
+    >
   | Req<"say", { readonly text: string; readonly speak: boolean; readonly windowQuestion?: true }>
   | Req<
       "state",
@@ -1217,6 +1228,8 @@ export type HelperRequest =
    * briefly. The microphone is left as it is. With `hold`, replies stay until the next request.
    */
   | Req<"showInput", { readonly hold: boolean; readonly card?: InputCard }>
+  /** Capability `barOptions`: what the bar's chip and its menu show. Display only. */
+  | Req<"options", LiveAgentBarOptions>
   /** Local only. The list request's id is a single-use ticket. A pick never launches a new app. */
   | Req<"windowTargets", Record<never, never>>
   | Req<"selectWindow", { readonly ticket: number; readonly target: number | "bigger" | "smaller" }>
@@ -1237,6 +1250,28 @@ export type HelperRequest =
       }
     >
   | Req<"labels", { readonly end: true }>;
+
+/** One line of the bar's Model or Speed menu. At most one line per list is `on`. */
+export interface LiveAgentBarOption {
+  readonly id: string;
+  readonly label: string;
+  readonly on: boolean;
+}
+
+/**
+ * The bar's chip. `model` and `speed` name what the next request really runs on. An empty `models`
+ * or `speeds` list means there is nothing to choose there; the helper adds "Settings…" itself.
+ */
+export interface LiveAgentBarOptions {
+  readonly model: string;
+  readonly speed?: string;
+  readonly models: readonly LiveAgentBarOption[];
+  readonly speeds: readonly LiveAgentBarOption[];
+}
+
+export const LIVE_AGENT_MAX_BAR_OPTIONS = 16;
+export const LIVE_AGENT_BAR_CHOICES = ["model", "speed"] as const;
+export type LiveAgentBarChoice = (typeof LIVE_AGENT_BAR_CHOICES)[number];
 
 export const LIVE_AGENT_OBSERVE_YIELDS = ["persi", "any"] as const;
 export type LiveAgentObserveYield = (typeof LIVE_AGENT_OBSERVE_YIELDS)[number];
@@ -1268,6 +1303,7 @@ export const LIVE_AGENT_HELPER_OPS = [
   "showInput",
   "windowTargets",
   "selectWindow",
+  "options",
 ] as const satisfies readonly HelperOp[];
 /** Ops behind the t83 capabilities; the helper lane joins them to `LIVE_AGENT_HELPER_OPS`. */
 export const LIVE_AGENT_GESTURE_OPS = ["hitTest"] as const satisfies readonly HelperOp[];
@@ -1397,6 +1433,7 @@ export type HelperReply =
   | Req<"start", { readonly started: boolean }>
   | Req<"listen", { readonly listening: boolean }>
   | Req<"showInput", { readonly shown: boolean }>
+  | Req<"options", { readonly shown: boolean }>
   | Req<
       "windowTargets",
       {
@@ -1609,6 +1646,13 @@ export type HelperEvent =
   | { readonly event: "mute"; readonly on: boolean }
   /** The person showed or hid the text window from its close button or the pill's menu. */
   | { readonly event: "textWindow"; readonly visible: boolean }
+  /**
+   * Capability `barOptions`: a pick in the bar's menu. Only a request: the desktop checks `choice`
+   * against the list it last sent.
+   */
+  | { readonly event: "choose"; readonly kind: LiveAgentBarChoice; readonly choice: string }
+  /** Capability `barOptions`: "Settings…" in the bar's menu. */
+  | { readonly event: "openSettings" }
   | { readonly event: "mode"; readonly mode: LiveAgentMode }
   | { readonly event: "permissions"; readonly permissions: LiveAgentPermissions }
   | { readonly event: "takeover" }
@@ -2440,6 +2484,14 @@ function readRequest(v: Rec, platform: LiveAgentPlatform): HelperRequest | null 
         return (
           keys(v, ["id", "op", "hold"], ["card"]) && bool(v.hold) && optional(v.card, isInputCard)
         );
+      case "options":
+        return (
+          keys(v, ["id", "op", "model", "models", "speeds"], ["speed"]) &&
+          label(v.model, 100) &&
+          optional(v.speed, (x) => label(x, 40)) &&
+          barOptions(v.models) &&
+          barOptions(v.speeds)
+        );
       case "windowTargets":
         return keys(v, ["id", "op"]);
       case "selectWindow":
@@ -2511,9 +2563,10 @@ function readRequest(v: Rec, platform: LiveAgentPlatform): HelperRequest | null 
         );
       case "handoff":
         return (
-          keys(v, ["id", "op", "text", "destination"]) &&
+          keys(v, ["id", "op", "text", "destination"], ["editable"]) &&
           prose(v.text, LIVE_AGENT_MAX_HANDOFF_TEXT) &&
-          label(v.destination, 100)
+          label(v.destination, 100) &&
+          optional(v.editable, (x) => x === false)
         );
       case "say":
         return (
@@ -2566,6 +2619,21 @@ const labelTokens = (value: unknown, min: number, max: number): boolean =>
   value.length >= min &&
   value.length <= max &&
   value.every((x) => typeof x === "string" && LABEL_TOKEN.test(x));
+
+/** A list of the bar's menu: distinct ids, and at most one line marked as the current one. */
+const barOptions = (value: unknown): boolean =>
+  Array.isArray(value) &&
+  value.length <= LIVE_AGENT_MAX_BAR_OPTIONS &&
+  value.every(
+    (x: unknown) =>
+      isRecord(x) &&
+      keys(x, ["id", "label", "on"]) &&
+      label(x.id, 100) &&
+      label(x.label, 100) &&
+      bool(x.on),
+  ) &&
+  new Set(value.map((x: Rec) => x.id)).size === value.length &&
+  value.filter((x: Rec) => x.on === true).length <= 1;
 
 const HELD_ENTRY = /^(?:key:(?:0|[1-9]\d{0,2})|button:(?:left|right|middle))$/;
 
@@ -2800,6 +2868,7 @@ function readReply(v: Rec, platform: LiveAgentPlatform): HelperReply | null {
       case "listen":
         return keys(v, ["id", "op", "listening"]) && bool(v.listening);
       case "showInput":
+      case "options":
         return keys(v, ["id", "op", "shown"]) && bool(v.shown);
       case "selectWindow":
         return keys(v, ["id", "op", "selected"]) && bool(v.selected);
@@ -3018,6 +3087,14 @@ function readEvent(v: Rec): HelperEvent | null {
         return keys(v, ["event", "on"]) && bool(v.on);
       case "textWindow":
         return keys(v, ["event", "visible"]) && bool(v.visible);
+      case "choose":
+        return (
+          keys(v, ["event", "kind", "choice"]) &&
+          oneOf(LIVE_AGENT_BAR_CHOICES, v.kind) &&
+          label(v.choice, 100)
+        );
+      case "openSettings":
+        return keys(v, ["event"]);
       case "mode":
         return keys(v, ["event", "mode"]) && oneOf(LIVE_AGENT_MODES, v.mode);
       case "permissions":
@@ -4373,6 +4450,13 @@ export interface LiveAgentFollowUpFact {
 export interface LiveAgentTurnRequest {
   /** User requested the fastest available plan speed during this task. Never persisted. */
   readonly boost?: true;
+  /**
+   * An opaque id for one request of the person: 1 to 64 letters, digits, `-` or `_`, new for every
+   * request and the same on each of its turns. On the ChatGPT plan in act mode the server then
+   * keeps one model turn open for the whole request, so a turn may end with `stop` and no `done`
+   * while the model waits for the next screen. Other routes and modes ignore it.
+   */
+  readonly request?: string;
   readonly session: string;
   readonly turn: number;
   readonly of: number;
@@ -4465,6 +4549,8 @@ function readHistory(value: unknown): readonly LiveAgentHistoryLine[] | null {
   return value as readonly LiveAgentHistoryLine[];
 }
 
+const TURN_REQUEST_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
 /** The parsed JSON body of a turn request. The route checks the byte cap before parsing. */
 export function parseTurnRequest(value: unknown): LiveAgentTurnRequest | null {
   if (
@@ -4485,8 +4571,23 @@ export function parseTurnRequest(value: unknown): LiveAgentTurnRequest | null {
         "elements",
         "history",
       ],
-      ["feedback", "yielded", "recent", "followUp", "gestures", "drawingApps", "boost", "platform"],
+      [
+        "feedback",
+        "yielded",
+        "recent",
+        "followUp",
+        "gestures",
+        "drawingApps",
+        "boost",
+        "platform",
+        "request",
+      ],
     )
+  )
+    return null;
+  if (
+    value.request !== undefined &&
+    !(typeof value.request === "string" && TURN_REQUEST_ID.test(value.request))
   )
     return null;
   const { session, turn, of, task, transcripts, speculative, frame, cursor, app, feedback } = value;
@@ -4584,6 +4685,8 @@ export type LiveAgentStreamChunk =
       readonly inputTokens: number;
       readonly outputTokens: number;
       readonly costUsd: number;
+      /** Input read from the provider's prompt cache. Sent only on a turn that named its request. */
+      readonly cachedInputTokens?: number;
     }
   | { readonly t: "end"; readonly reason: StreamEndReason; readonly code?: LiveAgentTurnError };
 
@@ -4603,7 +4706,8 @@ function readChunk(v: unknown): LiveAgentStreamChunk | null {
         );
       case "usage":
         return (
-          keys(v, ["t", "inputTokens", "outputTokens", "costUsd"]) &&
+          keys(v, ["t", "inputTokens", "outputTokens", "costUsd"], ["cachedInputTokens"]) &&
+          optional(v.cachedInputTokens, (n) => int(n, 0, 100_000_000)) &&
           int(v.inputTokens, 0, 100_000_000) &&
           int(v.outputTokens, 0, 100_000_000) &&
           num(v.costUsd, 0, 1000)

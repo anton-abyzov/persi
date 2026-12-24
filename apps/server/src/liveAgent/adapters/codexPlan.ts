@@ -7,7 +7,7 @@
  *
  * Warm threads: the first turn of a new thread waits 0.6 to 0.8 s inside Codex before the model
  * starts (t79). So a session (`openSession`) gets one thread that has already run a fixed warm-up
- * turn: constant text, no screen, no request and no personal data, on the standard tier. A screen
+ * turn: constant text, no screen, no request and no personal data, on the tier its turn will use. A screen
  * turn takes that thread and uses it once; after the turn it is unsubscribed, so no screenshot or
  * request ever reaches a later request, and no thread grows. A spare is warmed in the background
  * as soon as the warm thread is taken. Warm-ups are counted, run only for an open session, at most
@@ -17,6 +17,11 @@
  * is unsubscribed. A closed session never opens again. `LANE_IDLE_MS` without use drops the
  * threads but keeps the session, so the next speech start warms again. A turn with no warm thread
  * ready starts a new one. Each screen turn costs one plan turn for itself and one for the spare.
+ *
+ * Risk checks: a session may also keep text-only threads warmed with the check's own fixed text
+ * (`CodexRunOptions.check`), one at first and as many as ran at once, up to `MAX_PLAN_CHECKS`. Each
+ * serves one check and is let go. A check never waits for a warm-up, never touches the open turn,
+ * and its warm-ups start only while no screen is on its way out.
  *
  * Streaming: only lines that cause no input may leave before their item completes. An item that
  * started as an answer releases its complete `say` and `ink` lines (a highlight, a drawing) while
@@ -66,6 +71,12 @@
  * list: a tool the catalog adds needs no flag, and `experimentalFeature/list` reports
  * `unified_exec` on while `config/read` reports it off under the same arguments (0.177.3 to 0.179.0).
  *
+ * Open turns (increment 2021): a screen turn that names its request runs on an isolated thread whose
+ * one tool is `look`, and the model turn stays open across the request's screens
+ * (`codexOpenTurn.ts`). Every step still passes the plan limit, the sign-in and the config checks
+ * here. Only a client that answers `isolatedDynamicTools: true` for the thread it started gets one
+ * (0.179.0 and later); an older one runs the turns described above.
+ *
  * A cancel or the deadline rejects every pending request at once and is checked after each await,
  * before anything is sent: a turn cancelled while its thread starts never sends the screen, and a
  * thread that starts late is unsubscribed. A turn already started is interrupted exactly once.
@@ -88,6 +99,13 @@ import type { LiveAgentTurnError } from "@specweave-studio/shared/liveAgent/prot
 import { memoEnvironment } from "../../assets/recordedMemo.ts";
 import { codexNativeRouteVerified } from "../../provider/CodexProvider.ts";
 import { CODEX_TEXT_GENERATION_FEATURES_OFF } from "../../provider/codexLaunchArgs.ts";
+import {
+  LOOK_TOOL,
+  OPEN_DEVELOPER_TEXT,
+  OpenTurn,
+  type OpenHost,
+  type OpenKey,
+} from "./codexOpenTurn.ts";
 import { PLANNER_DEADLINE_MS, type PlannerCall, type PlannerEvent } from "./stream.ts";
 
 export interface CodexTransport {
@@ -135,10 +153,13 @@ const STRICT_FEATURES = [
   "memories",
   // Off by default, so a person may turn them on in config.toml for normal Codex use: the network
   // proxy and the newer MCP and apps paths. Forced off and read back as false on 0.177.3, 0.177.4,
-  // 0.178.0 and 0.179.0, also over a config.toml that turns all three on.
+  // 0.178.0, 0.179.0 and 0.180.0, also over a config.toml that turns all three on.
   "network_proxy",
   "codex_apps_mcp_2026_07_28",
   "mcp_2026_07_28",
+  // On by default since 0.180.0: it asks the backend for remote switches at startup, so a server
+  // could change a tested client. Off, no such request is made. Older tested releases have it off.
+  "statsig_gates",
 ];
 /** No analytics, no update check, no AGENTS.md from parent folders, no skills list. */
 const STRICT_SETTINGS = [
@@ -351,11 +372,34 @@ class CodexRefused extends Error {
   readonly code: LiveAgentTurnError;
   /** What the plan check reports for this refusal. */
   readonly plan: LiveAgentPlanState;
-  constructor(code: LiveAgentTurnError, plan: LiveAgentPlanState = "check_failed") {
+  /** The app-server's own error, when it answered with one. */
+  readonly rpc: Rec | null;
+  constructor(
+    code: LiveAgentTurnError,
+    plan: LiveAgentPlanState = "check_failed",
+    rpc: Rec | null = null,
+  ) {
     super(code);
     this.code = code;
     this.plan = plan;
+    this.rpc = rpc;
   }
+}
+
+/**
+ * Whether an error reply to an isolated `thread/start` proves that the client does not know the
+ * fields: invalid params, or an invalid request that names an unknown field or the isolation. Any
+ * other error (an internal one, an overload) may pass, so it proves nothing.
+ */
+function isolationUnsupported(error: Rec | null): boolean {
+  if (error?.code === -32602) return true;
+  return (
+    error?.code === -32600 &&
+    typeof error.message === "string" &&
+    /unknown (field|variant)|invalid type|isolatedDynamicTools|dynamicTools|experimentalApi/i.test(
+      error.message,
+    )
+  );
 }
 
 /** Reasoning efforts from lowest to highest. A model is always asked for its lowest one. */
@@ -380,6 +424,10 @@ export const MAX_WARM_FAILURES = 2;
 export const LANE_IDLE_MS = 10 * 60_000;
 /** How long a refused turn holds the limit as reached when no reset time is known. */
 export const REFUSAL_HOLD_MS = 15 * 60_000;
+/** Risk checks of one session that may run at once, and the warm threads kept for them at most. */
+export const MAX_PLAN_CHECKS = 3;
+/** Threads let go that are remembered, so a late request from one refuses only itself. */
+const MAX_LET_GO = 256;
 /** Closed sessions remembered, so a late open for one of them is refused. */
 const MAX_ENDED_SESSIONS = 64;
 
@@ -443,6 +491,8 @@ export interface CodexRunOptions {
   /** The open session whose warm thread a screen turn takes. */
   readonly session?: string;
   readonly tier?: LiveAgentPlanTier;
+  /** A text-only risk check of `session`: it may take a thread warmed for checks. */
+  readonly check?: boolean;
   /** The frame the model sees: lines that parse on it may be released while they stream. */
   readonly lines?: {
     readonly width: number;
@@ -451,7 +501,28 @@ export interface CodexRunOptions {
     readonly grid: boolean;
   };
   /** Told whether the turn ran on a warm thread, once its thread is known. */
-  readonly onThread?: (warm: boolean) => void;
+  readonly onThread?: (warm: boolean, open?: "started" | "continued") => void;
+  /**
+   * The request this screen belongs to: its turns share one open model turn (`codexOpenTurn.ts`)
+   * when the client can isolate it. Needs `session`, `lines` and a picture.
+   */
+  readonly open?: {
+    readonly request: string;
+    /** The base instructions of an open thread. */
+    readonly system: string;
+    /** The context of a later screen of the same thread. */
+    readonly lookContext: string;
+  };
+}
+
+/** What a session warms for. */
+export interface CodexSessionOptions {
+  /** The saved speed: a warm-up runs at the tier its turn will. */
+  readonly tier?: LiveAgentPlanTier;
+  /** The open-turn instructions, when the session's requests stay in one turn. */
+  readonly openSystem?: string;
+  /** The risk check's instructions, when the plan answers the session's checks. */
+  readonly checkSystem?: string;
 }
 
 /** Counters for tests and the measure lane. Nothing in them names a thread or a screen. */
@@ -462,6 +533,14 @@ export interface CodexPlanStats {
   warmupsFailed: number;
   warmTurns: number;
   freshTurns: number;
+  /** Requests started on an open turn, and later screens answered in one. */
+  openTurns: number;
+  openLooks: number;
+  /** Screens that ran the other way because one isolated thread did not start. */
+  openFallbacks: number;
+  /** Risk checks on a warmed thread, and on a new one. */
+  warmChecks: number;
+  freshChecks: number;
   /** Input and output tokens the warm-ups reported, summed: what warming costs the plan. */
   warmupInputTokens: number;
   warmupOutputTokens: number;
@@ -475,13 +554,20 @@ interface Sink {
   readonly push: (event: PlannerEvent) => void;
   readonly notify: (method: string, params: Rec) => void;
   readonly refuse: () => void;
+  /** A `look` call this thread takes; false refuses it and the turn. Absent: every call. */
+  readonly toolCall?: (id: unknown, params: Rec) => boolean;
 }
 
-/** One open session's warm threads. */
+/** One open session's warm threads, of one kind. */
 interface Lane {
   readonly session: string;
   readonly model: string;
   readonly system: string;
+  /** Warms isolated threads for open turns; otherwise threads for one screen each. */
+  readonly open: boolean;
+  /** Holds threads for risk checks, never for a screen. */
+  readonly check: boolean;
+  tier: LiveAgentPlanTier | undefined;
   /** A warmed thread no request has used. */
   ready: string | null;
   warming: { readonly abort: AbortController; readonly done: Promise<void> } | null;
@@ -490,6 +576,15 @@ interface Lane {
   failures: number;
   closed: boolean;
   timer: ReturnType<typeof setTimeout> | null;
+}
+
+/** One open session's threads for risk checks: a lane for each check seen running at once. */
+interface CheckPool {
+  readonly model: string;
+  readonly system: string;
+  readonly lanes: Lane[];
+  running: number;
+  closed: boolean;
 }
 
 /**
@@ -506,7 +601,20 @@ export class CodexPlanClient {
   private readonly models = new Map<string, CodexPlanModel>();
   /** Models a check or a turn found missing since the last list. */
   private readonly missing = new Set<string>();
+  /** A session's warm threads for one screen each, by session. */
   private readonly lanes = new Map<string, Lane>();
+  /** A session's warm isolated threads, by session. */
+  private readonly openLanes = new Map<string, Lane>();
+  /** A session's warm threads for risk checks, by session. */
+  private readonly checks = new Map<string, CheckPool>();
+  /** Screens not sent yet: no thread is warmed for a check beside one. */
+  private starting = 0;
+  /** Threads of this process let go, newest last. */
+  private readonly letGo = new Set<string>();
+  /** The one open turn of a session. */
+  private readonly opens = new Map<string, OpenTurn>();
+  /** This process started no isolated thread when asked: it is not asked again. */
+  private noIsolation = false;
   /** Sessions that closed, newest last: a late open for one of them starts nothing. */
   private readonly ended = new Set<string>();
   /** The client version from the last handshake. */
@@ -543,6 +651,11 @@ export class CodexPlanClient {
     warmupsFailed: 0,
     warmTurns: 0,
     freshTurns: 0,
+    openTurns: 0,
+    openLooks: 0,
+    openFallbacks: 0,
+    warmChecks: 0,
+    freshChecks: 0,
     warmupInputTokens: 0,
     warmupOutputTokens: 0,
   };
@@ -555,7 +668,13 @@ export class CodexPlanClient {
   }
 
   close(): void {
-    for (const session of [...this.lanes.keys()]) this.closeSession(session);
+    for (const session of new Set([
+      ...this.lanes.keys(),
+      ...this.openLanes.keys(),
+      ...this.opens.keys(),
+      ...this.checks.keys(),
+    ]))
+      this.closeSession(session);
     this.transport?.close();
   }
 
@@ -619,39 +738,144 @@ export class CodexPlanClient {
    * Ask Persi opened on the plan: start Codex, check the model and warm one thread for this
    * session. Nothing about the screen is sent. A failure changes nothing: the step reports it.
    */
-  openSession(session: string, model: string, system: string): Promise<void> {
+  openSession(
+    session: string,
+    model: string,
+    system: string,
+    options: CodexSessionOptions = {},
+  ): Promise<void> {
     // The session ended before this open ran (an end, a revoke, a new start): nothing is warmed.
     if (this.ended.has(session)) return Promise.resolve();
-    const existing = this.lanes.get(session);
-    if (existing !== undefined && (existing.model !== model || existing.system !== system))
-      this.closeSession(session);
-    let lane = this.lanes.get(session);
-    if (lane === undefined) {
-      lane = {
-        session,
-        model,
-        system,
-        ready: null,
-        warming: null,
-        warmups: 0,
-        requests: 0,
-        failures: 0,
-        closed: false,
-        timer: null,
-      };
-      this.lanes.set(session, lane);
-    }
-    this.touch(lane);
-    const opened = lane;
+    const { openSystem, checkSystem, tier } = options;
     const signal = AbortSignal.timeout(PLANNER_DEADLINE_MS);
+    const opened = this.laneFor(session, model, openSystem ?? system, openSystem !== undefined);
+    opened.tier = tier;
     return this.connect(signal)
       .then(() => this.modelReady(model, signal))
       .then(() => this.readLimit(signal))
       .then(() => this.refill(opened))
+      .then(async () => {
+        // A client that cannot isolate a thread warms the kind its turns will use.
+        if (!opened.open) return;
+        await opened.warming?.done;
+        if (!this.noIsolation || this.ended.has(session)) return;
+        const closed = this.laneFor(session, model, system, false);
+        closed.tier = tier;
+        this.refill(closed);
+      })
+      .then(async () => {
+        // The first check's thread comes after the first screen's.
+        if (checkSystem === undefined) return;
+        await Promise.all(this.lanesOf(session).map((lane) => lane.warming?.done));
+        const pool = this.checkPool(session, model, checkSystem);
+        for (const lane of pool?.lanes ?? []) {
+          lane.tier = tier;
+          this.refill(lane);
+        }
+      })
       .then(
         () => undefined,
         () => undefined,
       );
+  }
+
+  /** The session's lane of this kind, made when there is none for this model and text. */
+  private laneFor(session: string, model: string, system: string, open: boolean): Lane {
+    const lanes = open ? this.openLanes : this.lanes;
+    const existing = lanes.get(session);
+    if (existing !== undefined && existing.model === model && existing.system === system) {
+      this.touch(existing);
+      return existing;
+    }
+    if (existing !== undefined) this.endLane(existing);
+    const lane = this.newLane(session, model, system, open, false);
+    lanes.set(session, lane);
+    return lane;
+  }
+
+  private newLane(
+    session: string,
+    model: string,
+    system: string,
+    open: boolean,
+    check: boolean,
+  ): Lane {
+    const lane: Lane = {
+      session,
+      model,
+      system,
+      open,
+      check,
+      tier: undefined,
+      ready: null,
+      warming: null,
+      warmups: 0,
+      requests: 0,
+      failures: 0,
+      closed: false,
+      timer: null,
+    };
+    this.touch(lane);
+    return lane;
+  }
+
+  /** The session's threads for checks with this text. Undefined: the session is not open. */
+  private checkPool(session: string, model: string, system: string): CheckPool | undefined {
+    if (
+      this.ended.has(session) ||
+      !(this.lanes.has(session) || this.openLanes.has(session) || this.checks.has(session))
+    )
+      return undefined;
+    const existing = this.checks.get(session);
+    if (existing?.model === model && existing.system === system) return existing;
+    this.endChecks(session);
+    const lanes = [this.newLane(session, model, system, false, true)];
+    const pool: CheckPool = { model, system, lanes, running: 0, closed: false };
+    this.checks.set(session, pool);
+    return pool;
+  }
+
+  /** A lane with a thread ready, else one more while more checks run at once than it has lanes. */
+  private checkLane(session: string, pool: CheckPool): Lane {
+    const ready = pool.lanes.find((lane) => lane.ready !== null);
+    if (ready !== undefined) return ready;
+    if (pool.lanes.length < Math.min(pool.running, MAX_PLAN_CHECKS))
+      pool.lanes.push(this.newLane(session, pool.model, pool.system, false, true));
+    return pool.lanes.at(-1)!;
+  }
+
+  private endChecks(session: string): void {
+    const pool = this.checks.get(session);
+    if (pool === undefined) return;
+    this.checks.delete(session);
+    pool.closed = true;
+    for (const lane of pool.lanes) this.endLane(lane);
+  }
+
+  /** A screen is on its way out until the returned call: check warm-ups wait for it. */
+  private screenStarts(): () => void {
+    this.starting += 1;
+    let over = false;
+    return () => {
+      if (over) return;
+      over = true;
+      this.starting -= 1;
+      for (const pool of this.checks.values()) for (const lane of pool.lanes) this.refill(lane);
+    };
+  }
+
+  /** The session's lanes: the one for open turns first, unless the client cannot run them. */
+  private lanesOf(session: string): Lane[] {
+    const open = this.noIsolation ? undefined : this.openLanes.get(session);
+    return [open, this.lanes.get(session)].filter((lane): lane is Lane => lane !== undefined);
+  }
+
+  private allLanes(): Lane[] {
+    return [
+      ...this.openLanes.values(),
+      ...this.lanes.values(),
+      ...[...this.checks.values()].flatMap((pool) => pool.lanes),
+    ];
   }
 
   /**
@@ -659,32 +883,56 @@ export class CodexPlanClient {
    * not open, or that stopped warming, answers `off`; nothing is started for it.
    */
   prepare(session: string): "ready" | "warming" | "off" {
-    const lane = this.lanes.get(session);
-    if (lane === undefined || lane.closed) return "off";
-    this.touch(lane);
-    if (lane.ready !== null) return "ready";
-    this.refill(lane);
-    return lane.warming === null ? "off" : "warming";
+    let state: "ready" | "warming" | "off" = "off";
+    for (const lane of this.lanesOf(session)) {
+      if (lane.closed) continue;
+      this.touch(lane);
+      this.refill(lane);
+      if (lane.ready !== null) state = "ready";
+      else if (lane.warming !== null && state === "off") state = "warming";
+    }
+    for (const lane of this.checks.get(session)?.lanes ?? []) {
+      this.touch(lane);
+      this.refill(lane);
+    }
+    return state;
   }
 
-  /** Resolves when the session's current warm-up settles. For tests and the measure lane. */
-  warmSettled(session: string): Promise<void> {
-    return this.lanes.get(session)?.warming?.done ?? Promise.resolve();
+  /** Resolves when the session's current warm-ups settle. For tests and the measure lane. */
+  async warmSettled(session: string): Promise<void> {
+    const lanes = [...this.lanesOf(session), ...(this.checks.get(session)?.lanes ?? [])];
+    await Promise.all(lanes.map((lane) => lane.warming?.done));
+  }
+
+  /** The warm threads the session holds for risk checks. */
+  checksReady(session: string): number {
+    return (this.checks.get(session)?.lanes ?? []).filter((lane) => lane.ready !== null).length;
   }
 
   /** Whether the session holds a warm thread no request has used. */
   warmReady(session: string): boolean {
-    return this.lanes.get(session)?.ready != null;
+    return this.lanesOf(session).some((lane) => lane.ready !== null);
   }
 
-  /** The session ended: its warm-up stops and every thread it holds is let go. */
+  /** Whether a request of this session has a `look` waiting for the next screen. */
+  lookWaits(session: string): boolean {
+    return this.opens.get(session)?.waiting === true;
+  }
+
+  /** The session ended: its open turn and warm-ups stop and every thread it holds is let go. */
   closeSession(session: string): void {
     this.ended.delete(session);
     this.ended.add(session);
     if (this.ended.size > MAX_ENDED_SESSIONS) this.ended.delete(this.ended.values().next().value!);
-    const lane = this.lanes.get(session);
-    if (lane === undefined) return;
-    this.lanes.delete(session);
+    this.opens.get(session)?.close();
+    for (const lane of [this.openLanes.get(session), this.lanes.get(session)])
+      if (lane !== undefined) this.endLane(lane);
+    this.endChecks(session);
+  }
+
+  private endLane(lane: Lane): void {
+    const lanes = lane.open ? this.openLanes : this.lanes;
+    if (lanes.get(lane.session) === lane) lanes.delete(lane.session);
     lane.closed = true;
     if (lane.timer !== null) clearTimeout(lane.timer);
     lane.timer = null;
@@ -716,6 +964,8 @@ export class CodexPlanClient {
 
   private drop(thread: string): void {
     this.sinks.delete(thread);
+    this.letGo.add(thread);
+    if (this.letGo.size > MAX_LET_GO) this.letGo.delete(this.letGo.values().next().value!);
     if (this.transport !== null)
       this.request("thread/unsubscribe", { threadId: thread }).catch(() => undefined);
   }
@@ -726,6 +976,8 @@ export class CodexPlanClient {
     if (lane.failures >= MAX_WARM_FAILURES) return;
     if (lane.warmups >= lane.requests + MAX_UNUSED_WARMUPS) return;
     if (this.limit?.reached === true) return;
+    if (lane.open && this.noIsolation) return;
+    if (lane.check && this.starting > 0) return;
     const abort = new AbortController();
     const done = this.warmThread(lane, abort.signal).then(
       (thread) => {
@@ -739,7 +991,7 @@ export class CodexPlanClient {
         if (lane.warming?.abort === abort) lane.warming = null;
         // A plan limit is no failure of the warm-up: warming starts again once it resets.
         const limited = cause instanceof CodexRefused && cause.plan === "limit_reached";
-        if (!abort.signal.aborted && !limited) {
+        if (!abort.signal.aborted && !limited && !(lane.open && this.noIsolation)) {
           lane.failures += 1;
           this.stats.warmupsFailed += 1;
         }
@@ -758,7 +1010,8 @@ export class CodexPlanClient {
     // A warm-up is a plan turn too: never on a spent plan, so never on bought credits.
     await this.admitLimit(signal);
     if (signal.aborted) throw new CodexRefused("provider_unavailable");
-    const thread = await this.startThread(lane.model, lane.system, info.effort, signal);
+    const thread = await this.startThread(lane.model, lane.system, info.effort, signal, lane.open);
+    if (thread === null) throw new CodexRefused("provider_unavailable");
     let turnId: string | null = null;
     let interrupted = false;
     const interrupt = () => {
@@ -829,7 +1082,8 @@ export class CodexPlanClient {
           threadId: thread,
           model: lane.model,
           ...(info.effort === null ? {} : { effort: info.effort }),
-          serviceTierForTurn: STANDARD_TIER,
+          // The tier its turn will run on, so both reach the same capacity.
+          serviceTierForTurn: resolvePlanTier(lane.tier, info).wire,
           input: [{ type: "text", text: WARMUP_TEXT, text_elements: [] }],
         },
         signal,
@@ -868,9 +1122,7 @@ export class CodexPlanClient {
    */
   async check(model: string, fresh: boolean, signal: AbortSignal): Promise<CodexPlanCheck> {
     // A warm thread waiting for a request counts as running: a recheck never throws it away.
-    const warm = [...this.lanes.values()].some(
-      (lane) => lane.ready !== null || lane.warming !== null,
-    );
+    const warm = this.allLanes().some((lane) => lane.ready !== null || lane.warming !== null);
     // A process that stays (a step or a warm thread holds it) has its account read again below.
     // A step counts from the moment it enters `run`, before its thread exists.
     const kept =
@@ -1037,7 +1289,7 @@ export class CodexPlanClient {
       this.pending.set(id, (message) => {
         signal?.removeEventListener("abort", onAbort);
         if (message.error !== undefined || rec(message.result) === null)
-          reject(new CodexRefused("provider_unavailable"));
+          reject(new CodexRefused("provider_unavailable", "check_failed", rec(message.error)));
         else resolve(rec(message.result)!);
       });
       transport.write(JSON.stringify({ jsonrpc: "2.0", method, id, params }) + "\n");
@@ -1062,7 +1314,10 @@ export class CodexPlanClient {
     for (const sink of sinks)
       sink.push({ type: "end", reason: "error", code: "provider_unavailable" });
     // Threads live in the process: a warm thread is gone with it.
-    for (const lane of this.lanes.values()) lane.ready = null;
+    for (const lane of this.allLanes()) lane.ready = null;
+    this.letGo.clear();
+    // The next process may be another release.
+    this.noIsolation = false;
   };
 
   private onLine = (line: string) => {
@@ -1075,13 +1330,18 @@ export class CodexPlanClient {
     if (message === null) return this.transport?.close();
     const id = message.id;
     if (typeof message.method === "string" && id !== undefined && id !== null) {
+      // The one request ever taken: the `look` call of an open turn, answered by its next screen.
+      const asked = rec(message.params);
+      if (message.method === "item/tool/call" && typeof asked?.threadId === "string") {
+        if (this.sinks.get(asked.threadId)?.toolCall?.(id, asked) === true) return;
+      }
       // An approval or any other request from the server: answer no, and refuse its turn.
-      this.transport?.write(
-        JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "refused" } }) + "\n",
-      );
+      this.refuseRequest(id);
       const thread = rec(message.params)?.threadId;
       const sink = typeof thread === "string" ? this.sinks.get(thread) : undefined;
       if (sink) sink.refuse();
+      // A thread already let go has no turn left to refuse, and no other thread is at fault.
+      else if (typeof thread === "string" && this.letGo.has(thread)) return;
       else for (const each of [...this.sinks.values()]) each.refuse();
       return;
     }
@@ -1111,7 +1371,9 @@ export class CodexPlanClient {
     const steps = (async () => {
       const hello = await this.request("initialize", {
         clientInfo: { name: "persi_live_agent", version: "1.0.0" },
-        capabilities: null,
+        // For the isolated threads of open turns. It turns no feature or tool on: every guarded
+        // one still has to read back as off below.
+        capabilities: { experimentalApi: true, requestAttestation: false },
       });
       this.version = codexVersion(hello.userAgent);
       this.seenVersion = this.version;
@@ -1158,7 +1420,7 @@ export class CodexPlanClient {
   private async accountHeld(signal: AbortSignal): Promise<void> {
     const account = rec((await this.request("account/read", {}, signal)).account);
     if (account !== null && account.type === "chatgpt") return;
-    for (const lane of this.lanes.values()) this.idle(lane);
+    for (const lane of this.allLanes()) this.idle(lane);
     this.restart();
     if (account === null) throw new CodexRefused("provider_auth", "signed_out");
     throw new CodexRefused("provider_auth", "api_key");
@@ -1199,43 +1461,69 @@ export class CodexPlanClient {
     throw new CodexRefused("not_configured", "no_model");
   }
 
-  /** A new read-only ephemeral thread with the base instructions; checked before it is used. */
+  /**
+   * A new read-only ephemeral thread with the base instructions; checked before it is used. With
+   * `isolated`, one that holds the `look` tool and nothing else, or null when this client did not
+   * start it: an older one ignores the field and would add its own tools, so only a reply that
+   * names the isolation counts.
+   */
   private async startThread(
     model: string,
     system: string,
     effort: string | null,
     signal: AbortSignal,
-  ): Promise<string> {
+    isolated = false,
+  ): Promise<string | null> {
     // A thread that starts after a cancel is let go at once; it never gets the screen.
     const unsubscribeLate = (result: Rec) => {
       const late = rec(result.thread)?.id;
       if (typeof late === "string" && this.transport !== null)
         this.request("thread/unsubscribe", { threadId: late }).catch(() => undefined);
     };
-    const started = await this.request(
-      "thread/start",
-      {
-        model,
-        modelProvider: "openai",
-        cwd: this.cwd,
-        sandbox: "read-only",
-        approvalPolicy: "untrusted",
-        ephemeral: true,
-        baseInstructions: system,
-        config: {
-          mcp_servers: this.servers,
-          "shell_environment_policy.inherit": "none",
-          // The thread, and the screen in it, leaves memory as soon as it is unsubscribed.
-          thread_unload_delay_secs: 0,
-          ...(effort === null ? {} : { model_reasoning_effort: effort }),
-        },
+    const params = {
+      model,
+      modelProvider: "openai",
+      cwd: this.cwd,
+      sandbox: "read-only",
+      approvalPolicy: "untrusted",
+      ephemeral: true,
+      baseInstructions: system,
+      ...(isolated
+        ? {
+            developerInstructions: OPEN_DEVELOPER_TEXT,
+            isolatedDynamicTools: true,
+            environments: [],
+            dynamicTools: [LOOK_TOOL],
+          }
+        : {}),
+      config: {
+        mcp_servers: this.servers,
+        "shell_environment_policy.inherit": "none",
+        // The thread, and the screen in it, leaves memory as soon as it is unsubscribed.
+        thread_unload_delay_secs: 0,
+        ...(effort === null ? {} : { model_reasoning_effort: effort }),
       },
-      signal,
-      unsubscribeLate,
-    );
+    };
+    const transport = this.transport;
+    let started: Rec;
+    try {
+      started = await this.request("thread/start", params, signal, unsubscribeLate);
+    } catch (cause) {
+      if (!isolated || signal.aborted || transport === null || this.transport !== transport)
+        throw cause;
+      // Refused by a live client: this screen runs the other way. Only an error that shows the
+      // client does not know the fields says so for the next one too.
+      if (cause instanceof CodexRefused && isolationUnsupported(cause.rpc)) this.noIsolation = true;
+      return null;
+    }
     if (signal.aborted) {
       unsubscribeLate(started);
       throw new CodexRefused("provider_unavailable");
+    }
+    if (isolated && started.isolatedDynamicTools !== true) {
+      unsubscribeLate(started);
+      this.noIsolation = true;
+      return null;
     }
     const thread = rec(started.thread)?.id;
     if (
@@ -1253,7 +1541,206 @@ export class CodexPlanClient {
     return thread;
   }
 
+  private readonly openHost: OpenHost = {
+    request: (method, params, signal, late) => this.request(method, params, signal, late),
+    answer: (id, result) =>
+      this.transport?.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n"),
+    refuse: (id) => this.refuseRequest(id),
+    failure: (error) => this.failureCode(error),
+    closed: (turn) => {
+      if (this.opens.get(turn.key.session) === turn) this.opens.delete(turn.key.session);
+      this.drop(turn.thread);
+    },
+  };
+
+  private refuseRequest(id: unknown): void {
+    this.transport?.write(
+      JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "refused" } }) + "\n",
+    );
+  }
+
+  /**
+   * One screen of a request on its open turn: the answer to a waiting `look`, a further turn on the
+   * same thread, or a new isolated thread. Returns false, with nothing sent, when this client
+   * cannot isolate a thread. The reply ends when the model looks or finishes; until then a cancel,
+   * the deadline or a reader that left closes the thread. After it, only the turn's own timer, a
+   * different request and the session do.
+   */
+  private async *runOpen(
+    call: PlannerCall & { readonly jpeg: string },
+    options: CodexRunOptions,
+    session: string,
+    wanted: NonNullable<CodexRunOptions["open"]>,
+    frame: NonNullable<CodexRunOptions["lines"]>,
+    screenSent: () => void,
+  ): AsyncGenerator<PlannerEvent, boolean> {
+    this.active++;
+    const queue: PlannerEvent[] = [];
+    let wake: (() => void) | null = null;
+    const push = (event: PlannerEvent) => {
+      queue.push(event);
+      wake?.();
+    };
+    const deadline = AbortSignal.timeout(PLANNER_DEADLINE_MS);
+    const signal = AbortSignal.any([call.signal, deadline]);
+    const stopped = () => signal.aborted || this.ended.has(session);
+    let turn: OpenTurn | null = null;
+    /** The open turn this call found, and how far it was: only then is it this call's to close. */
+    const found = this.opens.get(session);
+    const foundAt = found?.screens;
+    /** The model looked or finished: the thread outlives this reply. */
+    let clean = false;
+    const onAbort = () => {
+      if (!clean) turn?.close();
+      wake?.();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      await this.connect(signal);
+      if (stopped()) throw new CodexRefused("provider_unavailable");
+      const info = await this.modelReady(call.model, signal);
+      if (stopped()) throw new CodexRefused("provider_unavailable");
+      // Every screen passes the plan limit, also one that answers a waiting call.
+      await this.admitLimit(signal);
+      if (stopped()) throw new CodexRefused("provider_unavailable");
+      const key: OpenKey = {
+        session,
+        request: wanted.request,
+        model: call.model,
+        effort: info.effort,
+        tier: resolvePlanTier(options.tier, info).wire,
+        system: wanted.system,
+      };
+      const held = this.opens.get(session);
+      if (held !== undefined && !held.serves(key)) held.close();
+      else if (held !== undefined) turn = held;
+      const continued = turn !== null;
+      let lane: Lane | undefined;
+      if (turn === null) {
+        // Nothing was sent: the caller runs this screen the other way.
+        if (this.noIsolation) {
+          clean = true;
+          return false;
+        }
+        lane = this.openLanes.get(session);
+        if (lane?.model !== call.model || lane.system !== wanted.system) lane = undefined;
+        if (lane !== undefined) {
+          this.touch(lane);
+          lane.tier = options.tier;
+        }
+        let thread: string | null = lane?.ready ?? null;
+        const warm = thread !== null;
+        if (lane !== undefined) lane.ready = null;
+        thread ??= await this.startThread(call.model, wanted.system, info.effort, signal, true);
+        if (thread === null) {
+          this.stats.openFallbacks += 1;
+          clean = true;
+          return false;
+        }
+        if (stopped() || this.opens.has(session)) {
+          this.drop(thread);
+          throw new CodexRefused("provider_unavailable");
+        }
+        const opened = new OpenTurn(this.openHost, key, thread);
+        turn = opened;
+        this.opens.set(session, opened);
+        this.sinks.set(thread, {
+          push: (event) => {
+            if (event.type === "end") opened.gone();
+          },
+          refuse: () => opened.refuse(),
+          notify: (method, params) => opened.notify(method, params),
+          toolCall: (id, params) => opened.toolCall(id, params),
+        });
+        if (lane !== undefined) lane.requests += 1;
+        if (warm) this.stats.warmTurns += 1;
+        else this.stats.freshTurns += 1;
+        this.stats.openTurns += 1;
+        options.onThread?.(warm, "started");
+      } else {
+        this.stats.openLooks += 1;
+        options.onThread?.(true, "continued");
+      }
+      // The last check before the screen is sent: a limit reached since.
+      if (this.limit?.reached === true)
+        throw new CodexRefused("provider_rate_limited", "limit_reached");
+      await turn.show({
+        context: continued ? wanted.lookContext : call.context,
+        jpeg: call.jpeg,
+        frame,
+        maxOutputTokens: call.maxOutputTokens,
+        signal,
+        push,
+      });
+      screenSent();
+      // The spare for the next request is warmed once this screen has gone out.
+      if (lane !== undefined) this.refill(lane);
+      if (signal.aborted) throw new CodexRefused("provider_unavailable");
+      yield { type: "headers" };
+      for (;;) {
+        while (queue.length > 0) {
+          // A cancel that comes before the end was read is still a cancel: the thread went.
+          if (signal.aborted) throw new CodexRefused("provider_timeout");
+          const event = queue.shift()!;
+          if (event.type === "end" && event.reason === "stop") {
+            clean = true;
+            if (lane !== undefined) lane.failures = 0;
+          }
+          yield event;
+          if (event.type === "end") return true;
+        }
+        if (signal.aborted) throw new CodexRefused("provider_timeout");
+        await new Promise<void>((resolve) => (wake = resolve));
+        wake = null;
+      }
+    } catch (cause) {
+      if (call.signal.aborted) return true;
+      yield {
+        type: "end",
+        reason: "error",
+        code: deadline.aborted
+          ? "provider_timeout"
+          : cause instanceof CodexRefused
+            ? cause.code
+            : "provider_unavailable",
+      };
+      return true;
+    } finally {
+      this.active--;
+      signal.removeEventListener("abort", onAbort);
+      // Cancelled, refused, timed out or left unread: nothing of this request stays open.
+      // A later reply of the same request may hold the session by now: that turn is not closed.
+      if (!clean) {
+        turn?.close();
+        if (found?.key.request === wanted.request && found.screens === foundAt) found.close();
+      }
+    }
+  }
+
+  /** One planner call. A screen that names its request runs on that request's open turn. */
   async *run(call: PlannerCall, options: CodexRunOptions = {}): AsyncGenerator<PlannerEvent> {
+    const { session, open, lines } = options;
+    const { jpeg } = call;
+    const sent = jpeg === undefined ? null : this.screenStarts();
+    try {
+      if (session !== undefined && open !== undefined && lines !== undefined && jpeg && sent) {
+        if (yield* this.runOpen({ ...call, jpeg }, options, session, open, lines, sent)) return;
+        if (call.signal.aborted) return;
+      } else if (session !== undefined && jpeg !== undefined) {
+        // A screen outside the open request: what waited for the next one is over.
+        this.opens.get(session)?.close();
+      }
+      yield* this.runClosed(call, options, sent);
+    } finally {
+      sent?.();
+    }
+  }
+
+  private async *runClosed(
+    call: PlannerCall,
+    options: CodexRunOptions,
+    screenSent: (() => void) | null,
+  ): AsyncGenerator<PlannerEvent> {
     this.active++;
     const queue: PlannerEvent[] = [];
     let wake: (() => void) | null = null;
@@ -1289,8 +1776,17 @@ export class CodexPlanClient {
     const signal = AbortSignal.any([call.signal, deadline]);
     signal.addEventListener("abort", onAbort, { once: true });
     // Only a screen turn of an open session for the same model and instructions takes its thread.
-    const found = options.session === undefined ? undefined : this.lanes.get(options.session);
-    const lane =
+    const { session } = options;
+    // A session that warms open turns gets this kind of lane with its first screen that needs one.
+    if (
+      session !== undefined &&
+      call.jpeg !== undefined &&
+      !this.lanes.has(session) &&
+      this.openLanes.has(session)
+    )
+      this.laneFor(session, call.model, call.system, false);
+    const found = session === undefined ? undefined : this.lanes.get(session);
+    let lane =
       found !== undefined &&
       !found.closed &&
       call.jpeg !== undefined &&
@@ -1298,6 +1794,11 @@ export class CodexPlanClient {
       found.system === call.system
         ? found
         : undefined;
+    const pool =
+      options.check === true && session !== undefined && call.jpeg === undefined
+        ? this.checkPool(session, call.model, call.system)
+        : undefined;
+    if (pool !== undefined) pool.running += 1;
     try {
       await this.connect(signal);
       if (signal.aborted) throw new CodexRefused("provider_unavailable");
@@ -1308,6 +1809,10 @@ export class CodexPlanClient {
       if (signal.aborted) throw new CodexRefused("provider_unavailable");
       await this.admitLimit(signal);
       if (signal.aborted) throw new CodexRefused("provider_unavailable");
+      if (pool !== undefined) {
+        if (pool.closed) throw new CodexRefused("provider_unavailable");
+        lane = this.checkLane(session!, pool);
+      }
       let thread: string;
       if (lane !== undefined && lane.ready !== null && !lane.closed) {
         thread = lane.ready;
@@ -1315,9 +1820,12 @@ export class CodexPlanClient {
         warm = true;
         process = this.stats.processes;
         this.sinks.delete(thread);
-      } else thread = await this.startThread(call.model, call.system, effort, signal);
+      } else thread = (await this.startThread(call.model, call.system, effort, signal))!;
       threadId = thread;
-      if (lane !== undefined) this.touch(lane);
+      if (lane !== undefined) {
+        this.touch(lane);
+        lane.tier = options.tier;
+      }
       options.onThread?.(warm);
       if (signal.aborted) throw new CodexRefused("provider_unavailable");
       /**
@@ -1527,8 +2035,8 @@ export class CodexPlanClient {
       sent = true;
       // Counted only once the request goes out: a cancel before it uses no warm-up.
       if (lane !== undefined) lane.requests += 1;
-      if (warm) this.stats.warmTurns += 1;
-      else this.stats.freshTurns += 1;
+      if (options.check === true) this.stats[warm ? "warmChecks" : "freshChecks"] += 1;
+      else this.stats[warm ? "warmTurns" : "freshTurns"] += 1;
       const turn = await this.request(
         "turn/start",
         {
@@ -1549,6 +2057,7 @@ export class CodexPlanClient {
       const id = rec(turn.turn)?.id;
       if (typeof id !== "string") throw new CodexRefused("provider_unavailable");
       turnId = id;
+      screenSent?.();
       // The spare is warmed while this turn runs, once the screen has gone out first.
       if (lane !== undefined) this.refill(lane);
       // A refusal or cancel that came before the turn had an id interrupts it now.
@@ -1611,6 +2120,7 @@ export class CodexPlanClient {
           lane.ready = threadId;
         } else this.drop(threadId);
       }
+      if (pool !== undefined) pool.running -= 1;
       if (lane !== undefined) this.refill(lane);
     }
   }

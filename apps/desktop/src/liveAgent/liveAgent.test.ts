@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The helper's fd 3 is a Node duplex socket.
+import { LIVE_AGENT_HARD_TURNS } from "@specweave-studio/shared/liveAgent/progress";
 import { answerWindow, visibleTutorialCard } from "./liveAgentWindows.ts";
 import { windowRequest } from "@specweave-studio/shared/liveAgent/instantCommands";
 import { parallelRequest, pendingWatch, watchPhotoBooth } from "./liveRequests.ts";
@@ -3509,7 +3510,10 @@ describe("review round 2 fixes in the turn loop", () => {
     expect(acts).toEqual(["scroll"]);
   });
 
-  it("asks risk checks one at a time, so the service's single check lane never refuses one (H7)", async () => {
+  it.each([
+    ["one at a time where a check is paid for", "openai", 1],
+    ["three side by side on the ChatGPT plan", "codex-plan", 3],
+  ] as const)("asks risk checks %s, so the service never refuses one (H7)", async (_, provider, lanes) => {
     let inFlight = 0;
     let most = 0;
     const decide = vi.fn(async (request: { command: string }) => {
@@ -3520,7 +3524,7 @@ describe("review round 2 fixes in the turn loop", () => {
       return { command: request.command, score: 0.1 };
     });
     const r = loopRig("act", {
-      grants: () => ({ grant: { ...grant, decider: "planner" }, check: async () => true }),
+      grants: () => ({ grant: { ...grant, provider, decider: "planner" }, check: async () => true }),
       server: (base) => ({ ...base, decide }),
       answers: {
         observe: () =>
@@ -3528,15 +3532,17 @@ describe("review round 2 fixes in the turn loop", () => {
             elements: [
               { n: 4, role: "AXButton", name: "Archive", x: 0, y: 0, w: 9, h: 9 },
               { n: 5, role: "AXButton", name: "Flag", x: 20, y: 0, w: 9, h: 9 },
+              { n: 6, role: "AXButton", name: "Label", x: 40, y: 0, w: 9, h: 9 },
+              { n: 7, role: "AXButton", name: "Snooze", x: 60, y: 0, w: 9, h: 9 },
             ],
           }),
       },
-      turns: [stream("press #4\npress #5\ndone\n")],
+      turns: [stream("press #4\npress #5\npress #6\npress #7\ndone\n")],
     });
     r.typed("archive and flag it");
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
-    expect(decide).toHaveBeenCalledTimes(2);
-    expect(most).toBe(1);
+    expect(decide).toHaveBeenCalledTimes(4);
+    expect(most).toBe(lanes);
   });
 
   it("scores typed text against the field it lands in (M-05)", async () => {
@@ -6773,7 +6779,7 @@ describe("t106: stale steps, unanswered pills and unknown effects", () => {
   const canvas = { id: 9, title: "Canvas", frame: { x: 0, y: 0, w: 1280, h: 800 } };
 
   it("scores a retried model step on the new look, and asks when the check is silent (H1)", async () => {
-    const supprimer = { ...tab, n: 4, role: "AXButton", name: "Supprimer" };
+    const supprimer = { ...tab, n: 4, role: "AXButton", name: "Ta bort" };
     // The first look scores the step harmless; the retry's own score decides on the new look.
     for (const later of [1, null] as const) {
       let acts = 0;
@@ -11003,7 +11009,10 @@ describe("opening by name and the progress rule (t80)", () => {
       tried: ["press", "press"],
       refusals: ["terminal_focus_unknown", "terminal_focus_unknown"],
     });
-    expect(r.turnRequests.map((turn) => turn.of)).toEqual([12, 12]);
+    expect(r.turnRequests.map((turn) => turn.of)).toEqual([
+      LIVE_AGENT_HARD_TURNS,
+      LIVE_AGENT_HARD_TURNS,
+    ]);
   });
 
   describe("one repeat stops only the same refusal on the same target (1884 review)", () => {
@@ -11094,11 +11103,11 @@ describe("opening by name and the progress rule (t80)", () => {
     let n = 0;
     const r = openRig({
       answers: { observe: () => frameBody({ window: { id: ++n, title: "Step" } }) },
-      turns: Array.from({ length: 14 }, (_, i) => stream(`scroll 10 10 0 ${i + 1}\n`)),
+      turns: Array.from({ length: LIVE_AGENT_HARD_TURNS + 2 }, (_, i) => stream(`scroll 10 10 0 ${i + 1}\n`)),
     });
     r.typed("keep scrolling through every page of this report slowly");
     await vi.waitFor(() => expect(r.rows).toHaveLength(1), { timeout: 5_000 });
-    expect(r.turnRequests).toHaveLength(12);
+    expect(r.turnRequests).toHaveLength(LIVE_AGENT_HARD_TURNS);
     expect(r.rows[0]).toMatchObject({ outcome: "budget", ended: "turn_limit" });
     expect(r.says().join(" ")).toContain("I scrolled, but the rest isn't done.");
   });
@@ -11552,6 +11561,118 @@ describe("opening by name and the progress rule (t80)", () => {
     expect(waits.at(-1)).toMatchObject({ obs: "obs-1", element: 1 });
   });
 
+  describe("one open model turn, and steps that change nothing", () => {
+    const plan = { ...grant, provider: "codex-plan" as const, decider: "planner" as const };
+    const planGrants = () => ({ grant: plan, check: async () => true });
+    const field = { n: 1, role: "AXTextField", name: "From", x: 10, y: 10, w: 200, h: 30 };
+    const search = { n: 2, role: "AXButton", name: "Search", x: 10, y: 60, w: 80, h: 30 };
+    const form = () => frameBody({ elements: [field, search], focused: null });
+
+    it("runs a harmless step with no risk check, and asks the check for the rest", async () => {
+      const decide = vi.fn(async (request: { command: string }) => ({
+        command: request.command,
+        score: 0.1,
+      }));
+      const r = openRig({
+        grants: planGrants,
+        server: (base) => ({ ...base, decide }),
+        answers: {
+          observe: () =>
+            frameBody({ elements: [search, { ...field, n: 3, role: "AXButton", name: "Archive" }] }),
+        },
+        turns: [stream("press #2\npress #3\ndone\n")],
+      });
+      r.typed("tidy up this list");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(decide.mock.calls.map(([request]) => request.command)).toEqual(["press #3"]);
+    });
+
+    it("looks again after a harmless step that changed nothing, and goes on", async () => {
+      let waits = 0;
+      let cut = false;
+      const r = openRig({
+        grants: planGrants,
+        answers: { observe: form, waitChange: () => ({ changed: ++waits > 1, t: 30 }) },
+        turns: [
+          async (onChunk, signal) => {
+            onChunk({ t: "text", v: "press #2\npress #2\n" });
+            for (let tick = 0; tick < 200; tick++) await Promise.resolve();
+            cut = signal.aborted;
+            return { ok: true, end: { t: "end", reason: "stop" } };
+          },
+          stream('press #2\ndone "Searched."\n'),
+        ],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      // The step behind the quiet one never ran on the old screen.
+      expect(r.acts()).toHaveLength(2);
+      expect(r.turnRequests[1]?.feedback).toContain("no visible change");
+      // The stream ends by itself, so the model turn stays open, under one request id.
+      expect(cut).toBe(false);
+      const ids = r.turnRequests.map((turn) => turn.request);
+      expect(ids[0]).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      expect(new Set(ids).size).toBe(1);
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+    });
+
+    it("never calls a harmless step that changed nothing a success on the model's word", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: { observe: form, waitChange: () => ({ changed: false, t: 30 }) },
+        turns: [stream("press #2\n"), stream('done "Searched."\n')],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+      expect(r.says()).toEqual([UNSURE_TEXT]);
+    });
+
+    it("still closes input after an approved step that changed nothing", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () => frameBody({ elements: [{ ...search, name: "Delete" }] }),
+          confirm: () => ({ answer: "approve" }),
+          waitChange: () => ({ changed: false, t: 30 }),
+        },
+        turns: [stream("press #2\n"), stream("press #2\ndone\n")],
+      });
+      r.typed("clean this up");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.count("act")).toBe(1);
+      expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+    });
+
+    it("keeps looking while an app works, and stops when nothing but looks come", async () => {
+      const waiting = openRig({
+        grants: planGrants,
+        answers: { observe: form },
+        turns: [
+          ...Array.from({ length: 5 }, () => stream("wait 500\n")),
+          stream('press #2\ndone "Ready."\n'),
+        ],
+      });
+      waiting.typed("search once the page is ready");
+      for (let i = 0; i < 80 && waiting.rows.length === 0; i++) {
+        await flush();
+        waiting.advance(500);
+      }
+      expect(waiting.turnRequests).toHaveLength(6);
+      expect(waiting.rows[0]).toMatchObject({ outcome: "done" });
+
+      const idle = openRig({
+        grants: planGrants,
+        answers: { observe: form },
+        turns: Array.from({ length: 9 }, () => stream("")),
+      });
+      idle.typed("search this page");
+      await vi.waitFor(() => expect(idle.rows).toHaveLength(1));
+      expect(idle.turnRequests.length).toBeLessThanOrEqual(3);
+      expect(idle.rows[0]).toMatchObject({ ended: "stalled" });
+    });
+  });
+
   it("flies while the risk check answers, and posts only after the landing (fix 2)", async () => {
     const order: string[] = [];
     const decided = Promise.withResolvers<unknown>();
@@ -11566,6 +11687,12 @@ describe("opening by name and the progress rule (t80)", () => {
         }),
       }),
       answers: {
+        observe: () =>
+          frameBody({
+            elements: [
+              { n: 1, role: "AXButton", name: "Archive", x: 600, y: 600, w: 80, h: 30 },
+            ],
+          }),
         fly: () => {
           order.push("fly");
           return landed.promise;
@@ -11702,6 +11829,12 @@ describe("opening by name and the progress rule (t80)", () => {
         decide: vi.fn(async () => ({ command: "press #1", score: 0.95 })),
       }),
       answers: {
+        observe: () =>
+          frameBody({
+            elements: [
+              { n: 1, role: "AXButton", name: "Archive", x: 600, y: 600, w: 80, h: 30 },
+            ],
+          }),
         fly: () => {
           flights++;
           return { landed: true };

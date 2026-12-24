@@ -388,6 +388,8 @@ function fakeHelper(socket: NodeNet.Socket, liveVoice = false) {
         return { id, op: request.op, error: "unsupported" };
       case "showInput":
         return { id, op: "showInput", shown: false };
+      case "options":
+        return { id, op: "options", shown: true };
       case "observe":
         return {
           id,

@@ -365,7 +365,7 @@ export class LiveAgentServer {
 
   /**
    * Saves the plan's speed tier, its model, or both, and answers the plan status. A model change
-   * is a config change: the server ends any session and clears consent.
+   * is a config change: the server ends any grant. Consent stays, since the plan's recipient does.
    */
   planChoose(choice: unknown): Promise<Result<LiveAgentPlanStatus>> {
     const checked = parsePlanChoice(choice);

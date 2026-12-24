@@ -108,19 +108,6 @@ enum CompanionConfirm {
   static func answer(clickedAt now: TimeInterval, deadline: TimeInterval) -> String {
     now < deadline ? "approve" : "timeout"
   }
-
-  /// A safe floor for 13 pt text in the pill's 428 pt column, so the estimate never runs short.
-  static let charactersPerLine = 50
-  static let maxDetailLines = 10
-  static let lineHeight: CGFloat = 17
-
-  static let noteGap: CGFloat = 4
-
-  /// Lines the step needs, from 2 up to the most a pill shows.
-  static func detailLines(_ detail: String) -> Int {
-    let needed = Int((Double(detail.count) / Double(charactersPerLine)).rounded(.up))
-    return min(maxDetailLines, max(2, needed))
-  }
 }
 
 /// Which spoken line is current. Each line has its own token; a callback for a line that was
@@ -1413,12 +1400,13 @@ private final class CompanionSurface: NSPanel {
 }
 
 /// The padding for the halo and the transparent corners are outside the controls.
-/// The separate approval and handoff panels keep their own hit testing.
 final class CompanionPillRoot: NSView {
+  /// The corners while the bar is open below its row; nil for the capsule.
+  var corner: CGFloat?
   override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
     let pill = bounds.insetBy(dx: CompanionLayout.halo, dy: CompanionLayout.halo)
-    let radius = pill.height / 2
+    let radius = CompanionLayout.radius(pill.height, corner)
     guard NSBezierPath(roundedRect: pill, xRadius: radius, yRadius: radius).contains(local) else { return nil }
     return super.hitTest(point)
   }
@@ -1431,6 +1419,8 @@ private final class CompanionCard: NSView {
   /// The reply's corners: half its height for one line of text, 18 pt for more.
   var radius: CGFloat = 18 { didSet { if radius != oldValue { needsDisplay = true } } }
   var capsule = false
+  /// The capsule's corners while the bar is open below its row, as `CompanionPillRoot` tests them.
+  var corner: CGFloat? { didSet { if corner != oldValue { needsDisplay = true } } }
   var warn = false { didSet { if warn != oldValue { needsDisplay = true } } }
   var appearanceChanged: (() -> Void)?
   override var isFlipped: Bool { true }
@@ -1454,7 +1444,7 @@ private final class CompanionCard: NSView {
       // to the interactive shape so they cannot enlarge the panel's opaque area.
       let margin = CompanionLayout.halo
       let shape = bounds.insetBy(dx: margin, dy: margin)
-      let radius = shape.height / 2
+      let radius = CompanionLayout.radius(shape.height, corner)
       let path = NSBezierPath(roundedRect: shape, xRadius: radius, yRadius: radius)
       NSGraphicsContext.saveGraphicsState()
       defer { NSGraphicsContext.restoreGraphicsState() }
@@ -1674,35 +1664,306 @@ enum CompanionLayout {
   static let minimumText: CGFloat = 13
   /// The narrowest reply: room for a word between its two 16 pt insets.
   static let replyMinimum: CGFloat = 72
+  /// The typing field grows to this many lines, then scrolls.
+  static let fieldLines = 4
+
+  /// One rule for drawing the bar and for its clicks, so a button near a corner is never dead.
+  static func radius(_ height: CGFloat, _ corner: CGFloat?) -> CGFloat { min(height / 2, corner ?? .infinity) }
 }
 
-/// Glass in the Live Control HUD style.
-private final class CompanionGlass: NSVisualEffectView {
-  init(size: CGSize, radius: CGFloat) {
-    super.init(frame: CGRect(origin: .zero, size: size))
-    material = .popover
-    state = .active
-    blendingMode = .behindWindow
-    wantsLayer = true
-    layer?.cornerRadius = radius
-    layer?.masksToBounds = true
-    layer?.borderWidth = 1
-    tint()
+/// One line of the bar's Model or Speed menu, as the desktop sent it.
+struct CompanionOption: Equatable {
+  let id: String
+  let label: String
+  let on: Bool
+}
+
+/// What the bar's chip shows. The helper never decides here: a pick is only sent to the desktop.
+struct CompanionOptions: Equatable {
+  let model: String
+  let speed: String?
+  let models: [CompanionOption]
+  let speeds: [CompanionOption]
+
+  var title: String { speed.map { model + " \u{00B7} " + $0 } ?? model }
+}
+
+/// The model and speed in the bar. A click opens their menu.
+private final class CompanionChip: NSButton {
+  var size: CGFloat = 13 { didSet { needsDisplay = true } }
+  override var isFlipped: Bool { true }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  static func width(_ title: String, size: CGFloat) -> CGFloat {
+    ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width + size * 2.7)
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      let shape = bounds.insetBy(dx: 0.5, dy: 0.5)
+      let path = NSBezierPath(roundedRect: shape, xRadius: shape.height / 2, yRadius: shape.height / 2)
+      PersiPalette.hudInk.withAlphaComponent(isHighlighted ? 0.14 : 0.06).setFill()
+      path.fill()
+      PersiPalette.hudLine.setStroke()
+      path.stroke()
+      let style = NSMutableParagraphStyle()
+      style.lineBreakMode = .byTruncatingTail
+      let text = NSAttributedString(string: title, attributes: [
+        .font: NSFont.systemFont(ofSize: size), .foregroundColor: PersiPalette.hudInk, .paragraphStyle: style,
+      ])
+      let height = ceil(text.size().height)
+      text.draw(in: CGRect(x: size * 0.75, y: (bounds.height - height) / 2, width: bounds.width - size * 2.45, height: height))
+      let arrow = NSBezierPath()
+      let x = bounds.maxX - size * 1.35, half = size * 0.26
+      arrow.move(to: CGPoint(x: x, y: bounds.midY - half / 2))
+      arrow.line(to: CGPoint(x: x + half, y: bounds.midY + half / 2))
+      arrow.line(to: CGPoint(x: x + half * 2, y: bounds.midY - half / 2))
+      arrow.lineWidth = 1.5
+      arrow.lineCapStyle = .round
+      arrow.lineJoinStyle = .round
+      PersiPalette.hudSub.setStroke()
+      arrow.stroke()
+    }
+  }
+}
+
+/// The part of the bar under its row: an approval, a message to send, or the whole last reply.
+private class CompanionSection: NSView {
+  static let inset: CGFloat = 16
+  override var isFlipped: Bool { true }
+
+  /// Lays the content out at this width and returns the height it needs.
+  func fit(width: CGFloat, text: CGFloat) -> CGFloat { 0 }
+
+  override func draw(_ dirtyRect: NSRect) {
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      PersiPalette.hudLine.setFill()
+      CGRect(x: Self.inset, y: 0, width: bounds.width - 2 * Self.inset, height: 1).fill()
+    }
+  }
+
+  func label(_ text: String, _ colour: NSColor = PersiPalette.hudInk) -> NSTextField {
+    let label = NSTextField(wrappingLabelWithString: text)
+    label.textColor = colour
+    label.isSelectable = false
+    label.maximumNumberOfLines = 0
+    addSubview(label)
+    return label
+  }
+
+  /// A text box in a scroll view, plain text only. Read-only text can still be selected.
+  func box(_ text: String, editable: Bool, label: String) -> (scroll: NSScrollView, text: NSTextView) {
+    let scroll = NSScrollView()
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.drawsBackground = false
+    scroll.borderType = .noBorder
+    let view = NSTextView(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+    view.isRichText = false
+    view.isEditable = editable
+    view.isSelectable = true
+    view.string = text
+    view.textColor = PersiPalette.hudInk
+    view.insertionPointColor = PersiPalette.hudInk
+    view.drawsBackground = false
+    view.isVerticallyResizable = true
+    view.autoresizingMask = [.width]
+    view.isAutomaticQuoteSubstitutionEnabled = false
+    view.isAutomaticDashSubstitutionEnabled = false
+    view.isAutomaticSpellingCorrectionEnabled = false
+    view.isAutomaticTextReplacementEnabled = false
+    view.setAccessibilityLabel(label)
+    scroll.documentView = view
+    addSubview(scroll)
+    return (scroll, view)
+  }
+
+  static func height(_ view: NSTextView, width: CGFloat) -> CGFloat {
+    view.setFrameSize(CGSize(width: width, height: view.frame.height))
+    guard let manager = view.layoutManager, let container = view.textContainer else { return 0 }
+    manager.ensureLayout(for: container)
+    return ceil(manager.usedRect(for: container).height) + 2 * view.textContainerInset.height
+  }
+
+  static func height(_ field: NSTextField, _ text: String? = nil, width: CGFloat) -> CGFloat {
+    guard let text else {
+      return ceil(field.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+    }
+    let shown = field.stringValue
+    field.stringValue = text
+    defer { field.stringValue = shown }
+    return height(field, width: width)
+  }
+}
+
+/// What waits for the person's own click: one exact step, or one message. `action` is a
+/// `LocalButton`, so Return, speech, an accessibility press or a generated click never answer it.
+private final class CompanionReview: CompanionSection {
+  let action = LocalButton()
+  let cancel = AgentPanelButton()
+  private let cancelled: AgentClosure
+  let hint: NSTextField
+  let countdown: NSTextField
+  /// The message as it is now; nil for an approval.
+  private(set) var message: NSTextView?
+  private let title: NSTextField
+  private var note: NSTextField?
+  private var step: NSTextField?
+  private var scroll: NSScrollView?
+  private var editable = false
+  /// Every line the hint may show: its room is kept, so the buttons never move under a click.
+  private var hints: [String] = []
+
+  private init(title text: String, action name: String, cancel press: @escaping () -> Void) {
+    cancelled = AgentClosure(press)
+    cancel.title = "Cancel"
+    title = NSTextField(wrappingLabelWithString: text)
+    hint = NSTextField(wrappingLabelWithString: "")
+    countdown = NSTextField(labelWithString: "")
+    super.init(frame: .zero)
+    for field in [title, hint, countdown] {
+      field.isSelectable = false
+      field.textColor = field === title ? PersiPalette.hudInk : PersiPalette.hudSub
+      addSubview(field)
+    }
+    action.title = name
+    // The section draws both shapes, so they match the bar at every text size.
+    action.isBordered = false
+    action.contentTintColor = PersiPalette.onIris
+    action.confirmation = true
+    cancel.isBordered = false
+    cancel.contentTintColor = PersiPalette.hudInk
+    cancel.target = cancelled
+    cancel.action = #selector(AgentClosure.fire(_:))
+    addSubview(cancel)
+    addSubview(action)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
   }
 
   required init?(coder: NSCoder) { fatalError("No storyboard") }
-  override var isFlipped: Bool { true }
 
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    tint()
+  /// `detail` is the exact step. `note` is one sentence under the title: what the step does, or
+  /// why the app asks. Everything wraps, so no word of what is approved is cut.
+  convenience init(step detail: String, title: String, note text: String?, cancel: @escaping () -> Void) {
+    self.init(title: title, action: "Approve", cancel: cancel)
+    if let text, !text.isEmpty { note = label(text) }
+    let exact = label(detail)
+    exact.setAccessibilityLabel("Step to approve: \(detail)")
+    step = exact
+    hints = ["Click Approve on this Mac.", "Click Approve again on this Mac."]
+    hint.stringValue = hints[0]
+    action.toolTip = "Click once on this Mac to approve this one step"
+    action.setAccessibilityLabel(action.toolTip)
+    action.rejected = { [weak self] in self?.hint.stringValue = "Click Approve again on this Mac." }
+    setAccessibilityLabel("Approval")
   }
 
-  private func tint() {
-    let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-    let solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-    layer?.borderColor = NSColor.white.withAlphaComponent(dark ? 0.22 : 0.8).cgColor
-    layer?.backgroundColor = NSColor(white: dark ? 0.14 : 0.98, alpha: solid ? 1 : 0.82).cgColor
+  static let unsupported = "This message has a character that cannot be sent, such as a line separator. Remove it, then Send."
+  static let tooLong = "This message is too long. Shorten it to 2,000 characters, then Send."
+
+  convenience init(message text: String, destination: String, editable: Bool, cancel: @escaping () -> Void) {
+    self.init(title: "Send to \(destination)?", action: "Send", cancel: cancel)
+    self.editable = editable
+    let made = box(text, editable: editable, label: editable ? "Message to send" : "Message to send, read-only")
+    (scroll, message) = (made.scroll, made.text)
+    let privacy = (editable ? "Only this text is sent." : "Sent as shown. Only this text is sent.")
+      + " No screenshot, history or screen text is included."
+    hints = [privacy, "Click Send directly on this Mac.", Self.unsupported, Self.tooLong]
+    hint.stringValue = privacy
+    countdown.isHidden = true
+    action.toolTip = "Click once on this Mac to send this message"
+    action.setAccessibilityLabel(action.toolTip)
+    action.rejected = { [weak self] in self?.hint.stringValue = "Click Send directly on this Mac." }
+    setAccessibilityLabel("Message to send")
+  }
+
+  override func fit(width: CGFloat, text: CGFloat) -> CGFloat {
+    let plain = NSFont.systemFont(ofSize: text), x = Self.inset, inner = width - 2 * x
+    title.font = .systemFont(ofSize: text + 1, weight: .semibold)
+    for field in [note, step, hint, countdown] { field?.font = plain }
+    step?.font = .systemFont(ofSize: text, weight: .medium)
+    var y: CGFloat = 12
+    func put(_ view: NSView, _ height: CGFloat, gap: CGFloat) {
+      view.frame = CGRect(x: x, y: y, width: inner, height: height)
+      y += height + gap
+    }
+    put(title, Self.height(title, width: inner), gap: 4)
+    if let note { put(note, Self.height(note, width: inner), gap: 6) }
+    if let step { put(step, Self.height(step, width: inner), gap: 12) }
+    if let message, let scroll {
+      y += 2
+      message.font = plain
+      message.textContainerInset = CGSize(width: 4, height: 6)
+      let line = ceil(text * 1.3)
+      // An edited message keeps its box: the buttons under it must not move while it is typed.
+      let most = line * 8 + 12, least = editable ? line * 4 + 12 : line + 12
+      put(scroll, min(most, max(least, Self.height(message, width: inner))), gap: 10)
+      message.minSize = CGSize(width: 0, height: scroll.frame.height)
+      message.maxSize = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+    }
+    action.font = .systemFont(ofSize: text, weight: .semibold)
+    cancel.font = plain
+    let button = ceil(text * 2.3)
+    let main = max(92, ceil(action.intrinsicContentSize.width + text * 2))
+    let other = max(78, ceil(cancel.intrinsicContentSize.width + text * 2))
+    let beside = inner - main - other - 8 - 14
+    let line = Self.height(countdown, "Cancels", width: beside)
+    // Two short lines sit beside the buttons. A longer hint takes the full width above them.
+    let short = !countdown.isHidden && beside >= 150
+    let room = hints.map { Self.height(hint, $0, width: short ? beside : inner) }.max() ?? 0
+    var foot = button
+    if short {
+      let block = room + 2 + line
+      foot = max(button, block)
+      hint.frame = CGRect(x: x, y: y + (foot - block) / 2, width: beside, height: room)
+      countdown.frame = CGRect(x: x, y: hint.frame.maxY + 2, width: beside, height: line)
+    } else {
+      put(hint, room, gap: countdown.isHidden ? 8 : 2)
+      if !countdown.isHidden { put(countdown, line, gap: 8) }
+    }
+    action.frame = CGRect(x: width - x - main, y: y + (foot - button) / 2, width: main, height: button)
+    cancel.frame = CGRect(x: action.frame.minX - 8 - other, y: action.frame.minY, width: other, height: button)
+    return ceil(y + foot + 12)
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      for (button, fill) in [(action, PersiPalette.iris), (cancel as NSButton, PersiPalette.hudInk.withAlphaComponent(0.1))] {
+        fill.setFill()
+        NSBezierPath(roundedRect: button.frame, xRadius: button.frame.height / 2, yRadius: button.frame.height / 2).fill()
+      }
+      guard let scroll else { return }
+      let path = NSBezierPath(roundedRect: scroll.frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+      // Text that can change sits in a field; read-only text only gets its edge.
+      if editable { PersiPalette.hudInk.withAlphaComponent(0.05).setFill(); path.fill() }
+      PersiPalette.hudLine.setStroke()
+      path.stroke()
+    }
+  }
+}
+
+/// The whole last reply, for reading: it can be selected and copied, and scrolls past ten lines.
+private final class CompanionReplyText: CompanionSection {
+  private var made: (scroll: NSScrollView, text: NSTextView)!
+
+  init(_ text: String) {
+    super.init(frame: .zero)
+    made = box(text, editable: false, label: "Latest reply")
+  }
+
+  required init?(coder: NSCoder) { fatalError("No storyboard") }
+
+  override func fit(width: CGFloat, text: CGFloat) -> CGFloat {
+    made.text.font = .systemFont(ofSize: text + 1)
+    made.text.textContainerInset = CGSize(width: 0, height: 2)
+    made.text.textContainer?.lineFragmentPadding = 0
+    let inner = width - 2 * Self.inset
+    let full = Self.height(made.text, width: inner)
+    let shown = min(full, ceil((text + 1) * 1.3) * 10 + 4)
+    made.scroll.frame = CGRect(x: Self.inset, y: 12, width: inner, height: shown)
+    return ceil(shown + 26)
   }
 }
 
@@ -1955,8 +2216,8 @@ private final class Voice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
   }
 }
 
-/// The top-centre panel, the companion mark, the reply bubble, and the confirmation and hand-off
-/// pills. Only a physical click on an armed LocalButton approves or sends; Return never does.
+/// The top-centre panel with its approvals and messages, the companion mark and the reply bubble.
+/// Only a physical click on an armed LocalButton approves or sends; Return never does.
 @MainActor
 final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   var onStop: (() -> Void)?
@@ -1968,6 +2229,9 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   var onTyped: ((String, Bool) -> Void)?
   var onTyping: (() -> Void)?
   var onMode: ((AgentMode) -> Void)?
+  /// A pick in the chip's menu: `model` or `speed`, and the id the desktop sent for it.
+  var onChoose: ((String, String) -> Void)?
+  var onOpenSettings: (() -> Void)?
   var onSpeaking: ((Bool) -> Void)?
   /// The separate text window, owned by the agent controller: its state and its menu toggle.
   var textWindowShown: (() -> Bool)?
@@ -2023,6 +2287,12 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   private var transcript = ""
   private let field = NSTextField()
   private let recipient = NSTextField(labelWithString: "")
+  private let chip = CompanionChip()
+  private let replyToggle = AgentPanelButton()
+  private(set) var options: CompanionOptions?
+  /// Measures the draft, so the field grows as it wraps.
+  private let sizing = NSTextFieldCell(textCell: "")
+  private var fieldWidth: CGFloat = 0
   private var actions: [AgentClosure] = []
   private(set) var line = CompanionLine(title: "Ready", detail: "")
 
@@ -2091,11 +2361,22 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   private var turns = VoiceTurns()
   private var saying: [Int: (Bool) -> Void] = [:]
 
-  private var confirmSurface: CompanionSurface?
+  /// The approval or message in the bar now. One at a time.
+  private var review: CompanionReview?
+  /// What the bar must not cover while a review is open: the step's control, or its point.
+  private var reviewTargets: [CGRect] = []
+  /// The bar keeps the width it opened a review with, so the buttons stay under the pointer.
+  private var reviewWidth: CGFloat?
+  /// Where the button was when it was last armed. A bar that moved arms it again.
+  private var armedAt: CGRect?
+  private var layoutOwed = false
+  private var resumeTyping = false
   private var confirmDone: ((String) -> Void)?
   private var confirmTimer: Timer?
-  private var handoffSurface: CompanionSurface?
   private var handoffDone: ((String, String) -> Void)?
+  /// The last reply of this session, and the section that shows all of it.
+  private var latestReply = ""
+  private var fullReply: CompanionReplyText?
 
   private var state = CompanionState.idle
   /// A task runs: Persi thinks, acts or waits on the owner's answer.
@@ -2120,6 +2401,9 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
   var confirming: Bool { confirmDone != nil }
   var handingOff: Bool { handoffDone != nil }
+  var reviewing: Bool { review != nil }
+  /// The typing row shows: a review takes its place, and the draft waits under it.
+  private var typing: Bool { expanded && !reviewing }
 
   private func closure(_ run: @escaping () -> Void) -> AgentClosure {
     let action = AgentClosure(run)
@@ -2180,12 +2464,18 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     stop.setAccessibilityHelp(stop.toolTip)
     stop.stop = { [weak self] in self?.onStop?() }
     place(stop, in: glass, Self.width - 48, 14, 80, 34)
+    for button in [chip, replyToggle] as [NSButton] { button.focusRingType = .none }
     field.setAccessibilityLabel("Ask \(AgentNames.name)")
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
-    field.usesSingleLineMode = true
-    field.lineBreakMode = .byTruncatingTail
+    // The draft wraps and the bar grows with it. Return still sends; it never adds a line.
+    for cell in [field.cell as? NSTextFieldCell, sizing] {
+      cell?.usesSingleLineMode = false
+      cell?.wraps = true
+      cell?.isScrollable = false
+      cell?.lineBreakMode = .byWordWrapping
+    }
     field.font = .systemFont(ofSize: 17)
     field.textColor = PersiPalette.hudInk
     field.isAutomaticTextCompletionEnabled = false
@@ -2216,6 +2506,19 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     textDrag.setAccessibilityElement(false)
     textDrag.toolTip = "Click to type or dictate. Drag up or down to change the text size."
     glass.addSubview(textDrag)
+    chip.isBordered = false
+    chip.title = ""
+    chip.target = closure { [weak self] in self?.openChipMenu() }
+    chip.action = #selector(AgentClosure.fire(_:))
+    chip.setAccessibilityRole(.popUpButton)
+    chip.isHidden = true
+    glass.addSubview(chip)
+    replyToggle.isBordered = false
+    replyToggle.imagePosition = .imageOnly
+    replyToggle.target = closure { [weak self] in self?.toggleReply() }
+    replyToggle.action = #selector(AgentClosure.fire(_:))
+    replyToggle.isHidden = true
+    glass.addSubview(replyToggle)
     updateRecipient([])
     render()
     voice.finished = { [weak self] token, spoken in self?.voiceFinished(token, spoken) }
@@ -2262,7 +2565,8 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   private func followDisplay(pointer: NSScreen? = AgentDisplays.pointerScreen()) {
     let id = display.flatMap(AgentDisplays.id)
     let current = connectedDisplay
-    let busy = pinnedForTutorial || confirming || handingOff || NSEvent.pressedMouseButtons != 0 || flight != nil
+    if layoutOwed { layoutStatus() }
+    let busy = pinnedForTutorial || reviewing || NSEvent.pressedMouseButtons != 0 || flight != nil
       || (expanded && panel.isKeyWindow && !field.stringValue.isEmpty)
     guard let next = placement.destination(current: current, pointer: pointer,
                                             fallback: NSScreen.main, busy: busy),
@@ -2324,6 +2628,9 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     holdReplies = false
     tutorialCard = nil
     requestReply = nil
+    latestReply = ""
+    resumeTyping = false
+    closeReply()
     answerScale = 1
     ringing?.cancel()
     ringing = nil
@@ -2385,7 +2692,7 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
   /// Expose typing without making the panel key or stealing focus from the current app.
   func openInput() {
-    guard !practicing, !confirming, !handingOff else { return }
+    guard !practicing, !reviewing else { return }
     expanded = true
     render()
   }
@@ -2394,7 +2701,7 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     let changed = micStatus != turn.status
     micStatus = turn.status
     continuous = turn.mode == .continuous
-    if micStatus.warning && !confirming && !handingOff { expanded = true }
+    if micStatus.warning && !reviewing { expanded = true }
     if micStatus.warning { endNotice(on: .warning) }
     render()
     if changed && panel.isVisible && (micStatus.warning || [.listening, .continuous, .off, .quiet].contains(micStatus)) {
@@ -2407,7 +2714,7 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
   /// A click on the mark, the status or the menu's typing item (`CompanionInputClick`).
   private func toggleInput() {
-    guard !practicing, !confirming, !handingOff else { return }
+    guard !practicing, !reviewing else { return }
     switch CompanionInputClick.decide(expanded: expanded, key: panel.isKeyWindow, empty: field.stringValue.isEmpty) {
     case .close: closeInput()
     case .open, .focus: focusInput()
@@ -2434,7 +2741,7 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   /// for this session only (nothing is saved),
   /// takes the keyboard and rings gold for four seconds with a line saying what to do. The microphone is left as it is.
   func showInput(hold: Bool, card: CGRect? = nil) -> Bool {
-    guard panel.isVisible, !stopped, !practicing, !confirming, !handingOff else { return false }
+    guard panel.isVisible, !stopped, !practicing, !reviewing else { return false }
     if hold { holdReplies = true }
     let screens = NSScreen.screens
     let location = card.flatMap { CompanionPlacement.tutorial($0, primaryHeight: AgentDisplays.primaryHeight,
@@ -2480,6 +2787,10 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     if let textWindowShown {
       _ = add(menu, "Show text window", "textWindow", checked: textWindowShown())
     }
+    if options != nil {
+      menu.addItem(.separator())
+      addOptions(to: menu, add: add)
+    }
     // No mode choice: Persi always acts, and a request to show or point at something points.
     menu.addItem(.separator())
     let position = group("Position")
@@ -2500,6 +2811,53 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     return menu
   }
 
+  /// The model and speed the desktop sent, then its settings. Nothing to choose shows as one plain line.
+  private func addOptions(to menu: NSMenu, add: (NSMenu, String, String, Bool) -> NSMenuItem) {
+    guard let options else { return }
+    func list(_ name: String, _ choices: [CompanionOption], _ kind: String, current: String?) {
+      guard !choices.isEmpty || current != nil else { return }
+      menu.addItem(withTitle: choices.isEmpty ? "\(name): \(current ?? "")" : name, action: nil, keyEquivalent: "").isEnabled = false
+      for choice in choices {
+        let item = add(menu, choice.label, "\(kind):\(choice.id)", choice.on)
+        item.indentationLevel = 1
+        item.isEnabled = !reviewing
+      }
+    }
+    list("Model", options.models, "model", current: options.model)
+    list("Speed", options.speeds, "speed", current: options.speed)
+    menu.addItem(.separator())
+    _ = add(menu, "Settings\u{2026}", "settings", false)
+  }
+
+  /// The chip's menu: Model, Speed and Settings….
+  func chipMenu() -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    addOptions(to: menu) { to, title, value, on in
+      let item = to.addItem(withTitle: title, action: #selector(choose(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = value
+      item.state = on ? .on : .off
+      return item
+    }
+    return menu
+  }
+
+  private func openChipMenu() {
+    guard options != nil, !reviewing, !practicing, !stopped else { return }
+    chipMenu().popUp(positioning: nil, at: CGPoint(x: 0, y: chip.bounds.maxY + 6), in: chip)
+  }
+
+  func setOptions(_ next: CompanionOptions) {
+    guard next != options, !practicing else { return }
+    options = next
+    chip.title = next.title
+    chip.toolTip = "Model and speed: \(next.title)"
+    chip.setAccessibilityLabel("Model and speed: \([next.model, next.speed].compactMap { $0 }.joined(separator: ", "))")
+    chip.setAccessibilityHelp("Choose the model and speed, or open the settings.")
+    layoutStatus()
+  }
+
   private func toggleMicrophone() {
     if speechAvailable { onMute?(!muted) } else { onEnableVoice?() }
   }
@@ -2507,10 +2865,16 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   @objc private func choose(_ sender: NSMenuItem) {
     guard let pick = sender.representedObject as? String else { return }
     if let choice = AgentMode(rawValue: pick) {
-      if possible.contains(choice), !confirming, !handingOff { onMode?(choice) }
+      if possible.contains(choice), !reviewing { onMode?(choice) }
+      return
+    }
+    // An id may hold a colon itself, so only the first one splits.
+    for kind in AgentWire.barChoices where pick.hasPrefix(kind + ":") {
+      if !reviewing { onChoose?(kind, String(pick.dropFirst(kind.count + 1))) }
       return
     }
     switch pick {
+    case "settings": onOpenSettings?(); return
     case "input": toggleInput(); return
     case "microphone": toggleMicrophone(); return
     case "textWindow": onTextWindow?(!(textWindowShown?() ?? false)); return
@@ -2547,7 +2911,7 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
   @discardableResult
   func adjustReply(_ change: ReplyAdjustment) -> String {
-    guard !confirming, !handingOff, flight == nil else {
+    guard !reviewing, flight == nil else {
       // Keep the approval and the pointer target in place. Only the bar's
       // status changes, then it returns to the current state.
       replyNotice?.cancel()
@@ -2573,7 +2937,7 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   }
 
   private func dragTextSize(_ up: Bool) {
-    guard !practicing, !confirming, !handingOff, flight == nil else { return }
+    guard !practicing, !reviewing, flight == nil else { return }
     let before = placement.font
     _ = ReplyAdjustment.text(up).apply(to: &placement)
     guard placement.font != before else { return }
@@ -2589,7 +2953,7 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   }
 
   private func drag(to point: CGPoint, finished: Bool) {
-    guard let screen = AgentDisplays.pointerScreen(at: point) else { return }
+    guard review?.action.isHighlighted != true, let screen = AgentDisplays.pointerScreen(at: point) else { return }
     tutorialCard = nil
     display = screen
     let area = screen.visibleFrame.insetBy(dx: 8, dy: 8)
@@ -2612,11 +2976,8 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     layoutStatus()
   }
 
-  /// The surfaces that take clicks now: the pill and an open approval or handoff card.
-  var clickable: [CGRect] {
-    [panel.isVisible && !panel.ignoresMouseEvents ? panel.frame : nil, confirmSurface?.frame, handoffSurface?.frame]
-      .compactMap { $0 }
-  }
+  /// What takes clicks now: the bar, with an open approval or message in it.
+  var clickable: [CGRect] { panel.isVisible && !panel.ignoresMouseEvents ? [panel.frame] : [] }
 
   // A display can be unplugged between the last pointer sample and laying out a prompt.
   private var connectedDisplay: NSScreen? {
@@ -2639,7 +3000,7 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     if !field.stringValue.isEmpty { onTyping?() }
     if field.stringValue.isEmpty && endNotice(on: .draftGone) { render() }
     replyContext.edit(empty: field.stringValue.isEmpty, visible: replyReferable)
-    if dictation != nil { layoutStatus() }
+    layoutStatus()
   }
 
   private func releaseInput() {
@@ -2659,6 +3020,7 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
     // A held reply belongs to the last request; the next one starts clean.
     if holdReplies { bubbleHide?.cancel(); bubble.orderOut(nil) }
+    closeReply()
     if dictation == nil { transcript = "" }
     voiceNotice = nil
     // Keep the tutorial field visible, but give the foreground app back the keyboard before
@@ -2670,7 +3032,7 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   }
 
   private func render() {
-    let shown: CompanionState = confirming ? .waiting : (paused ? .paused : state)
+    let shown: CompanionState = reviewing ? .waiting : (paused ? .paused : state)
     var input = CompanionLine.Inputs()
     input.state = shown
     input.paused = paused
@@ -2690,7 +3052,7 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     input.talk = talk
     input.speaking = speakingLine
     line = CompanionLine.make(input)
-    status.stringValue = line.title
+    status.stringValue = title(line)
     detail.stringValue = line.detail
     detail.toolTip = line.detail
     nextLine.stringValue = line.next ?? ""
@@ -2703,6 +3065,12 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     updatePulse(shown)
     layoutStatus()
     updateInput()
+  }
+
+  /// The row over a review is one line, so its height never changes: a short notice takes the title.
+  private func title(_ line: CompanionLine) -> String {
+    guard reviewing else { return line.title }
+    return replyNotice != nil ? "Finish the current step first." : flash?.text ?? line.title
   }
 
   /// For tests: whether the primary detail line shows in full inside the pill.
@@ -2722,7 +3090,21 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
   private static func lineHeight(_ font: NSFont) -> CGFloat { ceil(font.ascender - font.descender + font.leading) + 1 }
 
+  /// Lines the draft needs, from 1 to 4. A longer one scrolls in the field.
+  private func draftLines(_ width: CGFloat) -> Int {
+    guard typing, width > 0, !field.stringValue.isEmpty, let font = field.font else { return 1 }
+    sizing.font = font
+    sizing.stringValue = field.stringValue
+    let height = sizing.cellSize(forBounds: CGRect(x: 0, y: 0, width: width, height: 10_000)).height
+    sizing.stringValue = "A"
+    let one = sizing.cellSize(forBounds: CGRect(x: 0, y: 0, width: width, height: 10_000)).height
+    return min(CompanionLayout.fieldLines, max(1, Int((height / max(1, one)).rounded())))
+  }
+
   private func layoutStatus() {
+    // A pressed Approve or Send keeps its place: its click compares points in this window.
+    guard review?.action.isHighlighted != true else { layoutOwed = true; return }
+    layoutOwed = false
     lastVisibleFrame = display?.visibleFrame
     let area = usable
     let ui = min(placement.scale, max(0.8, area.width / 420))
@@ -2737,19 +3119,20 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     let text = max(CompanionLayout.minimumText, 13 * type)
     let titleFont = NSFont.systemFont(ofSize: text, weight: .semibold)
     let subFont = NSFont.systemFont(ofSize: text)
-    status.font = expanded ? NSFont.systemFont(ofSize: text, weight: .medium) : titleFont
-    status.textColor = expanded ? PersiPalette.hudSub : PersiPalette.hudInk
+    status.font = typing ? NSFont.systemFont(ofSize: text, weight: .medium) : titleFont
+    status.textColor = typing ? PersiPalette.hudSub : PersiPalette.hudInk
     detail.font = subFont
     nextLine.font = subFont
     recipient.font = subFont
     keys.size = text
     field.font = .systemFont(ofSize: max(16, 16 * type))
     let m = CompanionLayout.halo
-    let first = expanded ? Self.lineHeight(field.font ?? subFont) + 2 : Self.lineHeight(titleFont)
-    let second = Self.lineHeight(subFont)
+    let lines = draftLines(fieldWidth)
+    let first = typing ? Self.lineHeight(field.font ?? subFont) * CGFloat(lines) + 2 : Self.lineHeight(titleFont)
+    let second = reviewing ? 0 : Self.lineHeight(subFont)
     // A little air between the title and the line under it, so neither reads as one block.
-    let lead = expanded ? 0 : round(2 * ui * max(1, type * 0.85))
-    let guidance = expanded && !stopped && (line.showsMicAction || line.keys > 0 || line.tone == .warn || override != nil || micSilent || flash != nil
+    let lead = typing || reviewing ? 0 : round(2 * ui * max(1, type * 0.85))
+    let guidance = typing && !stopped && (line.showsMicAction || line.keys > 0 || line.tone == .warn || override != nil || micSilent || flash != nil
       || ringing != nil
       || (voiceNotice != nil && (practicing || micStatus.live || micStatus == .paused))
       || (!practicing && (micStatus.warning || state == .error)))
@@ -2758,9 +3141,9 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     let detailHeight = twoLines ? 2 * second + 2 : second
     let extra = guidance ? detailHeight + 2 : 0
     // The next voice step takes a line of its own, collapsed or expanded (M3-07).
-    let hasNext = line.next != nil && !stopped
+    let hasNext = line.next != nil && !stopped && !reviewing
     let nextHeight = hasNext ? second + 2 : 0
-    let h = ceil(max((expanded ? 56 : 48) * ui, first + lead + second + extra + nextHeight + 12 * ui))
+    let h = ceil(max((typing ? 56 : 48) * ui, first + lead + second + extra + nextHeight + 12 * ui))
     let markSide = ceil(min(h - 10 * ui, 30 * ui * max(1, type * 0.85)))
     let controlHeight = ceil(min(h - 14 * ui, max(34 * ui, text * 2.3)))
     let showControls = !stopped
@@ -2775,9 +3158,18 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     let lineWidth = line.keys > 0 ? CompanionKeys.width(text, trailing: line.detail) : ceil(detail.intrinsicContentSize.width) + 4
     let titleWidth = ceil(status.intrinsicContentSize.width) + 4 + gap * 2 + recipientWidth
     let nextWidth = hasNext ? ceil(nextLine.intrinsicContentSize.width) + 4 : 0
-    let textNeed = max(titleWidth, expanded && !guidance ? 0 : lineWidth, nextWidth) + 4
+    let textNeed = max(titleWidth, reviewing || (typing && !guidance) ? 0 : lineWidth, nextWidth) + 4
     let separation = 14 * ui
-    let controls = showControls ? mic + separation + stopWidth : 0
+    // The chip and the reply's button sit beside the mic. A review needs neither.
+    let extras = showControls && !reviewing && !practicing
+    let arrow = extras && !latestReply.isEmpty ? ceil(controlHeight * 0.8) : 0
+    let chipNatural = extras && options != nil ? min(ceil(210 * ui * max(1, type * 0.8)), CompanionChip.width(chip.title, size: text)) : 0
+    let chipGap = 14 * ui
+    let base = showControls ? mic + separation + stopWidth : 0
+    // On a small display the text comes first: the model and speed stay in the mark's menu.
+    let chipWidth = area.width - 2 * m >= pad + markSide + inner * 2 + base + right + arrow + chipNatural + 240 * ui ? chipNatural : 0
+    let added = (chipWidth > 0 ? chipWidth + chipGap : 0) + (arrow > 0 ? arrow + gap / 2 : 0)
+    let controls = base + added
     // Leave the full text and controls available on a small display.
     let waveWidth = ceil(42 * ui)
     let fixedWidth = pad + markSide + inner * 2 + controls + right
@@ -2785,11 +3177,12 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     let natural = baseWidth + waveWidth + gap
     // Let the recipient row exceed the usual cap, but keep long transcripts bounded.
     let disclosureWidth = !stopped && !destinations.names.isEmpty ? fixedWidth + waveWidth + gap + titleWidth + 4 : 0
-    let widest = min(area.width - 2 * m, ceil(max(640 * ui * max(1, type * 0.8), disclosureWidth)))
-    let least = expanded ? ceil(470 * ui * max(1, type * 0.8)) : ceil(260 * ui)
+    let widest = min(area.width - 2 * m, ceil(max(640 * ui * max(1, type * 0.8) + added, disclosureWidth)))
+    let least = typing ? ceil(470 * ui * max(1, type * 0.8) + added) : ceil(260 * ui)
     // Live words hold the pill at one width, so the mark does not slide with every word.
-    let live = !expanded && !transcript.isEmpty && line.keys == 0 && line.detail.contains(transcript)
-    let capsule = live
+    let live = !typing && !reviewing && !transcript.isEmpty && line.keys == 0 && line.detail.contains(transcript)
+    if reviewing && reviewWidth == nil { reviewWidth = max(ceil(480 * ui * max(1, type * 0.8)), min(widest, ceil(natural))) }
+    let capsule = reviewing ? min(area.width - 2 * m, reviewWidth ?? 0) : live
       ? CompanionPlacement.liveWidth(natural: ceil(natural), held: heldWidth, comfortable: ceil(440 * ui * max(1, type * 0.8)),
                                      least: least, widest: widest)
       : min(widest, max(least, ceil(natural)))
@@ -2797,19 +3190,30 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     // The newest words stay in view; older ones give way at the start of the line.
     detail.lineBreakMode = live ? .byTruncatingHead : .byTruncatingTail
     let width = capsule + 2 * m
-    let height = h + 2 * m
+    // What is open under the row makes the bar taller; the row itself stays where it was.
+    let section: CompanionSection? = review ?? fullReply
+    let sectionHeight = section?.fit(width: capsule, text: text) ?? 0
+    let height = h + sectionHeight + 2 * m
     let requested = CGRect(x: area.minX + area.width * placement.x - width / 2,
-                           y: area.minY + area.height * placement.y - height / 2,
+                           y: area.minY + area.height * placement.y + h / 2 + m - height,
                            width: width, height: height)
-    let obstacles = [target, gestureBox, confirmSurface?.frame, handoffSurface?.frame, tutorialCard].compactMap { $0 }
-    let frame = CompanionPlacement.fit(requested, inside: area, avoiding: obstacles)
-    if panel.frame != frame { panel.setFrame(frame, display: true) }
+    let frame = place(requested, inside: area)
+    let corner: CGFloat? = section != nil || lines > 1 ? 24 : nil
+    root.corner = corner
+    glass.corner = corner
+    if panel.frame != frame {
+      let resized = panel.frame.size != frame.size
+      panel.setFrame(frame, display: true)
+      if resized { panel.invalidateShadow() }
+    }
     root.frame = CGRect(origin: .zero, size: frame.size)
     glass.frame = CGRect(x: 0, y: 0, width: width, height: height)
+    section?.frame = CGRect(x: m, y: m + h, width: capsule, height: sectionHeight)
     // The badge reaches a little past the mark, for the aura; it stays inside the capsule's padding.
     let aura = floor(min(pad, inner) * 0.6)
     badge.aura = aura
-    badge.frame = CGRect(x: m + pad - 1 - aura, y: m + (h - markSide) / 2 - 1 - aura,
+    // The root is not flipped: the row is above an open section.
+    badge.frame = CGRect(x: m + pad - 1 - aura, y: m + sectionHeight + (h - markSide) / 2 - 1 - aura,
                          width: markSide + 2 + 2 * aura, height: markSide + 2 + 2 * aura)
     // The empty space beside the badge belongs to the app behind us.
     onPanelFrame?(panel.convertToScreen(glass.frame), panel.convertToScreen(badge.frame))
@@ -2826,19 +3230,34 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     let waveHeight = ceil(28 * ui)
     speechWave.frame = CGRect(x: leading, y: m + (h - waveHeight) / 2, width: waveWidth, height: waveHeight)
     let x0 = leading + (showWave ? waveWidth + gap : 0)
-    let available = max(0, (showControls ? mute.frame.minX : m + capsule - right) - inner - x0)
+    var controlsX = showControls ? mute.frame.minX : m + capsule - right
+    replyToggle.isHidden = arrow == 0
+    replyToggle.frame = CGRect(x: controlsX - gap / 2 - arrow, y: m + (h - arrow) / 2, width: arrow, height: arrow)
+    if arrow > 0 { controlsX = replyToggle.frame.minX }
+    let open = fullReply != nil
+    replyToggle.image = NSImage(systemSymbolName: open ? "chevron.up" : "chevron.down", accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: text, weight: .semibold))
+    replyToggle.contentTintColor = PersiPalette.hudSub
+    replyToggle.toolTip = open ? "Hide the full reply" : "Show the full reply"
+    replyToggle.setAccessibilityLabel(replyToggle.toolTip)
+    chip.isHidden = chipWidth == 0
+    chip.size = text
+    let chipHeight = ceil(min(controlHeight, text * 1.9))
+    chip.frame = CGRect(x: controlsX - (arrow > 0 ? gap : chipGap) - chipWidth, y: m + (h - chipHeight) / 2, width: chipWidth, height: chipHeight)
+    if chipWidth > 0 { controlsX = chip.frame.minX }
+    let available = max(0, controlsX - inner - x0)
     let top = m + floor((h - first - lead - second - extra - nextHeight) / 2)
-    finish.isHidden = !expanded || dictation == nil || finishing == dictation || !listening || muted || !field.stringValue.isEmpty
-      || confirming || handingOff || available < 160 * ui || stopped
+    finish.isHidden = !typing || dictation == nil || finishing == dictation || !listening || muted || !field.stringValue.isEmpty
+      || available < 160 * ui || stopped
     finish.font = .systemFont(ofSize: text, weight: .medium)
     let button = max(62 * ui, ceil(finish.intrinsicContentSize.width) + 16 * ui)
-    let buttonHeight = min(first + 6 * ui, h - 12 * ui)
+    let buttonHeight = min(Self.lineHeight(subFont) + 8 * ui, h - 12 * ui)
     finish.frame = CGRect(x: x0 + available - button, y: top + (first - buttonHeight) / 2, width: button, height: buttonHeight)
     finishDisc.frame = finish.frame
     finishDisc.isHidden = finish.isHidden
     let inputWidth = finish.isHidden ? available : available - button - gap
-    field.isHidden = !expanded || stopped
-    if expanded {
+    field.isHidden = !typing || stopped
+    if typing {
       field.frame = CGRect(x: x0, y: top, width: max(0, inputWidth), height: first)
       let statusWidth = min(available * 0.75, ceil(status.intrinsicContentSize.width) + 4)
       status.frame = CGRect(x: x0, y: top + first, width: statusWidth, height: second)
@@ -2856,17 +3275,37 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
       status.frame = CGRect(x: x0, y: top, width: max(0, available - recipientSlot - gap), height: first)
       detail.frame = CGRect(x: x0, y: top + first + lead, width: available, height: second)
       keys.frame = detail.frame
-      detail.isHidden = line.keys > 0
-      keys.isHidden = line.keys == 0
+      detail.isHidden = line.keys > 0 || reviewing
+      keys.isHidden = line.keys == 0 || reviewing
     }
-    let nextTop = expanded ? top + first + second + extra + 2 : top + first + lead + second + 2
+    let nextTop = typing ? top + first + second + extra + 2 : top + first + lead + second + 2
     nextLine.frame = CGRect(x: x0, y: nextTop, width: available, height: second)
     nextLine.isHidden = !hasNext
     recipient.isHidden = stopped
     textDrag.frame = CGRect(x: x0, y: m, width: available, height: h)
-    textDrag.isHidden = expanded || stopped || practicing
+    textDrag.isHidden = typing || reviewing || stopped || practicing
     textDrag.window?.invalidateCursorRects(for: textDrag)
     if bubble.isVisible { layoutReply(bubbleText.stringValue) }
+    if let review, armedAt != nil {
+      let now = panel.convertToScreen(review.action.convert(review.action.bounds, to: nil))
+      if now != armedAt { arm(review) }
+    }
+    // The first pass measures the draft at the last width; a new width may wrap it differently.
+    if typing && fieldWidth != inputWidth {
+      fieldWidth = inputWidth
+      if draftLines(inputWidth) != lines { layoutStatus() }
+    }
+  }
+
+  /// The bar never covers the step it asks about. When the display is too small to also clear
+  /// everything else, the step's own control comes first, then the point it acts on.
+  private func place(_ requested: CGRect, inside area: CGRect) -> CGRect {
+    let others = [target, gestureBox, tutorialCard].compactMap { $0 }
+    let all = CompanionPlacement.fit(requested, inside: area, avoiding: reviewTargets + others)
+    guard reviewTargets.contains(where: { $0.intersects(all) }) else { return all }
+    let tries = reviewTargets.map { CompanionPlacement.fit(requested, inside: area, avoiding: [$0]) }
+    for (box, tried) in zip(reviewTargets, tries) where !box.intersects(tried) { return tried }
+    return all
   }
 
   private func updateInput() {
@@ -2886,7 +3325,7 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     micDisc.live = live
     micDisc.hearing = micStatus == .hearing || micStatus == .words
     micDisc.pinned = continuous
-    let shown: CompanionState = confirming ? .waiting : (paused ? .paused : state)
+    let shown: CompanionState = reviewing ? .waiting : (paused ? .paused : state)
     micDisc.inviting = !live && !stopped && !practicing && micStatus.invites(shown)
     micDisc.reduced = reduceMotion
     micDisc.fill = PersiPalette.iris
@@ -2903,10 +3342,14 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     let prompt = practicing ? (live ? "Say “Can you hear me?”" : "Click the mic to try your voice")
                             : (micStatus.warning || line.showsMicAction ? "Type a request" : micStatus == .off || micStatus == .quiet ? MicStatus.offPrompt
                                : micStatus == .continuous ? "Talk or type a request" : micStatus.detail)
+    // The field wraps a draft; the prompt stays on its one line.
+    let oneLine = NSMutableParagraphStyle()
+    oneLine.lineBreakMode = .byTruncatingTail
     field.placeholderAttributedString = NSAttributedString(
       string: transcript.isEmpty ? prompt : transcript,
       attributes: [.font: field.font ?? NSFont.systemFont(ofSize: 17),
-                   .foregroundColor: transcript.isEmpty ? PersiPalette.hudSub : PersiPalette.hudInk])
+                   .foregroundColor: transcript.isEmpty ? PersiPalette.hudSub : PersiPalette.hudInk,
+                   .paragraphStyle: oneLine])
   }
 
   func setState(_ raw: String, label: String?, transcript text: String?, recipient name: String?) {
@@ -2930,7 +3373,7 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     }
     render()
     // The desktop re-sends the last state to focus a running session; the panel never activates.
-    if panel.isVisible && !confirming && !handingOff { panel.orderFrontRegardless() }
+    if panel.isVisible && !reviewing { panel.orderFrontRegardless() }
   }
 
   /// "Show what Persi Jarvis heard": off, the person's words never show here, only Persi's replies.
@@ -3325,7 +3768,7 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   private func layoutReply(_ text: String) {
     let pill = panel.convertToScreen(glass.frame).insetBy(dx: CompanionLayout.halo, dy: CompanionLayout.halo)
     let placed = replyPlacement(text, pill: pill, area: usable,
-                                avoid: [target, parked, confirmSurface?.frame, handoffSurface?.frame, tutorialCard].compactMap { $0 },
+                                avoid: [target, parked, tutorialCard].compactMap { $0 },
                                 keep: bubble.isVisible ? replySide : nil)
     replySide = placed.side
     bubble.setFrame(placed.frame, display: false)
@@ -3362,9 +3805,35 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     showReply(answer)
   }
 
+  /// Opens or closes the whole last reply in the bar. The bubble would only repeat it.
+  private func toggleReply() {
+    guard !reviewing, !practicing, !stopped, !latestReply.isEmpty else { return }
+    guard fullReply == nil else { closeReply(); render(); return }
+    openReply()
+    bubble.orderOut(nil)
+    render()
+  }
+
+  private func openReply() {
+    closeReply()
+    let view = CompanionReplyText(latestReply)
+    glass.addSubview(view)
+    fullReply = view
+  }
+
+  private func closeReply() {
+    fullReply?.removeFromSuperview()
+    fullReply = nil
+  }
+
   private func showReply(_ text: String) {
+    if !practicing && text != latestReply {
+      latestReply = text
+      if fullReply != nil { openReply() }
+      layoutStatus()
+    }
     layoutReply(text)
-    if !confirming && !handingOff { bubble.orderFrontRegardless() }
+    if !reviewing && fullReply == nil { bubble.orderFrontRegardless() }
     bubbleHide?.cancel()
     let hide = DispatchWorkItem { [weak self] in self?.bubble.orderOut(nil) }
     bubbleHide = hide
@@ -3438,110 +3907,66 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
   // MARK: Confirmation
 
-  private func position(_ surface: NSPanel, near point: CGPoint?, around box: CGRect? = nil) {
+  /// Puts a review in the bar, clear of what it is about, and arms its button once it is in place.
+  private func open(_ next: CompanionReview, clear targets: [CGRect], spoken: String) {
+    // A review takes the typing row. The draft stays and the keyboard goes nowhere else: keys
+    // typed now must not reach the app in front.
+    resumeTyping = panel.isKeyWindow && expanded
+    panel.makeFirstResponder(nil)
+    closeReply()
     bubble.orderOut(nil)
-    let size = surface.frame.size
-    let pill = panel.frame.insetBy(dx: CompanionLayout.halo, dy: CompanionLayout.halo)
-    guard let point, let screen = AgentDisplays.pointerScreen(at: point) else {
-      let placed = TextLayout.place(TextLayout.Request(
-        size: size, anchor: pill, area: usable, prefer: pill.midY >= usable.midY ? [.below, .above] : [.above, .below],
-        gap: 12, align: .start))
-      surface.setFrame(placed.frame, display: false)
-      return
+    review = next
+    reviewTargets = targets
+    reviewWidth = nil
+    armedAt = nil
+    glass.addSubview(next)
+    render()
+    arm(next)
+    if panel.isVisible {
+      panel.orderFrontRegardless()
+      NSAccessibility.post(element: panel, notification: .announcementRequested, userInfo: [
+        .announcement: spoken, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+      ])
     }
-    // The step's own control stays visible beside its approval, and so does the pill with Stop.
-    let area = screen.visibleFrame.insetBy(dx: 8, dy: 8)
-    let anchor = box.flatMap { $0.isNull || $0.isEmpty ? nil : $0.insetBy(dx: -6, dy: -6) }
-      ?? CGRect(x: point.x - 14, y: point.y - 14, width: 28, height: 28)
-    let placed = TextLayout.place(TextLayout.Request(
-      size: size, anchor: anchor, area: area, avoid: [pill, parked].compactMap { $0 },
-      prefer: [.below, .above, .right, .left], gap: 14))
-    surface.setFrame(placed.frame, display: false)
   }
 
-  /// The approval card's views, laid out and shown by no window: `confirm` orders it, and the
-  /// offscreen render draws it. `note` is one sentence under the title: what the step does, or
-  /// why the app asks. It wraps, so no word of it is cut.
-  private func confirmCard(text: String, note: String?, detail: String)
-    -> (view: CompanionGlass, countdown: NSTextField, approve: LocalButton, cancel: NSButton) {
-    // The pill grows so every character of the step shows (finding 24).
-    let lines = CompanionConfirm.detailLines(detail)
-    let width: CGFloat = 460
-    let effect = note.flatMap { text -> NSTextField? in
-      guard !text.isEmpty else { return nil }
-      let label = NSTextField(wrappingLabelWithString: text)
-      label.font = .systemFont(ofSize: CompanionLayout.minimumText)
-      label.maximumNumberOfLines = 0
-      label.lineBreakMode = .byWordWrapping
-      label.setAccessibilityLabel(text)
-      return label
-    }
-    let noted = effect.map { label in
-      let bounds = CGSize(width: width - 32, height: CGFloat.greatestFiniteMagnitude)
-      return ceil(label.sizeThatFits(bounds).height) + CompanionConfirm.noteGap
-    } ?? 0
-    let extra = CGFloat(lines - 2) * CompanionConfirm.lineHeight + noted
-    let size = CGSize(width: width, height: 112 + extra)
-    let view = CompanionGlass(size: size, radius: 16)
-    let label = NSTextField(labelWithString: text)
-    label.font = .systemFont(ofSize: 14, weight: .semibold)
-    label.lineBreakMode = .byTruncatingTail
-    label.toolTip = text
-    place(label, in: view, 16, 12, size.width - 32, 20)
-    if let effect {
-      place(effect, in: view, 16, 34, size.width - 32, noted - CompanionConfirm.noteGap)
-    }
-    let step = NSTextField(wrappingLabelWithString: detail)
-    step.font = .systemFont(ofSize: CompanionLayout.minimumText, weight: .medium)
-    step.maximumNumberOfLines = lines
-    step.lineBreakMode = .byCharWrapping
-    step.toolTip = detail
-    step.setAccessibilityLabel("Step to approve: \(detail)")
-    place(step, in: view, 16, 34 + noted, size.width - 32, 34 + extra - noted)
-    let hint = NSTextField(labelWithString: "Click Approve on this Mac.")
-    hint.font = .systemFont(ofSize: CompanionLayout.minimumText)
-    place(hint, in: view, 16, 71 + extra, 240, 18)
-    let countdown = NSTextField(labelWithString: "")
-    countdown.font = hint.font
-    countdown.textColor = .secondaryLabelColor
-    place(countdown, in: view, 16, 89 + extra, 240, 18)
-    let approve = LocalButton()
-    approve.title = "Approve"
-    approve.bezelStyle = .rounded
-    approve.bezelColor = .controlAccentColor
-    approve.font = .systemFont(ofSize: 13, weight: .semibold)
-    approve.confirmation = true
-    approve.toolTip = "Click once on this Mac to approve this one step"
-    approve.setAccessibilityLabel(approve.toolTip)
-    place(approve, in: view, size.width - 196, 74 + extra, 96, 30)
-    let cancel = NSButton(title: "Cancel", target: closure { [weak self] in self?.answerConfirm("cancel") },
-                          action: #selector(AgentClosure.fire(_:)))
-    cancel.bezelStyle = .rounded
-    place(cancel, in: view, size.width - 96, 74 + extra, 80, 30)
-    approve.rejected = { hint.stringValue = "Click Approve again on this Mac." }
-    return (view, countdown, approve, cancel)
+  private func arm(_ review: CompanionReview) {
+    armedAt = panel.convertToScreen(review.action.convert(review.action.bounds, to: nil))
+    review.action.arm()
+  }
+
+  /// `approved`: the step or message goes on now, so the app in front gets the keyboard back.
+  private func closeReview(approved: Bool) {
+    review?.removeFromSuperview()
+    review = nil
+    reviewTargets = []
+    reviewWidth = nil
+    armedAt = nil
+    if approved { if panel.isKeyWindow { releaseInput() } }
+    else if resumeTyping && panel.isKeyWindow && !stopped { focusInput() }
+    resumeTyping = false
   }
 
   /// `detail` is the exact step, from the helper's own reading of the command and its target.
+  /// `near` is where it acts and `around` its control: the bar keeps off both.
   func confirm(text: String, note: String? = nil, detail: String, seconds: Int, near: CGPoint?, around: CGRect? = nil,
                completion: @escaping (String) -> Void) {
     dismissConfirm()
-    let (view, countdown, approve, _) = confirmCard(text: text, note: note, detail: detail)
-    let surface = CompanionSurface(size: view.frame.size, keyable: false)
-    surface.contentView = view
+    let next = CompanionReview(step: detail, title: text, note: note,
+                               cancel: { [weak self] in self?.answerConfirm("cancel") })
     let deadline = ProcessInfo.processInfo.systemUptime + Double(seconds)
-    approve.clicked = { [weak self] in
+    next.action.clicked = { [weak self] in
       self?.answerConfirm(CompanionConfirm.answer(clickedAt: ProcessInfo.processInfo.systemUptime, deadline: deadline))
     }
-    confirmSurface = surface
+    let countdown = next.countdown
+    countdown.stringValue = CompanionConfirm.countdown(seconds)
     confirmDone = completion
     // "Needs your click" and its warning are newer than a mic notice.
     endNotice(on: .state(.waiting, label: text, was: state, wasLabel: override))
-    position(surface, near: near, around: around)
-    render()
-    surface.orderFrontRegardless()
-    approve.arm()
-    countdown.stringValue = CompanionConfirm.countdown(seconds)
+    let control = around.flatMap { $0.isNull || $0.isEmpty ? nil : $0.insetBy(dx: -6, dy: -6) }
+    let point = near.map { CGRect(x: $0.x - 14, y: $0.y - 14, width: 28, height: 28) }
+    open(next, clear: [control, point].compactMap { $0 },
+         spoken: "Needs your click. \(text). Click Approve, or press Escape to cancel.")
     let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated {
         let left = CompanionConfirm.remaining(now: ProcessInfo.processInfo.systemUptime, deadline: deadline)
@@ -3557,8 +3982,7 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     confirmDone = nil
     confirmTimer?.invalidate()
     confirmTimer = nil
-    confirmSurface?.orderOut(nil)
-    confirmSurface = nil
+    closeReview(approved: answer == "approve")
     switch answer {
     case "approve": showFlash("Approved by you")
     case "timeout": showFlash("Approval expired. No action taken.")
@@ -3570,82 +3994,59 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   func dismissConfirm() { answerConfirm("cancel") }
 
   #if PERSI_HARNESS_TYPED
-  /// Live harnesses only, never in a shipped build: answers an open pill as its buttons would.
+  /// Live harnesses only, never in a shipped build: answers an open approval as its buttons would.
   func harnessAnswer(_ answer: String) { answerConfirm(answer) }
   #endif
 
   // MARK: Hand-off
 
-  func handoff(text: String, destination: String, completion: @escaping (String, String) -> Void) {
+  /// `editable` false: the text can only be sent as it is, or cancelled.
+  func handoff(text: String, destination: String, editable: Bool = true,
+               completion: @escaping (String, String) -> Void) {
     dismissHandoff()
-    let size = CGSize(width: 460, height: 216)
-    let surface = CompanionSurface(size: size, keyable: true)
-    let view = CompanionGlass(size: size, radius: 16)
-    surface.contentView = view
-    let title = NSTextField(labelWithString: "Send to \(destination)?")
-    title.font = .systemFont(ofSize: 14, weight: .semibold)
-    title.lineBreakMode = .byTruncatingTail
-    place(title, in: view, 16, 12, size.width - 32, 20)
-    let scroll = NSScrollView(frame: CGRect(x: 16, y: 38, width: size.width - 32, height: 100))
-    scroll.hasVerticalScroller = true
-    scroll.borderType = .bezelBorder
-    let editor = NSTextView(frame: scroll.contentView.bounds)
-    editor.isRichText = false
-    editor.font = .systemFont(ofSize: 13)
-    editor.string = text
-    editor.autoresizingMask = [.width]
-    editor.isAutomaticQuoteSubstitutionEnabled = false
-    editor.setAccessibilityLabel("Message to send")
-    scroll.documentView = editor
-    view.addSubview(scroll)
-    let note = NSTextField(wrappingLabelWithString:
-      "Only this text is sent. No screenshot, history or screen text is included.")
-    note.font = .systemFont(ofSize: CompanionLayout.minimumText)
-    note.textColor = .secondaryLabelColor
-    place(note, in: view, 16, 142, size.width - 32, 32)
-    let send = LocalButton()
-    send.title = "Send"
-    send.bezelStyle = .rounded
-    send.bezelColor = .controlAccentColor
-    send.confirmation = true
-    send.toolTip = "Click once on this Mac to send this message"
-    send.setAccessibilityLabel(send.toolTip)
-    place(send, in: view, size.width - 196, 178, 96, 30)
-    let cancel = NSButton(title: "Cancel", target: closure { [weak self] in self?.answerHandoff("cancel", "") },
-                          action: #selector(AgentClosure.fire(_:)))
-    cancel.bezelStyle = .rounded
-    place(cancel, in: view, size.width - 96, 178, 80, 30)
-    send.clicked = { [weak self] in
-      guard !editor.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    let next = CompanionReview(message: text, destination: destination, editable: editable,
+                               cancel: { [weak self] in self?.answerHandoff("cancel", "") })
+    next.action.clicked = { [weak self, weak next] in
+      guard let next, let shown = next.message?.string,
+            !shown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
       // Sent exactly as shown, or not at all: a cut could drop a restriction at its end.
       // Never rewritten either: a character the wire would drop is named, not removed (round 2, M1).
-      guard let edited = AgentRules.handoffText(editor.string) else {
-        note.stringValue = AgentRules.handoffProblem(editor.string) == "unsupported"
-          ? "This message has a character that cannot be sent, such as a line separator. Remove it, then Send."
-          : "This message is too long. Shorten it to 2,000 characters, then Send."
+      guard let edited = AgentRules.handoffText(shown) else {
+        next.hint.stringValue = AgentRules.handoffProblem(shown) == "unsupported"
+          ? CompanionReview.unsupported : CompanionReview.tooLong
         return
       }
       self?.answerHandoff("send", edited)
     }
-    send.rejected = { note.stringValue = "Click Send directly on this Mac." }
-    handoffSurface = surface
     handoffDone = completion
-    position(surface, near: nil)
-    layoutStatus()
-    surface.orderFrontRegardless()
-    send.arm()
+    open(next, clear: [], spoken: "Needs your click. Send to \(destination)? Click Send, or press Escape to cancel.")
   }
 
   private func answerHandoff(_ answer: String, _ text: String) {
     guard let done = handoffDone else { return }
     handoffDone = nil
-    handoffSurface?.orderOut(nil)
-    handoffSurface = nil
-    layoutStatus()
+    closeReview(approved: answer == "send")
+    render()
     done(answer, text)
   }
 
   func dismissHandoff() { answerHandoff("cancel", "") }
+
+  /// For tests: the open review's button, what a click at a point of the bar reaches, where the bar
+  /// and the review are, whether the message can change, and the field's lines.
+  var reviewButtons: (action: LocalButton, cancel: NSButton)? { review.map { ($0.action, $0.cancel) } }
+  var barFrame: CGRect { panel.frame }
+  var barWindow: NSWindow { panel }
+  func barHit(_ windowPoint: CGPoint) -> NSView? { root.hitTest(windowPoint) }
+  var messageBox: NSTextView? { review?.message }
+  var fieldHeight: CGFloat { field.isHidden ? 0 : field.frame.height }
+  func draft(_ text: String) { field.stringValue = text; layoutStatus() }
+  func place(on screen: CGRect, _ bar: CGRect, clear targets: [CGRect]) -> CGRect {
+    let was = reviewTargets
+    defer { reviewTargets = was }
+    reviewTargets = targets
+    return place(bar, inside: screen)
+  }
 
   // MARK: Cancel
 
@@ -3655,7 +4056,8 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
 
   /// Esc once: cancel the open pill and stop the voice.
   func escape() {
-    if expanded && !confirming && !handingOff { closeInput() }
+    if fullReply != nil { closeReply(); render() }
+    if typing { closeInput() }
     if state == .listening {
       state = .idle
       override = nil
@@ -3684,8 +4086,9 @@ extension LiveCompanion {
     case pausedMic, timeoutWithQuestion, nextTurnReply, longQuestion, longQuestionTyping, replyPaused, quietStop, quietStopReply, keepOn, nextTurnTyping, keepOnTyping, draftNotice
     case ready, listeningQuiet, listening, listeningLoud, thinking, acting, done, pointing, pointingRight, needsClick,
          escape, stopped, typing, choosing, micError, answerTopLeft, answerTopRight, answerBottomLeft, answerBottomRight, calloutCorner
-    // A reply as wide as its words, a short question, and the approval card with its effect line.
-    case replyShort, replyQuestion, confirmNote
+    // A reply as wide as its words, a short question, and what opens in the bar itself.
+    case replyShort, replyQuestion
+    case confirmNote, approvalLong, handoff, handoffReadOnly, replyOpen, typingLong, readOnlyChip
 
     var answer: (x: Double, y: Double)? {
       switch self {
@@ -3693,7 +4096,7 @@ extension LiveCompanion {
       case .answerTopRight: return (1, 1)
       case .answerBottomLeft: return (0, 0)
       case .answerBottomRight: return (1, 0)
-      case .replyShort, .replyQuestion, .confirmNote: return (0.5, 1)
+      case .replyShort, .replyQuestion: return (0.5, 1)
       default: return nil
       }
     }
@@ -3751,7 +4154,7 @@ extension LiveCompanion {
     placement = CompanionPlacement(["font": Double(font), "scale": 1, "x": 0.5, "y": 1])
     practicing = false
     flash = nil
-    expanded = [.typing, .choosing, .micError, .nextTurnTyping, .keepOnTyping, .draftNotice, .longQuestionTyping].contains(look)
+    expanded = [.typing, .choosing, .micError, .nextTurnTyping, .keepOnTyping, .draftNotice, .longQuestionTyping, .typingLong].contains(look)
     talk = "\u{2303}\u{2325}H"
     voiceReady = true
     stopped = look == .stopped
@@ -3773,7 +4176,13 @@ extension LiveCompanion {
     hinting = nil
     pointing = nil
     destinations.speechKeyAvailable = [.words, .needsClick, .listeningLoud].contains(look)
+    if [.ready, .typing, .acting, .done, .replyOpen, .typingLong, .approvalLong, .confirmNote].contains(look) {
+      setOptions(Self.sampleOptions)
+    }
+    if look == .readOnlyChip { setOptions(CompanionOptions(model: "claude-opus-5-5", speed: nil, models: [], speeds: [])) }
     switch look {
+    case .confirmNote, .approvalLong, .handoff, .handoffReadOnly, .replyOpen, .typingLong, .readOnlyChip:
+      updateRecipient(["ChatGPT"])
     case .words, .needsClick: updateRecipient(["Local server", "OpenAI", "OpenRouter"])
     case .listeningLoud: updateRecipient(["OpenAI"])
     default: updateRecipient([])
@@ -3782,7 +4191,7 @@ extension LiveCompanion {
     case .replySpeaking:
       state = .done
       override = "The latest release is here."
-    case .ready, .typing, .stopped, .startMic, .firstTurn, .reduced, .hearing, .persistent,
+    case .ready, .readOnlyChip, .typing, .stopped, .startMic, .firstTurn, .reduced, .hearing, .persistent,
          .timeout, .denied, .speechDenied, .noMic, .micFailed, .recognitionFailed: state = .idle
     case .pausedMic: state = .idle
     case .timeoutWithQuestion:
@@ -3844,9 +4253,17 @@ extension LiveCompanion {
     case .replyQuestion:
       state = .idle
       override = "In Safari or in Chrome?"
-    case .confirmNote:
+    case .confirmNote, .approvalLong, .handoff, .handoffReadOnly:
       state = .waiting
-      override = "Press \u{201c}Send\u{201d} in Mail"
+      openSample(look)
+    case .replyOpen:
+      state = .done
+      latestReply = Self.sampleReply
+      openReply()
+    case .typingLong:
+      state = .idle
+      field.stringValue = "Open the release notes in Safari, find the newest entry about search, copy its first two sentences "
+        + "and put them in a new note called Release summary. Then tell me what changed."
     case .thinking:
       state = .thinking
       transcript = "Open Calendar"
@@ -3880,7 +4297,7 @@ extension LiveCompanion {
     input.talk = talk
     input.speaking = speakingLine || look == .replyPaused
     line = CompanionLine.make(input)
-    status.stringValue = line.title
+    status.stringValue = title(line)
     detail.stringValue = line.detail
     nextLine.stringValue = line.next ?? ""
     keys.trailing = line.detail
@@ -3903,7 +4320,9 @@ extension LiveCompanion {
     if [.listeningQuiet, .listening, .listeningLoud].contains(look) {
       micDisc.level = look == .listeningQuiet ? 0.2 : look == .listening ? 0.6 : 1
     }
-    if look == .confirmNote { return renderConfirm(dark: dark, appearance: appearance) }
+    if [.confirmNote, .approvalLong, .handoff, .handoffReadOnly, .replyOpen, .typingLong].contains(look) {
+      return renderOpen(look, dark: dark, appearance: appearance)
+    }
     if let corner = look.answer {
       return renderAnswer(at: corner, dark: dark, appearance: appearance, text: look.reply)
     }
@@ -4051,44 +4470,61 @@ extension LiveCompanion {
     return rep
   }
 
-  /// The approval card under the bar, with the line that says what the step does. No window is
-  /// ordered, no timer starts and Approve is never armed.
-  private func renderConfirm(dark: Bool, appearance: NSAppearance) -> NSBitmapImageRep {
+  static let sampleOptions = CompanionOptions(
+    model: "GPT-6.1 Terra", speed: "Faster",
+    models: [CompanionOption(id: "gpt-6.1-terra", label: "GPT-6.1 Terra", on: true),
+             CompanionOption(id: "gpt-6.3-astra", label: "GPT-6.3 Astra", on: false)],
+    speeds: [CompanionOption(id: "standard", label: "Standard", on: false), CompanionOption(id: "faster", label: "Faster", on: true)])
+  private static let sampleReply = "Chrome is open on the release notes. The newest entry is from today: search now finds guides by "
+    + "title and by the words inside them, results load faster on large projects, and the filter keeps your last choice.\n\n"
+    + "Two older entries mention search as well. One fixed the order of the results, the other added the keyboard shortcut."
+
+  /// Opens a sample review without ordering a window or starting a timer.
+  private func openSample(_ look: Look) {
+    let next: CompanionReview
+    switch look {
+    case .handoff, .handoffReadOnly:
+      next = CompanionReview(message: "Check the failing test in the search project and tell me which change broke it. "
+        + "Do not merge anything.\nReport back here when you know.",
+        destination: look == .handoff ? "Persi" : "Persi \u{00B7} Search", editable: look == .handoff, cancel: {})
+    case .approvalLong:
+      next = CompanionReview(step: "Type \u{201c}Hi Sam, thanks for the update. The release is ready and the notes are in the shared "
+        + "folder. Please read the part about search before Friday and tell me if the filter should keep its last choice. "
+        + "I will send the final list tomorrow morning. Best, Alex\u{201d} into text area \u{201c}Message body\u{201d} in Mail",
+        title: "Type the reply to Sam in Mail", note: "The text goes into the open message. Nothing is sent yet.", cancel: {})
+    default:
+      next = CompanionReview(step: "Press button \u{201c}Send\u{201d} in Mail", title: "Press \u{201c}Send\u{201d} in Mail",
+                             note: "This sends it now.", cancel: {})
+      next.action.rejected?()
+    }
+    next.countdown.stringValue = CompanionConfirm.countdown(7)
+    review = next
+    glass.addSubview(next)
+  }
+
+  /// The bar with a review, the full reply or a long draft open in it, over the stand-in display.
+  /// No window is ordered, no timer starts and Approve is never armed.
+  private func renderOpen(_ look: Look, dark: Bool, appearance: NSAppearance) -> NSBitmapImageRep {
     root.appearance = appearance
     let area = Self.visible.insetBy(dx: 8, dy: 8)
     let size = panel.frame.size
     let frame = CompanionPlacement.fit(
       CGRect(x: area.midX - size.width / 2, y: area.maxY - size.height / 2, width: size.width, height: size.height),
       inside: area, avoiding: [])
-    let pill = frame.insetBy(dx: CompanionLayout.halo, dy: CompanionLayout.halo)
-    let card = confirmCard(text: "Press \u{201c}Send\u{201d} in Mail", note: "This sends it now.",
-                           detail: "Press button \u{201c}Send\u{201d} in Mail")
-    card.view.appearance = appearance
-    card.countdown.stringValue = CompanionConfirm.countdown(8)
-    card.approve.rejected?()
-    card.countdown.stringValue = CompanionConfirm.countdown(7)
-    let feedback = card.view.subviews.compactMap { $0 as? NSTextField }.first {
-      $0.stringValue == "Click Approve again on this Mac."
-    }
-    precondition(feedback.map { $0.intrinsicContentSize.width <= $0.bounds.width } == true,
-                 "A countdown tick must leave the local retry instruction visible")
-    let placed = TextLayout.place(TextLayout.Request(
-      size: card.view.frame.size, anchor: pill, area: area, prefer: [.below, .above], gap: 12, align: .start)).frame
-    let rep = canvas(dark, appearance) { _ in
-      drawPill(at: frame)
-      // The glass itself needs a window; its tint stands in for it here.
-      NSColor(white: dark ? 0.14 : 0.98, alpha: 1).setFill()
-      NSBezierPath(roundedRect: placed, xRadius: 16, yRadius: 16).fill()
-      for view in card.view.subviews {
-        let image = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-        view.cacheDisplay(in: view.bounds, to: image)
-        image.draw(in: CGRect(x: placed.minX + view.frame.minX, y: placed.maxY - view.frame.maxY,
-                              width: view.frame.width, height: view.frame.height),
-                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    if let review {
+      let inner = review.bounds.insetBy(dx: 1, dy: 1)
+      precondition(inner.contains(review.action.frame) && inner.contains(review.cancel.frame)
+                   && !review.action.frame.intersects(review.cancel.frame), "both buttons show whole")
+      for field in review.subviews.compactMap({ $0 as? NSTextField }) where !field.isHidden {
+        precondition(inner.contains(field.frame) && !field.frame.intersects(review.action.frame)
+                     && !field.frame.intersects(review.cancel.frame), "\(field.stringValue) is clear of the buttons")
+        precondition(field.sizeThatFits(CGSize(width: field.frame.width, height: .greatestFiniteMagnitude)).height
+                     <= field.frame.height + 1, "\(field.stringValue) is never cut")
       }
     }
-    precondition(area.contains(placed) && !placed.intersects(pill), "the card stays visible and off the pill")
-    precondition(!panel.isVisible && !bubble.isVisible && confirmSurface == nil, "Rendering never shows a window")
+    let rep = canvas(dark, appearance) { _ in drawPill(at: frame) }
+    precondition(area.contains(frame), "the open bar stays on the display")
+    precondition(!panel.isVisible && !bubble.isVisible, "Rendering never shows a window")
     return rep
   }
 
