@@ -20,6 +20,7 @@ import com.specwithcode.android.MainActivity
 import com.specwithcode.android.R
 import com.specwithcode.android.SpecWithCodeApp
 import com.specwithcode.sync.VoicePhase
+import com.specwithcode.sync.VoiceServiceLifecycle
 
 /** What the Talk notification says. Pure, so it is unit tested; the Android mapping of the iPhone's voice Live Activity. */
 data class VoiceTurnNotice(val title: String, val text: String, val listening: Boolean) {
@@ -43,22 +44,37 @@ class VoiceTurnService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                // The turn's end stops the service.
+                // The turn's end stops the service; the notification goes with the Stop either way.
                 (application as? SpecWithCodeApp)?.graph?.voice?.stop()
-                stopSelf()
+                NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
+                if (lifecycle.stage != VoiceServiceLifecycle.Stage.Starting) stopSelf()
             }
             else -> {
                 val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-                try {
+                val started = try {
                     ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(this, latest), type)
+                    true
                 } catch (_: Exception) {
                     // Not allowed from here (in the background, or the microphone refused meanwhile):
-                    // the turn runs while the app stays open.
+                    // the turn runs while the app stays open, without a notification.
+                    lifecycle.foregroundRefused()
+                    stopSelf()
+                    false
+                }
+                // A turn that ended before the service started stops it only now, in the
+                // foreground, so Android never ends the app for a missed startForeground.
+                if (started && lifecycle.startedForeground() == VoiceServiceLifecycle.Started.StopNow) {
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
             }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        lifecycle.destroyed()
+        super.onDestroy()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -73,7 +89,7 @@ class VoiceTurnService : Service() {
         private const val NOTIFICATION_ID = 73101
         private const val ACTION_STOP = "com.specwithcode.android.voice.STOP"
         private var latest = VoicePhase.Listening
-        private var running = false
+        private val lifecycle = VoiceServiceLifecycle()
 
         fun ensureChannel(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -91,18 +107,21 @@ class VoiceTurnService : Service() {
             latest = VoicePhase.Listening
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
             ensureChannel(context)
+            if (!lifecycle.begin()) {
+                if (lifecycle.postsNotification) update(context, latest)
+                return
+            }
             try {
                 ContextCompat.startForegroundService(context, Intent(context, VoiceTurnService::class.java))
-                running = true
             } catch (_: Exception) {
-                running = false
+                lifecycle.startRefused()
             }
         }
 
-        /** The turn's phase changed: the notification says so. */
+        /** The turn's phase changed: the notification says so, while the service owns it. */
         fun update(context: Context, phase: VoicePhase) {
             latest = phase
-            if (!running) return
+            if (!lifecycle.postsNotification) return
             try {
                 NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification(context, phase))
             } catch (_: SecurityException) {
@@ -110,11 +129,9 @@ class VoiceTurnService : Service() {
             }
         }
 
-        /** The turn ended: the service and its notification go at once. */
+        /** The turn ended: the service and its notification go at once, or as soon as the service started. */
         fun end(context: Context) {
-            if (!running) return
-            running = false
-            context.stopService(Intent(context, VoiceTurnService::class.java))
+            if (lifecycle.end()) context.stopService(Intent(context, VoiceTurnService::class.java))
             NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
         }
 
@@ -160,7 +177,8 @@ class VoiceTurnService : Service() {
 
 /** The phone's own parts for a Talk turn. */
 class AndroidVoicePlatform(private val context: Context) : VoicePlatform {
-    private val focus by lazy { VoiceAudioFocus(context) }
+    // A call or another app taking the audio ends the turn, as the notification's Stop does.
+    private val focus by lazy { VoiceAudioFocus(context) { (context.applicationContext as? SpecWithCodeApp)?.graph?.voice?.stop() } }
     private val voice by lazy { AndroidVoiceSpeaker(context) }
 
     override fun listener() = AndroidVoiceListener(context)
