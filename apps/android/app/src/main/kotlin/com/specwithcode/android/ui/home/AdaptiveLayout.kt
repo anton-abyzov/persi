@@ -16,7 +16,12 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.plus
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -75,20 +80,25 @@ fun AdaptiveLayout(
     sidebar: @Composable () -> Unit,
     /** Shown above [content] under the status bar, e.g. "Allow this phone"; null shows nothing. */
     banner: (@Composable () -> Unit)? = null,
+    /** Toasts over every screen, e.g. "Persi is back on Studio". */
+    toast: SnackbarHostState? = null,
+    /** On a wide screen, the column takes the whole width ("Coordinator only"); [content] stays composed. */
+    columnOnly: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val visible = showsSidebar && WeaveLayoutClass.of(maxWidth) == WeaveLayoutClass.Wide
+        val wholeWidth = visible && columnOnly
         Row(Modifier.fillMaxSize()) {
             if (visible) {
                 Box(
-                    Modifier.width(WeaveLayoutClass.SIDEBAR_WIDTH).fillMaxHeight()
+                    (if (wholeWidth) Modifier.weight(1f) else Modifier.width(WeaveLayoutClass.SIDEBAR_WIDTH)).fillMaxHeight()
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))
                         .testTag("sidebar"),
                 ) { sidebar() }
-                VerticalDivider(color = Weave.colors.line)
+                if (!wholeWidth) VerticalDivider(color = Weave.colors.line)
             }
-            Column(Modifier.weight(1f).fillMaxHeight()) {
+            Column(if (wholeWidth) Modifier.width(0.dp).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
                 if (banner != null) {
                     Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) { banner() }
                 }
@@ -96,6 +106,7 @@ fun AdaptiveLayout(
                 val below = if (banner != null) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier
                 Box(Modifier.weight(1f).fillMaxWidth().then(below)) {
                     CompositionLocalProvider(LocalSidebarVisible provides visible) { content() }
+                    toast?.let { SnackbarHost(it, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding()) }
                 }
             }
         }
