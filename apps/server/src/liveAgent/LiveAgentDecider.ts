@@ -167,7 +167,7 @@ const make = Effect.gen(function* () {
     actual: () => LiveAgentSpend.SpendOutcome,
   ) =>
     Effect.acquireUseRelease(
-      // The check lane: beside the turn whose lines it judges, up to `LIVE_AGENT_MAX_CHECKS`.
+      // The check lane: beside the turn whose lines it judges, one paid check at a time.
       spend.reserve(session, worstUsd, "check", basis),
       (reservation) => (reservation === null ? Effect.succeed(null) : call),
       (reservation) =>

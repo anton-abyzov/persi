@@ -3152,7 +3152,9 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     stop.size = text
     let stopWidth = showControls ? CompanionStop.width(text) : 0
     let mic = showControls ? controlHeight : 0
-    let pad = 12 * ui, gap = 8 * ui, inner = 10 * ui, right = 7 * ui
+    let pad = 12 * ui, gap = 8 * ui, inner = 10 * ui
+    // With a section open, Stop ends where the section's own button does.
+    let right = reviewing || fullReply != nil ? 16 * ui : 7 * ui
     // Labels need a few points beyond their text so they never truncate at their natural width.
     let recipientWidth = ceil(recipient.intrinsicContentSize.width) + 4
     let lineWidth = line.keys > 0 ? CompanionKeys.width(text, trailing: line.detail) : ceil(detail.intrinsicContentSize.width) + 4
@@ -3808,7 +3810,12 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
   /// Opens or closes the whole last reply in the bar. The bubble would only repeat it.
   private func toggleReply() {
     guard !reviewing, !practicing, !stopped, !latestReply.isEmpty else { return }
-    guard fullReply == nil else { closeReply(); render(); return }
+    guard fullReply == nil else {
+      closeReply()
+      if panel.isKeyWindow && !expanded { releaseInput() }
+      render()
+      return
+    }
     openReply()
     bubble.orderOut(nil)
     render()
@@ -3942,8 +3949,10 @@ final class LiveCompanion: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     reviewTargets = []
     reviewWidth = nil
     armedAt = nil
-    if approved { if panel.isKeyWindow { releaseInput() } }
-    else if resumeTyping && panel.isKeyWindow && !stopped { focusInput() }
+    // Back to the draft, or back to the app in front: the bar never keeps the keyboard for nothing.
+    if panel.isKeyWindow {
+      if !approved && resumeTyping && !stopped { focusInput() } else { releaseInput() }
+    }
     resumeTyping = false
   }
 

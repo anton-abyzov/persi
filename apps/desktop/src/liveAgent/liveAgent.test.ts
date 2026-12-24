@@ -489,6 +489,7 @@ const stream =
 
 const defaults: Record<HelperReplyOp, Answer> = {
   hello: () => helloReply(0),
+  options: () => ({ shown: true }),
   permissions: () => ({ permissions: granted }),
   start: () => ({ started: true }),
   observe: () => frameBody(),
@@ -532,7 +533,6 @@ function loopRig(
     grants?: (clock: { now: number }) => LoopGrants;
     openSettings?: () => Promise<void>;
     appControl?: LoopDeps["appControl"];
-    modelChanged?: (message: string) => void;
     server?: (base: LoopServer) => LoopServer;
     installedApp?: (name: string) => Promise<boolean>;
     capabilities?: readonly LiveAgentCapability[];
@@ -591,7 +591,6 @@ function loopRig(
         },
       },
       server,
-      ...(options.modelChanged ? { modelChanged: options.modelChanged } : {}),
       ...(options.openSettings ? { openSettings: options.openSettings } : {}),
       ...(options.appControl ? { appControl: options.appControl } : {}),
       ...(options.installedApp ? { installedApp: options.installedApp } : {}),
@@ -1041,9 +1040,7 @@ describe("local Jarvis requests", () => {
       };
       const saving = Promise.withResolvers<unknown>();
       const planChoose = vi.fn(() => saving.promise);
-      const modelChanged = vi.fn();
       const r = loopRig("act", {
-        modelChanged,
         grants: () => ({
           grant: { ...grant, provider: "codex-plan", model },
           check: async () => true,
@@ -1075,16 +1072,14 @@ describe("local Jarvis requests", () => {
       );
       if (overtaken) r.typed("Who are you?");
       saving.resolve({ ok: true, value: { ...status, model: fastest } });
-      await vi.waitFor(() =>
-        expect(modelChanged).toHaveBeenCalledExactlyOnceWith(
-          expect.stringContaining("terra at Faster"),
-        ),
-      );
+      await flush();
       if (!overtaken)
-        expect(r.sent.at(-1)).toMatchObject({
-          op: "say",
-          text: expect.stringContaining("terra at Faster"),
-        });
+        await vi.waitFor(() =>
+          expect(r.sent.at(-1)).toMatchObject({
+            op: "say",
+            text: expect.stringMatching(/terra at Faster\.$/),
+          }),
+        );
       expect(r.turnRequests).toHaveLength(0);
     },
   );
@@ -3513,37 +3508,43 @@ describe("review round 2 fixes in the turn loop", () => {
   it.each([
     ["one at a time where a check is paid for", "openai", 1],
     ["three side by side on the ChatGPT plan", "codex-plan", 3],
-  ] as const)("asks risk checks %s, so the service never refuses one (H7)", async (_, provider, lanes) => {
-    let inFlight = 0;
-    let most = 0;
-    const decide = vi.fn(async (request: { command: string }) => {
-      most = Math.max(most, ++inFlight);
-      // Stays in flight for a few turns of the queue, long enough for a second call to overlap.
-      for (let tick = 0; tick < 20; tick++) await Promise.resolve();
-      inFlight--;
-      return { command: request.command, score: 0.1 };
-    });
-    const r = loopRig("act", {
-      grants: () => ({ grant: { ...grant, provider, decider: "planner" }, check: async () => true }),
-      server: (base) => ({ ...base, decide }),
-      answers: {
-        observe: () =>
-          frameBody({
-            elements: [
-              { n: 4, role: "AXButton", name: "Archive", x: 0, y: 0, w: 9, h: 9 },
-              { n: 5, role: "AXButton", name: "Flag", x: 20, y: 0, w: 9, h: 9 },
-              { n: 6, role: "AXButton", name: "Label", x: 40, y: 0, w: 9, h: 9 },
-              { n: 7, role: "AXButton", name: "Snooze", x: 60, y: 0, w: 9, h: 9 },
-            ],
-          }),
-      },
-      turns: [stream("press #4\npress #5\npress #6\npress #7\ndone\n")],
-    });
-    r.typed("archive and flag it");
-    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
-    expect(decide).toHaveBeenCalledTimes(4);
-    expect(most).toBe(lanes);
-  });
+  ] as const)(
+    "asks risk checks %s, so the service never refuses one (H7)",
+    async (_, provider, lanes) => {
+      let inFlight = 0;
+      let most = 0;
+      const decide = vi.fn(async (request: { command: string }) => {
+        most = Math.max(most, ++inFlight);
+        // Stays in flight for a few turns of the queue, long enough for a second call to overlap.
+        for (let tick = 0; tick < 20; tick++) await Promise.resolve();
+        inFlight--;
+        return { command: request.command, score: 0.1 };
+      });
+      const r = loopRig("act", {
+        grants: () => ({
+          grant: { ...grant, provider, decider: "planner" },
+          check: async () => true,
+        }),
+        server: (base) => ({ ...base, decide }),
+        answers: {
+          observe: () =>
+            frameBody({
+              elements: [
+                { n: 4, role: "AXButton", name: "Archive", x: 0, y: 0, w: 9, h: 9 },
+                { n: 5, role: "AXButton", name: "Flag", x: 20, y: 0, w: 9, h: 9 },
+                { n: 6, role: "AXButton", name: "Label", x: 40, y: 0, w: 9, h: 9 },
+                { n: 7, role: "AXButton", name: "Snooze", x: 60, y: 0, w: 9, h: 9 },
+              ],
+            }),
+        },
+        turns: [stream("press #4\npress #5\npress #6\npress #7\ndone\n")],
+      });
+      r.typed("archive and flag it");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(decide).toHaveBeenCalledTimes(4);
+      expect(most).toBe(lanes);
+    },
+  );
 
   it("scores typed text against the field it lands in (M-05)", async () => {
     const decide = vi.fn(async (request: { command: string }) => ({
@@ -11103,7 +11104,9 @@ describe("opening by name and the progress rule (t80)", () => {
     let n = 0;
     const r = openRig({
       answers: { observe: () => frameBody({ window: { id: ++n, title: "Step" } }) },
-      turns: Array.from({ length: LIVE_AGENT_HARD_TURNS + 2 }, (_, i) => stream(`scroll 10 10 0 ${i + 1}\n`)),
+      turns: Array.from({ length: LIVE_AGENT_HARD_TURNS + 2 }, (_, i) =>
+        stream(`scroll 10 10 0 ${i + 1}\n`),
+      ),
     });
     r.typed("keep scrolling through every page of this report slowly");
     await vi.waitFor(() => expect(r.rows).toHaveLength(1), { timeout: 5_000 });
@@ -11578,7 +11581,9 @@ describe("opening by name and the progress rule (t80)", () => {
         server: (base) => ({ ...base, decide }),
         answers: {
           observe: () =>
-            frameBody({ elements: [search, { ...field, n: 3, role: "AXButton", name: "Archive" }] }),
+            frameBody({
+              elements: [search, { ...field, n: 3, role: "AXButton", name: "Archive" }],
+            }),
         },
         turns: [stream("press #2\npress #3\ndone\n")],
       });
@@ -11689,9 +11694,7 @@ describe("opening by name and the progress rule (t80)", () => {
       answers: {
         observe: () =>
           frameBody({
-            elements: [
-              { n: 1, role: "AXButton", name: "Archive", x: 600, y: 600, w: 80, h: 30 },
-            ],
+            elements: [{ n: 1, role: "AXButton", name: "Archive", x: 600, y: 600, w: 80, h: 30 }],
           }),
         fly: () => {
           order.push("fly");
@@ -11831,9 +11834,7 @@ describe("opening by name and the progress rule (t80)", () => {
       answers: {
         observe: () =>
           frameBody({
-            elements: [
-              { n: 1, role: "AXButton", name: "Archive", x: 600, y: 600, w: 80, h: 30 },
-            ],
+            elements: [{ n: 1, role: "AXButton", name: "Archive", x: 600, y: 600, w: 80, h: 30 }],
           }),
         fly: () => {
           flights++;

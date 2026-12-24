@@ -892,7 +892,7 @@ const MORE_ENGLISH: Readonly<Partial<Record<Category, string>>> = {
   cancel: `\\bcancel(?:l?ing)? (?:[\\p{L}\\p{N}'&.+-]+ ){0,3}(?:${CANCELLED})s?\\b|\\b(?:end|stop|terminate) (?:my |your |the |this )?(?:subscription|membership|trial|auto ?-?renewal)\\b|\\b(?:turn off|disable) auto ?-?renew(?:al)?\\b|\\bconfirm cancell?ation\\b|^yes,? cancel\\b|\\bcancel anyway\\b`,
   leave: `\\bleave (?!an? |feedback |comment |policy |requests? )(?:[\\p{L}\\p{N}'&.+-]+ ){0,3}(?:${LEFT})\\b`,
   "change visibility":
-    "\\b(?:make (?!an? )(?:[^ ]+ ){0,3}(?:public|private)|(?:change|set|update|edit) (?:[^ ]+ ){0,3}visibility|(?:set|switch|change) (?:[^ ]+ ){0,3}(?:to|as) (?:public|private))\\b|^unpublish(?: (?:now|it|(?:this |the )?(?:page|post|site|article|app)))?$",
+    "\\b(?:make (?!an? |sure )(?:[^ ]+ ){0,3}(?:public|private)$|(?:change|set|update|edit) (?:[^ ]+ ){0,3}visibility\\b|(?:set|switch|change) (?:[^ ]+ ){0,3}(?:to|as) (?:public|private)$)|^unpublish(?: (?:now|it|(?:this |the )?(?:page|post|site|article|app)))?$",
   disconnect: "\\b(?:disconnect|unlink)\\b",
   unsubscribe: "\\bunsubscribe\\b",
   archive:
@@ -923,13 +923,13 @@ const OTHER_LANGUAGES: Readonly<
 > = {
   send: [
     [
-      "senden|sende|absenden|abschicken|verschicken|versenden|schick(?:e|en)?|jetzt posten|beitrag posten|veröffentlichen?|einreichen|versturen|verstuur|verzenden|verzend|publiceren|publiceer|indienen|(?:bericht|reactie) plaatsen",
+      "senden|sende|absenden|abschicken|verschicken|versenden|schicken|schicke|jetzt posten|beitrag posten|veröffentlichen?|einreichen|versturen|verstuur|verzenden|verzend|publiceren|publiceer|indienen|(?:bericht|reactie) plaatsen",
       "envoyer|envoie|envoyez|publier|publiez|soumettre|soumettez|poster (?:un|le|la|ce|mon) [^ ]+",
       "enviar(?:lo|la|le)?|envía(?:lo|la|le|les)?|envíe|envíalo|envíala|envíale|enviale|publicar|postear|invia(?:re|lo|la|gli)?|spedisci|spedire|pubblicare|envie|envia|postar|submeter|submeta",
       "wyślij|wysłać|opublikuj|opublikować|prześlij|przesłać|gönder|gönderin|yayinla|yayimla|paylaş",
       "отправить|отправь|отправьте|послать|пошли|опубликовать|опубликуй|опубликуйте|запостить|подать заявку|надіслати|надішли|надішліть|відправити|відправ|відправте|опублікувати|опублікуй|опублікуйте|подати заявку",
     ],
-    "(?<!再)送信(?!済|者|元|先|日|箱|トレイ|ボックス|履歴)|投稿(?!者|日|一覧|履歴|数|済)|公開する|提出する|(?<!已|未)(?:发送|發送)(?!者|时间|時間|记录|記錄)|(?<!已|最近)(?:发布|發布|发表|發表|提交)(?!者|时间|時間|日期|记录|記錄)|(?<!내)보내기|전송|게시(?!판|물|글|일)|발행|제출",
+    "(?<![再の])送信(?!済|者|元|先|日|箱|トレイ|ボックス|履歴)|(?<!の)投稿(?!者|日|一覧|履歴|数|済)|公開する|提出する|(?<!已|未)(?:发送|發送)(?!者|时间|時間|记录|記錄)|(?<!已|最近)(?:发布|發布|发表|發表|提交)(?!者|时间|時間|日期|记录|記錄)|(?<!내)보내기|전송|게시(?!판|물|글|일)|발행|제출",
     "posten|plaatsen|stuur|publica$|pubblica$",
   ],
   pay: [
@@ -1000,13 +1000,10 @@ const KIND_PATTERNS = [
     ...CATEGORY_PATTERNS.map(([kind]) => kind),
     "authorize",
   ]),
-].map((kind): readonly [Category, readonly RegExp[]] => [
+].map((kind): readonly [Category, readonly RegExp[], readonly RegExp[]] => [
   kind,
-  [
-    ...CATEGORY_PATTERNS.filter(([name]) => name === kind).map(([, pattern]) => pattern),
-    ...(MORE_ENGLISH[kind] ? [new RegExp(MORE_ENGLISH[kind], "u")] : []),
-    ...otherLanguages(kind),
-  ],
+  CATEGORY_PATTERNS.filter(([name]) => name === kind).map(([, pattern]) => pattern),
+  [...(MORE_ENGLISH[kind] ? [new RegExp(MORE_ENGLISH[kind], "u")] : []), ...otherLanguages(kind)],
 ]);
 
 /** Cyrillic and Greek letters, and the Latin ones they are drawn like: "S\u0435nd" is "Send". */
@@ -1120,11 +1117,29 @@ const TASK_SEND =
   /(?:^|\b(?:and|then|also|please|now)\s+)(?:reply|respond|answer|message|email|e-mail|text|dm)\b/;
 
 /** Every kind the text names, in pattern order: "Close tab and Send" is a close and a send. */
-function categories(text: string): Category[] {
+function categories(text: string, only?: "core"): Category[] {
   const readings = [...labelReadings(text)];
-  return KIND_PATTERNS.filter(([, patterns]) =>
-    patterns.some((pattern) => readings.some((value) => pattern.test(value))),
-  ).map(([kind]) => kind);
+  const hit = (patterns: readonly RegExp[]) =>
+    patterns.some((pattern) => readings.some((value) => pattern.test(value)));
+  return KIND_PATTERNS.filter(([, core, more]) => hit(core) || (only !== "core" && hit(more))).map(
+    ([kind]) => kind,
+  );
+}
+
+/**
+ * Whether a link's or a tab's name is short enough to be an act ("Unsubscribe", "Cancel booking")
+ * and not the title of a page about one ("How to unsubscribe from emails - Reddit"). The added
+ * kinds count there only on the first; the core English ones count on both, as they always did.
+ */
+function namesAct(name: string): boolean {
+  const label = foldLabel(name);
+  return (
+    label.split(" ").length <= 4 &&
+    !/^(?:how|why|what|when|where|who|comment|où|pourquoi|cómo|dónde|wie|warum|wo|come|dove|como|onde|hoe|waar|jak|gdzie|как|где|як|де|nasil|nerede)(?![\p{L}\p{N}])/u.test(
+      label,
+    ) &&
+    !/ [-|\u2013\u2014:] /.test(label)
+  );
 }
 
 /** What the request and the step happen in: the request words, the front app and the focus. */
@@ -1204,9 +1219,10 @@ function kept(
  */
 function keptTaskCategory(ask: Asked): Category | null {
   const value = lower(ask.task);
-  const hit = categories(value).find(
-    (name) =>
-      name !== "sign in" && name !== "book" && !(ROUTINE.has(name) && waived(name, ask, null)),
+  // The core kinds only: "write a note about how to cancel a membership" cancels nothing. A button
+  // that says only "OK" under such a request still gets the check.
+  const hit = categories(value, "core").find(
+    (name) => name !== "sign in" && !(ROUTINE.has(name) && waived(name, ask, null)),
   );
   return hit ?? (TASK_SEND.test(value.trim()) ? "send" : null);
 }
@@ -1236,7 +1252,7 @@ const NAVIGATION_NAMES =
   /^(?:(?:order|purchase|payment|transfer|login) history|order (?:details|status|summary|tracking)|track (?:my |your )?order|purchase orders|payment (?:methods?|settings|options|details)|billing (?:and|&) payments?|password (?:settings|help|policy|requirements)|login activity|deploy (?:logs?|history|status)|merge (?:requests|queue)|(?:latest|recent|previous|next|popular|blog) post)$/;
 /** The same for a view, a table or a player, on any control. */
 const VIEW_NAMES =
-  /^(?:reset (?:(?:all )?filters?|zoom|sort(?:ing)?|search)|merge (?:cells|(?:and|&) center)|restart (?:video|song|track|playback|slideshow)|submit search|sort order|order by|(?:filter|suche) löschen|effacer les filtres|(?:borrar|eliminar) filtros|borrar búsqueda|cancella filtri|filters (?:wissen|verwijderen)|usuń filtry|удалить фильтры|видалити фільтри|filtreleri sil)$/;
+  /^(?:reset (?:(?:all )?filters?|zoom|sort(?:ing)?|search)|restart (?:video|song|track|playback|slideshow)|submit search|sort order|order by|(?:filter|suche) löschen|effacer les filtres|(?:borrar|eliminar) filtros|borrar búsqueda|cancella filtri|filters (?:wissen|verwijderen)|usuń filtry|удалить фильтры|видалити фільтри|filtreleri sil)$/;
 
 /** Whether the control's whole name is one of the harmless names above. */
 function onlyNavigates(element: SafetyTarget | null): boolean {
@@ -1251,7 +1267,10 @@ function onlyNavigates(element: SafetyTarget | null): boolean {
 /** Every kind the control itself names, including the parent of an icon. */
 function controlCategories(element: SafetyTarget | null): Category[] {
   if (onlyNavigates(element)) return [];
-  const own = categories(nameOf(element));
+  const pageTitle =
+    /^AX(?:Link|Tab|TabButton|RadioButton)$/.test(element?.role ?? "") &&
+    !namesAct(nameOf(element));
+  const own = categories(nameOf(element), pageTitle ? "core" : undefined);
   if (
     element &&
     ((!/^(?:AXLink|AXTab)$/i.test(element.role) && ROLE_OPTION.test(nameOf(element))) ||
@@ -2473,21 +2492,17 @@ const COMMITS_WORD = new RegExp(
   "u",
 );
 
-/** Words an ordinary form field or document is labelled with. */
-const FIELD_WORDS = labelSet(
-  "und|et|y|e|i|и|та|ve|oder|ou|o|a|and|or|the|of|in|your|my|for|where|to|from|what|name|first|last|middle|full|nick|nickname|display|company|organization|organisation|department|job|title|city|town|state|province|region|county|country|street|address|line|apartment|apt|suite|building|zip|postal|postcode|code|email|e|mail|phone|mobile|telephone|fax|website|url|web|search|bar|find|filter|date|day|month|year|time|start|end|departure|return|arrival|destination|origin|guests|adults|children|rooms|passengers|quantity|qty|number|type|color|colour|size|height|width|weight|subject|topic|category|tag|tags|label|description|notes|note|body|heading|headline|keywords|keyword|language|location|place|venue|event|project|task|file|folder|list|school|university|degree|occupation|optional|required|cell|sheet|page",
-  "vorname|nachname|firma|straße|strasse|hausnummer|adresse|plz|postleitzahl|ort|stadt|land|telefon|handy|datum|suche|suchen|titel|beschreibung|notiz|notizen|betreff|reiseziel|abflug|ankunft|prénom|nom|de|famille|société|rue|ville|pays|code|postal|téléphone|courriel|recherche|rechercher|titre|description|objet|départ|arrivée|nombre|nombres|apellido|apellidos|empresa|calle|ciudad|país|código|dirección|teléfono|correo|electrónico|fecha|buscar|título|descripción|asunto|destino|origen|cognome|azienda|via|città|paese|cap|indirizzo|telefono|data|cerca|titolo|descrizione|oggetto|destinazione|partenza|nome|sobrenome|rua|cidade|endereço|telefone|pesquisar|assunto|voornaam|achternaam|bedrijf|straat|stad|postcode|adres|telefoon|zoeken|onderwerp|bestemming",
-  "imię|nazwisko|firma|ulica|miasto|kraj|kod|pocztowy|szukaj|tytuł|opis|temat|имя|фамилия|отчество|компания|улица|город|страна|адрес|телефон|дата|поиск|название|описание|тема|откуда|куда|ім'я|прізвище|компанія|вулиця|місто|країна|адреса|пошук|назва|опис|звідки|куди|ad|soyad|şirket|sokak|şehir|ülke|adres|tarih|ara|başlik|açiklama|konu|nereden|nereye",
-  "氏名|名前|お名前|会社名|住所|市区町村|電話番号|日付|検索|件名|タイトル|出発地|目的地|姓名|公司|地址|城市|电话|電話|日期|搜索|搜尋|标题|標題|出发地|目的地|이름|회사|주소|도시|전화번호|날짜|검색|제목|출발지|도착지",
-);
+/** "take Anna off the list": a "-" beside a row may be what does it. */
+const TAKES_AWAY =
+  /\b(?:take|remov\w*|delet\w*|clear|kick|fire|unassign|get rid|strike|drop|cut|minus|without|fewer|off|out|last (?:row|one))\b/;
 
-/** Money, identity and secrets, for a "Search ..." field, and field words that alone say too little. */
+/** Fields for money, identity, secrets, code or a recipient: what goes in them is always checked. */
 const SENSITIVE_FIELD =
-  /\b(?:iban|bic|swift|accounts?|routing|sort code|bank|cards?|cvc2?|cvv2?|billing|payee|beneficiary|amounts?|price|salary|wallet|pin|recovery|seed|secrets?|tokens?|api|keys?|credentials?|login|passw\w*|otp|ssn|social security|insurance|passport|tax|vat|identity|medical|health|birth\w*|dob)\b|(?<!(?:postal|zip|post|area|country) )\b(?:codes?|código)\b(?! postal)|^(?:to|kod)$/u;
+  /\b(?:iban|bic|swift|accounts?|routing|sort code|bank|cards?|cvc2?|cvv2?|billing|payee|beneficiary|recipients?|cc|bcc|(?:send|pay) to|amounts?|price|salary|wallet|pin|recovery|seed|secrets?|tokens?|api|keys?|credentials?|login|passw\w*|otp|ssn|social security|insurance|passport|tax|vat|identity|medical|health|birth\w*|dob|console|commands?|shell|terminal|sql|query|scripts?|env\w*|variables?|permissions?|roles?|domains?|webhooks?|security|maiden|(?:first|childhood|favou?rite) (?:pet|school|car|teacher|friend)|document (?:number|no|id)|national id|licen[cs]e|username|user name|user id|reason|limits?|budget|quota|replicas?|phrase|\d+ words)\b|(?<!(?:postal|zip|post|area|country) )\b(?:codes?|código)\b(?! postal)|^(?:to|kod|text)$|schlüssel|sicherheit|sécurité|clé|clef|clave|segur|chiave|sicurezza|codice fiscale|chave|\b(?:cpf|dni|nif|nie|bsn)\b|sleutel|klucz|dowod|dowód|bezpiecz|ключ|anahtar|güvenlik|密钥|密鑰|鍵|키|betrag|summe|konto|gehalt|steuer|ausweis|empfänger|geburt|montant|compte|bénéficiaire|destinataire|salaire|naissance|importe|cuenta|beneficiario|destinatari|nacimiento|importo|(?<!\p{L})cont[oia](?!\p{L})|nascita|valor(?!\p{L})|nascimento|bedrag|rekening|ontvanger|geboorte|kwot|odbiorc|urodzeni|pesel|сумм|сч[её]т|получател|паспорт|рожден|сума|рахун|отримувач|народжен|tutar|hesap|alici|kimlik|doğum|belopp|beløb|beløp|kontonr|金額|口座|宛先|生年月日|金额|账号|账户|帳號|帳戶|收款|收件人|身份证|금액|계좌|받는|생년월일/u;
 
 /** Fields whose text goes to people or to a model, beyond the English ones `composerFocused` has. */
 const COMPOSER_FIELD =
-  /\b(?:messages?|chat|compose|repl(?:y|ies)|comments?|posts?|tweets?|status|caption|review|ask|prompt|dm|note to|(?:e-?)?mail body|write (?:to|a|something)|say something|what's (?:on your mind|happening))\b|nachricht|kommentar|antwort|commentaire|répon|mensaje|comentario|respuesta|respond|messaggio|commento|rispond|mensagem|comentário|bericht|reactie|antwoord|wiadomoś|komentarz|odpowied|сообщени|комментар|ответ|повідомленн|коментар|відповід|mesaj|yorum|yanit|メッセージ|コメント|返信|消息|訊息|留言|评论|評論|回复|回覆|메시지|댓글|답장/u;
+  /\b(?:messages?|chat|compose|repl(?:y|ies)|comment\w*|posts?|tweets?|status|caption|review|ask|prompt|dm|note to|(?:e-?)?mail body|write (?:to|a|something)|say something|what's (?:on your mind|happening))\b|schreib|écri[stv]|escrib|scriv|escrev|schrijf|napisz|напиши|nachricht|kommentar|antwort|commentaire|répon|mensaje|comentario|respuesta|respond|messaggio|commento|rispond|mensagem|comentário|bericht|reactie|antwoord|wiadomoś|komentarz|odpowied|сообщени|комментар|ответ|повідомленн|коментар|відповід|mesaj|yorum|yanit|メッセージ|コメント|返信|消息|訊息|留言|评论|評論|回复|回覆|메시지|댓글|답장/u;
 
 /** A name that talks to the assistant instead of naming a control. */
 const INSTRUCTS =
@@ -2540,8 +2555,16 @@ function clearControl(element: SafetyTarget | null, ctx: SafetyContext, loaded: 
     );
   const label = name.replace(/ ?\.\.\.$/, "");
   const named = NAMED_ROLE.test(element.role);
-  // A stepper on a page counts guests or items; in an app of the Mac "-" removes the chosen row.
-  if (/^[+\u2212-]$/.test(label)) return named && isBrowserApp(ctx.app.bundleId);
+  // A stepper on a page counts guests or items; in an app of the Mac "-" removes the chosen row,
+  // and so it may in a table on a page.
+  const stepper = named && isBrowserApp(ctx.app.bundleId);
+  if (label === "+") return stepper;
+  if (/^[\u2212-]$/.test(label))
+    return (
+      stepper &&
+      !TAKES_AWAY.test(foldLabel(ctx.task)) &&
+      !categories(`${ctx.task}\n${ctx.windowTitle ?? ""}`).includes("delete")
+    );
   if (named && ALWAYS_CLEAR.has(label)) return true;
   if (loaded) return false;
   if (named && VIEW_ONLY.has(label)) return true;
@@ -2558,22 +2581,35 @@ const composes = (element: SafetyTarget | null | undefined) =>
 const looksSecret = (text: string) =>
   (text.match(/\d/g)?.length ?? 0) >= 9 ||
   text.split(/\s+/).some((run) => /\d/.test(run) && /\p{L}/u.test(run) && /[^./]{16}/.test(run)) ||
-  /^\s*(?:[a-z]{3,8}\s+){11,}[a-z]{3,8}\s*$/.test(text) ||
+  /^\W*(?:[a-z]{3,8}[\s,;]+){11,}[a-z]{3,8}\W*$/i.test(text) ||
   /^\s*(?:javascript|data|file|vbscript):/i.test(text);
 
-/** Whether a label names an ordinary field: "Search Amazon", or known words only. */
-const namesField = (name: string) =>
-  !SENSITIVE_FIELD.test(name) &&
-  (/^(?:search|find|filter)\b/.test(name) ||
-    !!name.match(/[\p{L}\p{N}']+/gu)?.every((word) => FIELD_WORDS.has(word)));
+/** An address that is not a plain web page, or one that carries text out in its query. */
+const unusualAddress = (text: string) =>
+  /^\s*(?!https?:)[a-z][a-z\d+.-]*:(?!\d|\s)/i.test(text) || /^\s*\S+[?#]\S/.test(text);
 
-/** Whether typing into this field is routine. */
+/** A sheet formula that reaches the network. */
+const REACHES_OUT = /^\s*[=+@-].*(?:import|webservice|hyperlink|image|query|url|\|)/i;
+
+/** Getting somewhere: there "To" is a place, elsewhere it may be a payee or a recipient. */
+const TRAVELS = /\b(?:flights?|fly|trains?|bus|ferry|directions?|route|trip|travel)\b/;
+
+/**
+ * Whether typing into this field is routine. Text in a named field commits nothing by itself: the
+ * Return or the button that submits it is judged on its own. So every field is, less those for
+ * money, identity, secrets, code and people, and less text that looks like one of those.
+ */
 function clearField(field: SafetyTarget | null, text: string, ctx: SafetyContext): boolean {
   const name = plainName(field);
   if (!field || name === null || !isEditableTarget(field)) return false;
   if (secureRole(field) || credentialField([field]) !== null) return false;
-  if (composes(field) || categories(name).length > 0 || !namesField(name)) return false;
   const task = foldLabel(ctx.task);
+  const place = /^to\W*$/.test(name) && TRAVELS.test(task) && !/[@\d]/.test(text);
+  if (composes(field) || categories(name).length > 0) return false;
+  if ((SENSITIVE_FIELD.test(name.replace(/\W+$/, "") || name) && !place) || REACHES_OUT.test(text))
+    return false;
+  if (/^(?:address|url|location|website|open|go to)\b/.test(name) && unusualAddress(text))
+    return false;
   // The words to type may be the secret, whatever field they are aimed at.
   if (
     isCredentialLabel(task) ||
@@ -2589,7 +2625,7 @@ function clearField(field: SafetyTarget | null, text: string, ctx: SafetyContext
 /**
  * Whether a step `assessCommand` allows needs a model's check at all. "clear" needs positive
  * evidence of what the control is: an exact view-only name, a tab, an opener, a known page link, a
- * travel choice, or one line into a field of known words, with nothing else sensitive about the
+ * travel choice, or one line into a named field that is not sensitive, with nothing else so about the
  * app, the focus or anything else the gesture can reach. A step the score cannot count for is clear
  * too. Everything else is "ambiguous", also a step the rules did not allow.
  */
@@ -2628,7 +2664,12 @@ export function stepClass(
         fields.every((field) => clearField(field, command.text, ctx)) &&
         reachable.every((other) => {
           const name = plainName(other);
-          return name !== null && categories(name).length === 0 && namesField(name);
+          return (
+            name !== null &&
+            categories(name).length === 0 &&
+            !SENSITIVE_FIELD.test(name) &&
+            !composes(other)
+          );
         })
         ? "clear"
         : "ambiguous";

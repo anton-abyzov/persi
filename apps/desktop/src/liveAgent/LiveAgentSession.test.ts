@@ -336,7 +336,19 @@ describe("the bar's model and speed", () => {
     await vi.waitFor(() => expect(r.server.startSession).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(r.chip()).toMatchObject({ model: terra.label }));
     expect(r.sessions.running).toBe(true);
+    // The next request runs, also when it comes while the answer is still being said.
+    r.send({ event: "typed", text: "who are you" });
+    await vi.waitFor(() => expect(r.server.startSession).toHaveBeenCalledTimes(2));
+    expect(r.sessions.running).toBe(true);
     expect(r.notify).not.toHaveBeenCalled();
+  });
+
+  it("shows a speed asked for in words", async () => {
+    const r = await session();
+    await vi.waitFor(() => expect(r.chip()).toBeDefined());
+    r.send({ event: "typed", text: "use standard" });
+    await vi.waitFor(() => expect(r.chip()).toMatchObject({ speed: "Standard" }));
+    expect(r.server.startSession).toHaveBeenCalledOnce();
   });
 
   it("changes the speed without a new grant", async () => {

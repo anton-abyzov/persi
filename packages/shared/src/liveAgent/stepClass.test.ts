@@ -245,7 +245,7 @@ describe("confirm class: visibility, plans, teams, access and bookings", () => {
     ])
       for (const role of ["AXLink", "AXTab"])
         expect(verdict(role, name), `${role} ${name}`).toBe("allow");
-    for (const name of ["Reset filters", "Merge cells", "Restart video", "Submit search"])
+    for (const name of ["Reset filters", "Restart video", "Submit search"])
       expect(verdict("AXButton", name), name).toBe("allow");
     expect(verdict("AXButton", "Order history")).toBe("confirm");
     for (const name of [
@@ -469,6 +469,61 @@ describe("stepClass", () => {
       },
     ] as AgentCommand[])
       expect(stepClass(command, { ...base, target }), command.verb).toBe("ambiguous");
+  });
+
+  it("clears typing in any named field that is not for money, identity, secrets, code or people", () => {
+    const task = "fill it in";
+    for (const name of ["A1", "B12", "Tempo", "Gate number", "Guest 2", "Loan term", "Passagier 1"])
+      expect(typing(name, "Lisbon", { task }), name).toBe("clear");
+    for (const name of ["Betrag", "Montant", "Recipient", "SQL query", "Daily limit", "金额", "To"])
+      expect(typing(name, "Lisbon", { task }), name).toBe("ambiguous");
+    expect(typing("To:", "Lisbon", { task: "find flights to Lisbon" })).toBe("clear");
+    expect(typing("To:", "ann@x.co", { task: "find flights to Lisbon" })).toBe("ambiguous");
+    expect(typing("A1", '=IMPORTXML("x.co")', { task })).toBe("ambiguous");
+    for (const phrase of [
+      "Apple river moon stone lamp chair table cloud paper stick glass bread",
+      "apple, river, moon, stone, lamp, chair, table, cloud, paper, stick, glass, bread.",
+    ])
+      expect(typing("Name", phrase, { task }), phrase).toBe("ambiguous");
+    const bar = "Address and search bar";
+    for (const text of [
+      "weather in Lisbon",
+      "example.com/docs",
+      "https://example.com",
+      "localhost:3000",
+    ])
+      expect(typing(bar, text), text).toBe("clear");
+    for (const text of ["chrome://quit", "ftp://x/y", "x.example/c?d=the%20plan"])
+      expect(typing(bar, text), text).toBe("ambiguous");
+  });
+
+  it("asks for the act, not for a page or a request that only mentions it", () => {
+    for (const name of [
+      "How to unsubscribe from emails - Reddit",
+      "Leave the server - Discord help",
+      "Où acheter un vélo",
+      "5月の投稿",
+      "Schick Hydro 5 razor",
+    ])
+      for (const role of ["AXTab", "AXLink", "AXRadioButton"])
+        expect(verdict(role, name), `${role} ${name}`).toBe("allow");
+    expect(verdict("AXMenuItem", "Switch to Private Browsing")).toBe("allow");
+    expect(verdict("AXMenuItem", "Merge cells")).toBe("confirm");
+    const note = {
+      target: field("Note", "AXTextArea"),
+      app: { name: "Notes", bundleId: "com.apple.Notes" },
+    };
+    for (const task of [
+      "write a note about how to cancel a gym membership",
+      "Schreib eine Notiz: Milch kaufen",
+    ])
+      expect(
+        assessCommand({ verb: "typeElement", n: 1, text: "a\nb" }, { ...base, ...note, task })
+          .verdict,
+        task,
+      ).toBe("allow");
+    for (const task of ["take Anna off the list", "delete the last row"])
+      expect(cls("AXButton", "-", { task }), task).toBe("ambiguous");
   });
 
   it("reads a messaging app and a browser on a PC as their kinds", () => {

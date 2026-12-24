@@ -151,14 +151,11 @@ export function jpegSize(base64: string): { width: number; height: number } | nu
  * GPT-Live voice session (1953), whose time counts toward the same session cap.
  */
 export type SpendLane = "turn" | "check" | "voice";
-/** Risk checks of one session that may be in flight at once: the lines of one reply. */
+/**
+ * Risk checks of one session that may be in flight at once: the lines of one reply. Only for
+ * checks no one is billed for (the ChatGPT plan); a paid check stays one at a time (`reserve`).
+ */
 export const LIVE_AGENT_MAX_CHECKS = 3;
-/** Calls each lane may have in flight on one meter. */
-const LANE_CALLS: Readonly<Record<SpendLane, number>> = {
-  turn: 1,
-  check: LIVE_AGENT_MAX_CHECKS,
-  voice: 1,
-};
 /**
  * `entered`: priced at the person's entered prices, so its usage must be reported to be trusted.
  * `reviewed`: priced at a reviewed fixed price that already bounds the bill (no usage expected).
@@ -198,7 +195,7 @@ export class LiveAgentSpend extends Context.Service<
     readonly open: (session: string, capUsd: number, carry?: string) => Effect.Effect<void>;
     readonly close: (session: string) => Effect.Effect<void>;
     /**
-     * Null when the worst case would pass the session cap, the lane is full (`LANE_CALLS`),
+     * Null when the worst case would pass the session cap, the lane already has a call in flight,
      * or the meter stopped. Defaults: the turn lane at entered prices.
      */
     readonly reserve: (
@@ -316,7 +313,7 @@ const make = Effect.gen(function* () {
         const spend = sessions.get(session);
         if (spend === undefined || spend.stopped || !Number.isFinite(worstUsd) || worstUsd < 0)
           return null;
-        if (spend.busy[lane] >= LANE_CALLS[lane]) return null;
+        if (spend.busy[lane] > 0) return null;
         if (spend.committedUsd + spend.reservedUsd + worstUsd > spend.capUsd) return null;
         spend.reservedUsd += worstUsd;
         spend.busy[lane] += 1;

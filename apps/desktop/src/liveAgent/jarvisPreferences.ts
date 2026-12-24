@@ -92,7 +92,7 @@ export async function answerJarvis(
   access: PreferenceAccess,
   allowed: () => Promise<boolean>,
   open?: () => Promise<void>,
-): Promise<{ text: string; changedModel?: boolean; failed?: boolean }> {
+): Promise<{ text: string; failed?: boolean }> {
   const fail = (text: string) => ({ text, failed: true });
   if (intent === "identity") return { text: `I'm ${LIVE_AGENT_NAME}.` };
   if (intent === "speech")
@@ -140,8 +140,7 @@ export async function answerJarvis(
   if (!actual) return fail("I couldn't verify the effective speed. Check Settings > Persi Jarvis.");
   const speed = LIVE_AGENT_PLAN_TIER_TEXT[planTierRuns(saved.tier, actual)].label;
   return {
-    text: `${actual.label} at ${speed}.${changedModel ? " Agree again in Settings > Persi Jarvis before restarting." : ""}`,
-    changedModel,
+    text: `${actual.label} at ${speed}.`,
   };
 }
 

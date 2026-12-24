@@ -3335,7 +3335,7 @@ const completedWithoutUsage = `data: ${JSON.stringify({
 })}\n\n`;
 
 it.effect(
-  "round 4 H7: one paid turn and three checks run at once, and a reservation commits once",
+  "round 4 H7: each lane has one paid call in flight and a reservation commits once",
   () => {
     const h = harness();
     return Effect.gen(function* () {
@@ -3345,13 +3345,12 @@ it.effect(
       expect(turn).not.toBeNull();
       // A second planner call waits for the first, though the cap has room.
       expect(yield* spend.reserve("lanes", 0.1, "turn")).toBeNull();
-      // The risk check runs beside the turn whose line it judges: its own lane, three at a time.
-      for (let n = 0; n < 3; n += 1)
-        expect(yield* spend.reserve("lanes", 0.01, "check", "reviewed")).not.toBeNull();
+      // The risk check runs beside the turn whose line it judges: its own lane, one at a time.
+      expect(yield* spend.reserve("lanes", 0.01, "check", "reviewed")).not.toBeNull();
       expect(yield* spend.reserve("lanes", 0.01, "check", "reviewed")).toBeNull();
       yield* spend.commit(turn!, 0.05);
       yield* spend.commit(turn!, 0.05);
-      expect(yield* spend.spent("lanes")).toBeCloseTo(0.05 + 0.03);
+      expect(yield* spend.spent("lanes")).toBeCloseTo(0.05 + 0.01);
       expect(yield* spend.reserve("lanes", 0.1, "turn")).not.toBeNull();
     }).pipe(Effect.provide(h.socket));
   },
@@ -3499,37 +3498,22 @@ it.effect(
   },
 );
 
-it.effect("three risk checks of one session run at once and a fourth waits for a place", () => {
+it.effect("a second paid risk check beside the first is not sent and grants nothing", () => {
   const h = harness();
   return Effect.gen(function* () {
     const { json } = yield* h.client;
     yield* json("PUT", LIVE_AGENT_ROUTES.config, READY);
     const session = yield* startGrant(json);
-    const score = (upstream: Parameters<Parameters<typeof h.provider.onCall>[0]>[0], s: number) => {
-      upstream.push(delta(`{"score": ${s}}`));
-      upstream.push(completed(10, 5));
-      upstream.close();
-    };
     const ask = json("POST", LIVE_AGENT_ROUTES.decide, decideBody(session));
-    const asking = [];
-    const upstreams = [];
-    for (let n = 0; n < 3; n += 1) {
-      const arrival = h.provider.nextCall();
-      asking.push(yield* Effect.forkChild(ask));
-      upstreams.push(yield* arrival);
-    }
-    // All three are open at the provider; none was refused for another.
-    expect(h.provider.calls).toHaveLength(3);
     const arrival = h.provider.nextCall();
-    const fourth = yield* Effect.forkChild(ask);
-    score(upstreams[2]!, 0.3);
-    expect((yield* Fiber.join(asking[2]!)).body.score).toBe(0.3);
-    score(yield* arrival, 0.4);
-    expect((yield* Fiber.join(fourth)).body.score).toBe(0.4);
-    score(upstreams[0]!, 0.1);
-    score(upstreams[1]!, 0.2);
-    expect((yield* Fiber.join(asking[0]!)).body.score).toBe(0.1);
-    expect((yield* Fiber.join(asking[1]!)).body.score).toBe(0.2);
+    const first = yield* Effect.forkChild(ask);
+    const upstream = yield* arrival;
+    expect((yield* ask).body.score).toBeNull();
+    expect(h.provider.calls).toHaveLength(1);
+    upstream.push(delta('{"score": 0.3}'));
+    upstream.push(completed(10, 5));
+    upstream.close();
+    expect((yield* Fiber.join(first)).body.score).toBe(0.3);
   }).pipe(Effect.provide(h.socket));
 });
 

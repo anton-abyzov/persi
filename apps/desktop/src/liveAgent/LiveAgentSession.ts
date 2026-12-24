@@ -746,9 +746,12 @@ export class LiveAgentSessions {
     const server = this.#deps.server;
     if (!server.planChoose) return Promise.resolve({ ok: false, error: "unavailable" });
     const live = this.#live;
-    if (!live?.loop || live.probe || live.halted || live.loop.busy || live.held)
-      return server.planChoose(choice as LiveAgentPlanChoice);
-    return this.#choosePlan(live, choice as LiveAgentPlanChoice);
+    const wanted = choice as LiveAgentPlanChoice;
+    if (!live?.loop || live.probe || live.halted) return server.planChoose(wanted);
+    // A speed keeps the grant, so it is safe at any time.
+    if (wanted?.model !== undefined && (live.loop.busy || live.held))
+      return server.planChoose(wanted);
+    return this.#choosePlan(live, wanted);
   }
 
   /** Shortcuts may queue a turn after hello. Setup must also wait for the grant and native panel. */
@@ -2034,12 +2037,11 @@ export class LiveAgentSessions {
         },
         ...(this.#deps.openSettings ? { openSettings: this.#deps.openSettings } : {}),
         ...(this.#deps.appControl ? { appControl: this.#deps.appControl } : {}),
-        // The person asked for another model of the plan and heard the answer. The save ended the
-        // grant and kept the consent, so the session goes on with a new one.
-        modelChanged: () => {
-          if (this.#live !== live || live.halted) return;
-          void this.#regrant(live, async () => undefined).then(() => this.#options(live));
-        },
+        // Asked for in words: the same path as a pick in the bar, so a new model renews the grant
+        // before anything is said and the bar shows what was saved.
+        ...(this.#deps.server.planChoose
+          ? { planChoose: (choice: LiveAgentPlanChoice) => this.#choosePlan(live, choice) }
+          : {}),
         installedApp: installedMacApp,
         // The helper's platform, checked at hello: the PC's safety rules, chords, names and paths.
         // A Mac loop gets none, so every Mac reading stays as it was.

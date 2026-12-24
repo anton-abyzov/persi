@@ -860,7 +860,9 @@ export class CodexPlanClient {
       if (over) return;
       over = true;
       this.starting -= 1;
-      for (const pool of this.checks.values()) for (const lane of pool.lanes) this.refill(lane);
+      // A lane its idle limit emptied stays empty until a check or speech asks for it.
+      for (const pool of this.checks.values())
+        for (const lane of pool.lanes) if (lane.timer !== null) this.refill(lane);
     };
   }
 
@@ -1799,6 +1801,11 @@ export class CodexPlanClient {
         ? this.checkPool(session, call.model, call.system)
         : undefined;
     if (pool !== undefined) pool.running += 1;
+    /** The session closed while this check was on its way: its text is not sent. */
+    const checkEnded = () =>
+      options.check === true &&
+      session !== undefined &&
+      (pool?.closed === true || this.ended.has(session));
     try {
       await this.connect(signal);
       if (signal.aborted) throw new CodexRefused("provider_unavailable");
@@ -1809,10 +1816,8 @@ export class CodexPlanClient {
       if (signal.aborted) throw new CodexRefused("provider_unavailable");
       await this.admitLimit(signal);
       if (signal.aborted) throw new CodexRefused("provider_unavailable");
-      if (pool !== undefined) {
-        if (pool.closed) throw new CodexRefused("provider_unavailable");
-        lane = this.checkLane(session!, pool);
-      }
+      if (checkEnded()) throw new CodexRefused("provider_unavailable");
+      if (pool !== undefined) lane = this.checkLane(session!, pool);
       let thread: string;
       if (lane !== undefined && lane.ready !== null && !lane.closed) {
         thread = lane.ready;
@@ -1827,7 +1832,7 @@ export class CodexPlanClient {
         lane.tier = options.tier;
       }
       options.onThread?.(warm);
-      if (signal.aborted) throw new CodexRefused("provider_unavailable");
+      if (signal.aborted || checkEnded()) throw new CodexRefused("provider_unavailable");
       /**
        * Each agent message by id: `held` waits for its completion, `dropped` is commentary and
        * `done` has completed (its text was forwarded or dropped). Only an item that started as an

@@ -147,7 +147,10 @@ import {
   type PersiAppControl,
   type PreferenceAccess,
 } from "./jarvisPreferences.ts";
-import type { LiveAgentPlanTier } from "@specweave-studio/shared/liveAgent/planStatus";
+import type {
+  LiveAgentPlanChoice,
+  LiveAgentPlanTier,
+} from "@specweave-studio/shared/liveAgent/planStatus";
 import type { LiveAgentPlatform } from "@specweave-studio/shared/liveAgent/platform";
 import {
   LIVE_AGENT_MAX_PLACE,
@@ -371,7 +374,7 @@ export const UNSURE_TEXT = "I could not confirm that it worked. Check the screen
 export const CONFIRM_TIMEOUT_TEXT =
   "No approval came in time, so I didn't do that. Ask again when you're ready.";
 /** Shown on the waiting pill when speech arrives while an approval card is open (M3-07). */
-export const CONFIRM_SPEECH_TEXT = "Click Approve or Cancel on the card.";
+export const CONFIRM_SPEECH_TEXT = "Click Approve or Cancel in the bar.";
 /** A request that stopped after a step whose effect is unknown: never "Nothing changed yet". */
 export const UNSURE_STOP_TEXT =
   "I'm not sure the last step happened, so I stopped. Check the screen and ask again.";
@@ -636,7 +639,8 @@ interface Carry {
 export interface LoopDeps {
   readonly openSettings?: () => Promise<void>;
   readonly appControl?: PersiAppControl;
-  readonly modelChanged?: (message: string) => void;
+  /** Saves a plan choice and, for a new model, renews the grant the save ended, in one step. */
+  readonly planChoose?: (choice: LiveAgentPlanChoice) => Promise<unknown>;
   /** Exact-name lookup for a helper without the app index (`apps` capability). */
   readonly installedApp?: (name: string) => Promise<boolean>;
   /** What the helper said it offers in `hello`; nothing new is sent without it. */
@@ -2801,7 +2805,12 @@ export class LiveAgentLoop {
         reviewing = true;
         this.#state("waiting");
         const reply = await this.#deps.helper
-          .request({ op: "handoff", text: instruction, destination: "Persi · " + project })
+          .request({
+            op: "handoff",
+            text: instruction,
+            destination: "Persi · " + project,
+            ...(this.#can("inlineReview") ? { editable: false as const } : {}),
+          })
           .catch(() => null);
         reviewing = false;
         if (
@@ -2853,27 +2862,26 @@ export class LiveAgentLoop {
         this.#deps.grants.grant?.session === grant.session &&
         !task.finished &&
         !this.#stale(gen);
+      const { server } = this.#deps;
+      const choose = this.#deps.planChoose ?? server.planChoose?.bind(server);
       const reply = await answerJarvis(
         intent,
         grant,
-        this.#deps.server,
+        {
+          ...(server.planStatus ? { planStatus: server.planStatus.bind(server) } : {}),
+          ...(choose ? { planChoose: choose } : {}),
+        },
         canChange,
         this.#deps.openSettings,
       ).catch(() => ({
         text: "I couldn't verify that. Check Settings > Persi Jarvis.",
         failed: true,
-        changedModel: false,
       }));
-      try {
-        if (this.#stale(gen) || task.finished) return;
-        await this.#say(reply.failed ? "exact" : "result", reply.text, gen).catch(() => null);
-        if (this.#stale(gen) || task.finished) return;
-        this.#finish(task, reply.failed ? "failed" : "done");
-      } finally {
-        // A newer utterance can cancel speech but cannot undo a confirmed save.
-        // End only the session whose grant was revoked, even on a stale return.
-        if (reply.changedModel) this.#deps.modelChanged?.(reply.text);
-      }
+      // A newer request can cut the answer short but cannot undo a confirmed save.
+      if (this.#stale(gen) || task.finished) return;
+      await this.#say(reply.failed ? "exact" : "result", reply.text, gen).catch(() => null);
+      if (this.#stale(gen) || task.finished) return;
+      this.#finish(task, reply.failed ? "failed" : "done");
       return;
     }
     const assistantIntent = final && !split ? this.#jarvisAssistantIntent(instruction) : null;
@@ -4626,8 +4634,7 @@ export class LiveAgentLoop {
     let observed = first;
     for (;;) {
       if (this.#stale(gen) || task.finished) return;
-      if (this.#deps.now() >= taskDeadline(task))
-        return this.#stopShort(task, "time_limit");
+      if (this.#deps.now() >= taskDeadline(task)) return this.#stopShort(task, "time_limit");
       if (task.turns >= LIVE_AGENT_HARD_TURNS) return this.#stopShort(task, "turn_limit");
       const next = await this.#turn(task, gen, observed);
       if (next === "end") return;
@@ -5758,8 +5765,7 @@ export class LiveAgentLoop {
    * keeps drawing progress never uses up the request's looks.
    */
   async #pause(task: Task, turn: Turn, gen: number, ms: number): Promise<void> {
-    const sleep = (time: number) =>
-      new Promise<void>((resolve) => this.#deps.after(time, resolve));
+    const sleep = (time: number) => new Promise<void>((resolve) => this.#deps.after(time, resolve));
     if (!turn.planned || task.waits >= EARLY_WAITS || ms <= WAIT_FLOOR_MS) return sleep(ms);
     const until = this.#deps.now() + ms;
     await sleep(WAIT_FLOOR_MS);
@@ -5775,7 +5781,10 @@ export class LiveAgentLoop {
       .catch(() => null);
     if (this.#stale(gen) || task.finished) return;
     const rest = until - this.#deps.now();
-    if (rest > 0) await sleep(reply && !("error" in reply) && reply.changed ? Math.min(rest, WAIT_SETTLE_MS) : rest);
+    if (rest > 0)
+      await sleep(
+        reply && !("error" in reply) && reply.changed ? Math.min(rest, WAIT_SETTLE_MS) : rest,
+      );
   }
 
   /**
@@ -6115,9 +6124,7 @@ export class LiveAgentLoop {
       allowedInMode(line, this.#mode).admit
     ) {
       const aimed = targetOf(line.command, turn.obs);
-      const target = aimed?.element
-        ? { role: aimed.element.role, name: aimed.element.name }
-        : null;
+      const target = aimed?.element ? { role: aimed.element.role, name: aimed.element.name } : null;
       // Read again with the live focus before the step runs (`#command`): this only keeps a
       // needless check out of the queue the needed ones wait in.
       const settled =
@@ -6181,8 +6188,7 @@ export class LiveAgentLoop {
     const timing = task.turnsMs.at(-1);
     const lanes = grant.provider === "codex-plan" && grant.decider === "planner" ? DECIDE_LANES : 1;
     const lane = this.#decideNext++ % lanes;
-    const asked = this.#decideLanes[lane]!
-      .catch(() => undefined)
+    const asked = this.#decideLanes[lane]!.catch(() => undefined)
       .then(async () => {
         if (signal.aborted || !this.#inScope(turn.obs.app.bundleId)) return null;
         const startedAt = this.#deps.now();
