@@ -70,4 +70,26 @@ class ShellSummariesCacheTest {
         assertEquals(ShellSummaries.build(listOf(a), now = later).recentThreads.single().state, state(later))
         assertNotEquals(CanonicalState.Paused, state(later))
     }
+
+    @Test fun recentsLeaveOutCoordinatorWorkersThatTheProjectStillLists() {
+        val worker = TestData.thread(id = "thr_worker").let {
+            it.copy(lineage = it.lineage.copy(parentThreadId = "project-coordinator:proj_1", relationshipToParent = com.specwithcode.wire.LineageRelationship.Subagent))
+        }
+        val a = ShellSummaries.Machine("env-a", "Mac Studio", online = true, snapshot = TestData.shell(threads = listOf(TestData.thread(id = "thr_1"), worker)))
+        val output = ShellSummaries.build(listOf(a), now = now)
+        assertEquals(listOf("thr_1"), output.recentThreads.map { it.ref.threadId })
+        val listed = output.threadsByProject.values.flatten().map { it.ref.threadId to it.isCoordinatorWorker }.toSet()
+        assertEquals(setOf("thr_1" to false, "thr_worker" to true), listed)
+    }
+
+    @Test fun rowsCarryTheirMachinesColour() {
+        val a = machine("env-a", "Mac Studio", 2)
+        val b = machine("env-b", "MacBook", 1)
+        val colors = mapOf("env-a" to com.specwithcode.wire.MachineColor.Teal, "env-b" to com.specwithcode.wire.MachineColor.Orange)
+        val rows = ShellSummaries.build(listOf(a, b), now = now, colors = colors).recentThreads
+        val moved = rows.first { it.ref == ThreadRef("env-a", "thr_1") }
+        // It lives on env-a and runs on env-b.
+        assertEquals(com.specwithcode.wire.MachineColor.Teal, moved.placement.ownerColor)
+        assertEquals(com.specwithcode.wire.MachineColor.Orange, moved.placement.runsOnColor)
+    }
 }
