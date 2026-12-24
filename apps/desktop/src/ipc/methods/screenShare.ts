@@ -869,15 +869,13 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
 
   // A temporarily unavailable login keychain must not strand a previously enabled host.
   if (!store.storeHealthy) {
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        const timer = setInterval(() => {
+    yield* Effect.forkScoped(
+      Effect.gen(function* () {
+        while (!store.storeHealthy) {
+          yield* Effect.sleep("30 seconds");
           if (store.retryRead()) host.publishStatus();
-          if (store.storeHealthy) clearInterval(timer);
-        }, 30_000);
-        return timer;
+        }
       }),
-      (timer) => Effect.sync(() => clearInterval(timer)),
     );
   }
 
