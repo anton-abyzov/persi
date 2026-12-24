@@ -265,16 +265,14 @@ function agentReader(
   };
 }
 
-export function ThreadsPane({
-  findRef,
-  threads: allThreads,
-  query,
-  onQueryChange: setQuery,
-  findOpen,
-  onFindOpenChange,
-  bar,
-  ...props
-}: {
+/** A copy of `record` without `key`: the React Compiler skips a component that destructures one out. */
+function withoutKey<V>(record: Readonly<Record<string, V>>, key: string): Record<string, V> {
+  const rest = { ...record };
+  delete rest[key];
+  return rest;
+}
+
+export function ThreadsPane(props: {
   environmentId: EnvironmentId;
   /** The project whose list this is; its machine filter is remembered under it. */
   projectId: string;
@@ -355,6 +353,16 @@ export function ThreadsPane({
       }
     | undefined;
 }) {
+  // Not a rest parameter: the React Compiler takes a call on one for a change to it.
+  const {
+    findRef,
+    threads: allThreads,
+    query,
+    onQueryChange: setQuery,
+    findOpen,
+    onFindOpenChange,
+    bar,
+  } = props;
   const entriesByEnvironment = useProviderEntriesByEnvironment();
   const router = useRouter();
   const say = paneWords(props.personal);
@@ -486,7 +494,7 @@ export function ThreadsPane({
       : null;
   const setMachineFilter = (machineId: string | null) =>
     setMachineFilters((current) => {
-      const { [filterKey]: _dropped, ...rest } = current;
+      const rest = withoutKey(current, filterKey);
       return machineId === null ? rest : { ...rest, [filterKey]: machineId };
     });
   // Once every host has answered, a machine with no thread left lets the filter go for
@@ -494,10 +502,7 @@ export function ThreadsPane({
   const staleFilter = storedFilter !== null && machineFilter === null && props.threadsLoaded;
   useEffect(() => {
     if (!staleFilter) return;
-    setMachineFilters((current) => {
-      const { [filterKey]: _dropped, ...rest } = current;
-      return rest;
-    });
+    setMachineFilters((current) => withoutKey(current, filterKey));
   }, [staleFilter, filterKey]);
   const [paneFilters, setPaneFilters] = useLocalStorage<StoredPaneFilters, StoredPaneFilters>(
     PANE_FILTERS_STORAGE_KEY,
@@ -507,8 +512,8 @@ export function ThreadsPane({
   const storedPaneFilters = paneFilters[filterKey] ?? NO_PANE_FILTERS;
   const updatePaneFilters = (change: Partial<(typeof paneFilters)[string]>) =>
     setPaneFilters((current) => {
-      const { [filterKey]: previous = NO_PANE_FILTERS, ...rest } = current;
-      const next = { ...previous, ...change };
+      const next = { ...(current[filterKey] ?? NO_PANE_FILTERS), ...change };
+      const rest = withoutKey(current, filterKey);
       return next.agent === null && !next.openPullRequest ? rest : { ...rest, [filterKey]: next };
     });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -571,11 +576,14 @@ export function ThreadsPane({
     updatePaneFilters({ agent: null });
   }, [staleAgent, filterKey]);
   const openPullRequestOnly = storedPaneFilters.openPullRequest;
-  const filters = {
-    machine: machineFilter,
-    agent: agentFilter,
-    openPullRequest: openPullRequestOnly,
-  };
+  const filters = useMemo(
+    () => ({
+      machine: machineFilter,
+      agent: agentFilter,
+      openPullRequest: openPullRequestOnly,
+    }),
+    [machineFilter, agentFilter, openPullRequestOnly],
+  );
   const machineRow = machineChoices(machineOptions, allFacts, filters, primaryEnvironmentId);
   const agentRow = agentChoices(allFacts, filters);
   const offerAgents = agentRow.length > 1 || agentFilter !== null;
@@ -747,22 +755,26 @@ export function ThreadsPane({
     props.waitingRemoteWorkers,
     props.unattended,
     threadFacts,
-    machineFilter,
-    agentFilter,
-    openPullRequestOnly,
+    filters,
   ]);
-  const shownGroups = anyFilter
-    ? groups.map((entry) => ({
-        ...entry,
-        threads: entry.threads.filter((thread) => {
-          const facts = threadFacts.get(`${thread.environmentId}:${thread.id}`);
-          return facts !== undefined && threadMatchesPaneFilters(facts, filters);
-        }),
-      }))
-    : groups;
+  const shownGroups = useMemo(
+    () =>
+      anyFilter
+        ? groups.map((entry) => ({
+            ...entry,
+            threads: entry.threads.filter((thread) => {
+              const facts = threadFacts.get(threadKeyOf(thread));
+              return facts !== undefined && threadMatchesPaneFilters(facts, filters);
+            }),
+          }))
+        : groups,
+    [anyFilter, groups, threadFacts, filters],
+  );
   const matches = shownGroups.reduce((sum, group) => sum + group.threads.length, 0);
-  const finishedGroupThreads =
-    shownGroups.find((entry) => entry.group === "Finished")?.threads ?? [];
+  const finishedGroupThreads = useMemo(
+    () => shownGroups.find((entry) => entry.group === "Finished")?.threads ?? [],
+    [shownGroups],
+  );
   const idleTriageAvailability = useMemo(() => {
     if (finishedGroupThreads.length <= 1) return { ready: 0, unverified: 0 };
     let ready = 0;
