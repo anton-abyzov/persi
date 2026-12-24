@@ -1105,6 +1105,7 @@ describe("QuestionMarkdown", () => {
   it("keeps each line of a question card on its own line", () => {
     const html = renderToStaticMarkup(
       <QuestionMarkdown
+        cwd="/tmp/project"
         text={"Site: https://terminaltrove.com\nAmount: Unknown\nPayee: Unknown"}
       />,
     );
