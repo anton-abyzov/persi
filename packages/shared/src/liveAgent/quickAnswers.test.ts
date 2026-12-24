@@ -1,7 +1,7 @@
 // @effect-diagnostics globalDate:off -- Test fixtures format a fixed clock.
 import { describe, expect, it } from "vite-plus/test";
 
-import { frontAppAnswer, quickAnswer } from "./quickAnswers.ts";
+import { couldBeMicCheck, frontAppAnswer, quickAnswer } from "./quickAnswers.ts";
 
 const now = new Date(2026, 11, 17, 14, 5, 0);
 const answer = (text: string) => quickAnswer(text, now);
@@ -23,14 +23,25 @@ describe("quick answers", () => {
     for (const text of [
       "Can you hear me?",
       "can you hear me now",
+      "Hey Persi, could you hear me right now?",
+      "Please tell me is the mic working?",
+      "Would you hear me, please?",
       "Hey Persi, do you hear me?",
       "do you hear me",
       "is the mic working",
       "Is the microphone on?",
       "are you there",
       "Are you listening?",
-    ])
+    ]) {
       expect(answer(text), text).toEqual({ kind: "hearing", text: "Yes, I can hear you." });
+      // Native partials can end anywhere, including inside a word or courtesy phrase.
+      for (let i = 1; i <= text.length; i++) {
+        const partial = text.slice(0, i);
+        expect(couldBeMicCheck(partial), partial).toBe(true);
+      }
+    }
+    expect(couldBeMicCheck("Can you hear the video")).toBe(false);
+    expect(couldBeMicCheck("Is the mic app open")).toBe(false);
     for (const text of [
       "hear me",
       "please hear me",

@@ -315,6 +315,8 @@ it("saves a single-app selection once and keeps it selected if the app closes", 
     { shareableApps },
   );
   await toReview();
+  expect(buttons("Keep the mic on")).toHaveLength(1);
+  expect(text()).toContain("The mic stays on between requests.");
   const picker = () => tree.root.find((el) => String(el.type) === "share-picker");
   expect(text()).toContain("What leaves this Mac: Whole screen");
   await act(async () => picker().props.onOpenChange(true));
@@ -327,7 +329,7 @@ it("saves a single-app selection once and keeps it selected if the app closes", 
   expect(text()).toContain("Safari isn't open right now.");
   // The agreement was for the whole screen: one app is agreed to again before any start.
   expect(await bridge.getConfig()).toMatchObject({ value: { share, consent: null } });
-  expect(buttons("Agree and listen once")).toHaveLength(1);
+  expect(buttons("Agree and keep the mic on")).toHaveLength(1);
   expect(bridge.start).not.toHaveBeenCalled();
 });
 
@@ -349,7 +351,7 @@ it("never saves an agreement for a sharing choice that changed while the page wa
     await bridge.saveConfig({ share: safari });
     return before;
   });
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(bridge.saveConfig).toHaveBeenLastCalledWith({
     expectedVersion: expect.any(Number),
     consent: {
@@ -477,7 +479,7 @@ it("names a screen owner on Access and Review and keeps Start off until a fresh 
   expect(tree.root.findAllByProps({ role: "alert" })).toHaveLength(1);
   expect(buttons("Agree and start with typing")[0]!.props.disabled).toBe(true);
   await click("Check again");
-  expect(buttons("Agree and listen once")[0]!.props.disabled).toBe(false);
+  expect(buttons("Agree and keep the mic on")[0]!.props.disabled).toBe(false);
   expect(bridge.start).not.toHaveBeenCalled();
   expect(bridge.permissionAction).not.toHaveBeenCalled();
 });
@@ -559,7 +561,7 @@ it("never preselects a paid model, saves only a listed one with its price and wa
   expect(text()).toContain("Uses the same OpenAI key");
   expect(text()).not.toContain("Manage OpenAI key");
   expect(bridge.start).not.toHaveBeenCalled();
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(bridge.saveConfig).toHaveBeenLastCalledWith({
     expectedVersion: expect.any(Number),
     consent: {
@@ -604,7 +606,7 @@ it("does not arm the mic if speech access changed since review", async () => {
   await focus();
   expect(voice()).toBe("Speech to text on this Mac. Replies spoken with your Mac voice.");
   bridge.permissions.mockResolvedValueOnce(denied);
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(bridge.start).not.toHaveBeenCalled();
   expect(text()).toContain("Speech Recognition access changed");
   await click("Agree and start with typing");
@@ -614,11 +616,14 @@ it("does not arm the mic if speech access changed since review", async () => {
 it("shows lost microphone access before consent and lets the person retry once", async () => {
   const { bridge, click, report, toReview, events } = await mount(chosen);
   await toReview();
-  expect(text()).toContain("8 seconds without speech");
+  expect(text()).toContain("The mic stays on between requests.");
+  expect(text()).toContain("click the mic, press Esc");
+  expect(text()).toContain("2 minutes of inactivity");
+  expect(bridge.start).not.toHaveBeenCalled();
   bridge.permissions.mockResolvedValueOnce(
     ok({ ...report, permissions: { ...report.permissions, microphone: "denied" as const } }),
   );
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(bridge.start).not.toHaveBeenCalled();
   expect(bridge.saveConfig).not.toHaveBeenCalledWith(
     expect.objectContaining({ consent: expect.anything() }),
@@ -628,7 +633,7 @@ it("shows lost microphone access before consent and lets the person retry once",
     events.dispatchEvent(new Event("focus"));
   });
   expect(text()).not.toContain("Microphone access changed");
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(bridge.start).toHaveBeenCalledExactlyOnceWith({ listen: true });
 });
 
@@ -638,7 +643,7 @@ it("names lost voice access on the summary only, and drops it after leaving", as
   bridge.permissions.mockResolvedValue(
     ok({ ...report, permissions: { ...report.permissions, microphone: "denied" as const } }),
   );
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(text()).toContain("Microphone access changed");
   await click("More options");
   expect(text()).toContain("Spending limit");
@@ -659,7 +664,7 @@ it("offers the matching System Settings pane for lost voice access and keeps the
   });
   bridge.permissions.mockResolvedValue(denied);
   bridge.permissionAction.mockResolvedValue(denied);
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(text()).toContain("Speech Recognition access changed");
   await click("Open System Settings");
   expect(bridge.permissionAction).toHaveBeenCalledExactlyOnceWith("speech", "openPane");
@@ -675,7 +680,7 @@ it("names an administrator block on lost microphone access without a settings bu
   bridge.permissions.mockResolvedValue(
     ok({ ...report, permissions: { ...report.permissions, microphone: "restricted" as const } }),
   );
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(text()).toContain("administrator restricts it");
   expect(
     tree.root.findAllByProps({ role: "alert" }).flatMap((el) => el.findAllByType("button")),
@@ -696,7 +701,7 @@ it("counts Speech Recognition as met when the local model needs none, and arms t
     "Speech to text on this Mac. Replies spoken with your Mac voice.",
   );
   expect(text()).not.toContain("Speech Recognition");
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(bridge.start).toHaveBeenCalledWith({ listen: true });
 });
 
@@ -715,7 +720,7 @@ it("arms the mic for OpenAI speech without Speech Recognition, which is only its
   bridge.permissions.mockResolvedValue(denied);
   bridge.permissionAction.mockResolvedValue(denied);
   await toReview();
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(text()).not.toContain("Speech Recognition access changed");
   expect(bridge.start).toHaveBeenCalledExactlyOnceWith({ listen: true });
 });
@@ -734,7 +739,7 @@ it("keeps Speech Recognition required for OpenAI speech with an older helper (M3
   bridge.permissions.mockResolvedValue(denied);
   bridge.permissionAction.mockResolvedValue(denied);
   await toReview();
-  expect(buttons("Agree and listen once")).toHaveLength(0);
+  expect(buttons("Agree and keep the mic on")).toHaveLength(0);
   await click("Agree and start with typing");
   expect(bridge.start).toHaveBeenCalledExactlyOnceWith({ listen: false });
 });
@@ -758,7 +763,7 @@ it("keeps Speech Recognition required for OpenAI speech without a saved key (M3-
   bridge.permissionAction.mockResolvedValue(denied);
   await toReview();
   expect(text()).not.toContain("Speech to text on this Mac.");
-  expect(buttons("Agree and listen once")).toHaveLength(0);
+  expect(buttons("Agree and keep the mic on")).toHaveLength(0);
   await click("Agree and start with typing");
   expect(bridge.start).toHaveBeenCalledExactlyOnceWith({ listen: false });
 });
@@ -851,7 +856,7 @@ it("will not approve a different model saved during review", async () => {
   const { bridge, click, toReview } = await mount(chosen);
   await toReview();
   bridge.getConfig.mockResolvedValueOnce(ok({ ...LIVE_AGENT_DEFAULT_CONFIG, version: 12 }));
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(bridge.start).not.toHaveBeenCalled();
   expect(bridge.saveConfig).not.toHaveBeenCalled();
 });
@@ -1249,7 +1254,7 @@ it("explains a decision model refusal after consent without starting a session",
   bridge.status.mockResolvedValueOnce(
     ok<LiveAgentStatus>({ ...status.value, ready: false, reason: "no_decision_key" }),
   );
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(text()).toContain("check setup");
   expect(bridge.start).not.toHaveBeenCalled();
 });
@@ -1329,7 +1334,7 @@ it("keeps setup safe across a rebind, a lost shortcut and the final review", asy
   expect(bridge.permissionAction).not.toHaveBeenCalled();
   expect(testShortcut).toHaveBeenCalledOnce();
   expect(release).not.toHaveBeenCalled();
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(bridge.start).toHaveBeenCalledOnce();
   expect(bridge.start).toHaveBeenCalledWith({ listen: true });
 });
@@ -1780,7 +1785,7 @@ it("binds a Claude choice to the checked key and version without sending a scree
   const key = tree.root.findByType(Input);
   await editField(key, "synthetic-session");
   expect(disabledButton("List Claude models")).toBe(true);
-  const apiKey = "sk-ant-api03-synthetic-example";
+  const apiKey = "sk-ant-api03-test";
   await editField(key, apiKey);
   const prices = { inputPerM: 0.1, outputPerM: 0.5 };
   const models = [
@@ -2004,8 +2009,9 @@ it("names the safety check in plain words, changes it in place and blocks a miss
   expect(text()).toContain("Jev is set up in the Persi app");
   await click("Done");
   expect(
-    tree.root.findAllByType("button").find((el) => el.children.includes("Agree and listen once"))
-      ?.props.disabled,
+    tree.root
+      .findAllByType("button")
+      .find((el) => el.children.includes("Agree and keep the mic on"))?.props.disabled,
   ).toBe(true);
   expect(bridge.start).not.toHaveBeenCalled();
 });
@@ -2120,8 +2126,9 @@ it("names revoked access after voice options and opens only the affected pane", 
   await click("Done");
   expect(text()).toContain("Screen Recording");
   expect(
-    tree.root.findAllByType("button").find((el) => el.children.includes("Agree and listen once"))
-      ?.props.disabled,
+    tree.root
+      .findAllByType("button")
+      .find((el) => el.children.includes("Agree and keep the mic on"))?.props.disabled,
   ).toBe(true);
   await click("Open System Settings");
   expect(bridge.permissionAction).toHaveBeenCalledExactlyOnceWith("screen", "openPane");
@@ -2141,7 +2148,7 @@ it("rechecks on review entry after a failed voice read, then queues focus while 
   bridge.permissions.mockReturnValueOnce(delayed.promise);
   await click("Continue");
   const start = () =>
-    (buttons("Agree and listen once")[0] ?? buttons("Agree and start with typing")[0])!.props
+    (buttons("Agree and keep the mic on")[0] ?? buttons("Agree and start with typing")[0])!.props
       .disabled;
   expect(start()).toBe(true);
   expect(text()).toContain("Checking access");
@@ -2171,7 +2178,7 @@ it("refuses consent and start if access is revoked after the last check, then re
       permissions: { ...report.permissions, screen: "denied" },
     }),
   );
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(text()).toContain("Screen Recording");
   expect(bridge.start).not.toHaveBeenCalled();
   expect(bridge.saveConfig).not.toHaveBeenCalled();
@@ -2179,7 +2186,7 @@ it("refuses consent and start if access is revoked after the last check, then re
     events.dispatchEvent(new Event("focus"));
   });
   expect(text()).not.toContain("Screen Recording");
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(bridge.start).toHaveBeenCalledOnce();
 });
 
@@ -2805,11 +2812,11 @@ it("opens a finished setup whose consent was cleared on the last page with one l
   expect(text()).toContain("Ready when you are");
   expect(
     tree.root.findByProps({ "data-slot": "hands-footer" }).findAllByType("button").map(textOf),
-  ).toEqual(["Agree and listen once"]);
+  ).toEqual(["Agree and keep the mic on"]);
   // Nothing was agreed or started for the person: only the button does that.
   expect(bridge.saveConfig).not.toHaveBeenCalled();
   expect(bridge.start).not.toHaveBeenCalled();
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(bridge.saveConfig).toHaveBeenCalledExactlyOnceWith({
     expectedVersion: expect.any(Number),
     consent: {
@@ -2837,7 +2844,7 @@ it("keeps a screen-only agreement separate from microphone audio even with the s
   expect(text()).not.toContain("Speech to text on this Mac.");
   expect(bridge.saveConfig).not.toHaveBeenCalled();
   expect(bridge.start).not.toHaveBeenCalled();
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(bridge.saveConfig).toHaveBeenCalledExactlyOnceWith({
     expectedVersion: expect.any(Number),
     consent: {
@@ -2905,7 +2912,7 @@ it("asks for a GPT-Live agreement that names its audio, its price and the replie
   expect(text()).toContain("$0.05 a minute while the session is open");
   expect(text()).not.toContain("$0.017");
   expect(text()).not.toContain("does not cover transcription");
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(bridge.saveConfig).toHaveBeenCalledExactlyOnceWith({
     expectedVersion: expect.any(Number),
     consent: {
@@ -2963,7 +2970,7 @@ it("asks for a ChatGPT voice agreement that names its own recipient, and never o
   expect(text()).toContain("Persi uses whichever ChatGPT account Codex is signed in to.");
   expect(text()).toContain("Uses your ChatGPT plan's voice allowance, not an API key.");
   expect(text()).not.toMatch(/\$0\.0|does not cover transcription|GPT-Live/);
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(bridge.saveConfig).toHaveBeenCalledExactlyOnceWith({
     expectedVersion: expect.any(Number),
     consent: {
@@ -3021,7 +3028,7 @@ it("asks only to agree again when the consent text changed since the person agre
   expect(tree.root.findAllByProps({ "data-resume-reason": "consent_required" })).toHaveLength(1);
   expect(bridge.saveConfig).not.toHaveBeenCalled();
   expect(bridge.start).not.toHaveBeenCalled();
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(bridge.saveConfig).toHaveBeenCalledExactlyOnceWith({
     expectedVersion: expect.any(Number),
     consent: {
@@ -3148,7 +3155,7 @@ it("goes from the resumed model page straight to the last page, without access o
   await act(async () => opener("change-model").props.onClick());
   await click("Back");
   expect(text()).toContain("Ready when you are");
-  await click("Agree and listen once");
+  await click("Agree and keep the mic on");
   expect(bridge.saveConfig).toHaveBeenLastCalledWith({
     expectedVersion: expect.any(Number),
     consent: {
@@ -3291,6 +3298,7 @@ it("keeps the Microphone row as Allowed after macOS grants it on the welcome pag
   bridge.permissions.mockResolvedValue(voice("missing", "missing"));
   await click("Try the mic");
   expect(status("microphone")).toBe("ask");
+  expect(text()).toContain("stays on between requests");
   expect(status("speech")).toBe("ask");
   // The macOS prompt was answered with Allow: the row turns to Allowed and stays listed.
   bridge.permissionAction.mockResolvedValueOnce(voice("granted", "missing"));
@@ -3298,6 +3306,8 @@ it("keeps the Microphone row as Allowed after macOS grants it on the welcome pag
   await click("Allow");
   expect(bridge.permissionAction).toHaveBeenCalledWith("microphone", "request");
   expect(status("microphone")).toBe("allowed");
+  expect(text()).toContain("Off now.");
+  expect(text()).toContain("stays on between requests");
   expect(status("speech")).toBe("ask");
   // Both allowed: neither row leaves.
   bridge.permissionAction.mockResolvedValueOnce(voice("granted", "granted"));

@@ -7,7 +7,10 @@ import { Tick } from "./AskPersiAccess";
 import type { VoiceRow } from "./askPersiVoiceRows";
 
 const TEXT = {
-  microphone: ["Microphone", "Listen once after setup or when you press your shortcut."],
+  microphone: [
+    "Microphone",
+    "Try the mic here. When you start with voice, it stays on between requests. Click the mic to turn it off.",
+  ],
   speech: ["Speech Recognition", "Use Apple speech recognition for local requests and backup."],
 } as const;
 
@@ -68,7 +71,9 @@ export function VoiceAccessRow({
             : status === "ask" && revoked
               ? tx("This was allowed and is off now. Allow it again to talk.")
               : status === "allowed" && row.name === "microphone"
-                ? tx("Off now. It listens only while you try the mic or after your shortcut.")
+                ? tx(
+                    "Off now. With voice on, the mic stays on between requests. Click the mic to turn it off.",
+                  )
                 : tx(purpose);
   return (
     <div
