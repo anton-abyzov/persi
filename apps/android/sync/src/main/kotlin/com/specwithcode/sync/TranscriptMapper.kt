@@ -79,19 +79,23 @@ object TranscriptMapper {
             val record = messages[id]
             val note = notification ?: record?.notification
             val agent = user?.createdBy == ActorKind.Agent || record?.createdBy == ActorKind.Agent
-            val frame = if (id != null && peer(id)) {
+            val peerRow = id != null && peer(id)
+            val frame = if (peerRow) {
                 user?.text?.takeIf { it.isNotBlank() } ?: record?.text?.takeIf { it.isNotBlank() }
             } else null
+            // A peer row shows only what its whole frame proposes; anything else is hidden, as on
+            // iPhone. An empty receipt reads as hidden.
+            val hiddenPeer = peerRow && (frame == null || !TranscriptFolding.isPeerFrame(frame.trim()))
             val reply = (item.content as? TurnItem.Content.AssistantMessageContent)?.value?.takeIf { it.attachments.isNullOrEmpty() }
             val status = reply?.takeIf { !it.streaming && TranscriptFolding.routineStatus(it.text.trim()) }
             val wake = user != null && wakes.any { user.messageId.startsWith(it) }
-            val receipt = frame ?: status?.text ?: note?.summary ?: user?.takeIf {
+            val receipt = if (hiddenPeer) "" else frame ?: status?.text ?: note?.summary ?: user?.takeIf {
                 internal(it.messageId, it.createdBy) || (record != null && internal(record.id, record.createdBy))
             }?.text
             TranscriptRow(row.id, withheld(placed(kind, row.visibility), row), receipt,
                 workerMessage = (id != null && peer(id)) || agent,
                 routedWords = (kind as? TranscriptRow.Kind.User)?.text?.takeIf { user != null && it != user.text },
-                receiptFailure = when (note?.outcome) {
+                receiptFailure = if (hiddenPeer) null else when (note?.outcome) {
                     NotificationOutcome.Failed -> "failed"
                     NotificationOutcome.Cancelled -> "stopped"
                     else -> null

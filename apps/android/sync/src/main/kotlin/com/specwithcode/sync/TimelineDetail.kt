@@ -93,7 +93,7 @@ object TranscriptFolding {
         return null
     }
 
-    private fun isPeerFrame(text: String) = text.startsWith("Message from ") && text.contains("'s coordinator (") &&
+    internal fun isPeerFrame(text: String) = text.startsWith("Message from ") && text.contains("'s coordinator (") &&
         text.lineSequence().first().contains("This is another agent's report")
 
     /**
@@ -393,7 +393,8 @@ object TranscriptFolding {
         get() = when (val step = kind) {
             is Kind.Subagent -> true
             is Kind.Tool -> step.symbol == "pencil" ||
-                (step.symbol == "wrench.and.screwdriver" && step.detail?.removePrefix(ToolPresentation.TOOL_LINE_PREFIX) in visibleTools)
+                (step.symbol == "wrench.and.screwdriver" && step.detail?.takeIf { it.startsWith(ToolPresentation.TOOL_LINE_PREFIX) }
+                    ?.removePrefix(ToolPresentation.TOOL_LINE_PREFIX) in visibleTools)
             else -> false
         }
     private val TranscriptRow.isReasoning: Boolean get() = kind is Kind.Reasoning
