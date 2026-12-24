@@ -719,6 +719,11 @@ class LiveEngineTest {
 
     @Test
     fun anEndedClerkSessionAsksToSignInInsteadOfPairingAgain() = runBlocking {
+        // The account lists the machine at its Connect address, so the launch refresh keeps it
+        // whenever it runs. An empty list from a signed-in account removes a machine reached only
+        // through Connect, as on the iPhone, which raced the first look below.
+        listConnectMachines = true
+        listedRoute = connectRoute
         val account = FakeAccount()
         val (live, model) = start(direct = false, viaConnect = true, account = account)
         // Signed in at launch; the relay is not reachable yet, so the machine keeps retrying.
