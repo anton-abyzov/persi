@@ -181,6 +181,8 @@ internal fun ThreadRow(
     modifier: Modifier,
     indent: Boolean = false,
     tagPrefix: String = "thread.row",
+    /** The colour of the machine the second line starts with, when it names one. */
+    machineColor: com.specwithcode.wire.MachineColor? = null,
 ) {
     val colors = Weave.colors
     val status = thread.statusLabel()
@@ -213,7 +215,10 @@ internal fun ThreadRow(
             )
             val second = listOfNotNull(if (showProject) thread.projectTitle else null, thread.preview).joinToString(" · ")
             if (second.isNotEmpty()) {
-                Text(second, style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (machineColor != null) com.specwithcode.android.ui.machines.MachineSwatch(machineColor, Modifier.padding(end = WeaveSpacing.s1))
+                    Text(second, style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         // Every row shows its state's word, as the desktop does, so a Finished or Planned thread is never blank.
@@ -232,13 +237,14 @@ internal fun ActionThreadRow(
     showProject: Boolean,
     indent: Boolean = false,
     tagPrefix: String = "thread.row",
+    machineColor: com.specwithcode.wire.MachineColor? = null,
     onOpen: () -> Unit,
 ) {
     if (host == null) {
-        ThreadRow(thread, showProject, Modifier.combinedClickableButton(onOpen), indent, tagPrefix)
+        ThreadRow(thread, showProject, Modifier.combinedClickableButton(onOpen), indent, tagPrefix, machineColor)
     } else {
         ThreadRowActions(thread, host, onOpen, "$tagPrefix.${thread.ref.threadId}") { modifier ->
-            ThreadRow(thread, showProject, modifier, indent, tagPrefix)
+            ThreadRow(thread, showProject, modifier, indent, tagPrefix, machineColor)
         }
     }
 }

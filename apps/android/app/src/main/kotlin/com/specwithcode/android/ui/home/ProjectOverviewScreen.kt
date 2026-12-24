@@ -261,7 +261,11 @@ private fun FoldLine(
 private fun OverviewRow(thread: ThreadSummary, host: RowActionHost?, showsMachine: Boolean, onOpen: () -> Unit) {
     val note = thread.overviewNote(showsMachine)
     val shown = thread.copy(preview = listOfNotNull(note, thread.age()).joinToString(" · ").ifEmpty { null })
-    ActionThreadRow(shown, host, showProject = false, tagPrefix = "overview.thread", onOpen = onOpen)
+    val namesMachine = showsMachine || thread.placement.runsOn != null || thread.isUnknown
+    ActionThreadRow(
+        shown, host, showProject = false, tagPrefix = "overview.thread",
+        machineColor = if (namesMachine) thread.placement.ownerColor else null, onOpen = onOpen,
+    )
 }
 
 @Composable

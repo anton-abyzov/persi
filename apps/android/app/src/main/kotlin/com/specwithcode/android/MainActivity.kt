@@ -11,12 +11,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.core.content.edit
+import android.widget.Toast
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalUriHandler
+import com.specwithcode.android.ui.components.SafeUriHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.specwithcode.android.app.AppSessionHolder
 import com.specwithcode.android.app.AppViewModel
+import com.specwithcode.android.app.ComposerDraftStore
 import com.specwithcode.android.app.DeviceLabel
 import com.specwithcode.android.app.SettingsHandoffJournal
 import com.specwithcode.android.app.ConnectSignIn
@@ -30,6 +36,7 @@ import com.specwithcode.android.app.secure.KeystoreDpopKeyStore
 import com.specwithcode.android.app.secure.KeystoreSecretBox
 import com.specwithcode.android.app.secure.SecureValues
 import com.specwithcode.android.push.AgentAlerts
+import com.specwithcode.android.push.AlertSync
 import com.specwithcode.android.push.FirebasePush
 import com.specwithcode.android.push.ForegroundThread
 import com.specwithcode.sync.ConnectDevice
@@ -40,6 +47,7 @@ import com.specwithcode.transport.ConnectConfig
 import com.specwithcode.transport.CredentialStore
 import com.specwithcode.transport.MachineHttp
 import com.specwithcode.transport.MachineRegistry
+import com.specwithcode.transport.PhoneUserAgent
 import com.specwithcode.transport.phoneIdentityHint
 import java.io.File
 import java.util.UUID
@@ -65,6 +73,9 @@ class AppGraph(context: Context) {
         Thread({ runCatching { secureValues.warm() } }, "secure-warmup").start()
     }
     val registry = MachineRegistry(File(appContext.filesDir, "machines.json"))
+
+    /** Unsent chat text, kept out of backups as it can hold pasted secrets. */
+    val draftStore = ComposerDraftStore(File(appContext.noBackupFilesDir, "composer-drafts.json"))
 
     val connectConfig: ConnectConfig = ConnectConfig.resolve(
         BuildConfig.CONNECT_PUBLISHABLE_KEY,
@@ -113,7 +124,13 @@ class AppGraph(context: Context) {
                     phoneIdentity = phoneIdentity(appContext),
                 ),
                 subjects = PrefsSubjectStore(appContext),
-                onSignedOut = { AgentAlerts.clearAll(appContext) },
+                flags = com.specwithcode.android.app.connect.PrefsConnectFlagStore(appContext),
+                onSignedOut = {
+                    AgentAlerts.clearAll(appContext)
+                    // Also with no screen open (this phone removed while in the background); an open
+                    // app forgets the drafts in memory when the session ends.
+                    draftStore.save(emptyMap())
+                },
             ),
         )
     }
@@ -123,6 +140,9 @@ class AppGraph(context: Context) {
 
     /** Retries dropped connections when the network changes. */
     val network = ConnectivityWatcher(appContext) { sessions.current.model.engine.networkChanged() }
+
+    /** Clears alerts of threads opened, answered, resolved or no longer waiting. */
+    val alerts = AlertSync(appContext, sessions.session)
 
     /** The signed-in account's id, in the `connect` preferences that stay out of backups. */
     private class PrefsSubjectStore(context: Context) : ConnectSubjectStore {
@@ -157,10 +177,12 @@ class SpecWithCodeApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        PhoneUserAgent.install(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toString())
         graph = AppGraph(this)
         graph.warmUp()
         graph.network.start()
         AgentAlerts.ensureChannel(this)
+        graph.alerts.start()
         // Also when the system starts the app for a push: the engine learns the current token
         // (or that notifications are off) without waiting for a screen.
         if (FirebasePush.configured) FirebasePush.refresh(this, graph.liveEngine)
@@ -171,7 +193,11 @@ class MainActivity : ComponentActivity() {
     private val graph: AppGraph get() = (application as SpecWithCodeApp).graph
 
     private val app: AppViewModel by viewModels {
-        viewModelFactory { initializer { AppViewModel(graph.sessions, graph.settings, graph.connect) } }
+        viewModelFactory {
+            initializer {
+                AppViewModel(graph.sessions, graph.settings, graph.connect, draftStore = graph.draftStore)
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -190,8 +216,14 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) app.handleDeepLink(intent.dataString)
         setContent {
             val prefs by app.prefs.collectAsStateWithLifecycle()
-            WeaveTheme(appearance = prefs.appearance, dynamicColor = prefs.dynamicColor) {
-                AppNavHost(app, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, onPushPermission = ::refreshPush)
+            val system = LocalUriHandler.current
+            val links = remember(system) {
+                SafeUriHandler(system) { Toast.makeText(applicationContext, SafeUriHandler.FAILURE_MESSAGE, Toast.LENGTH_SHORT).show() }
+            }
+            CompositionLocalProvider(LocalUriHandler provides links) {
+                WeaveTheme(appearance = prefs.appearance, dynamicColor = prefs.dynamicColor) {
+                    AppNavHost(app, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, onPushPermission = ::refreshPush)
+                }
             }
         }
     }
@@ -205,6 +237,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // Foreground: connect now, or cut a reconnect backoff short.
         graph.sessions.setActive(true)
+        graph.alerts.foreground()
     }
 
     override fun onResume() {
@@ -225,7 +258,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        app.flushDrafts()
         graph.sessions.setActive(false)
+        graph.alerts.background(isChangingConfigurations)
         super.onStop()
     }
 

@@ -83,7 +83,7 @@ class FixtureSmokeTest {
         launch("team-rules", linked = "coordinator-away").use {
             compose.waitUntilExactlyOneExists(hasTestTag("home.machines"), timeoutMillis = 15_000)
 
-            // Machines > one machine: details and its team rules; then Add a device or machine.
+            // Machines > one machine: details and its team rules; then Pair a machine (sample data has no Persi).
             compose.onNodeWithTag("home.machines").performClick()
             compose.waitUntilExactlyOneExists(hasTestTag("machine.open.env-build-box"), timeoutMillis = 10_000)
             compose.onNodeWithTag("machine.open.env-build-box").performClick()
@@ -93,10 +93,9 @@ class FixtureSmokeTest {
             compose.onNodeWithTag("teamRules.contact").assertExists()
             compose.onNodeWithTag("machine.choose").performScrollTo().performClick()
             compose.waitUntilExactlyOneExists(hasTestTag("machines.list"), timeoutMillis = 10_000)
-            compose.onNodeWithTag("machines.list").performScrollToNode(hasTestTag("machines.addDevice"))
-            compose.onNodeWithTag("machines.addDevice").performClick()
-            compose.waitUntilExactlyOneExists(hasTestTag("addDevice.screen"), timeoutMillis = 10_000)
-            compose.onNodeWithTag("addDevice.pair").assertExists()
+            compose.onNodeWithTag("machines.list").performScrollToNode(hasTestTag("machines.pair"))
+            compose.onNodeWithTag("machines.pair").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("pairing.screen"), timeoutMillis = 10_000)
             it.back()
             it.back()
 

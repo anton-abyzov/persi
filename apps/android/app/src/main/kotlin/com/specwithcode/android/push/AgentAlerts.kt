@@ -1,6 +1,7 @@
 package com.specwithcode.android.push
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -16,11 +17,28 @@ import androidx.core.content.edit
 import androidx.core.net.toUri
 import com.specwithcode.android.MainActivity
 import com.specwithcode.android.R
+import com.specwithcode.sync.DeliveredNotifications
+import com.specwithcode.sync.ThreadRef
 
-/** The thread on screen while the app is in front, so its own alerts are not shown. */
+/**
+ * The thread on screen while the app is in front, so its own alerts are not shown. A coordinator
+ * or Persi chat shows its coordinator thread. Alerts for other threads still show.
+ */
 object ForegroundThread {
     @Volatile var resumed: Boolean = false
     @Volatile var thread: AlertThread? = null
+
+    /** Sets the thread a chat shows (`AppEngine.shownThread`), or none. */
+    fun show(thread: ThreadRef?) {
+        val shown = thread?.let { AlertThread(it.environmentId, it.threadId) }
+        synchronized(this) { this.thread = shown }
+    }
+
+    /** Clears [thread] if a chat still shows it; a chat that opened since keeps its own. */
+    fun hide(thread: ThreadRef?) {
+        val leaving = thread?.let { AlertThread(it.environmentId, it.threadId) } ?: return
+        synchronized(this) { if (this.thread == leaving) this.thread = null }
+    }
 
     fun isShowing(thread: AlertThread?): Boolean = resumed && thread != null && this.thread == thread
 }
@@ -32,6 +50,9 @@ object AgentAlerts {
     private const val SEEN = "seen"
     private const val SUMMARY_GROUP = "agent-alerts"
     private const val SUMMARY_ID = 1
+
+    /** Every alert's id; its tag ([AgentAlertRules.tag]) tells alerts apart. */
+    private const val ALERT_ID = 2
 
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -78,6 +99,51 @@ object AgentAlerts {
         AgentActivity.reset(context)
     }
 
+    /**
+     * Removes [thread]'s alerts, once it is opened, answered or resolved. Called from the main
+     * thread and the engine's, so it takes the same lock as posting.
+     */
+    @Synchronized
+    fun clear(context: Context, thread: ThreadRef) {
+        val entries = entries(context)
+        remove(context, entries, DeliveredNotifications.clear(thread, AlertShade.notices(entries)))
+    }
+
+    /**
+     * Removes the alerts of threads the [plan] knows do not need the person, if they were posted
+     * at least [DeliveredNotifications.SETTLE_MILLIS] before [judgedAtMillis]. Returns true when
+     * an alert was too recent to judge, so the caller runs it again once it has settled.
+     */
+    @Synchronized
+    fun reconcile(context: Context, plan: DeliveredNotifications.Plan, judgedAtMillis: Long): Boolean {
+        val entries = entries(context)
+        val outcome = DeliveredNotifications.reconcile(plan.notWaiting, plan.badge, judgedAtMillis, AlertShade.notices(entries))
+        remove(context, entries, outcome.remove)
+        return outcome.again
+    }
+
+    private fun entries(context: Context): List<AlertShade.Entry> {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return emptyList()
+        val active = runCatching { manager.activeNotifications }.getOrNull() ?: return emptyList()
+        return active.map {
+            AlertShade.Entry(
+                tag = it.tag,
+                id = it.id,
+                channelId = it.notification.channelId,
+                isGroupSummary = (it.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0,
+                postedAtMillis = it.postTime,
+            )
+        }
+    }
+
+    private fun remove(context: Context, entries: List<AlertShade.Entry>, keys: List<String>) {
+        if (keys.isEmpty()) return
+        val removal = AlertShade.removal(entries, keys)
+        val manager = NotificationManagerCompat.from(context)
+        removal.cancel.forEach { manager.cancel(it.tag, it.id) }
+        if (removal.cancel.isNotEmpty() && !removal.keepsSummary) manager.cancel(SUMMARY_ID)
+    }
+
     /** The intent a tap sends: the app's own thread link, or the app's home. */
     fun openIntent(context: Context, thread: AlertThread?): Intent =
         Intent(context, MainActivity::class.java).apply {
@@ -88,10 +154,10 @@ object AgentAlerts {
 
     private fun show(context: Context, alert: AgentAlert) {
         ensureChannel(context)
-        val id = alert.id.hashCode()
+        val tag = AgentAlertRules.tag(alert)
         val tap = PendingIntent.getActivity(
             context,
-            id,
+            tag.hashCode(),
             openIntent(context, alert.thread),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -120,7 +186,8 @@ object AgentAlerts {
             .build()
         val manager = NotificationManagerCompat.from(context)
         try {
-            manager.notify(id, notification)
+            // Same tag, same thread: the newer alert replaces the older one.
+            manager.notify(tag, ALERT_ID, notification)
             manager.notify(SUMMARY_ID, summary)
         } catch (_: SecurityException) {
             // Permission withdrawn between the check and the post.

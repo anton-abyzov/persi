@@ -31,6 +31,18 @@ data class SignInState(
     val known: Boolean = true,
     /** The signed-in person's email or name, when known. */
     val accountLabel: String? = null,
+    /** The signed-in person's name, when the account has one. */
+    val displayName: String? = null,
+    /** This phone was removed from the account; cleared by the next sign-in here. */
+    val wasRemoved: Boolean = false,
+    /** A sentence about the sign-in, e.g. the relay refusing it while it retries. */
+    val notice: String? = null,
+    /** The providers to offer, one button each; empty in a build without Persi. */
+    val methods: List<String> = emptyList(),
+    /** The provider whose sign-in is running. */
+    val pendingMethod: String? = null,
+    /** "Check again" is listing the account's computers. */
+    val refreshing: Boolean = false,
 )
 
 /** App-wide state and actions: engine choice, appearance, Connect sign-in and deep links. */
@@ -40,6 +52,8 @@ class AppViewModel(
     private val connect: ConnectSignIn,
     /** Where sign-in state is read: it touches encrypted storage, so never the main thread. */
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Where unsent chat text is saved; null keeps drafts in memory only. */
+    draftStore: ComposerDraftStore? = null,
 ) : ViewModel() {
     val session: StateFlow<AppSession> = holder.session
 
@@ -68,29 +82,69 @@ class AppViewModel(
     val recentModels = RecentModels(settings)
     val newThreadDrafts = NewThreadDrafts()
 
+    /** Every chat's unsent composer. Text is saved for real machines, never for sample data. */
+    val composerDrafts = ComposerDrafts(draftStore, viewModelScope, io)
+
     private val mutableSignIn = MutableStateFlow(SignInState(known = false))
     val signIn: StateFlow<SignInState> = mutableSignIn.asStateFlow()
 
     init {
+        // Drafts belong to the data they were written against: a new session starts them over.
+        viewModelScope.launch { holder.session.collect { composerDrafts.reset(persist = !it.isSample) } }
         viewModelScope.launch {
             val signedIn = readSignedIn()
-            mutableSignIn.update { it.copy(signedIn = signedIn, known = true, accountLabel = readAccountLabel(signedIn)) }
+            mutableSignIn.update { it.copy(signedIn = signedIn, known = true, accountLabel = readAccountLabel(signedIn), displayName = readDisplayName(signedIn)) }
+        }
+        viewModelScope.launch {
+            val methods = withContext(io) { runCatching { connect.methods }.getOrDefault(emptyList()) }
+            mutableSignIn.update { it.copy(methods = methods) }
+        }
+        viewModelScope.launch {
+            val changes = withContext(io) { connect.wasRemovedChanges } ?: return@launch
+            changes.collect { removed -> mutableSignIn.update { it.copy(wasRemoved = removed) } }
+        }
+        viewModelScope.launch {
+            val changes = withContext(io) { connect.noticeChanges } ?: return@launch
+            changes.collect { notice -> mutableSignIn.update { it.copy(notice = notice) } }
         }
         // A session that ends elsewhere (this phone removed on another one) updates the screens.
         viewModelScope.launch {
             val changes = withContext(io) { connect.signedInChanges } ?: return@launch
-            changes.drop(1).distinctUntilChanged().collect { if (!mutableSignIn.value.busy) refreshSignIn() }
+            changes.drop(1).distinctUntilChanged().collect { signedIn ->
+                // Signed out here or elsewhere (this phone removed): unsent text goes with the account.
+                if (!signedIn) composerDrafts.clearAll()
+                if (!mutableSignIn.value.busy) refreshSignIn()
+            }
         }
     }
 
     private suspend fun readAccountLabel(signedIn: Boolean): String? =
         if (signedIn) withContext(io) { runCatching { connect.accountLabel }.getOrNull() } else null
 
+    private suspend fun readDisplayName(signedIn: Boolean): String? =
+        if (signedIn) withContext(io) { runCatching { connect.displayName }.getOrNull() } else null
+
     /** Reads the sign-in again, e.g. after this phone was removed from the account. */
     fun refreshSignIn() {
         viewModelScope.launch {
             val signedIn = readSignedIn()
-            mutableSignIn.update { it.copy(signedIn = signedIn, known = true, accountLabel = readAccountLabel(signedIn)) }
+            mutableSignIn.update { it.copy(signedIn = signedIn, known = true, accountLabel = readAccountLabel(signedIn), displayName = readDisplayName(signedIn)) }
+        }
+    }
+
+    /**
+     * Lists the account's computers again ("Check again", and the account card on screen), so a
+     * session that ended elsewhere turns into Sign in.
+     */
+    fun refreshAccount() {
+        if (mutableSignIn.value.refreshing) return
+        mutableSignIn.update { it.copy(refreshing = true) }
+        viewModelScope.launch {
+            runCatching { withContext(io) { connect.refresh() } }
+            val signedIn = readSignedIn()
+            mutableSignIn.update {
+                it.copy(refreshing = false, signedIn = signedIn, accountLabel = readAccountLabel(signedIn), displayName = readDisplayName(signedIn))
+            }
         }
     }
 
@@ -103,8 +157,11 @@ class AppViewModel(
         mutableSignIn.update { it.copy(busy = true) }
         viewModelScope.launch {
             val result = connect.deleteAccount()
+            if (result.isSuccess) composerDrafts.clearAll()
             val signedIn = readSignedIn()
-            mutableSignIn.update { it.copy(busy = false, signedIn = signedIn, accountLabel = readAccountLabel(signedIn)) }
+            mutableSignIn.update {
+                it.copy(busy = false, signedIn = signedIn, accountLabel = readAccountLabel(signedIn), displayName = readDisplayName(signedIn))
+            }
             onResult(result.exceptionOrNull()?.let { it.message ?: "The account could not be deleted. Try again." })
         }
     }
@@ -148,16 +205,19 @@ class AppViewModel(
         holder.switchTo(EngineMode.Live)
     }
 
-    fun signIn() {
+    fun signIn() = signIn(null)
+
+    /** Signs in with [provider], or the first offered one. */
+    fun signIn(provider: String?) {
         if (mutableSignIn.value.busy) return
-        mutableSignIn.update { it.copy(busy = true, error = null) }
+        mutableSignIn.update { it.copy(busy = true, error = null, pendingMethod = provider ?: it.methods.firstOrNull()) }
         viewModelScope.launch {
-            val result = connect.signIn()
+            val result = if (provider == null) connect.signIn() else connect.signIn(provider)
             val signedIn = readSignedIn()
             mutableSignIn.update {
                 it.copy(
                     busy = false, signedIn = signedIn, error = result.exceptionOrNull()?.message, known = true,
-                    accountLabel = readAccountLabel(signedIn),
+                    accountLabel = readAccountLabel(signedIn), displayName = readDisplayName(signedIn), pendingMethod = null,
                 )
             }
             // Signed in from sample data: show the account's real computers.
@@ -170,14 +230,25 @@ class AppViewModel(
     /** Signs out of Connect and leaves sample data, back to the welcome screen. */
     fun signOut() {
         newThreadDrafts.clear()
+        composerDrafts.clearAll()
         viewModelScope.launch {
             connect.signOut()
-            mutableSignIn.value = SignInState(signedIn = readSignedIn())
+            mutableSignIn.update { SignInState(signedIn = readSignedIn(), methods = it.methods, wasRemoved = it.wasRemoved) }
             if (holder.current.isSample) exitSampleData()
         }
     }
 
-    fun removeMachine(id: String) = holder.current.model.engine.removeMachine(id)
+    /** Writes unsent chat text now, as the app leaves the foreground; drafts of machines no longer paired go. */
+    fun flushDrafts() {
+        val state = holder.current.model.value
+        composerDrafts.flush(if (state.isLoading) null else state.machines.map { it.id }.toSet())
+    }
+
+    /** Unpairs a machine; its unsent drafts go too, even when it was the last one. */
+    fun removeMachine(id: String) {
+        holder.current.model.engine.removeMachine(id)
+        composerDrafts.removeMachines(setOf(id))
+    }
 
     /** Pauses this phone on each machine waiting to approve it, so each one offers Reconnect. */
     fun stopAsking(machineIds: List<String>) {
