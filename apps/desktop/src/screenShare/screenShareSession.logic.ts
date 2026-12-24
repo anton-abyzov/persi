@@ -1,4 +1,5 @@
 // @effect-diagnostics globalDate:off -- A plain class outside any Effect fiber; its clock is handed in and only formatted here.
+import { awayFields, lockedRefusal, renewOnView } from "./screenShareAway.logic.ts";
 /**
  * The rules of a screen sharing session on the machine being viewed (1490).
  * No Electron in here: the windows, the capture, the clock and the system's
@@ -56,6 +57,7 @@ import {
   encodeScreenShareWire,
   type ScreenShareAuditOutcome,
   type ScreenShareControlReason,
+  type ScreenShareControlWhy,
   type ScreenShareControlState,
   type ScreenShareEndReason,
   type ScreenShareHostStatus,
@@ -205,7 +207,7 @@ export class ScreenShareSessions {
       sendControl: (session, state) => this.sendControl(session, state),
       goLive: (session) => this.goLive(session),
       start: (session, unlock) => this.startControl(session, "allowed_always", unlock),
-      end: (session, reason) => this.end(session, reason),
+      end: (session, reason, why) => this.end(session, reason, false, why),
       changed: (tp, on) => {
         const session = this.session;
         if (session?.device.thumbprint !== tp || session.phase !== "live") return;
@@ -331,7 +333,8 @@ export class ScreenShareSessions {
   opened(sid: string, environmentId: string, device: ScreenShareViewerDevice): void {
     const { store, platformSupported } = this.deps;
     const refuse = (reason: ScreenShareEndReason) => {
-      audit(this.deps, { id: sid, device, outcome: "refused", reason, endedAt: this.deps.now() });
+      if (store.storeHealthy)
+        audit(this.deps, { id: sid, device, outcome: "refused", reason, endedAt: this.deps.now() });
       this.deps.close(sid, reason);
     };
     // A helper from the last session still on its way out: its banner is still up, so this waits.
@@ -607,6 +610,12 @@ export class ScreenShareSessions {
     );
     this.sendLive(session);
     this.tick(session);
+    if (session.outcome === "allowed_by_grant") {
+      renewOnView(store, session.device, startedAt, this.deps.after, () => {
+        if (this.session === session && session.phase === "live") this.sendLive(session);
+        this.deps.changed();
+      });
+    }
     this.deps.changed();
   }
 
@@ -622,6 +631,7 @@ export class ScreenShareSessions {
       endsAt: session.startedAt! + SCREEN_SHARE_SESSION_MAX_MS,
       features,
       ...fields,
+      ...awayFields(this.deps.store, session.device, !!session.lockAvailable),
       ...(canControl && blocked !== null ? { controlBlocked: blocked } : {}),
       ...(this.deps.control?.list === undefined ? {} : { controlList: this.deps.control.list }),
     });
@@ -866,7 +876,12 @@ export class ScreenShareSessions {
     this.deps.banner.hide();
   }
 
-  private end(session: Session, reason: ScreenShareEndReason, leave = false): void {
+  private end(
+    session: Session,
+    reason: ScreenShareEndReason,
+    leave = false,
+    why?: "locked_no_grant",
+  ): void {
     if (this.session !== session) return;
     this.session = null;
     const { store, capture, prompt } = this.deps;
@@ -914,7 +929,11 @@ export class ScreenShareSessions {
         session,
         SCREEN_SHARE_RECORD.state,
         encoder.encode(
-          JSON.stringify({ phase: "ended", reason } satisfies ScreenShareSessionState),
+          JSON.stringify({
+            phase: "ended",
+            reason,
+            ...(why ? { why } : {}),
+          } satisfies ScreenShareSessionState),
         ),
         true,
       ).finally(() => this.deps.close(session.sid, reason)),
@@ -969,17 +988,23 @@ export class ScreenShareSessions {
     control.requested = true;
     // Asked again while asking or controlling: nothing new.
     if (control.mode !== "off") return;
+    const relocking = this.lock.relock.blocks(session);
     if (
-      this.lock.relock.blocks(session) ||
+      relocking ||
       ((session.showingLocked || session.deferredBanner) &&
         (!this.lock.enabled(session) || session.lockGate === "locked"))
     )
-      return this.sendControl(session, { mode: "viewing", reason: "unavailable" });
+      return this.sendControl(session, {
+        mode: "viewing",
+        reason: "unavailable",
+        why: lockedRefusal(relocking, this.lock.mode(session), session.lockGate === "locked"),
+      });
     // Nobody here is asked for what could not start: the viewer hears why at once.
     if (session.controlBlocked != null)
       return this.sendControl(session, {
         mode: "viewing",
         reason: session.controlBlocked === "accessibility" ? "no_permission" : "unavailable",
+        ...(session.controlBlocked === "helper_missing" ? { why: "helper_blocked" as const } : {}),
       });
     const { thumbprint } = session.device;
     if (this.deps.store.hasControlGrant(thumbprint))
@@ -1016,11 +1041,11 @@ export class ScreenShareSessions {
       (...args: A) => {
         if (control.attempt === attempt) run(...args);
       };
-    const backToViewing = (reason: ScreenShareControlReason) => {
+    const backToViewing = (reason: ScreenShareControlReason, why?: ScreenShareControlWhy) => {
       control.mode = "off";
       if (!session.deferredBanner && !this.deps.banner.show(this.bannerView(session, false)))
         return this.end(session, "banner_lost");
-      this.sendControl(session, { mode: "viewing", reason });
+      this.sendControl(session, { mode: "viewing", reason, ...(why ? { why } : {}) });
       this.deps.changed();
     };
     // A window cannot draw over loginwindow. Only an existing grant can start
@@ -1047,9 +1072,10 @@ export class ScreenShareSessions {
     if (!this.auditLive(session)) {
       delete control.outcome;
       delete control.startedAt;
-      return backToViewing("unavailable");
+      return backToViewing("unavailable", "store_unwritable");
     }
     const { thumbprint } = session.device;
+    const hadUnlock = outcome === "allowed_always" && this.deps.store.hasUnlockGrant(thumbprint);
     if (
       outcome === "allowed_always" &&
       !this.deps.store.addControlGrant({ thumbprint, ...who(session.device) })
@@ -1059,6 +1085,16 @@ export class ScreenShareSessions {
       this.auditLive(session);
     }
     if (control.outcome === "allowed_always" && unlock) this.consent.grantWithControl(session);
+    if (
+      hadUnlock &&
+      control.outcome === "allowed_always" &&
+      !this.deps.store.hasUnlockGrant(thumbprint)
+    )
+      this.deps.store.appendLockEvent(
+        session.sid,
+        "unlock_grant_removed",
+        new Date(this.deps.now()).toISOString(),
+      );
     deps.controlled(true);
     // This start is part of the barrier until its helper is installed, or, when this attempt is
     // stale by then, until that helper was told to stop (whose exit then joins the barrier).
@@ -1083,7 +1119,7 @@ export class ScreenShareSessions {
   private refuseWhileTearingDown(session: Session): void {
     const control = session.control;
     control.mode = "off";
-    this.sendControl(session, { mode: "viewing", reason: "unavailable" });
+    this.sendControl(session, { mode: "viewing", reason: "unavailable", why: "live_control_busy" });
     this.deps.changed();
     this.viewingOnceGone(session);
   }
@@ -1111,7 +1147,7 @@ export class ScreenShareSessions {
     current: () => boolean,
     mine: <A extends Array<unknown>>(run: (...args: A) => void) => (...args: A) => void,
     outcome: ScreenShareAuditOutcome,
-    backToViewing: (reason: ScreenShareControlReason) => void,
+    backToViewing: (reason: ScreenShareControlReason, why?: ScreenShareControlWhy) => void,
   ): Promise<void> {
     const control = session.control;
     const deps = this.deps.control!;
@@ -1152,13 +1188,14 @@ export class ScreenShareSessions {
       deps.controlled(false);
       control.endedAt = this.deps.now();
       this.auditLive(session);
-      return backToViewing(started.kind === "no_permission" ? "no_permission" : "unavailable");
+      return started.kind === "no_permission"
+        ? backToViewing("no_permission")
+        : backToViewing("unavailable", started.why ?? "helper_blocked");
     }
     installed = started.link;
     control.link = started.link;
     control.mode = "on";
-    // Only control that really started counts as use: a helper that keeps failing
-    // does not keep an old grant alive.
+    // A granted view can renew separately. A failed helper is never itself a use.
     if (outcome === "allowed_by_grant") this.deps.store.touchControlGrant(thumbprint);
     if (this.lock.mode(session) === "on") {
       this.deps.store.touchUnlockGrant(thumbprint);
@@ -1400,7 +1437,11 @@ export class ScreenShareSessions {
     if (this.session !== session) return;
     this.auditLive(session);
     if (this.lock.enabled(session)) this.sendLive(session);
-    this.sendControl(session, { mode: "viewing", reason });
+    this.sendControl(session, {
+      mode: "viewing",
+      reason,
+      ...(reason === "unavailable" ? { why: "helper_blocked" as const } : {}),
+    });
     this.deps.changed();
   }
 

@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, type RefObject, useState } from "react";
 
-import { useTx } from "../../i18n";
+import { useLocale, useT, useTx } from "../../i18n";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -31,6 +31,8 @@ import { ScreenViewerActions } from "./ScreenViewerActions";
 import { ScreenViewerLockPanel } from "./ScreenViewerLockPanel";
 import {
   screenViewerLockHint,
+  screenViewerRefusalHint,
+  screenViewerUnlockExpiry,
   screenViewerLockInputReady,
   screenViewerOffersLeaveUnlocked,
   screenViewerRelockWords,
@@ -268,6 +270,10 @@ export function ScreenViewerView({
     live && !phase.locked && model.hasPicture && (!atLock || phase.lockScreen.picture);
   const locked = live && (phase.locked || atLock);
   const words = screenViewerPhaseWords(phase);
+  const locale = useLocale();
+  const t = useT();
+  const refusal = screenViewerRefusalHint(model.control.why);
+  const expiry = screenViewerUnlockExpiry(model, now);
   const lockHint = screenViewerLockHint(model);
   const relockWarning = screenViewerRelockWords(model);
   const end = phase.kind === "ended" ? phase.end : null;
@@ -421,6 +427,21 @@ export function ScreenViewerView({
         )}
       </header>
 
+      {expiry ? (
+        <p
+          className={`shrink-0 border-b border-border px-4 py-1 text-xs ${expiry.warn ? "text-warning-foreground" : "text-muted-foreground"}`}
+          role="status"
+        >
+          {t("Remote unlock of {machine} works until {date}", {
+            machine,
+            date: new Date(expiry.until).toLocaleString(locale, {
+              dateStyle: "medium",
+              timeStyle: "short",
+            }),
+          })}
+          {expiry.warn ? <> {t("Less than 7 days left.")}</> : null}
+        </p>
+      ) : null}
       {relockWarning ? (
         <p className="border-b border-border px-4 py-2 text-sm text-error-foreground" role="alert">
           {tx(relockWarning, { machine })}
@@ -515,7 +536,9 @@ export function ScreenViewerView({
           aria-live="polite"
           data-screen-control-note=""
         >
-          {tx(controlWords, { machine, permission, holder: control.holder ?? "" })}
+          {refusal
+            ? t(refusal, { machine })
+            : tx(controlWords, { machine, permission, holder: control.holder ?? "" })}
         </p>
       ) : null}
       {statsLine != null ? (
@@ -577,7 +600,10 @@ export function ScreenViewerView({
                   ) : null}
                   <h3 className="text-sm font-semibold">{tx(endWords.title, { machine })}</h3>
                   <p className="mt-1.5 text-sm text-muted-foreground">
-                    {tx(endWords.detail, { machine })}
+                    {endWords.detail ===
+                    "Someone at {machine} must unlock it and allow this device to view the screen."
+                      ? t(endWords.detail, { machine })
+                      : tx(endWords.detail, { machine })}
                   </p>
                   <div className="mt-4 flex flex-wrap justify-center gap-2">
                     {end.kind === "machine_key_changed" ? (
@@ -609,9 +635,7 @@ export function ScreenViewerView({
                     })}
                   </p>
                   {lockHint ? (
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      {tx(lockHint, { machine })}
-                    </p>
+                    <p className="mt-2 text-xs text-muted-foreground">{t(lockHint, { machine })}</p>
                   ) : null}
                   {phase.kind === "needs_code" ? (
                     <CodeForm

@@ -529,7 +529,7 @@ export const ja: PhraseCatalog = {
     "スレッドの開始後も、入力欄の下にブランチとワークツリーの操作を表示します。",
   "Keep every chat's raw event log (replay detail) this many days. Older activity folds into the chat itself: messages, steps, titles and pull request links stay readable. Chats linked to another machine or still working are never folded. 7 days by default.":
     "各チャットの生のイベントログ（再生用の詳細）をこの日数保持します。それより古いアクティビティはチャット本体にまとめられ、メッセージ、ステップ、タイトル、プルリクエストのリンクは引き続き読めます。別のマシンにリンクされたチャットや作業中のチャットはまとめられません。既定は 7 日です。",
-  "Link Persi on the other machine": "もう一方のマシンで Persi をリンク",
+  "Make the other machine reachable": "もう一方のマシンに接続できるようにする",
   "Make a join line there": "そこで参加用の行を作成",
   "Mark the app folder here when it passes this size, or when a part of it grows by 10 GB or more between checks. The size is checked every six hours. A notice appears only when the disk itself runs low.":
     "アプリフォルダーがこのサイズを超えたとき、またはその一部がチェックの間に 10 GB 以上増えたときに、ここに印を付けます。サイズは 6 時間ごとに確認します。通知が表示されるのは、ディスク自体の空きが少なくなったときだけです。",
@@ -1666,8 +1666,8 @@ export const ja: PhraseCatalog = {
     "この行にはこのマシンの Persi アドレスが含まれるため、メインマシンはどこからでもアクセスできます。ここで Connect をリンクすると自動で更新されます。メインマシンでのサインインは不要です。",
   "Persi is linked on this machine, so you can make the line now. No sign-in is needed in this window.":
     "このマシンでは Persi がリンク済みなので、今すぐ行を作成できます。このウィンドウでのサインインは不要です。",
-  "Your main machine can then start work here. The line carries this machine’s Persi address, so link Connect here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
-    "その後、メインマシンからここで作業を開始できます。この行にはこのマシンの Persi アドレスが含まれるため、先にここで Connect をリンクしてください。以降はメインマシン自身の鍵でこのマシンにアクセスでき、誰もサインインしたままでいる必要はありません。",
+  "Your main machine can then start work here. The line carries this machine’s Persi address, its Tailscale address, or both, so turn on Persi remote access or Tailscale here first. After that, the main machine’s own keys reach this machine; no one needs to stay signed in.":
+    "その後、メインマシンからここで作業を開始できます。この行にはこのマシンの Persi アドレス、Tailscale アドレス、またはその両方が含まれるため、先にここで Persi のリモートアクセスか Tailscale をオンにしてください。以降はメインマシン自身の鍵でこのマシンにアクセスでき、誰もサインインしたままでいる必要はありません。",
   "Search fonts…": "フォントを検索…",
   "No fonts found.": "フォントが見つかりません。",
   "Hidden account": "非表示のアカウント",
@@ -2848,15 +2848,16 @@ export const ja: PhraseCatalog = {
   "Without its window, run this command on that machine instead:":
     "そのウィンドウがない場合は、代わりにそのマシンで次のコマンドを実行してください:",
   "join line command": "参加用コマンド",
-  "It works once, within an hour.": "1 時間以内に 1 回だけ使えます。",
+  "A line with a Persi address works once, within an hour. A Tailscale-only line stays valid longer, so treat it like a password.":
+    "Persi アドレスを含む行は 1 時間以内に 1 回だけ使えます。Tailscale のみの行はより長く有効なので、パスワードと同じように扱ってください。",
   "Invitation from the other machine": "別のマシンからの招待",
   "swc-machine-…": "swc-machine-…",
   "Add machine": "マシンを追加",
   "Adding a Linux server you rent? Start with the {a}.":
     "レンタルした Linux サーバーを追加しますか？ まず{a}をご覧ください。",
   "Linux worker guide": "Linux ワーカーガイド",
-  "Link Persi here first, then make a line to paste on your main machine.":
-    "まずここで Persi をリンクし、メインのマシンに貼り付ける行を作成してください。",
+  "Make a line here to paste on your main machine. This machine needs Persi remote access or Tailscale first.":
+    "メインのマシンに貼り付ける行をここで作成します。このマシンでは先に Persi のリモートアクセスか Tailscale が必要です。",
   "Make a join line": "参加用の行を作成",
   "Turn Auto off": "Auto をオフにする",
   "Long audio is transcribed first (speech to text), the transcript is split into chunks that fit the model's context, and the cheaper model works through the chunks. Auto never sends audio to a model that cannot hear it.":
@@ -3840,8 +3841,10 @@ export const ja: PhraseCatalog = {
   "{label} is not authenticated on this server. Sign in or configure credentials using the {tool} tool on the server host to enable change request features.":
     "{label} はこのサーバーで認証されていません。変更リクエスト機能を有効にするには、サーバーホストで {tool} ツールを使ってサインインするか認証情報を設定してください。",
   "Could not verify {label}. {detail}": "{label} を確認できませんでした。{detail}",
-  "Open Settings > Machines > Persi remote access there, or run this command. Any Connect account works. This machine does not need to be signed in.":
-    "そちらで 設定 > マシン > Persi のリモートアクセス を開くか、このコマンドを実行してください。どの Connect アカウントでも構いません。このマシンはサインイン不要です。",
+  "Turn on Persi remote access there under Settings > Machines, or run this command. Any Connect account works, and this machine does not need to be signed in.":
+    "そちらで 設定 > マシン の Persi のリモートアクセスをオンにするか、このコマンドを実行してください。どの Connect アカウントでも構いません。このマシンはサインイン不要です。",
+  "Both machines on the same Tailscale network? You can skip this step: the join line uses Tailscale instead.":
+    "両方のマシンが同じ Tailscale ネットワークにある場合は、この手順を省略できます。参加用の行は代わりに Tailscale を使います。",
   "There, choose Join one of your machines under Settings > Machines and enter this machine’s ID:":
     "そちらで 設定 > マシン の「自分のマシンのいずれかに参加する」を選び、このマシンの ID を入力してください:",
   "Picks the model for this project's delegated workers by what the task needs: routine work such as translation, transcripts or a first animation draft can run on a cheaper model, while final code, review and design stay on a strong one. A model named for a thread always wins. Decided by rules, without a model call.":

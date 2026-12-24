@@ -146,6 +146,8 @@ export type LineResult =
   | { readonly kind: "ink"; readonly ink: InkCommand; readonly canonical: string }
   /** An offer only: the person edits it and a physical click sends it. */
   | { readonly kind: "handoff"; readonly text: string }
+  /** A question for a stronger model during the request; its answer is advice, never a command. */
+  | { readonly kind: "consult"; readonly text: string }
   /**
    * `open folder "name" ["App name"]`: a project or folder by name, never a path. The desktop
    * finds it (`matchFolder`) and runs an `openFolder` command with the path it chose.
@@ -495,6 +497,7 @@ type Verb =
   | "ink"
   | "place"
   | "handoff"
+  | "consult"
   | "unsupported"
   | "held"
   | "say"
@@ -541,6 +544,7 @@ const VERBS: Readonly<Record<string, Verb>> = {
   text: "text",
   ink: "ink",
   place: "place",
+  consult: "consult",
   // Held keys and raw button events under the spellings models use; rejected so the next turn
   // hears why.
   hold: "held",
@@ -563,7 +567,7 @@ const VERBS: Readonly<Record<string, Verb>> = {
 };
 
 /** Verbs whose argument is free text; written with a capital letter they need quotes. */
-const TEXT_VERBS = new Set<Verb>(["say", "done", "note", "open", "visit", "handoff"]);
+const TEXT_VERBS = new Set<Verb>(["say", "done", "note", "open", "visit", "handoff", "consult"]);
 
 class LineError {
   readonly reason: string;
@@ -874,6 +878,15 @@ function parseVerb(
       );
       if (!text.trim()) throw new LineError("ask persi needs text");
       return { kind: "handoff", text };
+    }
+    case "consult": {
+      const text = boundedText(
+        textArgument(rest, capital, verb),
+        LIVE_AGENT_MAX_HANDOFF_TEXT,
+        "consult",
+      );
+      if (!text.trim()) throw new LineError("consult needs a question");
+      return { kind: "consult", text };
     }
     case "note":
       textArgument(rest, capital, verb);
@@ -1625,6 +1638,9 @@ export function allowedInMode(result: LineResult, mode: LiveAgentMode): ModeAdmi
       if (result.command.verb === "wait") return { admit: true, simulated: false };
       if (mode === "guide") return { admit: false, reason: "guide mode never acts" };
       return { admit: true, simulated: mode === "dry-run" };
+    case "consult":
+      if (mode === "guide") return { admit: false, reason: "guide mode never consults" };
+      return { admit: true, simulated: mode === "dry-run" };
     case "handoff":
       return { admit: true, simulated: mode === "dry-run" };
     case "handwrite":
@@ -1686,6 +1702,8 @@ export function historyLine(
         return result.canonical;
       case "handoff":
         return `ask persi ${characters(result.text.length)}`;
+      case "consult":
+        return `consult ${characters(result.text.length)}`;
       case "openFolder":
         return result.app === null
           ? `open folder ${quoteText(result.name)}`

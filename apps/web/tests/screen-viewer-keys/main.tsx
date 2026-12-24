@@ -1,6 +1,6 @@
 // The screen viewer's Keys bar and Mac shortcuts chip while controlling a machine (increment 1975).
 // The model comes from the viewer's own reducer, fed the records a machine sends.
-//   ?features=windows|older&capture=armed|needsAccess|off|idle&theme=light|dark
+//   ?features=spaces|windows|older&capture=armed|needsAccess|off|idle&theme=light|dark
 // verify.mjs asserts the bar, the chip and where focus is, and screenshots each scene.
 import { SCREEN_SHARE_RECORD, type ScreenShareAction } from "@specweave-studio/contracts";
 import { useRef, useState } from "react";
@@ -45,6 +45,7 @@ const EVENTS: ReadonlyArray<ScreenViewerEvent> = [
       "keys2",
       "actions",
       ...(windows ? ["window_keys"] : []),
+      ...(params.get("features") === "spaces" ? ["space_keys"] : []),
     ],
   }),
   { t: "request_control" },

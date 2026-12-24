@@ -9,8 +9,10 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   accountFingerprint,
   accountPoolKey,
+  legacyAccountFingerprint,
   providerUsageSummary,
   simulatedProviderUsage,
+  spentAccountKeys,
   withSimulatedUsage,
 } from "./providerUsageSummary.ts";
 
@@ -62,6 +64,109 @@ describe("accountPoolKey", () => {
       credentialFingerprint: "secret-derived",
     } as unknown as Partial<ServerProvider>);
     expect(accountPoolKey(keyed)).toBeNull();
+  });
+});
+
+describe("accountPoolKey for providers that report no email", () => {
+  const digest = (fill: string) => `copilot:sha256:${fill.repeat(64)}`;
+  const reading = (extra: object) =>
+    ({ checkedAt: iso(now), windows: [], ...extra }) as ServerProvider["usageLimits"];
+  const copilot = (login: string | undefined, extra: object = {}) =>
+    provider({
+      driver: ProviderDriverKind.make("acpRegistry"),
+      auth: { status: "authenticated", ...(login ? { login } : {}) },
+      usageLimits: reading(extra),
+    });
+
+  it("pools Copilot by its login, whatever plan a reading names", () => {
+    // One spent account read twice, once without its plan: the Usage page's
+    // login and plan digest differs, and the two must still be one account.
+    const withPlan = copilot(" Alex ", { subscriptionKey: digest("a") });
+    const withoutPlan = copilot("alex", { subscriptionKey: digest("b") });
+    expect(accountPoolKey(withPlan)).toBe("acpRegistry:login:alex");
+    expect(accountPoolKey(withoutPlan)).toBe(accountPoolKey(withPlan));
+    expect(accountPoolKey(copilot("alex"))).toBe(accountPoolKey(withPlan));
+    expect(accountPoolKey(copilot("sam", { subscriptionKey: digest("a") }))).not.toBe(
+      accountPoolKey(withPlan),
+    );
+    // A digest with no login names no one.
+    expect(accountPoolKey(copilot(undefined, { subscriptionKey: digest("a") }))).toBeNull();
+  });
+
+  it("pools a key-billed plan by its key fingerprint", () => {
+    const go = provider({
+      driver: ProviderDriverKind.make("opencode"),
+      auth: { status: "authenticated" },
+      usageLimits: reading({ credentialFingerprint: "f".repeat(64) }),
+    });
+    expect(accountPoolKey(go)).toBe(`opencode:credential:${"f".repeat(64)}`);
+  });
+
+  it("keeps the email and the Codex pool id ahead of the later fallbacks", () => {
+    const both = provider({
+      auth: { status: "authenticated", email: " Anton@Example.com ", login: "anton" },
+      usageLimits: reading({ credentialFingerprint: "f".repeat(64) }),
+    });
+    expect(accountPoolKey(both)).toBe("claudeAgent:anton@example.com");
+    const pooled = provider({
+      auth: { status: "authenticated", login: "anton" },
+      usageLimits: reading({
+        quotaPoolId: `codex:sha256:${"d".repeat(64)}`,
+        credentialFingerprint: "f".repeat(64),
+      }),
+    });
+    expect(accountPoolKey(pooled)).toBe(`claudeAgent:pool:codex:sha256:${"d".repeat(64)}`);
+  });
+
+  it("never gives an open model its home's login or key fingerprint", () => {
+    const open = provider({
+      auth: { status: "authenticated", login: "anton" },
+      openModelPreset: "deepseek",
+      usageLimits: reading({ credentialFingerprint: "f".repeat(64) }),
+    } as Partial<ServerProvider>);
+    expect(accountPoolKey(open)).toBeNull();
+  });
+
+  it("answers an older machine with only the keys it could compute", () => {
+    // Email and the Codex pool id are what every released machine hashes.
+    expect(legacyAccountFingerprint(provider())).toBe(
+      accountFingerprint("claudeAgent:anton@example.com"),
+    );
+    expect(legacyAccountFingerprint(copilot("alex"))).toBeNull();
+    const muse = provider({
+      driver: ProviderDriverKind.make("muse"),
+      auth: { status: "authenticated", email: "person@example.com" },
+    });
+    expect(accountPoolKey(muse)).toBe("muse:person@example.com");
+    expect(legacyAccountFingerprint(muse)).toBeNull();
+    // Antigravity's email is looked up from Google, which older machines never did.
+    const antigravity = provider({
+      driver: ProviderDriverKind.make("antigravity"),
+      auth: { status: "authenticated", type: "oauth-personal", email: "Person@Example.com" },
+    });
+    expect(accountPoolKey(antigravity)).toBe("antigravity:person@example.com");
+    expect(legacyAccountFingerprint(antigravity)).toBeNull();
+  });
+
+  it("tells an older machine only the spent accounts it compares, and names what has no key", () => {
+    const claude = provider();
+    const noEmail = provider({
+      instanceId: ProviderInstanceId.make("claude_work"),
+      auth: { status: "authenticated" },
+    });
+    const signedOut = provider({
+      instanceId: ProviderInstanceId.make("claude_old"),
+      auth: { status: "unauthenticated" },
+    });
+    const keys = spentAccountKeys([claude, copilot("alex"), noEmail, signedOut], now, {});
+    const claudePool = accountFingerprint("claudeAgent:anton@example.com");
+    expect([...keys.fingerprints].sort()).toEqual(
+      [claudePool, accountFingerprint(accountPoolKey(copilot("alex"))!)].sort(),
+    );
+    // A Copilot login is a later key: an older machine would only misread it.
+    expect(keys.legacyFingerprints).toEqual([claudePool]);
+    // The Claude sign-in with no email is spent and unnamed; the signed-out one holds no account.
+    expect(keys.unnamedDrivers).toEqual(["claudeAgent"]);
   });
 });
 

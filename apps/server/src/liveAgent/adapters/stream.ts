@@ -31,6 +31,8 @@ export type PlannerEvent =
       readonly type: "usage";
       readonly inputTokens: number;
       readonly outputTokens: number;
+      /** The part of the input the provider read from its prompt cache, when it says. */
+      readonly cachedInputTokens?: number;
       readonly costUsd?: number;
     }
   | {

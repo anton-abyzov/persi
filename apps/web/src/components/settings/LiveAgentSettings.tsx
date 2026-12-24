@@ -1770,11 +1770,14 @@ function VoiceIntroduction(props: {
       </p>
       {props.enabled ? (
         <p className="mt-4 border-t border-border/50 pt-3 text-sm">
-          {tx("After setup, press {shortcut} to type or, with voice access, say one request.", {
-            shortcut: onWindows
-              ? platformShortcut(props.shortcut, "windows")
-              : props.shortcut.replace("Alt", "Option"),
-          })}{" "}
+          {tx(
+            "After setup, press {shortcut} to open the bar. With voice access, the mic stays on between requests. Click the mic to turn it off.",
+            {
+              shortcut: onWindows
+                ? platformShortcut(props.shortcut, "windows")
+                : props.shortcut.replace("Alt", "Option"),
+            },
+          )}{" "}
           <span className="font-medium">{tx("Try “{sample}”", { sample })}</span>
         </p>
       ) : null}

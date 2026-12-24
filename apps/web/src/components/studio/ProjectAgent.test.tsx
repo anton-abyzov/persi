@@ -665,6 +665,27 @@ describe("Unified Persi Jarvis modal (1964)", () => {
     expect(mockStartTurn).not.toHaveBeenCalled();
   });
 
+  it.each([
+    "set font size to 20?!",
+    "make the font bigger?!",
+    "make the font smaller?.",
+    "make it bigger!?",
+    "make it smaller? !",
+    "reset font size?!",
+    "zoom in?!",
+    "zoom out?.",
+    "reset zoom?!",
+    "open appearance settings?!",
+    "open persi jarvis settings?!",
+  ])("never writes or opens settings for '%s'", async (question) => {
+    // Reset would be a no-op at the default size.
+    mockFontSize = 18;
+    const { container, onOpenSettings } = await mountModal();
+    await openAndSend(container, question);
+    expect(mockUpdateStoredClientSetting).not.toHaveBeenCalled();
+    expect(onOpenSettings).not.toHaveBeenCalled();
+  });
+
   it("changes interface font size on 'make it bigger', enforces 12-20px bounds, resets to 16px, and reports failed writes honestly", async () => {
     const { container } = await mountModal({ model: null });
     await openAndSend(container, "make it bigger");

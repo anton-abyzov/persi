@@ -207,7 +207,7 @@ describe("Antigravity usage", () => {
     expect(limits.windows).toEqual(
       expect.arrayContaining([
         {
-          id: "Gemini%20Models/gemini-weekly",
+          id: "Gemini%20Models/Weekly%20Limit%20Remaining",
           kind: "weekly",
           windowDurationMins: 10_080,
           modelScope: "Gemini Models",
@@ -224,7 +224,7 @@ describe("Antigravity usage", () => {
           resetsAt: "2026-12-17T16:30:34.000Z",
         },
         expect.objectContaining({
-          id: "Gemini%20Models/gemini-5h",
+          id: "Gemini%20Models/Five%20Hour%20Limit%20Remaining",
           kind: "session",
           windowDurationMins: 300,
           label: "Gemini Models: Five Hour",
@@ -232,7 +232,7 @@ describe("Antigravity usage", () => {
           resetsAt: "2026-12-11T19:21:50.000Z",
         }),
         {
-          id: "Claude%20and%20GPT%20models/3p-5h",
+          id: "Claude%20and%20GPT%20models/Five%20Hour%20Limit%20Remaining",
           kind: "session",
           windowDurationMins: 300,
           modelScope: "Claude and GPT models",
@@ -243,8 +243,12 @@ describe("Antigravity usage", () => {
       ]),
     );
     const mapped = attachAntigravityModelSlugs(limits, cliModels);
-    const claude = mapped.windows.find((window) => window.id.endsWith("/3p-5h"))!;
-    const gemini = mapped.windows.find((window) => window.id.endsWith("/gemini-5h"))!;
+    const claude = mapped.windows.find(
+      (window) => window.id === "Claude%20and%20GPT%20models/Five%20Hour%20Limit%20Remaining",
+    )!;
+    const gemini = mapped.windows.find(
+      (window) => window.id === "Gemini%20Models/Five%20Hour%20Limit%20Remaining",
+    )!;
     for (const slug of ["claude-opus-5-5", "claude-sonnet-5-5"]) {
       expect(windowAppliesToModel(claude, slug)).toBe(true);
       expect(windowAppliesToModel(gemini, slug)).toBe(false);
@@ -255,6 +259,52 @@ describe("Antigravity usage", () => {
     }
     // With no model named, neither group caps the source.
     expect(windowAppliesToModel(claude, undefined)).toBe(false);
+  });
+
+  it("names a bucket with the same window id as the agent's own report", () => {
+    const report = [
+      "### Quota Limits",
+      "- **Gemini Models**",
+      "  *(Models within this group: Gemini 4 Neon)*",
+      "  - **Weekly Limit Remaining:** 87% remaining",
+      "  - **Five Hour Limit Remaining:** 92% remaining",
+      "- **Claude and GPT models**",
+      "  *(Models within this group: Claude Opus 5.5)*",
+      "  - **Weekly Limit Remaining:** 100% remaining",
+      "  - **Five Hour Limit Remaining:** 100% remaining",
+    ].join("\n");
+    const ids = (limits: { windows: ReadonlyArray<{ id: string }> }) =>
+      limits.windows.map((window) => window.id).toSorted();
+    expect(ids(parseAntigravityUsageJson(JSON.stringify(cliUsage), checkedAt))).toEqual(
+      ids(parseAntigravityQuota(report, checkedAt)),
+    );
+  });
+
+  it("keeps two buckets of one group apart when they share a name", () => {
+    const limits = parseAntigravityUsageJson(
+      JSON.stringify({
+        command: {
+          data: {
+            groups: [
+              {
+                name: "Group",
+                models: ["Model"],
+                buckets: [
+                  { id: "g-5h", name: "Quota", window: "5h", remaining_fraction: 0 },
+                  { id: "g-weekly", name: "Quota", window: "weekly", remaining_fraction: 1 },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+      checkedAt,
+    );
+    // The spent 5-hour bucket is still there beside the untouched weekly one.
+    expect(limits.windows.map((window) => [window.id, window.kind, window.usedPercent])).toEqual([
+      ["Group/Quota", "session", 100],
+      ["Group/Quota/g-weekly", "weekly", 0],
+    ]);
   });
 
   it("binds a CLI group that lists no members to no model", () => {

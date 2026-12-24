@@ -1733,7 +1733,9 @@ export function HandsSteps({
           <span className="text-sm font-semibold">{tx("Microphone")}</span>
           <p className="mt-0.5 text-compact text-muted-foreground">
             {granted
-              ? tx("Off now. It listens only while you try the mic or after your shortcut.")
+              ? tx(
+                  "Off now. With voice on, the mic stays on between requests. Click the mic to turn it off.",
+                )
               : state === "restricted"
                 ? tx("Blocked by this PC’s administrator. You can type your requests.")
                 : pendingPane === "microphone" || state === "denied"
@@ -3224,8 +3226,8 @@ export function HandsSteps({
             >
               {hearAllowed
                 ? consent
-                  ? tx("Listen once")
-                  : tx("Agree and listen once")
+                  ? tx("Keep the mic on")
+                  : tx("Agree and keep the mic on")
                 : consent
                   ? tx("Start with typing")
                   : tx("Agree and start with typing")}
@@ -3234,9 +3236,15 @@ export function HandsSteps({
         {page === "review" && !editing && (
           <p id={startHint} className="w-full text-right text-xs text-muted-foreground">
             {hearAllowed
-              ? tx(
-                  "The mic turns off after one request or 8 seconds without speech. Press your shortcut to speak again, or click the mic to keep listening.",
-                )
+              ? onWindows
+                ? tx(
+                    "The mic stays on between requests. Click the mic or press {keys} while listening to turn it off. Stop ends the session.",
+                    { keys: shortcutKeys },
+                  )
+                : tx(
+                    "The mic stays on between requests. To turn it off, click the mic, press Esc or press {keys} while listening. It turns off after 2 minutes of inactivity. Stop ends the session.",
+                    { keys: shortcutKeys },
+                  )
               : tx("The mic stays off. Type your request in the bar at the top of your screen.")}
           </p>
         )}

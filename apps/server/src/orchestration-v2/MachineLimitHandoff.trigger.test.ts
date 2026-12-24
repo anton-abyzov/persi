@@ -86,6 +86,8 @@ describe("limitHandoffTrigger for a thread on a track (1390 AC-37)", () => {
     track: "daily" as const,
     outHere: true,
     fingerprints: [`sha256:${"a".repeat(64)}`],
+    legacyFingerprints: [`sha256:${"a".repeat(64)}`],
+    unnamedDrivers: [],
     earliestResetMs: null,
   };
   const withTrack = (

@@ -28,6 +28,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -38,6 +39,12 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import {
+  bearerRejected,
+  DesktopServiceBearerRenewal,
+  renewalDue,
+  startBearerRenewal,
+} from "./desktopServiceBearerRenewal.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
@@ -337,6 +344,7 @@ export class DesktopLocalService extends Context.Service<
      * Never true while attached to a running service.
      */
     readonly ownsBundledService: Effect.Effect<boolean>;
+    readonly rejectBearerToken?: (token: string) => Effect.Effect<void>;
     /** A bearer for the attached service, minted through that installation's own CLI. */
     readonly bearerToken: Effect.Effect<
       string,
@@ -481,7 +489,8 @@ export const make = Effect.gen(function* () {
   const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
   const attachedRef = yield* Ref.make(Option.none<AttachedLocalService>());
   const spawnedRef = yield* Ref.make(false);
-  const tokenRef = yield* Ref.make(Option.none<string>());
+  const firstBearer = yield* Deferred.make<void>();
+  const tokenRef = yield* Ref.make(new DesktopServiceBearerRenewal());
   const mutex = yield* Semaphore.make(1);
   const readRuntime = (stateDir: string) =>
     Effect.sync(() => {
@@ -1013,82 +1022,119 @@ export const make = Effect.gen(function* () {
           new DesktopLocalServicePairingError({ reason: "the token exchange failed", cause }),
       ),
     );
-    return session.access_token;
+    return {
+      token: session.access_token,
+      expiresAt: (yield* Clock.currentTimeMillis) + session.expires_in * 1000,
+    };
   });
 
-  const bearerToken = mutex.withPermits(1)(
-    Effect.gen(function* () {
-      const cached = yield* Ref.get(tokenRef);
-      if (Option.isSome(cached)) return cached.value;
-      const attached = yield* Ref.get(attachedRef);
-      if (Option.isNone(attached)) return yield* new DesktopLocalServiceNotAttachedError();
-      const service = attached.value;
-      // Reuse the bearer an earlier launch minted while the service accepts it.
-      const token = yield* resolveDesktopServiceBearer({
-        filePath: environment.path.join(environment.stateDir, DESKTOP_SERVICE_CREDENTIAL_FILE),
-        key: service.descriptor.environmentId,
-        crypto: safeStorage,
-        isReusable: (bearerToken) =>
-          Effect.gen(function* () {
-            const responseRef = yield* Ref.make(
-              Option.none<HttpClientResponse.HttpClientResponse>(),
-            );
-            return yield* fetchRemoteSessionState({
-              httpBaseUrl: service.httpBaseUrl.href,
-              bearerToken,
-            }).pipe(
-              Effect.provideService(
-                HttpClient.HttpClient,
-                httpClient.pipe(
-                  HttpClient.tap((response) => Ref.set(responseRef, Option.some(response))),
-                ),
-              ),
-              Effect.flatMap((state) =>
-                DateTime.now.pipe(
-                  Effect.map((now) => storedBearerVerdict(state, DateTime.toEpochMillis(now))),
-                ),
-              ),
-              Effect.catchTags({
-                RemoteEnvironmentAuthInvalidJsonError: (error) =>
-                  Effect.gen(function* () {
-                    const response = yield* Ref.get(responseRef);
-                    if (Option.isNone(response) || response.value.status !== 200) {
-                      return yield* Effect.fail(error);
-                    }
-                    // The HTTP decoder caches arrayBuffer; validate the same body,
-                    // without another request or retaining raw input in errors.
-                    const body = yield* response.value.arrayBuffer.pipe(
-                      Effect.mapError(() => error),
-                    );
-                    return Option.isSome(
-                      decodeSessionWithUnknownEnums(new TextDecoder().decode(body)),
-                    )
-                      ? false
-                      : yield* Effect.fail(error);
-                  }),
-              }),
-              // Unavailable or structurally malformed state remains retryable:
-              // preserve the credential and mint/cache nothing until validation.
-              Effect.mapError(
-                (cause) =>
-                  new DesktopLocalServicePairingError({
-                    reason:
-                      "the stored bearer could not be validated; retry when the service is available",
-                    cause,
-                  }),
-              ),
-            );
-          }),
-        mint: mintBearer(service),
+  const readBearer = Effect.gen(function* () {
+    const cache = yield* Ref.get(tokenRef);
+    const lookup = cache.lookup(yield* Clock.currentTimeMillis);
+    if (lookup.kind === "cached") return lookup.token;
+    if (lookup.kind === "backoff")
+      return yield* new DesktopLocalServicePairingError({
+        reason: "retrying service login shortly",
       });
-      // Cached only for the service it came from: a reattach while this lookup
-      // ran cleared the cache for the new service, and must not be undone.
-      const still = yield* Ref.get(attachedRef);
-      if (Option.isSome(still) && still.value === service) {
-        yield* Ref.set(tokenRef, Option.some(token));
-      }
-      return token;
-    }),
+    const expiries = new Map<string, number>();
+    const attached = yield* Ref.get(attachedRef);
+    if (Option.isNone(attached)) return yield* new DesktopLocalServiceNotAttachedError();
+    const service = attached.value;
+    // Reuse the bearer an earlier launch minted while the service accepts it.
+    const token = yield* resolveDesktopServiceBearer({
+      filePath: environment.path.join(environment.stateDir, DESKTOP_SERVICE_CREDENTIAL_FILE),
+      key: service.descriptor.environmentId,
+      crypto: safeStorage,
+      isReusable: (bearerToken) =>
+        Effect.gen(function* () {
+          if (cache.replacing(bearerToken)) return false;
+          const responseRef = yield* Ref.make(Option.none<HttpClientResponse.HttpClientResponse>());
+          return yield* fetchRemoteSessionState({
+            httpBaseUrl: service.httpBaseUrl.href,
+            bearerToken,
+          }).pipe(
+            Effect.provideService(
+              HttpClient.HttpClient,
+              httpClient.pipe(
+                HttpClient.tap((response) => Ref.set(responseRef, Option.some(response))),
+              ),
+            ),
+            Effect.flatMap((state) =>
+              DateTime.now.pipe(
+                Effect.map((now) => {
+                  const at = DateTime.toEpochMillis(now);
+                  if (state.expiresAt !== undefined) {
+                    const expiresAt = DateTime.toEpochMillis(state.expiresAt);
+                    expiries.set(bearerToken, expiresAt);
+                    if (renewalDue(expiresAt, at)) return false;
+                  }
+                  return storedBearerVerdict(state, at);
+                }),
+              ),
+            ),
+            Effect.catchTags({
+              RemoteEnvironmentAuthInvalidJsonError: (error) =>
+                Effect.gen(function* () {
+                  const response = yield* Ref.get(responseRef);
+                  if (Option.isNone(response) || response.value.status !== 200) {
+                    return yield* Effect.fail(error);
+                  }
+                  // The HTTP decoder caches arrayBuffer; validate the same body,
+                  // without another request or retaining raw input in errors.
+                  const body = yield* response.value.arrayBuffer.pipe(Effect.mapError(() => error));
+                  return Option.isSome(
+                    decodeSessionWithUnknownEnums(new TextDecoder().decode(body)),
+                  )
+                    ? false
+                    : yield* Effect.fail(error);
+                }),
+            }),
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                const response = yield* Ref.get(responseRef);
+                if (Option.isSome(response) && response.value.status === 401) {
+                  const body = yield* response.value.json.pipe(Effect.orElseSucceed(() => null));
+                  if (bearerRejected(body)) return false;
+                }
+                return yield* Effect.fail(error);
+              }),
+            ),
+            // Unavailable or structurally malformed state remains retryable:
+            // preserve the credential and mint/cache nothing until validation.
+            Effect.mapError(
+              (cause) =>
+                new DesktopLocalServicePairingError({
+                  reason:
+                    "the stored bearer could not be validated; retry when the service is available",
+                  cause,
+                }),
+            ),
+          );
+        }),
+      mint: mintBearer(service).pipe(
+        Effect.map(({ token, expiresAt }) => {
+          expiries.set(token, expiresAt);
+          return token;
+        }),
+      ),
+    });
+    // Cached only for the service it came from: a reattach while this lookup
+    // ran cleared the cache for the new service, and must not be undone.
+    const still = yield* Ref.get(attachedRef);
+    if (Option.isSome(still) && still.value === service) {
+      cache.remember(token, expiries.get(token), yield* Clock.currentTimeMillis);
+      yield* Deferred.succeed(firstBearer, undefined);
+    }
+    return token;
+  });
+  const bearerToken = mutex.withPermits(1)(readBearer);
+  yield* startBearerRenewal(Deferred.await(firstBearer), (now) =>
+    mutex.withPermits(1)(
+      Effect.gen(function* () {
+        const cache = yield* Ref.get(tokenRef);
+        if (cache.due(now)) yield* readBearer;
+      }),
+    ),
   );
 
   return DesktopLocalService.of({
@@ -1097,7 +1143,7 @@ export const make = Effect.gen(function* () {
     usesDefaultHome,
     attach: (service) =>
       Ref.set(attachedRef, Option.some(service)).pipe(
-        Effect.andThen(Ref.set(tokenRef, Option.none())),
+        Effect.andThen(Ref.set(tokenRef, new DesktopServiceBearerRenewal())),
       ),
     attached: Ref.get(attachedRef),
     answers: (origin) => Effect.map(probeDescriptor(origin), Option.isSome),
@@ -1137,6 +1183,8 @@ export const make = Effect.gen(function* () {
       Effect.all([Ref.get(spawnedRef), Ref.get(attachedRef)]),
       ([spawned, attached]) => spawned && Option.isNone(attached),
     ),
+    rejectBearerToken: (token) =>
+      mutex.withPermits(1)(Effect.map(Ref.get(tokenRef), (cache) => cache.reject(token))),
     bearerToken,
   });
 });

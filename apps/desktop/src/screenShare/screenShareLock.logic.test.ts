@@ -481,3 +481,24 @@ describe("lock-screen control", () => {
     expect(v.states.at(-1)).toMatchObject({ relock: "failed" });
   });
 });
+
+it("refuses a locked view without a grant after proof, without a prompt or strike", async () => {
+  const r = rig({ control: true, lockScreen: true });
+  r.state.lockState = "locked";
+  const strike = vi.spyOn(r.store, "addStrike");
+  const v = (await connect(r, await makeDevice()))!;
+  expect(v.states).toEqual([{ phase: "ended", reason: "denied", why: "locked_no_grant" }]);
+  expect(r.closes).toEqual([{ sid: SID, reason: "denied" }]);
+  expect(r.prompts).toHaveLength(0);
+  expect(strike).not.toHaveBeenCalled();
+});
+it("reports Caps Lock only until the next unlock submission", async () => {
+  const { r, v, submit, succeed } = await start();
+  r.control.result = { ok: false, reason: "caps_lock" };
+  await submit();
+  expect(v.states.at(-1)).toMatchObject({ lockScreen: { capsLock: true } });
+  await r.advance(10000);
+  await succeed();
+  expect(v.states.at(-1)).toMatchObject({ relock: "armed" });
+  expect(v.states.at(-1)).not.toHaveProperty("lockScreen");
+});

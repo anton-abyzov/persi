@@ -20,14 +20,7 @@ import {
 import type { LiveAgentGrant } from "@specweave-studio/shared/liveAgent/protocol";
 import { planStatusOf } from "./turnFailureText.ts";
 
-type Intent =
-  | "identity"
-  | "settings"
-  | "inspect"
-  | "speech"
-  | "unsupported"
-  | "fastest"
-  | LiveAgentPlanTier;
+type Intent = "identity" | "inspect" | "speech" | "unsupported" | "fastest" | LiveAgentPlanTier;
 
 // Whole final utterances only. Keep questions, quoted commands and compound requests out of writes.
 export function jarvisIntent(text: string): Intent | null {
@@ -42,12 +35,6 @@ export function jarvisIntent(text: string): Intent | null {
     .replace(/,? please$/, "");
   if (/^(?:who are you|what(?: is|'s|’s) your name|are you (?:persi )?jarvis)\??$/.test(words))
     return "identity";
-  if (
-    /^(?:open|show)(?: me)? (?:your|(?:persi )?jarvis(?:'s|’s)?) (?:settings|preferences)(?: in persi)?$/.test(
-      words,
-    )
-  )
-    return "settings";
   if (
     /^(?:(?:talk|speak) (?:faster|slower)|(?:set|change) (?:your )?(?:speech|voice) (?:rate|speed) to [a-z0-9.]+)$/.test(
       words,
@@ -91,19 +78,13 @@ export async function answerJarvis(
   grant: LiveAgentGrant,
   access: PreferenceAccess,
   allowed: () => Promise<boolean>,
-  open?: () => Promise<void>,
-): Promise<{ text: string; changedModel?: boolean; failed?: boolean }> {
+): Promise<{ text: string; failed?: boolean }> {
   const fail = (text: string) => ({ text, failed: true });
   if (intent === "identity") return { text: `I'm ${LIVE_AGENT_NAME}.` };
   if (intent === "speech")
     return fail("I can't change my speaking rate. Model speed only changes how quickly I plan.");
   if (intent === "unsupported")
     return fail("I don't recognize that setting. Check Settings > Persi Jarvis.");
-  if (intent === "settings") {
-    if (!open || !(await allowed())) return fail("I couldn't open Settings > Persi Jarvis.");
-    await open();
-    return { text: "Opening Settings > Persi Jarvis." };
-  }
   if (grant.provider !== "codex-plan") {
     const text = `I'm using ${grant.model}. Plan speed and fastest model selection aren't available on this route.`;
     return intent === "inspect" ? { text } : fail(text);
@@ -140,8 +121,7 @@ export async function answerJarvis(
   if (!actual) return fail("I couldn't verify the effective speed. Check Settings > Persi Jarvis.");
   const speed = LIVE_AGENT_PLAN_TIER_TEXT[planTierRuns(saved.tier, actual)].label;
   return {
-    text: `${actual.label} at ${speed}.${changedModel ? " Agree again in Settings > Persi Jarvis before restarting." : ""}`,
-    changedModel,
+    text: `${actual.label} at ${speed}.`,
   };
 }
 

@@ -2737,12 +2737,7 @@ describe("the owner's first real test", () => {
 
   it("counts a high score on any control that is not plainly harmless", () => {
     const press = { verb: "pressElement", n: 1 } as const;
-    for (const name of [
-      "Archive",
-      "Supprimer",
-      "\u041e\u043f\u043b\u0430\u0442\u0438\u0442\u044c",
-      "Book now",
-    ]) {
+    for (const name of ["Archive", "Ta bort", "\u062d\u0630\u0641", "Save changes"]) {
       const ctx = { ...chrome, target: { role: "AXButton", name } };
       // A check that did not answer adds nothing here, but a 1.0 is never discarded.
       expect(couldBeKept(press, ctx), name).toBe(false);

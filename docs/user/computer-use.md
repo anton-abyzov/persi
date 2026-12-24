@@ -193,6 +193,12 @@ The action risk check is a separate role. It rates each planned step for risk
 before it runs and never picks a step. You choose it in setup and in
 Settings.
 
+On the ChatGPT plan, Persi Jarvis can ask a stronger model on the same plan for
+help when a step is hard, at most twice in a request. The bar then says
+**Asking a stronger model.** That model gets your request, the question and the
+current screen. Its answer is advice only: it never clicks or types, and every
+step that needs your approval still asks you.
+
 ### Set it up
 
 Everything you need is set up in this one window, in five steps: welcome,
@@ -221,8 +227,8 @@ model, access, voice and the summary. Nothing opens Settings.
      key, or choose **Jev**. Voice is set up separately.
      Once the plan is ready, pick its model and speed. The models your plan
      offers with pictures are listed, **GPT-6.1 Terra** first and marked
-     recommended for planning; one that was not tested says so. A different model asks you
-     to agree again to who receives your screen. **Standard** uses your plan
+     recommended for planning; one that was not tested says so. Another model
+     of the plan keeps your agreement to who receives your screen. **Standard** uses your plan
      at its normal rate, and each step also readies the next one, about one
      more turn of your plan. **Faster** answers sooner, but each step uses
      more of your plan. **Ultrafast** uses your plan fastest. Only some
@@ -453,11 +459,11 @@ model, access, voice and the summary. Nothing opens Settings.
    named System Settings link. If macOS needs a restart of the app, choose
    **Quit and reopen**. Agreement to share data is a separate step.
 
-6. Choose **Agree and listen once**. When the bar says **Listening**, say or type
-   one request. The microphone turns off when the Mac recognizes it, when you start
-   typing or after eight seconds without speech. **Mic off** means the bar is
-   ready for another request. Press your shortcut to speak once more, or click
-   the mic to keep listening between requests. Press Esc once to turn it off.
+6. Choose **Agree and keep the mic on** (or **Keep the mic on** if you
+   already agreed). The mic stays on between requests, including while you
+   type. You can answer a follow-up without pressing anything. To turn the
+   mic off, click it, press **Esc** once or use the talk shortcut while
+   listening. After 2 minutes of inactivity, the mic turns off on its own.
    If access changes while setup is open, restore it in System Settings and
    return to setup, or choose to type instead. Without voice access, choose
    **Agree and start with typing**. Press **Return** to send a typed request.
@@ -584,8 +590,8 @@ Persi Jarvis settings**. Each opens Settings at that row; closing Settings
 brings you back. At the top of the section, **Model · Picks each step** and
 **Action risk check · Rates each step for risk** show what is chosen now, each with
 **Change**. On your ChatGPT plan the model line includes the speed that
-really runs. Changing the model or the check asks you to agree again before
-the next start.
+really runs. Changing the check asks you to agree again before the next
+start, and so does changing the model, except to another model of your ChatGPT plan.
 
 1. Turn on **Use Persi Jarvis**.
 2. Choose **Where the model runs**. The model sees the screen and decides each step:
@@ -602,7 +608,7 @@ the next start.
    - **Your ChatGPT plan (signed-in Codex app)**: no API key; it uses your
      ChatGPT plan allowance, shared by ChatGPT and Codex. Choosing it shows the same plan status as setup,
      with **Check again**, and the same model and speed choice, saved at
-     once. A model change ends any session and asks you to agree again. On a Persi build that cannot check the plan, it is
+     once. Another model of the plan keeps your agreement, because your screen still goes to ChatGPT. On a Persi build that cannot check the plan, it is
      listed only when it is already the saved choice.
 3. For OpenAI, choose a model your API account supports. Persi fills in
    its standard prices. Choose **Custom model or prices** for another model
@@ -635,25 +641,28 @@ the next start.
 
 Start a session with the Persi Jarvis icon beside your account, **File → Persi Jarvis…**, the shortcut
 (**Control+Option+H** unless you change it in settings) or **Start** in
-settings. Presses during startup share one session. A later press brings the
-running session to the front. If Live Control, a project call or a computer
-action is using the screen, wait for it to finish and press the shortcut again.
+settings. Presses during startup share one session.
+If Live Control, a project call or a computer action is using the screen, wait
+for it to finish and press the shortcut again.
 
 The **Persi mark** floats above the current action and the Stop button.
-Press the shortcut for one request. The mic then turns off, and the bar says
-**Mic off** with a ringed microphone: press the shortcut again for one more
-request. To keep listening between requests, click the **microphone** beside
-Stop. **Mic stays on** means you can speak again without the shortcut, until
-you turn it off or the session ends. Click it again to turn the mic off and keep
-typing. Pressing **Esc** once also turns the mic off. After a timeout or error,
-the same button retries one request. Pressing the shortcut while Persi speaks a
-reply ends the reply and then listens. With the mic off, a click on the
-microphone also ends the reply, then keeps the mic on. **Stop** ends the action
-and session.
+The talk shortcut or a click on the **microphone** turns the mic on.
+**Mic stays on** means you can keep talking between requests. Listening
+pauses while Persi speaks and resumes after the reply. Press the shortcut
+during a reply to interrupt it and listen again.
+
+While listening, press the shortcut, click the **microphone** or press
+**Esc** once to turn off the mic. You can still type when the bar says
+**Mic off**. **Stop** or **Esc** twice ends the whole session. If the mic
+turns off because it lost access, the input failed or cloud speech hit a
+limit, the bar explains why. Once the issue clears, click the mic to retry.
+
 For audio replies, turn on **Speak replies** in **Settings → Persi Jarvis** before
-starting. To type, click the mark or the text field. The field takes the
-keyboard only after that click, so words typed anywhere else go to the app in
-front, Persi included. Press **Return** to send. In the first-call steps,
+starting. When you open a session from the menu or the sidebar, the text field is
+ready to type in at once. During a session, click the mark or the text field to
+type. The field takes the keyboard only then, so words typed anywhere else go to
+the app in front, Persi included. A long request wraps, and the field grows to
+four lines. Press **Return** to send. In the first-call steps,
 **Show the bar** opens the typing field on the same display as the tips and
 leaves the card clear where space permits. Replies stay up until the next
 request or for up to two minutes. You can also say **“Show the bar”**. Dictation leaves
@@ -676,12 +685,34 @@ It does not require a browser connection.
 
 Click **Stop** to stop, or press **Escape** twice.
 Changing provider settings ends a running session. Start it again to continue.
+Choosing another model or speed of your ChatGPT plan in the bar does not.
 
-A simple question gets a one-line reply under the bar. When Persi Jarvis asks
-you a question, answer by speaking or typing. A step that sends, pays, deletes
-or similar always shows a separate card. The card names the step and, when it
-is known, what the step does. Only a click on **Approve** on this Mac runs it:
-saying "yes" never does.
+A simple question gets a one-line reply under the bar. To read the whole last
+reply, click the arrow beside the microphone. You can select and copy the text.
+When Persi Jarvis asks you a question, answer by speaking or typing.
+
+### Approve a step or a message
+
+You approve, send, type and speak in one place: the bar. A step that sends,
+pays, deletes or similar opens a section in the bar. It names the exact step
+and, when it is known, what the step does. The bar moves aside if it would cover
+the control the step is about. Only a click on **Approve** on this Mac runs the
+step. Saying "yes" or pressing Return never does. **Cancel**, **Escape** or the
+end of the countdown skips it.
+
+A message for the Persi assistant opens in the bar too. Edit it, then click
+**Send**. A message for a project shows as it will be sent. You can send or
+cancel it, not change it. A request you were typing waits under the section and
+comes back after your answer.
+
+### Choose the model and speed in the bar
+
+The bar shows the model and the speed that really runs. Click them to choose
+another. With **ChatGPT plan** you see the models your plan offers and only the
+speeds the chosen model has. A new speed applies at once. A new model starts
+with your next request, and the session goes on: your screen still goes to
+ChatGPT, so you do not agree again. With another provider the bar shows the
+model's name. **Settings…** in the same menu opens the Persi Jarvis settings.
 
 ### Show what Persi Jarvis heard
 
@@ -761,8 +792,8 @@ One stretch of speech lasts at most 20 seconds. If you keep talking past that,
 Persi Jarvis keeps listening and joins what you say next to it. Cut off on its
 own, it never runs: Persi Jarvis asks you to say it again in shorter parts.
 
-A request keeps going while its steps make progress, for at most 12 model
-turns and two minutes. If two turns in a row add nothing new, such as the same
+A request keeps going while its steps make progress, for at most 60 model
+turns and 15 minutes. It stops two minutes after its last progress. If two turns in a row add nothing new, such as the same
 step refused again, the same step repeated on the same screen, or a window seen
 before, Persi Jarvis stops. It says what it did, what blocked it and
 what to say next.
@@ -1026,19 +1057,21 @@ keeps it.
 
 If you move the pointer, click, scroll or type, Persi Jarvis pauses, also in
 the middle of a step. It looks at the screen again and acts only after 1.5
-seconds without your input. A session
-ends after 2 minutes without a request.
+seconds without your input. After 2 minutes of inactivity with the mic on,
+Persi turns off the mic and leaves the session open. A task in progress
+keeps the mic on. With the mic off, 2 minutes of inactivity ends the session.
 
 ### Permissions
 
 On first start, allow **Device Control and Data Access** (called
 **Accessibility** on older macOS versions) and **Screen Recording**.
 
-You can type a request as soon as those permissions are ready. Each session
-starts with the microphone off. To speak, select the microphone. The first
-time, allow **Microphone** and **Speech Recognition**.
-Select **Keep typing** to continue without voice. Revoking microphone or speech
-access turns off listening and keeps typed commands available. Losing screen,
+You can type a request as soon as those permissions are ready. Starting from
+the menu or sidebar leaves the mic off. Starting with voice in setup or
+using the talk shortcut turns it on for this and later requests. Allow
+**Microphone** for voice and **Speech Recognition** for Apple speech.
+Select **Keep typing** to continue without voice. Revoking a required voice
+permission turns off listening and keeps typed commands available. Losing screen,
 required control or the key watch ends the session.
 
 A session also needs the key watch that hears Esc twice while another app is
@@ -1153,7 +1186,9 @@ as on a Mac, and any change asks you to agree again.
 ### Talk shortcut on a PC
 
 The talk shortcut on a PC is **Control+Alt+H**. Press it on the voice page
-of setup to test it, then press it to speak one request, as on a Mac.
+of setup to test it. After setup, press it to start listening. The mic stays
+on between requests. Press the shortcut again while listening or click the
+mic to turn it off.
 
 On many keyboard layouts, such as German, French or Polish, Windows treats
 Control+Alt as AltGr, the key that types extra characters. If Control+Alt+H

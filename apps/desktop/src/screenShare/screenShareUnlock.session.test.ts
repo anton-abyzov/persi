@@ -167,3 +167,24 @@ it("keeps a fixed-size marker private across the sealed channel, host, adapter, 
     for (const log of logs) log.mockRestore();
   }
 });
+
+it("sends grant detail before the locked placard and on a refused request", async () => {
+  const r = rig({ control: true, lockScreen: true });
+  r.state.lockState = "locked";
+  r.state.grabs.push({ kind: "locked" });
+  const d = await makeDevice();
+  d.device = { ...d.device, linked: true };
+  r.store.addGrant(d.device);
+  const v = (await connect(r, d))!;
+  expect(v.states.find((s) => s.phase === "live")).toMatchObject({
+    lockScreenWhy: "no_control_grant",
+    viewEndsAt: expect.any(Number),
+  });
+  await v.tell(R.controlRequest, {});
+  expect(v.controls.at(-1)).toEqual({
+    mode: "viewing",
+    reason: "unavailable",
+    why: "locked_no_grant",
+  });
+  expect(r.prompts).toHaveLength(0);
+});

@@ -127,6 +127,14 @@ export function useSettingsSearchTargetId(): string | null {
   return useContext(SettingsSearchTargetContext).targetId;
 }
 
+/**
+ * Ends a settings-search jump that a component landed itself, for rows that are plain ids
+ * and so never go through `useSettingsSearchTarget`. Clears the jump from the address.
+ */
+export function useSettingsSearchTargetHandled(): () => void {
+  return useContext(SettingsSearchTargetContext).onTargetHandled;
+}
+
 export function useSettingsSearchTarget<T extends HTMLElement>(id: string | undefined) {
   const { targetId, highlightTarget, onTargetHandled } = useContext(SettingsSearchTargetContext);
   const isSearchTarget = id !== undefined && id === targetId;

@@ -45,7 +45,7 @@ import * as DateTime from "effect/DateTime";
 
 import { checkAnswer, type PeerCheckEvidence } from "../handoff/handoffPlan.ts";
 import { sourceReviewLock } from "../handoff/handoffReviewLock.ts";
-import { providerUsageSummary } from "../usage/providerUsageSummary.ts";
+import { spentAccountKeys } from "../usage/providerUsageSummary.ts";
 
 /** A wait with no reset time is checked again once the readings behind it are old. */
 export const TRACK_RECHECK_UNKNOWN_MS = 15 * 60_000;
@@ -71,6 +71,10 @@ export type ThreadTrackState =
       readonly outHere: boolean;
       /** The account pools the track ran out on here, on any provider. */
       readonly fingerprints: ReadonlyArray<string>;
+      /** Those of them a machine on an older version can compare. */
+      readonly legacyFingerprints: ReadonlyArray<string>;
+      /** Providers with a spent sign-in here that no key names. */
+      readonly unnamedDrivers: ReadonlyArray<string>;
       /** When the first of them has room again; null when none names a reset. */
       readonly earliestResetMs: number | null;
       /**
@@ -168,6 +172,8 @@ export function limitHandoffTrackState(input: {
       track,
       outHere: true,
       fingerprints: [],
+      legacyFingerprints: [],
+      unnamedDrivers: [],
       earliestResetMs: null,
       allowDailyFallback,
     };
@@ -189,7 +195,7 @@ export function limitHandoffTrackState(input: {
     belowPercent: threshold,
     limitedInstanceIds: input.limited,
   });
-  const fingerprints = new Set<string>();
+  const spent: Array<ServerProvider> = [];
   let earliestResetMs: number | null = null;
   const stopResetMs = Date.parse(thread.usageLimitResetAt ?? "");
   const held = (entry: (typeof described)[number]) =>
@@ -199,13 +205,12 @@ export function limitHandoffTrackState(input: {
     // A source a provider just refused is spent here, but only for that model:
     // its account is not named to other machines as out.
     if (entry.unavailable === null && held(entry)) continue;
-    const spent =
+    const isSpent =
       entry.unavailable === "current" ||
       entry.unavailable === "full" ||
       entry.unavailable === "limited";
-    if (!spent) continue;
-    const fingerprint = providerUsageSummary(entry.provider, nowMs).accountFingerprint;
-    if (fingerprint !== null) fingerprints.add(fingerprint);
+    if (!isSpent) continue;
+    spent.push(entry.provider);
     const read =
       entry.resetAt ?? usageResetAt(entry.provider, threshold, nowMs, entry.selection.model);
     const resetMs =
@@ -216,7 +221,8 @@ export function limitHandoffTrackState(input: {
   }
   // A machine is told every pool the track ran out on, so it never answers with one
   // of them. More than a check can name would leave one unnamed: nothing starts.
-  if (fingerprints.size > MAX_FINGERPRINTS)
+  const keys = spentAccountKeys(spent, nowMs);
+  if (keys.fingerprints.length > MAX_FINGERPRINTS)
     return {
       kind: "held",
       reason: `Its track ran out on more than ${MAX_FINGERPRINTS} accounts here, so no machine can be told them all.`,
@@ -225,7 +231,9 @@ export function limitHandoffTrackState(input: {
     kind: "track",
     track,
     outHere: described.every((entry) => entry.unavailable !== null || held(entry)),
-    fingerprints: [...fingerprints],
+    fingerprints: keys.fingerprints,
+    legacyFingerprints: keys.legacyFingerprints,
+    unnamedDrivers: keys.unnamedDrivers,
     earliestResetMs,
     allowDailyFallback,
   };

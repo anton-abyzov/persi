@@ -32,11 +32,9 @@ const parakeetAsset = (file: string, bytes: number, sha256: string): SpeechModel
   file,
   bytes,
   sha256,
-  urls: [
-    `${PARAKEET_V3_REPO}/${PARAKEET_V3_REVISION}/${file}`,
-    // The hash still decides; this source is tried only when the pinned revision is gone.
-    `${PARAKEET_V3_REPO}/main/${file}`,
-  ],
+  // Only the pinned revision. The branch it came from now holds another encoder of the same size, so
+  // falling back to it would download 653 MB and then discard them.
+  urls: [`${PARAKEET_V3_REPO}/${PARAKEET_V3_REVISION}/${file}`],
 });
 
 /** NVIDIA Parakeet TDT 0.6b v3, int8, in the sherpa-onnx conversion: 671,607,391 bytes. */

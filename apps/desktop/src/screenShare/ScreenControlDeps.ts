@@ -151,9 +151,10 @@ export function makeScreenControlDeps(input: {
       // The viewer may have asked before the person opened Live Control.
       // Reserve at the last synchronous point before spawning the helper.
       const file = currentExecutable();
-      if (liveControlGate.active || file === null) return { kind: "unavailable" };
+      if (file === null) return { kind: "unavailable" };
+      if (liveControlGate.active) return { kind: "unavailable", why: "live_control_busy" };
       const release = liveControlGate.reserveController();
-      if (!release) return { kind: "unavailable" };
+      if (!release) return { kind: "unavailable", why: "live_control_busy" };
       try {
         const started = await startScreenControlHelper({ path, ...events, onFinished: release });
         // The screenControlled flag clears when stop is requested. A helper

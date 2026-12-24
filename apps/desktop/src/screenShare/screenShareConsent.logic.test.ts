@@ -1,8 +1,39 @@
 import { SCREEN_SHARE_RECORD } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { live, makeDevice, rig, SID } from "./screenShareSession.testkit.ts";
+import { promptHtml } from "./screenShareWindows.logic.ts";
 
 describe("Can unlock consent", () => {
+  it("warns before the unchecked choice is confirmed", async () => {
+    const r = rig({ control: true });
+    const viewer = await live(r, await makeDevice());
+    await viewer.tell(SCREEN_SHARE_RECORD.controlRequest, {});
+    const html = promptHtml(r.prompts.at(-1)!);
+    expect(html).toContain(".check:has(input:checked) ~ .warning");
+    expect(html).toMatch(/class="warning small" role="alert">[^<]+<\/p>.*id="always"/s);
+  });
+
+  it.each(["controlGrants", "unlockGrants"])(
+    "reports a failed %s save without another approval button",
+    async (field) => {
+      const r = rig({ control: true });
+      const d = await makeDevice();
+      const viewer = await live(r, d);
+      await viewer.tell(SCREEN_SHARE_RECORD.controlRequest, {});
+      r.file.failWhen = (stored) => JSON.stringify(stored).includes(`"${field}":[{`);
+      await r.sessions.answerPrompt(SID, "always", true);
+      await viewer.drain();
+      expect(r.store.hasUnlockGrant(d.device.thumbprint)).toBe(false);
+      expect(r.store.hasControlGrant(d.device.thumbprint)).toBe(field === "unlockGrants");
+      expect(r.state.promptVisible).toBe(true);
+      const html = promptHtml(r.prompts.at(-1)!);
+      expect(html).toContain('role="alert"');
+      expect(html).not.toContain("<button");
+      await r.advance(15_000);
+      expect(r.state.promptVisible).toBe(false);
+    },
+  );
+
   it.each([true, false])(
     "binds the checkbox (%s) to one authenticated control prompt",
     async (unlock) => {

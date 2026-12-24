@@ -26,6 +26,14 @@ import {
   LIVE_AGENT_NAME,
   LIVE_AGENT_SETTINGS_LABEL,
 } from "@specweave-studio/shared/liveAgent/names";
+import {
+  LIVE_AGENT_PLAN_TIER_TEXT,
+  planModelLeftOut,
+  planTierRuns,
+  type LiveAgentPlanChoice,
+  type LiveAgentPlanStatus,
+  type LiveAgentPlanTier,
+} from "@specweave-studio/shared/liveAgent/planStatus";
 import type { PersiAppControl } from "./jarvisPreferences.ts";
 import {
   type InputCard,
@@ -57,7 +65,10 @@ import {
   type HelperEvent,
   type PracticeSignal,
   type LiveAgentBridgeError,
+  type LiveAgentBarOption,
+  type LiveAgentBarOptions,
   type LiveAgentBridgeResult,
+  LIVE_AGENT_MAX_BAR_OPTIONS,
   type LiveAgentCapability,
   type LiveAgentConfigPatch,
   type LiveAgentConfig,
@@ -92,7 +103,7 @@ import { heldButtonsText } from "./liveAgentGestures.ts";
 import { LiveAgentPipe, type LiveAgentPipeOptions } from "./LiveAgentPipe.ts";
 import { markLocalSpeechLoadFailed } from "./localSpeechModel.ts";
 import { GrantKeeper, type LiveAgentServer } from "./LiveAgentServer.ts";
-import { claudeFailureText } from "./turnFailureText.ts";
+import { claudeFailureText, planStatusOf } from "./turnFailureText.ts";
 import { VoiceRelay, voiceFallbackText, type FinalEvent } from "./liveAgentVoice.ts";
 import { PlanVoiceRelay, planVoiceFallbackText, type LiveVoice } from "./liveAgentPlanVoice.ts";
 import type { OpenVoiceWindow } from "./LiveAgentVoiceWindow.ts";
@@ -156,7 +167,14 @@ export type SessionServer = Pick<LiveAgentServer, "getConfig" | "status" | "endS
   Partial<
     Pick<
       LiveAgentServer,
-      "voiceSample" | "speechSecret" | "voice" | "voiceSend" | "planVoice" | "planVoiceSend"
+      | "voiceSample"
+      | "speechSecret"
+      | "planStatus"
+      | "planChoose"
+      | "voice"
+      | "voiceSend"
+      | "planVoice"
+      | "planVoiceSend"
     >
   >;
 
@@ -284,6 +302,52 @@ function speechRefusalStopText(
   return appleSpeechGranted && machine === "Mac"
     ? `OpenAI speech stopped. ${reason} Turning the mic on again uses this Mac's speech.`
     : `OpenAI speech stopped. ${reason} Voice is off until Settings change.`;
+}
+
+/** The plan's speeds, slowest first. */
+const PLAN_TIERS = ["standard", "faster", "ultrafast"] as const satisfies LiveAgentPlanTier[];
+
+/** How often a picked model looks whether the running request is over. */
+const PICK_WAIT_MS = 250;
+
+/**
+ * What the bar's chip shows. On the ChatGPT plan: the models the last check listed and only the
+ * speeds the chosen one has, with the speed a turn really runs on (Ultrafast saved for a model
+ * without it reads Faster). Any other provider, or a plan not checked yet: the model's name alone.
+ */
+export function barOptionsOf(
+  config: Pick<LiveAgentConfig, "provider" | "model">,
+  plan: LiveAgentPlanStatus | null,
+): LiveAgentBarOptions | null {
+  if (config.model === "") return null;
+  const models =
+    config.provider === "codex-plan" && plan
+      ? plan.models.filter((entry) => !planModelLeftOut(entry.id))
+      : [];
+  const current = models.find((entry) => entry.id === config.model);
+  if (!current || !plan)
+    return {
+      model: config.model.slice(0, 100),
+      models: [],
+      speeds: [],
+    } satisfies LiveAgentBarOptions;
+  const runs = planTierRuns(plan.tier, current);
+  const shown = models.slice(0, LIVE_AGENT_MAX_BAR_OPTIONS);
+  if (!shown.includes(current)) shown.splice(-1, 1, current);
+  return {
+    model: current.label.slice(0, 100),
+    speed: LIVE_AGENT_PLAN_TIER_TEXT[runs].label,
+    models: shown.map((entry) => ({
+      id: entry.id,
+      label: entry.label.slice(0, 100),
+      on: entry === current,
+    })),
+    speeds: PLAN_TIERS.filter((tier) => planTierRuns(tier, current) === tier).map((tier) => ({
+      id: tier,
+      label: LIVE_AGENT_PLAN_TIER_TEXT[tier].label,
+      on: tier === runs,
+    })),
+  };
 }
 
 /** Speech or typing the helper sends in the moment between its start reply and the loop. */
@@ -416,6 +480,18 @@ interface Live {
   heard: boolean;
   /** What the helper last applied; null before the first. */
   heardSent: boolean | null;
+  /** The bar's chip as last sent. A pick counts only when this names it. */
+  bar?: LiveAgentBarOptions;
+  /** A model picked while a request runs: it starts with the next one. */
+  pickedModel?: LiveAgentBarOption;
+  /** The person asked to talk in this session, so opening it does not take the keyboard. */
+  talked?: boolean;
+  /** Words are being heard and their final has not come. */
+  hearing?: boolean;
+  /** What the person said or typed while the grant is renewed; it runs right after. */
+  held?: HelperEvent[];
+  /** The grant renewal that runs, settled either way. */
+  renewing?: Promise<unknown>;
   /** Wakes the checklist wait on every permissions or mode event. */
   changed: (() => void) | null;
   state: LiveAgentState;
@@ -556,6 +632,7 @@ export class LiveAgentSessions {
   async listen(on = true, fromShortcut = false): Promise<boolean> {
     const live = this.#live;
     if (!live || live.probe || live.halted || !live.pipe) return false;
+    if (on) live.talked = true;
     if (!live.loop) {
       // The talk shortcut toggles (M3-07): a second press before attach takes the first back.
       if (on && fromShortcut && live.pendingInput === true && live.pendingShortcut) {
@@ -640,18 +717,46 @@ export class LiveAgentSessions {
    * or on the pointer’s display without a card, and replies stay until the next request. The microphone is left as it is, and
    * the front app does not change. False when the helper cannot (an older helper, no session).
    */
-  async showInput(card?: InputCard): Promise<boolean> {
+  async showInput(card?: InputCard, hold = true): Promise<boolean> {
     const live = this.#live;
     if (!live || live.probe || live.halted || !live.pipe || !live.loop) return false;
     if (!live.capabilities.includes("showInput")) return false;
     const reply = await live.pipe
       .request({
         op: "showInput",
-        hold: true,
+        hold,
         ...(card && live.capabilities.includes("windowTargets") ? { card } : {}),
       })
       .catch(() => null);
     return !!reply && !("error" in reply) && reply.shown;
+  }
+
+  /**
+   * The menu or the sidebar opened the session, or brought it forward: the text field is open and
+   * has the keyboard at once. A session the person talks to keeps the keyboard where it was.
+   */
+  async openForTyping(): Promise<boolean> {
+    if ((await this.panelError()) !== null || this.#live?.talked) return false;
+    return this.showInput(undefined, false);
+  }
+
+  /**
+   * The Settings page's speed or model choice. An idle session goes on with a new grant; during a
+   * request a new model ends it, as any settings change does.
+   */
+  planChoose(choice: unknown): Promise<unknown> {
+    const server = this.#deps.server;
+    if (!server.planChoose) return Promise.resolve({ ok: false, error: "unavailable" });
+    const live = this.#live;
+    const wanted = choice as LiveAgentPlanChoice;
+    // Two model changes never cross: the later one would end the grant the earlier just took.
+    if (live?.renewing && wanted?.model !== undefined)
+      return live.renewing.then(() => this.planChoose(wanted));
+    if (!live?.loop || live.probe || live.halted) return server.planChoose(wanted);
+    // A speed keeps the grant, so it is safe at any time.
+    if (wanted?.model !== undefined && (live.loop.busy || live.held))
+      return server.planChoose(wanted);
+    return this.#choosePlan(live, wanted);
   }
 
   /** Shortcuts may queue a turn after hello. Setup must also wait for the grant and native panel. */
@@ -1431,6 +1536,118 @@ export class LiveAgentSessions {
       live.heardSent = null;
   }
 
+  /**
+   * Gives the bar its model and speed (capability `barOptions`). Display only, and sent again after
+   * every change, so the chip never keeps a pick that was not saved.
+   */
+  async #options(live: Live, known: LiveAgentPlanStatus | null = null): Promise<void> {
+    if (live.halted || live.probe || !live.capabilities.includes("barOptions")) return;
+    const asked = live.config;
+    let plan = known;
+    if (!plan && asked?.provider === "codex-plan")
+      plan = planStatusOf(await this.#deps.server.planStatus?.(false).catch(() => null));
+    const { pipe, config } = live;
+    // Another model was chosen while the answer was on its way: that change sends its own.
+    if (live.halted || !pipe || !config || config.model !== asked?.model) return;
+    const bar = barOptionsOf(config, plan);
+    if (!bar) return;
+    live.bar = bar;
+    await pipe.request({ op: "options", ...bar }).catch(() => null);
+  }
+
+  /** A pick in the bar's menu. Only a line of the list the bar shows, and not the current one. */
+  #pick(live: Live, kind: "model" | "speed", choice: string): void {
+    const picked = (kind === "model" ? live.bar?.models : live.bar?.speeds)?.find(
+      (entry) => entry.id === choice,
+    );
+    if (!picked || !live.loop || !this.#deps.server.planChoose) return;
+    if (kind === "speed") {
+      if (!picked.on) void this.#choosePlan(live, { tier: picked.id as LiveAgentPlanTier }, picked);
+      return;
+    }
+    const waiting = live.pickedModel !== undefined;
+    // The current model again takes back a pick that has not started yet.
+    if (picked.on) delete live.pickedModel;
+    else live.pickedModel = picked;
+    if (!waiting && !picked.on) void this.#pickModel(live);
+  }
+
+  /** The request that runs finishes on its model; the next one starts on the picked model. */
+  async #pickModel(live: Live): Promise<void> {
+    const busy = () => live.loop?.busy === true || live.hearing === true || live.held !== undefined;
+    if (busy() && live.pickedModel)
+      live.loop?.speechNote(`${live.pickedModel.label} starts with your next request.`);
+    while (!live.halted && live.pickedModel && busy())
+      await new Promise<void>((resolve) => void this.#after(PICK_WAIT_MS, resolve));
+    const picked = live.pickedModel;
+    delete live.pickedModel;
+    if (!live.halted && picked) await this.#choosePlan(live, { model: picked.id }, picked);
+  }
+
+  /**
+   * Saves a plan choice for the running session. A speed keeps the grant. A model ends it on the
+   * server while the consent stays (the screen still goes to ChatGPT), so a new grant follows at
+   * once and nobody is sent to Settings.
+   */
+  async #choosePlan(
+    live: Live,
+    choice: LiveAgentPlanChoice,
+    picked?: LiveAgentBarOption,
+  ): Promise<unknown> {
+    const save = async () => {
+      const answer: unknown = await this.#deps.server.planChoose?.(choice).catch(() => null);
+      const plan = planStatusOf(answer);
+      const saved =
+        plan !== null &&
+        (choice.model === undefined || plan.model === choice.model) &&
+        (choice.tier === undefined || plan.tier === choice.tier);
+      if (!saved && picked && !live.halted)
+        live.loop?.speechNote(`${picked.label} could not be chosen. Check Settings.`);
+      return { answer, plan };
+    };
+    const { answer, plan } =
+      choice.model === undefined ? await save() : await this.#regrant(live, save);
+    if (!live.halted) await this.#options(live, plan);
+    return answer ?? { ok: false, error: "unavailable" };
+  }
+
+  /**
+   * Runs a change that ends this session's grant on the server, then takes the next one. Checks
+   * wait for it, and what the person says or types meanwhile runs right after.
+   */
+  async #regrant<T>(live: Live, change: () => Promise<T>): Promise<T> {
+    const held: HelperEvent[] = (live.held = []);
+    const renew = async () => {
+      const result = await change();
+      if (live.halted) return result;
+      const config = await this.#deps.server.getConfig(live.controller.signal).catch(() => null);
+      // Nothing was saved: the grant that holds still names these settings.
+      if (live.halted || (config?.ok && config.value.version === live.config?.version))
+        return result;
+      // The old grant is over, so the new one replaces none.
+      const grant = await this.#newGrant(live, live.applied ?? live.mode, false);
+      if (grant) live.grant = grant;
+      else if (!live.halted) this.#stop(live);
+      return result;
+    };
+    const renewed = live.grants.during(renew());
+    live.renewing = renewed.catch(() => undefined);
+    try {
+      return await renewed;
+    } finally {
+      delete live.held;
+      delete live.renewing;
+      for (const event of held) if (!live.halted) this.#event(live, event);
+    }
+  }
+
+  /** Keeps an event for after a grant renewal. Newer words of one utterance replace older ones. */
+  #hold(held: HelperEvent[], event: HelperEvent): void {
+    const last = held.at(-1);
+    if (last?.event === "partial" && event.event === "partial") held.pop();
+    if (held.length < MAX_EARLY_EVENTS) held.push(event);
+  }
+
   #event(live: Live, event: HelperEvent): void {
     // Round 3, H3: a stop that says a key may still be down is recorded even after this Mac
     // started the stop; it is the one report that names what is held.
@@ -1480,6 +1697,13 @@ export class LiveAgentSessions {
         live.textSent = JSON.stringify(live.text);
         void this.#deps.saveDisplay?.({ textWindow: event.visible })?.catch(() => undefined);
         return;
+      case "choose":
+        this.#pick(live, event.kind, event.choice);
+        return;
+      case "openSettings":
+        // Only after the bar was given its options, like a pick.
+        if (live.bar) void this.#deps.openSettings?.().catch(() => undefined);
+        return;
       case "voiceIn":
         live.voice?.input(event.pcm);
         return;
@@ -1487,6 +1711,9 @@ export class LiveAgentSessions {
         live.voice?.playing(event.on);
         return;
       default:
+        if (event.event === "partial") live.hearing = event.text.trim() !== "";
+        else if (["final", "typed", "mute"].includes(event.event)) live.hearing = false;
+        if (live.held) return this.#hold(live.held, event);
         if (live.listenHold && ["typed", "mute", "takeover", "final"].includes(event.event))
           live.listenHold();
         if (live.loop && live.voice) this.#voiceEvent(live, live.loop, live.voice, event);
@@ -1561,8 +1788,13 @@ export class LiveAgentSessions {
     return live.grants.during(this.#newGrant(live, mode));
   }
 
-  async #newGrant(live: Live, mode: LiveAgentMode): Promise<LiveAgentGrant | null> {
-    const previous = live.grants.grant?.session;
+  /** `replaces` false: the grant before it was ended by a saved change, so it names none. */
+  async #newGrant(
+    live: Live,
+    mode: LiveAgentMode,
+    replaces = true,
+  ): Promise<LiveAgentGrant | null> {
+    const previous = replaces ? live.grants.grant?.session : undefined;
     // A PC grant must say windows: the server checks it for its whole life with the PC's rules
     // (a one-app PC share read as a Mac share is revoked at the first check).
     const grant =
@@ -1813,12 +2045,11 @@ export class LiveAgentSessions {
         },
         ...(this.#deps.openSettings ? { openSettings: this.#deps.openSettings } : {}),
         ...(this.#deps.appControl ? { appControl: this.#deps.appControl } : {}),
-        modelChanged: (message) => {
-          if (this.#live !== live) return;
-          // Changing models revokes the grant. Keep the readback after the pill closes.
-          this.#deps.notify(message, true);
-          this.stop();
-        },
+        // Asked for in words: the same path as a pick in the bar, so a new model renews the grant
+        // before anything is said and the bar shows what was saved.
+        ...(this.#deps.server.planChoose
+          ? { planChoose: (choice: LiveAgentPlanChoice) => this.#choosePlan(live, choice) }
+          : {}),
         installedApp: installedMacApp,
         // The helper's platform, checked at hello: the PC's safety rules, chords, names and paths.
         // A Mac loop gets none, so every Mac reading stays as it was.
@@ -1881,6 +2112,7 @@ export class LiveAgentSessions {
       this.#applyFirstSpeechRefusal(live, firstRefusal.error, firstRefusal.reason);
     }
     if (live.mode !== live.applied) void this.#reconcile(live);
+    void this.#options(live);
   }
 
   #talkShortcut(live: Live): string | null {

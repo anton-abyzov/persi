@@ -22,6 +22,7 @@ const MAX_SAY_TEXT: usize = 500;
 const MAX_OPEN_NAME: usize = 200;
 const MAX_INK_LABEL: usize = 60;
 const MAX_HANDOFF_TEXT: usize = 2000;
+const MAX_BAR_OPTIONS: usize = 16;
 const MAX_TEXT: usize = 2000;
 /// The longest `wait` step the desktop may ask for (protocol.ts).
 pub const MAX_WAIT_MS: f64 = 5000.0;
@@ -151,6 +152,7 @@ pub const OPS: &[&str] = &[
     "ink",
     "confirm",
     "handoff",
+    "options",
     "say",
     "state",
     "cancel",
@@ -2030,9 +2032,23 @@ pub fn read_request(v: &Rec, platform: Platform) -> bool {
                 && optional(g("action"), |x| read_command(x, platform))
         }
         Some("handoff") => {
-            keys(v, &["id", "op", "text", "destination"], &[])
+            // `editable` and `options` belong to capabilities only the Mac helper reports.
+            let more: &[&str] = match platform {
+                Platform::MacOS => &["editable"],
+                Platform::Windows => &[],
+            };
+            keys(v, &["id", "op", "text", "destination"], more)
                 && prose(g("text"), MAX_HANDOFF_TEXT)
                 && label(g("destination"), 100)
+                && optional(g("editable"), |x| matches!(x, Some(Value::Bool(false))))
+        }
+        Some("options") => {
+            platform == Platform::MacOS
+                && keys(v, &["id", "op", "model", "models", "speeds"], &["speed"])
+                && label(g("model"), 100)
+                && optional(g("speed"), |x| label(x, 40))
+                && bar_options(g("models"))
+                && bar_options(g("speeds"))
         }
         Some("say") => {
             keys(v, &["id", "op", "text", "speak"], &["windowQuestion"])
@@ -2326,6 +2342,35 @@ fn read_app_entry(v: &Value) -> bool {
     })
 }
 
+/// A list of the bar's menu: distinct ids, and at most one line marked as the current one.
+fn bar_options(v: Option<&Value>) -> bool {
+    let Some(list) = array(v) else { return false };
+    if list.len() > MAX_BAR_OPTIONS {
+        return false;
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    let mut on = 0;
+    for item in list {
+        let Some(e) = record(Some(item)) else {
+            return false;
+        };
+        let id = string(e.get("id")).unwrap_or("");
+        if !keys(e, &["id", "label", "on"], &[])
+            || !label(e.get("id"), 100)
+            || !label(e.get("label"), 100)
+            || !boolean(e.get("on"))
+            || seen.contains(&id)
+        {
+            return false;
+        }
+        seen.push(id);
+        if is_true(e.get("on")) {
+            on += 1;
+        }
+    }
+    on <= 1
+}
+
 fn read_reply(v: &Rec, platform: Platform) -> bool {
     if !int(v.get("id"), 1.0, MAX_ID) {
         return false;
@@ -2379,7 +2424,9 @@ fn read_reply(v: &Rec, platform: Platform) -> bool {
             keys(v, &["id", "op", "permissions"], &[]) && read_permissions(g("permissions"))
         }
         Some("listen") => keys(v, &["id", "op", "listening"], &[]) && boolean(g("listening")),
-        Some("showInput") => keys(v, &["id", "op", "shown"], &[]) && boolean(g("shown")),
+        Some("showInput" | "options") => {
+            keys(v, &["id", "op", "shown"], &[]) && boolean(g("shown"))
+        }
         Some("selectWindow") => keys(v, &["id", "op", "selected"], &[]) && boolean(g("selected")),
         Some("windowTargets") => {
             if v.contains_key("withheld") {
@@ -2596,6 +2643,12 @@ fn read_event(v: &Rec) -> bool {
                 && label(g("text"), MAX_TEXT)
                 && !js_trim(string(g("text")).unwrap_or("")).is_empty()
         }
+        Some("choose") => {
+            keys(v, &["event", "kind", "choice"], &[])
+                && one_of(&["model", "speed"], g("kind"))
+                && label(g("choice"), 100)
+        }
+        Some("openSettings") => keys(v, &["event"], &[]),
         Some("speaking" | "mute") => keys(v, &["event", "on"], &[]) && boolean(g("on")),
         Some("textWindow") => keys(v, &["event", "visible"], &[]) && boolean(g("visible")),
         Some("mode") => keys(v, &["event", "mode"], &[]) && one_of(MODES, g("mode")),

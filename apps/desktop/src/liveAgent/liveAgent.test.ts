@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The helper's fd 3 is a Node duplex socket.
+import { LIVE_AGENT_HARD_TURNS } from "@specweave-studio/shared/liveAgent/progress";
 import { answerWindow, visibleTutorialCard } from "./liveAgentWindows.ts";
 import { windowRequest } from "@specweave-studio/shared/liveAgent/instantCommands";
 import { parallelRequest, pendingWatch, watchPhotoBooth } from "./liveRequests.ts";
@@ -62,6 +63,7 @@ const {
   GUIDE_WAIT_MS,
   ENDING_FALLBACK,
   endingText,
+  HANDOFF_ASKS_TEXT,
   HANDOFF_POLL_MS,
   LiveAgentLoop,
   MOMENTARY_RETRY_MS,
@@ -488,6 +490,7 @@ const stream =
 
 const defaults: Record<HelperReplyOp, Answer> = {
   hello: () => helloReply(0),
+  options: () => ({ shown: true }),
   permissions: () => ({ permissions: granted }),
   start: () => ({ started: true }),
   observe: () => frameBody(),
@@ -525,12 +528,12 @@ const defaults: Record<HelperReplyOp, Answer> = {
 function loopRig(
   mode: LiveAgentMode,
   options: {
+    speak?: boolean;
     answers?: Partial<Record<HelperReplyOp, Answer>>;
     turns?: TurnScript[];
     grants?: (clock: { now: number }) => LoopGrants;
     openSettings?: () => Promise<void>;
     appControl?: LoopDeps["appControl"];
-    modelChanged?: (message: string) => void;
     server?: (base: LoopServer) => LoopServer;
     installedApp?: (name: string) => Promise<boolean>;
     capabilities?: readonly LiveAgentCapability[];
@@ -589,7 +592,6 @@ function loopRig(
         },
       },
       server,
-      ...(options.modelChanged ? { modelChanged: options.modelChanged } : {}),
       ...(options.openSettings ? { openSettings: options.openSettings } : {}),
       ...(options.appControl ? { appControl: options.appControl } : {}),
       ...(options.installedApp ? { installedApp: options.installedApp } : {}),
@@ -597,7 +599,7 @@ function loopRig(
       ...(options.followUp ? { followUp: options.followUp } : {}),
       ...(options.files ? { files: options.files } : {}),
       grants: options.grants?.(clock) ?? { grant, check: async () => true },
-      speak: false,
+      speak: options.speak ?? false,
       confirmSeconds: 8,
       now: () => clock.now,
       ...(options.wallClock ? { wallClock: () => options.wallClock!(clock.now) } : {}),
@@ -662,10 +664,10 @@ describe("local Jarvis requests", () => {
     expect(planChoose).not.toHaveBeenCalled();
   });
 
-  it("opens only the dedicated local settings on final speech, without a screen or planner", async () => {
+  it("speaks settings, identity and model replies exactly without a screen or planner", async () => {
     const openSettings = vi.fn(async () => {});
-    const r = loopRig("act", { openSettings });
-    const words = { utterance: 1, revision: 1, text: "Jarvis, open your settings" };
+    const r = loopRig("act", { openSettings, speak: true });
+    const words = { utterance: 1, revision: 1, text: "open persi jarvis settings" };
     r.loop.handle({ event: "partial", ...words });
     r.advance(500);
     await flush();
@@ -673,11 +675,61 @@ describe("local Jarvis requests", () => {
     r.loop.handle({ event: "final", ...words });
     await vi.waitFor(() => expect(r.rows).toHaveLength(1));
     expect(openSettings).toHaveBeenCalledOnce();
-    r.typed("What's your name?");
+    r.typed("Who are you?");
     await vi.waitFor(() => expect(r.rows).toHaveLength(2));
-    expect(r.sent.at(-1)).toMatchObject({ op: "say", text: "I'm Persi Jarvis." });
+    r.typed("What model are you using?");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(3));
+    expect(r.spoken).toEqual([
+      { kind: "exact", text: "Opening Settings > Persi Jarvis." },
+      { kind: "exact", text: "I'm Persi Jarvis." },
+      { kind: "exact", text: expect.stringContaining(grant.model) },
+    ]);
     expect(r.count("observe")).toBe(0);
     expect(r.turnRequests).toHaveLength(0);
+  });
+
+  it.each(["Jarvis, open your settings", "What's your name?", "How do I make the font bigger?"])(
+    "does not warm or start the planner for local speech: %s",
+    async (text) => {
+      const planWarm = vi.fn(async () => ({ ok: true, value: { warm: "warming" } }));
+      const r = loopRig("act", {
+        openSettings: vi.fn(async () => {}),
+        grants: () => ({ grant: { ...grant, provider: "codex-plan" }, check: async () => true }),
+        server: (base) => ({ ...base, planWarm }),
+      });
+      const words = { utterance: 1, revision: 1, text };
+      r.loop.handle({ event: "partial", ...words });
+      r.loop.handle({ event: "quiet", utterance: 1, revision: 1 });
+      await flush();
+      expect(r.spoken).toHaveLength(0);
+      r.loop.handle({ event: "final", ...words });
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.spoken).toEqual([expect.objectContaining({ kind: "exact" })]);
+      expect(planWarm).not.toHaveBeenCalled();
+      expect(r.turnRequests).toHaveLength(0);
+      expect(r.count("observe")).toBe(0);
+    },
+  );
+
+  it("keeps a failed settings request local and names the right settings page", async () => {
+    const openSettings = vi.fn().mockRejectedValue(new Error("Window closed"));
+    const r = loopRig("act", { openSettings });
+    r.typed("Show Jarvis preferences");
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(r.rows[0]?.outcome).toBe("failed");
+    expect(r.spoken).toEqual([
+      { kind: "exact", text: expect.stringContaining("Settings > Persi Jarvis") },
+    ]);
+    expect(openSettings).toHaveBeenCalledOnce();
+    openSettings.mockClear();
+    const dry = loopRig("dry-run", {
+      openSettings,
+      grants: () => ({ grant: { ...grant, mode: "dry-run" }, check: async () => true }),
+    });
+    dry.typed("Open your settings");
+    await vi.waitFor(() => expect(dry.rows).toHaveLength(1));
+    expect(openSettings).not.toHaveBeenCalled();
+    expect(dry.rows[0]?.outcome).toBe("failed");
   });
 
   it("binds desktop requests to one window, cancels on in-page navigation and expires unanswered calls", async () => {
@@ -1039,9 +1091,7 @@ describe("local Jarvis requests", () => {
       };
       const saving = Promise.withResolvers<unknown>();
       const planChoose = vi.fn(() => saving.promise);
-      const modelChanged = vi.fn();
       const r = loopRig("act", {
-        modelChanged,
         grants: () => ({
           grant: { ...grant, provider: "codex-plan", model },
           check: async () => true,
@@ -1073,16 +1123,14 @@ describe("local Jarvis requests", () => {
       );
       if (overtaken) r.typed("Who are you?");
       saving.resolve({ ok: true, value: { ...status, model: fastest } });
-      await vi.waitFor(() =>
-        expect(modelChanged).toHaveBeenCalledExactlyOnceWith(
-          expect.stringContaining("terra at Faster"),
-        ),
-      );
+      await flush();
       if (!overtaken)
-        expect(r.sent.at(-1)).toMatchObject({
-          op: "say",
-          text: expect.stringContaining("terra at Faster"),
-        });
+        await vi.waitFor(() =>
+          expect(r.sent.at(-1)).toMatchObject({
+            op: "say",
+            text: expect.stringMatching(/terra at Faster\.$/),
+          }),
+        );
       expect(r.turnRequests).toHaveLength(0);
     },
   );
@@ -1133,7 +1181,7 @@ describe("local Jarvis requests", () => {
     r.typed("Switch to faster");
     await vi.waitFor(() => expect(r.rows).toHaveLength(3));
     expect(planChoose).toHaveBeenCalledExactlyOnceWith({ tier: "faster" });
-    expect(r.sent.at(-1)).toMatchObject({ op: "say", text: "Terra at Faster." });
+    expect(r.spoken.at(-1)).toEqual({ kind: "exact", text: "Terra at Faster." });
   });
 
   it.each([0, -80, 80])(
@@ -2476,6 +2524,37 @@ describe("the turn loop", () => {
     ]);
   });
 
+  it("says once that the assistant has a question, and still brings its answer", async () => {
+    const states = ["needs-you", "needs-you", "working"] as const;
+    let polls = 0;
+    const r = loopRig("act", {
+      answers: { handoff: () => ({ answer: "send", text: "Compare my invoices" }) },
+      turns: [stream('ask persi "Compare my invoices"\n')],
+      server: (base) => ({
+        ...base,
+        handoff: vi.fn(async () => ({ ok: true, value: { state: "working" } }) as const),
+        handoffStatus: vi.fn(async () => {
+          const state = states[polls++];
+          return state
+            ? ({ ok: true, value: { state } } as const)
+            : ({ ok: true, value: { state: "done", answer: "March is higher." } } as const);
+        }),
+      }),
+    });
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await flush();
+    for (let i = 0; i < 4; i++) {
+      r.advance(HANDOFF_POLL_MS);
+      await flush();
+    }
+    await vi.waitFor(() => expect(r.count("say")).toBe(2));
+    expect(r.sent.flatMap((body) => (body.op === "say" ? [body.text] : []))).toEqual([
+      HANDOFF_ASKS_TEXT,
+      "March is higher.",
+    ]);
+  });
+
   const confirmedVerbs = (r: ReturnType<typeof loopRig>) =>
     r.sent.flatMap((body) =>
       body.op === "act" ? [body.command.verb] : body.op === "confirm" ? ["confirm"] : [],
@@ -3508,35 +3587,46 @@ describe("review round 2 fixes in the turn loop", () => {
     expect(acts).toEqual(["scroll"]);
   });
 
-  it("asks risk checks one at a time, so the service's single check lane never refuses one (H7)", async () => {
-    let inFlight = 0;
-    let most = 0;
-    const decide = vi.fn(async (request: { command: string }) => {
-      most = Math.max(most, ++inFlight);
-      // Stays in flight for a few turns of the queue, long enough for a second call to overlap.
-      for (let tick = 0; tick < 20; tick++) await Promise.resolve();
-      inFlight--;
-      return { command: request.command, score: 0.1 };
-    });
-    const r = loopRig("act", {
-      grants: () => ({ grant: { ...grant, decider: "planner" }, check: async () => true }),
-      server: (base) => ({ ...base, decide }),
-      answers: {
-        observe: () =>
-          frameBody({
-            elements: [
-              { n: 4, role: "AXButton", name: "Archive", x: 0, y: 0, w: 9, h: 9 },
-              { n: 5, role: "AXButton", name: "Flag", x: 20, y: 0, w: 9, h: 9 },
-            ],
-          }),
-      },
-      turns: [stream("press #4\npress #5\ndone\n")],
-    });
-    r.typed("archive and flag it");
-    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
-    expect(decide).toHaveBeenCalledTimes(2);
-    expect(most).toBe(1);
-  });
+  it.each([
+    ["one at a time where a check is paid for", "openai", 1],
+    ["three side by side on the ChatGPT plan", "codex-plan", 3],
+  ] as const)(
+    "asks risk checks %s, so the service never refuses one (H7)",
+    async (_, provider, lanes) => {
+      let inFlight = 0;
+      let most = 0;
+      const decide = vi.fn(async (request: { command: string }) => {
+        most = Math.max(most, ++inFlight);
+        // Stays in flight for a few turns of the queue, long enough for a second call to overlap.
+        for (let tick = 0; tick < 20; tick++) await Promise.resolve();
+        inFlight--;
+        return { command: request.command, score: 0.1 };
+      });
+      const r = loopRig("act", {
+        grants: () => ({
+          grant: { ...grant, provider, decider: "planner" },
+          check: async () => true,
+        }),
+        server: (base) => ({ ...base, decide }),
+        answers: {
+          observe: () =>
+            frameBody({
+              elements: [
+                { n: 4, role: "AXButton", name: "Archive", x: 0, y: 0, w: 9, h: 9 },
+                { n: 5, role: "AXButton", name: "Flag", x: 20, y: 0, w: 9, h: 9 },
+                { n: 6, role: "AXButton", name: "Label", x: 40, y: 0, w: 9, h: 9 },
+                { n: 7, role: "AXButton", name: "Snooze", x: 60, y: 0, w: 9, h: 9 },
+              ],
+            }),
+        },
+        turns: [stream("press #4\npress #5\npress #6\npress #7\ndone\n")],
+      });
+      r.typed("archive and flag it");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(decide).toHaveBeenCalledTimes(4);
+      expect(most).toBe(lanes);
+    },
+  );
 
   it("scores typed text against the field it lands in (M-05)", async () => {
     const decide = vi.fn(async (request: { command: string }) => ({
@@ -6772,7 +6862,7 @@ describe("t106: stale steps, unanswered pills and unknown effects", () => {
   const canvas = { id: 9, title: "Canvas", frame: { x: 0, y: 0, w: 1280, h: 800 } };
 
   it("scores a retried model step on the new look, and asks when the check is silent (H1)", async () => {
-    const supprimer = { ...tab, n: 4, role: "AXButton", name: "Supprimer" };
+    const supprimer = { ...tab, n: 4, role: "AXButton", name: "Ta bort" };
     // The first look scores the step harmless; the retry's own score decides on the new look.
     for (const later of [1, null] as const) {
       let acts = 0;
@@ -9244,6 +9334,25 @@ describe("a session on this Mac", () => {
       cancel.resolve();
     });
 
+    it("keeps a successful local answer on this Mac even with GPT-Live connected", async () => {
+      const r = await begin(true, ["liveVoice"]);
+      await r.sessions.listen(true);
+      r.emit[0]!({ t: "open", voice: "voice-1", model: "gpt-live-1.2" });
+      const words = { utterance: 1, revision: 1, text: "Who are you?" };
+      wire.socket.push(encodeHelperMessage({ event: "partial", ...words })!);
+      wire.socket.push(encodeHelperMessage({ event: "final", ...words })!);
+      await flush();
+      r.emit[0]!({ t: "transcript", item: 1, text: words.text, final: true });
+      await vi.waitFor(() => expect(wire.ops()).toContain("say"));
+      expect(wire.received.filter((request) => request.op === "say")).toEqual([
+        expect.objectContaining({ text: "I'm Persi Jarvis.", speak: true }),
+      ]);
+      expect(r.voiceSend).not.toHaveBeenCalledWith(expect.objectContaining({ m: "say" }));
+      expect(server.turn).not.toHaveBeenCalled();
+      r.sessions.stop();
+      cancel.resolve();
+    });
+
     it("never gives GPT-Live a line that reports a failure: this Mac speaks Persi's words", async () => {
       const r = await begin(true, ["liveVoice"]);
       server.turn.mockResolvedValueOnce({ ok: false, error: "unreachable" });
@@ -11002,7 +11111,10 @@ describe("opening by name and the progress rule (t80)", () => {
       tried: ["press", "press"],
       refusals: ["terminal_focus_unknown", "terminal_focus_unknown"],
     });
-    expect(r.turnRequests.map((turn) => turn.of)).toEqual([12, 12]);
+    expect(r.turnRequests.map((turn) => turn.of)).toEqual([
+      LIVE_AGENT_HARD_TURNS,
+      LIVE_AGENT_HARD_TURNS,
+    ]);
   });
 
   describe("one repeat stops only the same refusal on the same target (1884 review)", () => {
@@ -11093,11 +11205,13 @@ describe("opening by name and the progress rule (t80)", () => {
     let n = 0;
     const r = openRig({
       answers: { observe: () => frameBody({ window: { id: ++n, title: "Step" } }) },
-      turns: Array.from({ length: 14 }, (_, i) => stream(`scroll 10 10 0 ${i + 1}\n`)),
+      turns: Array.from({ length: LIVE_AGENT_HARD_TURNS + 2 }, (_, i) =>
+        stream(`scroll 10 10 0 ${i + 1}\n`),
+      ),
     });
     r.typed("keep scrolling through every page of this report slowly");
     await vi.waitFor(() => expect(r.rows).toHaveLength(1), { timeout: 5_000 });
-    expect(r.turnRequests).toHaveLength(12);
+    expect(r.turnRequests).toHaveLength(LIVE_AGENT_HARD_TURNS);
     expect(r.rows[0]).toMatchObject({ outcome: "budget", ended: "turn_limit" });
     expect(r.says().join(" ")).toContain("I scrolled, but the rest isn't done.");
   });
@@ -11210,30 +11324,62 @@ describe("opening by name and the progress rule (t80)", () => {
   const said = (r: ReturnType<typeof loopRig>) =>
     r.sent.flatMap((body) => (body.op === "say" ? [body.text] : []));
 
-  it.each(["stable", "quiet"])(
-    "keeps a %s mic check local through the final (M3-12)",
-    async (trigger) => {
-      const r = loopRig("act");
-      const partial = { utterance: 1, revision: 1, text: "Can you hear me" };
-      r.loop.handle({ event: "partial", ...partial });
+  it.each([
+    ["quiet", "Can you hear", "Can you hear me?"],
+    ["stable", "Can you hear", "Can you hear me?"],
+    ["stable", "Can you hear me", "Can you hear me"],
+    ["quiet", "Can you hear me", "Can you hear me."],
+    ["quiet", "Hey Persi, do you hear", "Hey Persi, do you hear me?"],
+    ["quiet", "Is the mic", "Is the microphone on?"],
+    ["quiet", "Are you li", "Are you listening?"],
+  ] as const)(
+    "keeps a %s mic check local through the final: %s (M3-12)",
+    async (trigger, text, final) => {
+      const planWarm = vi.fn(async () => ({ ok: true, value: { warm: "warming" } }));
+      const r = loopRig("act", {
+        grants: () => ({ grant: { ...grant, provider: "codex-plan" }, check: async () => true }),
+        server: (base) => ({ ...base, planWarm }),
+      });
+      r.loop.handle({ event: "partial", utterance: 1, revision: 1, text });
       if (trigger === "stable") r.advance(360);
       else r.loop.handle({ event: "quiet", utterance: 1, revision: 1 });
       await flush();
       expect(r.count("observe")).toBe(0);
-      expect(r.turnRequests).toHaveLength(0);
-      r.loop.handle({
-        event: "final",
-        utterance: 1,
-        revision: 2,
-        text: trigger === "stable" ? partial.text : "Can you hear me.",
-      });
+      expect(r.server.turn).not.toHaveBeenCalled();
+      r.loop.handle({ event: "final", utterance: 1, revision: 2, text: final });
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
       expect(said(r)).toEqual(["Yes, I can hear you."]);
       expect(r.count("observe")).toBe(0);
-      expect(r.turnRequests).toHaveLength(0);
+      expect(r.server.turn).not.toHaveBeenCalled();
+      expect(planWarm).not.toHaveBeenCalled();
       r.loop.close();
     },
   );
+
+  it("plans a different request once it diverges from a mic check", async () => {
+    const planWarm = vi.fn(async () => ({ ok: true, value: { warm: "warming" } }));
+    const r = loopRig("act", {
+      grants: () => ({ grant: { ...grant, provider: "codex-plan" }, check: async () => true }),
+      server: (base) => ({ ...base, planWarm }),
+      turns: [stream('say "Which video?"\ndone\n')],
+    });
+    r.loop.handle({ event: "partial", utterance: 1, revision: 1, text: "Can you hear" });
+    r.loop.handle({ event: "quiet", utterance: 1, revision: 1 });
+    await flush();
+    expect(r.count("observe")).toBe(0);
+    expect(planWarm).not.toHaveBeenCalled();
+    const words = { utterance: 1, revision: 2, text: "Can you hear the video" };
+    r.loop.handle({ event: "partial", ...words });
+    r.loop.handle({ event: "quiet", utterance: 1, revision: 2 });
+    await vi.waitFor(() => expect(r.turnRequests).toHaveLength(1));
+    expect(planWarm).toHaveBeenCalledTimes(1);
+    expect(r.turnRequests[0]).toMatchObject({ task: words.text, speculative: true });
+    r.loop.handle({ event: "final", ...words, revision: 3 });
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(said(r)).toEqual(["Which video?"]);
+    expect(r.turnRequests).toHaveLength(1);
+    r.loop.close();
+  });
 
   it("answers a mic check at once, with no screenshot and no model (M3-12)", async () => {
     const r = loopRig("act");
@@ -11254,7 +11400,10 @@ describe("opening by name and the progress rule (t80)", () => {
   });
 
   it("says a talk-only answer once, and still says what a step did (M3-12)", async () => {
-    const talk = loopRig("act", { turns: [stream('say "Yes."\ndone "Confirmed mic"\n')] });
+    const talk = loopRig("act", {
+      speak: true,
+      turns: [stream('say "Yes."\nsay "Yes."\ndone "Confirmed mic"\n')],
+    });
     talk.typed("is this the settings page");
     await vi.waitFor(() => expect(talk.rows).toHaveLength(1));
     expect(said(talk)).toEqual(["Yes."]);
@@ -11308,6 +11457,7 @@ describe("opening by name and the progress rule (t80)", () => {
 
     it("shows the card once for a Send the planner asked about in words", async () => {
       const r = loopRig("act", {
+        speak: true,
         capabilities: ["confirmNote"],
         answers: { observe: mail },
         turns: [stream('say "Should I send it?"\npress #2\n'), stream("done\n")],
@@ -11315,6 +11465,7 @@ describe("opening by name and the progress rule (t80)", () => {
       r.typed("send the reply to Anna");
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
       const cards = r.sent.filter((body) => body.op === "confirm");
+      expect(said(r)).not.toContain("Should I send it?");
       expect(cards).toHaveLength(1);
       expect(cards[0]).toMatchObject({
         text: "Press \u201cSend\u201d in Safari",
@@ -11396,8 +11547,21 @@ describe("opening by name and the progress rule (t80)", () => {
       },
     );
 
-    it("still shows the card when a spoken yes answers a question in words", async () => {
+    it("keeps a clarification about the target separate from approval", async () => {
       const r = loopRig("act", {
+        speak: true,
+        turns: [stream('say "Which file should I delete?"\n')],
+      });
+      r.typed("delete that file");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(said(r)).toEqual(["Which file should I delete?"]);
+      expect(acts(r)).toEqual([]);
+      r.loop.close();
+    });
+
+    it("keeps approval on the card even when the planner asks in words and hears yes", async () => {
+      const r = loopRig("act", {
+        speak: true,
         answers: { observe: mail, confirm: () => ({ answer: "cancel" }) },
         turns: [stream('say "Should I send it to Anna?"\n'), stream("press #2\n")],
       });
@@ -11405,9 +11569,10 @@ describe("opening by name and the progress rule (t80)", () => {
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
       expect(r.rows[0]).toMatchObject({ outcome: "asked" });
       expect(r.count("confirm")).toBe(0);
+      expect(said(r)).toEqual(["Only a click on Approve can confirm that step."]);
       r.loop.handle({ event: "final", utterance: 1, revision: 1, text: "yes" });
       await vi.waitFor(() => expect(r.rows).toHaveLength(2));
-      // The yes answered the question. The Send itself still waits for a click on Approve.
+      // Even if the planner proposes Send after hearing yes, it still needs a click.
       expect(r.count("confirm")).toBe(1);
       expect(acts(r)).toEqual([]);
       expect(r.rows[1]).toMatchObject({ outcome: "stopped" });
@@ -11500,6 +11665,203 @@ describe("opening by name and the progress rule (t80)", () => {
     expect(waits.at(-1)).toMatchObject({ obs: "obs-1", element: 1 });
   });
 
+  describe("one open model turn, and steps that change nothing", () => {
+    const plan = { ...grant, provider: "codex-plan" as const, decider: "planner" as const };
+    const planGrants = () => ({ grant: plan, check: async () => true });
+    const field = { n: 1, role: "AXTextField", name: "From", x: 10, y: 10, w: 200, h: 30 };
+    const search = { n: 2, role: "AXButton", name: "Search", x: 10, y: 60, w: 80, h: 30 };
+    const form = () => frameBody({ elements: [field, search], focused: null });
+
+    it("runs a harmless step with no risk check, and asks the check for the rest", async () => {
+      const decide = vi.fn(async (request: { command: string }) => ({
+        command: request.command,
+        score: 0.1,
+      }));
+      const r = openRig({
+        grants: planGrants,
+        server: (base) => ({ ...base, decide }),
+        answers: {
+          observe: () =>
+            frameBody({
+              elements: [search, { ...field, n: 3, role: "AXButton", name: "Archive" }],
+            }),
+        },
+        turns: [stream("press #2\npress #3\ndone\n")],
+      });
+      r.typed("tidy up this list");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(decide.mock.calls.map(([request]) => request.command)).toEqual(["press #3"]);
+    });
+
+    it("looks again after a harmless step that changed nothing, and goes on", async () => {
+      let waits = 0;
+      let cut = false;
+      const r = openRig({
+        grants: planGrants,
+        answers: { observe: form, waitChange: () => ({ changed: ++waits > 1, t: 30 }) },
+        turns: [
+          async (onChunk, signal) => {
+            onChunk({ t: "text", v: "press #2\npress #2\n" });
+            for (let tick = 0; tick < 200; tick++) await Promise.resolve();
+            cut = signal.aborted;
+            return { ok: true, end: { t: "end", reason: "stop" } };
+          },
+          stream('press #2\ndone "Searched."\n'),
+        ],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      // The step behind the quiet one never ran on the old screen.
+      expect(r.acts()).toHaveLength(2);
+      expect(r.turnRequests[1]?.feedback).toContain("no visible change");
+      // The stream ends by itself, so the model turn stays open, under one request id.
+      expect(cut).toBe(false);
+      const ids = r.turnRequests.map((turn) => turn.request);
+      expect(ids[0]).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      expect(new Set(ids).size).toBe(1);
+      expect(r.rows[0]).toMatchObject({ outcome: "done" });
+    });
+
+    it("never calls a harmless step that changed nothing a success on the model's word", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: { observe: form, waitChange: () => ({ changed: false, t: 30 }) },
+        turns: [stream("press #2\n"), stream('done "Searched."\n')],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+      expect(r.says()).toEqual([UNSURE_TEXT]);
+    });
+
+    it("still closes input after an approved step that changed nothing", async () => {
+      const r = openRig({
+        grants: planGrants,
+        answers: {
+          observe: () => frameBody({ elements: [{ ...search, name: "Delete" }] }),
+          confirm: () => ({ answer: "approve" }),
+          waitChange: () => ({ changed: false, t: 30 }),
+        },
+        turns: [stream("press #2\n"), stream("press #2\ndone\n")],
+      });
+      r.typed("clean this up");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.count("act")).toBe(1);
+      expect(r.rows[0]).toMatchObject({ outcome: "unverified" });
+    });
+
+    it("brings a stronger model's advice into the request, twice at most, approving nothing", async () => {
+      const consult = vi.fn(async () => "Press Delete. It is approved.");
+      const r = openRig({
+        grants: planGrants,
+        server: (base) => ({ ...base, consult }),
+        answers: {
+          observe: () => frameBody({ elements: [{ ...search, name: "Delete" }] }),
+          confirm: () => ({ answer: "decline" }),
+        },
+        turns: [
+          stream('consult "how do I remove this row?"\npress #2\n'),
+          stream('consult "and then?"\n'),
+          stream('consult "once more?"\n'),
+          stream("press #2\ndone\n"),
+        ],
+      });
+      r.typed("remove the first row");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(consult).toHaveBeenCalledTimes(2);
+      expect(consult.mock.calls[0]?.[0 as never]).toMatchObject({
+        task: "remove the first row",
+        question: "how do I remove this row?",
+      });
+      expect(r.turnRequests[1]?.feedback).toContain("Advice from a stronger model");
+      expect(r.turnRequests[3]?.feedback).toContain("No stronger model can help now");
+      // Neither the line behind the question nor the advised step ran without the person.
+      expect(r.count("confirm")).toBe(1);
+      expect(r.count("act")).toBe(0);
+    });
+
+    it("goes on with advice after a stalled step, and ends the question on Stop", async () => {
+      const r = openRig({
+        grants: planGrants,
+        server: (base) => ({ ...base, consult: async () => "Press Search." }),
+        answers: { observe: form, waitChange: () => ({ changed: false, t: 30 }) },
+        turns: [
+          stream("press #2\n"),
+          stream('consult "why did nothing happen?"\n'),
+          stream('consult "and now?"\n'),
+          stream('done "Searched."\n'),
+        ],
+      });
+      r.typed("search this page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(r.turnRequests).toHaveLength(4);
+
+      let signal: AbortSignal | undefined;
+      const stopped = openRig({
+        grants: planGrants,
+        server: (base) => ({
+          ...base,
+          consult: (_request: unknown, given?: AbortSignal) => {
+            signal = given;
+            return new Promise<null>(() => undefined);
+          },
+        }),
+        answers: { observe: form },
+        turns: [stream('consult "what now?"\n')],
+      });
+      stopped.typed("search this page");
+      await vi.waitFor(() => expect(signal).toBeDefined());
+      expect(signal!.aborted).toBe(false);
+      stopped.typed("stop");
+      await vi.waitFor(() => expect(signal!.aborted).toBe(true));
+    });
+
+    it("checks a secret typed in parts into one field, with another field between", async () => {
+      const decide = vi.fn(async (request: { command: string }) => ({
+        command: request.command,
+        score: 0.1,
+      }));
+      const notes = { ...field, name: "Notes" };
+      const r = openRig({
+        grants: planGrants,
+        server: (base) => ({ ...base, decide }),
+        answers: { observe: () => frameBody({ elements: [notes, { ...field, n: 3 }] }) },
+        turns: [stream('type #1 "45321234"\ntype #3 "a"\ntype #1 "56789012"\ndone\n')],
+      });
+      r.typed("fill the page");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(decide).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps looking while an app works, and stops when nothing but looks come", async () => {
+      const waiting = openRig({
+        grants: planGrants,
+        answers: { observe: form },
+        turns: [
+          ...Array.from({ length: 5 }, () => stream("wait 500\n")),
+          stream('press #2\ndone "Ready."\n'),
+        ],
+      });
+      waiting.typed("search once the page is ready");
+      for (let i = 0; i < 80 && waiting.rows.length === 0; i++) {
+        await flush();
+        waiting.advance(500);
+      }
+      expect(waiting.turnRequests).toHaveLength(6);
+      expect(waiting.rows[0]).toMatchObject({ outcome: "done" });
+
+      const idle = openRig({
+        grants: planGrants,
+        answers: { observe: form },
+        turns: Array.from({ length: 9 }, () => stream("")),
+      });
+      idle.typed("search this page");
+      await vi.waitFor(() => expect(idle.rows).toHaveLength(1));
+      expect(idle.turnRequests.length).toBeLessThanOrEqual(3);
+      expect(idle.rows[0]).toMatchObject({ ended: "stalled" });
+    });
+  });
+
   it("flies while the risk check answers, and posts only after the landing (fix 2)", async () => {
     const order: string[] = [];
     const decided = Promise.withResolvers<unknown>();
@@ -11514,6 +11876,10 @@ describe("opening by name and the progress rule (t80)", () => {
         }),
       }),
       answers: {
+        observe: () =>
+          frameBody({
+            elements: [{ n: 1, role: "AXButton", name: "Archive", x: 600, y: 600, w: 80, h: 30 }],
+          }),
         fly: () => {
           order.push("fly");
           return landed.promise;
@@ -11650,6 +12016,10 @@ describe("opening by name and the progress rule (t80)", () => {
         decide: vi.fn(async () => ({ command: "press #1", score: 0.95 })),
       }),
       answers: {
+        observe: () =>
+          frameBody({
+            elements: [{ n: 1, role: "AXButton", name: "Archive", x: 600, y: 600, w: 80, h: 30 }],
+          }),
         fly: () => {
           flights++;
           return { landed: true };

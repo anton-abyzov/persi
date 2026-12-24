@@ -9,6 +9,9 @@
  * system to authenticate a person, and no call starts a session or returns a
  * picture: sessions start only from an approved device through the server.
  */
+import { getAwayReadiness } from "../../screenShare/screenShareAwayProbes.ts";
+import * as DesktopUpdates from "../../updates/DesktopUpdates.ts";
+import { controllerForAttachedService } from "./serviceUpdates.ts";
 import * as NodeFS from "node:fs";
 
 import {
@@ -34,6 +37,7 @@ import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopState from "../../app/DesktopState.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironmentAuth.ts";
+import { requestDesktopServiceTicket } from "../../backend/desktopServiceBearerRenewal.ts";
 import * as DesktopLocalService from "../../backend/DesktopLocalService.ts";
 import {
   DESKTOP_SERVICE_CREDENTIAL_FILE,
@@ -441,6 +445,7 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
 
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
+  const updates = yield* DesktopUpdates.DesktopUpdates;
   const localService = yield* DesktopLocalService.DesktopLocalService;
   const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
   const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
@@ -453,7 +458,16 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
   };
   const file = environment.path.join(environment.stateDir, SCREEN_SHARE_STORE_FILE);
   const store = new ScreenShareStore({
-    read: () => (NodeFS.existsSync(file) ? NodeFS.readFileSync(file) : null),
+    read: () => {
+      try {
+        return NodeFS.readFileSync(file);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw error;
+      }
+    },
+    backupUnreadable: (timestamp) =>
+      NodeFS.copyFileSync(file, `${file}.unreadable-${timestamp}`, NodeFS.constants.COPYFILE_EXCL),
     write: (bytes) => {
       // A temporary file, then a rename: a crash never leaves half a store.
       const temporary = `${file}.${process.pid}.tmp`;
@@ -515,17 +529,13 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     if (found === null) return null;
     const { httpBaseUrl } = found;
     const bearer = yield* localAuth.getBearerToken;
-    const ticket = yield* Effect.tryPromise(async () => {
-      const response = await fetch(new URL("/api/auth/websocket-ticket", httpBaseUrl), {
-        method: "POST",
-        headers: { authorization: `Bearer ${bearer}` },
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!response.ok) throw new Error(`ticket ${response.status}`);
-      const body = (await response.json()) as { readonly ticket?: unknown };
-      if (typeof body.ticket !== "string") throw new Error("no ticket");
-      return body.ticket;
-    });
+    const ticket = yield* Effect.tryPromise(() =>
+      requestDesktopServiceTicket(httpBaseUrl, bearer, fetch),
+    );
+    if (ticket === null) {
+      yield* localService.rejectBearerToken?.(bearer) ?? Effect.void;
+      return null;
+    }
     const url = new URL(SCREEN_SHARE_HOST_PATH, httpBaseUrl);
     url.protocol = httpBaseUrl.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("wsTicket", ticket);
@@ -698,9 +708,31 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       result: ScreenShareLocalState,
       // Settings reads this every few seconds: whether control could work is checked fresh.
       handler: () =>
-        Effect.promise(() =>
-          Promise.all([readiness.check().catch(() => null), readRecordingPending()]),
-        ).pipe(Effect.map(state)),
+        Effect.gen(function* () {
+          yield* Effect.promise(() =>
+            Promise.all([readiness.check().catch(() => null), readRecordingPending()]),
+          );
+          const current = state();
+          if (!current.controlGrants?.length) return current;
+          const attached = Option.getOrUndefined(yield* localService.attached);
+          const app = yield* updates.getState;
+          const away = yield* Effect.promise(() =>
+            getAwayReadiness(current, {
+              stateDir: attached
+                ? (attached.stateDir ?? environment.path.join(attached.baseDir, "userdata"))
+                : environment.stateDir,
+              helper: controlDeps.lockScreen,
+              loginItem: () =>
+                environment.isPackaged && localService.usesDefaultHome
+                  ? Electron.app.getLoginItemSettings().status
+                  : undefined,
+              app,
+              service: () =>
+                controllerForAttachedService(environment, attached ?? null).readState(),
+            }),
+          );
+          return { ...current, away };
+        }),
     }),
   );
   yield* ipc.handle(
@@ -763,6 +795,18 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
         guards.filter((guard) => guard !== updateQuitGuard),
       ),
   );
+
+  // A temporarily unavailable login keychain must not strand a previously enabled host.
+  if (!store.storeHealthy) {
+    yield* Effect.forkScoped(
+      Effect.gen(function* () {
+        while (!store.storeHealthy) {
+          yield* Effect.sleep("30 seconds");
+          if (store.retryRead()) host.publishStatus();
+        }
+      }),
+    );
+  }
 
   // 1884: the server hears "busy" as soon as Ask Persi starts, and idle again once it ended.
   yield* Effect.acquireRelease(

@@ -185,7 +185,7 @@ const PLAN_MODELS = [
 function planStatus() {
   // An untested Codex is a newer release than any tested one, as after a Codex update.
   const version =
-    planState === "codex_missing" ? null : planState === "untested_version" ? "0.180.0" : "0.177.3";
+    planState === "codex_missing" ? null : planState === "untested_version" ? "0.181.0" : "0.177.3";
   const text = describePlanState(planState, undefined, version);
   return {
     state: planState,
