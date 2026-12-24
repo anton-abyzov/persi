@@ -348,6 +348,7 @@ class LiveEngineTest {
         /** A second paired machine, with a token, at this address. */
         secondMachine: MachineRoute? = null,
         timing: LiveTiming = LiveTiming(),
+        preferences: PhonePreferences? = null,
     ): Pair<LiveEngine, AppModel> = runBlocking {
         registry = MachineRegistry(File(dir, "machines.json"))
         val route = route ?: directRoute
@@ -364,7 +365,7 @@ class LiveEngineTest {
         val connect = account?.let {
             ConnectRuntime(ConnectConfig("pk_test_x", base.trimEnd('/')), it, InMemoryDpopKeyStore(), credentials, http, "device-1", "Test phone")
         }
-        val live = LiveEngine(registry, credentials, "Test phone", http = http, configuration = configuration, connect = connect, fleetCache = fleetCache, handoffJournal = journal, timing = timing)
+        val live = LiveEngine(registry, credentials, "Test phone", http = http, configuration = configuration, connect = connect, fleetCache = fleetCache, handoffJournal = journal, timing = timing, preferences = preferences)
         engine = live
         val model = AppModel(live)
         live.setActive(true)
@@ -374,6 +375,24 @@ class LiveEngineTest {
     private fun payloads(tag: String) = calls.filter { it.first == tag }.map { it.second }
 
     private fun JsonElement?.int(): Int? = (this as? JsonPrimitive)?.content?.toIntOrNull()
+
+    /** The machine chosen for a linked Persi is kept on the phone and read back on the next launch. */
+    @Test
+    fun aPersiChoiceSurvivesARelaunch() = runBlocking {
+        val preferences = MemoryPhonePreferences()
+        val seat = ProjectRef("env-1", "percy")
+        val (first, model) = start(preferences = preferences)
+        eventually { model.value.takeIf { !it.isLoading } }
+        first.chooseAideSeat(seat, "percy-link")
+        eventually { model.value.aideSeatPicks["percy-link"] }
+        first.shutdown()
+        val (second, again) = start(preferences = preferences)
+        assertEquals(seat, eventually { again.value.takeIf { !it.isLoading }?.aideSeatPicks?.get("percy-link") })
+        // Automatic again: the choice is gone for the next launch too.
+        second.chooseAideSeat(null, "percy-link")
+        eventually { again.value.takeIf { it.aideSeatPicks.isEmpty() } }
+        assertTrue(AideSeatStore(preferences).choice.picks.isEmpty())
+    }
 
     @Test
     fun shellSnapshotThenSubscribeFromItsSequence() = runBlocking {
