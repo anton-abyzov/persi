@@ -54,6 +54,8 @@ object Base64BytesSerializer : KSerializer<ByteArray> {
     override fun serialize(encoder: Encoder, value: ByteArray) = encoder.encodeString(Base64.getEncoder().encodeToString(value))
 
     fun decodeBase64(text: String): ByteArray = try {
+        // Padded only, as Foundation and the server read it; the JVM decoder alone accepts "AA".
+        if (text.length % 4 != 0) throw IllegalArgumentException("unpadded base64")
         Base64.getDecoder().decode(text)
     } catch (e: IllegalArgumentException) {
         throw WireDecodingException("pcm is not base64", e)

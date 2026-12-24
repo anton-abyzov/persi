@@ -210,6 +210,8 @@ class VoiceWireTest {
         assertEquals(LiveDownlink.SpeechStarted, decodeJSON<LiveDownlink>("""{"speechStarted":null}"""))
         assertEquals(LiveDownlink.Interrupted, decodeJSON<LiveDownlink>("""{"interrupted":true}"""))
         assertEquals(LiveUplink.Close, decodeJSON<LiveUplink>("""{"close":null,"sentAt":"now"}"""))
+        // PCM must be padded base64, as on iPhone and the server.
+        assertFailsWith<IllegalArgumentException> { decodeJSON<LiveDownlink>("""{"audio":{"pcm":"AA"}}""") }
         // A case with fields still needs them.
         assertFailsWith<IllegalArgumentException> { decodeJSON<LiveDownlink>("""{"heard":null}""") }
     }
