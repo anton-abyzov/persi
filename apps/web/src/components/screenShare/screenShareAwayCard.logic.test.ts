@@ -88,6 +88,22 @@ describe("Ready while away", () => {
     expect(read({ unlockGrants: [] }).missing?.check).toBe("canUnlock");
     expect(read({ grants: [] }).missing?.check).toBe("view");
   });
+  it("shows blocking changes in red before restart warnings", () => {
+    expect(read().tone).toBe("normal");
+    const risk = { ...state.away, installs: "warn" } as const;
+    expect(read({ away: risk }).tone).toBe("warning");
+    expect(read({ away: { ...risk, fileVault: "pass" } }).tone).toBe("normal");
+    for (const overrides of [
+      { audit: [] },
+      { unlockGrants: [] },
+      { grants: [] },
+      { away: { ...risk, sleep: "fail" } },
+      { away: { ...risk, autoLogout: "fail" } },
+    ] as const) {
+      expect(read(overrides).tone).toBe("error");
+    }
+    expect(read({ away: { ...risk, autoLogout: "fail" } }).missing?.check).toBe("autoLogout");
+  });
   it("distinguishes both update histories and retains unknown probe results", () => {
     const { rows } = read({ away: { ...state.away, sleep: "unknown" } });
     expect(rows).toContainEqual(

@@ -18,6 +18,9 @@ const steps = {
   app: "Check for Persi app updates.",
   service: "Check for Persi service updates.",
   power: "Keep this Mac plugged in.",
+  loginItem: "Check that Persi opens at sign-in.",
+  clamshell: "Keep the lid open if this Mac has one.",
+  autoLogout: "Check whether macOS logs you out after inactivity.",
   sleep: "Prevent automatic sleep on AC power.",
   fileVault: "Plan for local sign-in after a FileVault restart.",
   installs: "Check when macOS updates can restart this Mac.",
@@ -92,10 +95,8 @@ export function awayCard(state: ScreenShareLocalState, grant: ScreenShareGrant, 
       }
     }
   }
-  add("test", last ? "pass" : "warn", last ? { time: last } : {});
-  const missing =
-    rows.find((row) => row.status === "fail") ??
-    rows.find((row) => row.status === "unknown" || (row.check === "test" && !last));
+  add("test", last ? "pass" : "fail", last ? { time: last } : {});
+  const unverified = rows.find((row) => row.status === "unknown");
   for (const check of ["app", "service"] as const) {
     const status = away?.[check].status ?? "unknown";
     const since = away?.[check].since;
@@ -111,7 +112,19 @@ export function awayCard(state: ScreenShareLocalState, grant: ScreenShareGrant, 
       { update: status, ...(since !== undefined && { time: since }) },
     );
   }
-  for (const check of ["power", "sleep", "fileVault", "installs", "lockDelay"] as const)
+  for (const check of [
+    "power",
+    "sleep",
+    "fileVault",
+    "installs",
+    "lockDelay",
+    "loginItem",
+    "clamshell",
+    "autoLogout",
+  ] as const)
     add(check, away?.[check] ?? "unknown");
-  return { rows, missing: missing ?? rows.find((row) => row.status === "fail"), until };
+  const failure = rows.find((row) => row.status === "fail");
+  const restartRisk = away?.fileVault === "warn" && away.installs === "warn";
+  const tone = failure ? "error" : unverified || restartRisk ? "warning" : "normal";
+  return { rows, missing: failure ?? unverified, until, tone };
 }

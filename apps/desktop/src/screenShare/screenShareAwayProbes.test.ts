@@ -3,6 +3,7 @@ import {
   awayAppUpdate,
   awayServiceUpdate,
   linkedControls,
+  loginItemCheck,
   readAwaySystem,
 } from "./screenShareAwayProbes.ts";
 
@@ -14,6 +15,9 @@ describe("away readiness on the host", () => {
       "FileVault is On.",
       "1",
       "1",
+      "0",
+      '"AppleClamshellState" = No',
+      "0",
       "0",
     ];
     const calls: string[] = [];
@@ -27,6 +31,8 @@ describe("away readiness on the host", () => {
       fileVault: "warn",
       installs: "warn",
       lockDelay: "pass",
+      clamshell: "pass",
+      autoLogout: "pass",
     });
     expect(calls).toEqual([
       "/usr/bin/pmset -g batt",
@@ -35,6 +41,9 @@ describe("away readiness on the host", () => {
       "/usr/bin/defaults read /Library/Preferences/com.apple.SoftwareUpdate AutomaticallyInstallMacOSUpdates",
       "/usr/bin/defaults read com.apple.screensaver askForPassword",
       "/usr/bin/defaults read com.apple.screensaver askForPasswordDelay",
+      "/usr/sbin/ioreg -r -n IOPMrootDomain -d 1",
+      "/usr/bin/defaults read /Library/Preferences/.GlobalPreferences com.apple.autologout.AutoLogOutDelay",
+      "/usr/bin/defaults read -g com.apple.autologout.AutoLogOutDelay",
     ]);
   });
   it("isolates missing permissions and malformed output, including missing AC sleep", async () => {
@@ -58,6 +67,8 @@ describe("away readiness on the host", () => {
       fileVault: "unknown",
       installs: "unknown",
       lockDelay: "warn",
+      clamshell: "unknown",
+      autoLogout: "unknown",
     });
   });
   it("flags AC sleep and disabled password checks", async () => {
@@ -68,7 +79,33 @@ describe("away readiness on the host", () => {
       fileVault: "pass",
       installs: "pass",
       lockDelay: "fail",
+      clamshell: "unknown",
+      autoLogout: "unknown",
     });
+  });
+  it("flags lid closure and a positive automatic logout delay in either domain", async () => {
+    for (const logout of [
+      ["0", "1800"],
+      ["300.0", "0"],
+    ]) {
+      const rows = await readAwaySystem("darwin", async (file, args) => {
+        if (file.endsWith("ioreg")) return '"AppleClamshellState" = Yes';
+        if (args.at(-1)?.endsWith("AutoLogOutDelay")) return logout.shift()!;
+        return "";
+      });
+      expect(rows).toMatchObject({ clamshell: "warn", autoLogout: "fail" });
+    }
+  });
+  it("distinguishes enabled, missing and unreadable login items", () => {
+    expect(loginItemCheck(() => "enabled")).toBe("pass");
+    expect(loginItemCheck(() => "requires-approval")).toBe("warn");
+    expect(loginItemCheck(() => "not-found")).toBe("warn");
+    expect(loginItemCheck(() => undefined)).toBe("unknown");
+    expect(
+      loginItemCheck(() => {
+        throw Error("unavailable");
+      }),
+    ).toBe("unknown");
   });
   it("runs no commands on other platforms", async () => {
     let calls = 0;

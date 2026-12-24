@@ -32,7 +32,7 @@ export function ScreenShareAwayCard({
   const t = useT();
   const tx = useTx();
   const locale = useLocale();
-  const { rows, missing, until } = awayCard(state, grant, Date.now());
+  const { rows, missing, until, tone } = awayCard(state, grant, Date.now());
   const device = deviceNameText(grant.label, grant.machine);
   const args = { device, permission: tx(screenShareControlListName(state.controlList)) };
   const date = (ms: number) =>
@@ -43,7 +43,15 @@ export function ScreenShareAwayCard({
       <summary className="cursor-pointer text-sm font-medium">
         {t("Ready while away")} · {device}{" "}
         <span className="font-mono text-xs text-muted-foreground">{grant.shortId}</span>
-        <span className={missing ? "block text-warning-foreground" : "block text-foreground"}>
+        <span
+          className={
+            tone === "error"
+              ? "block text-error-foreground"
+              : tone === "warning"
+                ? "block text-warning-foreground"
+                : "block text-foreground"
+          }
+        >
           {missing
             ? t(missing.step, args)
             : t("Remote unlock from {device} works until {date}", { device, date: date(until) })}

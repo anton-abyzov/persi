@@ -2,6 +2,11 @@ import type { Messages } from "./en";
 
 /** Russian. "Тред" for thread, "провайдер" for provider, "резервная модель" for fallback. */
 export const ru: Messages = {
+  "Check that Persi opens at sign-in.": "Проверьте, открывается ли Persi при входе в систему.",
+  "Keep the lid open if this Mac has one.": "Если у этого Mac есть крышка, оставьте её открытой.",
+  "Check whether macOS logs you out after inactivity.": "Проверьте, завершает ли macOS сеанс при бездействии.",
+  "Caps Lock is on at {machine}.": "На {machine} включён Caps Lock.",
+  "Someone at {machine} must unlock it and allow this device to view the screen.": "Нужно на месте разблокировать {machine} и разрешить этому устройству просмотр экрана.",
   "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.": "Срок управления {machine} с этого устройства истёк. Разблокируйте {machine} на месте, запросите управление отсюда и выберите там «Всегда разрешать», отметив «Может разблокировать».",
   "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.": "Нужно на месте разблокировать {machine} и включить «Может разблокировать» для этого устройства в настройках общего экрана.",
   "Someone at {machine} must unlock it and verify this device’s link.": "Нужно на месте разблокировать {machine} и подтвердить связь с этим устройством.",

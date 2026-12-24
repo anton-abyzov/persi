@@ -11,7 +11,7 @@ import type {
 
 type SystemRows = Pick<
   ScreenShareAwayReadiness,
-  "power" | "sleep" | "fileVault" | "installs" | "lockDelay"
+  "power" | "sleep" | "fileVault" | "installs" | "lockDelay" | "autoLogout" | "clamshell"
 >;
 type Read = (file: string, args: string[]) => Promise<string>;
 
@@ -39,6 +39,8 @@ const unknown = {
   fileVault: "unknown",
   installs: "unknown",
   lockDelay: "unknown",
+  autoLogout: "unknown",
+  clamshell: "unknown",
 } as const;
 
 export async function readAwaySystem(platform: NodeJS.Platform, read: Read): Promise<SystemRows> {
@@ -50,24 +52,42 @@ export async function readAwaySystem(platform: NodeJS.Platform, read: Read): Pro
       return "";
     }
   };
-  const [power, settings, vault, installs, password, delay] = await Promise.all([
-    query("/usr/bin/pmset", "-g", "batt"),
-    query("/usr/bin/pmset", "-g", "custom"),
-    query("/usr/bin/fdesetup", "status"),
-    query(
-      "/usr/bin/defaults",
-      "read",
-      "/Library/Preferences/com.apple.SoftwareUpdate",
-      "AutomaticallyInstallMacOSUpdates",
-    ),
-    query("/usr/bin/defaults", "read", "com.apple.screensaver", "askForPassword"),
-    query("/usr/bin/defaults", "read", "com.apple.screensaver", "askForPasswordDelay"),
-  ]);
+  const [power, settings, vault, installs, password, delay, lid, globalLogout, userLogout] =
+    await Promise.all([
+      query("/usr/bin/pmset", "-g", "batt"),
+      query("/usr/bin/pmset", "-g", "custom"),
+      query("/usr/bin/fdesetup", "status"),
+      query(
+        "/usr/bin/defaults",
+        "read",
+        "/Library/Preferences/com.apple.SoftwareUpdate",
+        "AutomaticallyInstallMacOSUpdates",
+      ),
+      query("/usr/bin/defaults", "read", "com.apple.screensaver", "askForPassword"),
+      query("/usr/bin/defaults", "read", "com.apple.screensaver", "askForPasswordDelay"),
+      query("/usr/sbin/ioreg", "-r", "-n", "IOPMrootDomain", "-d", "1"),
+      query(
+        "/usr/bin/defaults",
+        "read",
+        "/Library/Preferences/.GlobalPreferences",
+        "com.apple.autologout.AutoLogOutDelay",
+      ),
+      query("/usr/bin/defaults", "read", "-g", "com.apple.autologout.AutoLogOutDelay"),
+    ]);
   // Battery and UPS sections may come before or after AC. "displaysleep"
   // is safe and must not be mistaken for system sleep.
   const ac = settings.split(/^[ \t]*AC Power:[ \t]*$/m)[1]?.split(/^[ \t]*[^\n:]+:[ \t]*$/m)[0];
   const sleep = ac?.match(/^[ \t]*sleep[ \t]+(\d+)[ \t]*$/m)?.[1];
+  const closed = lid.match(/"AppleClamshellState"\s*=\s*(Yes|No)\b/)?.[1];
+  const logoutValues = [globalLogout, userLogout].filter((value) => /^\d+(?:\.\d+)?$/.test(value));
   return {
+    // Missing lid information is common on desktops. Never infer a closed lid.
+    clamshell: closed === "Yes" ? "warn" : closed === "No" ? "pass" : "unknown",
+    autoLogout: logoutValues.some((value) => Number(value) > 0)
+      ? "fail"
+      : logoutValues.length
+        ? "pass"
+        : "unknown",
     power: /Now drawing from 'AC Power'/.test(power)
       ? "pass"
       : /Now drawing from '(Battery|UPS) Power'/.test(power)
@@ -177,10 +197,28 @@ export function linkedControls(text: string, grants: ScreenShareLocalState["cont
   return (grants ?? []).map((g) => g.thumbprint).filter((t) => keys.has("jkt:" + t));
 }
 
+export function loginItemCheck(read?: () => string | undefined): "pass" | "warn" | "unknown" {
+  try {
+    switch (read?.()) {
+      case "enabled":
+        return "pass";
+      case "requires-approval":
+      case "not-registered":
+      case "not-found":
+        return "warn";
+      default:
+        return "unknown";
+    }
+  } catch {
+    return "unknown";
+  }
+}
+
 export async function getAwayReadiness(
   state: ScreenShareLocalState,
   input: {
     stateDir: string;
+    loginItem?: () => string | undefined;
     helper?: boolean | undefined;
     app?: App | undefined;
     service?: () => Service;
@@ -194,6 +232,7 @@ export async function getAwayReadiness(
   ]);
   return {
     ...rows,
+    loginItem: loginItemCheck(input.loginItem),
     app: awayAppUpdate(input.app),
     service: awayServiceUpdate(input.service),
     ...(linked === undefined ? {} : { linked }),
