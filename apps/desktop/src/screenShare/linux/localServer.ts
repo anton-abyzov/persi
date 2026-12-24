@@ -12,7 +12,7 @@
  * service. So the worst is a link that is missing, and the next port is tried.
  */
 import * as NodeFS from "node:fs";
-import type { KeyObject } from "node:crypto";
+import type * as NodeCrypto from "node:crypto";
 
 import { SCREEN_SHARE_HOST_PATH } from "@specweave-studio/contracts";
 import { STUDIO_DEFAULT_PORT } from "@specweave-studio/shared/studioIdentity";
@@ -90,7 +90,7 @@ const environmentIdAt = async (address: string): Promise<string | null> => {
 export class LocalServer {
   private readonly deps: {
     readonly uid: number;
-    readonly key: () => KeyObject | null;
+    readonly key: () => NodeCrypto.KeyObject | null;
     readonly tables?: () => ReadonlyArray<string>;
     readonly environmentIdAt?: (address: string) => Promise<string | null>;
   };

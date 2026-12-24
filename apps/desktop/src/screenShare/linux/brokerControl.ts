@@ -11,7 +11,7 @@
  * be undone.
  */
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the shape of a child process, and nothing started.
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import type * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the stdin of that shape.
 import * as NodeStream from "node:stream";
@@ -101,7 +101,7 @@ export class BrokerControl {
   }
 
   /** The `spawn` of `startScreenControlHelper`. */
-  readonly spawn = (): ChildProcessWithoutNullStreams => {
+  readonly spawn = (): NodeChildProcess.ChildProcessWithoutNullStreams => {
     if (this.link.lost) throw new Error("the broker is gone");
     const run = new ControlRun(
       (from, bytes, done) => this.line(from, bytes, done),
@@ -111,7 +111,7 @@ export class BrokerControl {
     if (this.state === "closed") this.open();
     // The starter listens only after this returned.
     else queueMicrotask(() => this.greet(run));
-    return run as unknown as ChildProcessWithoutNullStreams;
+    return run as unknown as NodeChildProcess.ChildProcessWithoutNullStreams;
   };
 
   private open(): void {
