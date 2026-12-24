@@ -91,7 +91,7 @@ describe("an account process's error output", () => {
     expect(tail).not.toContain("syntheticexample123456");
   });
 
-  it("writes a line that outgrows the memory limit as a cut fragment and hides its rest", () => {
+  it("replaces a line that outgrows the memory limit with a mark and hides its rest", () => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
     dirs.push(dir);
     const filePath = NodePath.join(dir, "account-n5.stderr.log");
@@ -107,7 +107,8 @@ describe("an account process's error output", () => {
     const text = NodeFS.readFileSync(filePath, "utf8");
     for (const written of [text, tail]) {
       expect(written).toContain("before\n");
-      expect(written).toContain("word word word Bearer [line cut]\nnext line");
+      expect(written).toContain("before\n[line cut]\nnext line");
+      expect(written).not.toContain("word");
       expect(written).not.toContain("abcdefghij");
       expect(written).not.toContain("0123456789");
       expect(written).not.toContain("its end");
@@ -141,7 +142,7 @@ describe("an account process's error output", () => {
     }
   });
 
-  it("hides a cut fragment that is too long to redact whole", () => {
+  it("writes nothing of a long cut line", () => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
     dirs.push(dir);
     const filePath = NodePath.join(dir, "account-n7.stderr.log");
@@ -155,7 +156,7 @@ describe("an account process's error output", () => {
     const tail = output.tail();
     const text = NodeFS.readFileSync(filePath, "utf8");
     for (const written of [text, tail]) {
-      expect(written).toContain("characters hidden]\n");
+      expect(written).toContain("[line cut]\n");
       expect(written).toContain("next line");
       expect(written).not.toContain("syntheticexample123456");
       expect(written).not.toContain(" end");
@@ -306,6 +307,65 @@ describe("an account process's error output", () => {
       }
     } finally {
       vi.useRealTimers();
+    }
+  });
+  it("redacts each line by itself, so a heading never takes the next line's name", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n13.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000 },
+    });
+    output.write("Error refreshing token:\nCookie: sid=synthetic_sid_99; csrf=synthetic_csrf_99\n");
+    output.write('Error refreshing token:\n  "api_key": "synthetic_key_value_99"\n');
+    output.write("missing password=\nsecret = synthetic_pw_value_99\n\nlast\n");
+    const tail = output.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    for (const written of [text, tail]) {
+      expect(written).toContain("Error refreshing token:\n");
+      expect(written).toContain("\n\nlast");
+      expect(written).not.toContain("synthetic_sid_99");
+      expect(written).not.toContain("synthetic_csrf_99");
+      expect(written).not.toContain("synthetic_key_value_99");
+      expect(written).not.toContain("synthetic_pw_value_99");
+    }
+  });
+
+  it("writes whole lines before a cut, and nothing of a quoted value that is cut", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n14.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000, pendingBytes: 400 },
+    });
+    // Whole lines fill the limit; the short unfinished line after them is not cut.
+    output.write("ok line\n".repeat(40));
+    output.write('{"Cookie":"sid=alpha12345678; csrf=beta987654321; x=1');
+    output.write(`23"}\n${"y".repeat(120)}\n`);
+    // One line that itself outgrows the limit, cut inside a quoted value.
+    output.write(`{"password":"firstword secondsecret999 ${"a".repeat(300)}`);
+    output.write("a".repeat(200));
+    output.write('aaaaaaa"}\nafter the cut\n');
+    // The rest of a cut line stays hidden across a flush of the open stream.
+    output.write(`Authorization: Bearer ${"b".repeat(300)}`);
+    output.write("b".repeat(200));
+    output.flush();
+    output.write("LEAKED_TAIL_12345\nlast\n");
+    const tail = output.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    expect(text).toContain('{"Cookie":<redacted>}\n');
+    for (const written of [text, tail]) {
+      expect(written).toContain("[line cut]\nafter the cut\n");
+      expect(written).toContain("last");
+      expect(written).not.toContain("beta987654321");
+      expect(written).not.toContain("secondsecret999");
+      expect(written).not.toContain("firstword");
+      expect(written).not.toContain("LEAKED_TAIL_12345");
+      expect(written).not.toContain("bbbb");
     }
   });
 });

@@ -11,8 +11,8 @@ export const ACCOUNT_OUTPUT_LIMITS = {
   /** Writes are batched, so a noisy process never blocks the app's main thread. */
   flushMs: 250,
   /**
-   * Kept in memory between flushes. An unfinished line this long is written as a cut
-   * fragment and the rest of that line is hidden, since it can only be redacted whole.
+   * Kept in memory between flushes. An unfinished line this long is replaced by a mark
+   * and the rest of it is hidden, since it can only be redacted whole.
    */
   pendingBytes: 256 * 1024,
   /** The end of the output that goes into the trace line of an unexpected exit. */
@@ -36,45 +36,34 @@ const PADDED_SCHEME = /\b(Bearer|Basic|token)[ \t]{2,}/giu;
 const CONTROLS_HIDDEN = "[line with terminal control codes hidden]";
 
 /**
- * Redacts whole lines only, several per call. A line longer than one call reads cannot be
- * redacted whole, and cut in two it could show a token or a home path: it is replaced.
+ * Redacts whole lines only, each in a call of its own: the redactor reads a field name and
+ * its value across a line end, so a line that ends in "token:" would take the next line's
+ * name for its value and leave that line's value in. A line longer than one call reads
+ * cannot be redacted whole, and cut in two it could show a token or a home path: it is
+ * replaced.
  */
 const redact = (input: string, homeDir: string | null): string => {
   // A Windows line end is not a redraw.
   const text = input.replace(/\r+\n/gu, "\n");
   let out = "";
-  let batch = "";
-  const flushBatch = () => {
-    if (batch !== "") out += redactDiagnosticText(batch.replace(PADDED_SCHEME, "$1 "), homeDir);
-    batch = "";
-  };
   let start = 0;
   while (start < text.length) {
     const lineEnd = text.indexOf("\n", start);
     const end = lineEnd === -1 ? text.length : lineEnd + 1;
-    const length = end - start;
-    const line = text.slice(start, end);
-    if (length > REDACT_CHUNK) {
-      flushBatch();
-      out += `[line of ${length} characters hidden]\n`;
+    const newline = lineEnd === -1 ? "" : "\n";
+    const line = text.slice(start, end - newline.length);
+    if (end - start > REDACT_CHUNK) {
+      out += `[line of ${end - start} characters hidden]\n`;
     } else if (CONTROLS.test(line)) {
-      flushBatch();
-      out += line.endsWith("\n") ? `${CONTROLS_HIDDEN}\n` : CONTROLS_HIDDEN;
+      out += `${CONTROLS_HIDDEN}${newline}`;
+    } else if (line !== "") {
+      out += `${redactDiagnosticText(line.replace(PADDED_SCHEME, "$1 "), homeDir)}${newline}`;
     } else {
-      if (batch.length + length > REDACT_CHUNK) flushBatch();
-      batch += line;
+      out += newline;
     }
     start = end;
   }
-  flushBatch();
   return out;
-};
-
-/** The fragment without its last word, which may be the start of a token. */
-const dropLastWord = (text: string): string => {
-  let end = text.length;
-  while (end > 0 && !/\s/u.test(text.charAt(end - 1))) end -= 1;
-  return text.slice(0, end);
 };
 
 /** One process's error output: its own unfinished line, decoder and end. */
@@ -136,7 +125,7 @@ export function makeAccountProcessOutput(input: {
     let hideLine = false;
 
     // "lines" keeps an unfinished last line back with no timer, until its newline;
-    // "cut" writes it as a fragment (it reached the memory limit); "all" also ends the
+    // "cut" replaces it with a mark (it reached the memory limit); "all" also ends the
     // decoder (exit).
     const flush = (mode: "lines" | "cut" | "all") => {
       if (timer !== null) clearTimeout(timer);
@@ -152,7 +141,8 @@ export function makeAccountProcessOutput(input: {
       if (hideLine) {
         const lineEnd = raw.indexOf("\n");
         raw = lineEnd === -1 ? "" : raw.slice(lineEnd + 1);
-        hideLine = lineEnd === -1 && mode !== "all";
+        // Hidden up to its newline, also across a flush of a stream that is still open.
+        hideLine = lineEnd === -1;
       }
       let fragment = "";
       if (mode !== "all") {
@@ -168,10 +158,9 @@ export function makeAccountProcessOutput(input: {
       }
       let text = redact(raw, input.homeDir);
       if (fragment !== "") {
-        const kept = dropLastWord(fragment);
-        // A fragment too long to redact whole is hidden by `redact`, with its own newline.
-        const shown = redact(kept, input.homeDir);
-        text += kept.length > REDACT_CHUNK ? shown : `${shown}[line cut]\n`;
+        // Nothing of a cut line is written: a quoted value cut before its closing quote
+        // would be redacted as one word and the rest of it shown.
+        text += "[line cut]\n";
         hideLine = true;
       }
       if (dropped > 0) text += `\n[${dropped} bytes dropped]\n`;
@@ -187,6 +176,8 @@ export function makeAccountProcessOutput(input: {
       write: (chunk) => {
         if (closed) return;
         const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
+        // Whole lines go out first, so only a line that itself outgrew the limit is cut.
+        if (pendingBytes + text.length > limits.pendingBytes) flush("lines");
         if (pendingBytes + text.length > limits.pendingBytes) flush("cut");
         if (text.length > limits.pendingBytes) {
           dropped += text.length;
