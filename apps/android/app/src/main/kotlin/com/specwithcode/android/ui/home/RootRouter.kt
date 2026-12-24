@@ -291,6 +291,13 @@ class RootRouter(
         return result.takeIf { root != null && it.root != null && it.root != root }
     }
 
+    /**
+     * [settle] while the app is in front ([active]), as the iPhone settles on every change of
+     * Persi's seats. [holds] keeps only the move back to the chosen machine waiting.
+     */
+    fun settleInFront(active: Boolean, current: ChatTarget?, threadOpen: Boolean, state: AppState, holds: (ProjectRef) -> Boolean): PersiRouting.SeatSettle? =
+        if (active) settle(current, threadOpen, state, holds) else null
+
     private fun besideOf(current: ChatTarget?, state: AppState): ChatTarget? {
         val thread = (current as? ChatTarget.Thread)?.thread ?: return null
         return PersiRouting.coordinatorOfThread(thread, state, chosenBeside, null) { defaultCoordinator(it, state) }

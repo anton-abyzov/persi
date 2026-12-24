@@ -142,6 +142,23 @@ class RootRouterTest {
         assertEquals(com.specwithcode.sync.LastOpened(ChatTarget.Aide(laptop)), rotated.saved())
     }
 
+    /**
+     * As the iPhone, where only the move back to the chosen machine waits on a hold: Persi's chat
+     * on a machine that went offline moves to the seat that answers even while a draft holds it.
+     */
+    @Test fun aHeldChatStillLeavesASeatThatWentOffline() = runTest {
+        val (model, engine) = fixture(FixtureScenario.OnePercyAway)
+        // Studio is chosen on this phone, so a return to it is on offer and the draft holds it.
+        engine.chooseAideSeat(studio, link)
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        router.coldStart(model.value, onHomeOnly = true)
+        val onLaptop = ChatTarget.Aide(laptop)
+        val holds = { _: ProjectRef -> true }
+        assertTrue(router.returnIsHeld(onLaptop, model.value, holds))
+        assertNull(router.settleInFront(active = false, onLaptop, threadOpen = false, model.value, holds))
+        assertEquals(ChatTarget.Aide(studio), router.settleInFront(active = true, onLaptop, threadOpen = false, model.value, holds)?.root)
+    }
+
     @Test fun openingSomethingFirstKeepsTheSavedChatForTheNextLaunch() = runTest {
         val (model, _) = fixture()
         val preferences = MemoryPhonePreferences()

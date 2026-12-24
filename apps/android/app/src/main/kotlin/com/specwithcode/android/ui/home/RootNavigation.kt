@@ -146,11 +146,12 @@ fun RootEffects(
             queued = chat?.queuedCount ?: 0,
         ).holds
     }
+    // A hold ending settles again. A held return never stops the rest: a chat on a machine that
+    // went offline still moves to the seat that answers.
     val held = router.returnIsHeld(place.current, state, ::holds)
     val toasts = rememberCoroutineScope()
     LaunchedEffect(active, state.aideSeats, state.aideSeatPicks, state.isLoading, place.current, held) {
-        if (!active || held) return@LaunchedEffect
-        val settle = router.settle(place.current, place.current is ChatTarget.Thread, state, ::holds) ?: return@LaunchedEffect
+        val settle = router.settleInFront(active, place.current, place.current is ChatTarget.Thread, state, ::holds) ?: return@LaunchedEffect
         val root = settle.root ?: return@LaunchedEffect
         // Not the person's navigation: the chat changes seats in place.
         nav.navigate(ChatRoute.of(root)) { popUpTo<ChatRoute> { inclusive = true } }
