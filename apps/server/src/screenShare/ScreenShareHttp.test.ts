@@ -885,12 +885,33 @@ describe("the viewer socket", () => {
   );
 });
 
-describe("the readiness and setup-ask routes (1519)", () => {
+/** What each kind of machine adds to "no app is attached": only Linux names itself and its service (2018). */
+const NO_HOST_ANSWERS = [
+  { machine: "a Mac", platform: "darwin", service: false, adds: {} },
+  {
+    machine: "a Linux machine whose service is off",
+    platform: "linux",
+    service: false,
+    adds: { platform: "linux", reason: "service_off" },
+  },
+  {
+    machine: "a Linux machine whose service is on",
+    platform: "linux",
+    service: true,
+    adds: { platform: "linux" },
+  },
+] as const;
+
+describe.each(NO_HOST_ANSWERS)("the readiness and setup-ask routes (1519) on $machine", (on) => {
   it.live("answer a person's approved device, and refuse every other kind of caller", () =>
     live(
       Effect.gen(function* () {
         const device = yield* makeDevice;
-        const server = yield* startServer(device.thumbprint);
+        const keyPath = on.service ? (yield* serviceKey).path : "/nonexistent/screen-host.pub";
+        const server = yield* startServer(device.thumbprint, {
+          path: keyPath,
+          platform: on.platform,
+        });
         const post = (path: string, headers: Record<string, string>) =>
           Effect.promise(async () => {
             const response = await fetch(`${server.http}${path}`, { method: "POST", headers });
@@ -992,6 +1013,7 @@ describe("the readiness and setup-ask routes (1519)", () => {
           app: "not_running",
           supported: false,
           enabled: false,
+          ...on.adds,
         });
 
         // The app reports what is missing; the device reads it and asks once.
