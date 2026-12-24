@@ -99,7 +99,8 @@ struct Broker {
     armed: ArmedFile,
     attempts: AttemptsFile,
     desk: HashMap<u32, Connection>,
-    outputs: Vec<Output>,
+    /// `None` until the displays were looked at once.
+    outputs: Option<Vec<Output>>,
     layout: Layout,
     told_layout: Option<Value>,
     told_session: Option<Value>,
@@ -184,7 +185,7 @@ fn start(app: &Path, rules: &Path) -> Result<(), String> {
         armed: ArmedFile::open(),
         attempts: AttemptsFile::open(),
         desk: HashMap::new(),
-        outputs: Vec::new(),
+        outputs: None,
         layout: Layout::default(),
         told_layout: None,
         told_session: None,
@@ -242,7 +243,7 @@ impl Broker {
             }
             Event::RulesGone => return Err(End::Fault("the rules went away".into())),
             Event::Outputs(outputs) => {
-                self.outputs = outputs;
+                self.outputs = Some(outputs);
                 self.arrange();
             }
             Event::Desk(id, news) => self.desk_news(id, news),
@@ -362,13 +363,16 @@ impl Broker {
     }
 
     fn arrange(&mut self) {
+        let Some(outputs) = &self.outputs else {
+            return;
+        };
         let session = self.seat.last().reading.session;
         let placed = self
             .desk
             .values()
             .filter(|conn| Some(&conn.peer.session) == session.as_ref())
             .find_map(|conn| conn.layout.as_deref());
-        self.layout = layout::arrange(&self.outputs, placed);
+        self.layout = layout::arrange(outputs, placed);
         let message = self.layout.message();
         if self.told_layout.as_ref() != Some(&message) {
             self.link.json(frame::DISPLAYS, &message);

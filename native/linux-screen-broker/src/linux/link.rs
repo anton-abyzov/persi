@@ -88,7 +88,6 @@ pub fn start_rules(
 /// for good and becomes the rules. Returns only when it failed.
 pub fn become_rules(app: &Path, rules: &Path, uid: u32, gid: u32) -> io::Error {
     let step = || -> io::Result<()> {
-        rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::KILL))?;
         // The lowest free number is wanted, so anything else that is open is a mistake.
         let link = rustix::io::fcntl_dupfd_cloexec(rustix::stdio::stdin(), 3)?;
         if link.as_raw_fd() != 3 {
