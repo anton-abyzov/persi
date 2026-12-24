@@ -182,7 +182,7 @@ describe.skipIf(HostProcessPlatform.defaultValue() === "win32")(
     });
 
     it("turns hosting off and deletes grants and keys on removal, and nothing else", () => {
-      write("run/persi-screen/armed", "3");
+      for (const file of ["armed", "attempts", "app.sock"]) write(`run/persi-screen/${file}`, "3");
       expect(run("before-remove.sh", "remove").service.slice(0, 2)).toEqual([
         "systemctl disable --quiet persi-screen-host.service",
         "systemctl stop persi-screen-host.service",

@@ -34,8 +34,8 @@ template_status=$?
 # see this machine, its keys and its attempt limits.
 case "${1:-}" in
     remove | purge)
-        rm -rf /etc/persi/screen-host.* /var/lib/persi-screen /run/persi-screen/armed
-        rmdir /etc/persi /run/persi-screen 2> /dev/null || true
+        rm -rf /etc/persi/screen-host.* /var/lib/persi-screen /run/persi-screen
+        rmdir /etc/persi 2> /dev/null || true
         # Normally gone already (before-remove.sh). Left behind, it would turn a later install on.
         rm -f /etc/systemd/system/*.wants/persi-screen-host.service
         if [ -d /run/systemd/system ] && command -v systemctl > /dev/null 2>&1; then
