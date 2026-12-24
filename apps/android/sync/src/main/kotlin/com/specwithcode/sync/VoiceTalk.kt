@@ -200,6 +200,9 @@ class VoiceTalk(
      * question: nothing is sent.
      */
     suspend fun ask(words: String) {
+        // One turn at a time: a turn already running (a live conversation, a phrase being heard,
+        // another question) ends fully first, its microphone, service and engine hold with it.
+        if (isRunning || starting != null) stop()
         val attempt = Any()
         val job = currentCoroutineContext()[Job]
         starting = attempt

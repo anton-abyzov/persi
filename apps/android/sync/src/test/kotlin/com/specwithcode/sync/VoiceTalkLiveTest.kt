@@ -376,4 +376,37 @@ class VoiceTalkLiveTest {
         assertEquals(listOf("tap:0"), parts.traces.turns.last().interrupts)
         parts.talk.stop()
     }
+
+    /**
+     * "What needs me" during a live conversation: one turn at a time. The live session closes
+     * first, and the microphone, the service and the engine hold end together with the turn;
+     * no frame goes up after the live controls are gone.
+     */
+    @Test fun aQuestionDuringALiveTalkEndsItFirstAndNoFrameLeavesAfter() = runTest {
+        val relay = FixtureLiveRelay()
+        val parts = make({ relay })
+        val told = mutableListOf<Boolean>()
+        val holds = EngineHolds { told += it }
+        parts.talk.hooks = holds.holdingVoice(parts.talk.hooks)
+        backgroundScope.launch { parts.talk.talk() }
+        settle()
+        assertEquals("live", parts.talk.lastPath)
+        assertEquals(LivePhase.Listening, parts.talk.state.value.live)
+        val feed = parts.device.feed!!
+        val voice = ShortArray(480) { 600 }
+        backgroundScope.launch { parts.talk.ask(PersiVoiceController.WHAT_NEEDS_ME) }
+        runCurrent()
+        assertNull(parts.talk.liveTurn, "the live turn ended before the question")
+        assertFalse(parts.device.listening, "the live microphone is closed")
+        assertEquals(LiveUplink.Close, relay.sent.last())
+        settle(30_000)
+        assertFalse(parts.talk.isRunning)
+        assertNull(parts.talk.state.value.live)
+        assertEquals(PersiVoiceController.WHAT_NEEDS_ME, parts.engine.spokenSends.single().text)
+        assertTrue(holds.holds.isEmpty(), "the engine hold went with the turn")
+        assertEquals(parts.events.count { it == "began" }, parts.events.count { it == "ended" })
+        val sent = relay.sent.count { it is LiveUplink.Audio }
+        repeat(20) { feed(voice) }
+        assertEquals(sent, relay.sent.count { it is LiveUplink.Audio }, "no audio after the controls went")
+    }
 }
