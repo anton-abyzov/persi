@@ -186,6 +186,8 @@ fun RecordedMemoSheet(
         Column(
             Modifier
                 .fillMaxWidth()
+                // Dragging puts the keyboard away; a transcript being edited still keeps the sheet open.
+                .hidesKeyboardOnDrag()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = WeaveSpacing.gutter)
                 .padding(bottom = WeaveSpacing.s8),

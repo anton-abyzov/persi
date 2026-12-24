@@ -1,5 +1,6 @@
 package com.specwithcode.android.ui.home
 
+import com.specwithcode.android.ui.chat.hidesKeyboardOnDrag
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -565,7 +566,8 @@ private fun SidebarSearch(state: AppState, sidebar: SidebarState, actions: Sideb
         TextButton(onClick = ::close, modifier = Modifier.heightIn(min = WeaveSize.minTap).testTag("drawer.searchCancel")) { Text("Cancel") }
     }
     FinderMicError(finder)
-    LazyColumn(Modifier.fillMaxSize().testTag("drawer.searchResults"), contentPadding = PaddingValues(start = WeaveSpacing.s3, end = WeaveSpacing.s3, bottom = WeaveSpacing.s8)) {
+    // Dragging the results puts the search keyboard away, as the iPhone's drawer search does.
+    LazyColumn(Modifier.fillMaxSize().hidesKeyboardOnDrag().testTag("drawer.searchResults"), contentPadding = PaddingValues(start = WeaveSpacing.s3, end = WeaveSpacing.s3, bottom = WeaveSpacing.s8)) {
         if (results.isEmpty) {
             item("hint") {
                 val text = if (sidebar.query.isBlank()) DrawerSearch.HINT else "No matches for “${sidebar.query}”."

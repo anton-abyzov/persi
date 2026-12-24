@@ -1,5 +1,6 @@
 package com.specwithcode.android.ui.home
 
+import com.specwithcode.android.ui.chat.hidesKeyboardOnDrag
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
@@ -177,7 +178,7 @@ fun ProjectOverviewScreen(
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
         LazyColumn(
-            Modifier.fillMaxSize().testTag("overview.list"),
+            Modifier.fillMaxSize().hidesKeyboardOnDrag().testTag("overview.list"),
             state = listState,
             contentPadding = PaddingValues(start = WeaveSpacing.gutter, end = WeaveSpacing.gutter, bottom = WeaveSpacing.s8),
         ) {
