@@ -179,6 +179,7 @@ class VoiceTalk(
         }
         if (isRunning && phase == VoicePhase.Talking) controller?.interrupt()
         val attempt = Any()
+        val generation = ended
         starting = attempt
         try {
             val voice = controller()
@@ -203,6 +204,11 @@ class VoiceTalk(
             if (ended != turn) return words
             if (words.isEmpty() && !voice.isBusy) finish() else finishWhenQuiet(voice)
             return words
+        } catch (e: Throwable) {
+            // Ended by a throw (a hook, the microphone service, the voice) or a cancel rather than a
+            // return: the turn it began ends here, with its microphone, service and engine hold.
+            if (ended == generation) abandon()
+            throw e
         } finally {
             if (starting === attempt) starting = null
         }
@@ -219,6 +225,7 @@ class VoiceTalk(
         if (isRunning || starting != null) stop()
         val attempt = Any()
         val job = currentCoroutineContext()[Job]
+        val generation = ended
         starting = attempt
         asking = job
         try {
@@ -235,10 +242,20 @@ class VoiceTalk(
             }
             starting = null
             finishWhenQuiet(voice)
+        } catch (e: Throwable) {
+            // A throw or a cancel ends the question's turn here, as [talk] does.
+            if (asking === job) asking = null
+            if (ended == generation) abandon()
+            throw e
         } finally {
             if (starting === attempt) starting = null
             if (asking === job) asking = null
         }
+    }
+
+    /** A turn whose start or phrase threw: it ends as Stop would end it, if it is still running. */
+    private fun abandon() {
+        if (isRunning || openingLive != null || liveTurn != null) stop()
     }
 
     /** Stops listening and speaking now. */
@@ -394,7 +411,12 @@ class VoiceTalk(
             capturing = false
             ended += 1
             mutableState.update { it.copy(isRunning = false, phase = phase, live = null) }
-            hooks.ended()
+            try {
+                hooks.ended()
+            } finally {
+                waiting?.cancel()
+            }
+            return
         }
         waiting?.cancel()
     }
@@ -418,7 +440,19 @@ class VoiceTalk(
         // An answer in another voice is said so beside Talk, and cleared when the chosen one is back.
         transport.onVoice = { id -> if (liveTurn === turn) voiceChanged(id) }
         turn.captureEarly = true
-        turn.onEnd = { problem -> if (liveTurn === turn) liveEnded(problem) }
+        // The session can end once it opened but before this turn takes it over below: that end is
+        // kept and acted on there, never dropped, so a dead session is not installed as running.
+        var installed = false
+        var endedBeforeInstall = false
+        var earlyProblem: LiveUnavailable? = null
+        turn.onEnd = { problem ->
+            if (installed) {
+                if (liveTurn === turn) liveEnded(problem)
+            } else {
+                endedBeforeInstall = true
+                earlyProblem = problem
+            }
+        }
         mutableState.update { it.copy(live = LivePhase.Connecting) }
         val request = LiveSessionRequest(
             turnId = parts.makeTurnId(),
@@ -455,6 +489,7 @@ class VoiceTalk(
             return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unsupported)
         }
         liveTurn = turn
+        installed = true
         info.monthlySpentUsd?.let { spent -> info.monthlyCapUsd?.let { cap -> settings.spent(spent, cap) } }
         turn.onReplyStarted = {
             turnStart.replyStarted()
@@ -465,6 +500,13 @@ class VoiceTalk(
             // the flush (1886 AC-09).
             turnStart.interrupted(local, turn.lastInterruptDelayMs)
             showLive(turn)
+        }
+        if (endedBeforeInstall || !turn.isRunning) {
+            // Ended between the open and here: the turn ends now as any live end does. The tap's
+            // own coroutine sees it no longer owns the turn and shows nothing more.
+            starting = null
+            liveEnded(earlyProblem)
+            return VoiceTurnStart.LiveOpen.Opened(info.voice)
         }
         mutableState.update { it.copy(live = LivePhase.Listening) }
         watchSpeaking(turn)

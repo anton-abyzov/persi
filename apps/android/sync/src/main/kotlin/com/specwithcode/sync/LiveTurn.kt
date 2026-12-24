@@ -31,6 +31,10 @@ class LiveTurn(
     private var opening = false
     private var abandoned = false
 
+    /** The computer ended the session before [start] finished opening it; [endedEarlyProblem] says why. */
+    private var endedEarly = false
+    private var endedEarlyProblem: LiveUnavailable? = null
+
     /** [local] is true for a tap or speech on the phone, false when the computer heard it first. */
     var onInterrupt: ((local: Boolean) -> Unit)? = null
 
@@ -79,8 +83,12 @@ class LiveTurn(
     /**
      * Opens the session, then the microphone. Throws [LiveUnavailableException], and the caller
      * falls back to built-in voice; [Abandoned] when stopped meanwhile or [canCapture] says no.
+     * A session the computer ends while it opens is one that did not open: the microphone
+     * closes and the start throws with the computer's reason.
      */
     suspend fun start(request: LiveSessionRequest, canCapture: () -> Boolean = { true }): LiveSessionInfo {
+        endedEarly = false
+        endedEarlyProblem = null
         transport.onEvent = { receive(it) }
         var early = false
         if (captureEarly && canCapture()) {
@@ -101,6 +109,12 @@ class LiveTurn(
             transport.onEvent = null
             transport.stop()
             throw Abandoned()
+        }
+        if (endedEarly) {
+            closeEarly()
+            transport.onEvent = null
+            transport.stop()
+            throw LiveUnavailableException(endedEarlyProblem ?: LiveUnavailable.Unreachable)
         }
         if (!early) {
             try {
@@ -220,7 +234,14 @@ class LiveTurn(
             // In order on the stream: everything after it is a new reply.
             LiveEvent.OutputInterrupted -> holdUntil = null
             is LiveEvent.Heard -> heard += event.text
-            is LiveEvent.Ended -> finish(event.problem, closeTransport = false)
+            is LiveEvent.Ended -> {
+                // Still opening: [start] ends the turn once the open returns, rather than run on.
+                if (!running) {
+                    endedEarly = true
+                    endedEarlyProblem = event.problem
+                }
+                finish(event.problem, closeTransport = false)
+            }
         }
     }
 

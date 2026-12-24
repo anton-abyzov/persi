@@ -1,6 +1,7 @@
 package com.specwithcode.sync
 
 import org.junit.Test
+import kotlin.test.assertFailsWith
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -111,6 +112,17 @@ class EngineHoldsTest {
         assertEquals(listOf(true), told)
         hooks.ended()
         assertEquals(listOf("began", "ended"), events)
+        assertEquals(listOf(true, false), told)
+    }
+
+    /** The app's own end throwing (the microphone service) still lets the engine go. */
+    @Test fun theVoiceHoldGoesEvenWhenTheAppsEndThrows() {
+        val (holds, told) = make()
+        val hooks = holds.holdingVoice(VoiceTalk.Hooks(ended = { throw IllegalStateException("service already gone") }))
+        hooks.began()
+        assertEquals(setOf(EngineHolds.VOICE), holds.holds)
+        assertFailsWith<IllegalStateException> { hooks.ended() }
+        assertTrue(holds.holds.isEmpty(), "the voice hold was kept")
         assertEquals(listOf(true, false), told)
     }
 }

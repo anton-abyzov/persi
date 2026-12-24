@@ -90,8 +90,12 @@ class EngineHolds(
         },
         phase = hooks.phase,
         ended = {
-            hooks.ended()
-            release(VOICE)
+            // The hold goes even when the app's own end (the microphone service) throws.
+            try {
+                hooks.ended()
+            } finally {
+                release(VOICE)
+            }
         },
         capture = hooks.capture,
     )
