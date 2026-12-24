@@ -8,11 +8,14 @@
 //   ?mac=<kind>             the Mac apps row: a `macAppsRowState` kind
 //   ?profiles=0|1|3         Chrome profiles the desktop app could list
 //   ?fda=0                  leave out the Full Disk Access row
+//   ?iphone=<state>         add the Your iPhone row in an `IPhoneRowState`
 import type { ComputerUsePermissions } from "@specweave-studio/contracts";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AccessStep } from "../../src/components/onboarding/AccessStep";
 import { ChromeAccessRowView } from "../../src/components/onboarding/ChromeAccessRow";
+import { IPhoneRowView, type IPhoneRowState } from "../../src/components/onboarding/IPhoneRow";
+import { IPHONE_PROVEN_EXAMPLES } from "../../src/onboarding/iphoneExamples";
 import {
   macAppsRowState,
   MacAppsRowView,
@@ -205,6 +208,7 @@ function Wizard() {
     { id: "files", machineIds: ["m4"] },
     { id: "browser", machineIds: ["m4"] },
     { id: "mac-apps", machineIds: ["m4"] },
+    ...(params.has("iphone") ? [{ id: "iphone" as const, machineIds: ["m4"] }] : []),
     ...(params.get("fda") === "0" ? [] : [{ id: "full-disk-access" as const, machineIds: ["m4"] }]),
   ];
   return (
@@ -258,6 +262,14 @@ function Wizard() {
               <ChromeRow open={open} />
             ) : id === "mac-apps" ? (
               <MacRow open={open} />
+            ) : id === "iphone" ? (
+              <IPhoneRowView
+                state={params.get("iphone") as IPhoneRowState}
+                {...open}
+                onOpenMirroring={() => calls.push(["open-iphone-mirroring"])}
+                onRetry={() => calls.push(["retry"])}
+                examples={IPHONE_PROVEN_EXAMPLES}
+              />
             ) : null
           }
           onBack={() => calls.push(["back"])}

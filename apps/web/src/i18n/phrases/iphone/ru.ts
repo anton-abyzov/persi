@@ -8,8 +8,8 @@ export const iphoneRu: PhraseCatalog = {
   "Ready to try": "Можно попробовать",
   "Needs Mac apps first": "Сначала приложения Mac",
   "Open iPhone Mirroring": "Открыть «Видеоповтор iPhone»",
-  "Open iPhone Mirroring and enter your iPhone's passcode once.":
-    "Откройте «Видеоповтор iPhone» и один раз введите код-пароль iPhone.",
+  "Open iPhone Mirroring. Apple may ask for your iPhone's passcode the first time. Persi never asks for it.":
+    "Откройте «Видеоповтор iPhone». В первый раз Apple может запросить код-пароль iPhone. Persi никогда его не запрашивает.",
   "Allow Mac apps above.": "Разрешите приложения Mac выше.",
   "Ask an agent, and approve the access card for iPhone Mirroring the first time.":
     "Попросите агента и в первый раз одобрите карточку доступа для приложения «Видеоповтор iPhone».",
@@ -19,7 +19,8 @@ export const iphoneRu: PhraseCatalog = {
   'Tell the agent where to stop, for example "stop before Share and ask me".':
     "Скажите агенту, где остановиться, например «остановись перед „Поделиться“ и спроси меня».",
   "One Mac and one iPhone at a time.": "Один Mac и один iPhone одновременно.",
-  "Not available in the EU.": "Недоступно в ЕС.",
+  "Apple does not offer iPhone Mirroring in the EU.":
+    "Apple не предлагает «Видеоповтор iPhone» в ЕС.",
   "The iPhone's camera and microphone do not work while mirrored, Face ID included.":
     "Камера и микрофон iPhone не работают во время видеоповтора, включая Face ID.",
   "It pauses after a while with no activity, and stops when the iPhone is unlocked.":
