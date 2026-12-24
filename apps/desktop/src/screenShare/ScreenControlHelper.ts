@@ -469,6 +469,7 @@ export function startScreenControlHelper(input: {
           unlockRun?.answer({
             ok: message.ok,
             ...(message.reason === undefined ? {} : { reason: message.reason }),
+            ...(message.pauseMs === undefined ? {} : { pauseMs: message.pauseMs }),
           });
         } else if (message.t === "relocked") {
           relocking.shift()?.(message.ok);

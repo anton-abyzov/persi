@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import type { ScreenShareWindowHandlers } from "../ScreenShareWindows.ts";
 import { DesktopLineReader } from "./desktopSocket.ts";
 import type { Fields } from "./linkFields.ts";
-import { runWindowsProgram } from "./screenShareWindowsProgram.logic.ts";
+import { BANNER_SETTLE_MS, runWindowsProgram } from "./screenShareWindowsProgram.logic.ts";
 
 const SID = "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9";
 const view = { label: "Work laptop", shortId: "Q4MX", startedAt: 0 };
@@ -25,6 +25,12 @@ describe("the windows program", () => {
   let waits: Array<(ready: boolean) => void>;
   let handlers: ScreenShareWindowHandlers;
   let finish: () => void;
+  let settles: Array<{ ms: number; run: () => void; live: boolean }>;
+  /** The desktop has had time to show what was painted. */
+  const settle = async () => {
+    for (const { run, live } of settles.splice(0)) if (live) run();
+    await settled();
+  };
 
   const tell = async (message: unknown) => {
     service.write(`${JSON.stringify(message)}\n`);
@@ -39,6 +45,7 @@ describe("the windows program", () => {
     quits = 0;
     canShow = true;
     waits = [];
+    settles = [];
     const reader = new DesktopLineReader();
     far.on("data", (chunk: Buffer) => reader.push(chunk, (value) => heard.push(value)));
     far.on("error", () => undefined);
@@ -56,6 +63,13 @@ describe("the windows program", () => {
           hideBanner: () => calls.push("banner gone"),
           whenReady: () => new Promise((resolve) => waits.push(resolve)),
           dispose: () => calls.push("dispose"),
+        };
+      },
+      after: (ms, run) => {
+        const timer = { ms, run, live: true };
+        settles.push(timer);
+        return () => {
+          timer.live = false;
         };
       },
       quit: () => {
@@ -84,6 +98,10 @@ describe("the windows program", () => {
     await tell({ t: "banner", id: 2, displays: 1, view: { ...view, controlling: true } });
     for (const ready of waits.splice(0)) ready(true);
     await settled();
+    // Painted is not yet on screen: the first banner waits for the desktop to show it.
+    expect(heard.slice(1)).toEqual([]);
+    expect(settles.map(({ ms }) => ms)).toEqual([BANNER_SETTLE_MS]);
+    await settle();
     expect(heard.slice(1)).toEqual([{ t: "banner_ready", id: 2 }]);
 
     await tell({ t: "banner", id: 3, displays: 1, view });
@@ -96,6 +114,32 @@ describe("the windows program", () => {
     canShow = false;
     await tell({ t: "banner", id: 4, displays: 1, view });
     expect(heard.slice(3)).toEqual([{ t: "banner_lost", id: 4 }]);
+  });
+
+  it("waits again after the banner was gone or a display came, not for new words", async () => {
+    const show = async (id: number, displays: number) => {
+      await tell({ t: "banner", id, displays, view });
+      for (const ready of waits.splice(0)) ready(true);
+      await settled();
+      const waited = settles.length > 0;
+      await settle();
+      expect(heard.at(-1)).toEqual({ t: "banner_ready", id });
+      return waited;
+    };
+    expect(await show(1, 1)).toBe(true);
+    expect(await show(2, 1)).toBe(false);
+    expect(await show(3, 2)).toBe(true);
+    await tell({ t: "banner_gone" });
+    expect(await show(4, 2)).toBe(true);
+
+    // One taken down while it waits is never reported.
+    await tell({ t: "banner_gone" });
+    await tell({ t: "banner", id: 5, displays: 2, view });
+    for (const ready of waits.splice(0)) ready(true);
+    await settled();
+    await tell({ t: "banner_gone" });
+    await settle();
+    expect(heard.at(-1)).toEqual({ t: "banner_ready", id: 4 });
   });
 
   it.each([

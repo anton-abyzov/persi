@@ -142,6 +142,8 @@ export interface Session {
   inboxQueue: Array<Uint8Array>;
   inboxBytes: number;
   inboxRunning: boolean;
+  /** The viewer's socket closed while records waited: of those only its `end` still counts. */
+  closing?: true;
   /** Gives back the viewer admission; called once, after teardown. */
   releaseViewer: () => void;
 }

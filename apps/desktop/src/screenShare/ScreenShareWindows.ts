@@ -41,6 +41,9 @@ export interface ScreenShareWindowHandlers {
  */
 export const BANNER_READY_MS = 5_000;
 
+/** Displays that mirror each other are in one place, and share a banner. */
+const placeOf = ({ bounds }: Electron.Display) => `${bounds.x}:${bounds.y}`;
+
 const dataUrl = (html: string) => `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 
 const overEverything = (window: Electron.BrowserWindow) => {
@@ -77,9 +80,16 @@ export class ScreenShareWindows {
   private readonly preload: string;
   private readonly handlers: ScreenShareWindowHandlers;
   private readonly words: ScreenShareWords | undefined;
+  private readonly readyMs: number;
 
   /** `words`, 2018: a Linux machine's; a Mac's when absent. */
-  constructor(preload: string, handlers: ScreenShareWindowHandlers, words?: ScreenShareWords) {
+  constructor(
+    preload: string,
+    handlers: ScreenShareWindowHandlers,
+    words?: ScreenShareWords,
+    readyMs = BANNER_READY_MS,
+  ) {
+    this.readyMs = readyMs;
     this.preload = preload;
     this.handlers = handlers;
     this.words = words;
@@ -157,18 +167,26 @@ export class ScreenShareWindows {
   }
 
   /** A display plugged in while the screen is viewed gets its banner too. */
-  private readonly onDisplayAdded = (_event: unknown, display: Electron.Display): void => {
+  private readonly onDisplayAdded = (): void => this.cover();
+
+  /** 2018: displays that no longer mirror each other, known elsewhere before here. */
+  private readonly onDisplayMoved = (): void => {
+    if (this.banners.length < this.displaysNeeded) this.cover();
+  };
+
+  /** A banner for each place that has none. */
+  private cover(): void {
     const html = this.bannerUrl;
     if (html === undefined) return;
     try {
-      this.addBanner(display, html);
+      this.addBanners(html);
     } catch {
       this.handlers.bannerLost();
     }
-  };
+  }
 
   /**
-   * One banner per display. False when none could be put up, or when the file
+   * One banner per display, or per set of mirrored ones. False when none could be put up, or when the file
    * that carries its Stop button is missing: a banner that cannot stop is not one.
    * With fewer displays here than `displaysNeeded` they are not ready until the others arrive.
    */
@@ -190,7 +208,7 @@ export class ScreenShareWindows {
     this.destroy(up.filter((window) => !this.retiring.includes(window)));
     const html = dataUrl(bannerHtml(view, this.words));
     try {
-      for (const display of Electron.screen.getAllDisplays()) this.addBanner(display, html);
+      this.addBanners(html);
     } catch {
       this.hideBanner();
       return false;
@@ -202,6 +220,8 @@ export class ScreenShareWindows {
     this.bannerUrl = html;
     Electron.screen.removeListener("display-added", this.onDisplayAdded);
     Electron.screen.on("display-added", this.onDisplayAdded);
+    Electron.screen.removeListener("display-metrics-changed", this.onDisplayMoved);
+    Electron.screen.on("display-metrics-changed", this.onDisplayMoved);
     return true;
   }
 
@@ -272,6 +292,22 @@ export class ScreenShareWindows {
     }
   }
 
+  private addBanners(html: string): void {
+    const has = new Set(this.banners.map((window) => this.displayOf.get(window)));
+    // The narrowest of mirrored displays shows the whole banner, so it goes first.
+    const displays = Electron.screen
+      .getAllDisplays()
+      .toSorted((a, b) => a.workArea.width - b.workArea.width);
+    // Read from where the displays are now: a new one can move the others.
+    const covered = new Set(displays.filter(({ id }) => has.has(id)).map(placeOf));
+    for (const display of displays) {
+      const place = placeOf(display);
+      if (covered.has(place)) continue;
+      covered.add(place);
+      this.addBanner(display, html);
+    }
+  }
+
   private addBanner(display: Electron.Display, html: string): void {
     const window = createDesktopBrowserWindow({
       ...SCREEN_SHARE_BANNER_SIZE,
@@ -304,7 +340,7 @@ export class ScreenShareWindows {
     // A page that never says it is ready is a banner that does not work.
     const timer = setTimeout(() => {
       if (!this.isReady(window)) lost();
-    }, BANNER_READY_MS);
+    }, this.readyMs);
     this.readiness.set(window, { ready: false, timer });
     window.once("closed", lost);
     window.on("hide", lost);
@@ -317,6 +353,7 @@ export class ScreenShareWindows {
     this.bannerUrl = undefined;
     this.owner = undefined;
     Electron.screen.removeListener("display-added", this.onDisplayAdded);
+    Electron.screen.removeListener("display-metrics-changed", this.onDisplayMoved);
     const windows = [...this.banners, ...this.retiring];
     // Emptied first, so their closing is not taken for a lost banner.
     this.banners = [];

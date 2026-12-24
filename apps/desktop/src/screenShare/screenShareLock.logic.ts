@@ -60,6 +60,8 @@ export class ScreenShareLock {
   private quitting = false;
   /** 2018: kept attempts that could not be read pause every device this long. */
   private readonly unreadUntil: number = 0;
+  /** 2018, Linux: until when the system service takes no password from any device. */
+  private machineUntil = 0;
   /** Kept pauses with a timer that ends them here. */
   private readonly resuming = new WeakSet<Attempts>();
 
@@ -129,7 +131,8 @@ export class ScreenShareLock {
   }
 
   private paused(s: Session) {
-    const until = this.devices.get(s.device.thumbprint)?.pausedUntil ?? this.unreadUntil;
+    const own = this.devices.get(s.device.thumbprint)?.pausedUntil ?? this.unreadUntil;
+    const until = Math.max(own, this.machineUntil);
     return until > this.deps.now() ? until : 0;
   }
 
@@ -149,6 +152,18 @@ export class ScreenShareLock {
       a.pausedUntil = 0;
       this.keep();
       this.refreshDevice(s);
+    });
+  }
+
+  /** 2018: another device's wrong passwords paused the machine. This one's own count is untouched. */
+  private pauseMachine(ms: number) {
+    const until = this.deps.now() + Math.min(ms, PAUSE_MS);
+    this.machineUntil = until;
+    this.deps.after(until - this.deps.now(), () => {
+      if (this.machineUntil !== until) return;
+      this.machineUntil = 0;
+      const current = this.host.current();
+      if (current?.phase === "live") this.refreshDevice(current);
     });
   }
 
@@ -545,6 +560,13 @@ export class ScreenShareLock {
           // Nothing was tried, so nothing counts.
           this.keep();
           if (result.reason === "caps_lock" && s.control.link === link) this.capsLock.add(s);
+          if (result.pauseMs !== undefined) {
+            this.pauseMachine(result.pauseMs);
+            this.event(s.sid, "unlock_failed");
+            const current = this.host.current();
+            if (current?.phase === "live") this.refreshDevice(current);
+            return;
+          }
           if (result.reason === "unavailable") {
             a.failure = "unavailable";
             s.stillLocked = true;

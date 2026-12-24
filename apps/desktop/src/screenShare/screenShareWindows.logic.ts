@@ -36,6 +36,8 @@ export interface ScreenShareWords {
   /** What the system asks for before anything is allowed. */
   readonly approval: string;
   readonly unlockSentence: string;
+  /** The banner counts only once painted, not once its page is loaded. */
+  readonly paintedBanner?: true;
   /** Which line of `consentCopy` says what an unticked Can unlock does. */
   readonly unticked: 0 | 2;
 }
@@ -49,6 +51,7 @@ export const LINUX_SCREEN_SHARE_WORDS: ScreenShareWords = {
   machine: "this computer",
   approval: "your administrator password",
   unlockSentence: SCREEN_SHARE_LINUX_UNLOCK_SENTENCE,
+  paintedBanner: true,
   unticked: 2,
 };
 /** Wide enough for a machine's name with its fleet label and ID; a longer line ends in an ellipsis. */
@@ -312,7 +315,11 @@ ${DOT_STYLE}`,
 <span id="who"><span id="name">${banner.name}</span><span id="fixed">${banner.id} ${view.unlocked && view.controlling ? `unlocked ${words.machine} and is controlling it` : view.controlling ? "is controlling this screen" : "is viewing this screen"}</span></span>
 <span id="elapsed">00:00</span><span class="gap"></span><button id="stop">Stop</button>
 </main>`,
-    { window: "banner", started: String(view.startedAt) },
+    {
+      window: "banner",
+      started: String(view.startedAt),
+      ...(words.paintedBanner ? { painted: "1" } : {}),
+    },
   );
 };
 
