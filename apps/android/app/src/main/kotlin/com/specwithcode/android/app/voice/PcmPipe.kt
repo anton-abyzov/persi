@@ -44,6 +44,67 @@ class PcmPipe(val sampleRate: Int) {
     }
 }
 
+/** Where [PcmPump] reads samples; [stop] makes a blocked [read] return, [release] frees it. */
+interface PcmSource {
+    fun read(samples: ShortArray, count: Int): Int
+    fun stop()
+    fun release()
+}
+
+/** Where [PcmPump] writes bytes; false once the reader is gone. [close] makes a blocked [write] fail. */
+interface PcmSink {
+    fun write(bytes: ByteArray, length: Int): Boolean
+    fun close()
+}
+
+/**
+ * Copies [source] into [sink] on its own thread, handing each block to [onSamples] first. [stop]
+ * never waits for that thread: it closes the sink first, so a write the reader no longer drains
+ * fails instead of holding the pump, stops the source so a blocked read returns, and leaves
+ * releasing the source to the pump thread once its loop ends.
+ */
+class PcmPump(
+    private val source: PcmSource,
+    private val sink: PcmSink,
+    private val blockSize: Int,
+    private val onSamples: (ShortArray, Int) -> Unit,
+) {
+    @Volatile private var running = false
+    private var thread: Thread? = null
+
+    fun start() {
+        running = true
+        thread = Thread(::pump, "talk-microphone").apply { start() }
+    }
+
+    private fun pump() {
+        try {
+            val samples = ShortArray(blockSize)
+            val bytes = ByteArray(samples.size * 2)
+            while (running) {
+                val read = source.read(samples, samples.size)
+                if (read <= 0 || !running) break
+                onSamples(samples, read)
+                for (index in 0 until read) {
+                    bytes[index * 2] = (samples[index].toInt() and 0xFF).toByte()
+                    bytes[index * 2 + 1] = ((samples[index].toInt() shr 8) and 0xFF).toByte()
+                }
+                if (!sink.write(bytes, read * 2)) break
+            }
+        } finally {
+            running = false
+            runCatching { source.release() }
+        }
+    }
+
+    fun stop() {
+        running = false
+        runCatching { sink.close() }
+        runCatching { source.stop() }
+        thread = null
+    }
+}
+
 /**
  * The microphone at 16 kHz mono for a Talk turn with "Transcribe with ElevenLabs" on: one copy
  * goes to the recognizer through [pipe], which still decides when the phrase ends, and one to
@@ -51,12 +112,9 @@ class PcmPipe(val sampleRate: Int) {
  * this way. Audio stays in memory; nothing is written to storage.
  */
 class MicrophoneTap(private val context: Context, private val onSamples: (ShortArray, Int) -> Unit) {
-    private var record: AudioRecord? = null
-    private var thread: Thread? = null
+    private var pump: PcmPump? = null
     var pipe: PcmPipe? = null
         private set
-
-    @Volatile private var running = false
 
     /** Starts the microphone; false when it could not (no permission, busy, or no such input). */
     @SuppressLint("MissingPermission")
@@ -87,36 +145,24 @@ class MicrophoneTap(private val context: Context, private val onSamples: (ShortA
             opened.close()
             return false
         }
-        record = created
         pipe = opened
-        running = true
-        thread = Thread({ pump(created, opened) }, "talk-microphone").apply { start() }
+        val source = object : PcmSource {
+            override fun read(samples: ShortArray, count: Int) = created.read(samples, 0, count)
+            override fun stop() = created.stop()
+            override fun release() = created.release()
+        }
+        val sink = object : PcmSink {
+            override fun write(bytes: ByteArray, length: Int) = opened.write(bytes, length)
+            override fun close() = opened.close()
+        }
+        pump = PcmPump(source, sink, RATE / 50, onSamples).also { it.start() }
         return true
     }
 
-    private fun pump(source: AudioRecord, target: PcmPipe) {
-        val samples = ShortArray(RATE / 50)
-        val bytes = ByteArray(samples.size * 2)
-        while (running) {
-            val read = source.read(samples, 0, samples.size)
-            if (read <= 0) break
-            onSamples(samples, read)
-            for (index in 0 until read) {
-                bytes[index * 2] = (samples[index].toInt() and 0xFF).toByte()
-                bytes[index * 2 + 1] = ((samples[index].toInt() shr 8) and 0xFF).toByte()
-            }
-            if (!target.write(bytes, read * 2)) break
-        }
-    }
-
+    /** Returns at once: the pump thread ends and frees the microphone on its own. */
     fun stop() {
-        running = false
-        record?.let { runCatching { it.stop() } }
-        thread?.join(500)
-        record?.release()
-        record = null
-        thread = null
-        pipe?.close()
+        pump?.stop()
+        pump = null
         pipe = null
     }
 

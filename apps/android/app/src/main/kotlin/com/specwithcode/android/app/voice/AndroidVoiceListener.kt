@@ -42,12 +42,21 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
     private var onDevice = false
     private var tap: MicrophoneTap? = null
 
+    /** Starts the recognizer; replaced in tests to stand for one that refuses at once. */
+    internal var startRecognizer: (SpeechRecognizer, Intent) -> Unit = { recognizer, intent -> recognizer.startListening(intent) }
+
+    /** Whether a recognizer is available; replaced in tests on a phone without one. */
+    internal var recognitionAvailable: () -> Boolean = { SpeechRecognizer.isRecognitionAvailable(context) }
+
+    /** True while a recognizer or the app's own microphone capture is open. */
+    internal val isOpen: Boolean get() = recognizer != null || tap != null
+
     override suspend fun listen(locale: String, hints: List<String>): String {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             throw VoiceListenException(VoiceListenException.Reason.NotAllowed)
         }
         onDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-        if (!onDevice && !SpeechRecognizer.isRecognitionAvailable(context)) {
+        if (!onDevice && !recognitionAvailable()) {
             throw VoiceListenException(VoiceListenException.Reason.Unavailable)
         }
         return suspendCancellableCoroutine { continuation ->
@@ -63,8 +72,22 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
         finish("")
     }
 
+    /**
+     * Starts a recognizer for the phrase. One that throws as it starts (no recognition service,
+     * a busy microphone) closes the app's own capture with it and refuses the phrase, so the
+     * microphone never stays open behind a phrase that cannot end.
+     */
     private fun start(locale: String, hints: List<String>) {
+        try {
+            open(locale, hints)
+        } catch (_: RuntimeException) {
+            refuse(VoiceListenException.Reason.Unavailable)
+        }
+    }
+
+    private fun open(locale: String, hints: List<String>) {
         recognizer?.destroy()
+        recognizer = null
         val created = if (onDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         } else {
@@ -83,7 +106,7 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
             intent.putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
             feedFromMicrophone(intent)
         }
-        created.startListening(intent)
+        startRecognizer(created, intent)
         schedule()
     }
 
@@ -180,7 +203,7 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
                 is VoiceRecognizerOutcome.Refused -> refuse(outcome.reason)
                 VoiceRecognizerOutcome.TrySystemRecognizer -> {
                     onDevice = false
-                    if (SpeechRecognizer.isRecognitionAvailable(context)) start(locale, hints) else refuse(VoiceListenException.Reason.Unavailable)
+                    if (recognitionAvailable()) start(locale, hints) else refuse(VoiceListenException.Reason.Unavailable)
                 }
             }
         }

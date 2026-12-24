@@ -1,0 +1,69 @@
+package com.specwithcode.android
+
+import com.specwithcode.android.app.voice.PcmPump
+import com.specwithcode.android.app.voice.PcmSink
+import com.specwithcode.android.app.voice.PcmSource
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PcmPumpTest {
+    private val events: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
+    /** A recognizer that stopped reading: the write blocks until the pipe is closed. */
+    private inner class StuckSink : PcmSink {
+        val writing = CountDownLatch(1)
+        private val closed = CountDownLatch(1)
+        override fun write(bytes: ByteArray, length: Int): Boolean {
+            writing.countDown()
+            closed.await()
+            return false
+        }
+        override fun close() {
+            events += "sink closed"
+            closed.countDown()
+        }
+    }
+
+    private inner class Microphone : PcmSource {
+        private val stopped = CountDownLatch(1)
+        val released = CountDownLatch(1)
+        @Volatile var releasedOn: Thread? = null
+        private var reads = 0
+        override fun read(samples: ShortArray, count: Int): Int {
+            if (reads++ == 0) return count
+            stopped.await()
+            return 0
+        }
+        override fun stop() {
+            events += "source stopped"
+            stopped.countDown()
+        }
+        override fun release() {
+            events += "source released"
+            releasedOn = Thread.currentThread()
+            released.countDown()
+        }
+    }
+
+    @Test
+    fun stopClosesThePipeFirstAndLeavesReleasingToThePumpThread() {
+        val sink = StuckSink()
+        val microphone = Microphone()
+        val pump = PcmPump(microphone, sink, blockSize = 320) { _, _ -> }
+        pump.start()
+        assertTrue(sink.writing.await(5, TimeUnit.SECONDS))
+
+        // Called on the main thread in the app: the blocked write must fail at once, not after a wait.
+        pump.stop()
+        assertEquals(listOf("sink closed", "source stopped"), events.take(2))
+
+        assertTrue("the pump never released the microphone", microphone.released.await(5, TimeUnit.SECONDS))
+        assertNotEquals(Thread.currentThread(), microphone.releasedOn)
+        assertEquals(listOf("sink closed", "source stopped", "source released"), events.toList())
+    }
+}
