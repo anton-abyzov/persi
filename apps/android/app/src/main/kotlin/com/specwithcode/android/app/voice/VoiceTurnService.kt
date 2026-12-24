@@ -213,14 +213,11 @@ class AndroidVoicePlatform(private val context: Context) : VoicePlatform {
     override val supportsLive: Boolean get() = true
     override fun liveAudio(onStopped: (String) -> Unit): com.specwithcode.sync.LiveAudioDevice = AndroidLiveAudio(context, onStopped)
     override fun began() {
-        val refusal = VoiceTurnService.begin(context) ?: return
-        // No turn without its service: ended after the turn's own start returns, never inside it.
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
-            val host = (context.applicationContext as? SpecWithCodeApp)?.graph?.voice ?: return@post
-            host.stop()
-            if (refusal == VoiceServiceLifecycle.Refusal.NoMicrophone) host.microphoneDenied()
-        }
+        beginCapture()
     }
+
+    /** No turn without its service: the refusal goes back to the turn at once, which ends before it listens. */
+    override fun beginCapture(): VoiceServiceLifecycle.Refusal? = VoiceTurnService.begin(context)
     override fun phase(phase: VoicePhase, spoken: String?) = VoiceTurnService.update(context, phase)
     override fun ended() = VoiceTurnService.end(context)
 }

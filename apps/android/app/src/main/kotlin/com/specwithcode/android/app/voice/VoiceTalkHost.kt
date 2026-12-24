@@ -125,6 +125,16 @@ interface VoicePlatform {
 
     /** The microphone service and its notification, for a turn that opens the microphone; [ended] lets it go. */
     fun began()
+
+    /**
+     * Starts the microphone service as [began] does, and says at once why it may not start (no
+     * microphone permission, the app not in front); null when it started or is starting. The
+     * turn ends on a refusal before anything listens.
+     */
+    fun beginCapture(): com.specwithcode.sync.VoiceServiceLifecycle.Refusal? {
+        began()
+        return null
+    }
     fun phase(phase: VoicePhase, spoken: String?)
     fun ended()
 }
@@ -234,6 +244,11 @@ class VoiceTalkHost(
         talk?.stop()
     }
 
+    /** "Stop reply" in the live panel: Persi's live reply stops and the session keeps listening. */
+    fun interruptReply() {
+        talk?.interruptReply()
+    }
+
     /** The app left the front: a typed question, which has no notification with Stop, ends here. */
     fun leftFront() {
         talk?.leftFront()
@@ -326,7 +341,14 @@ class VoiceTalkHost(
         // The microphone service starts only for a turn that opens the microphone; a typed
         // question keeps the engine hold (added below) without it.
         val turnHooks = VoiceTalk.Hooks(
-            capture = { if (!next.isSample) devicePlatform().began() },
+            capture = {
+                if (!next.isSample) {
+                    devicePlatform().beginCapture()?.let { refusal ->
+                        if (refusal == com.specwithcode.sync.VoiceServiceLifecycle.Refusal.NoMicrophone) microphoneDenied()
+                        throw VoiceTalk.CaptureRefused()
+                    }
+                }
+            },
             phase = { phase, spoken -> if (!next.isSample) devicePlatform().phase(phase, spoken) },
             ended = {
                 if (!next.isSample) devicePlatform().ended()

@@ -96,6 +96,14 @@ class TalkTest {
             events += "began"
         }
 
+        /** Set to stand for a microphone service Android refuses to start. */
+        var refusal: com.specwithcode.sync.VoiceServiceLifecycle.Refusal? = null
+
+        override fun beginCapture(): com.specwithcode.sync.VoiceServiceLifecycle.Refusal? = refusal ?: run {
+            began()
+            null
+        }
+
         override fun phase(phase: VoicePhase, spoken: String?) {
             events += "phase:${phase.label}"
         }
@@ -406,6 +414,23 @@ class TalkTest {
         assertTrue(setup.host.ui.value.isRunning, "a typed question keeps going")
         settle()
         assertEquals(PersiVoiceController.WHAT_NEEDS_ME, setup.engine.spokenSends.single().text)
+    }
+
+    /**
+     * The microphone service refused at the start (no microphone permission): the turn ends at
+     * once, before the recognizer starts, and Talk says why beside its button.
+     */
+    @Test fun aRefusedMicrophoneServiceEndsTheTurnBeforeTheRecognizerStarts() = runTest {
+        val setup = setup(sample = false)
+        setup.platform.refusal = com.specwithcode.sync.VoiceServiceLifecycle.Refusal.NoMicrophone
+        setup.platform.phrases += "What changed today?"
+        setup.host.chooseEngine(VoiceEngineChoice.BuiltIn)
+        setup.host.talk()
+        settle()
+        assertFalse("listen" in setup.platform.events, "the recognizer started after the refusal: ${setup.platform.events}")
+        assertTrue(setup.engine.spokenSends.isEmpty())
+        assertFalse(setup.host.ui.value.isRunning)
+        assertEquals(TalkMicrophone.DENIED, setup.host.ui.value.notice)
     }
 
     /** As the iPhone's drawer Talk button: the waveform animates only while Persi listens. */

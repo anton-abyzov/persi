@@ -41,6 +41,12 @@ data class VoiceConversation(
     val problem: String? = null,
     /** Grows with every picture, so one that arrives late is told from the newest. */
     val revision: Int? = null,
+    /** The person's latest message, pending or delivered; read only when [tracksMessages]. */
+    val latestUserId: String? = null,
+    /** The latest reply comes after the person's latest message, so it answers it. */
+    val replyAnswersLatest: Boolean = true,
+    /** The picture follows the person's messages ([of]); one that does not cannot bind a reply to a question. */
+    val tracksMessages: Boolean = false,
 ) {
     companion object {
         /** The longest reply a picture carries (`WatchLimits.reply`). */
@@ -52,6 +58,8 @@ data class VoiceConversation(
             var replyId: String? = null
             var reply: String? = null
             var approval: VoiceApproval? = null
+            val lastUser = chat.rows.indexOfLast { it.kind is TranscriptRow.Kind.User }
+            val lastReply = chat.rows.indexOfLast { it.kind is TranscriptRow.Kind.Assistant }
             for (row in chat.rows.asReversed()) {
                 when (val kind = row.kind) {
                     is TranscriptRow.Kind.Assistant -> if (reply == null) {
@@ -82,6 +90,9 @@ data class VoiceConversation(
                 approval = approval,
                 problem = problem?.let { VoicePlainText.cap(it, SUMMARY_LIMIT * 2) },
                 revision = revision,
+                latestUserId = chat.rows.getOrNull(lastUser)?.id,
+                replyAnswersLatest = lastReply > lastUser,
+                tracksMessages = true,
             )
         }
 
@@ -208,8 +219,11 @@ class VoiceSessionState {
     /** The reply to show: the latest one, unless a newer message of the person's is still waiting for its answer. */
     val shownReply: String? get() = if (isListening || awaitingRun) null else conversation?.reply
 
-    /** A new picture of the chat. */
-    fun apply(update: VoiceConversation, speaks: Boolean): Effect? {
+    /**
+     * A new picture of the chat. [ours] is false when its latest reply answers an earlier turn's
+     * question: that reply neither ends this turn's wait nor is read.
+     */
+    fun apply(update: VoiceConversation, speaks: Boolean, ours: Boolean = true): Effect? {
         // A picture older than one already shown changes nothing.
         update.revision?.let { revision ->
             lastRevision?.let { if (revision < it) return null }
@@ -231,7 +245,7 @@ class VoiceSessionState {
             update.replyId?.let { settledReplyIds += it }
         }
         // A reply only counts as new against a chat that had loaded.
-        val newReply = before?.isLoaded == true && update.replyId != before.replyId
+        val newReply = ours && before?.isLoaded == true && update.replyId != before.replyId
         if (awaitingRun && (update.isRunning || newReply || update.approval != null || update.problem != null)) awaitingRun = false
         if (update.problem != null) {
             problem = update.problem
