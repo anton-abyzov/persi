@@ -13,8 +13,8 @@ export function useIsExtraAccount(): boolean {
   return useAccountSwitcherState().extraAccount === true;
 }
 
-/** In place of Tailscale HTTPS "Setup" and "Disable" in an extra account. */
-export function TailscaleServeFirstAccountNote() {
+/** In place of a control only the first account has: Tailscale HTTPS, opening at sign-in. */
+export function FirstAccountNote() {
   const tx = useTx();
   return (
     <span data-extra-account-note className="text-xs text-muted-foreground">

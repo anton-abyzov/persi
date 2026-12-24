@@ -233,6 +233,15 @@ export const ru: PhraseCatalog = {
   Interface: "Интерфейс",
   "Interface font": "Шрифт интерфейса",
   "Keep active chats per project": "Активных чатов на проект",
+  "Open Persi when you sign in": "Открывать Persi при входе в систему",
+  "Persi starts when you sign in to this Mac, so threads, routines and remote access come back after a restart.":
+    "Persi запускается, когда вы входите в систему на этом Mac, и после перезагрузки возвращаются треды, рутины и удалённый доступ.",
+  "macOS is blocking this. Allow Persi in Login Items.":
+    "macOS блокирует это. Разрешите Persi в объектах входа.",
+  "macOS did not add Persi to Login Items. Try again, or add Persi there yourself.":
+    "macOS не добавила Persi в объекты входа. Попробуйте ещё раз или добавьте Persi там сами.",
+  "Move Persi to the Applications folder first.": "Сначала переместите Persi в папку «Программы».",
+  "Open Login Items": "Открыть объекты входа",
   "Keep awake while sessions work": "Не засыпать, пока работают сессии",
   "Keep this project's threads ready to move": "Держать треды проекта готовыми к переносу",
   "Keep threads ready to move": "Держать треды готовыми к переносу",

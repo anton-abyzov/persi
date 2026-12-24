@@ -21,6 +21,7 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 import { repairCommandLineToolAtLaunch } from "../ipc/methods/commandLineTool.ts";
+import { reconcileOpenAtLoginAtLaunch } from "./openAtLogin.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
@@ -752,6 +753,11 @@ const settleInstallation = Effect.fn("desktop.startup.settleInstallation")(funct
       ),
       Effect.catchCause((cause) =>
         logStartupError("could not remove an earlier app copy", { cause: Cause.pretty(cause) }),
+      ),
+      // macOS looks the login item up by bundle, so the earlier copies are gone first.
+      Effect.andThen(reconcileOpenAtLoginAtLaunch),
+      Effect.catchCause((cause) =>
+        logStartupError("could not set Persi to open at sign-in", { cause: Cause.pretty(cause) }),
       ),
       // Again once the earlier copies are gone, for a command, a launcher or a background job
       // that pointed into one of them.

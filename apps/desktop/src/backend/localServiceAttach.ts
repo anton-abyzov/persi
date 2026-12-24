@@ -17,6 +17,8 @@ export interface RunningServerRuntimeState {
   readonly port: number;
   readonly origin: string;
   readonly serviceManaged: boolean;
+  /** When the server wrote the record, in epoch milliseconds. */
+  readonly startedAt?: number;
   /**
    * `accountHomes` of the server that wrote the record (2005): at least
    * `ACCOUNT_HOMES_REQUIRED` leaves the other accounts' processes and homes alone. Absent for
@@ -63,6 +65,7 @@ export function parseServerRuntimeState(text: string): RunningServerRuntimeState
     return null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  const startedAt = typeof record.startedAt === "string" ? Date.parse(record.startedAt) : NaN;
   const accountHomes =
     typeof record.accountHomes === "number" && Number.isInteger(record.accountHomes)
       ? record.accountHomes
@@ -72,8 +75,35 @@ export function parseServerRuntimeState(text: string): RunningServerRuntimeState
     port,
     origin: url.origin,
     serviceManaged: record.serviceManaged === true,
+    ...(Number.isNaN(startedAt) ? {} : { startedAt }),
     ...(accountHomes === undefined ? {} : { accountHomes }),
   };
+}
+
+// A clock corrected after boot moves the boot time a little.
+const BOOT_TIME_TOLERANCE_MS = 60_000;
+
+/**
+ * Whether the record is from before the computer last started. A hard restart
+ * leaves it behind, and process ids start over, so its pid may now be any
+ * other program. Ask only once its server did not answer.
+ */
+export function recordedBeforeBoot(
+  runtime: RunningServerRuntimeState,
+  bootedAtMs: number,
+): boolean {
+  return runtime.startedAt !== undefined && runtime.startedAt < bootedAtMs - BOOT_TIME_TOLERANCE_MS;
+}
+
+/** The launch agent `persi service install` writes (apps/server/src/cloud/bootService.ts). */
+export const BOOT_SERVICE_LAUNCHD_LABEL = "com.specweave.studio.service";
+
+/** The Studio home a `persi service install` launch agent runs, read from its plist. */
+export function bootServicePlistHome(plist: string): string | null {
+  const home = /<key>STUDIO_HOME<\/key>\s*<string>([^<]*)<\/string>/.exec(plist)?.[1];
+  return home === undefined || home.length === 0
+    ? null
+    : home.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 }
 
 /**

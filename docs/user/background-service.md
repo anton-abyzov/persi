@@ -3,6 +3,22 @@
 On Linux, macOS and Windows, Persi can run as a service for your user so you do not need
 to keep a terminal open.
 
+## Open the desktop app at sign-in
+
+On a Mac you do not need the service for Persi to come back after a restart. The
+desktop app opens by itself when you sign in, once it is in an Applications folder and
+has been opened there once. Threads, routines and remote access return with it.
+
+Turn this off under **Settings → Machines → Updates → Open Persi when you sign in**, or
+in **System Settings → General → Login Items**. Updates keep your choice. If macOS blocks
+Persi there, the setting says so and has a button that opens Login Items.
+
+macOS opens login items only after someone signs in. A Mac that waits at its login or
+FileVault screen after a restart does not run Persi yet.
+
+If you also installed the service, the app connects to it and does not start a second
+server.
+
 ## Manage the service
 
 Install the `persi` CLI first ([Install Persi](./install.md#command-line)), then

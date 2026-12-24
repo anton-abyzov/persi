@@ -93,6 +93,8 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       for (const [name, pid, mode, rejectRunningServer] of [
         ["stale", 2_147_483_647, "web", true],
         ["desktop", process.pid, "desktop", true],
+        // The record is older than the live process that has its pid now, as after a hard restart.
+        ["reused-pid", process.ppid, "desktop", true],
         ["serve", process.pid, "web", false],
       ] as const) {
         const baseDir = path.join(root, name);
@@ -147,7 +149,8 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           pid: process.ppid,
           port: 8319,
           origin: "http://127.0.0.1:8319",
-          startedAt: "2026-10-01T00:00:00.000Z",
+          // Written after that process started, as its own record would be.
+          startedAt: "2099-01-01T00:00:00.000Z",
           serviceManaged: true,
         }),
       );
@@ -185,7 +188,8 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           pid: process.ppid,
           port: 8319,
           origin: "http://127.0.0.1:8319",
-          startedAt: "2026-10-01T00:00:00.000Z",
+          // Written after that process started, as its own record would be.
+          startedAt: "2099-01-01T00:00:00.000Z",
         }),
       );
       const error = yield* resolveServerConfig(

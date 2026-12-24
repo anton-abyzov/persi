@@ -106,11 +106,7 @@ import {
 } from "./settingsLayout";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { searchableSetting } from "./settingsSearch";
-import {
-  ExtraAccountWslRow,
-  TailscaleServeFirstAccountNote,
-  useIsExtraAccount,
-} from "./extraAccountSettings";
+import { ExtraAccountWslRow, FirstAccountNote, useIsExtraAccount } from "./extraAccountSettings";
 import { setFleetEnvironmentSkipped } from "../../studio/fleetAutoConnect";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { RenameMachineDialog } from "./RenameMachineDialog";
@@ -1455,7 +1451,7 @@ const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow({
             </span>
           ) : null}
           {needsTailscaleSetup && firstAccountOnly ? (
-            <TailscaleServeFirstAccountNote />
+            <FirstAccountNote />
           ) : needsTailscaleSetup ? (
             <Button
               size="xs"

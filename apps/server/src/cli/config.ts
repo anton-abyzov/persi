@@ -26,9 +26,9 @@ import { isExtraAccountHome } from "../accountHome.ts";
 import { readBootstrapEnvelope } from "../bootstrap.ts";
 import * as ServerConfig from "../config.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
+import { runningServiceOf } from "../persistence/liveServiceOwner.ts";
 import { teamRulesExportAllowed } from "@specweave-studio/shared/teamRules";
 import { currentTeamRules } from "../teamRules/TeamRules.ts";
-import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { readPortListeners, type ProcNetRead } from "../studio/switchListenerOwner.ts";
 import { updatePortOwnershipReport } from "../tailscalePublish.ts";
 
@@ -433,13 +433,9 @@ export const resolveServerConfig = (
     // race. Lifetime locking and supervisor handoff are separate; this preflight
     // cannot arbitrate two simultaneous starts.
     if (options?.rejectRunningServer && (mode === "web" || mode === "desktop")) {
-      const runtime = yield* readPersistedServerRuntimeState(derivedPaths.serverRuntimeStatePath);
-      if (
-        Option.isSome(runtime) &&
-        runtime.value.pid > 0 &&
-        runtime.value.pid !== process.pid &&
-        isProcessAlive(runtime.value.pid)
-      ) {
+      // A hard restart leaves the record behind, and its pid may be another program's by now.
+      const runtime = yield* runningServiceOf(derivedPaths.serverRuntimeStatePath);
+      if (Option.isSome(runtime) && runtime.value.pid !== process.pid) {
         const running = new ServerAlreadyRunningError({
           baseDir,
           pid: runtime.value.pid,

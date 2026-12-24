@@ -231,6 +231,15 @@ export const zh: PhraseCatalog = {
   Interface: "界面",
   "Interface font": "界面字体",
   "Keep active chats per project": "每个项目保留的活跃聊天",
+  "Open Persi when you sign in": "登录时打开 Persi",
+  "Persi starts when you sign in to this Mac, so threads, routines and remote access come back after a restart.":
+    "登录这台 Mac 时 Persi 会启动，重启后线程、例行任务和远程访问都会恢复。",
+  "macOS is blocking this. Allow Persi in Login Items.":
+    "macOS 正在阻止此操作。请在“登录项”中允许 Persi。",
+  "macOS did not add Persi to Login Items. Try again, or add Persi there yourself.":
+    "macOS 未将 Persi 添加到“登录项”。请重试，或自行在那里添加 Persi。",
+  "Move Persi to the Applications folder first.": "请先将 Persi 移到“应用程序”文件夹。",
+  "Open Login Items": "打开“登录项”",
   "Keep awake while sessions work": "会话运行时保持唤醒",
   "Keep this project's threads ready to move": "让此项目的会话随时可迁移",
   "Keep threads ready to move": "让会话随时可迁移",

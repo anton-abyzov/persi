@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Native bootstrap probes launchd before the managed Effect runtime is available.
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 
 import {
   bootstrapRemoteBearerSession,
@@ -49,12 +50,15 @@ import {
   writeDesktopOwnerVerifier,
 } from "./desktopServiceCredential.ts";
 import {
+  BOOT_SERVICE_LAUNCHD_LABEL,
+  bootServicePlistHome,
   buildPairArgs,
   isProcessAlive,
   parsePairToken,
   parseServerRuntimeState,
   parseStudioInstallation,
   parseWindowsCommandLine,
+  recordedBeforeBoot,
   resolveServiceCliCommand,
   type RunningServerRuntimeState,
   type ServiceCliCommand,
@@ -89,6 +93,11 @@ const KICKSTART_INTERVAL_MS = 15_000;
 // is crash-looping (2026-10-27: EADDRINUSE because the app's own server held its
 // port): the app says so instead of waiting out the full start limit.
 export const SERVICE_DOWN_LIMIT_MS = 2 * 60_000;
+// The same for a `persi service install` agent, which the app may stand in for.
+const BOOT_AGENT_DOWN_LIMIT_MS = 15_000;
+// At sign-in the app can be ahead of launchd loading that agent. Later, an agent
+// launchd does not have was unloaded or disabled on purpose and is not waited for.
+const BOOT_AGENT_LOAD_WINDOW_MS = 5 * 60_000;
 // A job launchd has kept running this long is up (or opening a large store),
 // not crash-looping, so its down time starts over.
 const SERVICE_STABLE_RUN_MS = 15_000;
@@ -226,6 +235,14 @@ export const FreeDiskBytes = Context.Reference<FreeDiskBytesReader>(
   },
 );
 
+/** When this computer last started, in epoch milliseconds; tests replace it. */
+export const BootedAt = Context.Reference<Effect.Effect<number>>(
+  "@specweave-studio/desktop/backend/DesktopLocalService/BootedAt",
+  {
+    defaultValue: () => Effect.map(Clock.currentTimeMillis, (now) => now - NodeOS.uptime() * 1_000),
+  },
+);
+
 interface ServiceJobTracker {
   state: LaunchdJobState;
   /** Since when launchd has reported the job down (loaded but not running, or not loaded). */
@@ -242,6 +259,12 @@ interface StudioHomeCandidate {
   readonly serviceInstalled: boolean;
   readonly launchdTarget?: string;
   readonly port?: number;
+  /**
+   * The app starts its own server here when the service stays down: a
+   * `persi service install` agent for the app's own home. Both use one store,
+   * so nothing is hidden, and a broken agent must not lock the person out.
+   */
+  readonly appMayServe?: true;
   /**
    * For a home found only by its runtime state: the environment id stored in
    * it, which the server that answers must have. A copied home whose stale
@@ -453,6 +476,7 @@ export const make = Effect.gen(function* () {
   const readFreeDiskBytes = yield* FreeDiskBytes;
   const readLaunchdJob = yield* LaunchdJob;
   const kickstartLaunchdJob = yield* LaunchdKickstart;
+  const readBootedAt = yield* BootedAt;
   const httpClient = yield* HttpClient.HttpClient;
   const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
   const attachedRef = yield* Ref.make(Option.none<AttachedLocalService>());
@@ -589,6 +613,39 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  // A `persi service install` agent for the app's own home leaves no receipt. At
+  // sign-in launchd starts it beside the app, so there is no runtime state yet.
+  const ownBootAgent = Effect.gen(function* () {
+    if (environment.platform !== "darwin") return null;
+    const plist = yield* Effect.sync(() => {
+      try {
+        return NodeFS.readFileSync(
+          environment.path.join(
+            home,
+            "Library",
+            "LaunchAgents",
+            `${BOOT_SERVICE_LAUNCHD_LABEL}.plist`,
+          ),
+          "utf8",
+        );
+      } catch {
+        return null;
+      }
+    });
+    const agentHome = plist === null ? null : bootServicePlistHome(plist);
+    if (
+      agentHome === null ||
+      canonicalStudioPath(agentHome, home) !== canonicalStudioPath(environment.baseDir, home)
+    ) {
+      return null;
+    }
+    const launchdTarget = `gui/${process.getuid?.() ?? -1}/${BOOT_SERVICE_LAUNCHD_LABEL}`;
+    const state = yield* readLaunchdJob(launchdTarget);
+    if (state === "running" || state === "stopped") return launchdTarget;
+    const sinceBoot = (yield* Clock.currentTimeMillis) - (yield* readBootedAt);
+    return state === "absent" && sinceBoot < BOOT_AGENT_LOAD_WINDOW_MS ? launchdTarget : null;
+  });
+
   // The app's own home first (an installed service when a receipt says its home
   // is this one). With no explicit STUDIO_HOME, also every installed home beside it.
   const listCandidates = Effect.gen(function* () {
@@ -596,10 +653,14 @@ export const make = Effect.gen(function* () {
     const ownInstallation = installations.find(
       (installation) => installation.stateDir === environment.stateDir,
     );
+    const bootAgentTarget = ownInstallation?.serviceInstalled === true ? null : yield* ownBootAgent;
     const own: StudioHomeCandidate = {
       baseDir: environment.baseDir,
       stateDir: environment.stateDir,
-      serviceInstalled: ownInstallation?.serviceInstalled === true,
+      serviceInstalled: ownInstallation?.serviceInstalled === true || bootAgentTarget !== null,
+      ...(bootAgentTarget === null
+        ? {}
+        : { launchdTarget: bootAgentTarget, appMayServe: true as const }),
       ...(ownInstallation?.serviceInstalled === true && ownInstallation.launchdTarget !== undefined
         ? { launchdTarget: ownInstallation.launchdTarget }
         : {}),
@@ -614,6 +675,7 @@ export const make = Effect.gen(function* () {
   const discover = (options?: DiscoverOptions) =>
     Effect.gen(function* () {
       const candidates = yield* listCandidates;
+      const bootedAt = yield* readBootedAt;
       let unresponsive: { runtime: RunningServerRuntimeState; stateDir: string } | null = null;
       let installWaitStartedAt: number | null = null;
       let installWaitOver = false;
@@ -641,7 +703,10 @@ export const make = Effect.gen(function* () {
         }> = [];
         for (const candidate of candidates) {
           const runtime = yield* readRuntime(candidate.stateDir);
-          if (runtime === null || runtime.pid === process.pid || !isProcessAlive(runtime.pid)) {
+          const alive =
+            runtime !== null && runtime.pid !== process.pid && isProcessAlive(runtime.pid);
+          const descriptor = alive ? yield* probeDescriptor(runtime.origin) : Option.none();
+          if (!alive || (Option.isNone(descriptor) && recordedBeforeBoot(runtime, bootedAt))) {
             // launchd restarts a KeepAlive service shortly after it stops.
             if (candidate.serviceInstalled) {
               waiting = true;
@@ -649,7 +714,6 @@ export const make = Effect.gen(function* () {
             }
             continue;
           }
-          const descriptor = yield* probeDescriptor(runtime.origin);
           if (
             Option.isSome(descriptor) &&
             candidate.environmentId !== undefined &&
@@ -768,7 +832,14 @@ export const make = Effect.gen(function* () {
               );
             }
           }
-          const down = job.downSince !== null && now - job.downSince >= SERVICE_DOWN_LIMIT_MS;
+          const downLimitMs =
+            silent.candidate.appMayServe === true
+              ? BOOT_AGENT_DOWN_LIMIT_MS
+              : SERVICE_DOWN_LIMIT_MS;
+          // The current run is not down time: a service that came up just before the
+          // limit still gets to prove itself. A crash loop has spent it on earlier runs.
+          const down =
+            job.downSince !== null && (job.runningSince ?? now) - job.downSince >= downLimitMs;
           if (!down) starting ??= silent;
           // When all are down, report a job launchd still has loaded first.
           else if (
@@ -790,12 +861,31 @@ export const make = Effect.gen(function* () {
             if (options?.onServiceStartWait !== undefined) yield* options.onServiceStartWait;
           }
           // Not counted until a limit: the full grace still follows it.
-          if (now - startWaitStartedAt < SERVICE_START_WAIT_LIMIT_MS && !allDown) attempt = -1;
+          if (now - startWaitStartedAt < SERVICE_START_WAIT_LIMIT_MS) {
+            if (!allDown) attempt = -1;
+            // A run that began late is not cut off, nor does it start the grace over: a
+            // crash loop still uses it up between its runs.
+            else if (silentServices.some((silent) => jobOf(silent).state === "running")) {
+              attempt -= 1;
+            }
+          }
         }
         yield* Effect.sleep(UNRESPONSIVE_GRACE_INTERVAL_MS);
       }
       if (starting !== null) {
         const job = jobOf(starting);
+        if (
+          starting.candidate.appMayServe === true &&
+          job.state !== "running" &&
+          job.downSince !== null &&
+          (starting.runtime === null || !isProcessAlive(starting.runtime.pid))
+        ) {
+          yield* logWarning("the background service stays down; starting the app's own server", {
+            baseDir: starting.candidate.baseDir,
+            jobState: job.state,
+          });
+          return { _tag: "none" } as const;
+        }
         // Its home is still the person's store: report it rather than open an
         // empty one in its place.
         yield* logWarning("the installed Studio service did not start in time", {

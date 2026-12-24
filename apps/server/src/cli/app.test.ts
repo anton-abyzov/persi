@@ -174,7 +174,8 @@ describe("specweave-studio server command safety", () => {
           pid: process.ppid,
           port: 8319,
           origin: "http://127.0.0.1:8319",
-          startedAt: "2026-10-01T00:00:00.000Z",
+          // Written after that process started, as its own record would be.
+          startedAt: "2099-01-01T00:00:00.000Z",
           serviceManaged: true,
         });
         yield* Effect.promise(() => NodeFSP.mkdir(stateDir, { recursive: true }));
