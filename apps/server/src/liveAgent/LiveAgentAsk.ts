@@ -55,9 +55,6 @@ export function handoffAnswer(text: string): string | null {
   return spoken === "" ? null : spoken;
 }
 
-/** Questions of one request that are followed to the answer. */
-const MAX_ASKS = 8;
-
 /** The one question of a card the person may answer in their own words, or null. */
 export function plainQuestion(
   requestId: string,
@@ -217,7 +214,7 @@ export const makePort = (
       let message = yield* messageOf(target, percyMessageIdOf(key));
       if (message === undefined) return null;
       const seen = new Set<string>();
-      for (let asks = 0; asks < MAX_ASKS; asks++) {
+      for (;;) {
         const runId: RunId | null = message.runId;
         if (runId === null || seen.has(runId)) break;
         seen.add(runId);

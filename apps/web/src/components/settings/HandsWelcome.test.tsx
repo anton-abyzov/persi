@@ -2565,16 +2565,16 @@ it("sets up a working ChatGPT plan with one click and one agreement", async () =
 });
 
 it("shows the model page when the plan needs the person, and never saves it by itself", async () => {
-  for (const answer of [
-    async () => ok({ ...planAnswer("standard", false), state: "limit_reached" }),
-    async () => ({ ok: false as const, error: "unavailable" as const }),
+  for (const [answer, wait] of [
+    [async () => ok({ ...planAnswer("standard", false), state: "limit_reached" }), 0],
+    [async () => ({ ok: false as const, error: "unavailable" as const }), 0],
     // Never answers: the page comes up by itself, and nothing is saved behind it.
-    () => new Promise<never>(() => {}),
-  ]) {
+    [() => new Promise<never>(() => {}), 5_000],
+  ] as const) {
     vi.useFakeTimers();
     const { bridge, click } = await mount({ enabled: true }, true, {}, { planStatus: answer });
     await click("Continue");
-    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    await act(() => vi.advanceTimersByTimeAsync(wait));
     vi.useRealTimers();
     expect(text()).toContain("Choose a model");
     expect(bridge.saveConfig).not.toHaveBeenCalled();

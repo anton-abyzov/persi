@@ -363,6 +363,7 @@ export const HANDOFF_ASKS_TEXT = "The Persi assistant has a question for you in 
 /** After the person cancelled sending their words as the answer to the assistant's question. */
 export const ANSWER_KEPT_TEXT =
   "Not sent. The question is still in the chat. Say your request again to do it here.";
+export const ANSWER_LONG_TEXT = "That answer is too long for the bar. Write it in the chat.";
 export const ANSWER_LATE_TEXT = "That question is no longer open.";
 export const HANDOFF_LATE_TEXT =
   "The Persi assistant is still working. The answer will be in its chat.";
@@ -1885,6 +1886,8 @@ export class LiveAgentLoop {
   readonly #handoffs = new Set<() => void>();
   /** The assistant's question last said: the next request of new words may answer it. */
   #assistantAsk: AssistantAsk | null = null;
+  /** The question a stop word closed while nothing ran: "no" may be its answer, not a stop. */
+  #askAtStop: AssistantAsk | null = null;
   /**
    * A plan on partial speech that could not go on (no frame, a broken answer): dropped without a
    * word, and run again from the start when its final promotes it (H-10).
@@ -2027,6 +2030,7 @@ export class LiveAgentLoop {
     for (const cancel of this.#handoffs) cancel();
     this.#handoffs.clear();
     this.#assistantAsk = null;
+    this.#askAtStop = null;
     this.#invalidate(false);
     const task = this.#task;
     if (task) this.#finish(task, "stopped");
@@ -2154,6 +2158,8 @@ export class LiveAgentLoop {
         this.#finalSpeechMs = Object.keys(speechMs).length > 0 ? speechMs : undefined;
         try {
           this.#voiceActions(this.#voice.onFinal(event.utterance, event.revision, event.text, now));
+          if (this.#answersNo(event.text))
+            void this.#request(event.text, null, null, event.utterance, this.#finalAudioEnd);
         } finally {
           this.#finalAudioEnd = null;
           this.#voiceMs = undefined;
@@ -2197,7 +2203,7 @@ export class LiveAgentLoop {
         if (stopPhrase(event.text) !== null) {
           const correction = correctionAfterStop(event.text);
           this.#stopTask();
-          if (correction === null) return;
+          if (!this.#answersNo(event.text) && correction === null) return;
         }
         void this.#request(event.text, null, null, null, now);
         return;
@@ -2593,9 +2599,21 @@ export class LiveAgentLoop {
     return this.#closed || gen !== this.#generation;
   }
 
+  /** Whether "no" and what follows it answers the question the stop word just closed. */
+  #answersNo(text: string): boolean {
+    const asked = this.#askAtStop;
+    this.#askAtStop = null;
+    if (!asked || this.#task || !/^\s*no(?![\p{L}\p{N}])/iu.test(text)) return false;
+    this.#assistantAsk = asked;
+    return true;
+  }
+
   #stopTask(): void {
     this.#expireWindow();
     const task = this.#task;
+    // A stop closes the question too: what comes next is an ordinary request.
+    this.#askAtStop = task && !task.finished ? null : (this.#assistantAsk ?? this.#askAtStop);
+    this.#assistantAsk = null;
     this.#retry = null;
     this.#parked = null;
     // "No" or "cancel" after a question about which tests to run: a later "ok" never runs them.
@@ -6820,7 +6838,11 @@ export class LiveAgentLoop {
     const grant = this.#deps.grants.grant;
     if (!grant) return;
     // A parallel request keeps its deadline because the foreground work is still pending.
-    if (line) task.cancelDeadline();
+    if (line || asked) task.cancelDeadline();
+    if (asked && seed.length > LIVE_AGENT_MAX_HANDOFF_TEXT) {
+      await this.#say("exact", ANSWER_LONG_TEXT, gen).catch(() => null);
+      return;
+    }
     if (!line && seed.length > LIVE_AGENT_MAX_HANDOFF_TEXT) return false;
     // Waiting, not working: moving to the panel and editing it is not a takeover.
     this.#state("waiting");
@@ -6962,25 +6984,32 @@ export class LiveAgentLoop {
         startedAt = this.#deps.now();
         forget();
       }
+      poll();
+    };
+    // A poll that got no answer says nothing about the question: it stays as it was.
+    const missed = () => {
+      if (over || this.#closed) return cancel();
+      if (this.#deps.now() - startedAt <= HANDOFF_MAX_MS) return poll();
+      cancel();
+      this.#say("exact", HANDOFF_LATE_TEXT).catch(() => undefined);
+    };
+    const poll = () => {
       cancelTimer = this.#deps.after(HANDOFF_POLL_MS, () => {
         cancelTimer = null;
         if (over || this.#closed) return cancel();
-        void this.#deps.server.handoffStatus({ session, requestId }).then(
-          (next) => {
-            if (next.ok) return settle(next.value);
-            if (next.error !== undefined && HANDOFF_GONE.has(next.error)) {
-              // A new grant (a mode change) ended the one it was sent on: stop asking.
-              cancel();
-              if (!this.#closed)
-                this.#say("exact", "The answer from the Persi assistant is in its chat.").catch(
-                  () => undefined,
-                );
-              return;
-            }
-            settle({ state: "working" });
-          },
-          () => settle({ state: "working" }),
-        );
+        void this.#deps.server.handoffStatus({ session, requestId }).then((next) => {
+          if (next.ok) return settle(next.value);
+          if (next.error !== undefined && HANDOFF_GONE.has(next.error)) {
+            // A new grant (a mode change) ended the one it was sent on: stop asking.
+            cancel();
+            if (!this.#closed)
+              this.#say("exact", "The answer from the Persi assistant is in its chat.").catch(
+                () => undefined,
+              );
+            return;
+          }
+          missed();
+        }, missed);
       });
     };
     settle(first);

@@ -650,8 +650,13 @@ export function HandsSteps({
   // run is shown too. A build without the check never names it.
   const planWorks = config?.provider === "codex-plan" && status?.reason !== "codex_unavailable";
   const planOffered = !!bridge.planStatus || planWorks;
+  // Only where the model page would open on the plan: another provider picked before stays.
   const firstPlan =
-    !!config && !config.model && nothingConnected(config, false) && !!bridge.planStatus;
+    !!config &&
+    (config.provider === "openai" || config.provider === "codex-plan") &&
+    !config.model &&
+    nothingConnected(config, false) &&
+    !!bridge.planStatus;
   // The plan is checked on the model page, and on the summary for a saved plan, so a returning
   // person with a reached limit is told when steps can run instead of "Ready when you are".
   const plan = usePlanStatus(
