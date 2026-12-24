@@ -198,3 +198,36 @@ object CoordinatorSwitcher {
 
     private fun minute(instant: Instant): Instant = Instant.ofEpochSecond(Math.floorDiv(instant.epochSecond, 60L) * 60)
 }
+
+/**
+ * The coordinator button beside the composer (machine | model) and the words of its sheet, as
+ * the iPhone's `CoordinatorButton` and `CoordinatorSheet`.
+ */
+data class CoordinatorButtonLabel(val machine: String, val model: String) {
+    val accessibilityLabel: String get() = "Coordinator on $machine, $model"
+
+    companion object {
+        const val HINT = "Choose a machine, model or model options"
+        const val SHEET_TITLE = "Coordinator"
+        const val READ_ONLY = "This connection is read-only."
+        const val RECONNECT = "Reconnect to change the model."
+        const val GONE_MODEL = "This model is no longer available. Choose another model to save."
+        const val NO_MODELS = "No models are ready on this machine."
+        const val CONFLICT = "This project changed while you were editing. Reload to see the latest settings."
+        const val MORE_OPTIONS = "More model options"
+
+        fun of(session: ChatState): CoordinatorButtonLabel = CoordinatorButtonLabel(
+            machine = session.machineLabel.ifEmpty { "Machine" },
+            model = session.coordinatorModel ?: if (session.machineOnline) "Automatic" else "Unknown",
+        )
+
+        fun sectionHeader(machine: String): String = "Model on $machine"
+
+        /** Edits block switching machines until saved or cancelled. */
+        fun footer(dirty: Boolean, editable: Boolean): String? = when {
+            dirty -> "Save or cancel your edits before switching machines."
+            editable -> "Changes apply to the next message on this machine."
+            else -> null
+        }
+    }
+}
