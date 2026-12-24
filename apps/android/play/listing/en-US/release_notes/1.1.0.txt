@@ -6,4 +6,4 @@ Persi 1.1 for Android.
 - Search threads by meaning.
 - Drafts stay where you typed them.
 - Concise activity in each thread.
-- The composer stays out of the way until you type; with nothing to send, the mic is the main button.
+- The on-screen keyboard opens only when you ask to type; with nothing to send, the mic is the main button.

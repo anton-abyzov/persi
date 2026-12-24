@@ -29,7 +29,7 @@ What the 1.1.0 release asks Android for, and why. Taken from `app/src/main/Andro
 
 | Service | `foregroundServiceType` | Feature |
 | --- | --- | --- |
-| `.app.voice.VoiceTurnService` | `microphone` | A Talk turn. It starts when the person taps Talk with the app in front and the microphone allowed, keeps the microphone open if the screen turns off, shows the turn's phase (listening, thinking, speaking) in an ongoing notification with Stop, and stops as soon as the turn ends. A phone call or another app taking the audio also ends the turn. |
+| `.app.voice.VoiceTurnService` | `microphone` | A Talk turn that listens. It starts when the person taps Talk in the app, or taps the app's own "Talk to Persi" launcher shortcut, with the microphone allowed; a `specwithcode://talk` link from another app only opens Persi with Talk ready and waits for that tap. It keeps the microphone open if the screen turns off, shows the turn's phase (starting, listening, thinking, speaking) in an ongoing notification with Stop, and stops as soon as the turn ends. A phone call or another app taking the audio also ends the turn. A typed question ("What needs me", "Ask a question") opens no microphone and starts no foreground service. |
 
 No other service runs in the foreground. Firebase's messaging service is not a foreground service.
 
@@ -37,7 +37,7 @@ No other service runs in the foreground. Firebase's messaging service is not a f
 
 App content > Foreground service permissions. Choose the microphone type and paste:
 
-> Persi lets a person talk to their assistant by voice. When the person taps Talk, the app starts a foreground service of type microphone for that one voice turn. The service keeps the microphone open while the person speaks and Persi answers, even if the screen turns off, and shows an ongoing notification with the turn's status and a Stop button. The service starts only from a tap while the app is in front and the microphone permission is granted. It stops as soon as the turn ends, when the person taps Stop, or when a phone call or another app takes the audio. Audio goes only to the person's own computer, or to the phone's speech recognizer; the app does not record in the background otherwise.
+> Persi lets a person talk to their assistant by voice. When the person taps Talk, the app starts a foreground service of type microphone for that one voice turn. The service keeps the microphone open while the person speaks and Persi answers, even if the screen turns off, and shows an ongoing notification with the turn's status and a Stop button. The service starts only from the person's tap on Talk in the app or on the app's own launcher shortcut, with the microphone permission granted; links from other apps or web pages cannot start it. It stops as soon as the turn ends, when the person taps Stop, or when a phone call or another app takes the audio. Audio goes only to the person's own computer, or to the phone's speech recognizer. The app does not record in the background otherwise: a voice memo stops recording when the app leaves the screen.
 
 Task the person performs: start a voice conversation with the assistant (Talk) and continue it with the screen off.
 
