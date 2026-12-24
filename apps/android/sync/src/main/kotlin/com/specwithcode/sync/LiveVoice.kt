@@ -15,7 +15,11 @@ import com.specwithcode.wire.VoiceSynthesizeResult
 import com.specwithcode.wire.VoiceTranscribeRequest
 import com.specwithcode.wire.VoiceTranscribeResult
 import com.specwithcode.wire.WireJson
+import com.specwithcode.transport.TransportException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.json.JsonElement
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
@@ -85,6 +89,27 @@ internal suspend fun LiveEngine.transcribeOn(request: VoiceTranscribeRequest, en
         WireJson.decodeFromJsonElement(VoiceTranscribeResult.serializer(), result).text
     } catch (_: SerializationException) {
         throw SyncError.UnreadableAnswer
+    }
+}
+
+/**
+ * The voice calls on one machine's socket, for the live relay. A machine with no socket now
+ * reads as unreachable, so the relay retries within its grace window; a refusal arrives as the
+ * machine's [ServerError].
+ */
+internal class MachineVoiceRpc(private val engine: LiveEngine, private val environmentId: String) : VoiceRpc {
+    private suspend fun socket(): com.specwithcode.transport.RpcSocket = try {
+        engine.sessions.awaitSocket(environmentId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        throw TransportException.Unreachable("Offline")
+    }
+
+    override suspend fun call(method: String, payload: JsonElement): JsonElement = socket().call(method, payload)
+
+    override fun stream(method: String, payload: JsonElement): Flow<JsonElement> = flow {
+        socket().stream(method, payload).collect { values -> for (value in values) emit(value) }
     }
 }
 

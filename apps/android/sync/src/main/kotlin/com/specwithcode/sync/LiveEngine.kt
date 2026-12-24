@@ -540,6 +540,8 @@ class LiveEngine(
 
     override suspend fun synthesizeReply(text: String, environmentId: String): ByteArray? = synthesizeOn(text, environmentId)
 
+    override fun voiceRpc(environmentId: String): VoiceRpc = MachineVoiceRpc(this, environmentId)
+
     override suspend fun transcribe(request: com.specwithcode.wire.VoiceTranscribeRequest, environmentId: String): String? =
         transcribeOn(request, environmentId)
 

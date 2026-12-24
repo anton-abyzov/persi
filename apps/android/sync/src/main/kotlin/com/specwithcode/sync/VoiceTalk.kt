@@ -1,10 +1,17 @@
 package com.specwithcode.sync
 
+import com.specwithcode.wire.LiveSessionRequest
 import com.specwithcode.wire.LiveUnavailable
 import com.specwithcode.wire.LiveVoice
+import com.specwithcode.wire.VoiceSurface
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import com.specwithcode.wire.LiveSessionInfo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,7 +25,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 // iOS `VoiceTalk` for an unlocked phone; the app hands in the controller's platform parts and
 // runs the microphone service around each turn through [VoiceTalk.Hooks].
 
-/** A GPT-Live turn as the tap rules see it. GPT-Live itself is not on Android yet. */
+/** A GPT-Live turn as the tap rules see it ([LiveTurn]). */
 interface LiveTalkTurn {
     /** Persi's live reply is playing. */
     val isSpeaking: Boolean
@@ -30,6 +37,16 @@ interface LiveTalkTurn {
     fun stop()
 }
 
+/** Where a GPT-Live turn is, for the live panel. */
+enum class LivePhase(val label: String) {
+    /** From the tap until the computer opened the session; the microphone already listens. */
+    Connecting("Connecting"),
+    Listening("Listening"),
+
+    /** Persi's live reply is playing; a tap stops it and keeps listening. */
+    Speaking("Persi is speaking"),
+}
+
 /** What the Talk controls show. */
 data class VoiceTalkState(
     /** A turn runs: from the tap until the reply was read, Persi needs the phone, or Stop. */
@@ -39,13 +56,16 @@ data class VoiceTalkState(
     val substitute: String? = null,
     /** What was last read aloud, for the notification. */
     val lastSpoken: String? = null,
+    /** The GPT-Live turn running now; null for built-in or no turn. */
+    val live: LivePhase? = null,
 )
 
 /**
  * One controller per model. Call it from one thread (the main thread in the app). [makeController]
  * builds the turn's controller over the link to Persi's seat chosen on this phone, with the
- * phone's recognizer and voice; [liveSupported] is false until GPT-Live is ported, so an engine
- * never chosen stays built-in without a word.
+ * phone's recognizer and voice. With [live] parts a turn can run on GPT-Live through the computer
+ * chosen for voice; without them ([liveSupported] false) an engine never chosen stays built-in
+ * without a word.
  */
 class VoiceTalk(
     private val model: AppModel,
@@ -54,10 +74,32 @@ class VoiceTalk(
     private val picker: VoiceMachinePicker,
     private val makeController: (EnginePersiLink) -> PersiVoiceController,
     now: () -> Long,
-    private val liveSupported: Boolean = false,
-    runLive: suspend (String) -> VoiceTurnStart.LiveOpen = { VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unsupported) },
+    liveSupported: Boolean = false,
+    runLive: (suspend (String) -> VoiceTurnStart.LiveOpen)? = null,
     traces: VoiceTurnTraceStore? = null,
+    /** This phone's GPT-Live parts; with them a turn can run live, as on the iPhone. */
+    private val live: LiveParts? = null,
 ) {
+    /**
+     * What a GPT-Live turn needs from the app (1690 D-08): the relay to the computer chosen for
+     * voice, and the phone's echo-cancelled microphone and speaker. Port of the iOS `liveRoute`
+     * and `liveAudio`.
+     */
+    class LiveParts(
+        /** The relay channel to one computer; null when it cannot be reached that way. */
+        val channel: (String) -> LiveRelayChannel?,
+        /** The microphone and speaker for one turn, with the audio set for a call; null where there is none. */
+        val audio: () -> LiveAudioDevice?,
+        /** The phone's language as a BCP 47 tag, sent as the session's locale. */
+        val locale: () -> String,
+        /** Gives the audio back (focus, call mode) after a live turn or one that did not open. */
+        val release: () -> Unit = {},
+        val makeTurnId: () -> String = { java.util.UUID.randomUUID().toString().lowercase() },
+    )
+
+    private val liveSupported: Boolean = liveSupported || live != null
+    private val now = now
+
     /** What the app does around a turn: start the microphone service and its notification, then let both go. */
     class Hooks(
         val began: () -> Unit = {},
@@ -80,7 +122,7 @@ class VoiceTalk(
         now = now,
         seats = { VoiceSeats.of(model.value.aide) },
         status = { model.engine.voiceStatus(it) },
-        runLive = runLive,
+        runLive = runLive ?: { machine -> openLive(machine) },
         traces = traces,
     )
 
@@ -159,10 +201,29 @@ class VoiceTalk(
     /** Stops listening and speaking now. */
     fun stop() {
         starting = null
+        // A session still opening lets the microphone go now, so the audio can be given back.
+        val opening = openingLive
+        openingLive = null
+        opening?.let { (turn, task) ->
+            task.cancel()
+            turn.stop()
+            live?.release?.invoke()
+        }
+        // Ends the live session; its end lets the audio go.
         liveTurn?.stop()
         liveTurn = null
         controller?.interrupt()
         finish()
+    }
+
+    /**
+     * The phone's audio stopped by itself during a live turn (the route went, the system
+     * restarted audio): the session ends and [what] is said in the phone's voice.
+     */
+    fun liveAudioStopped(what: String) {
+        val turn = liveTurn as? LiveTurn ?: return
+        audioStoppedNotice = what
+        turn.audioStopped()
     }
 
     /** The model is going away (sample data on or off): stop, and let Persi's chat go. */
@@ -239,15 +300,127 @@ class VoiceTalk(
         val waiting = settle
         settle = null
         if (isRunning) {
-            mutableState.update { it.copy(isRunning = false, phase = controller?.phase ?: VoicePhase.Ready) }
+            mutableState.update { it.copy(isRunning = false, phase = controller?.phase ?: VoicePhase.Ready, live = null) }
             hooks.ended()
         }
         waiting?.cancel()
     }
 
+    private var openingLive: Pair<LiveTurn, Job>? = null
+    private var audioStoppedNotice: String? = null
+    private var speakingWatch: Job? = null
+
+    /**
+     * Opens the live turn on [machine] (1690 AC-03): the microphone opens at the tap, the session
+     * through the computer, and the turn runs until it ends or the person stops it. Why it could
+     * not open falls back to built-in with the spoken notice. Port of the iOS `runLive`.
+     */
+    private suspend fun openLive(machine: String): VoiceTurnStart.LiveOpen {
+        val parts = live ?: return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unsupported)
+        val attempt = starting ?: return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unsupported)
+        val channel = parts.channel(machine) ?: return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unreachable)
+        val audio = parts.audio() ?: return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unsupported)
+        val transport = RelayLiveTransport(channel)
+        val turn = LiveTurn(transport, audio, audio, now)
+        // An answer in another voice is said so beside Talk, and cleared when the chosen one is back.
+        transport.onVoice = { id -> if (liveTurn === turn) voiceChanged(id) }
+        turn.captureEarly = true
+        turn.onEnd = { problem -> if (liveTurn === turn) liveEnded(problem) }
+        mutableState.update { it.copy(live = LivePhase.Connecting) }
+        val request = LiveSessionRequest(
+            turnId = parts.makeTurnId(),
+            locale = parts.locale(),
+            surface = VoiceSurface.Phone,
+            voice = settings.liveVoiceId,
+        )
+        // Opened beside the tap's coroutine, so a stop can cancel the start and its retries.
+        val opened = CompletableDeferred<Result<LiveSessionInfo>>()
+        val task = scope.launch { opened.complete(runCatching { turn.start(request) { starting === attempt } }) }
+        task.invokeOnCompletion { opened.complete(Result.failure(it ?: CancellationException("The live start ended."))) }
+        openingLive = turn to task
+        val info = try {
+            opened.await().getOrThrow()
+        } catch (e: Throwable) {
+            if (openingLive?.first === turn) openingLive = null
+            currentCoroutineContext().ensureActive()
+            // Stop released this attempt: a newer turn may own the audio now.
+            if (starting !== attempt) return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unsupported)
+            mutableState.update { it.copy(live = null) }
+            // The audio goes back before built-in voice runs.
+            parts.release()
+            val reason = (e as? LiveUnavailableException)?.reason ?: LiveUnavailable.Unreachable
+            return VoiceTurnStart.LiveOpen.Failed(reason)
+        }
+        if (openingLive?.first === turn) openingLive = null
+        if (starting !== attempt) {
+            turn.stop()
+            parts.release()
+            return VoiceTurnStart.LiveOpen.Failed(LiveUnavailable.Unsupported)
+        }
+        liveTurn = turn
+        info.monthlySpentUsd?.let { spent -> info.monthlyCapUsd?.let { cap -> settings.spent(spent, cap) } }
+        turn.onReplyStarted = {
+            turnStart.replyStarted()
+            showLive(turn)
+        }
+        turn.onInterrupt = { local ->
+            // Silence follows a tap at once; for speech the time is from the first loud frame to
+            // the flush (1886 AC-09).
+            turnStart.interrupted(local, turn.lastInterruptDelayMs)
+            showLive(turn)
+        }
+        mutableState.update { it.copy(live = LivePhase.Listening) }
+        watchSpeaking(turn)
+        return VoiceTurnStart.LiveOpen.Opened(info.voice)
+    }
+
+    /** The live panel follows the reply: it ends when the phone has played it all. */
+    private fun watchSpeaking(turn: LiveTurn) {
+        speakingWatch?.cancel()
+        speakingWatch = scope.launch {
+            while (liveTurn === turn) {
+                showLive(turn)
+                delay(SPEAKING_POLL_MS)
+            }
+        }
+    }
+
+    private fun showLive(turn: LiveTurn) {
+        if (liveTurn !== turn) return
+        val next = if (turn.isSpeaking) LivePhase.Speaking else LivePhase.Listening
+        if (mutableState.value.live != next) mutableState.update { it.copy(live = next) }
+    }
+
+    /**
+     * The computer closes GPT-Live at a limit without speaking, and the phone says why in the
+     * built-in voice. Port of the iOS `liveEnded`.
+     */
+    private fun liveEnded(problem: LiveUnavailable?) {
+        liveTurn = null
+        speakingWatch?.cancel()
+        speakingWatch = null
+        mutableState.update { it.copy(live = null) }
+        live?.release?.invoke()
+        val notice = audioStoppedNotice ?: problem?.let { VoiceEngineResolver.endNotice(it) }
+        audioStoppedNotice = null
+        if (notice == null) {
+            setPhase(VoicePhase.Ready)
+            return finish()
+        }
+        val voice = controller()
+        settle?.cancel()
+        settle = scope.launch {
+            voice.announce(notice)
+            finish()
+        }
+    }
+
     companion object {
         const val LOAD_WAIT_MS = 10_000L
         const val QUIET_POLL_MS = 250L
+
+        /** How often the live panel checks whether the reply still plays. */
+        const val SPEAKING_POLL_MS = 200L
     }
 }
 
