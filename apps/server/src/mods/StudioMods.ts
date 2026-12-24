@@ -1,3 +1,4 @@
+import starterFiles from "./starters.json" with { type: "json" };
 import { sha256 as hashSha256 } from "../nodeCrypto.ts";
 import * as DateTime from "effect/DateTime";
 /**
@@ -32,7 +33,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
-import { readThemeFileGuarded } from "../environmentTheme.ts";
+import { isSymbolicLink, readThemeFileGuarded } from "../environmentTheme.ts";
 
 /** Bounds on what a mods folder can make every client download and run. */
 export const MAX_MODS = 32;
@@ -43,6 +44,7 @@ const decodeManifestExit = Schema.decodeUnknownExit(Schema.fromJsonString(ModMan
 
 const ModApproval = Schema.Struct({
   sha256: Schema.String,
+  starter: Schema.optionalKey(Schema.Boolean),
   disabled: Schema.optionalKey(Schema.Boolean),
   approvedAt: Schema.optionalKey(Schema.String),
 });
@@ -60,6 +62,7 @@ export const parseModApprovals = (text: string): ModApprovals | null => {
 /** A mod folder as read from disk, before any approval is applied. */
 export interface InspectedMod {
   readonly name: string;
+  readonly starter?: boolean;
   readonly manifest: ModManifest | null;
   readonly source: string | null;
   readonly sha256: string | null;
@@ -72,6 +75,13 @@ export interface InspectedMod {
  */
 export const inspectModFolder = (folderPath: string, folderName: string): InspectedMod => {
   const problems: string[] = [];
+  // A linked folder is never read: the bytes that are checked, hashed and
+  // approved are always the bytes inside the mods folder. The two files refuse
+  // links themselves (`readThemeFileGuarded`).
+  if (isSymbolicLink(folderPath)) {
+    problems.push(`${folderName} in the mods folder is a link, not a mod folder`);
+    return { name: folderName, manifest: null, source: null, sha256: null, problems };
+  }
   const manifestText = readThemeFileGuarded(`${folderPath}/mod.json`, MAX_MANIFEST_BYTES);
   if (manifestText === null) {
     problems.push(
@@ -111,6 +121,7 @@ const dedupePermissions = (permissions: ReadonlyArray<ModPermission> | undefined
 export const toModEntry = (mod: InspectedMod, approvals: ModApprovals): ModEntry => {
   const base = {
     name: mod.name,
+    ...(mod.starter ? { starter: true } : {}),
     permissions: dedupePermissions(mod.manifest?.permissions),
     problems: mod.problems,
     ...(mod.manifest?.version !== undefined ? { version: mod.manifest.version } : {}),
@@ -121,7 +132,10 @@ export const toModEntry = (mod: InspectedMod, approvals: ModApprovals): ModEntry
     return { ...base, status: "invalid" };
   }
   const approval = approvals[mod.name];
-  if (approval === undefined) return { ...base, status: "pending" };
+  // Records from before starters always refer to local folders.
+  if (approval === undefined || Boolean(approval.starter) !== Boolean(mod.starter)) {
+    return { ...base, status: "pending" };
+  }
   if (approval.disabled === true) return { ...base, status: "disabled" };
   if (approval.sha256 !== mod.sha256) return { ...base, status: "changed" };
   return { ...base, status: "approved", source: mod.source };
@@ -138,6 +152,21 @@ export class StudioMods extends Context.Service<
   }
 >()("specweave-studio/mods/StudioMods") {}
 
+// These are inert strings inside the server bundle. Domain separation prevents
+// even an identical local copy inheriting approval in either direction.
+const decodeStarter = Schema.decodeUnknownSync(Schema.fromJsonString(ModManifest));
+const starters: InspectedMod[] = starterFiles.map(({ manifest: text, source }) => {
+  const manifest = decodeStarter(text);
+  return {
+    name: manifest.name,
+    starter: true,
+    manifest,
+    source,
+    sha256: hashSha256(["\0persi-starter\0", text, "\0", source], "hex"),
+    problems: [],
+  };
+});
+
 /** Reads every mod folder in name order, up to `MAX_MODS`. */
 export const readModsDirectory = Effect.fn(function* (modsDir: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -149,8 +178,12 @@ export const readModsDirectory = Effect.fn(function* (modsDir: string) {
   for (const entry of entries.toSorted()) {
     if (entry.startsWith(".")) continue;
     const folderPath = path.join(modsDir, entry);
-    const info = yield* fs.stat(folderPath).pipe(Effect.option);
-    if (info._tag === "None" || info.value.type !== "Directory") continue;
+    // A link is listed, as invalid, whatever it points at: `stat` would follow
+    // it, and a link to a file or to nothing would vanish from the list.
+    if (!isSymbolicLink(folderPath)) {
+      const info = yield* fs.stat(folderPath).pipe(Effect.option);
+      if (info._tag === "None" || info.value.type !== "Directory") continue;
+    }
     if (mods.length >= MAX_MODS) {
       yield* Effect.logWarning("ignoring mod folders past the limit", {
         path: modsDir,
@@ -159,6 +192,11 @@ export const readModsDirectory = Effect.fn(function* (modsDir: string) {
       break;
     }
     mods.push(inspectModFolder(folderPath, entry));
+  }
+  // Local folders (including invalid ones) own their names and slots.
+  for (const starter of starters) {
+    if (mods.length >= MAX_MODS) break;
+    if (!mods.some((mod) => mod.name === starter.name)) mods.push(starter);
   }
   return mods;
 });
@@ -197,11 +235,15 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const inventory = readModsDirectory(modsDir).pipe(
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, path),
+  );
   const list = Effect.gen(function* () {
     const approvals = yield* readApprovals;
-    const mods = yield* readModsDirectory(modsDir);
+    const mods = yield* inventory;
     return { modsDir, mods: mods.map((mod) => toModEntry(mod, approvals)) };
-  }).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, path));
+  });
 
   const updateApproval = (
     name: string,
@@ -209,7 +251,8 @@ const make = Effect.gen(function* () {
   ) =>
     writes.withPermits(1)(
       Effect.gen(function* () {
-        const mod = inspectModFolder(path.join(modsDir, name), name);
+        const mod = (yield* inventory).find((item) => item.name === name);
+        if (!mod) return yield* new ModsError({ detail: `Mod "${name}" is no longer available.` });
         const approvals = yield* readApprovals;
         yield* writeApprovals(yield* update(mod, approvals));
         return yield* list;
@@ -234,7 +277,11 @@ const make = Effect.gen(function* () {
       }
       return Effect.succeed({
         ...approvals,
-        [input.name]: { sha256: mod.sha256, approvedAt: DateTime.formatIso(DateTime.nowUnsafe()) },
+        [input.name]: {
+          ...(mod.starter ? { starter: true } : {}),
+          sha256: mod.sha256,
+          approvedAt: DateTime.formatIso(DateTime.nowUnsafe()),
+        },
       });
     });
 
@@ -242,7 +289,11 @@ const make = Effect.gen(function* () {
     updateApproval(input.name, (mod, approvals) =>
       Effect.succeed({
         ...approvals,
-        [input.name]: { sha256: approvals[input.name]?.sha256 ?? mod.sha256 ?? "", disabled: true },
+        [input.name]: {
+          ...(mod.starter ? { starter: true } : {}),
+          sha256: mod.sha256 ?? "",
+          disabled: true,
+        },
       }),
     );
 

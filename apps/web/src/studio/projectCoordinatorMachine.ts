@@ -10,6 +10,9 @@
 import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/shell";
 import type { LogicalProjectMember } from "@specweave-studio/contracts";
 import { COORDINATOR_PENDING_PROBLEM, copyRoles, logicalCoordinators } from "./projectDomain";
+import { deriveLogicalProjectKey } from "../logicalProject";
+import { isOrdinaryProjectChoice } from "./projectListVisibility";
+import { isProjectFolder } from "./projectMachineFolders";
 import type { MachineRowRole } from "./machineRowState";
 import type { CopyRoleText } from "./workersOnlyCopy";
 
@@ -25,9 +28,68 @@ export function coordinatorMachineKey(member: CoordinatorMachineMember): string 
   return `${member.environmentId}:${member.id}`;
 }
 
+/**
+ * An independent checkout can open a separate linked project for the same
+ * repository and subfolder. Keep these destinations out of the checkout
+ * list so navigation never writes a foreign key to the current project.
+ */
+export function linkedCoordinatorProjects(
+  viewed: EnvironmentProject,
+  projects: readonly EnvironmentProject[],
+  placeOf: (project: EnvironmentProject) => string | null,
+  retired?: { has(environmentId: string): boolean },
+) {
+  const eligible = (project: EnvironmentProject) =>
+    !!project.workspaceRoot &&
+    isProjectFolder(project.workspaceRoot, project.id) &&
+    isOrdinaryProjectChoice(project, () => null, "code");
+  if (viewed.workspaceSettings?.logicalProject || !eligible(viewed)) return [];
+  const place = placeOf(viewed);
+  if (place === null) return [];
+  const groups = new Map<string, EnvironmentProject[]>();
+  const matched = new Set<string>();
+  for (const candidate of projects) {
+    if (
+      !candidate.workspaceSettings?.logicalProject ||
+      !eligible(candidate) ||
+      retired?.has(candidate.environmentId)
+    )
+      continue;
+    const key = deriveLogicalProjectKey(candidate);
+    if (placeOf(candidate) === place) matched.add(key);
+    const members = groups.get(key) ?? [];
+    members.push(candidate);
+    groups.set(key, members);
+  }
+  return [...groups]
+    .filter(([key]) => matched.has(key))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, members]) => {
+      const sorted = members.toSorted((a, b) =>
+        coordinatorMachineKey(a).localeCompare(coordinatorMachineKey(b)),
+      );
+      const main = logicalCoordinators(sorted, retired)?.coordinators[0] ?? sorted[0]!;
+      const unseen = unloadedMachineRefs(sorted)
+        .map((member) => member.environmentId)
+        .filter((id) => !retired?.has(id))
+        .sort();
+      return {
+        key,
+        title: main.workspaceSettings?.logicalProject?.title || main.title,
+        machines: [
+          ...new Set([
+            main.environmentId,
+            ...sorted.map((member) => member.environmentId),
+            ...unseen,
+          ]),
+        ],
+      };
+    });
+}
+
 /** A machine on a version from before every machine ran its own coordinator. */
 export const COORDINATOR_NEEDS_UPDATE_PROBLEM =
-  "This machine needs an update before its coordinator can take messages. Update SpecWithCode there.";
+  "This machine needs an update before the coordinator can take messages. Update Persi there.";
 export const UNCONFIRMED_COORDINATOR_PROBLEM =
   "This machine has not confirmed where the coordinator is yet. Reconnect it to send messages.";
 
@@ -144,6 +206,33 @@ export function checkoutUnavailableReason(input: {
   return "not-registered";
 }
 
+/**
+ * A checkout whose machine is online, has sent its projects since it connected and has
+ * no such project: it is gone, not late, and the group's own checkout opens instead.
+ * One the machine still has, in another group, is not gone.
+ */
+export function checkoutAnsweredMissing(input: {
+  readonly key: string | null | undefined;
+  readonly projects: ReadonlyArray<{ readonly environmentId: string; readonly id: string }>;
+  readonly environments: Parameters<typeof checkoutUnavailableReason>[0]["environments"];
+  readonly unreachable: ReadonlySet<string>;
+  /** The key's machine has sent its projects since it last connected. */
+  readonly projectsLive: boolean;
+}): boolean {
+  const { key } = input;
+  if (!key) return false;
+  if (input.projects.some((project) => `${project.environmentId}:${project.id}` === key))
+    return false;
+  return (
+    checkoutUnavailableReason({
+      environmentId: checkoutKeyEnvironmentId(key),
+      environments: input.environments,
+      unreachable: input.unreachable,
+      projectsLive: input.projectsLive,
+    }) === "not-registered"
+  );
+}
+
 function coordinatorProblem<T extends EnvironmentProject>(
   member: T,
   roles: NonNullable<ReturnType<typeof logicalCoordinators<T>>>,
@@ -155,6 +244,21 @@ function coordinatorProblem<T extends EnvironmentProject>(
   if (member.workspaceSettings?.coordinatorBinding?.state === "transferred")
     return COORDINATOR_NEEDS_UPDATE_PROBLEM;
   return UNCONFIRMED_COORDINATOR_PROBLEM;
+}
+
+/**
+ * The checkout a project page must reach before it shows anything: the one the
+ * route names, else this window's own seat of a linked Persi, else the last
+ * machine viewed. The own seat comes before the saved choice, so a Persi last
+ * viewed on a machine this window no longer reaches still opens here (1448
+ * AC-20) instead of saying that machine cannot be opened.
+ */
+export function pageMachineKey(input: {
+  readonly routeCheckout: string | null | undefined;
+  readonly ownSeatKey: string | null | undefined;
+  readonly lastChoice: string | null | undefined;
+}): string | null {
+  return input.routeCheckout ?? input.ownSeatKey ?? input.lastChoice ?? null;
 }
 
 /**
@@ -192,7 +296,8 @@ export function unloadedMachineRefs(
 export interface OrchestratorCopy {
   readonly key: string;
   readonly machine: string;
-  readonly folder: string;
+  /** Null when the project has no folder attached. */
+  readonly folder: string | null;
   /**
    * coordinator: runs its own coordinator. workers: a linked copy that only runs
    * workers. pending: a coordinator move to it is not confirmed yet.
@@ -302,4 +407,62 @@ export function heldCheckoutKey(
   return members.some((member) => coordinatorMachineKey(member) === held.checkout)
     ? held.checkout
     : null;
+}
+
+/**
+ * Which checkout a project page shows, and whether it shows none: the rules
+ * `ProjectWorkspace` renders by, shared so `thread.nextNeedsYou` reads the
+ * coordinator that is on screen. A route checkout its online machine answers it
+ * does not have is dropped for the group's own; a saved choice likewise, unless
+ * its machine still has a copy here. A linked machine this device never loaded
+ * (`unknownRef`) shows an error page, not a stand-in.
+ */
+export function resolveProjectPageCheckout<T extends EnvironmentProject>(input: {
+  readonly projectKey: string;
+  readonly members: readonly T[];
+  readonly checkoutKey: string | null;
+  readonly savedChoice: string | undefined;
+  readonly projects: ReadonlyArray<{ readonly environmentId: string; readonly id: string }>;
+  readonly environments: Parameters<typeof checkoutUnavailableReason>[0]["environments"];
+  readonly unreachable: ReadonlySet<string>;
+  /** The route checkout's machine has sent its projects since it last connected. */
+  readonly checkoutProjectsLive: boolean;
+  /** The saved choice's machine has sent its projects since it last connected. */
+  readonly savedProjectsLive: boolean;
+  readonly primaryEnvironmentId: string | null;
+  /** This window's own seat of a linked Persi: it opens there (1448 AC-20). */
+  readonly ownSeat: CoordinatorMachineMember | null | undefined;
+  /** A checkout an open move dialog holds on screen. */
+  readonly held?: HeldCheckout | null;
+}) {
+  const answeredMissing = (key: string | null | undefined, projectsLive: boolean) =>
+    checkoutAnsweredMissing({
+      key,
+      projects: input.projects,
+      environments: input.environments,
+      unreachable: input.unreachable,
+      projectsLive,
+    });
+  const routeCheckout = answeredMissing(input.checkoutKey, input.checkoutProjectsLive)
+    ? null
+    : input.checkoutKey;
+  const savedEnvironmentId = input.savedChoice ? checkoutKeyEnvironmentId(input.savedChoice) : null;
+  const savedChoiceGone =
+    answeredMissing(input.savedChoice, input.savedProjectsLive) &&
+    !input.members.some((candidate) => candidate.environmentId === savedEnvironmentId);
+  const lastChoice = savedChoiceGone ? undefined : input.savedChoice;
+  const ownSeatKey = input.ownSeat ? coordinatorMachineKey(input.ownSeat) : null;
+  const view = chooseCoordinatorView({
+    members: input.members,
+    checkoutKey:
+      routeCheckout ?? heldCheckoutKey(input.held ?? null, input.projectKey, input.members),
+    lastViewed: ownSeatKey ?? lastChoice,
+    primaryEnvironmentId: input.primaryEnvironmentId,
+    unreachable: input.unreachable,
+  });
+  const unknownRef = unloadedMachineRef(
+    input.members,
+    pageMachineKey({ routeCheckout, ownSeatKey, lastChoice }),
+  );
+  return { routeCheckout, savedChoiceGone, lastChoice, view, unknownRef };
 }

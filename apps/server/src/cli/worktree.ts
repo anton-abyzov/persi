@@ -14,10 +14,16 @@
  * folder the cleanup could still keep. JSON `state` is the state cleanup acts
  * on and `ownState` the thread's own.
  *
- * `--path` exit codes: 0 in use (an open thread, a project or a live agent
- * session), 1 not in use, 2 the check failed. Scripts remove a folder only on 1.
+ * Another Persi account on this computer keeps its chats in its own database;
+ * `--path` reads what it publishes (accountLivePaths.ts) and counts it as use.
+ *
+ * `--path` exit codes: 0 in use (an open thread, a project, a live agent
+ * session or another account), 1 not in use, 2 the check failed. Scripts
+ * remove a folder only on 1.
  */
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -40,9 +46,12 @@ import {
   worktreeOwnersOf,
   worktreeThreadState,
 } from "../git/worktreeOwnership.ts";
+import { otherHomeUses, readOtherHomesLivePaths } from "../accountLivePaths.ts";
 import { openLiveDatabaseReadOnly } from "../persistence/liveDatabaseSnapshot.ts";
+import { casesFoldOn } from "../scratchPrune.ts";
 import { baseDirFlag } from "./config.ts";
-import { CliDatabaseError, resolveDatabasePath } from "./db.ts";
+import { CliDatabaseError, resolveHome } from "./db.ts";
+import { worktreeCreateCommand, worktreeListCommand } from "./worktreeCreate.ts";
 
 const failure = (cause: unknown) =>
   new CliDatabaseError({ reason: cause instanceof Error ? cause.message : String(cause) });
@@ -107,11 +116,17 @@ const otherOwnerLine = (owner: WorktreeProjectOwner | WorktreeSessionOwner, json
         })
       : `${"session".padEnd(8)} ${owner.path}  (${owner.threadId ?? "no thread"})`;
 
+/** A folder another Persi account on this computer uses (2005). */
+const accountOwnerLine = (path: string, owner: string, json: boolean) =>
+  json
+    ? JSON.stringify({ kind: "account", path, owner })
+    : `${"account".padEnd(8)} ${path}  ${owner}`;
+
 const ownersCommand = Command.make("owners", {
   baseDir: baseDirFlag,
   path: Flag.String("path").pipe(
     Flag.withDescription(
-      "Check one folder. Exits 0 when an open thread uses it, inside it or around it, or a project or live agent session is inside it. Exits 1 when none does, and 2 when the check failed.",
+      "Check one folder. Exits 0 when an open thread uses it, inside it or around it, a project or live agent session is inside it, or another Persi account on this computer uses it. Exits 1 when none does, and 2 when the check failed.",
     ),
     Flag.optional,
   ),
@@ -128,8 +143,8 @@ const ownersCommand = Command.make("owners", {
   Command.withHandler(
     Effect.fn("cli.worktree.owners")(
       function* (flags) {
-        const dbPath = yield* resolveDatabasePath(flags.baseDir);
-        const bindings = yield* decodeWorktreeBindings(yield* readOwnerRows(dbPath));
+        const { home, paths } = yield* resolveHome(flags.baseDir);
+        const bindings = yield* decodeWorktreeBindings(yield* readOwnerRows(paths.dbPath));
         if (Option.isNone(flags.path)) {
           for (const owner of bindings.threads) yield* Console.log(ownerLine(owner, flags.json));
           return;
@@ -144,11 +159,20 @@ const ownersCommand = Command.make("owners", {
         for (const owner of threads) yield* Console.log(ownerLine(owner, flags.json));
         for (const owner of [...projects, ...sessions])
           yield* Console.log(otherOwnerLine(owner, flags.json));
-        if (
-          !threads.some((owner) => shownState(owner) === "open") &&
-          projects.length === 0 &&
-          sessions.length === 0
-        ) {
+        const usedHere =
+          threads.some((owner) => shownState(owner) === "open") ||
+          projects.length > 0 ||
+          sessions.length > 0;
+        const others = readOtherHomesLivePaths(home, yield* Clock.currentTimeMillis);
+        // Unreadable other homes fail only an answer they could change: in use here stays 0.
+        if (!others.ok && !usedHere) return yield* failure(new Error(others.reason));
+        const foldCase = casesFoldOn(yield* HostProcessPlatform);
+        const accounts = (others.ok ? others.livePaths : []).filter((live) =>
+          spellings.some((each) => otherHomeUses({ ok: true, livePaths: [live] }, each, foldCase)),
+        );
+        for (const { owner } of accounts)
+          yield* Console.log(accountOwnerLine(spellings[0] ?? flags.path.value, owner, flags.json));
+        if (!usedHere && accounts.length === 0) {
           if (!flags.json)
             yield* Console.log(
               `No open thread, project or live agent session uses ${spellings[0]}.`,
@@ -175,7 +199,7 @@ const ownersCommand = Command.make("owners", {
 
 export const worktreeCommand = Command.make("worktree").pipe(
   Command.withDescription(
-    "Check which threads use a folder before removing it. Reads the live database safely.",
+    "Create a worktree the app owns, list a thread's branches and folders, and check which threads use a folder before removing it.",
   ),
-  Command.withSubcommands([ownersCommand]),
+  Command.withSubcommands([worktreeCreateCommand, worktreeListCommand, ownersCommand]),
 );

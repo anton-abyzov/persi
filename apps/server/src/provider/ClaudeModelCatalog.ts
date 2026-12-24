@@ -5,6 +5,7 @@ import {
   ProviderDriverKind,
   type ServerProviderModel,
 } from "@specweave-studio/contracts";
+import { CLAUDE_FAST_MODE_DESCRIPTION } from "@specweave-studio/shared/claudeFastMode";
 import * as Option from "effect/Option";
 import {
   getModelSelectionStringOptionValue,
@@ -52,7 +53,7 @@ function tryResolveClaudeModelCatalog(manifest: ModelManifestData): ClaudeModelC
     if (Option.isNone(profile) || Option.isNone(adapter)) return null;
     const runtime = profile.value.claudeCode ?? {};
     models.push({
-      model: withClaudeUltracodeToggle(entry.model, runtime),
+      model: withClaudeFastModeCost(withClaudeUltracodeToggle(entry.model, runtime)),
       runtime,
       compatibility: adapter.value.claudeCode ?? {},
     });
@@ -69,6 +70,33 @@ export const CLAUDE_ULTRACODE_DESCRIPTOR = {
   description: "Multi-agent workflows on every task, at any effort",
   type: "boolean",
 } as const satisfies NonNullable<ModelCapabilities["optionDescriptors"]>[number];
+
+/** The text custom models saved before the billing was named. */
+const OLD_FAST_MODE_DESCRIPTION = "Up to 2.5x faster at a higher cost per token";
+
+/**
+ * Names the cost of fast mode on catalog descriptors that lack a description,
+ * so manifest-sourced models (pending providers, probe fallbacks, versions
+ * without native discovery) say the same thing as natively discovered ones.
+ */
+export function withClaudeFastModeCost(model: ServerProviderModel): ServerProviderModel {
+  const descriptors = model.capabilities?.optionDescriptors;
+  const fast = descriptors?.find((descriptor) => descriptor.id === "fastMode");
+  if (!fast || fast.type !== "boolean") return model;
+  if (fast.description !== undefined && fast.description !== OLD_FAST_MODE_DESCRIPTION)
+    return model;
+  return {
+    ...model,
+    capabilities: {
+      ...model.capabilities,
+      optionDescriptors: descriptors!.map((descriptor) =>
+        descriptor === fast
+          ? { ...descriptor, description: CLAUDE_FAST_MODE_DESCRIPTION }
+          : descriptor,
+      ),
+    },
+  };
+}
 
 /**
  * Claude Code turns ultracode on as its own session setting, beside effort.
@@ -158,9 +186,11 @@ export function scopeClaudeModelCatalog(
   for (const entry of customEntries) {
     if (!entry.capabilities || builtInSlugs.has(entry.slug)) continue;
     customCatalogModels.push({
-      model: withClaudeUltracodeToggle(
-        { slug: entry.slug, name: entry.name, isCustom: true, capabilities: entry.capabilities },
-        {},
+      model: withClaudeFastModeCost(
+        withClaudeUltracodeToggle(
+          { slug: entry.slug, name: entry.name, isCustom: true, capabilities: entry.capabilities },
+          {},
+        ),
       ),
       runtime: {},
       compatibility: {},

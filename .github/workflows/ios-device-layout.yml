@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - apps/ios/**
+      - packages/shared/src/threadList.cases.json
+      - packages/shared/src/threadStatusCases/**
+      - packages/shared/src/threadStatusGroups.json
       - .github/workflows/ios-device-layout.yml
   workflow_dispatch:
 
@@ -75,9 +78,9 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 || { grep -E "error:|BUILD FAILED" build.log | tail -40; exit 1; }
 
-      - name: Width class tests
+      - name: Layout, thread, Markdown and transcript tests
         working-directory: apps/ios/SWCKit
-        run: swift test --filter "LayoutClassTests|ChatKindTests|ConnectTests|ConnectEngineTests|PhoneRemoval"
+        run: swift test --filter "LayoutClassTests|ChatKindTests|ConnectTests|ConnectEngineTests|PhoneRemoval|NotificationReconcileTests|DeliveredNotificationsTests|ThreadListCasesTests|ThreadStatusCasesTests|CanonicalStatusTests|NeedsYouCountTests|ResolvedAndCountsTests|ShellSummariesTests|SidebarSelectionTests|ComposerFocusPolicyTests|OverviewSpeechTests|FleetRowTests|WatchBridgeTests|ActivityTests|LogicTests|ModelChoicesTests|ThreadIdentityTests|WatchWireTests|ComposerDraftTests|LastOpenedTests|MarkdownMediaTests|TranscriptWindowTests|PromptSuggestionSyncTests|chatSessionPromptSuggestion"
 
       - name: Layout tests at every phone width
         id: layout
@@ -97,9 +100,11 @@ jobs:
             | tee test.log | grep -E "layout |probe |error:|Test Case|failed|passed" | tail -120
           mkdir -p build/device-matrix && cp -R "$HOME/layout-shots" build/device-matrix/ || true
 
-      # Evidence, not a gate: the layout tests above decide the result. Left
-      # unbounded it ran past the job's 60 minutes and cancelled every run.
+      # Evidence, not a gate: the layout tests above decide the result. It ran into its
+      # 15-minute limit on every pull request, so the check took 40 minutes for screenshots
+      # that were cut short. It now runs on a manual run or with the `ios-screenshots` label.
       - name: Screenshot every width class
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ios-screenshots')
         working-directory: apps/ios
         timeout-minutes: 15
         continue-on-error: true

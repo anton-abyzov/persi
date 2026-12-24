@@ -56,7 +56,8 @@ public struct AccessRequestIcon: Codable, Hashable, Sendable {
 public struct AccessRequestSubject: Codable, Hashable, Sendable, Identifiable {
   public var id: String { key }
   public var kind: AccessRequestSubjectKind
-  /// The grant this subject is recorded under, e.g. `app:activity monitor`.
+  /// The grant this subject is recorded under, e.g. `app-bundle:com.apple.activitymonitor`
+  /// for an app (keyed by its bundle id) or `device:local/<udid>`.
   public var key: String
   /// Its name, e.g. "Activity Monitor" or "iPhone 17 Pro".
   public var label: String
@@ -202,7 +203,7 @@ public enum AccessRequestCopy {
     return "\(names.dropLast().joined(separator: ", ")) and \(names[names.count - 1])"
   }
 
-  /// "Claude wants to use SpecWithCode", "Codex wants to control iPhone 17 Pro".
+  /// "Claude wants to use Persi", "Codex wants to control iPhone 17 Pro".
   public static func headline(agentLabel: String?, subjects: [SubjectName]) -> String {
     let trimmed = agentLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let agent = trimmed.isEmpty ? "The agent" : trimmed

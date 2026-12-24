@@ -34,7 +34,7 @@ import { subscribeDynamic } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
-import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
+import { MAX_RETAINED_THREAD_SNAPSHOTS, THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
@@ -45,6 +45,7 @@ import {
   isActiveHistoryRequestCursor,
   mergeOlderHistoryIntoProjection,
   mergeOlderMessagesIntoProjection,
+  replaceHistoryMeta,
   withWindowTurnStart,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
@@ -153,6 +154,7 @@ interface ThreadResumeSnapshot {
 interface ThreadResumeCache {
   snapshot: ThreadResumeSnapshot | undefined;
   owner: object | undefined;
+  onRelease?: (() => void) | undefined;
 }
 
 function matchesThreadSnapshot(
@@ -222,7 +224,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const environmentId = supervisor.target.environmentId;
   const retained = resumeCache?.snapshot;
   const owner = {};
-  if (resumeCache) resumeCache.owner = owner;
+  if (resumeCache) {
+    resumeCache.owner = owner;
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (resumeCache.owner === owner) {
+          resumeCache.owner = undefined;
+          resumeCache.onRelease?.();
+        }
+      }),
+    );
+  }
   const cached =
     retained === undefined
       ? yield* cache.loadThread(environmentId, threadId).pipe(
@@ -422,12 +434,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // state when only the projection changes. Bounded installs pass history so
     // projection + cursor persist together in one enqueue.
     const next = yield* SubscriptionRef.updateAndGet(state, (previous) => {
-      const history =
-        options?.history !== undefined
-          ? options.history
-          : options?.resetHistory === true
-            ? EMPTY_THREAD_HISTORY_META
-            : previous.history;
+      const replacement =
+        options?.history ?? (options?.resetHistory ? EMPTY_THREAD_HISTORY_META : undefined);
+      const history = replacement
+        ? replaceHistoryMeta(previous.history, replacement)
+        : previous.history;
       return {
         ...previous,
         data: Option.some(thread),
@@ -457,12 +468,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       );
     }
   });
-
-  const patchHistoryMeta = (patch: (history: ThreadHistoryMeta) => ThreadHistoryMeta) =>
-    SubscriptionRef.update(state, (current) => ({
-      ...current,
-      history: patch(current.history),
-    }));
 
   const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* () {
     yield* Ref.set(awaitingCompletion, false);
@@ -712,11 +717,18 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // Capture the cursor that initiated this request. Completions/failures must
     // no-op if a socket or new bounded snapshot replaced progressive meta mid-flight.
     const requestCursor = current.history.historyCursor;
-    yield* patchHistoryMeta((history) =>
-      isActiveHistoryRequestCursor(requestCursor, history)
-        ? { ...history, loading: true, error: null }
-        : history,
-    );
+    const requestGeneration = current.history.generation ?? 0;
+    const active = (history: ThreadHistoryMeta) =>
+      isActiveHistoryRequestCursor(requestCursor, history, requestGeneration);
+    const started = yield* SubscriptionRef.modify(state, (latest) => {
+      if (!active(latest.history) || latest.history.loading) return [false, latest] as const;
+      return [
+        true,
+        { ...latest, history: { ...latest.history, loading: true, error: null } },
+      ] as const;
+    });
+    if (!started)
+      return { _tag: "noop" } satisfies ThreadHistoryController.ThreadHistoryLoadEarlierResult;
 
     const runLoad = Effect.gen(function* () {
       const preparedOption = yield* SubscriptionRef.get(supervisor.prepared);
@@ -725,7 +737,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const stillCurrent = yield* SubscriptionRef.modify(
           state,
           (latest): readonly [boolean, EnvironmentThreadState] => {
-            if (!isActiveHistoryRequestCursor(requestCursor, latest.history)) {
+            if (!active(latest.history)) {
               return [false, latest];
             }
             return [
@@ -761,7 +773,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const stillCurrent = yield* SubscriptionRef.modify(
           state,
           (latest): readonly [boolean, EnvironmentThreadState] => {
-            if (!isActiveHistoryRequestCursor(requestCursor, latest.history)) {
+            if (!active(latest.history)) {
               return [false, latest];
             }
             return [
@@ -796,9 +808,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             EnvironmentThreadState,
           ] => {
             // Stale page: socket/full snapshot or newer bounded install changed the
-            // progressive cursor while this request was in flight. Never mutate the
+            // generation or cursor while this request was in flight. Never mutate the
             // replacement meta (including deleted/empty installs).
-            if (!isActiveHistoryRequestCursor(requestCursor, latest.history)) {
+            if (!active(latest.history)) {
               return [{ _tag: "noop" }, latest];
             }
             if (Option.isNone(latest.data) || latest.status === "deleted") {
@@ -844,7 +856,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       Effect.onInterrupt(() =>
         SubscriptionRef.update(state, (latest) => ({
           ...latest,
-          history: clearActiveHistoryLoading(requestCursor, latest.history),
+          history: clearActiveHistoryLoading(requestCursor, latest.history, requestGeneration),
         })),
       ),
     );
@@ -1148,13 +1160,58 @@ export function createEnvironmentThreadStateAtoms<R, E>(
     ) => Atom.Atom<boolean>;
   },
 ) {
+  const retainedByRegistry = new WeakMap<
+    AtomRegistry.AtomRegistry,
+    Map<string, ThreadResumeCache>
+  >();
+  const evictIdleResumes = (registry: AtomRegistry.AtomRegistry, protectedKey?: string) => {
+    const retained = retainedByRegistry.get(registry);
+    if (!retained || retained.size <= MAX_RETAINED_THREAD_SNAPSHOTS) return;
+    let idleCount = 0;
+    for (const [candidateKey, candidate] of retained) {
+      if (candidateKey !== protectedKey && candidate.owner === undefined) {
+        idleCount += 1;
+      }
+    }
+    if (idleCount <= MAX_RETAINED_THREAD_SNAPSHOTS) return;
+    for (const [candidateKey, candidate] of retained) {
+      if (idleCount <= MAX_RETAINED_THREAD_SNAPSHOTS) break;
+      if (candidateKey === protectedKey || candidate.owner !== undefined) continue;
+      candidate.snapshot = undefined;
+      retained.delete(candidateKey);
+      idleCount -= 1;
+    }
+  };
+  const touchResume = (
+    registry: AtomRegistry.AtomRegistry,
+    key: string,
+    resume: ThreadResumeCache,
+  ) => {
+    let retained = retainedByRegistry.get(registry);
+    if (!retained) {
+      retained = new Map();
+      retainedByRegistry.set(registry, retained);
+    }
+    retained.delete(key);
+    retained.set(key, resume);
+    resume.onRelease = () => evictIdleResumes(registry);
+    evictIdleResumes(registry, key);
+  };
+
   // Cache definitions must outlive collectible live-atom definitions. The
   // registry retains these nodes without retaining environment or RPC scopes.
   const resumeFamily = Atom.family((key: string) =>
-    Atom.make((): ThreadResumeCache => ({
-      snapshot: undefined,
-      owner: undefined,
-    })).pipe(
+    Atom.make((get): ThreadResumeCache => {
+      const resume: ThreadResumeCache = { snapshot: undefined, owner: undefined };
+      const registry = get.registry;
+      // The cap's index must not keep expired snapshots alive. A replacement
+      // for the same key may already own the slot when this atom is disposed.
+      get.addFinalizer(() => {
+        const retained = retainedByRegistry.get(registry);
+        if (retained?.get(key) === resume) retained.delete(key);
+      });
+      return resume;
+    }).pipe(
       Atom.setIdleTTL(THREAD_SNAPSHOT_IDLE_TTL_MS),
       Atom.withLabel(`environment-thread-resume:${key}`),
     ),
@@ -1167,6 +1224,7 @@ export function createEnvironmentThreadStateAtoms<R, E>(
         (get) => {
           get.mount(resumeAtom);
           const resume = get.once(resumeAtom);
+          touchResume(get.registry, key, resume);
           const listedAtom = options?.threadListedAtom?.(environmentId, threadId);
           const live = threadStateChanges(
             environmentId,
@@ -1188,6 +1246,19 @@ export function createEnvironmentThreadStateAtoms<R, E>(
   });
 
   return {
+    // Inspect only existing entries. Reading an atom here could start a subscription.
+    retentionCounts(registry: AtomRegistry.AtomRegistry) {
+      let mounted = 0;
+      let idle = 0;
+      const retained = retainedByRegistry.get(registry);
+      if (retained) {
+        for (const entry of retained.values()) {
+          if (entry.owner !== undefined) mounted++;
+          else if (entry.snapshot !== undefined) idle++;
+        }
+      }
+      return { mounted, idle };
+    },
     stateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
       family(threadKey({ environmentId, threadId })),
   };

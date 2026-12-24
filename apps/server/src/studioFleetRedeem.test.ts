@@ -1,5 +1,5 @@
 /**
- * The worker side of fleet over SpecWithCode Connect, against the real auth
+ * The worker side of fleet over Persi Connect, against the real auth
  * service: a v2 invitation's one-time credential buys only a management token
  * bound to the redeeming machine's DPoP key, that token works only with a
  * proof, an unbound management token is refused over the Connect address, a
@@ -32,6 +32,7 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { ChildProcessSpawner } from "effect/process";
 
+import { VerificationReader } from "./auth/ConnectVerification.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as CredentialFailureLimiter from "./auth/CredentialFailureLimiter.ts";
 import { makeTestDpopKey, type TestDpopKey } from "./auth/dpopProof.testkit.ts";
@@ -71,7 +72,7 @@ const WORKER = "env-worker";
 const COORDINATOR = EnvironmentId.make("env-coordinator");
 /** This worker as the tailnet reaches it through Tailscale Serve. */
 const TAILNET = "https://worker.tail1234.ts.net";
-/** This worker as SpecWithCode Connect reaches it through its Cloudflare tunnel. */
+/** This worker as Persi Connect reaches it through its Cloudflare tunnel. */
 const CONNECT_HOST = "prod-0123456789abcdef.spec-weave.com";
 const CONNECT = `https://${CONNECT_HOST}`;
 
@@ -108,6 +109,23 @@ const serverEnvironment = Layer.mock(ServerEnvironment.ServerEnvironment)({
   getDescriptor: Effect.succeed({ environmentId: WORKER, label: "Worker" } as never),
 });
 
+/** Runs right after the redeem route spends a line, before it issues the session. */
+let afterFleetSpend:
+  | ((auth: EnvironmentAuth.EnvironmentAuth["Service"]) => Effect.Effect<void>)
+  | undefined;
+const layerSpendHook = Layer.effect(
+  EnvironmentAuth.EnvironmentAuth,
+  Effect.map(EnvironmentAuth.EnvironmentAuth, (auth) => ({
+    ...auth,
+    consumeFleetRedemption: (credential: string, thumbprint?: string) =>
+      auth
+        .consumeFleetRedemption(credential, thumbprint)
+        .pipe(
+          Effect.tap(() => (afterFleetSpend === undefined ? Effect.void : afterFleetSpend(auth))),
+        ),
+  })),
+);
+
 const makeLayerRoutes = (
   capture: (
     auth: EnvironmentAuth.EnvironmentAuth["Service"],
@@ -126,6 +144,7 @@ const makeLayerRoutes = (
       Layer.provide(AuthHttp.layer),
       Layer.provide(
         FleetHttp.layer.pipe(
+          Layer.provide(layerSpendHook),
           Layer.provide(serverEnvironment),
           Layer.provide(noTailscale),
           Layer.provide(FetchHttpClient.layer.pipe(Layer.provide(fetchLayer))),
@@ -191,17 +210,24 @@ const withRoutes = <A, E>(
     handler: Handler,
     auth: EnvironmentAuth.EnvironmentAuth["Service"],
     trust: ConnectDeviceTrust.ConnectDeviceTrustShape,
+    send: (request: Request) => Promise<Response>,
   ) => Effect.Effect<A, E>,
+  verification?: () => "off" | "blocked",
 ) =>
   Effect.gen(function* () {
     const crypto = yield* Crypto.Crypto;
     const context = Context.make(Crypto.Crypto, crypto);
     let routerAuth: EnvironmentAuth.EnvironmentAuth["Service"] | undefined;
     let routerTrust: ConnectDeviceTrust.ConnectDeviceTrustShape | undefined;
-    const layerRoutes = makeLayerRoutes((auth, trust) => {
+    const baseRoutes = makeLayerRoutes((auth, trust) => {
       routerAuth = auth;
       routerTrust = trust;
     });
+    const layerRoutes = verification
+      ? baseRoutes.pipe(
+          Layer.provide(Layer.succeed(VerificationReader, () => async () => verification())),
+        )
+      : baseRoutes;
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: true })),
       (web) =>
@@ -209,7 +235,9 @@ const withRoutes = <A, E>(
           const handler: Handler = (request) => Effect.promise(() => web.handler(request, context));
           // The router builds its layer on first request.
           yield* handler(at("/api/auth/session", "local"));
-          return yield* use(handler, routerAuth!, routerTrust!);
+          return yield* use(handler, routerAuth!, routerTrust!, (request) =>
+            web.handler(request, context),
+          );
         }),
       (web) => Effect.promise(() => web.dispose()),
     );
@@ -301,6 +329,30 @@ it.live("redeems a v2 line once, for a token bound to the redeeming key", () =>
       const again = yield* redeem(handler, key, credential);
       expect(again.status).toBe(401);
       expect((yield* auth.listSessions()).length).toBe(before + 1);
+    }),
+  ),
+);
+
+it.live("refuses the session when every other client is signed out after the line is spent", () =>
+  withRoutes((handler, auth) =>
+    Effect.gen(function* () {
+      const key = makeTestDpopKey();
+      const owner = yield* auth.issueSession();
+      const credential = yield* redeemCredential(auth);
+      afterFleetSpend = (routeAuth) =>
+        routeAuth.revokeOtherClientSessions(owner.sessionId).pipe(Effect.asVoid, Effect.orDie);
+      const response = yield* redeem(handler, key, credential).pipe(
+        Effect.ensuring(Effect.sync(() => (afterFleetSpend = undefined))),
+      );
+      expect(response.status).not.toBe(200);
+      // Only the owner's session is left; the line bought nothing.
+      expect((yield* auth.listSessions()).map((entry) => entry.sessionId)).toEqual([
+        owner.sessionId,
+      ]);
+
+      // A line made after the revoke still redeems.
+      const fresh = yield* redeem(handler, key, yield* redeemCredential(auth));
+      expect(fresh.status).toBe(200);
     }),
   ),
 );
@@ -685,7 +737,7 @@ it.live("blocks a client after 30 failed credentials, and only that client", () 
  * plain bearer.
  */
 it.live("invite over Connect, add and pair through the tunnel, never a bearer on the wire", () =>
-  withRoutes((handler, auth) =>
+  withRoutes((handler, auth, _trust, send) =>
     Effect.gen(function* () {
       const calls: Array<{ url: string; authorization: string | null }> = [];
       const tunnel = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -703,14 +755,12 @@ it.live("invite over Connect, add and pair through the tunnel, never a bearer on
             orchestrationProtocolVersion: 2,
             capabilities: { repositoryIdentity: true },
           });
-        return Effect.runPromise(
-          handler(
-            at(`${url.pathname}${url.search}`, "connect", {
-              method: init?.method ?? "GET",
-              headers,
-              ...(init?.body === undefined ? {} : { body: init.body }),
-            }),
-          ),
+        return send(
+          at(`${url.pathname}${url.search}`, "connect", {
+            method: init?.method ?? "GET",
+            headers,
+            ...(init?.body === undefined ? {} : { body: init.body }),
+          }),
         );
       }) as typeof fetch;
 
@@ -821,3 +871,31 @@ it.live("invite over Connect, add and pair through the tunnel, never a bearer on
     }),
   ),
 );
+
+it.live("returns 401 before spending a blocked invitation and on a late policy change", () => {
+  let state: "off" | "blocked" = "blocked";
+  return withRoutes(
+    (handler, auth) =>
+      Effect.gen(function* () {
+        const key = makeTestDpopKey();
+        const credential = yield* redeemCredential(auth);
+        expect((yield* redeem(handler, key, credential)).status).toBe(401);
+        state = "off";
+        expect((yield* redeem(handler, key, credential)).status).toBe(200);
+        const late = yield* redeemCredential(auth);
+        afterFleetSpend = () =>
+          Effect.sync(() => {
+            state = "blocked";
+          });
+        const response = yield* redeem(handler, key, late).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              afterFleetSpend = undefined;
+            }),
+          ),
+        );
+        expect(response.status).toBe(401);
+      }),
+    () => state,
+  );
+});

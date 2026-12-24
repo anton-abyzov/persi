@@ -37,8 +37,8 @@ import * as Effect from "effect/Effect";
 import { handoffActivity } from "../away/AwayPlanner.ts";
 import { gitText } from "../fleet/folderTransfer/git.ts";
 import { limitHandoffTrackState, MAX_FINGERPRINTS } from "../orchestration-v2/limitHandoffTrack.ts";
-import { providerUsageSummary } from "../usage/providerUsageSummary.ts";
-import { repositoryPathFor } from "./bundleGit.ts";
+import { providerUsageSummary, spentAccountKeys } from "../usage/providerUsageSummary.ts";
+import { originOf, repositoryPathFor } from "./bundleGit.ts";
 import {
   buildHandoffPlan,
   checkAnswer,
@@ -86,8 +86,14 @@ export interface HandoffPlanReadDeps {
       readonly shell: OrchestrationV2ThreadShell;
       readonly repositoryPath: string;
       readonly candidates: ReadonlyArray<string>;
+      /** The repository's canonical origin here; the machine answers for its checkout of it. */
+      readonly origin?: string | null | undefined;
     },
-  ) => Effect.Effect<ReadonlyArray<string>, { readonly message: string }>;
+  ) => Effect.Effect<
+    ReadonlyArray<string> | { readonly known: ReadonlyArray<string>; readonly parts: boolean },
+    /** `refused`: the machine answered that it cannot take this repository; the handoff would be refused too. */
+    { readonly message: string; readonly refused?: boolean | undefined }
+  >;
   readonly providers: Effect.Effect<ReadonlyArray<ServerProvider>>;
   readonly settings: Effect.Effect<ServerSettings | null>;
   /** The project's folder work as Sync lists it; null when this machine cannot read any. */
@@ -262,15 +268,20 @@ export const makeHandoffPlanRead =
       }
 
       // 2. The source's own accounts per thread, and its track when the project is on tracks.
-      const fingerprintsOf = (driver: string) =>
-        [
-          ...new Set(
-            providers
-              .filter((provider) => provider.driver === driver)
-              .map((provider) => providerUsageSummary(provider, nowMs).accountFingerprint)
-              .filter((value): value is string => value !== null),
-          ),
-        ].slice(0, MAX_FINGERPRINTS);
+      const keysOf = (driver: string) => {
+        const keys = spentAccountKeys(
+          providers.filter((provider) => provider.driver === driver),
+          nowMs,
+        );
+        return {
+          // Older machines read this list alone, so it holds only what they compare.
+          accountFingerprints: keys.legacyFingerprints.slice(0, MAX_FINGERPRINTS),
+          accountKeys: {
+            fingerprints: keys.fingerprints.slice(0, MAX_FINGERPRINTS),
+            unnamedDrivers: keys.unnamedDrivers.map((name) => name.slice(0, 64)),
+          },
+        };
+      };
       const trackOf = (candidate: Candidate) => {
         if (settings === null || candidate.project === null)
           return { track: null, ambiguous: false };
@@ -286,7 +297,12 @@ export const makeHandoffPlanRead =
           nowMs,
         });
         if (state.kind === "none") return { track: null, ambiguous: false };
-        if (state.kind === "track") return { track: state.track, ambiguous: false };
+        if (state.kind === "track")
+          return {
+            track: state.track,
+            ambiguous: false,
+            allowDailyFallback: state.allowDailyFallback === true,
+          };
         // Held: a review keeps its reviewer's track; anything else is not known.
         return sourceReviewLock(candidate.shell).kind !== "none" ||
           candidate.shell.routing?.taskClass === "review"
@@ -309,7 +325,10 @@ export const makeHandoffPlanRead =
             modelSelection: candidate.shell.modelSelection,
             track: track.track,
             driverKind: driver.slice(0, 64),
-            accountFingerprints: fingerprintsOf(driver),
+            ...keysOf(driver),
+            ...("allowDailyFallback" in track && track.allowDailyFallback
+              ? { allowDailyFallback: true }
+              : {}),
           },
         };
       });
@@ -351,7 +370,9 @@ export const makeHandoffPlanRead =
         (candidate): Effect.Effect<HandoffThreadFact> =>
           Effect.gen(function* () {
             const { shell, project } = candidate;
-            const cwd = shell.worktreePath ?? project?.workspaceRoot ?? null;
+            // A project with no folder measures nothing: it cannot be handed off yet (1647).
+            const projectRoot = project?.workspaceRoot ?? null;
+            const cwd = shell.worktreePath ?? projectRoot;
             const folder =
               cwd === null
                 ? { unsaved: false, broken: null as string | null }
@@ -362,25 +383,38 @@ export const makeHandoffPlanRead =
             const check: HandoffTargetCheck = candidate.projectUnread
               ? { kind: "error", message: PROJECT_UNREAD }
               : (checks.get(shell.id) ?? { kind: "skipped" });
+            /** What the machine said when it would not take the thread's repository. */
+            let refusal: string | null = null;
             const measure =
-              !input.measure || cwd === null || project === null || folder.broken !== null
+              !input.measure || cwd === null || projectRoot === null || folder.broken !== null
                 ? null
                 : yield* Effect.tryPromise(async () => {
-                    const repositoryPath = await repositoryPathFor(project.workspaceRoot, cwd);
+                    const repositoryPath = await repositoryPathFor(projectRoot, cwd);
+                    const origin = await originOf(cwd);
                     return measureTravel({
                       cwd,
                       threadId: shell.id,
                       operationId: NodeCrypto.randomUUID(),
                       known: (candidatesOf) =>
                         Effect.runPromise(
-                          deps.known(destination, {
-                            shell,
-                            repositoryPath,
-                            candidates: candidatesOf,
-                          }),
+                          deps
+                            .known(destination, {
+                              shell,
+                              repositoryPath,
+                              candidates: candidatesOf,
+                              origin,
+                            })
+                            .pipe(
+                              Effect.tapError((error) =>
+                                Effect.sync(() => {
+                                  if (error.refused === true) refusal = error.message;
+                                }),
+                              ),
+                            ),
                         ),
                     });
                   }).pipe(Effect.orElseSucceed(() => null));
+
             const track = requests.find((entry) => entry.candidate === candidate)?.track;
             const review = sourceReviewLock(shell);
             return {
@@ -399,6 +433,7 @@ export const makeHandoffPlanRead =
               trackAmbiguous: track?.ambiguous === true,
               check,
               measure,
+              refusal,
               usage: null,
             };
           }),

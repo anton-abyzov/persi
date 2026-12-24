@@ -30,6 +30,10 @@ vi.mock("@clerk/react", () => ({
   },
 }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => ({ _tag: "Success" }) }));
+// This window has accepted the signed-in account (2005, AC-05).
+vi.mock("~/cloud/connectAccountClaim", () => ({
+  useClaimedConnectAccount: () => runtime.auth.userId,
+}));
 vi.mock("~/cloud/publicConfig", () => ({ hasCloudPublicConfig: () => true }));
 vi.mock("~/cloud/useCloudLinkController", () => ({
   useCloudLinkController: () => ({
@@ -136,7 +140,7 @@ import { CONNECT_ACCOUNT_AUTH } from "~/cloud/connectOnboarding";
 import { ConnectOnboardingDialog } from "./ConnectOnboardingDialog";
 
 const TURNED_ON =
-  "This machine is now reachable from your other devices on this account. Turn it off here or any time in Settings > Machines > SpecWithCode Connect.";
+  "This machine is now reachable from your other devices on this account. Turn it off here or any time in Settings > Machines > Persi remote access.";
 const OFF_KEY = "studio:connect-turned-off:v1";
 const OPT_OUT_KEY = "studio:connect-onboarding-opt-out:v1";
 
@@ -194,7 +198,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-describe("SpecWithCode Connect after sign-in", () => {
+describe("Persi after sign-in", () => {
   it("turns Connect on by itself once, and the wizard says so and where to turn it off", async () => {
     await signIn();
     expect(runtime.reconcile).toHaveBeenCalledExactlyOnceWith({
@@ -203,7 +207,7 @@ describe("SpecWithCode Connect after sign-in", () => {
     });
     expect(runtime.toast).toHaveBeenCalledExactlyOnceWith({
       type: "success",
-      title: "SpecWithCode Connect is on",
+      title: "Persi remote access is on",
       description: TURNED_ON,
     });
     expect(texts()).toContain(TURNED_ON);
@@ -234,7 +238,7 @@ describe("SpecWithCode Connect after sign-in", () => {
     expect(runtime.reconcile).toHaveBeenLastCalledWith({ managedTunnel: false, publish: false });
     expect(runtime.storage[OFF_KEY]).toEqual({ accounts: ["user_a"] });
     expect(runtime.toast).toHaveBeenLastCalledWith(
-      expect.objectContaining({ title: "SpecWithCode Connect turned off" }),
+      expect.objectContaining({ title: "Persi remote access turned off" }),
     );
     // Signed out, the machine is unlinked again; the same account signs back in.
     runtime.linkState = { ...runtime.linkState, data: { linked: false, cloudUserId: null } };
@@ -311,12 +315,12 @@ describe("SpecWithCode Connect after sign-in", () => {
   });
   it("shows the failure and offers to retry when turning it on failed, never a silent off", async () => {
     runtime.reconcile.mockResolvedValue(false);
-    runtime.operationError = "Could not reach SpecWithCode Connect.";
+    runtime.operationError = "Could not reach Persi.";
     await signIn();
     expect(runtime.reconcile).toHaveBeenCalledOnce();
     expect(runtime.toast).not.toHaveBeenCalled();
     expect(texts()).not.toContain(TURNED_ON);
-    expect(texts()).toContain("Could not reach SpecWithCode Connect.");
+    expect(texts()).toContain("Could not reach Persi.");
     expect(publishSwitch()?.props.checked).toBe(true);
     expect(button("Continue")?.props.disabled).toBe(false);
     expect(runtime.storage[OFF_KEY]).toBeUndefined();
@@ -468,6 +472,68 @@ describe("SpecWithCode Connect after sign-in", () => {
       isPending: false,
     };
     await rerender();
+    expect(runtime.reconcile).not.toHaveBeenCalled();
+  });
+});
+
+describe("a machine linked to another account (1736)", () => {
+  const linkedToA = () => {
+    runtime.linkState = { ...runtime.linkState, data: { linked: true, cloudUserId: "user_a" } };
+  };
+  const notice = () =>
+    renderer!.root.findAll(
+      (node) => node.type === "section" && node.props["data-connect-another-account"] !== undefined,
+    )[0] ?? null;
+  const choices = () =>
+    renderer!.root
+      .findAll(
+        (node) =>
+          typeof node.type === "string" && node.props["data-connect-another-account-choice"],
+      )
+      .map((node) => node.props["data-connect-another-account-choice"]);
+
+  it("shows a labelled notice with three choices, inactive switches and only Close", async () => {
+    linkedToA();
+    runtime.operationError =
+      "This machine is linked to another Persi account. Sign in with that account to change it.";
+    await signIn("user_b");
+    expect(runtime.reconcile).not.toHaveBeenCalled();
+    expect(notice()?.props["aria-labelledby"]).toBe("connect-another-account-title");
+    expect(texts()).toContain("This machine belongs to another Persi account");
+    expect(choices()).toEqual(["sign-in", "changed-accounts", "shared-computer"]);
+    expect(texts()).toContain("Sign in with that account");
+    expect(texts()).toContain("This is my computer and I changed accounts");
+    expect(texts()).toContain("Someone else uses this computer too");
+    const guide = renderer!.root.findAll((node) => node.type === "a")[0];
+    expect(guide?.props.href).toBe(
+      "https://github.com/anton-abyzov/persi/blob/main/docs/user/share-a-computer.md",
+    );
+    expect(guide?.props.target).toBe("_blank");
+    // The notice replaces the red line, and names no account.
+    expect(texts()).not.toContain("Sign in with that account to change it.");
+    expect(texts()).not.toContain("user_a");
+    expect(publishSwitch()?.props.disabled).toBe(true);
+    expect(toggle("Publish agent activity")?.props.disabled).toBe(true);
+    expect(button("Continue")).toBeNull();
+    expect(button("Not now")).toBeNull();
+    expect(button("Done")).toBeNull();
+    await act(async () => button("Close")!.props.onClick());
+    expect(renderer!.toJSON()).toBeNull();
+    expect(runtime.reconcile).not.toHaveBeenCalled();
+  });
+
+  it("stays on the notice when the link is read after the wizard opened, even without leave to manage it", async () => {
+    runtime.canManageRelay = false;
+    runtime.linkState = { ...runtime.linkState, data: null, isPending: true };
+    await signIn("user_b");
+    expect(button("Done")).not.toBeNull();
+    linkedToA();
+    runtime.linkState = { ...runtime.linkState, isPending: false };
+    await rerender();
+    await rerender();
+    expect(notice()).not.toBeNull();
+    expect(button("Done")).toBeNull();
+    expect(button("Close")).not.toBeNull();
     expect(runtime.reconcile).not.toHaveBeenCalled();
   });
 });

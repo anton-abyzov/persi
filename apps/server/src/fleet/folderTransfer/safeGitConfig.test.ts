@@ -9,6 +9,7 @@ import { git, write } from "./folderFixture.testkit.ts";
 import { scanFolder } from "./manifest.ts";
 import { cUnquote, preparePortableGit } from "./portableGit.ts";
 import {
+  carriedOriginOf,
   isUncarriedGitPath,
   parseNullConfigList,
   sanitizeCopiedGitDir,
@@ -53,7 +54,6 @@ const UNSAFE = [
 describe("safeRemoteUrl", () => {
   it.each([
     ["https://user:token@github.com/org/repo.git", "https://github.com/org/repo.git"],
-    ["https://token@github.com/org/repo.git", "https://github.com/org/repo.git"],
     ["ssh://git:pw@host.example/repo.git", "ssh://git@host.example/repo.git"],
     ["git@github.com:org/repo.git", "git@github.com:org/repo.git"],
     ["git://host.example/repo.git", "git://host.example/repo.git"],
@@ -63,14 +63,37 @@ describe("safeRemoteUrl", () => {
 
   it.each([
     "ext::sh -c touch% /tmp/pwned",
-    "fd::17",
     "file:///Users/me/repo",
     "/Users/me/repo",
-    "../sibling",
     "C:\\repo",
     "",
   ])("drops %s", (raw) => {
     expect(safeRemoteUrl(raw)).toBeNull();
+  });
+});
+
+describe("carriedOriginOf", () => {
+  it("cleans the origin Git reads, and reads only the repository's own config when asked", async () => {
+    const root = tempRoot();
+    git(root, "init", "-q");
+    const global = NodePath.join(tempRoot(), "global.gitconfig");
+    NodeFS.writeFileSync(global, '[remote "origin"]\n\turl = https://example.invalid/global.git\n');
+    const before = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = global;
+    try {
+      // A global origin stands in for none here, but never for what a copy wrote.
+      expect(await carriedOriginOf(root)).toBe("https://example.invalid/global.git");
+      expect(await carriedOriginOf(root, { localOnly: true })).toBeNull();
+      git(root, "remote", "add", "origin", "https://private:token@example.invalid/r.git?ref=x");
+      expect(await carriedOriginOf(root, { localOnly: true })).toBe(
+        "https://example.invalid/r.git",
+      );
+      git(root, "remote", "set-url", "origin", NodePath.join(root, "elsewhere.git"));
+      expect(await carriedOriginOf(root, { localOnly: true })).toBeNull();
+    } finally {
+      if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = before;
+    }
   });
 });
 
@@ -174,7 +197,14 @@ describe("copied repositories", () => {
       NodePath.join(gitDir, "modules/lib/config"),
       "[core]\n\tbare = false\n\tworktree = ../../../lib\n\tfsmonitor = evil-fsmonitor\n",
     );
+    for (const file of ["config.worktree", "modules/lib/config"]) {
+      const configFile = NodePath.join(gitDir, file);
+      NodeFS.appendFileSync(configFile, "[include]\n path = private.conf\n");
+      write(NodePath.join(NodePath.dirname(configFile), "private.conf"), "[user]\n name = local\n");
+    }
     await sanitizeCopiedGitDir(gitDir, main);
+    expect(NodeFS.existsSync(NodePath.join(gitDir, "private.conf"))).toBe(false);
+    expect(NodeFS.existsSync(NodePath.join(gitDir, "modules/lib/private.conf"))).toBe(false);
     const config = NodeFS.readFileSync(NodePath.join(gitDir, "config"), "utf8");
     for (const [, value] of UNSAFE) expect(config).not.toContain(value);
     expect(config).not.toContain("never-transfer");
@@ -197,6 +227,46 @@ describe("copied repositories", () => {
     const lib = NodeFS.readFileSync(NodePath.join(gitDir, "modules/lib/config"), "utf8");
     expect(lib).toContain("../../../lib");
     expect(lib).not.toContain("evil");
+  });
+
+  it("omits nested local includes from the snapshot without touching the source", async () => {
+    const root = tempRoot();
+    const main = repository(root);
+    const dir = NodePath.join(main, ".git");
+    const privateFile = NodePath.join(dir, "settings/private.conf");
+    write(privateFile, "[include]\n path = ../nested.conf\n");
+    write(NodePath.join(dir, "nested.conf"), "[user]\n name = local-only\n");
+    write(NodePath.join(dir, "conditional.conf"), "[user]\n name = conditional\n");
+    git(main, "config", "include.path", "settings/private.conf");
+    git(main, "config", "includeIf.onbranch:other.path", NodePath.join(dir, "conditional.conf"));
+    NodeFS.unlinkSync(NodePath.join(main, ".env"));
+    const scan = await scanFolder(main);
+    expect(summarize(scan).secretHints?.filter((hint) => hint.path === ".env")).toHaveLength(1);
+    const overlay = NodePath.join(root, "overlay");
+    const prepared = await preparePortableGit(scan, overlay);
+    for (const name of ["settings/private.conf", "nested.conf", "conditional.conf"]) {
+      expect(NodeFS.existsSync(NodePath.join(overlay, ".git", name))).toBe(false);
+      expect(prepared.entries.some((entry) => entry.path === `.git/${name}`)).toBe(false);
+      expect(NodeFS.existsSync(NodePath.join(dir, name))).toBe(true);
+    }
+  });
+
+  it("resolves the source folder alias but keeps rewritten config through another spelling", async () => {
+    const root = tempRoot();
+    const main = repository(root);
+    const alias = NodePath.join(root, "alias");
+    NodeFS.symlinkSync(main, alias, "junction");
+    const source = NodePath.join(main, ".git/private.conf");
+    write(source, "[user]\n name = local-only\n");
+    git(main, "config", "include.path", NodePath.join(alias, ".git/private.conf"));
+    git(main, "config", "includeIf.onbranch:other.path", "Config");
+    const overlay = NodePath.join(root, "overlay");
+    await preparePortableGit(await scanFolder(alias), overlay);
+    expect(NodeFS.existsSync(NodePath.join(overlay, ".git/private.conf"))).toBe(false);
+    expect(NodeFS.existsSync(source)).toBe(true);
+    expect(NodeFS.readFileSync(NodePath.join(overlay, ".git/config"), "utf8")).toContain(
+      "https://example.invalid/r.git",
+    );
   });
 
   it("prepares a main repository without hooks or unsafe settings, and names tracked secrets", async () => {

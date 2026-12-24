@@ -17,5 +17,19 @@ export const providerSignInZh: PhraseCatalog = {
     "跳过会让此提供方留在 {environmentLabel} 上但不登录。在设置 > 提供方 中登录之前，它无法在那里运行会话。",
   "Installed on {environmentLabel}. Google refused this account for Gemini CLI.":
     "已安装在 {environmentLabel}。Google 拒绝此账号使用 Gemini CLI。",
+  "Google accepted the sign-in, but no longer serves Gemini CLI on personal Google accounts (free, Google AI Pro or Ultra). Sign in with a Gemini API key, Vertex AI, or a Gemini Code Assist Standard or Enterprise licence.":
+    "Google 已接受登录，但 Gemini CLI 不再支持个人 Google 账号（免费版、Google AI Pro 或 Ultra）。请使用 Gemini API 密钥、Vertex AI 或 Gemini Code Assist Standard 或 Enterprise 许可证登录。",
   "Use an API key": "使用 API 密钥",
+  "The check did not finish. Try again in a moment.": "检查未完成。请稍后重试。",
+  "Check status": "检查状态",
+  "Could not check the sign-in. Try again.": "无法检查登录状态。请重试。",
+  "Checked: signed in.": "已检查：已登录。",
+  "Checked: sign-in failed.": "已检查：登录失败。",
+  "Checked: sign-in could not be verified.": "已检查：无法验证登录。",
+  "Checked: not signed in yet.": "已检查：尚未登录。",
+  "Check {account} sign-in": "检查 {account} 登录",
+  "Check sign-in": "检查登录",
+  "Checking your {account} sign-in on {environmentLabel}…":
+    "正在 {environmentLabel} 上检查你的 {account} 登录…",
+  "Checking the sign-in on {environmentLabel}…": "正在 {environmentLabel} 上检查登录…",
 };

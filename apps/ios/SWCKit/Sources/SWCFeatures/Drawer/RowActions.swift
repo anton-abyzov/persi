@@ -22,7 +22,7 @@ struct ThreadRowActions: ViewModifier {
         .tint(Color.weave.iris)
       }
       .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-        Button { perform(thread.isResolved ? .unresolve : .resolve) } label: {
+        Button { perform(thread.resolveAction) } label: {
           Label(thread.isResolved ? "Reopen" : "Resolve", systemImage: thread.isResolved ? "arrow.uturn.backward.circle.fill" : "checkmark.circle.fill")
             .labelStyle(.iconOnly)
         }
@@ -40,7 +40,7 @@ struct ThreadRowActions: ViewModifier {
         }
         Button("Mark unread", systemImage: "envelope.badge") { perform(.markUnread) }
         Button(thread.isResolved ? "Reopen" : "Resolve", systemImage: thread.isResolved ? "arrow.uturn.backward.circle" : "checkmark.circle") {
-          perform(thread.isResolved ? .unresolve : .resolve)
+          perform(thread.resolveAction)
         }
         Divider()
         Button("Copy ID", systemImage: "doc.on.doc") {
@@ -54,6 +54,7 @@ struct ThreadRowActions: ViewModifier {
     Task {
       do {
         try await model.engine.perform(action, on: thread.ref)
+        if action == .resolve { model.clearDeliveredNotifications(for: .thread(thread.ref)) }
         switch action {
         case .markUnread: router.toast = WeaveToastMessage("Marked unread", kind: .info, systemImage: "envelope.badge")
         case .resolve: router.toast = WeaveToastMessage("Resolved", kind: .pass)
@@ -94,7 +95,7 @@ struct ProjectRowActions: ViewModifier {
         Button("Rename or change icon…", systemImage: "pencil") { router.sheet = .projectSettings(project.ref) }
       } preview: {
         HStack(spacing: WeaveSpacing.s3) {
-          ProjectAvatar(icon: project.icon.avatarIcon, title: project.title, size: 44)
+          ProjectAvatar(icon: project.avatarIcon, title: project.title, size: 44)
           VStack(alignment: .leading, spacing: 2) {
             Text(project.title)
               .font(.weave(.headline, weight: .semibold))

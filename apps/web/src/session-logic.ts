@@ -320,6 +320,29 @@ export function hasActionableProposedPlan(plan: LatestProposedPlanState | null):
   return plan?.status === "active";
 }
 
+/**
+ * Notices that are no alert: the finish action's opened, merged and auto-merge ones, project
+ * folders that are only behind origin, and a saved voice conversation (1795).
+ */
+const CALM_NOTICE =
+  /:signal:(?:finish-(?:opened|merged|auto-merge)|repositories-behind|voice-transcript-[0-9a-f]+)$/;
+
+/** A blocked finish notice the server rewrote once its pull requests opened (1926). */
+const RESOLVED_NOTICE = /^Resolved: /;
+
+/**
+ * A system notice's row text: its first paragraph (for a blocked finish notice, the cause and
+ * its Fix line). Branch, worktree and the provider's own words follow a blank line and are for
+ * the inspector, which shows the whole message.
+ */
+function systemNoticeLabel(message: string): string {
+  const paragraph = message
+    .trim()
+    .split(/\n\s*\n/, 1)[0]
+    ?.trim();
+  return paragraph === undefined || paragraph === "" ? message : paragraph;
+}
+
 const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"]["type"]>([
   "fork",
   "handoff",
@@ -526,8 +549,10 @@ function projectedWorkEntry(row: OrchestrationV2ProjectedTurnItem): WorkLogEntry
     case "system_notice":
       return {
         ...common,
-        label: item.message,
-        sourceActivityKind: "runtime.warning",
+        label: systemNoticeLabel(item.message),
+        ...(CALM_NOTICE.test(item.id) || RESOLVED_NOTICE.test(item.message)
+          ? {}
+          : { sourceActivityKind: "runtime.warning" }),
       };
     case "error": {
       const presentation = providerErrorPresentation(item);
@@ -999,20 +1024,24 @@ function reuseTimelineEntries(
     OrchestrationV2ProjectedTurnItem,
     OrchestrationV2ProjectedTurnItem
   >();
-  for (const [index, previousItem] of before.visibleTurnItems.entries()) {
+  // Avoid allocating an iterator pair per history item on each text delta.
+  for (let index = 0; index < before.visibleTurnItems.length; index++) {
+    const previousItem = before.visibleTurnItems[index]!;
     const item = input.visibleTurnItems[index]!;
     if (item === previousItem) continue;
     if (!isStreamingTurnItemTextUpdate(previousItem, item)) return null;
     replacements.set(previousItem, item);
   }
   if (replacements.size === 0 && !appended) return previous.entries;
-  const entries = previous.entries.map((entry): TimelineEntry => {
+  const entries = previous.entries.slice();
+  for (let index = 0; index < entries.length && replacements.size > 0; index++) {
+    const entry = entries[index]!;
     const row =
       entry.kind === "message" && entry.projectedItem !== undefined
         ? replacements.get(entry.projectedItem)
         : undefined;
-    if (entry.kind !== "message" || row?.item.type !== "assistant_message") return entry;
-    return {
+    if (entry.kind !== "message" || row?.item.type !== "assistant_message") continue;
+    entries[index] = {
       ...entry,
       projectedItem: row,
       message: {
@@ -1021,7 +1050,7 @@ function reuseTimelineEntries(
         updatedAt: DateTime.formatIso(row.item.updatedAt),
       },
     };
-  });
+  }
   if (appended) {
     entries.push(
       ...deriveTimelineEntriesFromVisibleTurnItems({

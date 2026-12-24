@@ -1,3 +1,7 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- run Copilot's own enable command on this machine.
+import * as NodeChildProcess from "node:child_process";
+import { resolveSpawnCommand } from "@specweave-studio/shared/shell";
+import { geminiWorkspaceTrust } from "../../provider/acp/GeminiWorkspaceTrust.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -7,7 +11,8 @@ import {
   type NativeConnectionApplyInput,
   NativeConnectionsError,
   type NativeConnectionsSnapshot,
-  type NativeOtherTool,
+  type NativeListedTool,
+  type NativeListedToolInventory,
   type NativeOtherToolInventory,
   type NativePlugin,
 } from "@specweave-studio/contracts";
@@ -19,7 +24,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { parse } from "smol-toml";
+import { endpointMatch } from "./McpEndpoint.ts";
 import { ServerConfig } from "../../config.ts";
+import { parseJson, stringifyJson } from "../../json.ts";
 import {
   codexPluginName,
   codexPluginProvides,
@@ -46,7 +53,9 @@ export class NativeConnectionPaths extends Context.Service<
     readonly claudeSettings: string;
     /** Other AI tools' user files. */
     readonly otherTools: ReadonlyArray<OtherToolFile>;
-    /** SpecWithCode's state folder: turned-off entries and change backups. Absent, edits keep no backup. */
+    readonly environment?: Readonly<NodeJS.ProcessEnv>;
+    readonly enableCopilot?: (name: string) => Effect.Effect<boolean>;
+    /** Persi's state folder: turned-off entries and change backups. Absent, edits keep no backup. */
     readonly stateDir?: string;
     /** Shown as `~` in change previews. */
     readonly home?: string;
@@ -70,6 +79,8 @@ const object = (v: unknown): ObjectValue => (isObject(v) ? v : {});
 const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_ENTRIES = 200;
 const MAX_BACKUPS = 20;
+/** A backup holds every changed file twice, before and after, so it outgrows one file's limit. */
+const MAX_BACKUP_BYTES = 32 * MAX_BYTES;
 const PARKED_FILE = NodePath.join("connections", "parked.json");
 const digest = (name: string) =>
   NodeCrypto.createHash("sha256").update(name).digest("hex").slice(0, 24);
@@ -87,7 +98,8 @@ const strings = (v: unknown): string[] =>
 const text = (v: unknown) => typeof v === "string" && v.trim().length > 0;
 
 export interface OtherToolFile {
-  readonly tool: NativeOtherTool;
+  readonly legacyPath?: string;
+  readonly tool: NativeListedTool;
   readonly path: string;
 }
 
@@ -125,11 +137,16 @@ export function otherToolFiles(
     { tool: "cursor", path: path.join(home, ".cursor", "mcp.json") },
     { tool: "opencode", path: path.join(xdg, "opencode", "opencode.json") },
     { tool: "windsurf", path: path.join(home, ".codeium", "windsurf", "mcp_config.json") },
+    {
+      tool: "antigravity",
+      path: path.join(home, ".gemini", "config", "mcp_config.json"),
+      legacyPath: path.join(home, ".gemini", "antigravity", "mcp_config.json"),
+    },
   ];
 }
 
 /** The server table of another tool's configuration. OpenCode keys it `mcp`. */
-export const otherToolServers = (tool: NativeOtherTool, data: ObjectValue): unknown =>
+export const otherToolServers = (tool: NativeListedTool, data: ObjectValue): unknown =>
   tool === "opencode" ? data.mcp : data.mcpServers;
 
 /**
@@ -138,12 +155,13 @@ export const otherToolServers = (tool: NativeOtherTool, data: ObjectValue): unkn
  * `httpUrl` or Windsurf's `serverUrl`.
  */
 export function otherToolDeclaration(value: unknown): {
+  readonly endpointId?: string;
   readonly transport: "stdio" | "http" | "sse" | "unknown";
   readonly state: "configured" | "disabled" | "invalid";
 } {
   if (!isObject(value)) return { transport: "unknown", state: "invalid" };
   const command = text(value.command) || (Array.isArray(value.command) && text(value.command[0]));
-  const url = text(value.url) || text(value.httpUrl) || text(value.serverUrl);
+  const url = [value.url, value.httpUrl, value.serverUrl].find(text);
   const transport =
     command && !url
       ? "stdio"
@@ -155,6 +173,7 @@ export function otherToolDeclaration(value: unknown): {
   if (transport === "unknown") return { transport, state: "invalid" };
   return {
     transport,
+    ...endpointMatch(url),
     state: value.enabled === false || value.disabled === true ? "disabled" : "configured",
   };
 }
@@ -254,29 +273,32 @@ type ConfigRecord = { readonly path: string; readonly mode: number; readonly tex
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* NativeConnectionPaths;
+  const antigravity = paths.otherTools.find((item) => item.tool === "antigravity");
   type Status = Source["status"];
   // Open regular files only, cap reads even if the file grows after stat, close every handle.
-  const bounded = (path: string, toml = false) =>
+  const bounded = (path: string, toml = false, limit = MAX_BYTES) =>
     Effect.scoped(
       Effect.gen(function* () {
         const none = (status: Status) => ({ status, data: {} as ObjectValue });
         const info = yield* fs.stat(path);
         if (info.type !== "File") return none("unreadable");
-        if (Number(info.size) > MAX_BYTES) return none("too_large");
+        if (Number(info.size) > limit) return none("too_large");
         const handle = yield* fs.open(path, { flag: "r" });
         const chunks: Uint8Array[] = [];
         let length = 0;
-        while (length <= MAX_BYTES) {
-          const part = yield* handle.readAlloc(Math.min(65536, MAX_BYTES + 1 - length));
+        while (length <= limit) {
+          const part = yield* handle.readAlloc(Math.min(65536, limit + 1 - length));
           if (Option.isNone(part) || part.value.length === 0) break;
           length += part.value.length;
           chunks.push(part.value);
         }
-        if (length > MAX_BYTES) return none("too_large");
+        if (length > limit) return none("too_large");
         let data: unknown;
         try {
           const text = Buffer.concat(chunks).toString("utf8");
-          data = toml ? parse(text) : JSON.parse(text);
+          if ((path === antigravity?.path || path === antigravity?.legacyPath) && !text.trim())
+            return none("read");
+          data = toml ? parse(text) : parseJson(text);
         } catch {
           return none("invalid");
         }
@@ -379,6 +401,29 @@ const make = Effect.gen(function* () {
       }
       return result;
     });
+  const copilot = paths.otherTools.find((item) => item.tool === "copilot");
+  const copilotSettings = copilot && NodePath.join(NodePath.dirname(copilot.path), "settings.json");
+  const disabledCopilot = () =>
+    copilotSettings
+      ? bounded(copilotSettings).pipe(
+          Effect.map(({ data }) => new Set(strings(data.disabledMcpServers))),
+        )
+      : Effect.succeed(new Set<string>());
+  const geminiNotice = (settings: ObjectValue, root?: string) =>
+    Effect.gen(function* () {
+      const env: Readonly<NodeJS.ProcessEnv> = paths.environment ?? { HOME: paths.home };
+      if (env.GEMINI_RESTRICTED_MODE === "true" || env.GEMINI_CLI_TRUST_WORKSPACE === "false")
+        return root ? ("untrusted" as const) : ("conditional" as const);
+      if (
+        env.GEMINI_CLI_TRUST_WORKSPACE === "true" ||
+        object(object(settings.security).folderTrust).enabled === false
+      )
+        return undefined;
+      if (!root) return "conditional" as const;
+      const trust = yield* geminiWorkspaceTrust(fs, root, env);
+      if (trust === "trusted") return undefined;
+      return trust === "unknown" ? ("conditional" as const) : ("untrusted" as const);
+    });
   const read = (workspaceRoot?: string) =>
     Effect.gen(function* () {
       const sources: Source[] = [];
@@ -454,6 +499,7 @@ const make = Effect.gen(function* () {
             sourceId,
             scope,
             transport,
+            ...(valid && url ? endpointMatch(config.url) : {}),
             state: !valid ? "invalid" : config.enabled === false ? "disabled" : "configured",
             shadowed: false,
             ...(scope === "user" && valid && plain
@@ -478,7 +524,7 @@ const make = Effect.gen(function* () {
       const userCodex = add(codex.mcp_servers, "codex", "codex-user", "user", {}, codex);
       const claude = yield* file(paths.claudeFile, "claude-user", "claude", "user");
       add(claude.mcpServers, "claude", "claude-user", "user");
-      // Entries SpecWithCode turned off in tools without an off switch.
+      // Entries Persi turned off in tools without an off switch.
       const parked =
         paths.stateDir === undefined
           ? []
@@ -733,19 +779,37 @@ const make = Effect.gen(function* () {
         { id: "claude-plugins", provider: "claude", scope: "user", status: pluginStatus.claude },
       );
       const otherTools: NativeOtherToolInventory[] = [];
-      for (const { tool, path } of paths.otherTools) {
+      // Older clients reject a tool name they do not know, so newer tools go in their own key.
+      const moreTools: NativeListedToolInventory[] = [];
+      const disabled = yield* disabledCopilot();
+      for (const { tool, path, legacyPath } of paths.otherTools) {
         const config = yield* bounded(path);
-        const servers = object(otherToolServers(tool, config.data));
+        const current = object(otherToolServers(tool, config.data));
+        const legacy = legacyPath ? yield* bounded(legacyPath) : undefined;
+        const servers = legacy ? { ...object(legacy.data.mcpServers), ...current } : current;
+        const geminiTrust =
+          tool === "gemini" ? yield* geminiNotice(config.data, workspaceRoot) : undefined;
         const names = Object.keys(servers);
         if (names.length > MAX_ENTRIES) truncated = true;
-        otherTools.push({
+        const inventory: NativeListedToolInventory[] =
+          tool === "antigravity" ? moreTools : (otherTools as NativeListedToolInventory[]);
+        inventory.push({
           tool,
-          status: config.status,
+          status:
+            legacy &&
+            (config.status === "missing" ||
+              (config.status === "read" && legacy.status !== "missing"))
+              ? legacy.status
+              : config.status,
           connections: [
             ...names.slice(0, MAX_ENTRIES).map((name) => ({
-              id: `${tool}:${digest(name)}`,
+              id: `${legacy && !Object.hasOwn(current, name) ? "antigravity-legacy" : tool}:${digest(name)}`,
               name: safeName(name),
               ...otherToolDeclaration(servers[name]),
+              ...(tool === "copilot" && disabled.has(name)
+                ? { state: "disabled" as const, copilotDisabled: true }
+                : {}),
+              ...(geminiTrust ? { geminiTrust } : {}),
               ...(toolDeclaration(tool, servers[name]) !== null ? { portable: true } : {}),
             })),
             ...parked
@@ -755,7 +819,7 @@ const make = Effect.gen(function* () {
                 return {
                   id: parkedId(tool, digest(e.name)),
                   name: safeName(e.name),
-                  transport: declared.transport,
+                  ...declared,
                   state:
                     declared.state === "invalid" ? ("invalid" as const) : ("disabled" as const),
                   parked: true,
@@ -792,19 +856,42 @@ const make = Effect.gen(function* () {
         runtime: "unverified" as const,
         otherTools,
         plugins,
+        moreTools,
       };
     });
   const failure = (code: NativeConnectionsError["code"]) => new NativeConnectionsError({ code });
   /** The real file behind a possibly symlinked config, its text and mode; null when absent. */
   const readConfig = (path: string) =>
     Effect.gen(function* () {
-      if (!(yield* fs.exists(path))) return null;
+      if (!(yield* fs.exists(path))) {
+        // A link to a file that is not there reads as absent; writing would replace the link.
+        const link = yield* Effect.result(fs.readLink(path));
+        return link._tag === "Success" ? yield* failure("write_failed") : null;
+      }
       const real = yield* fs.realPath(path);
       const info = yield* fs.stat(real);
       if (info.type !== "File" || Number(info.size) > MAX_BYTES)
         return yield* failure("write_failed");
       return { path: real, mode: info.mode & 0o777, text: yield* fs.readFileString(real) };
     }).pipe(Effect.catchTags({ PlatformError: () => Effect.fail(failure("unavailable")) }));
+  /**
+   * Where a file that does not exist yet would land: its nearest folder that exists, as the
+   * real folder it is, then the parts still to create. A link moved anywhere above changes it.
+   */
+  const realTarget = (path: string) =>
+    Effect.gen(function* () {
+      const rest: string[] = [];
+      let folder = path;
+      for (;;) {
+        const parent = NodePath.dirname(folder);
+        // Not even the root resolves, as on a drive that is gone: nothing can be promised.
+        if (parent === folder) return yield* failure("unavailable");
+        rest.unshift(NodePath.basename(folder));
+        folder = parent;
+        const real = yield* Effect.result(fs.realPath(folder));
+        if (real._tag === "Success") return NodePath.join(real.success, ...rest);
+      }
+    });
   /** Replace the file only if nobody wrote it since it was read; the rename keeps readers whole. */
   const writeConfig = (
     path: string,
@@ -857,7 +944,10 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const written: PlannedFile[] = [];
       for (const change of planned) {
-        if (paths.stateDir && change.path.startsWith(paths.stateDir))
+        if (
+          (paths.stateDir && change.path.startsWith(paths.stateDir)) ||
+          change.path === antigravity?.path
+        )
           yield* ensureDir(NodePath.dirname(change.path));
         const result = yield* Effect.result(
           writeConfig(change.path, records.get(change.path) ?? null, change.after),
@@ -891,7 +981,7 @@ const make = Effect.gen(function* () {
       if (!paths.stateDir || !/^\d{13}-[0-9a-f]{8}$/.test(changeId))
         return yield* failure("undo_unavailable");
       const backupPath = NodePath.join(backupsDir(), `${changeId}.json`);
-      const backup = yield* bounded(backupPath);
+      const backup = yield* bounded(backupPath, false, MAX_BACKUP_BYTES);
       const files = Array.isArray(backup.data.files) ? backup.data.files.filter(isObject) : [];
       if (backup.status !== "read" || files.length === 0) return yield* failure("undo_unavailable");
       const changes = files.flatMap((f) =>
@@ -931,9 +1021,42 @@ const make = Effect.gen(function* () {
         },
       };
     });
+  // Copilot owns this switch. Bind the preview to both the declaration and
+  // its current settings and confirm the result from disk, never from CLI output.
+  const enableCopilot = (input: NativeConnectionApplyInput) =>
+    Effect.gen(function* () {
+      if (!copilot || !copilotSettings || !paths.enableCopilot)
+        return yield* failure("unsupported");
+      const config = yield* bounded(copilot.path);
+      const settings = yield* bounded(copilotSettings);
+      const name = Object.keys(object(config.data.mcpServers)).find(
+        (key) => "copilot:" + digest(key) === input.connectionId,
+      );
+      if (!name || !strings(settings.data.disabledMcpServers).includes(name))
+        return yield* failure("changed");
+      if (name !== safeName(name) || !/^[a-zA-Z][a-zA-Z0-9_. -]*$/.test(name))
+        return yield* failure("unsupported");
+      const review = digest(stringifyJson([name, config.data, settings.data]));
+      const files = [
+        {
+          tool: "Copilot CLI",
+          path: display(copilotSettings),
+          lines: ["copilot mcp enable " + stringifyJson(name)],
+        },
+      ];
+      if (input.preview) return { ...(yield* read()), change: { preview: true, files, review } };
+      if (input.review !== review) return yield* failure("changed");
+      if (!(yield* paths.enableCopilot(name))) return yield* failure("write_failed");
+      const after = yield* bounded(copilotSettings);
+      if (after.status !== "read" || strings(after.data.disabledMcpServers).includes(name))
+        return yield* failure("write_failed");
+      return { ...(yield* read()), change: { preview: false, files } };
+    });
   const apply = (input: NativeConnectionApplyInput) =>
     Effect.gen(function* () {
       if (input.action === "undo") return yield* undo(input.changeId ?? "");
+      if (input.action === "enable" && input.connectionId?.startsWith("copilot:"))
+        return yield* enableCopilot(input);
       const codexPath = NodePath.join(paths.codexHome, "config.toml");
       const records = new Map<string, ConfigRecord>();
       const tools: Partial<Record<(typeof EDITABLE_TOOLS)[number], FileState>> = {};
@@ -946,6 +1069,12 @@ const make = Effect.gen(function* () {
         const { record, file } = yield* state(path);
         records.set(path, record);
         tools[tool] = file;
+      }
+      const legacy = antigravity?.legacyPath ? yield* state(antigravity.legacyPath) : undefined;
+      if (legacy) {
+        records.set(legacy.file.path, legacy.record);
+        if (legacy.record && tools.antigravity)
+          tools.antigravity = { ...tools.antigravity, creatable: true };
       }
       const settings = yield* state(paths.claudeSettings);
       records.set(paths.claudeSettings, settings.record);
@@ -971,6 +1100,7 @@ const make = Effect.gen(function* () {
       const planned = plan(input, {
         tools,
         claudeSettings: settings.file,
+        ...(legacy ? { legacyAntigravity: legacy.file } : {}),
         parked,
         digest,
         codexPluginSkills,
@@ -981,7 +1111,42 @@ const make = Effect.gen(function* () {
         path: display(f.path),
         lines: [...f.lines],
       }));
-      if (input.preview) return { ...(yield* read()), change: { preview: true, files: summary } };
+      // What a review showed: the real files, their text then and the text to write. A save that
+      // carries it is refused when any of the three differs, so nothing unreviewed is written.
+      // A text the tool's own file limit would refuse to read back could never be undone.
+      if (planned.files.some((file) => Buffer.byteLength(file.after) > MAX_BYTES))
+        return yield* failure("write_failed");
+      const reviewHash = NodeCrypto.createHash("sha256");
+      for (const file of planned.files) {
+        // A file that does not exist yet is named by its real folder, so a folder that now
+        // points somewhere else is a different file.
+        const target = records.get(file.path)?.path ?? (yield* realTarget(file.path));
+        // Each part goes in with its length, so no two lists of parts hash alike.
+        for (const part of [target, file.before, file.after])
+          reviewHash.update(part === null ? "-;" : `${part.length}:${part};`);
+      }
+      const review = reviewHash.digest("hex").slice(0, 40);
+      if (input.preview) {
+        const adding = input.action === "add" ? input.tools : undefined;
+        const geminiTrust =
+          adding?.includes("gemini") && tools.gemini
+            ? yield* geminiNotice((yield* bounded(tools.gemini.path)).data)
+            : undefined;
+        return {
+          ...(yield* read()),
+          change: {
+            preview: true,
+            files: summary,
+            ...(adding?.includes("copilot") && (yield* disabledCopilot()).has(input.name ?? "")
+              ? { copilotDisabled: true }
+              : {}),
+            ...(geminiTrust ? { geminiTrust } : {}),
+            review,
+            ...(input.action === "add" ? endpointMatch(input.server?.url) : {}),
+          },
+        };
+      }
+      if (input.review !== undefined && input.review !== review) return yield* failure("changed");
       let id: string | undefined;
       if (paths.stateDir) {
         // The backup holds the full texts, secrets included, so it stays owner-only.
@@ -1037,6 +1202,31 @@ export const layerHost = layer.pipe(
             "settings.json",
           ),
           otherTools: otherToolFiles(home, platform, environment),
+          environment,
+          enableCopilot: (name: string) =>
+            Effect.gen(function* () {
+              const spawn = yield* resolveSpawnCommand("copilot", ["mcp", "enable", name], {
+                env: environment,
+                bypassNpmShim: true,
+              });
+              return yield* Effect.promise(
+                () =>
+                  new Promise<boolean>((resolve) => {
+                    NodeChildProcess.execFile(
+                      spawn.command,
+                      [...spawn.args],
+                      {
+                        cwd: home,
+                        env: environment,
+                        shell: spawn.shell,
+                        windowsHide: true,
+                        timeout: 30_000,
+                      },
+                      (error) => resolve(!error),
+                    );
+                  }),
+              );
+            }),
           ...(Option.isSome(config) ? { stateDir: config.value.stateDir } : {}),
           home,
         };

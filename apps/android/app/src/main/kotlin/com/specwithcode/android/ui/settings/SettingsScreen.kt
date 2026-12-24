@@ -42,9 +42,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.outlined.Info
+import com.specwithcode.android.ui.components.DetailRow
 import com.specwithcode.android.ui.components.GroupedCard
-import com.specwithcode.android.ui.components.StatusDot
-import com.specwithcode.android.ui.components.tone
+import com.specwithcode.android.ui.machines.AddMachineRow
+import com.specwithcode.android.ui.machines.MachineListRow
+import com.specwithcode.android.ui.machines.addMachineTitle
+import com.specwithcode.sync.statusLabel
+import java.time.Instant
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
@@ -64,7 +72,30 @@ data class SettingsUi(
     val machines: List<MachineSummary>,
     val versionName: String,
     val versionCode: Int,
+    /** Persi is set up in this build and this is not sample data: rows say "Add a device or machine". */
+    val connectConfigured: Boolean = false,
+    /** "Pixel 9 · Android 15", for About's This phone row. */
+    val thisPhone: String? = null,
 )
+
+/** About's footer: with Persi, the account finds the computers; without it, the phone talks to them directly. */
+internal fun aboutFooter(connectConfigured: Boolean): String = if (connectConfigured) {
+    "Persi signs you in and finds your computers. Your threads travel over an encrypted connection to your computer, " +
+        "which passes your messages to the AI tools you set up on it."
+} else {
+    "Your phone talks straight to the machines you pair. They pass your messages to the AI tools you set up on them."
+}
+
+/** "Google Pixel 9 · Android 15": the maker and model, without the maker twice, and the Android version. */
+fun thisPhoneSummary(manufacturer: String?, model: String?, apiLevel: Int): String {
+    val name = listOfNotNull(manufacturer?.replaceFirstChar { it.uppercase() }, model)
+        .filter { it.isNotBlank() }
+        .distinct()
+        .let { parts -> if (parts.size == 2 && parts[1].startsWith(parts[0], ignoreCase = true)) listOf(parts[1]) else parts }
+        .joinToString(" ")
+        .ifBlank { "Android phone" }
+    return "$name · ${com.specwithcode.sync.ConnectPhone.androidVersionName(apiLevel)}"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,19 +107,29 @@ fun SettingsScreen(
     onTimelineDetail: (TimelineDetail) -> Unit = {},
     onSampleData: (Boolean) -> Unit,
     onMachines: () -> Unit,
-    onRemoveMachine: (String) -> Unit,
     onLicenses: () -> Unit,
-    onSignOut: () -> Unit,
+    /** Opens one machine's page. */
+    onOpenMachine: (String) -> Unit = {},
+    /** The Machines card's last row: "Add a device or machine" with Persi, else "Pair a machine". */
+    onAddMachine: () -> Unit = onMachines,
+    /** Cards after Machines: machine defaults and team rules. */
+    machineCards: @Composable () -> Unit = {},
+    /** Persi's Account card (sign in when signed out) and, signed in, Your phones; first, as on the iPhone. */
+    connectSection: @Composable () -> Unit = {},
+    /** This phone's own settings after Conversations: dictation language and its name on computers. */
+    phoneSection: @Composable () -> Unit = {},
+    /** Appearance > "Coordinator beside threads"; null hides the row. */
+    coordinatorBeside: Boolean? = null,
+    onCoordinatorBeside: (Boolean) -> Unit = {},
 ) {
     val uriHandler = LocalUriHandler.current
-    var removing by remember { mutableStateOf<MachineSummary?>(null) }
-    var signingOut by remember { mutableStateOf(false) }
+    var leavingSample by remember { mutableStateOf(false) }
     Scaffold(
         containerColor = Weave.colors.canvas,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Weave.colors.canvas),
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+                navigationIcon = { com.specwithcode.android.ui.home.LeadingWithSidebar { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } } },
                 title = { Text("Settings") },
             )
         },
@@ -102,6 +143,16 @@ fun SettingsScreen(
                 .testTag("settings.screen"),
             verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s6),
         ) {
+            connectSection()
+            GroupedCard(title = "Machines", modifier = Modifier.testTag("settings.machinesCard")) {
+                val now = Instant.now()
+                for (machine in ui.machines) {
+                    MachineListRow(machine, machine.statusLabel(now), "settings.machine.${machine.id}") { onOpenMachine(machine.id) }
+                    HorizontalDivider(color = Weave.colors.line, modifier = Modifier.padding(start = 56.dp))
+                }
+                AddMachineRow(addMachineTitle(ui.connectConfigured), Icons.Filled.Add, "settings.machines", onAddMachine)
+            }
+            machineCards()
             GroupedCard(title = "Appearance") {
                 Column(Modifier.selectableGroup()) {
                     AppearancePreference.entries.forEachIndexed { index, option ->
@@ -121,7 +172,17 @@ fun SettingsScreen(
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         Divider()
-                        SwitchRow("Use wallpaper colors", "Off keeps the SpecWithCode colors.", ui.dynamicColor, "settings.dynamicColor", onDynamicColor)
+                        SwitchRow("Use wallpaper colors", "Off keeps the Persi colors.", ui.dynamicColor, "settings.dynamicColor", onDynamicColor)
+                    }
+                    if (coordinatorBeside != null) {
+                        Divider()
+                        SwitchRow(
+                            "Coordinator beside threads",
+                            "On an unfolded phone or a wide window, keep the project's coordinator on the left while a thread is open.",
+                            coordinatorBeside,
+                            "settings.coordinatorBeside",
+                            onCoordinatorBeside,
+                        )
                     }
                 }
             }
@@ -161,34 +222,7 @@ fun SettingsScreen(
                     modifier = Modifier.padding(horizontal = WeaveSpacing.s4).testTag("settings.show.footer"),
                 )
             }
-            GroupedCard(title = "Computers") {
-                if (ui.machines.isEmpty()) {
-                    Text(
-                        "No computers paired.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Weave.colors.muted,
-                        modifier = Modifier.padding(WeaveSpacing.s4),
-                    )
-                }
-                for (machine in ui.machines) {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = WeaveSpacing.s4, end = WeaveSpacing.s2),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        StatusDot(machine.status.tone())
-                        Column(Modifier.weight(1f).padding(start = WeaveSpacing.s3).semantics(mergeDescendants = true) {}) {
-                            Text(machine.displayName, style = MaterialTheme.typography.bodyLarge)
-                            Text(machine.status.label, style = MaterialTheme.typography.bodySmall, color = Weave.colors.muted)
-                        }
-                        TextButton(
-                            onClick = { removing = machine },
-                            modifier = Modifier.heightIn(min = WeaveSize.minTap).testTag("settings.machine.remove.${machine.id}"),
-                        ) { Text("Remove", color = Weave.colors.fail) }
-                    }
-                    Divider()
-                }
-                LinkRow("Manage computers", "settings.machines", onMachines)
-            }
+            phoneSection()
             GroupedCard(title = "Sample data") {
                 SwitchRow(
                     "Show sample data",
@@ -198,65 +232,60 @@ fun SettingsScreen(
                     onSampleData,
                 )
             }
-            GroupedCard(title = "About") {
-                Row(Modifier.fillMaxWidth().heightIn(min = WeaveSize.minTap).padding(horizontal = WeaveSpacing.s4), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Version", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    Text("${ui.versionName} (${ui.versionCode})", style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted, modifier = Modifier.testTag("settings.version"))
+            Column(verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
+                GroupedCard(title = "About") {
+                    ui.thisPhone?.let { phone ->
+                        DetailRow("This phone", icon = Icons.Filled.Smartphone, trailingText = phone, tag = "settings.thisPhone")
+                        Divider()
+                    }
+                    DetailRow("Version", icon = Icons.Outlined.Info, trailingText = "${ui.versionName} (${ui.versionCode})", tag = "settings.version")
+                    Divider()
+                    DetailRow(
+                        "Privacy policy",
+                        subtitle = if (ui.connectConfigured) null else "Nothing goes through a Persi server.",
+                        icon = Icons.Filled.PanTool,
+                        showsChevron = true,
+                        tag = "settings.privacy",
+                    ) { uriHandler.openUri(PRIVACY_POLICY_URL) }
+                    Divider()
+                    LinkRow("Open-source licenses", "settings.licenses", onLicenses)
                 }
-                Divider()
-                LinkRow("Privacy policy", "settings.privacy") { uriHandler.openUri(PRIVACY_POLICY_URL) }
-                Divider()
-                LinkRow("Open-source licenses", "settings.licenses", onLicenses)
+                Text(
+                    aboutFooter(ui.connectConfigured),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Weave.colors.muted,
+                    modifier = Modifier.padding(horizontal = WeaveSpacing.s4).testTag("settings.about.footer"),
+                )
             }
-            if (ui.signedIn || ui.isSample) {
+            if (ui.isSample) {
                 GroupedCard {
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = WeaveSize.minTap)
-                            .clickable(role = Role.Button) { signingOut = true }
+                            .clickable(role = Role.Button) { leavingSample = true }
                             .padding(horizontal = WeaveSpacing.s4)
-                            .testTag("settings.signOut"),
+                            .testTag("settings.sampleData.leave"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(if (ui.signedIn) "Sign out" else "Leave sample data", style = MaterialTheme.typography.bodyLarge, color = Weave.colors.fail)
+                        Text("Leave sample data", style = MaterialTheme.typography.bodyLarge, color = Weave.colors.fail)
                     }
                 }
             }
         }
     }
-    removing?.let { machine ->
+    if (leavingSample) {
         AlertDialog(
-            onDismissRequest = { removing = null },
-            title = { Text("Remove ${machine.displayName}?") },
-            text = { Text("This phone forgets the computer and its sign-in. Nothing changes on the computer.") },
+            onDismissRequest = { leavingSample = false },
+            title = { Text("Leave sample data?") },
+            text = { Text("You go back to your own computers, or to the start to sign in or pair one.") },
             confirmButton = {
-                TextButton(onClick = { onRemoveMachine(machine.id); removing = null }, modifier = Modifier.testTag("settings.machine.remove.confirm")) {
-                    Text("Remove", color = Weave.colors.fail)
+                // Leaves sample data only: a Persi account stays signed in.
+                TextButton(onClick = { leavingSample = false; onSampleData(false) }, modifier = Modifier.testTag("settings.sampleData.leave.confirm")) {
+                    Text("Leave", color = Weave.colors.fail)
                 }
             },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
-        )
-    }
-    if (signingOut) {
-        AlertDialog(
-            onDismissRequest = { signingOut = false },
-            title = { Text(if (ui.signedIn) "Sign out?" else "Leave sample data?") },
-            text = {
-                Text(
-                    if (ui.signedIn) {
-                        "Computers reached through SpecWithCode Connect disconnect until you sign in again. Paired computers stay."
-                    } else {
-                        "You go back to the start, where you can sign in or pair a computer."
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { signingOut = false; onSignOut() }, modifier = Modifier.testTag("settings.signOut.confirm")) {
-                    Text(if (ui.signedIn) "Sign out" else "Leave", color = Weave.colors.fail)
-                }
-            },
-            dismissButton = { TextButton(onClick = { signingOut = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { leavingSample = false }) { Text("Cancel") } },
         )
     }
 }

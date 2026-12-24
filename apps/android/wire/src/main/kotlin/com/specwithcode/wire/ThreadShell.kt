@@ -2,6 +2,7 @@ package com.specwithcode.wire
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.serializer
 import java.time.Instant
@@ -11,7 +12,6 @@ import java.time.Instant
 object LenientLinkedPullRequest : LenientSerializer<LinkedPullRequest>(LinkedPullRequest.serializer())
 object LenientJsonList : LenientSerializer<List<JsonElement>>(serializer())
 object LenientThreadOrigin : LenientSerializer<ThreadOriginSummary>(ThreadOriginSummary.serializer())
-object LenientActiveWork : LenientSerializer<ActiveWork>(ActiveWork.serializer())
 object LenientPlanProgress : LenientSerializer<ThreadPlanProgress>(ThreadPlanProgress.serializer())
 object LenientProviderGoal : LenientSerializer<ProviderGoal>(ProviderGoal.serializer())
 object LenientTitleRegeneration : LenientSerializer<TitleRegeneration>(TitleRegeneration.serializer())
@@ -19,6 +19,13 @@ object LenientRollbackFailure : LenientSerializer<RollbackFailure>(RollbackFailu
 object LenientExecutionState : LenientSerializer<ExecutionState>(ExecutionState.serializer())
 object LenientThreadMoveLink : LenientSerializer<ThreadMoveLink>(ThreadMoveLink.serializer())
 object LossyBackgroundTasks : LossyListSerializer<PendingBackgroundTask>(PendingBackgroundTask.serializer())
+object LenientLifecycleSummary : LenientSerializer<LifecycleSummary>(LifecycleSummary.serializer())
+object LenientPullRequestLinks : LenientSerializer<List<ThreadPullRequestLink>>(LossyPullRequestLinks)
+object LossyPullRequestLinks : LossyListSerializer<ThreadPullRequestLink>(ThreadPullRequestLink.serializer())
+/** Empty when missing or not a list, so a malformed status hint never loses the shell. */
+object LostWorkIds : LenientListSerializer<String>(String.serializer())
+object SentInstant : SentSerializer<Instant>(InstantSerializer)
+object SentActiveWork : SentSerializer<ActiveWork>(ActiveWork.serializer())
 
 /** A thread as the shell stream sends it: enough for lists, badges and routing. */
 @Serializable
@@ -36,8 +43,11 @@ data class ThreadShell(
     val branch: String? = null,
     val worktreePath: String? = null,
     @Serializable(with = LenientLinkedPullRequest::class) val linkedPullRequest: LinkedPullRequest? = null,
-    /** Pull request links with their snapshots, kept raw. */
-    @Serializable(with = LenientJsonList::class) val pullRequests: List<JsonElement>? = null,
+    /**
+     * Pull request links with their snapshots and watches. Null when the server predates them;
+     * a link this build cannot read is dropped.
+     */
+    @Serializable(with = LenientPullRequestLinks::class) val pullRequests: List<ThreadPullRequestLink>? = null,
     @Serializable(with = LenientLinkedPullRequest::class) val branchPullRequest: LinkedPullRequest? = null,
     val lineage: ThreadLineage,
     /** Where the thread was forked from, kept raw. */
@@ -49,13 +59,19 @@ data class ThreadShell(
     val latestRunId: String? = null,
     val latestRunRequestedAt: WireInstant? = null,
     val latestRunStartedAt: WireInstant? = null,
-    val latestRunCompletedAt: WireInstant? = null,
+    /** Null when the server left the key out, which differs from a run still open (a sent null). */
+    @SerialName("latestRunCompletedAt") @Serializable(with = SentInstant::class) val sentLatestRunCompletedAt: Sent<Instant>? = null,
     val activeRunId: String? = null,
     /** When the work of the activity-owning run started. */
     val activityRunStartedAt: WireInstant? = null,
     val activityRunStatus: RunStatus? = null,
-    /** The active run's newest unfinished command, tool or subagent. */
-    @Serializable(with = LenientActiveWork::class) val activeWork: ActiveWork? = null,
+    /**
+     * The active run's newest unfinished command, tool or subagent. Null when the server
+     * predates the field; a sent null means nothing is in flight.
+     */
+    @SerialName("activeWork") @Serializable(with = SentActiveWork::class) val sentActiveWork: Sent<ActiveWork>? = null,
+    /** The running turn's latest provider activity; absent from older servers. Queued messages do not move it. */
+    @Serializable(with = LenientInstant::class) val activeRunActivityAt: Instant? = null,
     val status: ThreadStatus,
     val lastError: String? = null,
     val lastErrorClass: ProviderFailureClass? = null,
@@ -73,6 +89,13 @@ data class ThreadShell(
     @Serializable(with = LossyStringList::class) val providerInstanceHistory: List<String> = emptyList(),
     @Serializable(with = LenientProviderGoal::class) val goal: ProviderGoal? = null,
     val heldQueuedCount: Int? = null,
+    /** Background work the latest run lost to a restart, with no run since; empty when none or from older servers. */
+    @Serializable(with = LostWorkIds::class) val lostBackgroundWork: List<String> = emptyList(),
+    /** A provider-native subagent's own record (`running`, `completed`, ...); absent on other threads and older servers. */
+    @Serializable(with = LenientString::class) val nativeSubagentStatus: String? = null,
+    @Serializable(with = LenientInstant::class) val nativeSubagentCompletedAt: Instant? = null,
+    /** The persisted delivery receipt, summarised; evaluated against the clock on the phone. */
+    @Serializable(with = LenientLifecycleSummary::class) val lifecycleSummary: LifecycleSummary? = null,
     val itemCount: Int = 0,
     val visibleItemCount: Int = 0,
     val createdAt: WireInstant,
@@ -108,6 +131,14 @@ data class ThreadShell(
 ) {
     val isPinned: Boolean get() = pinnedAt != null
     val isArchived: Boolean get() = archivedAt != null
+
+    val latestRunCompletedAt: Instant? get() = sentLatestRunCompletedAt?.value
+
+    val activeWork: ActiveWork? get() = sentActiveWork?.value
+
+    /** The thread this one was forked from at a run, from the raw `forkedFrom`. */
+    val forkedFromRunThreadId: String?
+        get() = forkedFrom?.takeIf { it["type"].stringValue == "run" }?.get("threadId")?.stringValue
 
     /** Resolved by the user or the settlement sweep, and not reopened. */
     val isSettled: Boolean
@@ -238,6 +269,12 @@ data class PendingRuntimeRequestSummary(
     val createdAt: WireInstant,
     /** What an access request card asks for. Older servers leave it out; a summary this build cannot read is dropped. */
     @Serializable(with = LenientPendingAccess::class) val access: PendingAccessSummary? = null,
+    /** When a card an update reopened was first asked. */
+    @Serializable(with = LenientString::class) val reopenedFromAskedAt: String? = null,
+    /** A payment probe that only reports a page it could not read; never a real checkout card. */
+    @Serializable(with = LenientBool::class) val unreadablePage: Boolean? = null,
+    /** Stands in for a pending secret request. */
+    @Serializable(with = LenientBool::class) val secretRequest: Boolean? = null,
 ) {
     /** The pending request is an access request card waiting for an answer. */
     val isAccessRequest: Boolean
@@ -257,6 +294,32 @@ data class ActiveWork(
     val startedAt: WireInstant,
     /** The thread a wait is on. */
     val waitThreadId: String? = null,
+    /** `command`, `tool`, `subagent`, `thread` or `task`; absent from older servers, kept open. */
+    @Serializable(with = LenientString::class) val kind: String? = null,
+) {
+    /**
+     * The step in plain words: "Running a command". The label is a command line or a prompt,
+     * never shown on a row. Mirrors the shared `activeWorkPhrase`: an older machine's fixed
+     * labels still name their kind, and a kind this build does not know falls back to them.
+     */
+    val phrase: String
+        get() = when (kind?.takeIf { it in activeWorkKinds } ?: activeWorkFixedLabels[label]) {
+            "command" -> "Running a command"
+            "subagent" -> "Waiting on a subagent"
+            "thread" -> "Waiting on another thread"
+            "task" -> "Waiting on a delegated task"
+            else -> "Using a tool"
+        }
+}
+
+private val activeWorkKinds = setOf("command", "tool", "subagent", "thread", "task")
+
+/** The labels older machines sent in place of a kind. */
+private val activeWorkFixedLabels = mapOf(
+    "another thread" to "thread",
+    "a delegated task" to "task",
+    "a subagent" to "subagent",
+    "a tool" to "tool",
 )
 
 /**
@@ -303,3 +366,70 @@ data class ThreadModelIdentity(
     val preferred: ModelSelection? = null,
     val kind: String? = null,
 )
+
+/** A pull request linked to a thread, as the shell lists it. */
+@Serializable
+data class ThreadPullRequestLink(
+    val number: Int,
+    @Serializable(with = LenientString::class) val url: String? = null,
+    @Serializable(with = LenientString::class) val host: String? = null,
+    @Serializable(with = LenientString::class) val repository: String? = null,
+    @Serializable(with = LenientString::class) val source: String? = null,
+    /** The last synced state; null before the first sync. */
+    @Serializable(with = LenientPullRequestSnapshot::class) val snapshot: PullRequestSnapshot? = null,
+    /** Set while the thread watches the pull request's checks and review. */
+    @Serializable(with = LenientPullRequestWatch::class) val watch: PullRequestWatch? = null,
+)
+
+object LenientPullRequestSnapshot : LenientSerializer<PullRequestSnapshot>(PullRequestSnapshot.serializer())
+object LenientPullRequestWatch : LenientSerializer<PullRequestWatch>(PullRequestWatch.serializer())
+
+/** `open`, `closed` or `merged`, kept open. */
+@Serializable
+data class PullRequestSnapshot(val state: String, @Serializable(with = LenientString::class) val title: String? = null)
+
+@Serializable
+data class PullRequestWatch(
+    @Serializable(with = LenientString::class) val startedAt: String? = null,
+    @Serializable(with = LenientBool::class) val passed: Boolean? = null,
+    @Serializable(with = LenientBool::class) val conflicting: Boolean? = null,
+)
+
+object LossyLifecycleObligations : LossyListSerializer<LifecycleObligation>(LifecycleObligation.serializer())
+object LossyLifecycleGates : LossyListSerializer<LifecyclePendingGate>(LifecyclePendingGate.serializer())
+
+/**
+ * A thread's persisted delivery receipt, bounded for the shell. Dates stay strings: the phone
+ * compares them with its own clock and the latest run, as the desktop does.
+ */
+@Serializable
+data class LifecycleSummary(
+    val runId: String,
+    val acceptanceRevision: String,
+    val requestedAt: String,
+    val recordedAt: String,
+    val validUntil: String,
+    @Serializable(with = LenientString::class) val kind: String? = null,
+    val scope: String = "",
+    val reportedBy: String = "",
+    @Serializable(with = LenientString::class) val threadLifecycleRevision: String? = null,
+    @Serializable(with = LossyLifecycleGates::class) val pendingGates: List<LifecyclePendingGate> = emptyList(),
+    @Serializable(with = LossyLifecycleObligations::class) val obligations: List<LifecycleObligation> = emptyList(),
+    val obligationCount: Int = 0,
+    @Serializable(with = LossyLifecycleObligations::class) val goalObligations: List<LifecycleObligation> = emptyList(),
+    val goalObligationCount: Int = 0,
+    @Serializable(with = LenientBool::class) val scopedDeploymentExempt: Boolean? = null,
+)
+
+/** Work a receipt still waits on. `kind` is open: `stopped` and `unknown` are the ones the phone reads. */
+@Serializable
+data class LifecycleObligation(
+    val kind: String,
+    val reason: String = "",
+    val owner: String = "",
+    val nextEvent: String = "",
+    val needsUserOutput: Boolean = false,
+)
+
+@Serializable
+data class LifecyclePendingGate(val gate: String, val reason: String = "")

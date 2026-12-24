@@ -55,31 +55,40 @@ import {
   DesktopUpdateEventHandlingError,
   DesktopUpdatePollerError,
   DesktopUpdaterReportedError,
+  isTokenRejection,
+  updaterFailureDetail,
   updaterFailureReason,
   type DesktopUpdateSetChannelError,
   DesktopUpdateUnexpectedActionError,
 } from "./desktopUpdateErrors.ts";
 import {
+  isDowngrade,
   isNewerRelease,
   newestRelease,
   readPendingAppDownload,
+  removeAppDownloadOf,
   removeInstalledAppDownload,
   updaterCacheDir,
 } from "./pendingAppUpdate.ts";
-import { resolveUpdateFeed } from "./platformFeed.ts";
+import { readIncludePrereleasesAt } from "./prereleaseSetting.ts";
+import { versionFromTag } from "./githubReleaseFeed.ts";
 import { teamRulesUpdateFeedReason } from "@specweave-studio/shared/teamRules";
 import { readTeamRulesUpdatePolicy } from "./teamRulesUpdates.ts";
 import { getAutoUpdateDisabledReason, isUpstreamUpdateFeed } from "./updateFeedGate.ts";
+import { isExtraAccount } from "../accounts/accountRole.ts";
 import { normalizeDesktopUpdateReleaseNotes } from "./releaseNotes.ts";
 import { runningInstallReplaced } from "./replacedInstall.ts";
 import { markRestartStep, markRestartStepFromNow } from "./restartTrace.ts";
-import { resolveDefaultDesktopUpdateChannel } from "./updateChannels.ts";
+import {
+  resolveDefaultDesktopUpdateChannel,
+  resolveDesktopUpdateChannel,
+} from "./updateChannels.ts";
 import {
   describeUpdateNotice,
   type DesktopUpdateNotice,
   DesktopUpdateNotifier,
 } from "./updateNotices.ts";
-import { updateTokenResolver } from "./updateToken.ts";
+import { buildUpdateFeed, UpdateFeedSource } from "./updateFeedSource.ts";
 import {
   createInitialDesktopUpdateState,
   reduceDesktopUpdateStateOnCheckFailure,
@@ -109,7 +118,7 @@ const DOWNLOAD_STALL_LIMIT = Duration.minutes(30);
 const SQUIRREL_STAGE_WAIT_POLLS = 240;
 const SQUIRREL_STAGE_POLL = Duration.millis(500);
 const INSTALL_NOT_STAGED = "macOS did not prepare the update. Try restarting to update again.";
-const INSTALL_DID_NOT_QUIT = "SpecWithCode did not restart to install the update.";
+const INSTALL_DID_NOT_QUIT = "Persi did not restart to install the update.";
 // A quitAndInstall that really quits starts the app's quit at once (Electron
 // emits before-quit-for-update, then before-quit). No quit begun by then, it
 // did nothing, as when Squirrel.Mac lost its staged bundle.
@@ -122,7 +131,7 @@ export const STALE_CHECK_MIN_AGE_MS = 10 * 60 * 1000;
 // While checks keep failing (offline, feed errors), those re-checks still wait
 // this long after the last attempt instead of firing on every focus.
 const STALE_RETRY_MIN_AGE_MS = 5 * 60 * 1000;
-// Opening Settings > General, where the version row is, checks when the last
+// Opening Settings > App > General, where the version row is, checks when the last
 // check is older than this, so the row never shows an old "Up to date".
 export const SETTINGS_CHECK_MIN_AGE_MS = 60 * 1000;
 
@@ -139,6 +148,7 @@ export {
   type DesktopUpdateNoticePoster,
   DesktopUpdateNotifier,
 } from "./updateNotices.ts";
+export { UpdateFeedSource, type UpdateFeedSourceShape } from "./updateFeedSource.ts";
 
 type UpdateAction = "check" | "download" | "install" | "install-recovery" | "channel";
 
@@ -168,6 +178,10 @@ const decodeAnnouncedNotices = Schema.decodeEffect(AnnouncedNotices);
 const encodeAnnouncedNotices = Schema.encodeEffect(AnnouncedNotices);
 
 const currentIsoTimestamp = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+
+// Squirrel.Mac took this pre-release for install-on-quit before the setting went off.
+const stagedPrereleaseNote = (version: string) =>
+  `Persi ${version} is a pre-release that was already prepared to install, so it installs the next time Persi quits. Turning off pre-releases does not undo that.`;
 
 export * from "./desktopUpdateErrors.ts";
 
@@ -223,6 +237,16 @@ export class DesktopUpdates extends Context.Service<
      * a probe, or when it returns null, there is no service to wait for.
      */
     readonly registerLocalServiceProbe: (probe: LocalServiceProbe) => Effect.Effect<void>;
+    /**
+     * Where to read "Include pre-releases" when the app is attached to a
+     * service on this computer: that service's settings file, null for none.
+     * Undefined while it is not known yet (startup still looking for the
+     * service): then no pre-release is taken and none is dropped.
+     * Without it the app's own server settings are read.
+     */
+    readonly registerServerSettingsPath: (
+      path: Effect.Effect<string | null | undefined>,
+    ) => Effect.Effect<void>;
     /** Reads the local service again and applies the swap gate. */
     readonly refreshActivation: Effect.Effect<void>;
     /** The app release a live Update now run installs next, or null (appActivationControl.ts). */
@@ -316,6 +340,7 @@ export const make = Effect.gen(function* () {
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const postUpdateNotice = yield* DesktopUpdateNotifier;
+  const feedSource = yield* UpdateFeedSource;
   // One notification per version and kind, kept across launches so a restart
   // does not announce the same version again.
   const announcedNoticesPath = environment.path.join(environment.stateDir, "update-notices.json");
@@ -368,6 +393,84 @@ export const make = Effect.gen(function* () {
     productionBuild: isProductionBuild(environment),
   });
 
+  // "Include pre-releases" as the last check read it (prereleaseSetting.ts), and the versions the
+  // last release list that answered names as pre-releases (null until one answers; a failed read
+  // keeps the last list).
+  let includePrereleases = false;
+  let prereleaseSettingRead = false;
+  // False while the settings file that holds the setting is not known (attachedSettingsPath
+  // answered undefined): a guess must neither take nor drop a pre-release.
+  let settingSourceKnown = false;
+  let attachedSettingsPath: Effect.Effect<string | null | undefined> = Effect.succeed(null);
+  let listedPrereleases: ReadonlyArray<string> | null = null;
+  // The newest promoted version that list names (null: none). Read with it, kept with it.
+  let listedLatestPromoted: string | null = null;
+  // Pre-releases dropped because the setting is off: never installed on quit nor named by a run,
+  // until the release train promotes them.
+  const droppedPrereleases = new Set<string>();
+  // Pre-releases a signed Mac had already handed to Squirrel.Mac when the setting went off. Squirrel
+  // installs a staged build on any quit and offers no way to take it back, so these are kept, and
+  // the state says they install on quit, rather than reported as dropped.
+  const stagedPrereleases = new Set<string>();
+  // The release the updater last reported downloaded. Its file stays with the updater until
+  // another download replaces it, whatever the state says.
+  let updaterDownload: string | null = null;
+  const isDroppedPrerelease = (version: string | null) =>
+    version !== null &&
+    settingSourceKnown &&
+    !includePrereleases &&
+    !stagedPrereleases.has(version) &&
+    (droppedPrereleases.has(version) || (listedPrereleases?.includes(version) ?? false));
+
+  // A state that names a dropped pre-release would show an update that install refuses: the
+  // state forgets it, so what it offers and what installs always agree.
+  const withoutDroppedPrereleases = (state: DesktopUpdateState): DesktopUpdateState => {
+    const keepsAvailable = !isDroppedPrerelease(state.availableVersion);
+    const keepsDownload = !isDroppedPrerelease(state.downloadedVersion);
+    if (keepsAvailable && keepsDownload) return state;
+    const availableVersion = keepsAvailable ? state.availableVersion : null;
+    const downloadedVersion = keepsDownload ? state.downloadedVersion : null;
+    const status =
+      (state.status === "downloaded" && downloadedVersion === null) ||
+      (state.status === "available" && availableVersion === null)
+        ? availableVersion === null
+          ? "up-to-date"
+          : "available"
+        : state.status;
+    return {
+      ...state,
+      status,
+      availableVersion,
+      downloadedVersion,
+      releaseNotes: [],
+      omittedReleaseCount: 0,
+      downloadPercent: null,
+      // An error about the dropped build has nothing left to retry.
+      ...(status === "up-to-date" ? { message: null, errorContext: null, canRetry: false } : {}),
+    };
+  };
+
+  // Every state carries the setting and which of its versions are pre-releases, whichever path
+  // (a reducer, a fresh base state, a restored snapshot) built it. A kept staged pre-release says
+  // a quit installs it, which reducers that clear the message would otherwise hide.
+  const withPrereleaseFacts = (next: DesktopUpdateState): DesktopUpdateState => {
+    const staged = next.downloadedVersion;
+    const state =
+      staged !== null && stagedPrereleases.has(staged) && next.message === null
+        ? { ...next, message: stagedPrereleaseNote(staged) }
+        : next;
+    const withSetting = prereleaseSettingRead ? { ...state, includePrereleases } : state;
+    const listed = listedPrereleases;
+    if (listed === null) return withSetting;
+    const prereleaseVersions: string[] = [];
+    for (const version of [state.currentVersion, state.availableVersion, state.downloadedVersion]) {
+      if (version !== null && listed.includes(version) && !prereleaseVersions.includes(version)) {
+        prereleaseVersions.push(version);
+      }
+    }
+    return { ...withSetting, prereleaseVersions, latestPromotedVersion: listedLatestPromoted };
+  };
+
   const stateChanges = yield* PubSub.sliding<DesktopUpdateState>(16);
   // Makes ref writes + publishes atomic against subscribe, so a snapshot
   // never overlaps with the first change a subscriber receives.
@@ -377,12 +480,15 @@ export const make = Effect.gen(function* () {
     Effect.flatMap((state) => electronWindow.sendAll(IpcChannels.UPDATE_STATE_CHANNEL, state)),
   );
 
-  const setState = (state: DesktopUpdateState): Effect.Effect<void> =>
-    stateMutex
-      .withPermits(1)(
-        Ref.set(updateStateRef, state).pipe(Effect.andThen(PubSub.publish(stateChanges, state))),
-      )
-      .pipe(Effect.andThen(emitState));
+  const setState = (next: DesktopUpdateState): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      const state = withPrereleaseFacts(next);
+      return stateMutex
+        .withPermits(1)(
+          Ref.set(updateStateRef, state).pipe(Effect.andThen(PubSub.publish(stateChanges, state))),
+        )
+        .pipe(Effect.andThen(emitState));
+    });
 
   const updateState = (
     f: (state: DesktopUpdateState) => DesktopUpdateState,
@@ -437,6 +543,7 @@ export const make = Effect.gen(function* () {
         isDebPackage,
         disabledByEnv: config.disableAutoUpdate,
         teamRulesFeedReason: teamRulesUpdateFeedReason(readTeamRulesUpdatePolicy()),
+        extraAccount: isExtraAccount,
         hasUpdateFeedConfig: hasFeedConfig,
         feedIsUpstream: isUpstreamUpdateFeed(
           Option.getOrUndefined(yield* Ref.get(appUpdateYmlConfigRef)),
@@ -475,49 +582,168 @@ export const make = Effect.gen(function* () {
     channel: DesktopUpdateChannel,
   ) {
     yield* Effect.annotateCurrentSpan({ channel });
+    // One release channel: `nightly` is a developer build only, and nothing ever downgrades.
     const allowsPrerelease = channel === "nightly";
-    // Insiders builds ship `latest` manifests (docs/studio/release-train.md); the track only
-    // decides which releases count, through allowPrerelease and resolveUpdateFeed.
     yield* electronUpdater.setChannel("latest");
     yield* electronUpdater.setAllowPrerelease(allowsPrerelease);
-    yield* electronUpdater.setAllowDowngrade(allowsPrerelease);
+    yield* electronUpdater.setAllowDowngrade(false);
     yield* electronUpdater.setFullChangelog(allowsPrerelease);
     yield* logUpdaterInfo("using update channel", {
       channel,
       allowPrerelease: allowsPrerelease,
-      allowDowngrade: allowsPrerelease,
+      allowDowngrade: false,
       fullChangelog: allowsPrerelease,
     });
   });
 
   const shouldEnableAutoUpdates = resolveDisabledReason.pipe(Effect.map(Option.isNone));
 
-  // Private GitHub releases need a token. Studio stores none: it asks the
-  // `gh` login on this computer before each check and hands the value only
-  // to the updater, which sends it to the GitHub API.
-  const refreshGitHubFeed = Effect.gen(function* () {
-    if (config.mockUpdates) return;
-    const appUpdateYmlConfig = yield* Ref.get(appUpdateYmlConfigRef);
-    if (Option.isNone(appUpdateYmlConfig)) return;
-    const { provider, owner, repo } = appUpdateYmlConfig.value;
-    if (provider !== "github" || !owner || !repo) return;
-    const token = isDebPackage ? null : yield* Effect.promise(() => updateTokenResolver.resolve());
-    const { channel } = yield* Ref.get(updateStateRef);
-    const { platform, runtimeInfo } = environment;
-    const { feed, fallbackTag } = yield* Effect.promise(() =>
-      resolveUpdateFeed({
-        owner,
-        repo,
-        token,
-        channel,
-        platform,
-        arch: runtimeInfo.appArch,
-        isDebPackage,
-      }),
+  // Read at configure and before every check, so a change made from any window applies at the
+  // next check. Selection never goes through electron-updater's allowPrerelease: with the channel
+  // fixed to `latest` its github provider would then find no release at all.
+  const readPrereleaseSetting = Effect.gen(function* () {
+    const settingsPath = yield* attachedSettingsPath;
+    if (settingsPath === undefined) {
+      // Startup has not yet found the service whose settings these are, and the app's own file
+      // may say the opposite: promoted releases only, and nothing dropped, until it is known.
+      if (settingSourceKnown || !prereleaseSettingRead) {
+        yield* logUpdaterInfo("include pre-releases: waiting for the local service");
+      }
+      settingSourceKnown = false;
+      includePrereleases = false;
+      yield* electronUpdater.setIncludePrereleases(false);
+      return;
+    }
+    settingSourceKnown = true;
+    const value = yield* readIncludePrereleasesAt(
+      fileSystem,
+      settingsPath ?? environment.serverSettingsPath,
     );
-    if (fallbackTag) yield* logUpdaterInfo("Latest has no feed here; using", { tag: fallbackTag });
+    const changed = !prereleaseSettingRead || value !== includePrereleases;
+    // Turned back on: a pre-release dropped earlier may be taken again.
+    if (value) {
+      droppedPrereleases.clear();
+      stagedPrereleases.clear();
+    }
+    includePrereleases = value;
+    prereleaseSettingRead = true;
+    yield* electronUpdater.setIncludePrereleases(value);
+    if (changed) yield* logUpdaterInfo("include pre-releases", { includePrereleases: value });
+  }).pipe(Effect.withSpan("desktop.updates.readPrereleaseSetting"));
+
+  // The token the current feed sends, so a refused check knows whether a token went out.
+  const feedTokenRef = yield* Ref.make<string | null>(null);
+
+  // Private GitHub releases need a token, read from the `gh` login before each
+  // check and handed only to the updater (updateFeedSource.ts). The product's
+  // own public release repository never gets one. `anonymous` is the retry
+  // after GitHub refused a token.
+  // Returns the versions the release list names as pre-releases, null when it was not read.
+  const refreshGitHubFeed = Effect.fn("desktop.updates.refreshGitHubFeed")(function* (
+    anonymous: boolean,
+  ) {
+    yield* Ref.set(feedTokenRef, null);
+    if (config.mockUpdates) return null;
+    const appUpdateYmlConfig = yield* Ref.get(appUpdateYmlConfigRef);
+    if (Option.isNone(appUpdateYmlConfig)) return null;
+    const { provider, owner, repo } = appUpdateYmlConfig.value;
+    if (provider !== "github" || !owner || !repo) return null;
+    const { feed, fallbackTag, prereleaseVersions, latestPromotedVersion, sentToken } =
+      yield* Effect.promise(() =>
+        buildUpdateFeed({
+          source: feedSource,
+          owner,
+          repo,
+          platform: environment.platform,
+          arch: environment.runtimeInfo.appArch,
+          isDebPackage,
+          anonymous,
+          includePrereleases,
+          currentVersion: environment.appVersion,
+        }),
+      );
+    if (fallbackTag) {
+      const version = versionFromTag(fallbackTag);
+      yield* logUpdaterInfo(
+        version !== null && prereleaseVersions?.includes(version)
+          ? "using the pre-release"
+          : "Latest has no feed here; using",
+        { tag: fallbackTag },
+      );
+    }
+    // Read from the same list as the pre-releases: an unread list keeps the last known value.
+    if (prereleaseVersions !== null) listedLatestPromoted = latestPromotedVersion;
+    yield* Ref.set(feedTokenRef, sentToken);
     yield* electronUpdater.setFeedURL(feed);
-  }).pipe(Effect.withSpan("desktop.updates.refreshGitHubFeed"));
+    return prereleaseVersions;
+  });
+
+  // With "Include pre-releases" off, an app pre-release found or downloaded earlier is dropped
+  // before the check: from the state, from the updater and from its cache, and install-on-quit
+  // stops covering it. A build promoted meanwhile is no longer listed and stays.
+  // A kept pre-release stays the downloaded update; rewriting the state adds its note.
+  const noteStagedPrerelease = Effect.gen(function* () {
+    const state = yield* Ref.get(updateStateRef);
+    const version = state.downloadedVersion;
+    if (version === null || !stagedPrereleases.has(version)) return;
+    if (state.message === stagedPrereleaseNote(version)) return;
+    yield* updateState((current) => current);
+    yield* logUpdaterInfo("kept an app pre-release: it is staged and installs on quit", {
+      version,
+    });
+  });
+
+  const dropUnwantedPrereleases = Effect.fn("desktop.updates.dropUnwantedPrereleases")(function* (
+    listed: ReadonlyArray<string>,
+  ) {
+    listedPrereleases = listed;
+    for (const version of droppedPrereleases) {
+      if (!listed.includes(version)) droppedPrereleases.delete(version);
+    }
+    if (includePrereleases || !settingSourceKnown) return;
+    for (const version of stagedPrereleases) {
+      if (!(yield* electronUpdater.installsOnAnyQuit(version))) stagedPrereleases.delete(version);
+    }
+    const state = yield* Ref.get(updateStateRef);
+    const dropped = new Set<string>();
+    for (const version of [state.availableVersion, state.downloadedVersion, updaterDownload]) {
+      if (version === null || !listed.includes(version)) continue;
+      if (yield* electronUpdater.installsOnAnyQuit(version)) stagedPrereleases.add(version);
+      else dropped.add(version);
+    }
+    // A download an earlier launch left in electron-updater's cache. A staged one stays: MacUpdater
+    // keeps its pending copy too, and Squirrel.Mac installs it on quit whatever the cache holds.
+    const removed = yield* removeAppDownloadOf(
+      fileSystem,
+      join,
+      yield* updaterCache,
+      listed.filter((version) => !stagedPrereleases.has(version)),
+    );
+    if (removed !== null && !stagedPrereleases.has(removed)) dropped.add(removed);
+    yield* noteStagedPrerelease;
+    if (dropped.size === 0) return;
+    for (const version of dropped) {
+      droppedPrereleases.add(version);
+      yield* electronUpdater.discardDownload(version);
+    }
+    yield* updateState((current) => {
+      const keepsAvailable = !dropped.has(current.availableVersion ?? "");
+      const keepsDownload = !dropped.has(current.downloadedVersion ?? "");
+      if (keepsAvailable && keepsDownload) return current;
+      return {
+        ...current,
+        availableVersion: keepsAvailable ? current.availableVersion : null,
+        downloadedVersion: keepsDownload ? current.downloadedVersion : null,
+        releaseNotes: [],
+        omittedReleaseCount: 0,
+        downloadPercent: null,
+      };
+    });
+    yield* activation.applyActivation;
+    yield* logUpdaterInfo("dropped an app pre-release: include pre-releases is off", {
+      versions: [...dropped].join(", "),
+    });
+  });
 
   const checkForUpdates = Effect.fn("desktop.updates.checkForUpdates")(function* (
     reason: string,
@@ -541,26 +767,57 @@ export const make = Effect.gen(function* () {
 
     const check = Effect.gen(function* () {
       const checkedAt = yield* currentIsoTimestamp;
+      yield* readPrereleaseSetting;
       yield* setState(reduceDesktopUpdateStateOnCheckStart(state, checkedAt));
       yield* logUpdaterInfo("checking for updates", { reason });
-      yield* refreshGitHubFeed;
+      // An unread list (offline, rate limited) keeps the last one that answered, and the setting
+      // read above still applies to it: a pre-release that list named is dropped now rather than
+      // left showing as downloaded while install refuses it. One promoted meanwhile comes back at
+      // the next check that reads the list.
+      const listed = (yield* refreshGitHubFeed(false)) ?? listedPrereleases;
+      if (listed !== null) yield* dropUnwantedPrereleases(listed);
+
+      const handleCheckForUpdatesFailure = Effect.fn(
+        "desktop.updates.handleCheckForUpdatesFailure",
+      )(function* (error: ElectronUpdater.ElectronUpdaterCheckForUpdatesError) {
+        const failedAt = yield* currentIsoTimestamp;
+        yield* updateState((current) =>
+          reduceDesktopUpdateStateOnCheckFailure(current, error.message, failedAt),
+        );
+        yield* logUpdaterError(error.message, {
+          errorTag: error._tag,
+          channel: error.channel,
+          ...updaterFailureDetail(error.cause),
+        });
+        return true;
+      });
 
       return yield* electronUpdater.checkForUpdates.pipe(
         Effect.as(true),
         Effect.catchTags({
-          ElectronUpdaterCheckForUpdatesError: Effect.fn(
-            "desktop.updates.handleCheckForUpdatesFailure",
-          )(function* (error) {
-            const failedAt = yield* currentIsoTimestamp;
-            yield* updateState((current) =>
-              reduceDesktopUpdateStateOnCheckFailure(current, error.message, failedAt),
-            );
-            yield* logUpdaterError(error.message, {
-              errorTag: error._tag,
-              channel: error.channel,
-            });
-            return true;
-          }),
+          ElectronUpdaterCheckForUpdatesError: Effect.fn("desktop.updates.retryRefusedSignIn")(
+            function* (error) {
+              // GitHub refused the token (revoked, expired, under-scoped): hold it back until it
+              // changes and check once more without it, which a public repository answers.
+              const sentToken = yield* Ref.get(feedTokenRef);
+              if (sentToken === null || !isTokenRejection(error.cause)) {
+                return yield* handleCheckForUpdatesFailure(error);
+              }
+              yield* Effect.sync(() => feedSource.rejectToken(sentToken));
+              yield* logUpdaterWarning(
+                "GitHub refused the update sign-in; checking again without it",
+                updaterFailureDetail(error.cause),
+              );
+              const listedAnonymously = yield* refreshGitHubFeed(true);
+              if (listedAnonymously !== null) yield* dropUnwantedPrereleases(listedAnonymously);
+              return yield* electronUpdater.checkForUpdates.pipe(
+                Effect.as(true),
+                Effect.catchTags({
+                  ElectronUpdaterCheckForUpdatesError: handleCheckForUpdatesFailure,
+                }),
+              );
+            },
+          ),
         }),
       );
     });
@@ -568,7 +825,16 @@ export const make = Effect.gen(function* () {
     return yield* actionReservation === "held"
       ? check
       : check.pipe(
-          Effect.onInterrupt(() => setState(state)),
+          // The state from before the check, less a pre-release the check dropped meanwhile. The
+          // setting was already read, so the drop runs here too if the interrupt came first: a
+          // dropped version is then gone from disk as well, and a staged one is kept with its note.
+          Effect.onInterrupt(() =>
+            Effect.suspend(() =>
+              listedPrereleases === null ? Effect.void : dropUnwantedPrereleases(listedPrereleases),
+            ).pipe(
+              Effect.andThen(Effect.suspend(() => setState(withoutDroppedPrereleases(state)))),
+            ),
+          ),
           // Any other failure must not leave the state on "checking", which
           // would hide a downloaded update until the next launch.
           Effect.onError((cause) =>
@@ -737,6 +1003,10 @@ export const make = Effect.gen(function* () {
       }),
     ),
     holdInstallOnQuit: Effect.sync(() => stagingForInstall),
+    // A dropped pre-release, or no target while the updater still holds one, never installs on
+    // quit.
+    refusesInstallOnQuit: (target) =>
+      Effect.sync(() => isDroppedPrerelease(target ?? updaterDownload)),
     setAutoInstallOnAppQuit: electronUpdater.setAutoInstallOnAppQuit,
     backgroundScope: Ref.get(backgroundScopeRef),
     checkForUpdates: (reason) => checkForUpdates(reason),
@@ -891,6 +1161,84 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("desktop.updates.stageForInstall"),
     );
 
+  // The updater's quit skips the app's own shutdown and waits on every window. Work that holds a
+  // window only its owner closes is brought to rest and held there by the install attempt, which
+  // lets go of it on every way the attempt ends without a quit: refusal, recovery, interruption.
+  let quitHolds: {
+    readonly attempt: number;
+    readonly holds: Array<DesktopState.UpdateQuitHold>;
+    /** Aborted when the attempt lets go: a guard still bringing its work to rest gives up too. */
+    readonly abort: AbortController;
+  } | null = null;
+  /** Lets go of the holds of `attempt` (of whichever attempt holds them when omitted). */
+  const releaseQuitHolds = (attempt?: number) =>
+    Effect.sync(() => {
+      if (quitHolds === null || (attempt !== undefined && quitHolds.attempt !== attempt)) return;
+      const { holds, abort } = quitHolds;
+      quitHolds = null;
+      abort.abort();
+      for (const hold of holds) {
+        try {
+          hold.release();
+        } catch {
+          // A hold that cannot let go is its owner's to report.
+        }
+      }
+    });
+  /** True when every guard holds its work at rest for `attempt`, which then owns those holds. */
+  const quietForUpdateQuit = (attempt: number) =>
+    Effect.gen(function* () {
+      // One attempt holds at a time: whatever an older one still holds goes first.
+      yield* releaseQuitHolds();
+      const holds: Array<DesktopState.UpdateQuitHold> = [];
+      const abort = new AbortController();
+      quitHolds = { attempt, holds, abort };
+      for (const guard of yield* Ref.get(desktopState.updateQuitGuards)) {
+        // Interrupted, or let go by recovery, while this guard works: it gives up what it took,
+        // also when its hold was already on its way back (the guard keeps listening).
+        const hold = yield* Effect.promise((signal) =>
+          guard.quiet(AbortSignal.any([signal, abort.signal])).catch(() => null),
+        );
+        // Recovery or a newer attempt took over while this guard was quieting.
+        if (quitHolds?.attempt !== attempt) {
+          hold?.release();
+          return false;
+        }
+        if (hold === null) {
+          yield* releaseQuitHolds(attempt);
+          return false;
+        }
+        holds.push(hold);
+      }
+      return true;
+    });
+  /** Right before the quit: false when a hold lost its work's rest, or this attempt its holds. */
+  const commitQuitHolds = (attempt: number) =>
+    Effect.sync(() => {
+      if (quitHolds?.attempt !== attempt) return false;
+      return quitHolds.holds.every((hold) => {
+        try {
+          return hold.commit();
+        } catch {
+          return false;
+        }
+      });
+    });
+  /**
+   * Whether `attempt` still owns the install: its reservation and its holds. Recovery takes both;
+   * a later attempt takes the reservation. The action carries no attempt, so the counter does.
+   */
+  const ownsInstall = (attempt: number) =>
+    Ref.get(activeUpdateActionRef).pipe(
+      Effect.map(
+        (active) =>
+          attempt === installAttempt &&
+          quitHolds?.attempt === attempt &&
+          Option.isSome(active) &&
+          active.value === "install",
+      ),
+    );
+
   const recoverFailedInstall = Effect.fn("desktop.updates.recoverFailedInstall")(function* (
     message: string,
   ) {
@@ -906,6 +1254,7 @@ export const make = Effect.gen(function* () {
     // bring a window back, and a later quit is the app's own, in order.
     yield* Ref.set(desktopState.shutdownBegun, false);
     yield* Ref.set(desktopState.updaterQuitAllowed, false);
+    yield* releaseQuitHolds();
     yield* removeUpdateRestartMarker;
     yield* removeInstallAttempt;
     const failedVersion = (yield* Ref.get(updateStateRef)).downloadedVersion;
@@ -918,6 +1267,7 @@ export const make = Effect.gen(function* () {
     }
     yield* Effect.gen(function* () {
       const instances = yield* pool.list;
+      yield* Effect.forkDetach((yield* Ref.get(desktopState.accountProcesses)).resume);
       const restartExit = yield* Effect.forEach(instances, (instance) => instance.start, {
         concurrency: "unbounded",
         discard: true,
@@ -1004,6 +1354,9 @@ export const make = Effect.gen(function* () {
               if (yield* Ref.get(desktopState.quitting)) return refuse("quitting");
               if (!(yield* Ref.get(updaterConfiguredRef))) return refuse("disabled");
               if (!hasExpectedDownload) return refuse("no-download");
+              // A pre-release dropped after "Include pre-releases" was turned off, as a state
+              // restored by an interrupted check may still name it.
+              if (isDroppedPrerelease(state.downloadedVersion)) return refuse("no-download");
               if (Option.isSome(activeAction)) {
                 // A check or a download ends on its own: wait for it instead of refusing.
                 return (activeAction.value === "check" && expectedVersion !== undefined) ||
@@ -1043,6 +1396,31 @@ export const make = Effect.gen(function* () {
             ? recoverStalledInstall.pipe(Effect.ensuring(afterFailure))
             : Effect.void,
         );
+        // Everything this attempt took before the quit, let go of on every way it ends without
+        // one: its holds, and its reservation and markers while no later attempt owns the updater.
+        let wroteMarkers = false;
+        // Set once the attempt handed over to shutdown (`quitting`): from there the interrupt
+        // reset and the watchdog own the cleanup, and an interrupt may be the quit itself.
+        let handedOff = false;
+        const giveUpAttempt = Effect.gen(function* () {
+          yield* releaseQuitHolds(attempt);
+          if (attempt !== installAttempt) return;
+          installAttempt++;
+          if (wroteMarkers) {
+            yield* removeUpdateRestartMarker;
+            yield* removeInstallAttempt;
+          }
+          yield* finishUpdateAction("install");
+          yield* activation.applyActivation;
+        });
+        // Interrupted before it handed over to shutdown.
+        yield* Effect.addFinalizer((exit) =>
+          Exit.hasInterrupts(exit) && !handedOff
+            ? Ref.get(desktopState.shutdownBegun).pipe(
+                Effect.flatMap((begun) => (begun ? Effect.void : giveUpAttempt)),
+              )
+            : Effect.void,
+        );
 
         const markStaged = yield* markRestartStepFromNow("staged");
         if (yield* electronUpdater.installReady) {
@@ -1070,23 +1448,38 @@ export const make = Effect.gen(function* () {
           );
         }
 
+        // Screen sharing's banner and control helper are gone before the updater's quit, which
+        // would otherwise wait on that window. A live session is never ended for an update, and a
+        // helper whose exit is not confirmed leaves the install for later too. This comes before
+        // the idle proof, so nothing waits between that proof and the quit.
+        const refuseAttempt = (detail?: string) =>
+          Effect.gen(function* () {
+            yield* giveUpAttempt;
+            if (detail !== undefined) yield* markRestartStep("app-install", { detail });
+            return { accepted: false, completed: false, failed: false, reason: "busy" as const };
+          });
+        if (!(yield* quietForUpdateQuit(attempt))) return yield* refuseAttempt("not-quiet");
+
+        // The updater quit destroys windows without a close event, so the last move, monitor and
+        // full-screen state are saved first. These writes come before the idle proof, so nothing
+        // waits from that proof to the first backend stop; a refusal removes the markers again.
+        yield* desktopWindow.flushMainWindowBounds;
+        wroteMarkers = true;
+        yield* writeUpdateRestartMarker;
+        // The relaunch into a replaced install runs no installer to report on.
+        if (!runningInstallReplaced()) yield* writeInstallAttempt;
+
         // Automatic installs fence admission only after staging has finished.
         // A refused fence must not leave a watchdog or action reservation behind.
-        if (beforeQuit !== undefined && !(yield* beforeQuit)) {
-          installAttempt++;
-          yield* finishUpdateAction("install");
-          yield* activation.applyActivation;
-          return { accepted: false, completed: false, failed: false, reason: "busy" as const };
-        }
+        if (beforeQuit !== undefined && !(yield* beforeQuit)) return yield* refuseAttempt();
+        // Nothing waits from here to the first backend stop. Recovery or a later attempt may have
+        // taken this one meanwhile, or a hold lost its rest: then nothing stops and nothing quits.
+        if (!(yield* ownsInstall(attempt)) || !(yield* commitQuitHolds(attempt)))
+          return yield* refuseAttempt("not-quiet");
+        handedOff = true;
         yield* Ref.set(desktopState.quitting, true);
 
         const result = yield* Effect.gen(function* () {
-          // The updater quit destroys windows without a close event, so the
-          // last move, monitor and full-screen state are saved here first.
-          yield* desktopWindow.flushMainWindowBounds;
-          yield* writeUpdateRestartMarker;
-          // The relaunch into a replaced install runs no installer to report on.
-          if (!runningInstallReplaced()) yield* writeInstallAttempt;
           // Stop every backend in the pool, not just the primary. With
           // parallel WSL + Windows backends, leaving the WSL instance up
           // means quitAndInstall's app.quit() exits before the pool's
@@ -1095,11 +1488,29 @@ export const make = Effect.gen(function* () {
           // SIGTERM + grace. Stops run concurrently with the same 5s
           // budget the primary had on its own.
           const instances = yield* pool.list;
-          yield* Effect.forEach(
-            instances,
-            (instance) => instance.stop({ timeout: Duration.seconds(5) }),
-            { concurrency: "unbounded" },
+          const accountProcesses = yield* Ref.get(desktopState.accountProcesses);
+          yield* Effect.all(
+            [
+              // The installer replaces files the other accounts' processes run from.
+              accountProcesses.stop,
+              Effect.forEach(
+                instances,
+                (instance) => instance.stop({ timeout: Duration.seconds(5) }),
+                { concurrency: "unbounded" },
+              ),
+            ],
+            { concurrency: "unbounded", discard: true },
           );
+          // Recovery took the attempt while the backends stopped: it already started them, which
+          // this stop may have undone. They run again, and nothing quits.
+          if (!(yield* ownsInstall(attempt))) {
+            yield* Effect.forEach(instances, (instance) => instance.start, {
+              concurrency: "unbounded",
+              discard: true,
+            }).pipe(Effect.exit);
+            yield* Effect.forkDetach(accountProcesses.resume);
+            return { accepted: true, completed: false, failed: true };
+          }
           yield* markRestartStep("quit-and-install");
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
@@ -1131,7 +1542,9 @@ export const make = Effect.gen(function* () {
               },
             ),
           }),
-          Effect.onInterrupt(() => resetInstallAction),
+          Effect.onInterrupt(() =>
+            resetInstallAction.pipe(Effect.andThen(releaseQuitHolds(attempt))),
+          ),
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
               if (Cause.hasInterruptsOnly(cause)) {
@@ -1209,7 +1622,12 @@ export const make = Effect.gen(function* () {
     if (!(yield* Ref.get(updaterConfiguredRef))) return null;
     const running = environment.appVersion;
     const state = yield* Ref.get(updateStateRef);
-    const found = newestRelease([state.availableVersion, state.downloadedVersion], running);
+    const found = newestRelease(
+      [state.availableVersion, state.downloadedVersion].filter(
+        (version) => !isDroppedPrerelease(version),
+      ),
+      running,
+    );
     // The feed answered this launch: nothing newer, whatever the cache holds.
     if (found !== null || (yield* Ref.get(lastSuccessfulCheckAtRef)) !== null) return found;
     // Not yet: its answer soon replaces a cached release that left the feed.
@@ -1220,6 +1638,7 @@ export const make = Effect.gen(function* () {
     if (
       cached === null ||
       !isNewerRelease(cached.version, running) ||
+      isDroppedPrerelease(cached.version) ||
       resolveDefaultDesktopUpdateChannel(cached.version) !== state.channel
     ) {
       return null;
@@ -1271,7 +1690,7 @@ export const make = Effect.gen(function* () {
     );
   }).pipe(Effect.withSpan("desktop.updates.startPollers"));
 
-  // Brings an app window forward on Settings > General, where the version
+  // Brings an app window forward on Settings > App > General, where the version
   // row shows the update.
   const openUpdateSettings = Effect.gen(function* () {
     const window = yield* electronWindow.focusedMainOrFirst;
@@ -1323,8 +1742,18 @@ export const make = Effect.gen(function* () {
         Effect.fn("desktop.updates.applyUpdateAvailable")(function* (info) {
           yield* markCheckSucceeded;
           const state = yield* Ref.get(updateStateRef);
-          if (resolveDefaultDesktopUpdateChannel(info.version) !== state.channel) {
-            yield* logUpdaterInfo("ignoring update that does not match selected channel", {
+          if (isDroppedPrerelease(info.version)) {
+            yield* logUpdaterInfo("ignoring a pre-release: include pre-releases is off", {
+              version: info.version,
+            });
+            const checkedAt = yield* currentIsoTimestamp;
+            yield* setState(reduceDesktopUpdateStateOnNoUpdate(state, checkedAt));
+            yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
+            return;
+          }
+          const older = isDowngrade(info.version, environment.appVersion);
+          if (older || resolveDefaultDesktopUpdateChannel(info.version) !== state.channel) {
+            yield* logUpdaterInfo("ignoring update that is older or on another channel", {
               version: info.version,
               channel: state.channel,
             });
@@ -1397,6 +1826,7 @@ export const make = Effect.gen(function* () {
       yield* logUpdaterError(error.message, {
         errorTag: error._tag,
         operation: error.operation,
+        status: updaterFailureDetail(cause).status,
         reason,
       });
       return;
@@ -1415,9 +1845,17 @@ export const make = Effect.gen(function* () {
       }));
     }
 
-    yield* logUpdaterError(error.message, {
+    // electron-updater reports a refused check here before the check fails; checkForUpdates
+    // then retries without the token, so this is not yet an error.
+    const retriesWithoutToken =
+      Option.isSome(activeAction) &&
+      activeAction.value === "check" &&
+      (yield* Ref.get(feedTokenRef)) !== null &&
+      isTokenRejection(cause);
+    yield* (retriesWithoutToken ? logUpdaterWarning : logUpdaterError)(error.message, {
       errorTag: error._tag,
       operation: error.operation,
+      ...updaterFailureDetail(cause),
     });
   });
 
@@ -1459,8 +1897,50 @@ export const make = Effect.gen(function* () {
     yield* decodeUpdateInfo(raw).pipe(
       Effect.flatMap(
         Effect.fn("desktop.updates.applyUpdateDownloaded")(function* (info) {
+          updaterDownload = info.version;
+          // "Include pre-releases" may have been turned off while this download ran.
+          if (!(yield* isInstallActive)) yield* readPrereleaseSetting;
+          // Squirrel.Mac may already hold it, and then a quit installs it whatever happens here.
+          if (
+            isDroppedPrerelease(info.version) &&
+            (yield* electronUpdater.installsOnAnyQuit(info.version))
+          ) {
+            stagedPrereleases.add(info.version);
+          }
+          if (isDroppedPrerelease(info.version) && !(yield* isInstallActive)) {
+            droppedPrereleases.add(info.version);
+            yield* electronUpdater.discardDownload(info.version);
+            // This handler runs on its own after the setting read above. A state that no longer
+            // follows this download (a newer check, another release) keeps its status and only
+            // forgets this version.
+            yield* updateState((current) =>
+              current.status !== "checking" &&
+              (current.availableVersion === info.version ||
+                current.downloadedVersion === info.version)
+                ? {
+                    ...current,
+                    status: "up-to-date",
+                    availableVersion: null,
+                    downloadedVersion: null,
+                    releaseNotes: [],
+                    omittedReleaseCount: 0,
+                    downloadPercent: null,
+                    message: null,
+                    errorContext: null,
+                    canRetry: false,
+                  }
+                : withoutDroppedPrereleases(current),
+            );
+            yield* activation.applyActivation;
+            yield* logUpdaterInfo("dropped an app pre-release: include pre-releases is off", {
+              versions: info.version,
+            });
+            yield* finishUpdateAction("download");
+            return;
+          }
           const state = yield* Ref.get(updateStateRef);
           yield* setState(reduceDesktopUpdateStateOnDownloadComplete(state, info.version));
+          yield* noteStagedPrerelease;
           yield* logUpdaterInfo("update downloaded", { version: info.version });
           yield* activation.applyActivation;
           yield* announceUpdate("downloaded", info.version);
@@ -1513,6 +1993,7 @@ export const make = Effect.gen(function* () {
 
       const settings = yield* desktopSettings.get;
       const enabled = yield* shouldEnableAutoUpdates;
+      yield* readPrereleaseSetting;
       yield* setState(createBaseUpdateState(settings.updateChannel, enabled, environment));
       if (!enabled) {
         return;
@@ -1557,14 +2038,15 @@ export const make = Effect.gen(function* () {
       yield* startUpdatePollers;
     }).pipe(Effect.withSpan("desktop.updates.configure")),
     setChannel: Effect.fn("desktop.updates.setChannel")(function* (
-      nextChannel: DesktopUpdateChannel,
+      requestedChannel: DesktopUpdateChannel,
     ) {
+      const nextChannel = resolveDesktopUpdateChannel(environment.appVersion, requestedChannel);
       yield* Effect.annotateCurrentSpan({ channel: nextChannel });
       const activeAction = yield* tryStartChannelChange;
       if (Option.isSome(activeAction)) {
         return yield* new DesktopUpdateActionInProgressError({
           action: activeAction.value === "install-recovery" ? "install" : activeAction.value,
-          requestedChannel: nextChannel,
+          requestedChannel,
         });
       }
 
@@ -1590,11 +2072,7 @@ export const make = Effect.gen(function* () {
         }
 
         yield* applyAutoUpdaterChannel(nextChannel);
-        const allowDowngrade = yield* electronUpdater.allowDowngrade;
-        yield* electronUpdater.setAllowDowngrade(true);
-        yield* checkForUpdates("channel-change", "held").pipe(
-          Effect.ensuring(electronUpdater.setAllowDowngrade(allowDowngrade).pipe(Effect.ignore)),
-        );
+        yield* checkForUpdates("channel-change", "held");
         return yield* Ref.get(updateStateRef);
       }).pipe(Effect.ensuring(finishUpdateAction("channel")));
     }),
@@ -1631,6 +2109,10 @@ export const make = Effect.gen(function* () {
     checkIfStale,
     applyPreferences: applyInstallPreference,
     registerLocalServiceProbe: activation.registerProbe,
+    registerServerSettingsPath: (path) =>
+      Effect.sync(() => {
+        attachedSettingsPath = path;
+      }),
     refreshActivation: activation.applyActivation,
     stageForRun: activation.stageForRun,
     appTargetForRun,

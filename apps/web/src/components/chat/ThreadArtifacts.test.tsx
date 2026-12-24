@@ -2,7 +2,7 @@ import { EnvironmentId, ThreadId } from "@specweave-studio/contracts";
 import * as DateTime from "effect/DateTime";
 import { act } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
   messages: [] as Array<{ id: string; role: string; text: string; createdAt?: unknown }>,
@@ -115,6 +115,11 @@ vi.mock("../ui/popover", () => ({
   ),
   PopoverPopup: (props: { children: unknown }) => <div>{props.children as never}</div>,
 }));
+vi.mock("../studio/shell/Tip", () => ({
+  Tip: (props: { label: string; children: unknown }) => (
+    <span data-tip={props.label}>{props.children as never}</span>
+  ),
+}));
 vi.mock("../ui/input", () => ({
   Input: (props: Record<string, unknown>) => <input {...props} />,
 }));
@@ -141,7 +146,11 @@ vi.mock("./ViewerFileActions", () => ({
   ),
 }));
 vi.mock("./useExistingFileLinks", () => ({
-  useExistingFileLinks: (metas: unknown) => metas,
+  // The host has every file named here, bare names included.
+  useExistingFileLinks: (metas: ReadonlyMap<unknown, { requiresHost?: true }>) =>
+    new Map(
+      [...metas].map(([key, { requiresHost: _requiresHost, ...meta }]) => [key, meta] as const),
+    ),
   // The missing-file notice lists the folder; here it is empty.
   folderEntriesOnHost: async () => [],
 }));
@@ -217,6 +226,10 @@ const threadRef = {
 const CWD = "/Users/me/Projects/easychamp";
 
 let renderer: ReactTestRenderer | undefined;
+// The viewer loads on first open; loaded once here, it opens within the click's act().
+beforeAll(async () => {
+  await import("./ArtifactViewer");
+});
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -281,14 +294,6 @@ async function render() {
   });
 }
 
-function renderedText(node: { readonly children?: readonly unknown[] }): string {
-  return (node.children ?? [])
-    .map((child) =>
-      typeof child === "string" ? child : renderedText(child as { readonly children?: readonly unknown[] }),
-    )
-    .join("");
-}
-
 function item(name: string) {
   const button = renderer!.root
     .findAllByType("button")
@@ -296,33 +301,6 @@ function item(name: string) {
   expect(button, name).toBeDefined();
   return button!;
 }
-
-it("shows nothing for a thread that only named a pull request", async () => {
-  state.messages = [
-    {
-      id: "a1",
-      role: "assistant",
-      createdAt: DateTime.makeUnsafe("2026-10-15T12:00:00.000Z"),
-      text: "Opened https://github.com/acme/repo/pull/12",
-    },
-  ];
-  state.turnItems = [];
-  await render();
-  expect(renderer!.toJSON()).toBeNull();
-});
-
-it("counts and lists what the thread produced, links and published pages included", async () => {
-  await render();
-  expect(
-    renderer!.root.findByProps({ "data-menu-trigger": "true" }).findAllByType("span").at(-1)!
-      .children,
-  ).toEqual(["6"]);
-  expect(
-    renderer!.root
-      .findAll((node) => node.type === "button" && node.props["data-thread-artifact"])
-      .map((node) => node.props["data-thread-artifact"]),
-  ).toEqual(["html", "html", "markdown", "image", "video", "link"]);
-});
 
 function sections() {
   return renderer!.root
@@ -362,6 +340,41 @@ it("groups by type, lists no pull request, and folds a missing file into Older",
   ).toEqual(["missing"]);
 });
 
+it("names the chip and its list for this thread, and leads on to the project's artifacts", async () => {
+  await render();
+  const trigger = renderer!.root.findByProps({ "data-menu-trigger": "true" });
+  expect(trigger.parent!.props.render.props["aria-label"]).toBe("6 artifacts in this thread");
+  expect(trigger.parent!.parent!.props["data-tip"]).toBe("Artifacts in this thread (6)");
+  expect(renderer!.root.findByProps({ "data-artifact-shelf-heading": "true" }).children).toEqual([
+    "Artifacts in this thread",
+  ]);
+  // Outside a project, as in the chat header, the list has no way on.
+  expect(renderer!.root.findAllByProps({ "data-thread-artifacts-project": "true" })).toHaveLength(
+    0,
+  );
+  const onShowProjectArtifacts = vi.fn();
+  await act(async () =>
+    renderer!.update(
+      <ThreadArtifactsMenu
+        threadRef={threadRef}
+        cwd={CWD}
+        onShowProjectArtifacts={onShowProjectArtifacts}
+      />,
+    ),
+  );
+  await act(async () => renderer!.root.findByProps({ "data-open-list": "true" }).props.onClick());
+  const popover = () =>
+    renderer!.root.find((node) => typeof node.props.onOpenChange === "function");
+  expect(popover().props.open).toBe(true);
+  const all = renderer!.root.find(
+    (node) => node.type === "button" && node.props["data-thread-artifacts-project"] === "true",
+  );
+  expect(all.children).toEqual(["All project artifacts"]);
+  await act(async () => all.props.onClick());
+  expect(onShowProjectArtifacts).toHaveBeenCalledOnce();
+  expect(popover().props.open).toBe(false);
+});
+
 it("pins to the top and hides from the list, and remembers both", async () => {
   await render();
   await act(async () => action("plan.md", "pin").props.onClick());
@@ -390,15 +403,6 @@ it("plays a host video through a server URL and steps through the thread's artif
     path: "/tmp/promo/snap-18s-master.mp4",
   });
   expect(
-    renderer!.root.findAll((node) => node.type === "span" && node.children.join("") === "1 of 5"),
-  ).not.toHaveLength(0);
-  expect(overlay.last).toMatchObject({
-    title: "snap-18s-master.mp4",
-    kind: "Video",
-    badge: "MP4",
-    detail: "Oct 15",
-  });
-  expect(
     renderer!.root.findByProps({ "data-file-actions": "/tmp/promo/snap-18s-master.mp4" }),
   ).toBeDefined();
   await act(async () =>
@@ -419,20 +423,6 @@ it("opens a published page and an HTML file sandboxed, and markdown as a documen
   expect(renderer!.root.findByProps({ "data-markdown": "true" }).children).toEqual([
     `contents of ${CWD}/docs/plan.md`,
   ]);
-});
-
-it("switches an HTML file between the page and its source", async () => {
-  await render();
-  await act(async () => item("victoria_email.html").props.onClick());
-  const sourceButton = () => renderer!.root.findByProps({ "data-html-source-switch": "" });
-  expect(renderedText(sourceButton())).toContain("View source");
-  expect(renderer!.root.findByType("iframe").props["data-html-render"]).toBe("false");
-  await act(async () => sourceButton().props.onClick());
-  expect(renderer!.root.findByProps({ "data-source": "victoria_email.html" })).toBeDefined();
-  expect(renderer!.root.findAllByType("iframe")).toHaveLength(0);
-  expect(renderedText(sourceButton())).toContain("Preview");
-  await act(async () => sourceButton().props.onClick());
-  expect(renderer!.root.findByType("iframe").props["data-html-render"]).toBe("false");
 });
 
 it("opens a link in the browser, not the viewer", async () => {

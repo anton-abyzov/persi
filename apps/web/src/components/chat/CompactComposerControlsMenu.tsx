@@ -1,5 +1,10 @@
 import { useTx } from "../../i18n";
-import { ProviderInteractionMode, RuntimeMode } from "@specweave-studio/contracts";
+import {
+  type EnvironmentId,
+  type ProjectId,
+  ProviderInteractionMode,
+  RuntimeMode,
+} from "@specweave-studio/contracts";
 import { memo, type ReactNode } from "react";
 import { EllipsisIcon } from "lucide-react";
 import {
@@ -11,8 +16,8 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { cn } from "~/lib/utils";
-import { TEAM_RULES_ABOVE_LIMIT } from "~/teamRules/teamRulesView";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
+import { ComposerToolReadinessSection } from "./ComposerToolReadiness";
 import { useComposerMenuProps } from "./composerEventScope";
 import { useComposerMenuState } from "./useComposerMenuState";
 
@@ -20,7 +25,7 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
   interactionMode: ProviderInteractionMode;
   runtimeMode: RuntimeMode;
   runtimeModeOptions: ReadonlyArray<{
-    readonly aboveTeamLimit?: boolean;
+    readonly limitLabel?: string | undefined;
     readonly mode: RuntimeMode;
     readonly label: string;
   }>;
@@ -35,6 +40,12 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
   hidden?: boolean;
   onToggleInteractionMode: () => void;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
+  /**
+   * The thread's machine while the access block is in this menu: computer use
+   * and Chrome readiness shows here instead of beside it.
+   */
+  toolReadinessEnvironmentId?: EnvironmentId | undefined;
+  toolReadinessProjectId?: ProjectId | null | undefined;
 }) {
   const tx = useTx();
   const composerFloatingLayerProps = useComposerMenuProps();
@@ -96,14 +107,25 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
             <MenuRadioItem
               key={option.mode}
               value={option.mode}
-              disabled={option.aboveTeamLimit === true}
+              disabled={option.limitLabel !== undefined}
             >
-              {option.aboveTeamLimit === true
-                ? `${option.label}: ${TEAM_RULES_ABOVE_LIMIT}`
+              {option.limitLabel !== undefined
+                ? `${option.label}: ${option.limitLabel}`
                 : option.label}
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
+        {props.toolReadinessEnvironmentId !== undefined && open ? (
+          <>
+            <MenuDivider />
+            <ComposerToolReadinessSection
+              environmentId={props.toolReadinessEnvironmentId}
+              projectId={props.toolReadinessProjectId}
+              runtimeMode={props.runtimeMode}
+              planMode={props.interactionMode === "plan"}
+            />
+          </>
+        ) : null}
       </MenuPopup>
     </Menu>
   );

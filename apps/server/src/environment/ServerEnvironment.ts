@@ -31,6 +31,9 @@ import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
+import { INSTANCE_SETTINGS_FILE, readInstanceSettingsFile } from "../instanceSettings.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
 import { readServerReleaseSourceCommit } from "./ServerReleaseManifest.ts";
@@ -287,7 +290,11 @@ export const make = Effect.gen(function* () {
   const hostArchitecture = yield* HostProcessArchitecture;
   const environmentId = yield* identity.getEnvironmentId;
   const cwdBaseName = path.basename(serverConfig.cwd).trim();
-  const label = yield* resolveServerEnvironmentLabel({ cwdBaseName });
+  const { name: storedName } = yield* readInstanceSettingsFile(
+    yield* FileSystem.FileSystem,
+    path.join(serverConfig.baseDir, INSTANCE_SETTINGS_FILE),
+  );
+  const label = yield* resolveServerEnvironmentLabel({ cwdBaseName, storedName });
   const machine = yield* detectServerEnvironmentMachineKind();
   const launcher = yield* resolveServiceLauncherMode();
   const serverSourceCommit = yield* readServerReleaseSourceCommit();
@@ -322,12 +329,15 @@ export const make = Effect.gen(function* () {
       questionAttachments: true,
       fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
       pullRequests: true,
+      singleHopWorkers: true,
       teamRulesCarried: true,
       handoffReviewLock: true,
       folderCopyLan: true,
       usageMachineReport: true,
       usageDeliveredReport: true,
       deviceApproval: true,
+      // Only a Mac can show its screen so far; other systems do not offer "View screen".
+      screenShare: hostPlatform === "darwin",
       pullRequestChecks: true,
       inlineMessageContext: true,
       requiredWorktreeBootstrap: true,
@@ -336,6 +346,8 @@ export const make = Effect.gen(function* () {
       storageCleanup: true,
       cleanOldAppVersions: true,
       storageCleanupPlan: true,
+      storageReclaim: true,
+      cloudEnvironments: true,
       projectWorktreeCleanup: true,
       threadHistoryRetention: true,
       threadHistoryHorizon: true,
@@ -344,8 +356,11 @@ export const make = Effect.gen(function* () {
       threadRestartContinuation: true,
       projectSettingsOverrides: true,
       projectSettingsOverrideChanges: true,
+      skillInstallScope: true,
       projectTrackOverrides: true,
+      emptyComplexTrack: true,
       terminalElevationPrompt: true,
+      documentSessions: true,
       threadSnooze: true,
       environmentThemes: true,
       usageLimitSources: true,
@@ -379,6 +394,7 @@ export const make = Effect.gen(function* () {
       threadPullRequests: true,
       threadPullRequestWatch: true,
       pullRequestStackActions: true,
+      pullRequestHeadPin: true,
       threadPullRequestLinking: true,
       serverResolvedCommandContext: true,
       environmentIcon: true,
@@ -389,8 +405,10 @@ export const make = Effect.gen(function* () {
       machineNicknames: true,
       studioMods: true,
       studioModsSpecweave: true,
+      studioModsSummaries: true,
       telegramChannel: true,
       googleAccount: true,
+      slack: true,
       linkedMemorySync: true,
       linkedMemoryPeerSync: true,
       serverLinkedSync: true,
@@ -401,7 +419,10 @@ export const make = Effect.gen(function* () {
       coordinatorStandby: true,
       coordinatorRearm: true,
       linkedMembersSync: true,
+      optionalProjectFolder: true,
       updatePauseSetting: true,
+      prereleaseUpdateSetting: true,
+      spokenCoordinatorSend: true,
       linkedPlans: true,
       projectKnowledge: true,
       designSystemEditing: true,
@@ -423,6 +444,8 @@ export const make = Effect.gen(function* () {
       projectAgentBrowserProfile: true,
       machineProvision: true,
       gitHubSignIn: true,
+      mcpSignIn: true,
+      mcpAccountConnectors: true,
       gitHubCredentialCopy: true,
     },
   };
@@ -433,6 +456,11 @@ export const make = Effect.gen(function* () {
   const agentActivityPublishingActive = yield* makeCachedAgentActivityPublishing(
     readAgentActivityPublishingActive(secrets),
   );
+  // The capability describes RPC support. Availability can change while a client
+  // stays connected, so the stream reports a disabled setting or a stopped monitor.
+  const machineResources =
+    Option.isSome(yield* Effect.serviceOption(ServerSettings.ServerSettingsService)) &&
+    Option.isSome(yield* Effect.serviceOption(NativeTelemetryClient.NativeTelemetryClient));
 
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
@@ -443,7 +471,11 @@ export const make = Effect.gen(function* () {
             const teamRules = teamRulesPeerRules(state);
             return {
               ...descriptor,
-              capabilities: { ...descriptor.capabilities, agentActivityPublishing },
+              capabilities: {
+                ...descriptor.capabilities,
+                agentActivityPublishing,
+                ...(machineResources ? { machineResources: true } : {}),
+              },
               ...(teamRules === undefined ? {} : { teamRules }),
             };
           }),

@@ -5,7 +5,6 @@ import { useCallback, useId, useRef, useState, useSyncExternalStore } from "reac
 
 import type { ProjectCoordinatorComposer } from "../../studio/projectCoordinatorComposer";
 import type { AnsweredQuestion } from "../../studio/coordinatorQuestionAnswers";
-import ChatMarkdown from "../ChatMarkdown";
 import { ComposerBanner } from "../chat/ComposerBanner";
 import {
   ComposerPendingUserInputPanel,
@@ -13,7 +12,7 @@ import {
 } from "../chat/ComposerPendingUserInputPanel";
 import { DecisionCard } from "../chat/DecisionCard";
 import { useActionMachineFor } from "../../studio/actionMachine";
-import { linkifyQuestionPaths } from "../chat/questionCard.logic";
+import { QuestionMarkdown } from "../chat/QuestionMarkdown";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { submitCoordinatorDraft } from "./CoordinatorComposer";
@@ -27,8 +26,8 @@ import {
 } from "./shell/CoordinatorAttachments";
 import type { CoordinatorQuestion } from "./useCoordinatorQuestion";
 
-/** Where the coordinator's message box lives; the card's "reply in chat" lands there. */
-export const COORDINATOR_PROMPT_ID = "project-prompt";
+import { COORDINATOR_PROMPT_ID } from "./coordinatorPromptId";
+export { COORDINATOR_PROMPT_ID };
 
 export function focusCoordinatorPrompt(): boolean {
   const prompt = document.getElementById(COORDINATOR_PROMPT_ID);
@@ -42,8 +41,8 @@ export function focusCoordinatorPrompt(): boolean {
 function useQuestionText(environmentId: EnvironmentId, cwd: string | undefined) {
   return useCallback<QuestionTextRenderer>(
     (text, variant) => (
-      <ChatMarkdown
-        text={linkifyQuestionPaths(text)}
+      <QuestionMarkdown
+        text={text}
         cwd={cwd}
         environmentId={environmentId}
         className={
@@ -328,8 +327,8 @@ export function CoordinatorDecisionRow(props: {
         item={props.item}
         askedBy={props.askedBy}
         renderText={(text) => (
-          <ChatMarkdown
-            text={linkifyQuestionPaths(text)}
+          <QuestionMarkdown
+            text={text}
             cwd={props.cwd}
             threadRef={props.threadRef}
             className="text-sm leading-snug text-foreground"

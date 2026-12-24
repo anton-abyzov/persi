@@ -5,6 +5,7 @@ import {
   ProjectKind,
   ProjectOrigin,
   ProjectEnvironmentSettings,
+  projectFolderAccessErrorMessage,
   DEFAULT_PROJECT_ENVIRONMENT,
 } from "./projectEnvironment.ts";
 import {
@@ -24,6 +25,7 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "./chatAttachment.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { SpokenMessageOrigin } from "./voice.ts";
 import { SpecweaveState } from "./threadIncrementProgress.ts";
 import { SpecweaveSetupRequest } from "./specweaveSetupRequest.ts";
 import {
@@ -143,6 +145,18 @@ export const FirstFeatureGuide = Schema.Struct({
 });
 export type FirstFeatureGuide = typeof FirstFeatureGuide.Type;
 
+/** How far a personal assistant reaches: its approved folders, or every project (1687 AC-06). */
+export const AssistantReach = Schema.Literals(["folders", "all"]);
+export type AssistantReach = typeof AssistantReach.Type;
+/** "Use all my projects" in the assistant's Environment settings (1687 AC-07). */
+export const ProjectAssistantReachProposeInput = Schema.Struct({ projectId: ProjectId });
+export type ProjectAssistantReachProposeInput = typeof ProjectAssistantReachProposeInput.Type;
+export const ProjectAssistantReachProposeResult = Schema.Struct({
+  requestId: Schema.String,
+  /** Where the card shows: the assistant's conversation. */
+  coordinatorThreadId: ThreadId,
+});
+export type ProjectAssistantReachProposeResult = typeof ProjectAssistantReachProposeResult.Type;
 export const ProjectWorkspaceSettings = Schema.Struct({
   /** Server-managed identity and transfer fence; absent on legacy independent projects. */
   logicalProject: Schema.optional(LogicalProject),
@@ -184,11 +198,16 @@ export const ProjectWorkspaceSettings = Schema.Struct({
    */
   notifications: Schema.optionalKey(Schema.String),
   /**
-   * Settings > Project > Secret files: extra files a folder copy treats as secrets.
+   * Settings > Projects > Project > Secret files: extra files a folder copy treats as secrets.
    * A pattern like a `.gitignore` line inside the folder (`config/*.local.json`), or
    * a `~/` path in the home folder (`~/.config/acme/token.json`). Absent: none.
    */
   secretFiles: Schema.optionalKey(ProjectSecretFiles),
+  /**
+   * Memory files marked "Keep on this machine": excluded from linked memory
+   * export and digest, and never overwritten by remote merges.
+   */
+  localOnlyMemoryFiles: Schema.optionalKey(Schema.Array(ProjectMemoryName)),
   /**
    * Server-managed: the sample this project was made as, `first-feature` for
    * the first feature guide's project (1398 AC-01). Set only by
@@ -198,8 +217,54 @@ export const ProjectWorkspaceSettings = Schema.Struct({
   sample: Schema.optionalKey(Schema.String),
   /** Server-managed: the sample's guide (1398 AC-03), set by projects.firstFeatureGuide. */
   firstFeatureGuide: Schema.optionalKey(FirstFeatureGuide),
+  /**
+   * Server-managed, personal assistants only (1448 AC-05): when the settings a
+   * linked seat shares (name, icon, instructions, repository URLs) last
+   * changed. Linked seats keep the newest; no settings patch can set it.
+   */
+  sharedSettingsUpdatedAt: Schema.optionalKey(Schema.String),
+  /**
+   * "Persi can read and send work here" (1687): whether the personal assistant
+   * may list this project, read its threads and route the person's requests to
+   * it. Absent: on, unless `sharedOrWork` is set. Only a person changes it.
+   */
+  assistantAccess: Schema.optionalKey(Schema.Boolean),
+  /**
+   * "Shared or work project" (1687): other people's text lives here, so the
+   * personal assistant stays out until the person turns `assistantAccess` on.
+   * Marked by the person, never guessed. Only a person changes it.
+   */
+  sharedOrWork: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Narrow conversations (1687 AC-05), personal assistants only: the
+   * assistant's conversations run with no shell tool and writes kept inside
+   * the assistant's own folder, on providers that can enforce it
+   * (`providerEnforcesNoShell`). On for a new personal project; absent (off)
+   * on an existing one until the person turns it on. Only a person changes it.
+   */
+  narrowConversations: Schema.optionalKey(Schema.Boolean),
+  /**
+   * How far the personal assistant reaches (1687 AC-06), personal assistants
+   * only. Absent or "folders": only projects whose folder lies inside the
+   * assistant's approved folders. "all": every project the person has not
+   * switched off is a route target, from narrow conversations only. Set to
+   * "all" only by the server applying an accepted confirmation card (AC-07);
+   * a settings patch may only turn it back to "folders".
+   */
+  reach: Schema.optionalKey(AssistantReach),
+  /**
+   * Server-managed, personal assistants only (1687 AC-07): the person answered
+   * the all-projects confirmation card. Once set, `studio_route_reach_propose`
+   * does not raise the card again; only the person can, from the assistant's
+   * Environment settings. No settings patch can set or clear it.
+   */
+  reachCardAnswered: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectWorkspaceSettings = typeof ProjectWorkspaceSettings.Type;
+/** Whether the personal assistant may read and send work to a project with these settings. */
+export const projectAssistantAccess = (
+  settings: Pick<ProjectWorkspaceSettings, "assistantAccess" | "sharedOrWork"> | null | undefined,
+): boolean => settings?.assistantAccess ?? settings?.sharedOrWork !== true;
 export const DEFAULT_PROJECT_WORKSPACE_SETTINGS: ProjectWorkspaceSettings = {
   kind: "code",
   environment: DEFAULT_PROJECT_ENVIRONMENT,
@@ -227,6 +292,12 @@ export const ProjectWorkspacePatch = Schema.Struct({
   origin: Schema.optional(ProjectOrigin),
   notifications: Schema.optional(ProjectNotificationLevel),
   secretFiles: Schema.optional(ProjectSecretFiles),
+  localOnlyMemoryFiles: Schema.optional(Schema.Array(ProjectMemoryName)),
+  assistantAccess: Schema.optional(Schema.Boolean),
+  sharedOrWork: Schema.optional(Schema.Boolean),
+  narrowConversations: Schema.optional(Schema.Boolean),
+  /** A patch only narrows the reach; "all" is set by the card alone (1687 AC-06). */
+  reach: Schema.optional(Schema.Literal("folders")),
 });
 export type ProjectWorkspacePatch = typeof ProjectWorkspacePatch.Type;
 export const ProjectWorkspaceReadInput = Schema.Struct({ projectId: ProjectId });
@@ -235,6 +306,10 @@ export const ProjectMemorySummary = Schema.Struct({
   revision: NonNegativeInt,
   updatedAt: IsoDateTime,
   byteLength: NonNegativeInt,
+  /** Marked "Keep on this machine"; excluded from linked memory sync. */
+  localOnly: Schema.optionalKey(Schema.Boolean),
+  /** Secret pattern detected in content; excluded from linked memory sync. */
+  secretDetected: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectMemorySummary = typeof ProjectMemorySummary.Type;
 export const ProjectMemoryFile = Schema.Struct({
@@ -478,6 +553,8 @@ export const ProjectCoordinatorSendInput = Schema.Struct({
   prompt: Schema.String.check(Schema.isMaxLength(32_000)),
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
   sourceThreadId: Schema.optional(ThreadId),
+  /** The words were said aloud; `prompt` holds them without any note (1886). */
+  spoken: Schema.optional(SpokenMessageOrigin),
   /**
    * A retry: read the coordinator's providers afresh (sign-in and usage)
    * before choosing where the turn runs, past any cached limit or sign-out.
@@ -558,8 +635,7 @@ export class ProjectWorkspaceError extends Schema.TaggedError<ProjectWorkspaceEr
         "The coordinator provider is unavailable. Enable it, install its CLI and sign in under Settings > Providers, or choose another coordinator model.",
       coordinator_tools_required:
         "This model cannot call tools to coordinate work. Choose a coordinator model with tool support.",
-      unsupported_provider:
-        "This provider cannot use additional project folders under the current permissions. Use Codex, Claude or Muse Code, or an ACP provider already running with Full access and no restrictive sandbox or approval override.",
+      unsupported_provider: this.detail ?? projectFolderAccessErrorMessage(),
       busy: "Finish or stop active project work before deleting the project.",
       transferred:
         "This coordinator handed off ownership. Open its successor; an uncertain transfer must be retried with the same handoff.",

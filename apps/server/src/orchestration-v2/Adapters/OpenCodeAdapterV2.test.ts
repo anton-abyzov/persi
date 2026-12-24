@@ -39,7 +39,6 @@ import * as IdAllocator from "../IdAllocator.ts";
 
 import {
   advanceOpenCodePromptAdmission,
-  cancelOpenCodePromptAdmission,
   openCodeBoundaryAfterProviderTurn,
   openCodeChildPermissionRules,
   openCodePermissionRules,
@@ -1152,67 +1151,107 @@ describe("OpenCodeAdapterV2", () => {
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 
-  it.effect("admits a native command on its user receipt before generation completes", () =>
-    Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
-      const release = promiseGate<void>();
-      const calls = yield* Queue.unbounded<{
-        messageID: string;
-        command: string;
-        arguments: string;
-        model: string;
-      }>();
-      let promptCalls = 0;
-      const sessionId = "native-command";
-      const harness = yield* makeOpenCodeRuntimeHarness("native-command", sessionId, {
-        event: {
-          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
-            options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
-            return { stream: nativeEvents.stream };
-          },
-        },
-        command: { list: async () => ({ data: [{ name: "review" }] }) },
-        session: {
-          create: async () => ({ data: { id: sessionId, time: { created: 1, updated: 1 } } }),
-          command: async (input: {
-            messageID: string;
-            command: string;
-            arguments: string;
-            model: string;
-          }) => {
-            Queue.offerUnsafe(calls, input);
-            await release.promise;
-            return { data: true };
-          },
-          promptAsync: async () => {
-            promptCalls++;
-            return { data: true };
-          },
-        },
-      });
-      const start = yield* harness.startTurn("/review staged changes").pipe(Effect.forkScoped);
-      const call = yield* Queue.take(calls);
-      assert.equal(call.command, "review");
-      assert.equal(call.arguments, "staged changes");
-      assert.equal(call.model, "anthropic/claude-sonnet");
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "message.updated",
-          properties: {
-            sessionID: sessionId,
-            info: {
-              id: call.messageID,
-              sessionID: sessionId,
-              role: "user",
-              time: { created: DateTime.toEpochMillis(harness.now) },
+  it.effect.each([false, true])(
+    "admits a native command only on its own receipt, subtask=%s",
+    (subtask) =>
+      Effect.gen(function* () {
+        const nativeEvents = asyncEventStream();
+        const release = promiseGate<void>();
+        const calls = yield* Queue.unbounded<{
+          messageID: string;
+          command: string;
+          arguments: string;
+          model: string;
+          parts: { type: string; mime: string; url: string }[];
+        }>();
+        let promptCalls = 0;
+        const instructions: string[] = [];
+        const sessionId = "native-command";
+        const harness = yield* makeOpenCodeRuntimeHarness("native-command", sessionId, {
+          event: {
+            subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+              options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+              return { stream: nativeEvents.stream };
             },
           },
-        }),
-      );
-      yield* Fiber.join(start);
-      assert.equal(promptCalls, 0);
-      release.resolve();
-    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+          command: { list: async () => ({ data: [{ name: "review", subtask }] }) },
+          session: {
+            create: async () => ({ data: { id: sessionId, time: { created: 1, updated: 1 } } }),
+            prompt: async (input: {
+              noReply: boolean;
+              parts: { text: string; synthetic: boolean }[];
+            }) => {
+              assert.isTrue(input.noReply);
+              assert.isTrue(input.parts[0]?.synthetic);
+              instructions.push(input.parts[0]!.text);
+              await nativeEvents.push({
+                type: "message.updated",
+                properties: {
+                  sessionID: sessionId,
+                  info: {
+                    id: "style-only",
+                    sessionID: sessionId,
+                    role: "user",
+                    time: { created: 1 },
+                  },
+                },
+              });
+              return { data: true };
+            },
+            command: async (input: {
+              messageID: string;
+              command: string;
+              arguments: string;
+              model: string;
+              parts: { type: string; mime: string; url: string }[];
+            }) => {
+              Queue.offerUnsafe(calls, input);
+              await release.promise;
+              return { data: true };
+            },
+            promptAsync: async () => {
+              promptCalls++;
+              return { data: true };
+            },
+          },
+        });
+        const start = yield* harness.startTurn("/review staged changes").pipe(Effect.forkScoped);
+        const call = yield* Queue.take(calls);
+        assert.equal(call.command, "review");
+        if (subtask) {
+          assert.lengthOf(instructions, 1);
+          assert.include(instructions[0]!, '<response_style mode="concise">');
+          assert.isEmpty(call.parts);
+          assert.isUndefined(start.pollUnsafe());
+        } else {
+          assert.isEmpty(instructions);
+          const style = call.parts.at(-1);
+          assert.equal(style?.mime, "text/plain");
+          assert.include(
+            Buffer.from(style?.url.split(",")[1] ?? "", "base64").toString(),
+            '<response_style mode="concise">',
+          );
+        }
+        assert.equal(call.arguments, "staged changes");
+        assert.equal(call.model, "anthropic/claude-sonnet");
+        yield* Effect.promise(() =>
+          nativeEvents.push({
+            type: "message.updated",
+            properties: {
+              sessionID: sessionId,
+              info: {
+                id: call.messageID,
+                sessionID: sessionId,
+                role: "user",
+                time: { created: DateTime.toEpochMillis(harness.now) },
+              },
+            },
+          }),
+        );
+        yield* Fiber.join(start);
+        assert.equal(promptCalls, 0);
+        release.resolve();
+      }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 
   it.effect("sends unadvertised slash commands as ordinary prompts", () =>
@@ -1254,9 +1293,9 @@ describe("OpenCodeAdapterV2", () => {
       });
     const on = prompt(ADVISOR_GUIDANCE, true);
     assert.include(on, `<advisor>\n${ADVISOR_GUIDANCE}\n</advisor>`);
-    assert.include(on, "SpecWithCode orchestration");
+    assert.include(on, "Persi orchestration");
     assert.notInclude(prompt(ADVISOR_GUIDANCE, false), "<advisor>");
-    assert.notInclude(prompt(ADVISOR_GUIDANCE, false), "SpecWithCode orchestration");
+    assert.notInclude(prompt(ADVISOR_GUIDANCE, false), "Persi orchestration");
     assert.notInclude(prompt(undefined, true), "<advisor>");
   });
 
@@ -2166,22 +2205,6 @@ describe("OpenCodeAdapterV2", () => {
     assert.isFalse(admission.admissionPending);
   });
 
-  it("invalidates pending admission before aborting a turn", () => {
-    const admission = {
-      admissionGeneration: 4,
-      admissionPending: true,
-      admissionAccepted: false,
-      admissionMessageObserved: false,
-      idleDuringAdmission: false,
-    };
-
-    cancelOpenCodePromptAdmission(admission, 5);
-
-    assert.equal(admission.admissionGeneration, 5);
-    assert.isFalse(admission.admissionPending);
-    assert.equal(advanceOpenCodePromptAdmission(admission, "accepted"), "release");
-  });
-
   it.effect("reconciles current idle and busy status replies after prompt admission", () =>
     Effect.gen(function* () {
       for (const expected of ["idle", "busy"] as const) {
@@ -2198,22 +2221,6 @@ describe("OpenCodeAdapterV2", () => {
         assert.equal(yield* Fiber.join(fiber), expected);
         assert.isFalse(admission.admissionPending);
       }
-    }),
-  );
-
-  it.effect("keeps admission pending after a transient status failure", () =>
-    Effect.gen(function* () {
-      const admission = { admissionGeneration: 4, admissionPending: true };
-      assert.equal(
-        yield* reconcileOpenCodePromptAdmissionStatus(admission, 4, Effect.succeed("unknown")),
-        "unknown",
-      );
-      assert.isTrue(admission.admissionPending);
-      assert.equal(
-        yield* reconcileOpenCodePromptAdmissionStatus(admission, 4, Effect.succeed("idle")),
-        "idle",
-      );
-      assert.isFalse(admission.admissionPending);
     }),
   );
 
@@ -2422,24 +2429,6 @@ describe("OpenCodeAdapterV2", () => {
       assert.equal(yield* Fiber.join(fiber), "stale");
       assert.equal(admission.admissionGeneration, 5);
       assert.isTrue(admission.admissionPending);
-    }),
-  );
-
-  it.effect("does not revive admission when abort wins a pending status lookup", () =>
-    Effect.gen(function* () {
-      const admission = { admissionGeneration: 4, admissionPending: true };
-      const status = yield* Deferred.make<"idle" | "busy" | "unknown">();
-      const fiber = yield* reconcileOpenCodePromptAdmissionStatus(
-        admission,
-        4,
-        Deferred.await(status),
-      ).pipe(Effect.forkChild({ startImmediately: true }));
-
-      cancelOpenCodePromptAdmission(admission, 5);
-      yield* Deferred.succeed(status, "idle");
-
-      assert.equal(yield* Fiber.join(fiber), "stale");
-      assert.isFalse(admission.admissionPending);
     }),
   );
 
@@ -2653,6 +2642,24 @@ describe("OpenCodeAdapterV2", () => {
       }),
     );
     assert.equal(permissionAction(approvalRequiredWorkspaceWrite, "edit"), "ask");
+  });
+
+  it("gives a Full access Task child no external_directory allow of its parent's", () => {
+    // A Task child starts with the parent's external_directory and deny rules,
+    // and its session rules beat its own agent's limits, so a named allow here
+    // would lift an agent's external_directory deny. Its prompts are answered
+    // by the parent's Full access instead.
+    const childStartRules = (rules: ReturnType<typeof openCodePermissionRules>) =>
+      rules.filter((rule) => rule.permission === "external_directory" || rule.action === "deny");
+    const fullAccess = openCodePermissionRules(runtimePolicy("full-access"));
+    assert.deepEqual(childStartRules(fullAccess), []);
+    assert.equal(permissionAction(fullAccess, "external_directory"), "allow");
+
+    // Supervised modes keep asking before a child leaves the workspace.
+    const approvalRequired = openCodePermissionRules(runtimePolicy("approval-required"));
+    assert.equal(permissionAction(approvalRequired, "external_directory"), "ask");
+    const autoAcceptEdits = openCodePermissionRules(runtimePolicy("auto-accept-edits"));
+    assert.equal(permissionAction(autoAcceptEdits, "external_directory"), "ask");
   });
 
   it("enforces non-interactive sandbox policy through OpenCode permissions", () => {

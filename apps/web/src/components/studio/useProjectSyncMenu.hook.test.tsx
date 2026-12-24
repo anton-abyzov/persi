@@ -104,10 +104,8 @@ it("shows a read-only window the sync fact and Sync greyed with why, and opens n
     status: async (machine) => ({ ok: true, value: answers[machine.environmentId as "laptopE"] }),
   });
   await render({ ask: null, readOnly: true, third: true });
-  expect(menu.syncOf("rackF:p").sync).toMatchObject({
-    tone: "differs",
-    text: "{k} of {n} repositories differ",
-  });
+  // One repository: the chip says how it differs.
+  expect(menu.syncOf("rackF:p").sync).toMatchObject({ tone: "differs", text: "Other commit" });
   expect(menu.onSync).not.toBeNull();
   expect(menu.syncBlocked).toEqual({
     text: "This window can only read {machine}",
@@ -117,6 +115,51 @@ it("shows a read-only window the sync fact and Sync greyed with why, and opens n
   await act(async () => menu.onSync?.());
   expect(menu.dialog).toBeNull();
   expect(menu.onAdd).toBeNull();
+});
+
+it("notes the shown machine's uncommitted files on its own row, and on no other", async () => {
+  const dirty: ProjectSyncStatusResult = {
+    repositories: [
+      { path: ".", branch: "main", head: "a".repeat(40), clean: false, uncommitted: 49 },
+    ],
+    scanLimited: false,
+  };
+  const answers = { laptopE: dirty, rackF: status("a".repeat(40)) };
+  await refreshSyncStatus([on("laptopE", "laptopE"), on("rackF", "rackF")], {
+    status: async (machine) => ({ ok: true, value: answers[machine.environmentId as "laptopE"] }),
+  });
+  await render({ ask: vi.fn<SyncAsk>(), readOnly: false });
+  expect(menu.syncOf("laptopE:p")).toEqual({
+    sync: null,
+    needsUpdate: null,
+    uncommitted: { count: 49 },
+  });
+  expect(menu.syncOf("rackF:p").uncommitted).toBeUndefined();
+  expect(menu.syncOf("rackF:p").sync).toMatchObject({
+    tone: "same",
+    text: "Same commits as {shown}",
+    values: { shown: "laptopE" },
+  });
+});
+
+it("names the other machine by its row when a repository is only there", async () => {
+  const two: ProjectSyncStatusResult = {
+    repositories: [
+      { path: ".", branch: "main", head: "a".repeat(40), clean: true },
+      { path: "repositories/acme/site", branch: "main", head: "a".repeat(40), clean: true },
+    ],
+    scanLimited: false,
+  };
+  const answers = { laptopE: status("a".repeat(40)), rackF: two };
+  await refreshSyncStatus([on("laptopE", "laptopE"), on("rackF", "rackF")], {
+    status: async (machine) => ({ ok: true, value: answers[machine.environmentId as "laptopE"] }),
+  });
+  await render({ ask: vi.fn<SyncAsk>(), readOnly: false });
+  expect(menu.syncOf("rackF:p").sync).toMatchObject({
+    tone: "differs",
+    values: { repository: "site" },
+    parts: { difference: { text: "Only on {machine}", values: { machine: "rackF" } } },
+  });
 });
 
 it("reads each machine's status when a read-only window opens the menu", async () => {

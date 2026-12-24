@@ -24,6 +24,7 @@ export interface MuseCliAccount {
   readonly signedIn: boolean;
   /** The plan's name as Muse Code prints it ("Muse Code Max Usage"). */
   readonly plan?: string;
+  readonly noPlan?: boolean;
   readonly limits?: ServerProviderUsageLimits;
 }
 
@@ -35,7 +36,7 @@ const record = (value: unknown): Record<string, unknown> =>
 /**
  * Reads one run of `muse usage --json`. Undefined when the run says nothing
  * either way (a network failure, a version that prints something else): the
- * caller then keeps what the host's model list says.
+ * caller then requires host usage evidence before offering Full.
  */
 export function museCliAccount(
   run: { readonly exitCode: number; readonly stdout: string; readonly stderr: string },
@@ -59,8 +60,12 @@ export function museCliAccount(
     (value): value is string => typeof value === "string" && value.trim() !== "",
   );
   const limits = museUsageFromCliJson(run.stdout, nowMs);
+  const noPlan =
+    answer.reason === "no_plan" ||
+    (answer.allowance === null && tier === undefined && limits === undefined);
   return {
     signedIn: true,
+    ...(noPlan ? { noPlan: true } : {}),
     ...(tier === undefined ? {} : { plan: tier.trim() }),
     ...(limits === undefined ? {} : { limits }),
   };
@@ -89,6 +94,8 @@ export function museReadiness(input: {
   readonly limits: ServerProviderUsageLimits | undefined;
   readonly account: MuseCliAccount | undefined;
   readonly apiKey: boolean;
+  /** The address in Muse Code's login file, read around the account read. */
+  readonly email?: string | undefined;
 }): Pick<ServerProvider, "status" | "auth" | "message"> {
   const { models, limits, account, apiKey } = input;
   // The command line's own word comes first: a list cached from an earlier
@@ -101,12 +108,23 @@ export function museReadiness(input: {
     status: signedIn ? "authenticated" : signedOut ? "unauthenticated" : "unknown",
     type: apiKey ? "api_key" : "subscription",
     ...(plan === undefined ? {} : { label: plan }),
+    // The login file can outlive a sign-out and says nothing about an API key,
+    // so it names the account only while the command line says it is signed in.
+    ...(!apiKey && account?.signedIn === true && input.email ? { email: input.email } : {}),
   };
   if (signedOut) {
     return {
       status: "error",
       auth,
       message: "Muse Code is not signed in. Run `muse login` in a terminal on this machine.",
+    };
+  }
+  if (!apiKey && account?.noPlan) {
+    return {
+      status: "warning",
+      auth,
+      message:
+        "Signed in to Muse Code without a subscription. Check again after activating a plan.",
     };
   }
   if (models.length === 0) {

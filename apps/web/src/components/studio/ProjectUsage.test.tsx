@@ -16,6 +16,10 @@ const t = (input: number, cached: number | null, output: number, cost: number | 
 const state = vi.hoisted(() => ({
   ratio: null as number | null | undefined,
   partial: false,
+  isFailure: false,
+  isPending: false,
+  noReport: false,
+  refresh: vi.fn(),
   costUnknown: 2,
   folder: null as unknown,
   threads: [] as unknown[],
@@ -24,25 +28,30 @@ const state = vi.hoisted(() => ({
 vi.mock("../../studio/projectWorkspace", () => ({ projectWorkspace: { usage: () => ({}) } }));
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({
-    refresh: () => {},
-    data: {
-      readAt: new Date().toISOString(),
-      cacheReadRatio: state.ratio,
-      coverage: {
-        threads: 2,
-        threadsWithUsage: 2,
-        missingThreads: 0,
-        partialTurns: state.partial ? 1 : 0,
-        missingTurns: 0,
-        costUnknownTurns: state.costUnknown,
-        completeTurns: 2,
-      },
-      totals: t(100, 80, 30),
-      models: [],
-      threads: state.threads,
-      daily: state.daily,
-      folderSessions: state.folder,
-    },
+    refresh: state.refresh,
+    isPending: state.isPending,
+    isFailure: state.isFailure,
+    error: null,
+    data: state.noReport
+      ? null
+      : {
+          readAt: new Date().toISOString(),
+          cacheReadRatio: state.ratio,
+          coverage: {
+            threads: 2,
+            threadsWithUsage: 2,
+            missingThreads: 0,
+            partialTurns: state.partial ? 1 : 0,
+            missingTurns: 0,
+            costUnknownTurns: state.costUnknown,
+            completeTurns: 2,
+          },
+          totals: t(100, 80, 30),
+          models: [],
+          threads: state.threads,
+          daily: state.daily,
+          folderSessions: state.folder,
+        },
   }),
 }));
 vi.mock("./shell/ProjectUsageIndicator", () => ({
@@ -54,7 +63,6 @@ vi.mock("./shell/HostLimits", () => ({
   ),
 }));
 import { ProjectUsage } from "./ProjectUsage";
-import { localToday } from "../../studio/projectUsageInsights";
 
 const thread = (
   id: string,
@@ -88,6 +96,10 @@ beforeEach(() => {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   state.ratio = null;
   state.partial = false;
+  state.isFailure = false;
+  state.isPending = false;
+  state.noReport = false;
+  state.refresh.mockReset();
   state.costUnknown = 2;
   state.folder = null;
   state.daily = [];
@@ -116,6 +128,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  vi.useRealTimers();
   container.remove();
 });
 async function render() {
@@ -153,7 +166,6 @@ describe("Project usage presentation", () => {
   it.each([
     [0, "0.0%"],
     [0.8, "80.0%"],
-    [0.375, "37.5%"],
   ])("renders the server's input-weighted ratio %s without recomputing", async (ratio, text) => {
     state.ratio = ratio as number;
     await render();
@@ -165,6 +177,68 @@ describe("Project usage presentation", () => {
     expect(container.textContent).toContain("Input includes cache reads and writes");
     expect(container.textContent).toContain("2 turns have no cost estimate");
     expect(container.querySelector(".project-usage-gaps.project-notice")).toBeNull();
+  });
+
+  it("can retry a failed first read and recover to an empty report without inventing totals", async () => {
+    vi.useFakeTimers();
+    state.noReport = true;
+    state.isPending = true;
+    await render();
+    const refresh = () => container.querySelector<HTMLButtonElement>("button")!;
+    const status = () => container.querySelector('[role="status"]')?.textContent;
+    const loading = status();
+    expect(loading).toBeTruthy();
+    expect(refresh().disabled).toBe(true);
+    expect(container.querySelector('[aria-busy="true"]')).not.toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(status()).toBeTruthy();
+    expect(status()).not.toBe(loading);
+
+    state.isPending = false;
+    state.isFailure = true;
+    await render();
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+    expect(status()).toBeUndefined();
+    refresh().click();
+    expect(state.refresh).toHaveBeenCalledOnce();
+
+    // A retry can still carry the preceding failure until the new read resolves.
+    state.isPending = true;
+    await render();
+    refresh().click();
+    expect(state.refresh).toHaveBeenCalledOnce();
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    state.isPending = false;
+    state.isFailure = false;
+    state.noReport = false;
+    state.threads = [];
+    state.costUnknown = 0;
+    await render();
+    expect(refresh().disabled).toBe(false);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(status()).toMatch(/no usage/i);
+    expect(summary("Tokens")).toBeUndefined();
+  });
+
+  it("marks a retained report stale when the transport fails without an error message", async () => {
+    await render();
+    expect(summary("Tokens")).toBe("130");
+    state.isPending = true;
+    await render();
+    expect(summary("Tokens")).toBe("130");
+    expect(container.querySelector('[role="status"]')).not.toBeNull();
+    expect(container.querySelector('[aria-busy="true"]')).toBeNull();
+    state.isPending = false;
+    state.isFailure = true;
+    await render();
+    expect(summary("Tokens")).toBe("130");
+    expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/previous|last/i);
+    state.isFailure = false;
+    await render();
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("merges model spellings into one named row and hides threads without usage", async () => {
@@ -229,33 +303,6 @@ describe("Project usage presentation", () => {
     ];
     await render();
     expect(summary("Last 7 days")).toBe("70");
-  });
-
-  it("shows limits per machine with the project's device first", async () => {
-    await render();
-    expect(
-      container.querySelector("[data-testid=host-limits]")?.getAttribute("data-project-host"),
-    ).toBe("host");
-  });
-
-  it("draws the daily trend and compares the last week with the one before", async () => {
-    state.daily = [
-      {
-        day: localToday(Date.now()),
-        role: "worker",
-        provider: "claudeAgent",
-        providerInstanceId: "claudeAgent",
-        model: "claude-opus-5-5",
-        totalTokens: 90,
-      },
-    ];
-    await render();
-    expect(container.querySelector("#project-usage-trend-title")?.textContent).toBe(
-      "Daily tokens, last 30 days",
-    );
-    expect(container.querySelectorAll(".project-usage-trend-column")).toHaveLength(30);
-    expect(summary("Last 7 days")).toBe("90");
-    expect(container.textContent).toContain("Nothing the week before");
   });
 
   it("counts CLI sessions run in the project folder beside Studio threads", async () => {

@@ -34,7 +34,11 @@ import { checkIdentity, type FleetFetch } from "./studioFleet.ts";
 import { currentTeamRules } from "./teamRules/TeamRules.ts";
 import { encodeFleetJoinCode } from "./studioFleetJoin.ts";
 import type { PersistedServerRuntimeState } from "./serverRuntimeState.ts";
-import { publishOnTailscale, type TailscalePublishError } from "./tailscalePublish.ts";
+import {
+  publishOnTailscale,
+  type OwnServeMapping,
+  type TailscalePublishError,
+} from "./tailscalePublish.ts";
 
 /** The label the owner sees in this machine's client list for the line's credential. */
 export const FLEET_INVITE_SESSION_LABEL = "Fleet management (fleet invite)";
@@ -70,13 +74,13 @@ export const issueFleetManagementSession = Effect.fnUntraced(function* (
   return issued;
 });
 
-/** Asked for SpecWithCode Connect (or anything that works), and this machine is not linked to it. */
+/** Asked for Persi (or anything that works), and this machine is not linked to it. */
 export class ConnectNotLinked extends Data.TaggedError("ConnectNotLinked")<{
   /** Why Tailscale could not be used either, when it was tried. */
   readonly tailscale?: TailscalePublishError;
 }> {}
 
-/** Linked to SpecWithCode Connect, and its address does not answer as this machine. */
+/** Linked to Persi, and its address does not answer as this machine. */
 export class ConnectUnreachable extends Data.TaggedError("ConnectUnreachable")<{
   readonly tailscale?: TailscalePublishError;
 }> {}
@@ -108,7 +112,7 @@ const daysOf = (ttl: Duration.Duration | undefined): number => {
  *
  * - `via` absent or `tailscale`: Tailscale Serve, and a v1 line with a
  *   management token (the original line, for older machines).
- * - `connect`: this machine's SpecWithCode Connect address, after it answers
+ * - `connect`: this machine's Persi address, after it answers
  *   as this machine, and a v2 line.
  * - `auto`: both when both work (v2, tailnet first), Tailscale alone (v1), or
  *   Connect alone (v2).
@@ -123,6 +127,8 @@ export const issueFleetInvitation = Effect.fnUntraced(function* (input: {
   readonly ownLabel: string;
   readonly state: Pick<PersistedServerRuntimeState, "devUrl" | "host" | "port">;
   readonly servePort: number;
+  /** Records a Serve mapping configured here for the start-time audit (1736 AC-13). */
+  readonly onServeConfigured?: ((mapping: OwnServeMapping) => Effect.Effect<void>) | undefined;
   readonly label?: string | undefined;
   readonly ttl?: Duration.Duration | undefined;
   readonly via?: FleetInviteVia | undefined;
@@ -141,6 +147,7 @@ export const issueFleetInvitation = Effect.fnUntraced(function* (input: {
       environmentId: input.environmentId,
       state: input.state,
       servePort: input.servePort,
+      onConfigured: input.onServeConfigured,
     });
     return yield* legacyInvitation(input, label, new URL(served.baseUrl).origin, served.notes);
   }
@@ -153,6 +160,7 @@ export const issueFleetInvitation = Effect.fnUntraced(function* (input: {
         environmentId: input.environmentId,
         state: input.state,
         servePort: input.servePort,
+        onConfigured: input.onServeConfigured,
       }),
     );
     if (published._tag === "Success")
@@ -270,8 +278,8 @@ export function fleetInviteProblem(error: FleetInviteFailure): {
     case "ConnectUnreachable": {
       const head =
         error._tag === "ConnectNotLinked"
-          ? "This machine is not linked to SpecWithCode Connect. Link it in Settings > Machines > SpecWithCode Connect (or run `specwithcode connect` in a terminal), then try again."
-          : "This machine's SpecWithCode Connect address does not answer right now. Check that SpecWithCode Connect shows it as linked in Settings > Machines, then try again.";
+          ? "This machine is not linked to Persi. Link it in Settings > Machines > Persi remote access (or run `specwithcode connect` in a terminal), then try again."
+          : "This machine's Persi address does not answer right now. Check that Persi shows it as linked in Settings > Machines, then try again.";
       const tailscale =
         error.tailscale === undefined
           ? ""
@@ -310,7 +318,7 @@ export function fleetInviteProblem(error: FleetInviteFailure): {
     case "ServesOtherEnvironmentError":
       return {
         reason: "serves_other_server",
-        message: `HTTPS port ${String(error.servePort)} on this machine's Tailscale name already shows a different SpecWithCode server, and the app will not replace it. Turn off Tailscale HTTPS for that server, or choose another port under Tailscale HTTPS in Settings > Machines, then try again.`,
+        message: `HTTPS port ${String(error.servePort)} on this machine's Tailscale name already shows a different Persi server, and the app will not replace it. Turn off Tailscale HTTPS for that server, or choose another port under Tailscale HTTPS in Settings > Machines, then try again.`,
       };
     case "ServePortOccupiedError":
       return {

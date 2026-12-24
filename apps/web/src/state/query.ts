@@ -1,5 +1,6 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { isRpcTransportError } from "@specweave-studio/client-runtime/errors";
+import { INTERRUPTED_REQUEST_MESSAGE } from "@specweave-studio/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -14,6 +15,7 @@ export interface EnvironmentQueryView<A, E = unknown> {
   readonly error: string | null;
   readonly failure: E | null;
   readonly isPending: boolean;
+  readonly isFailure: boolean;
   readonly isSuccess: boolean;
   readonly refresh: () => void;
 }
@@ -26,13 +28,41 @@ export interface EnvironmentQueryView<A, E = unknown> {
  * keeps its message, as it did before. `failure` still carries the error.
  */
 export function formatEnvironmentQueryError(cause: Cause.Cause<unknown>): string | null {
+  // Squashing an interrupt-only cause gives Effect's own "All fibers interrupted without error".
+  if (Cause.hasInterruptsOnly(cause)) return INTERRUPTED_REQUEST_MESSAGE;
   const error = Cause.squash(cause);
   if (isRpcTransportError(error)) {
     return null;
   }
-  return error instanceof Error && error.message.trim().length > 0
-    ? error.message
-    : "The environment request failed.";
+  const message = errorText(error);
+  if (message !== null && isUnreadableAnswer(error, message)) return UNREADABLE_ANSWER;
+  return message ?? UNEXPLAINED_FAILURE;
+}
+
+/** A reply this build could not decode: a version difference or a server bug, never the person's doing. */
+export const UNREADABLE_ANSWER =
+  "Persi could not read the machine's answer. Try again; if it repeats, update Persi on that machine.";
+/** Said only when a failure carries no text at all. */
+export const UNEXPLAINED_FAILURE = "The machine refused the request without saying why. Try again.";
+
+function errorText(error: unknown): string | null {
+  if (error instanceof Error && error.message.trim().length > 0) return error.message;
+  if (typeof error === "object" && error !== null) {
+    const record = error as { readonly message?: unknown; readonly detail?: unknown };
+    for (const value of [record.message, record.detail])
+      if (typeof value === "string" && value.trim().length > 0) return value;
+  }
+  return typeof error === "string" && error.trim().length > 0 ? error : null;
+}
+
+function isUnreadableAnswer(error: unknown, message: string): boolean {
+  const name =
+    typeof error === "object" && error !== null
+      ? String((error as { readonly _tag?: unknown; readonly name?: unknown })._tag ?? "") +
+        String((error as { readonly name?: unknown }).name ?? "")
+      : "";
+  // Schema decode failures read "Expected <type>\n  at [path]".
+  return /Schema|Parse/u.test(name) || /^Expected [^\n]+\n\s*at \[/u.test(message);
 }
 
 export function useEnvironmentQuery<A, E>(
@@ -53,6 +83,7 @@ export function useEnvironmentQuery<A, E>(
     failure:
       result._tag === "Failure" ? Option.getOrNull(Cause.findErrorOption(result.cause)) : null,
     isPending: atom !== null && result.waiting,
+    isFailure: result._tag === "Failure",
     isSuccess: result._tag === "Success",
     refresh,
   };

@@ -23,168 +23,62 @@
 # once its whole process group is gone), server-wait waits for a suite still running and names
 # only its own run's flakes, and every retry is in retries.jsonl and the timing table. And the
 # desktop stage: it waits for the app's own update (its swap, or Squirrel.Mac's ShipIt) and moves
-# aside, without a snapshot, an app on the release that fails its signature check. And the Linux
+# aside, without a snapshot, an app on the release that fails its signature check; a Persi build
+# replaces SpecWithCode.app as Persi.app and leaves no second copy (release-self-test-desktop.sh). And the Linux
 # workers last (fleet-linux, after merge), skipped with --ci, whose failure only warns. And the
 # update rehearsal: in the background after stage 1, waited on before drafts, a failure stopping
 # the release before drafts and rerun by --resume, skipped with --ci. And the candidate channel
 # (release-self-test-canary.sh): R2 publish, the M4 canary and its soak, the fleet, and GitHub and
 # stable.json only in finalize.
+# The checks run in four groups at once, each in its own temporary folder with its own fake
+# machines (release-self-test-lib.sh); their output is printed group by group in a fixed order.
+# RELEASE_SELF_TEST_SERIAL=1 runs the groups one after another and prints as it goes.
 set -euo pipefail
+# The stubbed runs expect the default repository, not the one a CI run of this test is in.
+unset GITHUB_REPOSITORY
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 RELEASE="$HERE/release.sh"
 TOOLS="$HERE/release_tools.py"
 COMMON="$HERE/release_common.sh"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/release-self-test.XXXXXX")"
-WORK="$(cd "$WORK" && pwd -P)"
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/release-self-test.XXXXXX")"
+ROOT="$(cd "$ROOT" && pwd -P)"
+WORK="$ROOT"
 SHA_A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 SHA_B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 SHA_C=cccccccccccccccccccccccccccccccccccccccc
 PASSED=0
 FAILED=0
-LAST_OUT="$WORK/last.out"
+LAST_OUT="$ROOT/last.out"
 FINISHED=0
+GROUP_PIDS=()
 
 cleanup() {
   local rc=$?
-  rm -rf "$WORK"
+  # Print before stopping, so the log keeps each group's last checks even if the runner kills us.
+  # The helpers are missing when sourcing them is what failed.
+  if declare -F stop_groups > /dev/null; then
+    if [ "$FINISHED" -ne 1 ]; then print_unseen_groups || true; fi
+    stop_groups
+  fi
+  rm -rf "$ROOT"
   if [ "$FINISHED" -ne 1 ]; then
     printf 'release self-test stopped early (exit %s) after %d passed, %d failed\n' "$rc" "$PASSED" "$FAILED" >&2
     exit 1
   fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM
 
-pass() {
-  PASSED=$((PASSED + 1))
-  printf 'ok   %s\n' "$1"
-}
-
-fail() {
-  FAILED=$((FAILED + 1))
-  printf 'FAIL %s\n' "$1"
-  if [ -f "$LAST_OUT" ]; then sed 's/^/     | /' "$LAST_OUT" | tail -n 25; fi
-}
-
-check() {  # check NAME COMMAND...: passes when COMMAND succeeds
-  local name="$1"
-  shift
-  if "$@"; then pass "$name"; else fail "$name"; fi
-}
-
-# run EXPECTED_RC ARGS...: release.sh with the stub environment; output in $LAST_OUT.
-run() {
-  local expected="$1" rc
-  shift
-  set +e
-  env "${STUB_ENV[@]}" bash "$RELEASE" "$@" > "$LAST_OUT" 2>&1
-  rc=$?
-  set -e
-  # Kept for the command check at the end: later tests remove their staging folders.
-  if [ -f "${STUB_LOG:-}" ]; then cat "$STUB_LOG" >> "$WORK/stub-commands.log"; fi
-  if [ "$rc" -ne "$expected" ]; then
-    printf '     (release.sh %s exited %s, expected %s)\n' "$*" "$rc" "$expected" >> "$LAST_OUT"
-    return 1
-  fi
-  return 0
-}
-
-has() { grep -qF -- "$1" "$LAST_OUT"; }
-lacks() { ! grep -qF -- "$1" "$LAST_OUT"; }
-
-# Stages in the order their first stubbed command appears after line $1 of the stub log.
-stages_after() {
-  awk -F '\t' -v from="$1" 'NR > from && $1 != "server" && $1 != "rehearsal" && $2 != "staging-finished" && !seen[$1]++ { printf "%s ", $1 }' "$STUB_LOG"
-}
-
-lines() { if [ -f "$STUB_LOG" ]; then wc -l < "$STUB_LOG" | tr -d ' '; else printf '0\n'; fi; }
-
-wait_for_server() {  # wait_for_server SHA: the background stub server suite has finished
-  local tries=0
-  while [ "$tries" -lt 150 ]; do
-    if [ -f "$STAGE/server.exit" ] && [ "$(cut -d' ' -f1 < "$STAGE/server.exit")" = "$1" ]; then return 0; fi
-    sleep 0.2
-    tries=$((tries + 1))
-  done
-  printf '     (no server result for %s)\n' "$1" >> "$LAST_OUT"
-  return 1
-}
-
-# ---------------------------------------------------------------- a fake release machine
-
-make_machine() {  # make_machine ROOT: secrets, toolchain, fleet files and release trees
-  local root="$1" tree
-  mkdir -p "$root/secrets" "$root/sdk" "$root/nvm/versions/node/v22.20.0/bin" "$root/fleet" "$root/public-rules"
-  printf 'stub certificate\n' > "$root/secrets/cert.p12"
-  printf 'stub passphrase\n' > "$root/secrets/p12.passphrase"
-  printf 'stub key\n' > "$root/secrets/AuthKey_STUB.p8"
-  printf 'STUDIO_GOOGLE_OAUTH_CLIENT_ID=stub-id\nSTUDIO_GOOGLE_OAUTH_CLIENT_SECRET=stub-secret\n' > "$root/secrets/google.env"
-  cat > "$root/secrets/release.env" << EOF
-CSC_LINK_PATH="$root/secrets/cert.p12"
-CSC_PASSPHRASE_FILE="$root/secrets/p12.passphrase"
-APPLE_API_KEY_PATH="$root/secrets/AuthKey_STUB.p8"
-APPLE_API_KEY_ID="STUB"
-APPLE_API_ISSUER="00000000-0000-0000-0000-000000000000"
-GOOGLE_OAUTH_ENV_FILE="$root/secrets/google.env"
-NODE_VERSION="22.20.0"
-SDKROOT="$root/sdk"
-EOF
-  chmod 600 "$root/secrets/"*
-  printf '{}\n' > "$root/fleet/hosts.json"
-  : > "$root/fleet/id_ed25519"
-  : > "$root/fleet/known_hosts"
-  printf '{"replace": [], "deny": []}\n' > "$root/public-rules/rules.json"
-  for tree in build test public; do
-    mkdir -p "$root/trees.noindex/$tree"
-    printf 'gitdir: stub\n' > "$root/trees.noindex/$tree/.git"
-  done
-  mkdir -p "$root/trees.noindex/test/scripts/studio-verify" "$root/trees.noindex/test/scripts/studio-fleet" \
-    "$root/trees.noindex/test/scripts/release" "$root/trees.noindex/build/scripts/studio-fleet"
-  : > "$root/trees.noindex/test/scripts/studio-verify/typecheck-gate.sh"
-  : > "$root/trees.noindex/test/scripts/studio-fleet/run-tests.sh"
-  : > "$root/trees.noindex/test/scripts/release/test-sharded.mjs"
-  : > "$root/trees.noindex/build/scripts/studio-fleet/make_helpers.py"
-  mkdir -p "$root/trees.noindex/build/apps/desktop/scripts" "$root/trees.noindex/build/apps/desktop/node_modules/electron"
-  : > "$root/trees.noindex/build/apps/desktop/scripts/ensure-electron-runtime.mjs"
-  : > "$root/trees.noindex/build/apps/desktop/node_modules/electron/install.js"
-}
-
-use_machine() {  # use_machine ROOT VERSION
-  local root="$1"
-  STAGING="$root/staging"
-  STAGE="$STAGING/$2"
-  STUB_LOG="$STAGE/stub.log"
-  STUB_ENV=(HOME="$root/home" RELEASE_STUB=1 RELEASE_STAGING_ROOT="$STAGING" RELEASE_TREES="$root/trees.noindex"
-    RELEASE_ENV="$root/secrets/release.env" NVM_DIR="$root/nvm" STUDIO_FLEET_HOSTS="$root/fleet/hosts.json"
-    STUDIO_PUBLIC_RULES="$root/public-rules/rules.json" RELEASE_DESKTOP_APP="$root/Applications/SpecWithCode.app"
-    RELEASE_STUB_PREVIOUS=1.1.0 RELEASE_STUB_SHA="$SHA_A" RELEASE_STUB_FAIL= RELEASE_STUB_FAIL_ONCE=
-    RELEASE_STUB_STATUS= RELEASE_STUB_OUTPUT= RELEASE_JOBS=2 RELEASE_FLEET_SSH=
-    RELEASE_PRIVATE_REPO=example/specwithcode-private)  # Two repositories, unless a case sets one.
-  mkdir -p "$root/home"
-}
-
-stub_set() {  # stub_set NAME=VALUE...: change the stub environment for the next runs
-  local pair index
-  for pair in "$@"; do
-    index=0
-    while [ "$index" -lt "${#STUB_ENV[@]}" ]; do
-      if [ "${STUB_ENV[$index]%%=*}" = "${pair%%=*}" ]; then STUB_ENV[$index]="$pair"; fi
-      index=$((index + 1))
-    done
-  done
-}
-
-# The checkout's status before and after; a copy outside git compares as "not a git checkout".
-repo_state() {
-  if git -C "$REPO_ROOT" rev-parse --git-dir > /dev/null 2>&1; then
-    git -C "$REPO_ROOT" status --porcelain | cksum
-  else
-    printf 'not a git checkout\n'
-  fi
-}
+# shellcheck source=release-self-test-lib.sh
+. "$HERE/release-self-test-lib.sh"
 REPO_STATE_BEFORE="$(repo_state)"
+EXPECTED_ORDER="preflight trees prev bump candidate server stage1 rehearsal build bundle sign verify helpers plan drafts server-wait quit-desktop publish-private publish-public fleet-m4 desktop fleet-workers merge fleet-linux"
+CI_ORDER="preflight trees prev bump candidate stage1 server build bundle sign verify helpers plan drafts server-wait publish-private publish-public merge"
 
+# Arguments, the dry-run, a failed and resumed release, refusals (group main).
+section_arguments() {
 # ---------------------------------------------------------------- arguments
 
 ARGS_HOME="$WORK/args-home"
@@ -222,7 +116,7 @@ environment_ok() {
   done
   STUB_ENV=(HOME="$ARGS_HOME" RELEASE_STUB= RELEASE_STAGING_ROOT= RELEASE_TREES= RELEASE_ENV=
     RELEASE_SERVER_SHARDS=6 RELEASE_RETRY_MAX_JOBS=3 RELEASE_RETRY_MAX_FILES=0)
-  run 0 9.9.9 --dry-run && has 'test-sharded.mjs --shards 6' && has '(at most 3 in the stage)' &&
+  run 0 9.9.9 --dry-run && has 'test-sharded.mjs --shards 6 --timeout-minutes 100' && has '(at most 3 in the stage)' &&
     has 'when at most 0 files failed'
 }
 check 'RELEASE_SERVER_SHARDS outside 1 to 6 and retry caps that are not numbers exit 2; good ones are used' environment_ok
@@ -233,7 +127,6 @@ check 'argument errors write nothing' test -z "$(find "$ARGS_HOME" -mindepth 1 -
 DRY_HOME="$WORK/dry-home"
 mkdir -p "$DRY_HOME"
 STUB_ENV=(HOME="$DRY_HOME" RELEASE_STUB= RELEASE_STAGING_ROOT= RELEASE_TREES= RELEASE_ENV=)
-EXPECTED_ORDER="preflight trees prev bump candidate server stage1 rehearsal build bundle sign verify helpers plan drafts server-wait quit-desktop publish-private publish-public fleet-m4 desktop fleet-workers merge fleet-linux"
 dry_ok() {
   run 0 9.9.9 --dry-run || return 1
   [ "$(sed -n 's/^> \([a-z0-9-]*\).*/\1/p' "$LAST_OUT" | tr '\n' ' ' | sed 's/ $//')" = "$EXPECTED_ORDER" ] || return 1
@@ -242,9 +135,9 @@ dry_ok() {
     has 'server-retry: (in ' && has 'runs once more, alone' && has 'typecheck-gate.sh --jobs 3' &&
     has '--arg=--allow-project-migrations --arg=--allow-existing-browser-heartbeat' &&
     has 'electron-check: (in ' && has 'sums-check: python3 -B' &&
-    has 'fetch-sums-public: gh release download v9.9.9 -R anton-abyzov/specwithcode ' &&
+    has 'fetch-sums-public: gh release download v9.9.9 -R anton-abyzov/persi ' &&
     has "verify-sums --dir $DRY_HOME/.specwithcode/release-staging/9.9.9/prev --digests" &&
-    has 'fleet-feed: stop unless v9.9.9 is published on anton-abyzov/specwithcode' &&
+    has 'fleet-feed: stop unless v9.9.9 is published on anton-abyzov/persi' &&
     lacks 'public-identity' && lacks 'publish.mjs' && lacks 'draft-private' && has 'same-sums-public: stop unless' &&
     has 'fleet-linux: (in ' && has 'linux_rollout.py --version 9.9.9' &&
     has 'verify-app: (in ' && has 'verify-built-app.mjs --mode all --archive ' &&
@@ -254,7 +147,6 @@ dry_ok() {
 }
 check 'dry-run lists every stage in order and both plan flags unless told otherwise' dry_ok
 check 'dry-run writes nothing under HOME' test -z "$(find "$DRY_HOME" -mindepth 1 -print -quit)"
-CI_ORDER="preflight trees prev bump candidate stage1 server build bundle sign verify helpers plan drafts server-wait publish-private publish-public merge"
 dry_ci_ok() {
   run 0 9.9.9 --dry-run --ci || return 1
   [ "$(sed -n 's/^> \([a-z0-9-]*\).*/\1/p' "$LAST_OUT" | tr '\n' ' ' | sed 's/ $//')" = "$CI_ORDER" ] &&
@@ -354,7 +246,7 @@ finish_ok() {
   # A candidate replaced on --resume left its folders beside the one about to publish.
   mkdir -p "$STAGE/assets-aaaaaaaaaaaa" "$STAGE/runtime-linux-x64-aaaaaaaaaaaa" "$STAGE/google-verify-aaaaaaaaaaaa"
   run 0 1.2.0 --resume || return 1
-  has 'SpecWithCode 1.2.0 is released.' && has 'Stage timings for 1.2.0, compared with 1.1.0' || return 1
+  has 'Persi 1.2.0 is released.' && has 'Stage timings for 1.2.0, compared with 1.1.0' || return 1
   [ "$(stages_after "$BEFORE")" = "publish-private publish-public fleet-m4 desktop fleet-workers merge fleet-linux " ] || return 1
   local order
   order="$(awk -F '\t' -v from="$BEFORE" 'NR > from { printf "%s ", $2 }' "$STUB_LOG")"
@@ -385,6 +277,8 @@ check 'publication invokes locked, evidence-aware staging retention' staging_pru
 # Actual removal and refusal behavior is tested with real temporary folders, not stubbed rm.
 check 'staging retention preserves locked, unfinished and foreign stages' \
   python3 -B "$HERE/test-staging-retention.py"
+check 'a stuck release frees only the dead holder the caller named' \
+  python3 -B "$HERE/test-release-unstick.py"
 candidates_pruned() {
   local sha12 name
   sha12="$(printf '%s' "$SHA_B" | cut -c1-12)"
@@ -395,11 +289,12 @@ candidates_pruned() {
 }
 check 'a published release removes the folders of candidates it replaced, never the published one' candidates_pruned
 uploads_ok() {
-  awk -F '\t' '$2 == "upload-private"' "$STUB_LOG" | grep -q 'SpecWithCode-1.2.0-arm64.dmg' &&
-    ! awk -F '\t' '$2 == "upload-private"' "$STUB_LOG" | grep -q '/SpecWithCode-arm64.dmg' &&
+  awk -F '\t' '$2 == "upload-private"' "$STUB_LOG" | grep -q 'Persi-1.2.0-arm64.dmg' &&
+    ! awk -F '\t' '$2 == "upload-private"' "$STUB_LOG" | grep -qE '/(Persi|SpecWithCode)-arm64\.dmg' &&
+    awk -F '\t' '$2 == "upload-public"' "$STUB_LOG" | grep -q '/Persi-arm64.dmg' &&
     awk -F '\t' '$2 == "upload-public"' "$STUB_LOG" | grep -q '/SpecWithCode-arm64.dmg'
 }
-check 'the private draft gets every asset but the version-free DMG; the public one gets it too' uploads_ok
+check 'the private draft gets every asset but the version-free DMGs; the public one gets both names too' uploads_ok
 stub_set RELEASE_STUB_OUTPUT=
 
 BEFORE="$(lines)"
@@ -528,7 +423,6 @@ check 'a failed lookup of the previous release leaves no staging folder to refus
 R="$WORK/r"
 make_machine "$R"
 use_machine "$R" 1.3.1
-logged() { [ -f "$STUB_LOG" ] && awk -F '\t' -v label="$1" '$2 == label { found = 1 } END { exit !found }' "$STUB_LOG"; }
 stub_set RELEASE_STUB_OUTPUT=local-release-branch=Unpushed-fix
 local_branch_refused() {
   run 1 1.3.1 || return 1
@@ -545,7 +439,10 @@ untracked_refused() {
   run 0 1.3.1 --resume --stop-after candidate && [ "$(cat "$STAGE/candidate.sha")" = "$SHA_A" ] && logged push-candidate
 }
 check 'a new candidate with untracked files is refused before the clean' untracked_refused
+}
 
+# Feeds, sums, Electron, identity, a CI Mac and the main gate (group main).
+section_feeds() {
 # ---------------------------------------------------------------- feeds, sums, Electron, identity
 
 S="$WORK/s"
@@ -553,14 +450,6 @@ make_machine "$S"
 use_machine "$S" 1.4.0
 # A fresh public clone: no identity of its own yet.
 stub_set "RELEASE_STUB_STATUS=electron-check=1" "RELEASE_STUB_OUTPUT=public-email= public-name="
-stage_line() {  # stage_line STAGE LABEL: the first command logged under that label
-  [ -f "$STUB_LOG" ] || return 0
-  awk -F '\t' -v stage="$1" -v label="$2" '$1 == stage && $2 == label { print $3; exit }' "$STUB_LOG"
-}
-labels_of() {  # labels_of STAGE: every label logged in that stage, in order
-  [ -f "$STUB_LOG" ] || return 0
-  awk -F '\t' -v stage="$1" '$1 == stage { printf "%s ", $2 }' "$STUB_LOG"
-}
 prepared_ok() {
   run 0 1.4.0 --stop-after publish-private || return 1
   has "electron's runtime is missing or incomplete" || return 1
@@ -601,7 +490,7 @@ stub_set RELEASE_STUB_STATUS= RELEASE_STUB_OUTPUT=published-fleet-feed=true
 BEFORE="$(lines)"
 old_order_guard_ok() {
   run 1 1.4.0 --resume || return 1
-  has '= fleet-m4: done' && has 'is not published on anton-abyzov/specwithcode, the feed the fleet' || return 1
+  has '= fleet-m4: done' && has 'is not published on anton-abyzov/persi, the feed the fleet' || return 1
   [ "$(stages_after "$BEFORE")" = "publish-public desktop " ] && [ -f "$STAGE/markers/publish-public" ] &&
     ! awk -F '\t' -v from="$BEFORE" 'NR > from && $2 == "fleet-workers"' "$STUB_LOG" | grep -q . &&
     [ ! -f "$STAGE/markers/fleet-workers" ]
@@ -611,7 +500,7 @@ stub_set RELEASE_STUB_OUTPUT=
 BEFORE="$(lines)"
 old_order_finish_ok() {
   run 0 1.4.0 --resume || return 1
-  [ "$(stages_after "$BEFORE")" = "fleet-workers merge fleet-linux " ] && has 'SpecWithCode 1.4.0 is released.'
+  [ "$(stages_after "$BEFORE")" = "fleet-workers merge fleet-linux " ] && has 'Persi 1.4.0 is released.'
 }
 check '... and then finishes with M1 and M3 and merge' old_order_finish_ok
 
@@ -644,7 +533,7 @@ stub_set RELEASE_STUB_FAIL=
 stub_set RELEASE_STUB_OUTPUT=published-fleet-feed=true
 m4_feed_refused() {
   run 1 1.4.1 --resume || return 1
-  has 'is not published on anton-abyzov/specwithcode, the feed the fleet' && [ -f "$STAGE/markers/publish-public" ] &&
+  has 'is not published on anton-abyzov/persi, the feed the fleet' && [ -f "$STAGE/markers/publish-public" ] &&
     [ -z "$(labels_of fleet-m4)" ] && [ ! -f "$STAGE/markers/fleet-m4" ]
 }
 check 'fleet-m4 asks M4 for nothing while the public feed lacks the release' m4_feed_refused
@@ -731,7 +620,7 @@ check 'without --ci a machine with no fleet files stops at preflight' ci_refused
 rm -rf "$STAGE"
 ci_release_ok() {
   run 0 1.6.0 --ci || return 1
-  has 'SpecWithCode 1.6.0 is released.' && has 'skipped (--ci)' || return 1
+  has 'Persi 1.6.0 is released.' && has 'skipped (--ci)' || return 1
   [ "$(stages_after 0)" = "prev bump candidate stage1 build bundle sign verify helpers plan drafts publish-private publish-public merge " ] &&
     [ ! -f "$STAGE/markers/fleet-m4" ] && [ ! -f "$STAGE/markers/desktop" ] &&
     has '= rehearsal: skipped (--ci)' && ! grep -q '^rehearsal' "$STUB_LOG" && [ ! -f "$STAGE/markers/rehearsal" ]
@@ -745,13 +634,37 @@ ci_jobs_after() {  # ci_jobs_after LABEL: LABEL is logged in stage 1 and before 
   return 1
 }
 rm -rf "$STAGE"
-stub_set "RELEASE_STUB_OUTPUT=pinned-objects=$PROBE" RELEASE_STUB_STATUS=pinned-complete=1
+stub_set "RELEASE_STUB_OUTPUT=pinned-objects=$PROBE" 'RELEASE_STUB_STATUS=pinned-complete=1 pinned-kept=1'
 ci_pinned_fetched() {
   run 0 1.6.0 --ci --stop-after stage1 || return 1
   ci_jobs_after fetch-pinned && stage_line stage1 fetch-pinned | grep -q -- "--no-filter .*--negotiation-tip=.* $PROBE$" &&
-    has "cannot read: $PROBE" && [ -z "$(stage_line stage1 backfill-objects)" ]
+    has "cannot read: $PROBE" && [ -z "$(stage_line stage1 backfill-objects)" ] &&
+    [ -z "$(stage_line stage1 keep-pinned)" ]
 }
 check 'a --ci release fetches the commits the stage-1 audits pin, with full history, before the tests' ci_pinned_fetched
+rm -rf "$STAGE"
+stub_set "RELEASE_STUB_OUTPUT=pinned-objects=$PROBE" RELEASE_STUB_STATUS=pinned-kept=1
+ci_pinned_kept() {
+  run 0 1.6.0 --ci --stop-after stage1 || return 1
+  ci_jobs_after keep-pinned && [ -z "$(stage_line stage1 fetch-pinned)" ] &&
+    stage_line stage1 keep-pinned | grep -qxF "git update-ref refs/release-baselines/$PROBE $PROBE"
+}
+check '... and gives a pinned commit a ref of its own, so git gc does not drop it' ci_pinned_kept
+rm -rf "$STAGE"
+stub_set "RELEASE_STUB_OUTPUT=pinned-objects=$PROBE" RELEASE_STUB_STATUS=
+ci_pinned_already_kept() {
+  run 0 1.6.0 --ci --stop-after stage1 || return 1
+  [ -z "$(stage_line stage1 keep-pinned)" ]
+}
+check '... once: a commit that has its ref is left alone' ci_pinned_already_kept
+rm -rf "$STAGE"
+stub_set "RELEASE_STUB_OUTPUT=pinned-objects=$PROBE" RELEASE_STUB_STATUS=pinned-kept=1 RELEASE_STUB_FAIL=stage1:keep-pinned
+ci_pinned_ref_refused() {
+  run 0 1.6.0 --ci --stop-after stage1 || return 1
+  has "could not write refs/release-baselines/$PROBE" && [ -n "$(stage_line stage1 contrast)" ]
+}
+check '... and a ref that cannot be written is reported, and the release goes on' ci_pinned_ref_refused
+stub_set RELEASE_STUB_FAIL=
 rm -rf "$STAGE"
 stub_set RELEASE_STUB_STATUS=candidate-complete=1
 ci_backfill_refused() {
@@ -852,7 +765,10 @@ check 'GitHub pull request lookup failure stops the release' main_gate_query_fai
 check 'GitHub required check lookup failure stops the release' main_gate_query_fails checks-error 'could not read required checks'
 check 'an explicit empty required-check rollup is accepted' main_gate_query empty
 check 'a successful direct-push lookup is accepted' main_gate_query direct
+}
 
+# Malformed command calls, the sign retry, stage-1 launch order (group desktop).
+section_sign() {
 # ---------------------------------------------------------------- malformed command calls, sign retry
 
 # `x sums --python3 ...` once ran "--python3" as the command and failed 1.0.44 after signing.
@@ -928,7 +844,10 @@ stage1_order_ok() {
   [ "$(labels_of stage1)" = "contrast typecheck-gate fleet-tests test:packages/shared test:apps/web " ]
 }
 check "stage 1 starts contrast first, then the longest jobs by the last run's times" stage1_order_ok
+}
 
+# Flaky tests and their one retry, server restarts, the desktop stage (group retries).
+section_retries() {
 # ---------------------------------------------------------------- flaky tests: one retry
 
 F="$WORK/f"
@@ -1154,7 +1073,7 @@ use_machine "$F" 1.5.7
 stub_set RELEASE_STUB_OUTPUT=app-version-before=1.5.7
 desktop_kept_ok() {
   run 0 1.5.7 || return 1
-  has 'SpecWithCode 1.5.7 is released.' && has 'is already 1.5.7' && ! logged desktop-install &&
+  has 'Persi 1.5.7 is released.' && has 'is already 1.5.7' && ! logged desktop-install &&
     ! logged desktop-backup && ! logged desktop-prune && ! logged desktop-grants-before && ! logged desktop-grants &&
     logged desktop-codesign && logged desktop-signature && logged desktop-open
 }
@@ -1180,7 +1099,7 @@ stub_set RELEASE_STUB_OUTPUT=app-version-before=1.5.13 RELEASE_STUB_STATUS=deskt
 desktop_partial_ok() {
   local app="$F/Applications/SpecWithCode.app"
   run 0 1.5.13 || return 1
-  has 'fails its signature check; moving it to' && has 'SpecWithCode 1.5.13 is released.' || return 1
+  has 'fails its signature check; moving it to' && has 'Persi 1.5.13 is released.' || return 1
   [ "$(labels_of desktop)" = "desktop-unpack-clear desktop-unpack-dir desktop-install desktop-unpacked-codesign desktop-aside desktop-swap desktop-unpack-done desktop-codesign desktop-signature desktop-open " ] &&
     stage_line desktop desktop-aside | grep -qE "^mv $app $app\.partial-[0-9]{8}T[0-9]{6}Z\$"
 }
@@ -1195,7 +1114,7 @@ desktop_unreadable_ok() {
   local app="$F/Applications/SpecWithCode.app" rc=0
   mkdir -p "$app/Contents/Frameworks"
   { run 0 1.5.18 && has 'has no readable version (an install cut short); moving it to' &&
-    has 'SpecWithCode 1.5.18 is released.' &&
+    has 'Persi 1.5.18 is released.' &&
     [ "$(labels_of desktop)" = "desktop-unpack-clear desktop-unpack-dir desktop-install desktop-unpacked-codesign desktop-aside desktop-swap desktop-unpack-done desktop-codesign desktop-signature desktop-open " ] &&
     ! logged desktop-grants-before && ! logged desktop-backup; } || rc=1
   rm -rf "$app"
@@ -1239,11 +1158,20 @@ desktop_shipit_ok() {
     [ ! -f "$STAGE/markers/desktop" ] || return 1
   # Another app's ShipIt is not this app's update.
   stub_set "RELEASE_STUB_OUTPUT=shipit-pids=4242 shipit-command=/Applications/Other.app/Contents/Frameworks/Squirrel.framework/Resources/ShipIt"
-  run 0 1.5.14 --resume && has 'SpecWithCode 1.5.14 is released.' && logged desktop-install
+  run 0 1.5.14 --resume && has 'Persi 1.5.14 is released.' && logged desktop-install
 }
 check "the desktop stage waits for the app's own ShipIt and stops while it runs; another app's ShipIt is ignored" desktop_shipit_ok
 stub_set RELEASE_STUB_OUTPUT=
+}
 
+# The desktop stage across the app's names: Persi.app, SpecWithCode.app and the state between them.
+section_desktop_names() {
+  # shellcheck source=release-self-test-desktop.sh
+  . "$HERE/release-self-test-desktop.sh"
+}
+
+# Timing comparison, merge and Linux failures, verify, one repository (group desktop).
+section_verify() {
 # ---------------------------------------------------------------- timing comparison
 
 T="$WORK/timing"
@@ -1281,7 +1209,7 @@ use_machine "$MF" 1.5.0
 stub_set RELEASE_STUB_FAIL=merge:pr-create
 merge_failure_ok() {
   run 1 1.5.0 --ci || return 1
-  lacks 'SpecWithCode 1.5.0 is released.' && [ ! -f "$STAGE/markers/merge" ] &&
+  lacks 'Persi 1.5.0 is released.' && [ ! -f "$STAGE/markers/merge" ] &&
     ! awk -F '\t' '$2 == "pr-merge"' "$STUB_LOG" | grep -q .
 }
 check 'a failed pull request stops the merge stage before it merges' merge_failure_ok
@@ -1296,7 +1224,7 @@ stub_set RELEASE_STUB_FAIL=fleet-linux:fleet-linux
 linux_failure_ok() {
   run 0 1.5.1 || return 1
   has 'WARNING: fleet-linux: not every Linux worker runs 1.5.1' && has 'linux_rollout.py --version 1.5.1' &&
-    has 'SpecWithCode 1.5.1 is released.' && [ -f "$STAGE/markers/merge" ] && [ -f "$STAGE/markers/fleet-linux" ] || return 1
+    has 'Persi 1.5.1 is released.' && [ -f "$STAGE/markers/merge" ] && [ -f "$STAGE/markers/fleet-linux" ] || return 1
   [ "$(awk -F '\t' '$2 == "pr-merge" { print NR }' "$STUB_LOG")" -lt \
     "$(awk -F '\t' '$2 == "fleet-linux" { print NR; exit }' "$STUB_LOG")" ]
 }
@@ -1323,7 +1251,7 @@ verify_order_ok() {
   stage_line verify verify-prev-app | grep -q '^gh release download v1\.1\.0 .* -p SpecWithCode-1\.1\.0-arm64\.zip ' &&
     stage_line verify verify-prev-app-sums | grep -q -- "--digests $STAGE/prev/assets.json SpecWithCode-1.1.0-arm64.zip$" || return 1
   case "$(stage_line verify verify-app)" in
-    "env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN PWDEBUG=0 PLAYWRIGHT_HTML_OPEN=never node scripts/release/verify-built-app.mjs --mode all --archive $STAGE/assets-aaaaaaaaaaaa/SpecWithCode-1.7.0-arm64.zip --version 1.7.0 --out $STAGE/app-verify-aaaaaaaaaaaa --previous-archive $STAGE/prev/SpecWithCode-1.1.0-arm64.zip --fixture-out $STAGE/verify/state-fixture.tar.gz") ;;
+    "env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN PWDEBUG=0 PLAYWRIGHT_HTML_OPEN=never node scripts/release/verify-built-app.mjs --mode all --archive $STAGE/assets-aaaaaaaaaaaa/Persi-1.7.0-arm64.zip --version 1.7.0 --out $STAGE/app-verify-aaaaaaaaaaaa --previous-archive $STAGE/prev/SpecWithCode-1.1.0-arm64.zip --fixture-out $STAGE/verify/state-fixture.tar.gz") ;;
     *) return 1 ;;
   esac
   [ "$(cat "$STAGE/markers/verify")" = "$SHA_A" ] && [ -f "$STAGE/markers/drafts" ]
@@ -1385,10 +1313,10 @@ S="$WORK/s"
 make_machine "$S"
 rm -f "$S/fleet/hosts.json" "$S/fleet/id_ed25519" "$S/fleet/known_hosts" "$S/public-rules/rules.json"
 use_machine "$S" 1.6.2
-stub_set RELEASE_PRIVATE_REPO=anton-abyzov/specwithcode
+stub_set RELEASE_PRIVATE_REPO=anton-abyzov/persi
 single_repo_ok() {
   run 0 1.6.2 --ci || return 1
-  has 'SpecWithCode 1.6.2 is released.' || return 1
+  has 'Persi 1.6.2 is released.' || return 1
   [ "$(stages_after 0)" = "prev bump candidate stage1 build bundle sign verify helpers plan drafts publish-private publish-public merge " ] ||
     return 1
   local label
@@ -1396,14 +1324,17 @@ single_repo_ok() {
     upload-private publish-private; do
     ! awk -F '\t' -v l="$label" '$2 == l' "$STUB_LOG" | grep -q . || return 1
   done
-  stage_line drafts draft-public | grep -qF -- "-R anton-abyzov/specwithcode --draft --target $SHA_A " &&
+  stage_line drafts draft-public | grep -qF -- "-R anton-abyzov/persi --draft --target $SHA_A " &&
+    stage_line drafts draft-public | grep -qF -- '--title Persi 1.6.2 --notes-file' &&
+    stage_line merge pr-create | grep -qF -- '--title Release Persi 1.6.2 --body Version bump and release fixes for Persi 1.6.2,' &&
     stage_line drafts draft-public | grep -qF 'notes-public.md' &&
     stage_line drafts upload-public | grep -qF '/SpecWithCode-arm64.dmg' &&
-    stage_line drafts upload-public | grep -qF 'SpecWithCode-1.6.2-arm64.dmg' &&
+    stage_line drafts upload-public | grep -qF '/Persi-arm64.dmg' &&
+    stage_line drafts upload-public | grep -qF 'Persi-1.6.2-arm64.dmg' &&
     stage_line publish-private notes-public | grep -qF 'notes-public.md' &&
-    stage_line publish-private publish-public | grep -qF 'v1.6.2 -R anton-abyzov/specwithcode --draft=false' &&
+    stage_line publish-private publish-public | grep -qF 'v1.6.2 -R anton-abyzov/persi --draft=false' &&
     case "$(labels_of publish-public)" in *fetch-sums* | *publish-* | *notes*) false ;; esac &&
-    stage_line publish-public dispatch-windows-linux | grep -qF -- '-R anton-abyzov/specwithcode -f version=1.6.2' &&
+    stage_line publish-public dispatch-windows-linux | grep -qF -- '-R anton-abyzov/persi -f version=1.6.2' &&
     stage_line publish-public dispatch-site-deploy | grep -qF -- 'deploy-docs.yml -R anton-abyzov/specweave --ref develop'
 }
 check 'one repository: no public clone or mirror, one draft with the public notes and every asset, one publish' single_repo_ok
@@ -1413,7 +1344,7 @@ single_sums_refused() {  # single_sums_refused DIR VERSION STUB_PAIR
   make_machine "$1"
   rm -f "$1/fleet/hosts.json" "$1/fleet/id_ed25519" "$1/fleet/known_hosts" "$1/public-rules/rules.json"
   use_machine "$1" "$2"
-  stub_set RELEASE_PRIVATE_REPO=anton-abyzov/specwithcode "$3"
+  stub_set RELEASE_PRIVATE_REPO=anton-abyzov/persi "$3"
   run 1 "$2" --ci || return 1
   case "$(labels_of publish-private)" in *publish-public*) return 1 ;; esac
   [ ! -f "$STAGE/published.sha" ] && [ ! -f "$STAGE/markers/publish-private" ] && [ -z "$(labels_of publish-public)" ]
@@ -1421,7 +1352,7 @@ single_sums_refused() {  # single_sums_refused DIR VERSION STUB_PAIR
 single_wrong_sums() {
   single_sums_refused "$WORK/s2" 1.6.3 RELEASE_STUB_STATUS=same-sums-public=1 &&
     has "> publish-private" &&
-    has 'SHA256SUMS on anton-abyzov/specwithcode is not'
+    has 'SHA256SUMS on anton-abyzov/persi is not'
 }
 check 'one repository: a draft whose SHA256SUMS is not the built one is never published' single_wrong_sums
 single_planless_sums() {
@@ -1430,7 +1361,10 @@ single_planless_sums() {
 }
 check 'one repository: a draft whose SHA256SUMS leaves out the plan is never published' single_planless_sums
 stub_set RELEASE_PRIVATE_REPO=example/specwithcode-private RELEASE_STUB_STATUS= RELEASE_STUB_FAIL=
+}
 
+# The candidate channel, the tools' unit tests and the run record (group channel).
+section_channel() {
 tools_ok() { python3 -B "$HERE/test-release-tools.py" > "$LAST_OUT" 2>&1; }
 # The candidate channel, canary and finalize (release-canary.sh).
 . "$HERE/release-self-test-canary.sh"
@@ -1443,6 +1377,14 @@ check 'release_plan.py unit tests' plan_ok
 # The run record, --stage and release.yml (increment 1239).
 # shellcheck source=release-self-test-record.sh
 . "$HERE/release-self-test-record.sh"
+}
+
+# ---------------------------------------------------------------- run the groups
+
+# Split to roughly equal shares of the 616 s serial CI run, estimated from local timings, not
+# measured on CI; the runner prints each group's seconds to rebalance from.
+run_groups main:section_arguments,section_feeds retries:section_retries \
+  desktop:section_sign,section_desktop_names,section_verify channel:section_channel
 
 # Stub runs record commands without running them, so a misspelled command name (pyhton3) passes
 # every check above and first fails a real release with exit 127. Every recorded command must
@@ -1460,7 +1402,7 @@ stub_commands_ok() {
       case "$cmd" in osascript | ditto | codesign | open | xcrun | pnpm) continue ;; esac
       command -v "$cmd" > /dev/null || printf '%s: %s\n' "$log" "$cmd" >> "$LAST_OUT"
     done < "$log"
-  done < <(find "$WORK" -name stub.log -type f; printf '%s\n' "$WORK/stub-commands.log")
+  done < <(find "$ROOT" \( -name stub.log -o -name stub-commands.log \) -type f)
   [ "$seen" -eq 1 ] && [ ! -s "$LAST_OUT" ]
 }
 check 'every command the stub runs recorded exists' stub_commands_ok

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -11,6 +12,7 @@ import {
   readdirSync,
   readlinkSync,
   realpathSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -25,7 +27,9 @@ import { sourceVersion } from "../studio-projects/version.mjs";
 import { generateThirdPartyLicenseManifest } from "../lib/third-party-licenses.ts";
 import { runtimePackage } from "./runtime-package.mjs";
 import { MAC_SERVICE_UPDATER_FILES } from "../lib/studio-service-updater.ts";
+import { BACKUP_PRUNE_FILES } from "../lib/studio-backup-prune.ts";
 import { DISK_ROOM_FILES } from "../lib/studio-disk-room.ts";
+import { assertHelperFor, resourceMonitorBundlePath } from "./resource-monitor-helper.mjs";
 
 assert.equal(process.versions.node.split(".")[0], "22", "Use the supported Node22 toolchain");
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -50,6 +54,13 @@ assert.ok(
   ["darwin", "linux"].includes(platform) && ["arm64", "x64"].includes(arch),
   "Supported targets: --platform darwin|linux, --arch arm64|x64",
 );
+// The helper built for this target (resource-monitor-helper.mjs build). A bundle without it
+// installs and starts, and then has no machine-resource readings at all, so every bundle
+// carries one. The Mac update helpers set the service's own monitor apart (quiescence.py
+// _resource_monitors); a release from before they did refuses to update a service that runs one.
+assert.ok(args.includes("--resource-monitor"), "Pass --resource-monitor <file>");
+const resourceMonitorBytes = readFileSync(option("--resource-monitor"));
+assertHelperFor(resourceMonitorBytes, platform, arch);
 assert.ok(!existsSync(output) && !existsSync(archive), "Bundle destinations must be new");
 // Build output may live on an external volume; copy its directory, not the alias.
 const dist = realpathSync(join(root, "apps/server/dist"));
@@ -86,6 +97,13 @@ assert.ok(
 );
 mkdirSync(output, { recursive: true, mode: 0o700 });
 cpSync(dist, output, { recursive: true, dereference: false });
+// The server finds its helper at resource-monitor/<platform>-<arch>/ beside bin.mjs. A helper a
+// local server build left in dist for the build host's own target is not this bundle's.
+const resourceMonitorPath = resourceMonitorBundlePath(platform, arch);
+rmSync(join(output, "resource-monitor"), { recursive: true, force: true });
+mkdirSync(dirname(join(output, resourceMonitorPath)), { recursive: true, mode: 0o755 });
+writeFileSync(join(output, resourceMonitorPath), resourceMonitorBytes);
+chmodSync(join(output, resourceMonitorPath), 0o755);
 // The server invokes its own immutable helper graph beside bin.mjs. The same
 // authoritative list supplies the desktop resources and the installed updater.
 const updater = join(output, "studio-updater");
@@ -107,13 +125,27 @@ for (const file of DISK_ROOM_FILES) {
   );
   cpSync(source, join(updater, file));
 }
+// The hourly prune of pre-update database copies (backupRetention.ts).
+for (const file of BACKUP_PRUNE_FILES) {
+  const source = join(root, "scripts/studio-fleet", file);
+  assert.ok(
+    lstatSync(source).isFile() && !lstatSync(source).isSymbolicLink(),
+    "Unsafe backup prune helper source",
+  );
+  cpSync(source, join(updater, file));
+}
 // Which release this copy of the agent belongs to: no installer puts it over a newer agent
 // (update_request.AGENT_RECORD), and update.py installs it after every verified install.
 writeFileSync(
   join(updater, "agent-release.json"),
   JSON.stringify({ schemaVersion: 1, version }) + "\n",
 );
-for (const file of ["UPSTREAM.md"]) cpSync(join(root, file), join(output, file));
+// Installers already on machines refuse a release without this file (install.py), so the
+// bundle keeps one. The notices themselves are in LICENSE, written just below.
+writeFileSync(
+  join(output, "UPSTREAM.md"),
+  "# Notices\n\nThe license and every third-party notice for this release are in the LICENSE file beside this one.\n",
+);
 // The installed notice path carries the project's MIT license first, then the
 // third-party notices, so the MIT-declaring runtime and npm packages ship both.
 writeFileSync(
@@ -132,7 +164,9 @@ const manifest = {
   runtimeRoots: [...roots].sort(),
   packages: [],
   files: [],
-  resourceTelemetry: "unavailable-until-verified-sidecar",
+  // Installers already on machines read this key (install.py, readback.py), so it stays.
+  resourceTelemetry: "bundled",
+  resourceMonitor: { path: resourceMonitorPath, sha256: hash(resourceMonitorBytes) },
   noAuthOrUserStores: true,
 };
 

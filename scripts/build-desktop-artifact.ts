@@ -27,7 +27,22 @@ import serverPackageJson from "../apps/server/package.json" with { type: "json" 
 
 import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
 import {
+  DESKTOP_APP_DESCRIPTION,
+  DESKTOP_APP_TAGLINE,
+  DESKTOP_ARTIFACT_NAME_TEMPLATE,
+  LINUX_DEB_MAINTAINER,
+  MAC_USAGE_DESCRIPTIONS,
+  resolveDesktopArtifactFileName,
+  resolveDesktopProductNameFor,
+  resolveLinuxDesktopEntryName,
+  resolveStableDmgAssetNames,
+  resolveWindowsExecutableName,
+  type DesktopNamingPlatform,
+} from "./desktop-naming.ts";
+import {
   BRAND_ASSET_PATHS,
+  LINUX_ICON_SIZES,
+  linuxIconFileName,
   resolveWebAssetBrandForChannel,
   type WebAssetBrand,
 } from "./lib/brand-assets.ts";
@@ -37,6 +52,47 @@ import {
   selectCliRuntimeExternalDependencies,
 } from "./lib/cli-external-packages.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
+import {
+  MAC_LIVE_CONTROL_NAME,
+  MAC_LOCAL_SPEECH_CPU,
+  MAC_LOCAL_SPEECH_PINS,
+  macLocalSpeechBuildEnabled,
+  macLocalSpeechFlags,
+  macVoicePrograms,
+} from "./lib/mac-live-control.ts";
+import {
+  stageMacLocalSpeech,
+  type MacLocalSpeechRunner,
+  type StagedMacLocalSpeech,
+} from "./lib/mac-local-speech.ts";
+import {
+  LIVE_AGENT_LOCAL_SPEECH,
+  LIVE_AGENT_WINDOWS,
+} from "@specweave-studio/shared/liveAgent/protocol";
+import {
+  WINDOWS_LIVE_CONTROL_FILES,
+  WINDOWS_LIVE_CONTROL_HELPER_ENV,
+  WINDOWS_LIVE_CONTROL_MANIFEST,
+  WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY,
+  WINDOWS_LIVE_CONTROL_REUSE_ENV,
+  WINDOWS_LIVE_CONTROL_SIGN_EXTS,
+  WINDOWS_LIVE_CONTROL_TARGETS,
+  WINDOWS_LOCAL_SPEECH_CACHE_DIRECTORY,
+  WINDOWS_LOCAL_SPEECH_PINS,
+  isWindowsLiveControlArch,
+  stageWindowsLocalSpeech,
+  windowsLiveControlBinary,
+  windowsLiveControlStaged,
+  type WindowsLiveControlArch,
+  type WindowsLocalSpeechExtract,
+  type WindowsLocalSpeechFetch,
+  type WindowsLocalSpeechPin,
+} from "./lib/windows-live-control.ts";
+import {
+  MAC_SCREEN_CONTROL_EXTRA_RESOURCES,
+  MAC_SCREEN_CONTROL_FILE_EXCLUSIONS,
+  stageMacScreenControlHelper,
+} from "./lib/mac-screen-control-helper.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import {
@@ -61,7 +117,6 @@ import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const DESKTOP_APP_ID = "com.specweave.studio";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
@@ -117,6 +172,8 @@ interface DesktopBuildIconAssets {
   // later need to draw the icon full size instead of inside a grey tile.
   readonly macIconComposerProject: string;
   readonly linuxIconPng: string;
+  // Ready Linux sizes to copy instead of resizing linuxIconPng.
+  readonly linuxFittedIconDir?: string;
   readonly windowsIconIco: string;
 }
 
@@ -270,6 +327,42 @@ export class MacVoiceHelperSdkTooOldError extends Schema.TaggedError<MacVoiceHel
       `${this.minimum} or later. Select Xcode ${this.minimum.split(".")[0]} or later with ` +
       "xcode-select or DEVELOPER_DIR."
     );
+  }
+}
+
+export class MacLocalSpeechStagingError extends Schema.TaggedError<MacLocalSpeechStagingError>()(
+  "MacLocalSpeechStagingError",
+  {
+    version: Schema.String,
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Could not stage sherpa-onnx ${this.version} for Persi Jarvis local speech: ${this.detail}`;
+  }
+}
+
+export class WindowsLiveControlBuildOutputMissingError extends Schema.TaggedError<WindowsLiveControlBuildOutputMissingError>()(
+  "WindowsLiveControlBuildOutputMissingError",
+  {
+    binaryPath: Schema.String,
+    rustTarget: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `The Persi Jarvis helper for Windows was not built at ${this.binaryPath} (${this.rustTarget}).`;
+  }
+}
+
+export class WindowsLiveControlStagingError extends Schema.TaggedError<WindowsLiveControlStagingError>()(
+  "WindowsLiveControlStagingError",
+  {
+    arch: Schema.String,
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Could not stage the Persi Jarvis helper for Windows ${this.arch}: ${this.detail}`;
   }
 }
 
@@ -598,8 +691,8 @@ const WINDOWS_PRIMARY_NATIVE_PROBE_TIMEOUT = Duration.seconds(30);
 
 const WINDOWS_PRIMARY_FFF_PROBE_SOURCE = `
 const { join } = await import("node:path");
-const { pathToFileURL } = await import("node:url");
-const { FileFinder } = await import(pathToFileURL(process.argv[1]).href);
+const { createRequire } = await import("node:module");
+const { FileFinder } = createRequire(join(process.argv[1], "package.json"))("@ff-labs/fff-node");
 const probeRoot = process.argv[2];
 const result = FileFinder.create({
   basePath: probeRoot,
@@ -745,6 +838,8 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
   "file-limit-exceeded",
+  "jarvis-helper-missing",
+  "jarvis-helper-unexpected",
 ]);
 
 export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<WindowsPackagedPayloadValidationError>()(
@@ -767,6 +862,12 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "resource-monitor-missing") {
       return "Windows packaged payload is missing the resource monitor executable.";
+    }
+    if (this.reason === "jarvis-helper-missing") {
+      return `Windows packaged payload is missing Persi Jarvis helper files: ${(this.missingFiles ?? []).join(", ")}.`;
+    }
+    if (this.reason === "jarvis-helper-unexpected") {
+      return `Windows packaged payload ships Persi Jarvis files it should not: ${(this.missingFiles ?? []).join(", ")}.`;
     }
     if (this.reason === "wsl-runtime-missing") {
       return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
@@ -1046,6 +1147,7 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   // The voice helper is an executable; it ships once at resources/voice.
   "!apps/desktop/prod-resources/voice",
   "!apps/desktop/prod-resources/voice/**/*",
+  ...MAC_SCREEN_CONTROL_FILE_EXCLUSIONS,
   // The specwithcode command shim is run by the shell; it ships once at resources/cli.
   "!apps/desktop/prod-resources/cli",
   "!apps/desktop/prod-resources/cli/**/*",
@@ -1168,22 +1270,40 @@ export const DESKTOP_EXTRA_RESOURCES = [
     to: "resource-monitor",
   },
 ] as const;
-// The specwithcode command inside the bundle (apps/desktop/resources/cli). Settings > Machines >
-// Command line puts it on PATH; it runs this bundle's own CLI, so updates keep it current.
+// The Persi Jarvis helper for Windows and its two libraries, at resources/jarvis/. Listed only
+// when stageLiveControlWindows staged them, so a build with the switch off ships none of it.
+export const WINDOWS_LIVE_CONTROL_EXTRA_RESOURCES = [
+  {
+    from: `apps/desktop/prod-resources/${WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY}`,
+    to: WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY,
+  },
+] as const;
+// The helper ships once at resources/jarvis; neither staging copy belongs in app.asar.
+export const WINDOWS_LIVE_CONTROL_FILE_EXCLUSIONS = [
+  `!apps/desktop/resources/${WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY}`,
+  `!apps/desktop/resources/${WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY}/**/*`,
+  `!apps/desktop/prod-resources/${WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY}`,
+  `!apps/desktop/prod-resources/${WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY}/**/*`,
+] as const;
+// The specwithcode and persi commands inside the bundle (apps/desktop/resources/cli). Settings >
+// Machines > Command line puts them on PATH; they run this bundle's own CLI, so updates keep them
+// current.
 export const POSIX_CLI_SHIM_EXTRA_RESOURCES = [
-  { from: "apps/desktop/prod-resources/cli", to: "cli", filter: ["specwithcode"] },
+  { from: "apps/desktop/prod-resources/cli", to: "cli", filter: ["specwithcode", "persi"] },
 ] as const;
 export const WINDOWS_CLI_SHIM_EXTRA_RESOURCES = [
-  { from: "apps/desktop/prod-resources/cli", to: "cli", filter: ["specwithcode.cmd"] },
+  { from: "apps/desktop/prod-resources/cli", to: "cli", filter: ["specwithcode.cmd", "persi.cmd"] },
 ] as const;
-// On-device speech for voice calls (native/voice/main.swift), macOS only.
+// Copy only production binaries. A development tool left in the staging
+// directory must never become part of a release.
+export const MAC_VOICE_HELPER_EXECUTABLE_NAME = "studio-voice";
 export const MAC_VOICE_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/voice",
     to: "voice",
+    filter: [MAC_VOICE_HELPER_EXECUTABLE_NAME, MAC_LIVE_CONTROL_NAME],
   },
 ] as const;
-export const MAC_VOICE_HELPER_EXECUTABLE_NAME = "studio-voice";
 // Speech recognition for the Linux app: whisper.cpp at a pinned commit. Piper and
 // the models are downloaded by the app after the user's consent, not bundled.
 export const LINUX_VOICE_EXTRA_RESOURCES = [
@@ -2434,10 +2554,13 @@ export const stageMacVoiceHelper = Effect.fn("stageMacVoiceHelper")(function* (i
   readonly destinationDirectory: string;
   readonly arch: typeof BuildArch.Type;
   readonly verbose: boolean;
+  /** Defaults to macLocalSpeechBuildEnabled(LIVE_AGENT_LOCAL_SPEECH). */
+  readonly localSpeech?: boolean;
+  /** Runs curl and tar for staging; tests replace it. */
+  readonly localSpeechRunner?: MacLocalSpeechRunner;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const source = path.join(input.repoRoot, "native/voice/main.swift");
   const buildDirectory = path.join(input.destinationDirectory, ".build");
   yield* fs
     .remove(input.destinationDirectory, { recursive: true, force: true })
@@ -2453,30 +2576,79 @@ export const stageMacVoiceHelper = Effect.fn("stageMacVoiceHelper")(function* (i
       minimum: MAC_VOICE_HELPER_MIN_SDK,
     });
   }
-  const builtBinaries: string[] = [];
-  for (const target of resolveMacVoiceHelperTargets(input.arch)) {
-    const output = path.join(buildDirectory, `${MAC_VOICE_HELPER_EXECUTABLE_NAME}-${target}`);
-    yield* runCommand(
-      ChildProcess.make(
-        "xcrun",
-        ["--sdk", "macosx", "swiftc", "-O", "-target", target, "-o", output, source],
-        { cwd: input.repoRoot },
-      ),
-      { label: `swiftc voice helper (${target})`, verbose: input.verbose },
+  const targets = resolveMacVoiceHelperTargets(input.arch);
+  // The local speech engine links into the arm64 slice of persi-live-control only, and
+  // only while the feature is on or PERSI_LOCAL_SPEECH_BUILD=1: otherwise nothing is
+  // downloaded and the helper builds as without it. Its library stays in .build, which is
+  // removed below, and never reaches voice/. A hash mismatch fails the build.
+  const localSpeechEnabled =
+    input.localSpeech ?? macLocalSpeechBuildEnabled(LIVE_AGENT_LOCAL_SPEECH);
+  let localSpeech: StagedMacLocalSpeech | null = null;
+  if (
+    localSpeechEnabled &&
+    targets.some((target) => target.startsWith(`${MAC_LOCAL_SPEECH_CPU}-`))
+  ) {
+    localSpeech = yield* Effect.tryPromise({
+      try: (signal) =>
+        stageMacLocalSpeech({
+          destination: path.join(buildDirectory, "sherpa-onnx"),
+          signal,
+          ...(input.localSpeechRunner ? { run: input.localSpeechRunner } : {}),
+        }),
+      catch: (error) =>
+        new MacLocalSpeechStagingError({
+          version: MAC_LOCAL_SPEECH_PINS.version,
+          detail: error instanceof Error ? error.message : String(error),
+        }),
+    });
+    yield* Effect.log(
+      `[desktop-artifact] Staged sherpa-onnx ${MAC_LOCAL_SPEECH_PINS.version} for the arm64 Persi Jarvis helper.`,
     );
-    builtBinaries.push(output);
   }
-  const destinationPath = path.join(input.destinationDirectory, MAC_VOICE_HELPER_EXECUTABLE_NAME);
-  if (builtBinaries.length === 1) {
-    yield* fs.copyFile(builtBinaries[0]!, destinationPath);
-  } else {
-    yield* runCommand(
-      ChildProcess.make("lipo", ["-create", ...builtBinaries, "-output", destinationPath]),
-      { label: "lipo voice helper universal binary", verbose: input.verbose },
-    );
+  for (const { name, flags, sources } of macVoicePrograms(MAC_VOICE_HELPER_EXECUTABLE_NAME)) {
+    const binaries: string[] = [];
+    for (const target of targets) {
+      const output = path.join(buildDirectory, `${name}-${target}`);
+      const extra =
+        name === MAC_LIVE_CONTROL_NAME && localSpeech
+          ? macLocalSpeechFlags({
+              enabled: localSpeechEnabled,
+              target,
+              header: localSpeech.header,
+              libraries: localSpeech.libraries,
+            })
+          : [];
+      const args = [
+        "--sdk",
+        "macosx",
+        "swiftc",
+        ...flags,
+        ...extra,
+        "-O",
+        "-target",
+        target,
+        "-o",
+        output,
+      ];
+      yield* runCommand(
+        ChildProcess.make("xcrun", [...args, ...sources], { cwd: input.repoRoot }),
+        { label: `swiftc ${name} (${target})`, verbose: input.verbose },
+      );
+      binaries.push(output);
+    }
+    const destination = path.join(input.destinationDirectory, name);
+    if (binaries.length === 1) yield* fs.copyFile(binaries[0]!, destination);
+    else
+      yield* runCommand(
+        ChildProcess.make("lipo", ["-create", ...binaries, "-output", destination]),
+        {
+          label: `lipo ${name} universal binary`,
+          verbose: input.verbose,
+        },
+      );
+    yield* fs.chmod(destination, 0o755);
   }
   yield* fs.remove(buildDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
-  yield* fs.chmod(destinationPath, 0o755);
 });
 
 export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* (input: {
@@ -2560,6 +2732,111 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
   if (input.platform !== "win") {
     yield* fs.chmod(destinationPath, 0o755);
   }
+});
+
+/**
+ * Persi Jarvis on Windows (increment 1954, T-09): builds native/live-control-windows for the
+ * build's CPU and stages persi-live-control.exe with the pinned sherpa-onnx-c-api.dll and
+ * onnxruntime.dll in `<stageResourcesDir>/jarvis`, which ships as `resources/jarvis/`.
+ * Mirrors stageResourceMonitor. Only when LIVE_AGENT_WINDOWS is on or
+ * STUDIO_JARVIS_WINDOWS_HELPER=1; otherwise it stages nothing, removes any folder left there and
+ * returns false. A library whose hash differs from its pin fails the build.
+ */
+export const stageLiveControlWindows = Effect.fn("stageLiveControlWindows")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+  /** Defaults to LIVE_AGENT_WINDOWS; tests pass it. */
+  readonly liveAgentWindows?: boolean;
+  /** Tests only: the download, the unpacking and the pins. */
+  readonly fetch?: WindowsLocalSpeechFetch;
+  readonly extract?: WindowsLocalSpeechExtract;
+  readonly pins?: Readonly<Record<WindowsLiveControlArch, WindowsLocalSpeechPin>>;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const destinationDirectory = path.join(
+    input.stageResourcesDir,
+    WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY,
+  );
+  const helperEnv = yield* Config.String(WINDOWS_LIVE_CONTROL_HELPER_ENV).pipe(
+    Config.withDefault(""),
+  );
+  const staged = windowsLiveControlStaged({
+    platform: input.platform,
+    liveAgentWindows: input.liveAgentWindows ?? LIVE_AGENT_WINDOWS,
+    env: { [WINDOWS_LIVE_CONTROL_HELPER_ENV]: helperEnv },
+  });
+  if (!staged) {
+    if (input.platform === "win") {
+      yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
+    }
+    return false;
+  }
+  const arch = input.arch;
+  if (!isWindowsLiveControlArch(arch)) {
+    return yield* new UnsupportedDesktopBuildArchitectureError({
+      platform: input.platform,
+      arch,
+      supportedArchitectures: ["x64", "arm64"],
+    });
+  }
+  const rustTarget = WINDOWS_LIVE_CONTROL_TARGETS[arch];
+  const reuse = yield* Config.Boolean(WINDOWS_LIVE_CONTROL_REUSE_ENV).pipe(
+    Config.withDefault(false),
+  );
+  if (!reuse) {
+    const spawnCommand = yield* resolveSpawnCommand("cargo", [
+      "build",
+      "--locked",
+      "--release",
+      "--manifest-path",
+      path.join(input.repoRoot, WINDOWS_LIVE_CONTROL_MANIFEST),
+      "--target",
+      rustTarget,
+    ]);
+    yield* runCommand(
+      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+        cwd: input.repoRoot,
+        shell: spawnCommand.shell,
+      }),
+      { label: `cargo build Persi Jarvis helper (${rustTarget})`, verbose: input.verbose },
+    );
+  }
+  const binaryPath = path.join(input.repoRoot, ...windowsLiveControlBinary(arch).split("/"));
+  if (!(yield* fs.exists(binaryPath))) {
+    return yield* new WindowsLiveControlBuildOutputMissingError({ binaryPath, rustTarget });
+  }
+  if (reuse) {
+    yield* Effect.log(`[desktop-artifact] Reusing cached Persi Jarvis helper (${rustTarget}).`);
+  }
+  yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
+  yield* fs.makeDirectory(destinationDirectory, { recursive: true });
+  yield* fs.copyFile(binaryPath, path.join(destinationDirectory, WINDOWS_LIVE_CONTROL_FILES[0]));
+  const pins = input.pins ?? WINDOWS_LOCAL_SPEECH_PINS;
+  const speech = yield* Effect.tryPromise({
+    try: (signal) =>
+      stageWindowsLocalSpeech({
+        arch,
+        destination: destinationDirectory,
+        cache: path.join(input.repoRoot, WINDOWS_LOCAL_SPEECH_CACHE_DIRECTORY, arch),
+        pins,
+        signal,
+        ...(input.fetch ? { fetch: input.fetch } : {}),
+        ...(input.extract ? { extract: input.extract } : {}),
+      }),
+    catch: (error) =>
+      new WindowsLiveControlStagingError({
+        arch,
+        detail: error instanceof Error ? error.message : String(error),
+      }),
+  });
+  yield* Effect.log(
+    `[desktop-artifact] Staged the Persi Jarvis helper for Windows ${arch} with sherpa-onnx ${pins[arch].version} (${speech.downloaded ? "downloaded" : "cached"}).`,
+  );
+  return true;
 });
 
 export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (input: {
@@ -2700,15 +2977,23 @@ export const stageDesktopDmgBackground = Effect.fn("stageDesktopDmgBackground")(
   }
 });
 
-function stageLinuxIcons(stageResourcesDir: string, sourcePng: string, verbose: boolean) {
+function stageLinuxIcons(
+  stageResourcesDir: string,
+  sourcePng: string,
+  fittedIconDir: string | undefined,
+  verbose: boolean,
+) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    if (!(yield* fs.exists(sourcePng))) {
-      return yield* new DesktopIconSourceMissingError({
-        platform: "linux",
-        sourcePath: sourcePng,
-      });
+    const fittedSources =
+      fittedIconDir === undefined
+        ? []
+        : LINUX_ICON_SIZES.map((size) => path.join(fittedIconDir, linuxIconFileName(size)));
+    for (const sourcePath of [sourcePng, ...fittedSources]) {
+      if (!(yield* fs.exists(sourcePath))) {
+        return yield* new DesktopIconSourceMissingError({ platform: "linux", sourcePath });
+      }
     }
 
     const iconPath = path.join(stageResourcesDir, "icon.png");
@@ -2716,13 +3001,15 @@ function stageLinuxIcons(stageResourcesDir: string, sourcePng: string, verbose: 
 
     const iconsDir = path.join(stageResourcesDir, "icons");
     yield* fs.makeDirectory(iconsDir, { recursive: true });
-    for (const iconSize of LINUX_ICON_SIZES) {
-      yield* stageLinuxIconSize(
-        sourcePng,
-        path.join(iconsDir, `${iconSize}x${iconSize}.png`),
-        iconSize,
-        verbose,
-      );
+    for (const [index, iconSize] of LINUX_ICON_SIZES.entries()) {
+      const targetPng = path.join(iconsDir, linuxIconFileName(iconSize));
+      // Ready sizes keep their pixel-fitted small cuts; a resize would blur them.
+      const fittedSource = fittedSources[index];
+      if (fittedSource !== undefined) {
+        yield* fs.copyFile(fittedSource, targetPng);
+      } else {
+        yield* stageLinuxIconSize(sourcePng, targetPng, iconSize, verbose);
+      }
     }
   });
 }
@@ -2938,6 +3225,7 @@ export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIcon
     macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
     macIconComposerProject: BRAND_ASSET_PATHS.productionIconComposerProject,
     linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
+    linuxFittedIconDir: BRAND_ASSET_PATHS.productionLinuxFittedIconDir,
     windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
   };
 }
@@ -2961,34 +3249,56 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 
 /**
  * Points every product shortcut (desktop, Start menu, taskbar pin) at the
- * installed executable on each install and update. electron-builder names the
- * Windows executable after productName, so a rename, or switching between the
- * nightly and stable channels, which share one install folder, would otherwise
- * leave shortcuts on an executable the update deleted. Relative to
- * buildResources.
+ * installed executable on each install and update, and drops shortcuts left
+ * under an earlier product name. Switching between the nightly and stable
+ * channels, which share one install folder, changes the executable name, and
+ * builds before 1.0 used another one, so shortcuts could otherwise point at an
+ * executable the update deleted. Relative to buildResources.
  */
 export const WINDOWS_NSIS_INCLUDE = "windows/installer.nsh";
 
-export function resolveDesktopProductName(version: string): string {
-  return resolveDesktopUpdateChannel(version) === "nightly"
-    ? "SpecWithCode (Nightly)"
-    : (desktopPackageJson.productName ?? "SpecWithCode");
+/** electron-builder's productName for one platform; see scripts/desktop-naming.ts. */
+export function resolveDesktopProductName(
+  version: string,
+  platform: DesktopNamingPlatform,
+): string {
+  return resolveDesktopProductNameFor(platform, resolveDesktopUpdateChannel(version));
 }
 
-/**
- * A download name without the version, so a link to
- * `releases/latest/download/<name>` always fetches the newest installer.
- * Updaters never read it: they follow the zip named in latest-mac.yml.
- * Only a plain X.Y.Z build gets one; nightly, preview, PR and dev builds are
- * never Latest and their publish steps expect exactly one DMG.
- */
-export function resolveStableDmgAssetName(version: string, arch: string): string | undefined {
-  return /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(version)
-    ? `SpecWithCode-${arch}.dmg`
-    : undefined;
+/** The Windows executable file name, which stays across the Persi rename. */
+export function resolveDesktopWindowsExecutableName(version: string): string {
+  return resolveWindowsExecutableName(resolveDesktopUpdateChannel(version));
 }
 
 export const DESKTOP_COPYRIGHT = "Copyright (c) 2026 Anton Abyzov";
+
+/** The one document type the app opens from Finder, Explorer or a file manager (1728). */
+export const WHITEBOARD_DOCUMENT_TYPE = {
+  extension: "excalidraw",
+  name: "Excalidraw whiteboard",
+  mimeType: "application/vnd.excalidraw+json",
+  // Excalidraw ships no macOS app, so the type is declared as imported here.
+  macTypeIdentifier: "com.excalidraw.excalidraw",
+} as const;
+
+/**
+ * Only a plain X.Y.Z build may become the default opener. Nightly, preview,
+ * pull request and dev builds are offered under "Open With" at most, so
+ * trying one never changes what a double-click does.
+ */
+export function isDefaultOpenerBuild(version: string): boolean {
+  return /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/.test(version);
+}
+
+const WHITEBOARD_FILE_ASSOCIATIONS = [
+  {
+    ext: WHITEBOARD_DOCUMENT_TYPE.extension,
+    name: WHITEBOARD_DOCUMENT_TYPE.name,
+    description: WHITEBOARD_DOCUMENT_TYPE.name,
+    mimeType: WHITEBOARD_DOCUMENT_TYPE.mimeType,
+    role: "Editor",
+  },
+];
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   platform: typeof BuildPlatform.Type,
@@ -3012,14 +3322,18 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   // Used when neither STUDIO_DESKTOP_UPDATE_REPOSITORY nor GITHUB_REPOSITORY
   // names the release feed, normally the checkout's github.com origin.
   fallbackUpdateRepository?: string,
+  // Windows only: true when stageLiveControlWindows staged the Persi Jarvis helper. Only then
+  // does the package list resources/jarvis and sign its two libraries.
+  windowsLiveControl = false,
 ) {
+  const jarvisHelper = platform === "win" && windowsLiveControl;
   const buildConfig: Record<string, unknown> = {
     appId: DESKTOP_APP_ID,
-    productName: resolveDesktopProductName(version),
+    productName: resolveDesktopProductName(version, platform),
     // The app's Info.plist and Windows file properties name the LICENSE holder;
     // electron-builder would otherwise derive "Copyright © <year> Studio Tools".
     copyright: DESKTOP_COPYRIGHT,
-    artifactName: "SpecWithCode-${version}-${arch}.${ext}",
+    artifactName: DESKTOP_ARTIFACT_NAME_TEMPLATE,
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     files: [
       ...DESKTOP_FILE_EXCLUSIONS,
@@ -3028,6 +3342,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         : platform === "linux"
           ? LINUX_FILE_EXCLUSIONS
           : []),
+      ...(jarvisHelper ? WINDOWS_LIVE_CONTROL_FILE_EXCLUSIONS : []),
     ],
     directories: {
       buildResources: "apps/desktop/resources",
@@ -3043,11 +3358,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "win" ? WINDOWS_CLI_SHIM_EXTRA_RESOURCES : POSIX_CLI_SHIM_EXTRA_RESOURCES),
       ...(platform === "mac" ? MAC_SERVICE_UPDATER_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_VOICE_EXTRA_RESOURCES : []),
+      ...(platform === "mac" ? MAC_SCREEN_CONTROL_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_VOICE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
+      ...(jarvisHelper ? WINDOWS_LIVE_CONTROL_EXTRA_RESOURCES : []),
     ],
   };
   const updateChannel = resolveDesktopUpdateChannel(version);
@@ -3095,12 +3412,28 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: MAC_ICON_COMPOSER_FILE,
       category: "public.app-category.developer-tools",
       extendInfo: {
-        NSScreenCaptureUsageDescription:
-          "SpecWithCode captures the active window when you use the window capture shortcut.",
-        NSMicrophoneUsageDescription:
-          "SpecWithCode listens only during a voice call you start with the coordinator. Audio is transcribed on this Mac.",
-        NSSpeechRecognitionUsageDescription:
-          "SpecWithCode turns what you say during a voice call into text on this Mac.",
+        ...MAC_USAGE_DESCRIPTIONS,
+        // Written here, not through `fileAssociations`: the document type has to
+        // name the content type, or Finder keeps showing a plain "Document".
+        CFBundleDocumentTypes: [
+          {
+            CFBundleTypeName: WHITEBOARD_DOCUMENT_TYPE.name,
+            CFBundleTypeRole: "Editor",
+            LSHandlerRank: isDefaultOpenerBuild(version) ? "Default" : "Alternate",
+            LSItemContentTypes: [WHITEBOARD_DOCUMENT_TYPE.macTypeIdentifier],
+          },
+        ],
+        UTImportedTypeDeclarations: [
+          {
+            UTTypeIdentifier: WHITEBOARD_DOCUMENT_TYPE.macTypeIdentifier,
+            UTTypeDescription: WHITEBOARD_DOCUMENT_TYPE.name,
+            UTTypeConformsTo: ["public.json"],
+            UTTypeTagSpecification: {
+              "public.filename-extension": [WHITEBOARD_DOCUMENT_TYPE.extension],
+              "public.mime-type": [WHITEBOARD_DOCUMENT_TYPE.mimeType],
+            },
+          },
+        ],
       },
       protocols: [
         {
@@ -3132,7 +3465,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       // Give the themed installer its own Finder volume name. Finder caches
       // DMG window backgrounds by volume name, so reusing a generic name can
       // make a newly built background look unchanged during testing.
-      title: `${resolveDesktopProductName(version)} ${version} Installer`,
+      title: `${resolveDesktopProductName(version, "mac")} ${version} Installer`,
       background: `dmg/dmg-background-${updateChannel}.png`,
       window: {
         width: 640,
@@ -3170,9 +3503,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       executableName: "specweave-studio-desktop",
       icon: "icons",
       category: "Development",
-      synopsis: "Desktop GUI for coding agents",
+      synopsis: DESKTOP_APP_TAGLINE,
       // Required by the .deb control file.
-      maintainer: "Studio Tools <hello@studio.invalid>",
+      maintainer: LINUX_DEB_MAINTAINER,
       // electron-builder turns these into MimeType=x-scheme-handler/<scheme>;
       // in the .desktop entry (Exec already gets %U), so browsers can hand
       // studio:// OAuth callbacks to the app.
@@ -3184,9 +3517,15 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ],
       desktop: {
         entry: {
+          // productName stays SpecWithCode on Linux so /opt/SpecWithCode does
+          // not move; the menu shows Persi through Name= instead.
+          Name: resolveLinuxDesktopEntryName(updateChannel),
           StartupWMClass: "specweave-studio",
         },
       },
+      // Adds the board's own MIME type to the .desktop entry. Plain `.json`
+      // keeps its handler: the type is defined in specwithcode-excalidraw.xml.
+      ...(isDefaultOpenerBuild(version) ? { fileAssociations: WHITEBOARD_FILE_ASSOCIATIONS } : {}),
     };
     buildConfig.deb = {
       // FPM runs outside the staged app directory, so source paths must be absolute.
@@ -3199,6 +3538,14 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         `${path.join(repoRoot, "apps/desktop/resources/linux/update-helper")}=/usr/lib/specwithcode/update-helper`,
         `${path.join(repoRoot, "apps/desktop/resources/linux/update-key.gpg")}=/usr/lib/specwithcode/update-key.gpg`,
         `${path.join(repoRoot, "apps/desktop/resources/linux/com.specwithcode.studio.update.policy")}=/usr/share/polkit-1/actions/com.specwithcode.studio.update.policy`,
+        // Teaches the desktop that `*.excalidraw` is a board, not plain JSON. Only the
+        // release build: a nightly or preview package registers nothing, and two packages
+        // must not both own the file.
+        ...(isDefaultOpenerBuild(version)
+          ? [
+              `${path.join(repoRoot, "apps/desktop/resources/linux/specwithcode-excalidraw.xml")}=/usr/share/mime/packages/specwithcode-excalidraw.xml`,
+            ]
+          : []),
       ],
       // Electron's runtime libraries. Debian 13 and Ubuntu 24.04 renamed some
       // for 64-bit time; the old name is the fallback for older releases.
@@ -3228,11 +3575,21 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.nsis = { differentialPackage: true, include: WINDOWS_NSIS_INCLUDE };
     const winConfig: Record<string, unknown> = {
       target: [target],
+      // Shortcuts and Apps and Features follow productName (Persi); the
+      // executable keeps its earlier name, which the CLI shim, installed page
+      // shortcuts and taskbar pins point at.
+      executableName: resolveDesktopWindowsExecutableName(version),
       icon: "icon.ico",
       // Resource editing applies the product metadata and icon independently
       // of code signing. Disabling it for local unsigned builds leaves the
       // packaged executable with Electron's stock icon.
       signAndEditExecutable: true,
+      // The installer registers the type; nightly and preview builds share
+      // the install folder and must not take a double-click from the stable app.
+      ...(isDefaultOpenerBuild(version) ? { fileAssociations: WHITEBOARD_FILE_ASSOCIATIONS } : {}),
+      // electron-builder signs only .exe files by default. Smart App Control checks DLLs too, so
+      // the helper's two libraries are signed by exact name; Electron's own DLLs stay as shipped.
+      ...(jarvisHelper ? { signExts: [...WINDOWS_LIVE_CONTROL_SIGN_EXTS] } : {}),
     };
     if (signed) {
       winConfig.azureSignOptions = yield* AzureTrustedSigningOptionsConfig;
@@ -3260,7 +3617,12 @@ const assertPlatformBuildResources = Effect.fn("assertPlatformBuildResources")(f
   }
 
   if (platform === "linux") {
-    yield* stageLinuxIcons(stageResourcesDir, iconAssets.linuxIconPng, verbose);
+    yield* stageLinuxIcons(
+      stageResourcesDir,
+      iconAssets.linuxIconPng,
+      iconAssets.linuxFittedIconDir,
+      verbose,
+    );
     return;
   }
 
@@ -3497,10 +3859,6 @@ export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
   const probeRoot = yield* fs.makeTempDirectoryScoped({
     prefix: "studio-windows-primary-native-probe-",
   });
-  const fffEntryPath = path.join(
-    input.asarPath,
-    "node_modules/@ff-labs/fff-node/dist/src/index.js",
-  );
   const probeEnv = { ...process.env };
   delete probeEnv.ELECTRON_NO_ASAR;
   delete probeEnv.NODE_OPTIONS;
@@ -3513,7 +3871,7 @@ export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
         "--input-type=module",
         "--eval",
         WINDOWS_PRIMARY_FFF_PROBE_SOURCE,
-        fffEntryPath,
+        input.asarPath,
         probeRoot,
       ],
       {
@@ -3564,6 +3922,10 @@ export const validateWindowsPackagedPayload = Effect.fn(
   // directory is named studio-<version>-linux-<arch>.
   readonly appVersion: string;
   readonly expectWslRuntime?: boolean;
+  // True when stageLiveControlWindows staged the Persi Jarvis helper: resources/jarvis must hold
+  // every helper file and nothing else. False (the default): resources/jarvis must not exist
+  // (AC-01).
+  readonly expectJarvisHelper?: boolean;
   readonly fileLimit?: number;
   readonly verbose?: boolean;
 }) {
@@ -3596,6 +3958,46 @@ export const validateWindowsPackagedPayload = Effect.fn(
   }
 
   const resourcesDir = path.join(packagedAppDir, "resources");
+
+  const jarvisDir = path.join(resourcesDir, WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY);
+  const jarvisPath = (entry: string) => `${WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY}/${entry}`;
+  const jarvisExists = yield* fs.exists(jarvisDir).pipe(Effect.orElseSucceed(() => false));
+  const jarvisEntries = jarvisExists
+    ? yield* fs.readDirectory(jarvisDir).pipe(Effect.orElseSucceed(() => [] as string[]))
+    : [];
+  if (input.expectJarvisHelper === true) {
+    const missing: string[] = [];
+    for (const file of WINDOWS_LIVE_CONTROL_FILES) {
+      if (!(yield* isFile(path.join(jarvisDir, file)))) missing.push(jarvisPath(file));
+    }
+    if (missing.length > 0) {
+      return yield* new WindowsPackagedPayloadValidationError({
+        reason: "jarvis-helper-missing",
+        packagedAppDir,
+        missingFiles: missing,
+      });
+    }
+    const known = new Set<string>(WINDOWS_LIVE_CONTROL_FILES);
+    const extra = jarvisEntries.filter((entry) => !known.has(entry)).toSorted();
+    if (extra.length > 0) {
+      return yield* new WindowsPackagedPayloadValidationError({
+        reason: "jarvis-helper-unexpected",
+        packagedAppDir,
+        missingFiles: extra.map(jarvisPath),
+      });
+    }
+  } else if (jarvisExists) {
+    // Not staged: not one file, not even an empty folder, under resources/jarvis.
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "jarvis-helper-unexpected",
+      packagedAppDir,
+      missingFiles:
+        jarvisEntries.length > 0
+          ? jarvisEntries.toSorted().map(jarvisPath)
+          : [`${WINDOWS_LIVE_CONTROL_RESOURCE_DIRECTORY}/`],
+    });
+  }
+
   const asarPath = path.join(resourcesDir, WINDOWS_SERVER_ASAR_RESOURCE);
   if (!(yield* fs.exists(asarPath).pipe(Effect.orElseSucceed(() => false)))) {
     return yield* new WindowsPackagedPayloadValidationError({
@@ -3921,7 +4323,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         cwd: repoRoot,
         shell: spawnCommand.shell,
-        // The web bundle shows this in Settings > About.
+        // The web bundle shows this in Settings > App > General.
         env: { APP_VERSION: appVersion },
         extendEnv: true,
       }),
@@ -4056,6 +4458,15 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     arch: options.arch,
     verbose: options.verbose,
   });
+  // False unless the Windows switch or STUDIO_JARVIS_WINDOWS_HELPER=1 asks for the helper; the
+  // package config and the payload check below follow the same answer.
+  const windowsLiveControl = yield* stageLiveControlWindows({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
       yield* stageLinuxCaptureHelper({
@@ -4081,6 +4492,9 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       macIconPng: path.join(repoRoot, iconAssets.macIconPng),
       macIconComposerProject: path.join(repoRoot, iconAssets.macIconComposerProject),
       linuxIconPng: path.join(repoRoot, iconAssets.linuxIconPng),
+      ...(iconAssets.linuxFittedIconDir
+        ? { linuxFittedIconDir: path.join(repoRoot, iconAssets.linuxFittedIconDir) }
+        : {}),
       windowsIconIco: path.join(repoRoot, iconAssets.windowsIconIco),
     },
     options.verbose,
@@ -4109,6 +4523,12 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       destinationDirectory: path.join(stageProdResourcesDir, "voice"),
       arch: options.arch,
       verbose: options.verbose,
+    });
+    yield* stageMacScreenControlHelper({
+      repoRoot,
+      destinationDirectory: path.join(stageProdResourcesDir, "screen-control"),
+      arch: options.arch,
+      run: (command, label) => runCommand(command, { label, verbose: options.verbose }),
     });
   }
   if (options.platform === "linux") {
@@ -4187,8 +4607,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     studioBuild: { signed: options.signed },
     private: true,
     packageManager: rootPackageJson.packageManager,
-    description:
-      "SpecWithCode is a desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
+    description: DESKTOP_APP_DESCRIPTION,
     license: "MIT",
     // Required by the .deb control file.
     homepage: "https://studio.invalid",
@@ -4211,6 +4630,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
       originRepository,
+      windowsLiveControl,
     ),
     dependencies: stageDependencies,
     devDependencies: {
@@ -4383,13 +4803,14 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
   if (options.platform === "win") {
     yield* validateWindowsPackagedPayload({
       stageDistDir,
-      appExecutableName: `${resolveDesktopProductName(appVersion)}.exe`,
+      appExecutableName: `${resolveDesktopWindowsExecutableName(appVersion)}.exe`,
       targetArch: options.arch,
       appVersion,
       expectWslRuntime: bundlesWslRuntime({
         platform: options.platform,
         runtimeArchivePath: options.wslRuntime,
       }),
+      expectJarvisHelper: windowsLiveControl,
       verbose: options.verbose,
     });
   }
@@ -4406,16 +4827,16 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
     const to = path.join(options.outputDir, entry);
     yield* fs.copyFile(from, to);
     copiedArtifacts.push(to);
-    const stableDmgName = resolveStableDmgAssetName(appVersion, options.arch);
     if (
-      stableDmgName !== undefined &&
       options.platform === "mac" &&
       options.target === "dmg" &&
-      entry === `SpecWithCode-${appVersion}-${options.arch}.dmg`
+      entry === resolveDesktopArtifactFileName(appVersion, options.arch, "dmg")
     ) {
-      const stable = path.join(options.outputDir, stableDmgName);
-      yield* fs.copyFile(from, stable);
-      copiedArtifacts.push(stable);
+      for (const stableDmgName of resolveStableDmgAssetNames(appVersion, options.arch)) {
+        const stable = path.join(options.outputDir, stableDmgName);
+        yield* fs.copyFile(from, stable);
+        copiedArtifacts.push(stable);
+      }
     }
   }
 

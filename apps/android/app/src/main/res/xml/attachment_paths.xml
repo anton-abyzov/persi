@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Photos the camera app writes for "Take photo", deleted once encoded, and videos it writes for
+     "Record video" in a recorded memo, deleted once read. -->
+<paths>
+    <cache-path
+        name="camera"
+        path="camera/" />
+    <cache-path
+        name="memo"
+        path="memo/" />
+</paths>

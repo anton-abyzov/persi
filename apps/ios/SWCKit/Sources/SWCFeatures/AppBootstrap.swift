@@ -4,7 +4,7 @@ import SWCSync
 /// Builds the app model and routes incoming links.
 ///
 /// Launch arguments: `-SWCFixture [default|empty|running|fleet|m4-blip|minis-blip|long]` serves sample data,
-/// `-SWCAppearance light|dark` forces an appearance, `-SWCAide off` hides Percy
+/// `-SWCAppearance light|dark` forces an appearance, `-SWCAide off` hides Persi
 /// in that sample data, and
 /// `-SWCRoute overview|settings|projectSettings|machines|pair|thread|drawer|search`
 /// opens a screen once data is in, for screenshots, and
@@ -37,7 +37,11 @@ public enum AppBootstrap {
     let router = router(for: model, lastOpenedStore: store, coordinatorPicks: store == nil ? nil : CoordinatorPickStore())
     router.appearanceOverride = options.appearance
     router.pendingLaunchRoute = options.route
-    if store != nil { router.approvalHides = ApprovalBlockHideStore() }
+    if store != nil {
+      router.approvalHides = ApprovalBlockHideStore()
+      // Drafts left when the system ended the app come back.
+      router.restoreDrafts(from: ComposerDraftStore())
+    }
     if options.fixture != nil { router.approvalLaunchState = options.approvalBlock }
     if options.route == nil { router.pendingRestore = store?.load() }
     return model
@@ -60,7 +64,33 @@ public enum AppBootstrap {
   /// link filled in) and `specwithcode://thread/<environmentId>/<threadId>`.
   public static func handle(url: URL, model: AppModel) {
     guard let link = DeepLink(url: url) else { return }
+    if link == .talk {
+      Task { await VoiceTalk.shared.talk(model: model) }
+      return
+    }
     router(for: model).handle(link)
+  }
+
+  /// The app is leaving the foreground, or may be force-quit from it: write what
+  /// must survive the system ending it.
+  public static func enteredBackground(model: AppModel) {
+    router(for: model).saveDrafts()
+  }
+
+  /// Clears notifications of threads that no longer need the person and sets
+  /// the app badge to the Needs-you count. The app calls it whenever it comes
+  /// to the front and again each time a machine's thread list catches up;
+  /// only machines caught up since `since` (when the app last came back from
+  /// the background) are judged. A notification too recent to judge gets another
+  /// pass once it has settled, a few times at most.
+  public static func reconcileNotifications(model: AppModel, since: Date) async {
+    // A short pause lets a burst of catch-ups settle into one pass.
+    try? await Task.sleep(for: .seconds(1))
+    for _ in 0..<4 {
+      guard !Task.isCancelled else { return }
+      guard await NotificationReconcile.run(model, since: since) else { return }
+      try? await Task.sleep(for: .seconds(DeliveredNotifications.settleTime + 1))
+    }
   }
 
   /// The navigation state that belongs to a model.

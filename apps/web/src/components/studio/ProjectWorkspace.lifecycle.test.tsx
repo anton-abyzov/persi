@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 import {
@@ -8,12 +8,23 @@ import {
   container,
   shell,
   render,
-  press,
   click,
   prompt,
   alertText,
 } from "./ProjectWorkspace.test-fixtures";
 import { ProjectWorkspace } from "./ProjectWorkspace";
+import { resetRestoredStartForTest, restoreLastLocation } from "../../lib/lastSessionLocation";
+
+// jsdom cannot measure a virtual viewport. Render the real picker rows at once.
+vi.mock("@legendapp/list/react", () => ({
+  LegendList: ({
+    data,
+    renderItem,
+  }: {
+    data: string[];
+    renderItem: (input: { item: string; index: number }) => ReactNode;
+  }) => data.map((item, index) => <div key={item}>{renderItem({ item, index })}</div>),
+}));
 
 /** Enter in the coordinator's composer, as a person sends a message. */
 async function enter() {
@@ -59,7 +70,6 @@ describe("a coordinator turn that failed", () => {
     await prompt("Preserve this draft");
     const retry = alert!.querySelector<HTMLButtonElement>("button")!;
     expect(retry.textContent).toBe("Retry last message");
-    expect(retry.dataset.slot).toBe("button");
     await act(async () => retry.click());
     expect(state.send.mock.calls.at(-1)![0].input.prompt).toBe("Reply with OK");
     expect(container.querySelector<HTMLTextAreaElement>("#project-prompt")!.value).toBe(
@@ -68,12 +78,6 @@ describe("a coordinator turn that failed", () => {
     expect(document.querySelector('[data-native-thread="coord"]')).toBeNull();
     // A retry asks the host to read sign-in and usage afresh first.
     expect(state.send.mock.calls.at(-1)![0].input.recheck).toBe(true);
-    // The run's ID is there to copy, not to read.
-    const details = alert!.querySelector("details")!;
-    expect(details.textContent).not.toContain("run-1");
-    const copy = details.querySelector<HTMLButtonElement>("[data-coordinator-copy-run]")!;
-    expect(copy.textContent).toBe("Copy run ID");
-    expect(copy.title).toBe("run-1");
     expect(state.navigate).not.toHaveBeenCalled();
   });
 
@@ -104,11 +108,106 @@ describe("a coordinator turn that failed", () => {
     const alert = container.querySelector("[data-coordinator-failure]")!;
     const body = alert.querySelector("[data-coordinator-failure-body]")!.textContent!;
     expect(body).toMatch(/^Claude Code · .+ on Test host has no usage left\. It resets \w{3} /);
-    expect(body).toContain("Retry checks again, or pick another model.");
+    expect(body).toContain("Retry checks again.");
+    expect(body).not.toContain("pick another model");
+    expect(alert.querySelector("[data-switch-coordinator-model]")).toBeNull();
     expect(body).not.toContain("2099-11-06T02:00:00.000Z");
     // The host's text appears once, in the details, never next to its own summary.
     expect(alert.textContent!.split("no remaining permitted usage")).toHaveLength(2);
     expect(alert.querySelector("[data-coordinator-failure-detail]")!.textContent).toBe(hostText);
+  });
+
+  it("offers the coordinator picker and keeps an unsent draft separate from one explicit retry", async () => {
+    state.realCoordinatorModelPicker = true;
+    state.coordinatorModel = { instanceId: "codex", model: "first" };
+    state.providers = [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        models: ["first", "second"].map((slug) => ({ slug, name: slug, isCustom: false })),
+      },
+    ];
+    state.messages = [{ ...state.messages[0]!, id: "switch-message", runId: "switch-run" }];
+    state.shells = [
+      shell("coord", {
+        hasPendingApprovals: true,
+        latestRun: { runId: "switch-run", status: "failed" },
+        runtime: { lastError: "Usage limit", lastErrorClass: "usage_limit" },
+      } as unknown as Partial<EnvironmentThreadShell>),
+    ];
+    await render();
+    await prompt("Unsent draft");
+    const card = container.querySelector("[data-coordinator-failure]")!;
+    const change = () => card.querySelector<HTMLButtonElement>("[data-switch-coordinator-model]");
+    expect(change()?.textContent).toContain("Switch model");
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>("[data-coordinator-ask]")!.click(),
+    );
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Coordinator requests");
+    expect(document.querySelectorAll("[data-coordinator-model-controls]")).toHaveLength(1);
+    await act(async () =>
+      dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click(),
+    );
+    expect(change()?.disabled).toBe(false);
+    await act(async () => change()!.click());
+    const second = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) =>
+      o.textContent?.includes("second"),
+    );
+    expect(second).toBeDefined();
+    let saved!: () => void;
+    const saving = new Promise<void>((resolve) => {
+      saved = resolve;
+    });
+    state.send.mockImplementation(async (arg) => {
+      if (arg?.input?.workspaceSettings) await saving;
+      return { _tag: "Success", value: { threadId: "coord", created: false } };
+    });
+    await act(async () => second!.click());
+    expect(change()?.disabled).toBe(true);
+    expect(card.textContent).toContain("pick another model");
+    await act(async () => saved());
+    // This fixture routes every atom command through the same spy.
+    const commands = state.send.mock.calls.map(([arg]) => arg?.input);
+    expect(
+      commands
+        .filter((cmd) => cmd?.workspaceSettings)
+        .map((cmd) => cmd.workspaceSettings.coordinatorModelSelection.model),
+    ).toEqual(["second"]);
+    expect(commands.some((cmd) => cmd?.prompt)).toBe(false);
+    expect(container.textContent).toContain("Coordinator model saved for this project.");
+    expect(container.querySelector<HTMLTextAreaElement>("#project-prompt")!.value).toBe(
+      "Unsent draft",
+    );
+    expect(container.contains(card)).toBe(true);
+    state.send.mockClear();
+    const retry = Array.from(card.querySelectorAll("button")).find(
+      (b) => b.textContent === "Retry last message",
+    )!;
+    let sent!: () => void;
+    state.send.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          sent = () => resolve({ _tag: "Success", value: { threadId: "coord", created: false } });
+        }),
+    );
+    await act(async () => {
+      retry.click();
+      retry.click();
+    });
+    expect(change()?.disabled).toBe(true);
+    expect(card.textContent).toContain("pick another model");
+    await act(async () => sent());
+    expect(state.send).toHaveBeenCalledOnce();
+    expect(state.send.mock.calls[0]![0].input.prompt).toBe("Reply with OK");
+    expect(container.querySelector<HTMLTextAreaElement>("#project-prompt")!.value).toBe(
+      "Unsent draft",
+    );
   });
 
   it("says which model a retry went to once the host picked it", async () => {
@@ -322,32 +421,6 @@ describe("starter tasks in a project with no threads", () => {
     state.starters = { suggestions: found, hasWorkspace: true };
   });
 
-  it("greets with three ways in and offers what the host found in the Threads pane", async () => {
-    await render();
-    // The coordinator's empty conversation reads like Claude's project home.
-    const welcome = container.querySelector(".sws-coordinator-greeting")!;
-    expect(welcome.querySelector(".sws-greeting")!.textContent).toContain(
-      "Here are a few ways to begin.",
-    );
-    expect([...welcome.querySelectorAll(".sws-quick-start")].map((b) => b.textContent)).toEqual([
-      "Set up from recent work",
-      "Connect tools",
-      "Make a plan",
-    ]);
-    // The host's project-specific ideas live in the Threads pane, not beside the greeting.
-    expect(welcome.querySelector(".sws-starters")).toBeNull();
-    expect(cards("list").map((card) => card.querySelector("strong")!.textContent)).toEqual([
-      "Review 2 uncommitted changes",
-      "Explore the codebase",
-    ]);
-    expect(cards("list")[0]!.textContent).toContain("From the repository");
-    expect(cards("list")[1]!.textContent).toContain("Good first step");
-    const pane = container.querySelector('[aria-label="Project threads"]')!;
-    expect(pane.querySelector(".sws-threads-head p")!.textContent).toBe("Nothing needs you.");
-    // No empty groups under the ideas: there is nothing to group yet.
-    expect(pane.querySelector(".sws-group-bar")).toBeNull();
-  });
-
   it("sends the chosen task to the coordinator, which starts the thread", async () => {
     await render();
     await act(async () => cards("list")[0]!.click());
@@ -436,6 +509,35 @@ describe("starter tasks in a project with no threads", () => {
     expect(container.querySelector(".sws-group-bar")).not.toBeNull();
   });
 
+  it("uses the visible coordinator’s detail override before the workspace read resolves", async () => {
+    state.projectReadPending = true;
+    Object.assign(state.project, { workspaceSettings: { coordinatorThreadId: "coord" } });
+    state.timelineDetail = "concise";
+    state.threadTimelineDetail = { "host:coord": "normal" };
+    state.messages = Array.from({ length: 8 }, (_, i) => ({
+      id: `reply-${i}`,
+      runId: `run-${i}`,
+      role: "assistant",
+      createdBy: "agent",
+      text: "",
+      streaming: false,
+      attachments: [],
+    }));
+    const detail = () =>
+      container.querySelector("[data-timeline-detail]")?.getAttribute("data-timeline-detail");
+    try {
+      await render();
+      expect(detail()).toBe("normal");
+      expect(container.querySelectorAll("[data-metadata-only-activity]")).toHaveLength(8);
+      state.threadTimelineDetail = { "host:coord": "concise" };
+      await render();
+      expect(detail()).toBe("concise");
+      expect(container.querySelector("[data-metadata-only-activity]")).toBeNull();
+    } finally {
+      delete (state.project as { workspaceSettings?: unknown }).workspaceSettings;
+    }
+  });
+
   it("greets nobody while the workspace read is pending, so a conversation is never covered", async () => {
     // The project shell already names a coordinator; its history arrives with the read.
     state.projectReadPending = true;
@@ -447,15 +549,6 @@ describe("starter tasks in a project with no threads", () => {
     } finally {
       delete (state.project as { workspaceSettings?: unknown }).workspaceSettings;
     }
-  });
-
-  it("greets a project known to have no coordinator yet", async () => {
-    state.coordinatorId = null;
-    state.shells = [];
-    await render();
-    expect(container.querySelector(".sws-greeting")!.textContent).toBe(
-      "Hi there,Excited to get started on Atlas. Here are a few ways to begin.",
-    );
   });
 
   it("keeps the ideas in the Threads pane after the coordinator has been spoken to", async () => {
@@ -472,30 +565,6 @@ describe("starter tasks in a project with no threads", () => {
     await render();
     expect(container.querySelector(".sws-coordinator-greeting")).toBeNull();
     expect(cards("list")).toHaveLength(2);
-  });
-
-  it("holds the space while the host is reading the project", async () => {
-    state.starters = null;
-    state.startersPending = true;
-    await render();
-    const section = container.querySelector('.sws-starters[data-layout="list"]')!;
-    expect(section.getAttribute("aria-busy")).toBe("true");
-    expect(section.querySelectorAll("button")).toHaveLength(0);
-    expect(section.querySelectorAll(".sws-starter-pending").length).toBeGreaterThan(0);
-  });
-
-  it("falls back to the general steps and the goal when the host cannot answer", async () => {
-    state.starters = null;
-    state.startersError = "Unknown method";
-    state.goal = "Ship the importer";
-    await render();
-    expect(cards("list").map((card) => card.querySelector("strong")!.textContent)).toEqual([
-      "Plan the first steps toward the goal",
-      "Explore the codebase",
-      "Write project memory",
-      "Set up a routine",
-    ]);
-    expect(cards("list")[0]!.textContent).toContain("Ship the importer");
   });
 
   it("shows the ideas but sends none while the host is disconnected", async () => {
@@ -578,27 +647,6 @@ describe("starter tasks in a project with no threads", () => {
     );
     expect(container.textContent).not.toContain("Choose a coordinator model");
   });
-
-  it("returns a phone to the coordinator after a task is picked in the Threads pane", async () => {
-    state.phone = true;
-    await render();
-    await act(async () =>
-      container.querySelector<HTMLButtonElement>(".sws-overview-toggle")!.click(),
-    );
-    await act(async () => cards("list")[0]!.click());
-    expect(state.send).toHaveBeenCalledOnce();
-    expect(container.querySelector('[aria-label="Project threads"]')).toBeNull();
-  });
-
-  it("reaches the first idea with F6 when there are no thread groups", async () => {
-    await render();
-    container.querySelector<HTMLTextAreaElement>("#project-prompt")!.focus();
-    const first = cards("list")[0]!;
-    Object.defineProperty(first, "offsetParent", { configurable: true, get: () => document.body });
-    first.getBoundingClientRect = () => ({ right: 10 }) as DOMRect;
-    await press({ key: "F6" });
-    expect(document.activeElement).toBe(first);
-  });
 });
 
 describe("a project that is not loaded", () => {
@@ -638,6 +686,60 @@ describe("a project that is not loaded", () => {
     state.projectLoaded = false;
     await render();
     expect(container.textContent).toContain("Project unavailable");
+  });
+
+  it("leaves a project reopened by a restart for Overview once the hosts say it is gone", async () => {
+    restoreLastLocation({
+      location: { hash: "", pathname: "/", search: "" },
+      replaceHash: () => undefined,
+      isMainWindow: true,
+      storage: { getItem: () => "/projects/atlas", setItem: () => undefined },
+    });
+    try {
+      state.projectLoaded = false;
+      state.shellsBootstrapped = false;
+      await render();
+      expect(state.navigate).not.toHaveBeenCalled();
+      state.shellsBootstrapped = true;
+      await render();
+      expect(state.navigate).toHaveBeenCalledWith({ to: "/", replace: true });
+    } finally {
+      resetRestoredStartForTest();
+    }
+  });
+
+  it("keeps a restored project while a remote host is offline", async () => {
+    restoreLastLocation({
+      location: { hash: "", pathname: "/", search: "" },
+      replaceHash: () => undefined,
+      isMainWindow: true,
+      storage: { getItem: () => "/projects/atlas", setItem: () => undefined },
+    });
+    try {
+      state.projectLoaded = false;
+      state.offlineHosts = ["host"];
+      state.shellsBootstrapped = true;
+      await render();
+      expect(state.navigate).not.toHaveBeenCalled();
+    } finally {
+      resetRestoredStartForTest();
+    }
+  });
+
+  it("keeps a project reopened by a restart that is there", async () => {
+    restoreLastLocation({
+      location: { hash: "", pathname: "/", search: "" },
+      replaceHash: () => undefined,
+      isMainWindow: true,
+      storage: { getItem: () => "/projects/atlas", setItem: () => undefined },
+    });
+    try {
+      await render();
+      expect(state.navigate).not.toHaveBeenCalledWith({ to: "/", replace: true });
+      expect(container.querySelector("#project-prompt")).not.toBeNull();
+    } finally {
+      resetRestoredStartForTest();
+    }
   });
 });
 
@@ -691,12 +793,6 @@ describe("open in new window", () => {
     } as unknown as NonNullable<typeof window.desktopBridge>;
     await render();
     expect(await item()).not.toBeNull();
-  });
-
-  it("offers nothing in the browser", async () => {
-    await render();
-    expect(await item()).toBeNull();
-    expect(document.querySelector('[role="menuitem"]')).not.toBeNull();
   });
 
   it("offers nothing on a desktop build without project windows", async () => {

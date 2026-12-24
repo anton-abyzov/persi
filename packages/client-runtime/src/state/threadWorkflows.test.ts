@@ -7,6 +7,7 @@ import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
   resolveLatestMergeBackRun,
+  resolveLatestForkTarget,
   threadSupportsProviderHandoff,
 } from "./threadWorkflows.ts";
 
@@ -165,6 +166,68 @@ describe("thread workflows", () => {
         },
         { selectedInstanceCanRun: false },
       ),
+    ).toBe(false);
+  });
+
+  it("allows an idle thread to switch providers after a detached cross-provider fallback turn", () => {
+    // Earlier turns ran on Claude; the latest turn ran on Codex via fallback/handoff,
+    // and the shared Codex session detached while modelSelection still points to Claude.
+    const projection = {
+      thread: {
+        id: "thread",
+        activeProviderThreadId: "codex-thread-23",
+        modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+      },
+      runs: [
+        { id: "run-1", status: "completed", providerInstanceId: "claudeAgent" },
+        { id: "run-23", status: "completed", providerInstanceId: "codex" },
+      ],
+      providerSessions: [
+        {
+          id: "claude-session-1",
+          providerInstanceId: "claudeAgent",
+          status: "stopped",
+          capabilities: { sessions: { supportsProviderSwitchingViaHandoff: true } },
+        },
+      ],
+      providerThreads: [
+        {
+          id: "claude-thread-1",
+          appThreadId: "thread",
+          providerInstanceId: "claudeAgent",
+          providerSessionId: "claude-session-1",
+          nativeThreadRef: {
+            driver: "claudeAgent",
+            nativeId: "claude-native-1",
+            strength: "strong",
+          },
+        },
+        {
+          id: "codex-thread-23",
+          appThreadId: "thread",
+          providerInstanceId: "codex",
+          providerSessionId: "codex-shared-detached",
+          nativeThreadRef: { driver: "codex", nativeId: "codex-native-23", strength: "strong" },
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+
+    expect(threadSupportsProviderHandoff(projection)).toBe(true);
+
+    // If the active provider's recorded session explicitly forbids handoff, keep it locked.
+    expect(
+      threadSupportsProviderHandoff({
+        ...projection,
+        providerSessions: [
+          ...projection.providerSessions,
+          {
+            id: "codex-old-session",
+            providerInstanceId: "codex",
+            status: "stopped",
+            capabilities: { sessions: { supportsProviderSwitchingViaHandoff: false } },
+          },
+        ] as never,
+      }),
     ).toBe(false);
   });
 
@@ -731,5 +794,73 @@ describe("thread workflows", () => {
     );
     expect(state.waitReason).toBe(reason);
     expect(state.isHeld).toBe(true);
+  });
+});
+
+describe("resolveLatestForkTarget", () => {
+  function source(status: string, supported = true) {
+    return {
+      thread: { id: "own" },
+      runs: [{ id: "latest", status }],
+      providerThreads: [{ id: "thread", providerSessionId: "session" }],
+      providerSessions: [
+        { id: "session", capabilities: capabilities({ portableFork: supported }) },
+      ],
+      visibleTurnItems: [
+        {
+          sourceThreadId: "ancestor",
+          item: { type: "assistant_message", status: "completed", runId: "old" },
+        },
+        {
+          sourceThreadId: "own",
+          item: {
+            type: "assistant_message",
+            status: "completed",
+            runId: "latest",
+            providerThreadId: "thread",
+          },
+        },
+        {
+          sourceThreadId: "own",
+          item: { type: "tool_call", status: "completed", runId: "latest" },
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+  }
+  it.each(["completed", "waiting", "failed", "interrupted", "cancelled"])(
+    "targets the newest %s reply even with later tool activity",
+    (status) => {
+      expect(resolveLatestForkTarget(source(status))).toEqual({
+        sourceThreadId: "own",
+        runId: "latest",
+      });
+    },
+  );
+  it.each(["running", "preparing", "starting", "queued", "rolled_back"])(
+    "never substitutes an earlier reply for a %s run",
+    (status) => {
+      expect(resolveLatestForkTarget(source(status))).toBeNull();
+    },
+  );
+  it("respects capability evidence and live work even after a message completes", () => {
+    expect(resolveLatestForkTarget(source("completed", false))).toBeNull();
+    const projection = source("completed");
+    expect(
+      resolveLatestForkTarget({
+        ...projection,
+        runs: [...projection.runs, ...source("running").runs],
+      }),
+    ).toBeNull();
+    expect(resolveLatestForkTarget({ ...projection, runs: [] })).toBeNull();
+    expect(resolveLatestForkTarget({ ...projection, visibleTurnItems: [] })).toBeNull();
+  });
+  it("keeps inherited reply provenance when the parent session is absent", () => {
+    const projection = source("completed");
+    expect(
+      resolveLatestForkTarget({
+        ...projection,
+        visibleTurnItems: projection.visibleTurnItems.slice(0, 1),
+      }),
+    ).toEqual({ sourceThreadId: "ancestor", runId: "old" });
   });
 });

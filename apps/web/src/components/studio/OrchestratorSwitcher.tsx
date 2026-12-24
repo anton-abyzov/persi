@@ -11,24 +11,36 @@ import {
   DoorOpenIcon,
   Link2Icon,
   MessageSquareShareIcon,
+  PencilIcon,
   RefreshCwIcon,
   Settings2Icon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTx } from "../../i18n";
 import { useProjects, useServerConfigs } from "../../state/entities";
-import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import {
+  useEnvironments,
+  usePrimaryEnvironmentId,
+  useRelayEnvironmentDiscovery,
+} from "../../state/environments";
+import { useAccountAutoConnectStates } from "../../studio/grantedAccountMachines";
 import { machineLastSeenAt, useMachineLastSeenVersion } from "../../lib/machineLastSeen";
 import { formatAgo } from "../../studio/hostLimitsModel";
-import { sameRepositoryLinkOffers } from "../../studio/projectLink";
+import { projectWorkspaceSearch } from "../../studio/projectPaneThreads";
+import { useRetiredMachineRecords } from "../settings/useReplacedMachineRecords";
+import { sameRepositoryPlaceKey, sameRepositoryLinkOffers } from "../../studio/projectLink";
 import {
   checkoutKeyEnvironmentId,
+  linkedCoordinatorProjects,
   type OrchestratorCopy,
 } from "../../studio/projectCoordinatorMachine";
 import { isProjectFolder } from "../../studio/projectMachineFolders";
 import {
   machineReach,
+  machineRowReason,
   machineRowState,
+  machineSyncWords,
+  type MachineRelayState,
   type MachineReach,
   type MachineRowKind,
   type MachineRowText,
@@ -37,7 +49,9 @@ import {
 import { useMachineNickname, useMachineNicknames } from "../../studio/machineNickname";
 import { requestAway } from "../../studio/awayRequest";
 import { requestMigrateProjectThreads } from "../handoff/HandOffMachineDialog";
+import { RenameMachineDialog } from "../settings/RenameMachineDialog";
 import { ProjectSyncDialog } from "./ProjectSyncDialog";
+import { useConnectLinkedMachine } from "./ConnectLinkedMachine";
 import { useProjectSyncMenu, type SyncAsk } from "./useProjectSyncMenu";
 import { ProjectLinkDialog, type ProjectLinkTarget } from "./ProjectLinkDialog";
 import { sayLinkReason, useLinkRefusals } from "../../studio/linkRefusals";
@@ -105,13 +119,20 @@ export interface MachineRowSync {
   readonly sync: MachineSyncFact | null;
   /** The machine's app is from before Sync; its version when the window knows it. */
   readonly needsUpdate?: { readonly version: string | null } | null;
+  /** Only for the machine shown: its own uncommitted files, a note on its own row. */
+  readonly uncommitted?: { readonly count: number | null } | null;
 }
 
 const NO_SYNC: MachineRowSync = { sync: null };
 
+/**
+ * A difference is information, not a fault: it reads in the neutral style. Only a scan
+ * that stopped at the project folder warns.
+ */
 const SYNC_PILL: Record<MachineSyncFact["tone"], string> = {
   same: "border-success/40 text-success-foreground",
-  differs: "border-warning/40 bg-warning/10 text-warning-foreground",
+  differs: "border-border text-foreground",
+  limited: "border-warning/40 bg-warning/10 text-warning-foreground",
   unknown: "border-border text-muted-foreground",
 };
 
@@ -138,16 +159,21 @@ export function OrchestratorSwitcher({
   savedMachineMissing,
   onView,
   reachOf = () => OPEN,
+  reasonOf = () => null,
+  onConnect = null,
   onAllowWorkers,
+  onContinuePersonal,
   onMigrate = null,
   onSync = null,
   syncBlocked = null,
   onAdd = null,
   syncOf = () => NO_SYNC,
   onOpenChange,
+  destinations = [],
   links = [],
   onLink = null,
   onLeave = null,
+  onRename = null,
   identity = null,
   windowEnvironmentId = null,
 }: {
@@ -169,8 +195,17 @@ export function OrchestratorSwitcher({
   unknown: ReadonlyArray<{ key: string; machine: string }>;
   savedMachineMissing: boolean;
   onView: ((key: string) => void) | null;
+  /** Undefined for a project, null for a personal conversation without operate access. */
+  onContinuePersonal?: (() => void) | null | undefined;
   /** This window's reach of a listed machine; every machine is open when left out. */
   reachOf?: (key: string) => MachineRowReach;
+  /** Why this window cannot open a machine, or what it waits for there (`machineRowReason`). */
+  reasonOf?: (key: string, reach: MachineReach, machine: string) => MachineRowText | null;
+  /**
+   * Connect… on a row this window cannot open; `onAllowWorkers` when left out. The caller
+   * asks Persi Connect for the machine where it can (1517).
+   */
+  onConnect?: ((key: string) => void) | null;
   onAllowWorkers: (() => void) | null;
   /** Opens "Move running threads" for the threads of the machine shown; null while it is offline. */
   onMigrate?: (() => void) | null;
@@ -189,10 +224,14 @@ export function OrchestratorSwitcher({
    * one, at most one per machine: each gets "Link X to this project…".
    */
   links?: ReadonlyArray<{ key: string; machine: string }>;
+  /** Open the other project without linking projects or changing the current machine. */
+  destinations?: ReadonlyArray<{ key: string; title: string; machines: string; open: () => void }>;
   /** Opens the link dialog on that project; null when linking cannot be offered. */
   onLink?: ((key: string) => void) | null;
   /** "Leave this machine…": Away mode for everything live here. */
   onLeave?: (() => void) | null;
+  /** "Rename…": the Settings > Machines dialog for the machine shown. */
+  onRename?: (() => void) | null;
 }) {
   // Switch views only after the menu popup has left the DOM: the page being
   // left is hidden under an Activity, and a menu hidden mid-close stays mounted
@@ -225,10 +264,16 @@ export function OrchestratorSwitcher({
       ) : null}
     </>
   );
-  const listed = copies.filter((copy) => isProjectFolder(copy.folder));
+  const listed = copies.filter((copy) => copy.folder === null || isProjectFolder(copy.folder));
   const viewable = (listed.length >= 2 || unknown.length > 0) && onView !== null;
   const machineActions =
-    onSync !== null || onAdd !== null || onLeave !== null || (onLink !== null && links.length > 0);
+    destinations.length > 0 ||
+    onContinuePersonal !== undefined ||
+    onSync !== null ||
+    onAdd !== null ||
+    onLeave !== null ||
+    onRename !== null ||
+    (onLink !== null && links.length > 0);
   if (!viewable && !machineActions)
     return (
       <span
@@ -243,7 +288,7 @@ export function OrchestratorSwitcher({
   const ambiguous = (machine: string) =>
     machines.indexOf(machine) !== machines.lastIndexOf(machine);
   const nameOf = (copy: OrchestratorCopy) =>
-    ambiguous(copy.machine) ? `${copy.machine} · ${copy.folder}` : copy.machine;
+    ambiguous(copy.machine) ? `${copy.machine} · ${copy.folder ?? tx("No folder")}` : copy.machine;
   const others = listed.filter((copy) => copy.key !== current);
   // Linking is what makes two projects for one repository one project; nothing is copied.
   const linkActions = onLink ? links : [];
@@ -278,6 +323,8 @@ export function OrchestratorSwitcher({
           lastSeen: reach.lastSeen ?? null,
           sync: copy.key === current ? null : files.sync,
           needsUpdate: files.needsUpdate ?? null,
+          uncommitted: files.uncommitted ?? null,
+          reason: reasonOf(copy.key, reach.reach, name),
           window:
             windowEnvironmentId !== null &&
             checkoutKeyEnvironmentId(copy.key) === windowEnvironmentId,
@@ -295,7 +342,12 @@ export function OrchestratorSwitcher({
     ...unknown.map((ref) => ({
       key: ref.key,
       name: ref.machine,
-      state: machineRowState({ machine: ref.machine, role: "linked", reach: "never-opened" }),
+      state: machineRowState({
+        machine: ref.machine,
+        role: "linked",
+        reach: "never-opened",
+        reason: reasonOf(ref.key, "never-opened", ref.machine),
+      }),
       hint: ref.machine,
     })),
   ];
@@ -319,9 +371,11 @@ export function OrchestratorSwitcher({
               {...machineColorProps(identity)}
               data-coordinator-machine=""
               aria-label={
-                viewable
-                  ? tx("Viewing {machine}. Choose a machine to view", { machine: label })
-                  : tx("{machine}: this project's machines", { machine: label })
+                onContinuePersonal
+                  ? tx("Viewing {machine}. Continue on another machine", { machine: label })
+                  : viewable
+                    ? tx("Viewing {machine}. Choose a machine to view", { machine: label })
+                    : tx("{machine}: this project's machines", { machine: label })
               }
             />
           }
@@ -343,6 +397,9 @@ export function OrchestratorSwitcher({
                   {tx(
                     "Pick a machine to see its threads and files. Nothing moves until you sync or hand off.",
                   )}
+                </MenuHint>
+                <MenuHint>
+                  {tx("This device remembers the last machine you view for this project.")}
                 </MenuHint>
                 {allSeparate ? (
                   <MenuHint data-orchestrator-unlinked-note="">
@@ -410,8 +467,16 @@ export function OrchestratorSwitcher({
                               <span
                                 className={`max-w-full rounded-full border px-1.5 text-xs ${SYNC_PILL[row.state.sync.tone]}`}
                                 data-row-sync={row.state.sync.tone}
+                                // Every repository and what it is on that machine, one a line.
+                                {...(row.state.sync.repositories?.length
+                                  ? {
+                                      title: row.state.sync.repositories
+                                        .map((line) => machineSyncWords(line, tx))
+                                        .join("\n"),
+                                    }
+                                  : {})}
                               >
-                                {tx(row.state.sync.text, row.state.sync.values)}
+                                {machineSyncWords(row.state.sync, tx)}
                               </span>
                             ) : null}
                           </span>
@@ -433,12 +498,12 @@ export function OrchestratorSwitcher({
                         <MenuRadioItemIndicator className="ms-auto ps-2" />
                       </span>
                     </MenuRadioItem>
-                    {row.state.action === "connect" && onAllowWorkers ? (
+                    {row.state.action === "connect" && (onConnect || onAllowWorkers) ? (
                       <MenuItem
                         className="shrink-0 rounded-md border border-border px-2 text-xs"
                         data-orchestrator-connect={row.key}
                         aria-label={tx("Connect {machine}", { machine: row.name })}
-                        onClick={onAllowWorkers}
+                        onClick={() => (onConnect ? onConnect(row.key) : onAllowWorkers?.())}
                       >
                         {tx("Connect…")}
                       </MenuItem>
@@ -448,6 +513,28 @@ export function OrchestratorSwitcher({
               ))}
             </MenuRadioGroup>
           </MenuInfoGroup>
+        ) : null}
+        {destinations.length > 0 ? (
+          <MenuGroup>
+            <MenuGroupLabel>{tx("Linked projects in this repository")}</MenuGroupLabel>
+            {destinations.map((destination) => (
+              <MenuItem
+                key={destination.key}
+                data-open-linked-project={destination.key}
+                onClick={() => {
+                  pendingView.current = destination.open;
+                }}
+              >
+                <MessageSquareShareIcon aria-hidden />
+                <span className="flex min-w-0 flex-col wrap-anywhere">
+                  <span>{tx("Open {project}", { project: destination.title })}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {tx("Separate conversation on {machines}", { machines: destination.machines })}
+                  </span>
+                </span>
+              </MenuItem>
+            ))}
+          </MenuGroup>
         ) : null}
         {projectActions ? (
           <MenuGroup>
@@ -513,24 +600,47 @@ export function OrchestratorSwitcher({
             ))}
           </MenuGroup>
         ) : null}
-        {viewable || projectActions ? <MenuSeparator /> : null}
+        {viewable || projectActions || destinations.length > 0 ? <MenuSeparator /> : null}
         <MenuGroup>
           <MenuGroupLabel>{tx("Work on {machine}", { machine: label })}</MenuGroupLabel>
-          <MenuItem
-            disabled={!onMigrate}
-            data-orchestrator-migrate=""
-            onClick={() => {
-              if (onMigrate) pendingView.current = onMigrate;
-            }}
-          >
-            <MessageSquareShareIcon aria-hidden />
-            {tx("Move running threads…")}
-            {onMigrate ? null : (
-              <span className="ms-auto ps-4 text-muted-foreground text-xs">
-                {tx("{machine} offline", { machine: label })}
-              </span>
-            )}
-          </MenuItem>
+          {onContinuePersonal !== undefined ? (
+            <MenuItem
+              disabled={!onContinuePersonal}
+              onClick={() => {
+                pendingView.current = onContinuePersonal;
+              }}
+            >
+              <MessageSquareShareIcon aria-hidden />
+              {tx("Continue on…")}
+            </MenuItem>
+          ) : (
+            <MenuItem
+              disabled={!onMigrate}
+              data-orchestrator-migrate=""
+              onClick={() => {
+                if (onMigrate) pendingView.current = onMigrate;
+              }}
+            >
+              <MessageSquareShareIcon aria-hidden />
+              {tx("Move running threads…")}
+              {onMigrate ? null : (
+                <span className="ms-auto ps-4 text-muted-foreground text-xs">
+                  {tx("{machine} offline", { machine: label })}
+                </span>
+              )}
+            </MenuItem>
+          )}
+          {onRename ? (
+            <MenuItem
+              data-machine-action="rename"
+              onClick={() => {
+                pendingView.current = onRename;
+              }}
+            >
+              <PencilIcon aria-hidden />
+              {tx("Rename…")}
+            </MenuItem>
+          ) : null}
           {onLeave ? (
             <MenuItem
               data-machine-action="leave"
@@ -591,6 +701,7 @@ export function ProjectOrchestratorSwitcher({
   unknown,
   savedMachineMissing,
   onView,
+  onContinuePersonal,
   onCopy = null,
   syncReadOnly = false,
 }: {
@@ -605,6 +716,8 @@ export function ProjectOrchestratorSwitcher({
   unknown: ReadonlyArray<{ key: string; machine: string }>;
   savedMachineMissing: boolean;
   onView: ((key: string) => void) | null;
+  /** Undefined for a project, null for a personal conversation without operate access. */
+  onContinuePersonal?: (() => void) | null | undefined;
   /**
    * Opens the folder dialog: "add" for a machine without the project, "sync" with a machine
    * key and the measured copy for "Compare all files…". Null when this window may not
@@ -616,6 +729,8 @@ export function ProjectOrchestratorSwitcher({
   syncReadOnly?: boolean;
 }) {
   const navigate = useNavigate();
+  const tx = useTx();
+  const [renaming, setRenaming] = useState(false);
   // A nickname shows as typed; only a host label drops its owner.
   const name = useMachineNickname(project.environmentId, label);
   const identity = useMachineIdentity(project.environmentId, label);
@@ -634,9 +749,58 @@ export function ProjectOrchestratorSwitcher({
     const seen = reach === "offline" ? machineLastSeenAt(environmentId) : null;
     return { reach, lastSeen: seen === null ? null : formatAgo(seen, now) };
   };
+  const nickname = useMachineNicknames();
+  // Why a row cannot open its machine, and Connect… asking Persi Connect for it (1517).
+  const discovery = useRelayEnvironmentDiscovery();
+  const autoConnect = useAccountAutoConnectStates();
+  const connectLinked = useConnectLinkedMachine();
+  const [pressed, setPressed] = useState<ReadonlyMap<string, "connecting" | "failed">>(
+    () => new Map(),
+  );
+  const press = (environmentId: string, state: "connecting" | "failed" | null) =>
+    setPressed((current) => {
+      const next = new Map(current);
+      if (state === null) next.delete(environmentId);
+      else next.set(environmentId, state);
+      return next;
+    });
+  const relayOf = (environmentId: string): MachineRelayState => {
+    const found = discovery.environments.get(environmentId);
+    if (found) return found.availability === "offline" ? "offline" : "online";
+    return discovery.environments.size === 0 && !discovery.refreshing ? "signed-out" : "unknown";
+  };
+  const reasonOf = (key: string, reach: MachineReach, machine: string) => {
+    const environmentId = checkoutKeyEnvironmentId(key);
+    const known = environments.find((item) => item.environmentId === environmentId);
+    const auto = autoConnect.get(environmentId);
+    const mine = pressed.get(environmentId);
+    return machineRowReason({
+      machine,
+      reach,
+      approvalCode: known?.connection.deviceApprovalCode ?? null,
+      connecting: mine === "connecting" || auto?.phase === "connecting",
+      failed: mine === "failed" || auto?.phase === "failed",
+      relay: relayOf(environmentId),
+    });
+  };
+  const onConnect = (key: string) => {
+    const environmentId = checkoutKeyEnvironmentId(key);
+    const asked = connectLinked(environmentId, nickname(environmentId));
+    // Not on this device's Connect account: Settings > Machines says how to add it.
+    if (asked === null) {
+      void navigate({ to: "/settings/connections" });
+      return;
+    }
+    press(environmentId, "connecting");
+    void asked.then((error) => press(environmentId, error === null ? null : "failed"));
+  };
   const [linkTarget, setLinkTarget] = useState<ProjectLinkTarget | null>(null);
   const projects = useProjects();
-  const nickname = useMachineNicknames();
+  const retired = useRetiredMachineRecords();
+  const related = useMemo(
+    () => linkedCoordinatorProjects(project, projects, sameRepositoryPlaceKey, retired),
+    [project, projects, retired],
+  );
   // Linking needs what copying needs: a project this person can operate, not a private one.
   const offers = useMemo(
     // A machine's "No project" folder has no repository, so it never matches: no lookup needed.
@@ -669,6 +833,8 @@ export function ProjectOrchestratorSwitcher({
         hostLabel={label}
         projectTitle={projectTitle}
         reachOf={reachOf}
+        reasonOf={reasonOf}
+        onConnect={onConnect}
         connected={connected}
         // The line above the message box says the rest once; the chip names the state.
         statusDetail={disconnectedLabel}
@@ -682,6 +848,19 @@ export function ProjectOrchestratorSwitcher({
         onAdd={files.onAdd}
         syncOf={files.syncOf}
         onOpenChange={files.onMenuOpenChange}
+        destinations={related.map((other) => ({
+          key: other.key,
+          title: other.title,
+          machines: other.machines.map((id) => nickname(id)).join(" · "),
+          // No checkout or thread from this project. The linked project
+          // resolves its own saved choice and machine availability.
+          open: () =>
+            void navigate({
+              to: "/projects/$projectKey",
+              params: { projectKey: other.key },
+              search: projectWorkspaceSearch(null),
+            }),
+        }))}
         links={linkOffers.map((offer) => ({
           key: `${offer.environmentId}:${offer.id}`,
           machine: nickname(offer.environmentId),
@@ -692,9 +871,17 @@ export function ProjectOrchestratorSwitcher({
         }}
         // Away mode runs on this device's machine, so it is offered only there.
         onLeave={isThisDevice ? () => requestAway("away") : null}
+        onRename={() => setRenaming(true)}
         onAllowWorkers={() => void navigate({ to: "/settings/connections" })}
+        onContinuePersonal={
+          project.workspaceSettings?.kind === "personal"
+            ? (onContinuePersonal ?? null)
+            : onContinuePersonal
+        }
         onMigrate={
-          connected
+          connected &&
+          project.workspaceSettings?.kind !== "personal" &&
+          onContinuePersonal === undefined
             ? () =>
                 requestMigrateProjectThreads(project.environmentId, {
                   id: project.id,
@@ -716,6 +903,18 @@ export function ProjectOrchestratorSwitcher({
           joining
         />
       )}
+      {renaming ? (
+        <RenameMachineDialog
+          environmentId={project.environmentId}
+          // The computer's own name, as Settings shows it; `label` falls back to a placeholder.
+          hostLabel={
+            environments.find((item) => item.environmentId === project.environmentId)?.label ??
+            tx("This machine")
+          }
+          open
+          onOpenChange={setRenaming}
+        />
+      ) : null}
       {files.dialog ? (
         <ProjectSyncDialog
           projectTitle={projectTitle}

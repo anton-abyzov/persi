@@ -55,6 +55,58 @@ const waitWhenSessionGone = <A, E, R>(
     ),
   );
 
+/** Waits between asking again for a request that was stopped while its session stayed up. */
+const INTERRUPTED_RETRY_DELAYS_MS = [250, 1_000, 2_000] as const;
+
+/** Said when a machine keeps stopping a request without answering it. */
+export const INTERRUPTED_REQUEST_MESSAGE =
+  "The machine stopped this request before it answered. Try again.";
+
+/**
+ * An interrupt is never a request's own answer. The RPC client ends every pending request with one
+ * when its session closes, often before the supervisor has published the change. `askedUnder` is the
+ * session this query run was built from: once the supervisor holds another one (or none), the
+ * connection change re-runs the query, so this run waits for it. While the session is still the
+ * same, the request is asked again a few times and then fails in plain words, so a machine that
+ * keeps stopping it is not hidden behind endless loading. When the query's own fiber is
+ * interrupted (a refresh, an unmount) no handler here runs.
+ */
+const recoverInterruptedRequest = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  environmentId: EnvironmentIdType,
+  askedUnder: RpcSession.RpcSession,
+): Effect.Effect<
+  A,
+  E | EnvironmentRpcUnavailableError,
+  R | EnvironmentSupervisor.EnvironmentSupervisor
+> => {
+  const attempt = (
+    retry: number,
+  ): Effect.Effect<
+    A,
+    E | EnvironmentRpcUnavailableError,
+    R | EnvironmentSupervisor.EnvironmentSupervisor
+  > =>
+    effect.pipe(
+      Effect.catchCause((cause) => {
+        if (!Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
+        return Effect.gen(function* () {
+          const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+          const delay = INTERRUPTED_RETRY_DELAYS_MS[retry];
+          if (delay !== undefined) yield* Effect.sleep(delay);
+          const session = Option.getOrNull(yield* SubscriptionRef.get(supervisor.session));
+          if (session !== askedUnder) return yield* Effect.never;
+          if (delay !== undefined) return yield* attempt(retry + 1);
+          return yield* new EnvironmentRpcUnavailableError({
+            environmentId,
+            message: INTERRUPTED_REQUEST_MESSAGE,
+          });
+        });
+      }),
+    );
+  return attempt(0);
+};
+
 interface EnvironmentAtomOptions<Input, A, E, R> {
   readonly label: string;
   readonly execute: (input: Input) => Effect.Effect<A, E, R>;
@@ -108,6 +160,12 @@ export type AtomCommandFailure<R> = R extends AtomCommandResult<infer _A, infer 
 
 export interface AtomCommandOptions {
   readonly label?: string;
+  /**
+   * Aborting stops the call: its effect is interrupted, so an RPC tells its server to stop.
+   * Only a command that runs each call on its own (`parallel`, the default) is stopped; in a
+   * shared lane the call is another caller's too, and aborting does nothing.
+   */
+  readonly signal?: AbortSignal;
   readonly reportFailure?: boolean;
   readonly reportDefect?: boolean;
 }
@@ -119,7 +177,11 @@ export interface AtomCommandReporter {
 
 export interface AtomCommand<W, A, E> {
   readonly label: string;
-  readonly run: (registry: AtomRegistry.AtomRegistry, input: W) => Promise<AtomCommandResult<A, E>>;
+  readonly run: (
+    registry: AtomRegistry.AtomRegistry,
+    input: W,
+    options?: { readonly signal?: AbortSignal },
+  ) => Promise<AtomCommandResult<A, E>>;
 }
 
 export type AtomCommandConcurrency<W> =
@@ -320,7 +382,9 @@ export async function runAtomCommand<W, A, E>(
   options: AtomCommandOptions = {},
   reporter: AtomCommandReporter = console,
 ): Promise<AtomCommandResult<A, E>> {
-  const result = await settleAtomCommandResult(() => command.run(registry, input));
+  const result = await settleAtomCommandResult(() =>
+    command.run(registry, input, options.signal ? { signal: options.signal } : undefined),
+  );
   reportAtomCommandResult(result, { ...options, label: options.label ?? command.label }, reporter);
   return result;
 }
@@ -419,15 +483,22 @@ export function createRuntimeCommand<R, ER, W, A, E>(
   const concurrency = options.concurrency ?? { mode: "parallel" as const };
   return {
     label: options.label,
-    run: (registry, input) =>
-      settleAtomCommandResult(() =>
+    run: (registry, input, call) => {
+      // A shared lane's call belongs to every caller in it: one of them cannot stop it.
+      const signal = concurrency.mode === "parallel" ? call?.signal : undefined;
+      return settleAtomCommandResult(() =>
         scheduler.schedule(registry, concurrency, input, () => {
           const atom = runtime
             .atom(options.execute(input, registry))
             .pipe(Atom.withLabel(options.label));
-          return executeAtomQuery(registry, atom, { reportDefect: false, reportFailure: false });
+          return executeAtomQuery(registry, atom, {
+            reportDefect: false,
+            reportFailure: false,
+            ...(signal ? { signal } : {}),
+          });
         }),
-      ),
+      );
+    },
   };
 }
 
@@ -649,7 +720,13 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
             return Option.isSome(session)
               ? runInEnvironment(
                   target.environmentId,
-                  waitWhenSessionGone(options.execute(target.input)),
+                  waitWhenSessionGone(
+                    recoverInterruptedRequest(
+                      options.execute(target.input),
+                      target.environmentId,
+                      session.value,
+                    ),
+                  ),
                 ).pipe(Effect.catchIf(isRpcTransportError, () => Effect.never))
               : Effect.never;
           case "connecting":

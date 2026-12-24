@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 
+import { accountLookProfile, accountRole } from "../accounts/accountRole.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import { readChromiumLocalStorage } from "./chromiumLocalStorage.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
@@ -13,7 +14,7 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 /**
  * Carries the renderer's localStorage (prompt stash, unsent drafts, layout,
  * theme) over from the V1 desktop profile, which V2 replaced with its own
- * profile (`studio-v2`, since renamed `SpecWithCode`). The V1 profile is only read, never opened by Chromium,
+ * profile (`studio-v2`, since renamed `Persi`). The V1 profile is only read, never opened by Chromium,
  * so this works while V1 is still running.
  *
  * `load` runs before the window opens; the preload takes the items once,
@@ -29,6 +30,17 @@ export class DesktopLegacyLocalStorage extends Context.Service<
     readonly complete: Effect.Effect<void>;
   }
 >()("@specweave-studio/desktop/app/DesktopLegacyLocalStorage") {}
+
+/** Theme, type and language keys in the web app's localStorage. */
+const LOOK_KEYS = new Set([
+  "studio:theme",
+  "studio:themes:v1",
+  "studio:theme-follow-system",
+  "studio:theme-appearance-mode",
+  "studio:theme-halves:v1",
+  "studio:typography-advanced",
+  "specwithcode:locale",
+]);
 
 const MARKER_FILE_NAME = "v1-local-storage-imported";
 // V1 used "SpecWeave Studio (Alpha)" when that folder existed and "studio" otherwise.
@@ -87,7 +99,14 @@ const make = Effect.gen(function* () {
     const marker = path.join(userDataPath, MARKER_FILE_NAME);
     if (yield* fs.exists(marker).pipe(Effect.orElseSucceed(() => true))) return;
     yield* Ref.set(markerPath, Option.some(marker));
-    const directory = yield* findV1LocalStorage;
+    // An extra account starts with the look and language of the account it was added from,
+    // and with nothing else of it.
+    const directory =
+      accountRole.role === "child"
+        ? accountLookProfile === null
+          ? null
+          : path.join(accountLookProfile, "Local Storage", "leveldb")
+        : yield* findV1LocalStorage;
     if (directory === null) return yield* writeMarker;
     const origin = ElectronProtocol.getDesktopUrl(false).replace(/\/$/, "");
     const read = yield* readChromiumLocalStorage(directory, origin).pipe(
@@ -99,11 +118,15 @@ const make = Effect.gen(function* () {
       Effect.option,
     );
     if (Option.isNone(read)) return;
-    yield* Effect.logInfo("V1 Local Storage ready to import", {
+    const entries =
+      accountRole.role === "child"
+        ? [...read.value].filter(([key]) => LOOK_KEYS.has(key))
+        : [...read.value];
+    yield* Effect.logInfo("Local Storage of an earlier profile ready to import", {
       directory,
-      keys: read.value.size,
+      keys: entries.length,
     });
-    yield* Ref.set(items, Option.some(Object.fromEntries(read.value)));
+    yield* Ref.set(items, Option.some(Object.fromEntries(entries)));
   });
 
   return DesktopLegacyLocalStorage.of({

@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Native bootstrap probes launchd before the managed Effect runtime is available.
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 
 import {
   bootstrapRemoteBearerSession,
@@ -27,6 +28,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -37,6 +39,12 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import {
+  bearerRejected,
+  DesktopServiceBearerRenewal,
+  renewalDue,
+  startBearerRenewal,
+} from "./desktopServiceBearerRenewal.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
@@ -49,12 +57,15 @@ import {
   writeDesktopOwnerVerifier,
 } from "./desktopServiceCredential.ts";
 import {
+  BOOT_SERVICE_LAUNCHD_LABEL,
+  bootServicePlistHome,
   buildPairArgs,
   isProcessAlive,
   parsePairToken,
   parseServerRuntimeState,
   parseStudioInstallation,
   parseWindowsCommandLine,
+  recordedBeforeBoot,
   resolveServiceCliCommand,
   type RunningServerRuntimeState,
   type ServiceCliCommand,
@@ -89,6 +100,11 @@ const KICKSTART_INTERVAL_MS = 15_000;
 // is crash-looping (2026-10-27: EADDRINUSE because the app's own server held its
 // port): the app says so instead of waiting out the full start limit.
 export const SERVICE_DOWN_LIMIT_MS = 2 * 60_000;
+// The same for a `persi service install` agent, which the app may stand in for.
+const BOOT_AGENT_DOWN_LIMIT_MS = 15_000;
+// At sign-in the app can be ahead of launchd loading that agent. Later, an agent
+// launchd does not have was unloaded or disabled on purpose and is not waited for.
+const BOOT_AGENT_LOAD_WINDOW_MS = 5 * 60_000;
 // A job launchd has kept running this long is up (or opening a large store),
 // not crash-looping, so its down time starts over.
 const SERVICE_STABLE_RUN_MS = 15_000;
@@ -226,6 +242,14 @@ export const FreeDiskBytes = Context.Reference<FreeDiskBytesReader>(
   },
 );
 
+/** When this computer last started, in epoch milliseconds; tests replace it. */
+export const BootedAt = Context.Reference<Effect.Effect<number>>(
+  "@specweave-studio/desktop/backend/DesktopLocalService/BootedAt",
+  {
+    defaultValue: () => Effect.map(Clock.currentTimeMillis, (now) => now - NodeOS.uptime() * 1_000),
+  },
+);
+
 interface ServiceJobTracker {
   state: LaunchdJobState;
   /** Since when launchd has reported the job down (loaded but not running, or not loaded). */
@@ -242,6 +266,12 @@ interface StudioHomeCandidate {
   readonly serviceInstalled: boolean;
   readonly launchdTarget?: string;
   readonly port?: number;
+  /**
+   * The app starts its own server here when the service stays down: a
+   * `persi service install` agent for the app's own home. Both use one store,
+   * so nothing is hidden, and a broken agent must not lock the person out.
+   */
+  readonly appMayServe?: true;
   /**
    * For a home found only by its runtime state: the environment id stored in
    * it, which the server that answers must have. A copied home whose stale
@@ -270,7 +300,7 @@ export class DesktopLocalServicePairingError extends Schema.TaggedError<DesktopL
   { reason: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {
   override get message(): string {
-    return `Could not pair with the running SpecWithCode service: ${this.reason}`;
+    return `Could not pair with the running Persi service: ${this.reason}`;
   }
 }
 
@@ -279,7 +309,7 @@ export class DesktopLocalServiceNotAttachedError extends Schema.TaggedError<Desk
   {},
 ) {
   override get message(): string {
-    return "The desktop app is not attached to a running SpecWithCode service.";
+    return "The desktop app is not attached to a running Persi service.";
   }
 }
 
@@ -314,6 +344,7 @@ export class DesktopLocalService extends Context.Service<
      * Never true while attached to a running service.
      */
     readonly ownsBundledService: Effect.Effect<boolean>;
+    readonly rejectBearerToken?: (token: string) => Effect.Effect<void>;
     /** A bearer for the attached service, minted through that installation's own CLI. */
     readonly bearerToken: Effect.Effect<
       string,
@@ -453,11 +484,13 @@ export const make = Effect.gen(function* () {
   const readFreeDiskBytes = yield* FreeDiskBytes;
   const readLaunchdJob = yield* LaunchdJob;
   const kickstartLaunchdJob = yield* LaunchdKickstart;
+  const readBootedAt = yield* BootedAt;
   const httpClient = yield* HttpClient.HttpClient;
   const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
   const attachedRef = yield* Ref.make(Option.none<AttachedLocalService>());
   const spawnedRef = yield* Ref.make(false);
-  const tokenRef = yield* Ref.make(Option.none<string>());
+  const firstBearer = yield* Deferred.make<void>();
+  const tokenRef = yield* Ref.make(new DesktopServiceBearerRenewal());
   const mutex = yield* Semaphore.make(1);
   const readRuntime = (stateDir: string) =>
     Effect.sync(() => {
@@ -589,6 +622,39 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  // A `persi service install` agent for the app's own home leaves no receipt. At
+  // sign-in launchd starts it beside the app, so there is no runtime state yet.
+  const ownBootAgent = Effect.gen(function* () {
+    if (environment.platform !== "darwin") return null;
+    const plist = yield* Effect.sync(() => {
+      try {
+        return NodeFS.readFileSync(
+          environment.path.join(
+            home,
+            "Library",
+            "LaunchAgents",
+            `${BOOT_SERVICE_LAUNCHD_LABEL}.plist`,
+          ),
+          "utf8",
+        );
+      } catch {
+        return null;
+      }
+    });
+    const agentHome = plist === null ? null : bootServicePlistHome(plist);
+    if (
+      agentHome === null ||
+      canonicalStudioPath(agentHome, home) !== canonicalStudioPath(environment.baseDir, home)
+    ) {
+      return null;
+    }
+    const launchdTarget = `gui/${process.getuid?.() ?? -1}/${BOOT_SERVICE_LAUNCHD_LABEL}`;
+    const state = yield* readLaunchdJob(launchdTarget);
+    if (state === "running" || state === "stopped") return launchdTarget;
+    const sinceBoot = (yield* Clock.currentTimeMillis) - (yield* readBootedAt);
+    return state === "absent" && sinceBoot < BOOT_AGENT_LOAD_WINDOW_MS ? launchdTarget : null;
+  });
+
   // The app's own home first (an installed service when a receipt says its home
   // is this one). With no explicit STUDIO_HOME, also every installed home beside it.
   const listCandidates = Effect.gen(function* () {
@@ -596,10 +662,14 @@ export const make = Effect.gen(function* () {
     const ownInstallation = installations.find(
       (installation) => installation.stateDir === environment.stateDir,
     );
+    const bootAgentTarget = ownInstallation?.serviceInstalled === true ? null : yield* ownBootAgent;
     const own: StudioHomeCandidate = {
       baseDir: environment.baseDir,
       stateDir: environment.stateDir,
-      serviceInstalled: ownInstallation?.serviceInstalled === true,
+      serviceInstalled: ownInstallation?.serviceInstalled === true || bootAgentTarget !== null,
+      ...(bootAgentTarget === null
+        ? {}
+        : { launchdTarget: bootAgentTarget, appMayServe: true as const }),
       ...(ownInstallation?.serviceInstalled === true && ownInstallation.launchdTarget !== undefined
         ? { launchdTarget: ownInstallation.launchdTarget }
         : {}),
@@ -614,6 +684,7 @@ export const make = Effect.gen(function* () {
   const discover = (options?: DiscoverOptions) =>
     Effect.gen(function* () {
       const candidates = yield* listCandidates;
+      const bootedAt = yield* readBootedAt;
       let unresponsive: { runtime: RunningServerRuntimeState; stateDir: string } | null = null;
       let installWaitStartedAt: number | null = null;
       let installWaitOver = false;
@@ -641,7 +712,10 @@ export const make = Effect.gen(function* () {
         }> = [];
         for (const candidate of candidates) {
           const runtime = yield* readRuntime(candidate.stateDir);
-          if (runtime === null || runtime.pid === process.pid || !isProcessAlive(runtime.pid)) {
+          const alive =
+            runtime !== null && runtime.pid !== process.pid && isProcessAlive(runtime.pid);
+          const descriptor = alive ? yield* probeDescriptor(runtime.origin) : Option.none();
+          if (!alive || (Option.isNone(descriptor) && recordedBeforeBoot(runtime, bootedAt))) {
             // launchd restarts a KeepAlive service shortly after it stops.
             if (candidate.serviceInstalled) {
               waiting = true;
@@ -649,7 +723,6 @@ export const make = Effect.gen(function* () {
             }
             continue;
           }
-          const descriptor = yield* probeDescriptor(runtime.origin);
           if (
             Option.isSome(descriptor) &&
             candidate.environmentId !== undefined &&
@@ -768,7 +841,14 @@ export const make = Effect.gen(function* () {
               );
             }
           }
-          const down = job.downSince !== null && now - job.downSince >= SERVICE_DOWN_LIMIT_MS;
+          const downLimitMs =
+            silent.candidate.appMayServe === true
+              ? BOOT_AGENT_DOWN_LIMIT_MS
+              : SERVICE_DOWN_LIMIT_MS;
+          // The current run is not down time: a service that came up just before the
+          // limit still gets to prove itself. A crash loop has spent it on earlier runs.
+          const down =
+            job.downSince !== null && (job.runningSince ?? now) - job.downSince >= downLimitMs;
           if (!down) starting ??= silent;
           // When all are down, report a job launchd still has loaded first.
           else if (
@@ -790,12 +870,31 @@ export const make = Effect.gen(function* () {
             if (options?.onServiceStartWait !== undefined) yield* options.onServiceStartWait;
           }
           // Not counted until a limit: the full grace still follows it.
-          if (now - startWaitStartedAt < SERVICE_START_WAIT_LIMIT_MS && !allDown) attempt = -1;
+          if (now - startWaitStartedAt < SERVICE_START_WAIT_LIMIT_MS) {
+            if (!allDown) attempt = -1;
+            // A run that began late is not cut off, nor does it start the grace over: a
+            // crash loop still uses it up between its runs.
+            else if (silentServices.some((silent) => jobOf(silent).state === "running")) {
+              attempt -= 1;
+            }
+          }
         }
         yield* Effect.sleep(UNRESPONSIVE_GRACE_INTERVAL_MS);
       }
       if (starting !== null) {
         const job = jobOf(starting);
+        if (
+          starting.candidate.appMayServe === true &&
+          job.state !== "running" &&
+          job.downSince !== null &&
+          (starting.runtime === null || !isProcessAlive(starting.runtime.pid))
+        ) {
+          yield* logWarning("the background service stays down; starting the app's own server", {
+            baseDir: starting.candidate.baseDir,
+            jobState: job.state,
+          });
+          return { _tag: "none" } as const;
+        }
         // Its home is still the person's store: report it rather than open an
         // empty one in its place.
         yield* logWarning("the installed Studio service did not start in time", {
@@ -923,77 +1022,119 @@ export const make = Effect.gen(function* () {
           new DesktopLocalServicePairingError({ reason: "the token exchange failed", cause }),
       ),
     );
-    return session.access_token;
+    return {
+      token: session.access_token,
+      expiresAt: (yield* Clock.currentTimeMillis) + session.expires_in * 1000,
+    };
   });
 
-  const bearerToken = mutex.withPermits(1)(
-    Effect.gen(function* () {
-      const cached = yield* Ref.get(tokenRef);
-      if (Option.isSome(cached)) return cached.value;
-      const attached = yield* Ref.get(attachedRef);
-      if (Option.isNone(attached)) return yield* new DesktopLocalServiceNotAttachedError();
-      const service = attached.value;
-      // Reuse the bearer an earlier launch minted while the service accepts it.
-      const token = yield* resolveDesktopServiceBearer({
-        filePath: environment.path.join(environment.stateDir, DESKTOP_SERVICE_CREDENTIAL_FILE),
-        key: service.descriptor.environmentId,
-        crypto: safeStorage,
-        isReusable: (bearerToken) =>
-          Effect.gen(function* () {
-            const responseRef = yield* Ref.make(
-              Option.none<HttpClientResponse.HttpClientResponse>(),
-            );
-            return yield* fetchRemoteSessionState({
-              httpBaseUrl: service.httpBaseUrl.href,
-              bearerToken,
-            }).pipe(
-              Effect.provideService(
-                HttpClient.HttpClient,
-                httpClient.pipe(
-                  HttpClient.tap((response) => Ref.set(responseRef, Option.some(response))),
-                ),
-              ),
-              Effect.flatMap((state) =>
-                DateTime.now.pipe(
-                  Effect.map((now) => storedBearerVerdict(state, DateTime.toEpochMillis(now))),
-                ),
-              ),
-              Effect.catchTags({
-                RemoteEnvironmentAuthInvalidJsonError: (error) =>
-                  Effect.gen(function* () {
-                    const response = yield* Ref.get(responseRef);
-                    if (Option.isNone(response) || response.value.status !== 200) {
-                      return yield* Effect.fail(error);
-                    }
-                    // The HTTP decoder caches arrayBuffer; validate the same body,
-                    // without another request or retaining raw input in errors.
-                    const body = yield* response.value.arrayBuffer.pipe(
-                      Effect.mapError(() => error),
-                    );
-                    return Option.isSome(
-                      decodeSessionWithUnknownEnums(new TextDecoder().decode(body)),
-                    )
-                      ? false
-                      : yield* Effect.fail(error);
-                  }),
-              }),
-              // Unavailable or structurally malformed state remains retryable:
-              // preserve the credential and mint/cache nothing until validation.
-              Effect.mapError(
-                (cause) =>
-                  new DesktopLocalServicePairingError({
-                    reason:
-                      "the stored bearer could not be validated; retry when the service is available",
-                    cause,
-                  }),
-              ),
-            );
-          }),
-        mint: mintBearer(service),
+  const readBearer = Effect.gen(function* () {
+    const cache = yield* Ref.get(tokenRef);
+    const lookup = cache.lookup(yield* Clock.currentTimeMillis);
+    if (lookup.kind === "cached") return lookup.token;
+    if (lookup.kind === "backoff")
+      return yield* new DesktopLocalServicePairingError({
+        reason: "retrying service login shortly",
       });
-      yield* Ref.set(tokenRef, Option.some(token));
-      return token;
-    }),
+    const expiries = new Map<string, number>();
+    const attached = yield* Ref.get(attachedRef);
+    if (Option.isNone(attached)) return yield* new DesktopLocalServiceNotAttachedError();
+    const service = attached.value;
+    // Reuse the bearer an earlier launch minted while the service accepts it.
+    const token = yield* resolveDesktopServiceBearer({
+      filePath: environment.path.join(environment.stateDir, DESKTOP_SERVICE_CREDENTIAL_FILE),
+      key: service.descriptor.environmentId,
+      crypto: safeStorage,
+      isReusable: (bearerToken) =>
+        Effect.gen(function* () {
+          if (cache.replacing(bearerToken)) return false;
+          const responseRef = yield* Ref.make(Option.none<HttpClientResponse.HttpClientResponse>());
+          return yield* fetchRemoteSessionState({
+            httpBaseUrl: service.httpBaseUrl.href,
+            bearerToken,
+          }).pipe(
+            Effect.provideService(
+              HttpClient.HttpClient,
+              httpClient.pipe(
+                HttpClient.tap((response) => Ref.set(responseRef, Option.some(response))),
+              ),
+            ),
+            Effect.flatMap((state) =>
+              DateTime.now.pipe(
+                Effect.map((now) => {
+                  const at = DateTime.toEpochMillis(now);
+                  if (state.expiresAt !== undefined) {
+                    const expiresAt = DateTime.toEpochMillis(state.expiresAt);
+                    expiries.set(bearerToken, expiresAt);
+                    if (renewalDue(expiresAt, at)) return false;
+                  }
+                  return storedBearerVerdict(state, at);
+                }),
+              ),
+            ),
+            Effect.catchTags({
+              RemoteEnvironmentAuthInvalidJsonError: (error) =>
+                Effect.gen(function* () {
+                  const response = yield* Ref.get(responseRef);
+                  if (Option.isNone(response) || response.value.status !== 200) {
+                    return yield* Effect.fail(error);
+                  }
+                  // The HTTP decoder caches arrayBuffer; validate the same body,
+                  // without another request or retaining raw input in errors.
+                  const body = yield* response.value.arrayBuffer.pipe(Effect.mapError(() => error));
+                  return Option.isSome(
+                    decodeSessionWithUnknownEnums(new TextDecoder().decode(body)),
+                  )
+                    ? false
+                    : yield* Effect.fail(error);
+                }),
+            }),
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                const response = yield* Ref.get(responseRef);
+                if (Option.isSome(response) && response.value.status === 401) {
+                  const body = yield* response.value.json.pipe(Effect.orElseSucceed(() => null));
+                  if (bearerRejected(body)) return false;
+                }
+                return yield* Effect.fail(error);
+              }),
+            ),
+            // Unavailable or structurally malformed state remains retryable:
+            // preserve the credential and mint/cache nothing until validation.
+            Effect.mapError(
+              (cause) =>
+                new DesktopLocalServicePairingError({
+                  reason:
+                    "the stored bearer could not be validated; retry when the service is available",
+                  cause,
+                }),
+            ),
+          );
+        }),
+      mint: mintBearer(service).pipe(
+        Effect.map(({ token, expiresAt }) => {
+          expiries.set(token, expiresAt);
+          return token;
+        }),
+      ),
+    });
+    // Cached only for the service it came from: a reattach while this lookup
+    // ran cleared the cache for the new service, and must not be undone.
+    const still = yield* Ref.get(attachedRef);
+    if (Option.isSome(still) && still.value === service) {
+      cache.remember(token, expiries.get(token), yield* Clock.currentTimeMillis);
+      yield* Deferred.succeed(firstBearer, undefined);
+    }
+    return token;
+  });
+  const bearerToken = mutex.withPermits(1)(readBearer);
+  yield* startBearerRenewal(Deferred.await(firstBearer), (now) =>
+    mutex.withPermits(1)(
+      Effect.gen(function* () {
+        const cache = yield* Ref.get(tokenRef);
+        if (cache.due(now)) yield* readBearer;
+      }),
+    ),
   );
 
   return DesktopLocalService.of({
@@ -1002,7 +1143,7 @@ export const make = Effect.gen(function* () {
     usesDefaultHome,
     attach: (service) =>
       Ref.set(attachedRef, Option.some(service)).pipe(
-        Effect.andThen(Ref.set(tokenRef, Option.none())),
+        Effect.andThen(Ref.set(tokenRef, new DesktopServiceBearerRenewal())),
       ),
     attached: Ref.get(attachedRef),
     answers: (origin) => Effect.map(probeDescriptor(origin), Option.isSome),
@@ -1010,9 +1151,12 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const stateDir = service.stateDir ?? environment.path.join(service.baseDir, "userdata");
         const runtime = yield* readRuntime(stateDir);
+        // The same address is news only when another process serves it: a
+        // service that restarted on its own port must not keep the exited pid,
+        // whose command line the desktop reads to mint a login.
         if (
           runtime === null ||
-          runtime.origin === service.runtime.origin ||
+          (runtime.origin === service.runtime.origin && runtime.pid === service.runtime.pid) ||
           runtime.pid === process.pid ||
           !isProcessAlive(runtime.pid)
         )
@@ -1039,6 +1183,8 @@ export const make = Effect.gen(function* () {
       Effect.all([Ref.get(spawnedRef), Ref.get(attachedRef)]),
       ([spawned, attached]) => spawned && Option.isNone(attached),
     ),
+    rejectBearerToken: (token) =>
+      mutex.withPermits(1)(Effect.map(Ref.get(tokenRef), (cache) => cache.reject(token))),
     bearerToken,
   });
 });

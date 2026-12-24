@@ -298,7 +298,12 @@ export function ImportStep({
         }
         // The server may have used another folder only if the title and the
         // folder disagree; then it is not this candidate, so fall back below.
-        if (created._tag === "Success" && sameFolder(created.value.workspaceRoot, candidate.path)) {
+        // A result with no folder is not this candidate's either.
+        if (
+          created._tag === "Success" &&
+          created.value.workspaceRoot !== null &&
+          sameFolder(created.value.workspaceRoot, candidate.path)
+        ) {
           projectId = created.value.projectId;
           if (created.value.commitError) commitNotice = created.value.commitError;
         } else if (created._tag !== "Success" && isAtomCommandInterrupted(created)) {
@@ -779,6 +784,7 @@ function ImportRowMeta({
         {sources?.includes("claudeAgent") ? (
           <span role="img" aria-label="Claude Code">
             <ProviderInstanceIcon
+              openModelPreset={null}
               driverKind={ProviderDriverKind.make("claudeAgent")}
               displayName="Claude Code"
               iconClassName="size-3"
@@ -790,6 +796,7 @@ function ImportRowMeta({
         {sources?.includes("codex") ? (
           <span role="img" aria-label="Codex">
             <ProviderInstanceIcon
+              openModelPreset={null}
               driverKind={ProviderDriverKind.make("codex")}
               displayName="Codex"
               iconClassName="size-3"

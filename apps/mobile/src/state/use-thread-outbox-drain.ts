@@ -32,6 +32,7 @@ import {
   forgetAcknowledgedThreadMessage,
 } from "./acknowledged-thread-messages";
 import { appAtomRegistry } from "./atom-registry";
+import { restoredDraftModel } from "./outbox-draft-selection";
 import { restoredNewTaskDraftKey } from "./new-task-draft-key";
 import { useProjects, useServerConfigs, useThreadShells } from "./entities";
 import {
@@ -55,6 +56,7 @@ import {
   resolveThreadOutboxDispatchStep,
   resolveThreadOutboxFailureAction,
   resolveQueuedThreadSettings,
+  queuedTurnModelFields,
   shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
   type QueuedThreadCreation,
@@ -414,7 +416,7 @@ export async function recoverEditedCreationAfterDelivery(
     // Only settings the queued message actually carries: spreading explicit
     // undefined would clear choices the user already made on the draft.
     updateComposerDraftSettings(draftKey, {
-      ...(kept.modelSelection !== undefined ? { modelSelection: kept.modelSelection } : {}),
+      ...restoredDraftModel(draftKey, kept),
       ...(kept.runtimeMode !== undefined ? { runtimeMode: kept.runtimeMode } : {}),
       ...(kept.interactionMode !== undefined ? { interactionMode: kept.interactionMode } : {}),
     });
@@ -517,7 +519,7 @@ export async function restoreRejectedQueuedMessage(
       return "deferred";
     }
     updateComposerDraftSettings(draftKey, {
-      ...(queuedMessage.modelSelection ? { modelSelection: queuedMessage.modelSelection } : {}),
+      ...restoredDraftModel(draftKey, queuedMessage),
       ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
       ...(queuedMessage.interactionMode ? { interactionMode: queuedMessage.interactionMode } : {}),
       ...(queuedMessage.creation
@@ -938,7 +940,7 @@ export function useThreadOutboxDrain(): void {
             ),
             attachments: prepared.attachments,
           },
-          modelSelection: sendSettings.modelSelection,
+          ...queuedTurnModelFields(queuedMessage, sendSettings.modelSelection),
           titleSeed: deriveThreadTitleSeed({
             text: queuedMessage.text,
             attachments: queuedMessage.attachments,
@@ -981,7 +983,7 @@ export function useThreadOutboxDrain(): void {
     async (
       queuedMessage: QueuedThreadMessage,
       creation: QueuedThreadCreation,
-      projectCwd: string,
+      projectCwd: string | null,
     ) => {
       const hasAccess = () =>
         readEnvironmentScope(queuedMessage.environmentId, AuthOrchestrationOperateScope);
@@ -1282,11 +1284,13 @@ export function useThreadOutboxDrain(): void {
       // The live project shell is preferred for the workspace path, with the
       // snapshot taken at enqueue time as the fallback so a task never dies
       // just because its project shell is not loaded.
+      const creationProject =
+        creation !== undefined ? findCreationProject(projects, nextQueuedMessage) : undefined;
+      // A live project without a folder starts locally; it is not a missing project.
+      const creationIsFolderless = creationProject?.workspaceRoot === null;
       const creationProjectCwd =
         creation !== undefined
-          ? (findCreationProject(projects, nextQueuedMessage)?.workspaceRoot ??
-            creation.projectCwd ??
-            null)
+          ? (creationProject?.workspaceRoot ?? creation.projectCwd ?? null)
           : null;
       // An incomplete pending task (e.g. worktree mode without a branch) stays
       // queued until the user finishes it in the editor.
@@ -1358,7 +1362,7 @@ export function useThreadOutboxDrain(): void {
               recoverEditedCreationAfterDelivery(nextQueuedMessage)
             : removeQueuedMessage("[thread-outbox] failed to remove message for a missing thread")
           : creation !== undefined
-            ? creationProjectCwd !== null
+            ? creationProjectCwd !== null || creationIsFolderless
               ? sendQueuedCreation(nextQueuedMessage, creation, creationProjectCwd)
               : removeQueuedMessage("[thread-outbox] dropped pending task for a missing project")
             : thread !== undefined

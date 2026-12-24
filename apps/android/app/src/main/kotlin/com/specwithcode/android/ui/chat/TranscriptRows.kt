@@ -50,10 +50,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.specwithcode.android.ui.components.Banner
 import com.specwithcode.android.ui.components.COLLAPSE_THRESHOLD
+import com.specwithcode.android.ui.components.MarkdownLinks
 import com.specwithcode.android.ui.components.MarkdownText
+import com.specwithcode.android.ui.components.MessageBubble
 import com.specwithcode.android.ui.components.StatusChip
 import com.specwithcode.android.ui.components.Tone
 import com.specwithcode.android.ui.components.inlineString
@@ -69,7 +71,9 @@ import com.specwithcode.sync.ApprovalChoice
 import com.specwithcode.sync.ApprovalDecision
 import com.specwithcode.sync.ThreadRef
 import com.specwithcode.sync.TodoStep
+import com.specwithcode.sync.ToolPresentation
 import com.specwithcode.sync.ToolStatus
+import com.specwithcode.sync.TranscriptFolding
 import com.specwithcode.sync.TranscriptRow
 import com.specwithcode.sync.TranscriptRow.Kind
 import com.specwithcode.sync.UserMessageState
@@ -81,39 +85,71 @@ class RowActions(
     val onOpenThread: (ThreadRef) -> Unit = {},
     /** Opens or closes a fold row, by its id. */
     val onToggleFold: (String) -> Unit = {},
-)
+    /** Fetches a tool output the machine withheld, by row id. */
+    val onLoadWithheld: (String, com.specwithcode.sync.WithheldOutput) -> Unit = { _, _ -> },
+    /** A `studio://thread/...` link tapped in a message, with that message's text for the link's label. */
+    val onOpenLink: (url: String, label: String?) -> Unit = { _, _ -> },
+    /** A file on the conversation's machine a message links to, by absolute path; null leaves such links as text. */
+    val onOpenFile: ((String) -> Unit)? = null,
+    /** Opens the model picker beside a usage limit; null while no model can be chosen. */
+    val onChangeModel: (() -> Unit)? = null,
+) {
+    /** The same actions with [changeModel] beside usage limits. */
+    fun withChangeModel(changeModel: (() -> Unit)?): RowActions =
+        RowActions(onDecision, onAccess, onOpenThread, onToggleFold, onLoadWithheld, onOpenLink, onOpenFile, changeModel)
+
+    /** Links in [markdown]: thread links and host files open here. */
+    fun links(markdown: String): MarkdownLinks = MarkdownLinks(onOpenThread = onOpenLink, onOpenFile = onOpenFile)
+}
 
 /** One transcript row drawn with the matching Weave component. */
 @Composable
-fun TranscriptRowView(row: TranscriptRow, busyRequests: Set<String>, actions: RowActions, modifier: Modifier = Modifier) {
+fun TranscriptRowView(
+    row: TranscriptRow,
+    busyRequests: Set<String>,
+    actions: RowActions,
+    modifier: Modifier = Modifier,
+    /** The withheld output asked for on this row, when it is a tool row. */
+    withheld: WithheldView? = null,
+) {
     val inset = Modifier.padding(start = WeaveSpacing.s2, end = WeaveSpacing.s2)
     Box(modifier.fillMaxWidth().testTag("transcript.row.${row.kind.tagName()}")) {
         when (val kind = row.kind) {
-            is Kind.User -> UserBubble(kind)
+            is Kind.User -> UserBubble(kind, actions)
             is Kind.Assistant -> if (kind.markdown.isNotEmpty() || !kind.streaming) {
-                MarkdownText(kind.markdown, inset, collapsible = !kind.streaming && kind.markdown.length > COLLAPSE_THRESHOLD)
+                MarkdownText(
+                    kind.markdown,
+                    inset,
+                    collapsible = !kind.streaming && kind.markdown.length > COLLAPSE_THRESHOLD,
+                    streaming = kind.streaming,
+                    mediaFallback = true,
+                    links = actions.links(kind.markdown),
+                )
             } else {
                 Text("…", style = MaterialTheme.typography.bodyLarge, color = Weave.colors.muted, modifier = inset)
             }
             is Kind.Reasoning -> ReasoningRow(kind, inset)
-            is Kind.Tool -> ToolRow(kind, inset)
+            is Kind.Tool -> Column {
+                ToolRow(kind, inset)
+                kind.withheld?.let { output -> WithheldOutputView(withheld, inset) { actions.onLoadWithheld(row.id, output) } }
+            }
             is Kind.Plan -> PlanCard(kind.steps)
             is Kind.ProposedPlan -> Card {
-                CardTitle("Proposed plan")
-                MarkdownText(kind.markdown, collapsible = kind.markdown.length > COLLAPSE_THRESHOLD)
+                CardTitle("Provider proposed plan")
+                // The iPhone folds a proposed plan lower than a reply: 320 points.
+                MarkdownText(kind.markdown, collapsible = kind.markdown.length > COLLAPSE_THRESHOLD, collapsedHeight = 320.dp, links = actions.links(kind.markdown), surface = Weave.colors.panel)
             }
             is Kind.Approval -> ApprovalCard(kind, kind.requestId in busyRequests) { actions.onDecision(kind.requestId, it) }
             is Kind.Question -> QuestionCard(kind)
-            is Kind.Access -> AccessCard(kind.request, kind.request.itemId in busyRequests) { actions.onAccess(kind.request, it) }
+            // A request waiting here is answered in the card above the composer; the conversation keeps one line for it.
+            is Kind.Access -> if (kind.request.awaitsAnswerHere) {
+                AccessWaitingLine(kind.request)
+            } else {
+                AccessCard(kind.request, kind.request.itemId in busyRequests, onAnswer = { actions.onAccess(kind.request, it) })
+            }
             is Kind.Subagent -> SubagentRow(kind, actions.onOpenThread, inset)
-            is Kind.Error -> Banner(kind.message, Tone.Fail)
-            is Kind.Notice -> Text(
-                kind.text,
-                style = MaterialTheme.typography.bodySmall,
-                color = Weave.colors.muted,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(vertical = WeaveSpacing.s1),
-            )
+            is Kind.Error -> ChatErrorBanner(kind.message, limited = kind.isUsageLimit, resetAt = kind.resetAt, changeModel = actions.onChangeModel)
+            is Kind.Notice -> NoticeRow(kind.text, actions)
             is Kind.Fold -> FoldRow(kind, { actions.onToggleFold(row.id) }, inset)
         }
     }
@@ -143,30 +179,29 @@ internal fun UserMessageState.footnote(): String? = when (this) {
     UserMessageState.Held -> "On hold"
 }
 
+/** A notice line, centred and muted. Bare thread routes get a title, and inline links open, at every Show level. */
 @Composable
-private fun UserBubble(kind: Kind.User) {
+private fun NoticeRow(text: String, actions: RowActions) {
     val colors = Weave.colors
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        if (kind.attachments.isNotEmpty()) {
-            val count = kind.attachments.size
-            StatusChip(if (count == 1) "1 attachment" else "$count attachments", Tone.Neutral, Modifier.padding(bottom = WeaveSpacing.s1))
-        }
-        if (kind.text.isNotEmpty()) {
-            SelectionContainer {
-                Text(
-                    inlineString(kind.text, colors),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = colors.ink,
-                    modifier = Modifier
-                        .widthIn(max = 320.dp)
-                        .clip(RoundedCornerShape(WeaveRadius.bubble))
-                        .background(colors.bubble)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                )
-            }
-        }
-        kind.state.footnote()?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = colors.muted, modifier = Modifier.padding(top = 2.dp, end = 4.dp))
+    val markdown = TranscriptFolding.noticeMarkdown(text)
+    val inline = markdown.contains("[") && markdown.contains("](")
+    Text(
+        if (inline) inlineString(markdown, colors, actions.links(markdown)) else androidx.compose.ui.text.AnnotatedString(text),
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.muted,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(vertical = WeaveSpacing.s1),
+    )
+}
+
+@Composable
+private fun UserBubble(kind: Kind.User, actions: RowActions) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
+        if (kind.attachments.isNotEmpty()) MessageAttachments(kind.attachments)
+        if (kind.text.isNotEmpty() || kind.attachments.isEmpty()) {
+            MessageBubble(kind.text, footnote = kind.state.footnote(), isPending = kind.state != UserMessageState.Sent, links = actions.links(kind.text))
+        } else {
+            kind.state.footnote()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted) }
         }
     }
 }
@@ -230,12 +265,13 @@ private fun ToolRow(kind: Kind.Tool, modifier: Modifier) {
         ToolStatus.Completed -> "done"
         ToolStatus.Failed -> "failed"
     }
+    val shown = toolShownDetail(kind, expanded)
     Column(
         modifier
             .fillMaxWidth()
             .heightIn(min = WeaveSize.minTap)
             .then(if (kind.detail != null) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
-            .semantics(mergeDescendants = true) { contentDescription = "$category: ${kind.title}, $statusText" }
+            .semantics(mergeDescendants = true) { contentDescription = listOfNotNull("$category: ${kind.title}", shown, statusText).joinToString(", ") }
             .padding(vertical = WeaveSpacing.s2),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -251,14 +287,53 @@ private fun ToolRow(kind: Kind.Tool, modifier: Modifier) {
             Spacer(Modifier.size(WeaveSpacing.s2))
             ProgressMark(kind.status)
         }
-        if (kind.detail != null) {
+        if (shown != null) {
             Text(
-                kind.detail!!,
+                shown,
                 style = WeaveCodeStyle,
                 color = colors.muted,
-                maxLines = if (expanded) Int.MAX_VALUE else 1,
+                maxLines = if (expanded) Int.MAX_VALUE else 3,
                 modifier = Modifier.padding(start = 24.dp, top = 2.dp),
             )
+        }
+    }
+}
+
+/** The detail under a tool's title: all of it when opened, the reason on a failed row, else none. */
+internal fun toolShownDetail(kind: Kind.Tool, expanded: Boolean): String? = when {
+    expanded -> kind.detail
+    kind.status == ToolStatus.Failed -> ToolPresentation.failureReason(kind.detail) ?: kind.detail
+    else -> null
+}
+
+/** A tool output the machine left out of the transcript: a button, then the output or why it failed. */
+@Composable
+private fun WithheldOutputView(state: WithheldView?, modifier: Modifier, onLoad: () -> Unit) {
+    val colors = Weave.colors
+    Column(modifier.fillMaxWidth().padding(start = 24.dp).testTag("transcript.withheld")) {
+        when (state) {
+            null -> TextButton(onClick = onLoad, modifier = Modifier.heightIn(min = WeaveSize.minTap).testTag("transcript.withheld.load")) { Text("Show full output") }
+            WithheldView.Loading -> Text("Loading output…", style = MaterialTheme.typography.bodySmall, color = colors.muted, modifier = Modifier.padding(vertical = WeaveSpacing.s2))
+            is WithheldView.Failed -> {
+                Text("Couldn't load output: ${state.message}", style = MaterialTheme.typography.bodySmall, color = colors.fail, modifier = Modifier.testTag("transcript.withheld.error"))
+                TextButton(onClick = onLoad, modifier = Modifier.heightIn(min = WeaveSize.minTap)) { Text("Try again") }
+            }
+            is WithheldView.Loaded -> {
+                val text = state.text.ifBlank { "No output." }
+                SelectionContainer {
+                    Text(
+                        text,
+                        style = WeaveCodeStyle,
+                        color = colors.ink,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(WeaveRadius.tile))
+                            .background(colors.sunken)
+                            .padding(WeaveSpacing.s3)
+                            .testTag("transcript.withheld.output"),
+                    )
+                }
+            }
         }
     }
 }
@@ -298,8 +373,8 @@ private fun CardTitle(text: String, chip: String? = null, tone: Tone = Tone.Neut
 @Composable
 private fun PlanCard(steps: List<TodoStep>) {
     val done = steps.count { it.status == TodoStep.Status.Completed }
-    Card(Modifier.testTag("plan.card")) {
-        CardTitle("Plan", "$done of ${steps.size}", if (done == steps.size) Tone.Pass else Tone.Accent)
+    Card(Modifier.testTag("plan.card").semantics { contentDescription = "Provider checklist, $done of ${steps.size} done" }) {
+        CardTitle("Provider checklist", "$done of ${steps.size}", if (done == steps.size) Tone.Pass else Tone.Accent)
         for (step in steps) {
             val colors = Weave.colors
             val state = when (step.status) {
@@ -426,20 +501,69 @@ internal fun AccessRequestRow.State.label(): String = when (this) {
     AccessRequestRow.State.Ended -> "No longer needed"
 }
 
+/** The one line the conversation keeps for a request answered above the composer. */
+@Composable
+private fun AccessWaitingLine(request: AccessRequestRow) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = WeaveSize.minTap).testTag("access.line").semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s2),
+    ) {
+        Text(request.title.ifBlank { request.headline(null) }, style = MaterialTheme.typography.bodyMedium, color = Weave.colors.ink, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+        StatusChip("Waiting for your answer", Tone.Warn)
+    }
+}
+
+/**
+ * The newest request waiting in this chat, above the composer. Its tallest is [maxHeight]; a
+ * long reason or many subjects scroll inside it. "1 of N" shows while others wait behind it.
+ */
+@Composable
+fun PendingAccessCard(
+    request: AccessRequestRow,
+    waiting: Int,
+    busy: Boolean,
+    maxHeight: androidx.compose.ui.unit.Dp,
+    onAnswer: (AccessAnswer) -> Unit,
+) {
+    Box(Modifier.fillMaxWidth().heightIn(max = maxHeight)) {
+        AccessCard(request, busy, onAnswer, Modifier.verticalScroll(rememberScrollState()), queue = ChatRules.accessQueueText(waiting))
+        ChatRules.accessQueueText(waiting)?.let { text ->
+            Text(
+                text,
+                style = MaterialTheme.typography.labelMedium,
+                color = Weave.colors.muted,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(WeaveSpacing.s2)
+                    .clip(RoundedCornerShape(50))
+                    .background(Weave.colors.sunken)
+                    .padding(horizontal = WeaveSpacing.s2, vertical = 2.dp)
+                    .semantics { contentDescription = "1 of $waiting access requests" }
+                    .testTag("access.queue"),
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AccessCard(request: AccessRequestRow, busy: Boolean, onAnswer: (AccessAnswer) -> Unit) {
+private fun AccessCard(request: AccessRequestRow, busy: Boolean, onAnswer: (AccessAnswer) -> Unit, modifier: Modifier = Modifier, queue: String? = null) {
     val colors = Weave.colors
-    Card(Modifier.testTag("access.card")) {
-        CardTitle(
-            request.headline(null),
-            request.state.label(),
-            when (request.state) {
-                AccessRequestRow.State.Pending -> Tone.Warn
-                AccessRequestRow.State.Denied, AccessRequestRow.State.Ended -> Tone.Neutral
-                else -> Tone.Pass
-            },
-        )
+    Card(Modifier.testTag("access.card").then(modifier)) {
+        // Room at the end for the "1 of N" badge.
+        Box(Modifier.padding(end = if (queue != null) 56.dp else 0.dp)) {
+            CardTitle(
+                request.headline(null),
+                // Above the composer the "1 of N" badge takes the chip's corner.
+                if (queue != null) null else request.state.label(),
+                when (request.state) {
+                    AccessRequestRow.State.Pending -> Tone.Warn
+                    AccessRequestRow.State.Denied, AccessRequestRow.State.Ended -> Tone.Neutral
+                    else -> Tone.Pass
+                },
+            )
+        }
         if (request.reason.isNotBlank()) Text(request.reason, style = MaterialTheme.typography.bodyMedium, color = colors.ink)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s2), verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
             for (subject in request.subjects) {
@@ -449,7 +573,12 @@ private fun AccessCard(request: AccessRequestRow, busy: Boolean, onAnswer: (Acce
                         .background(colors.sunken)
                         .padding(horizontal = WeaveSpacing.s3, vertical = WeaveSpacing.s2),
                 ) {
-                    Text(subject.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = colors.ink)
+                    Text(subject.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = colors.ink, maxLines = 2)
+                    subject.hostLabel?.let { Text("on $it", style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 1) }
+                    // A renamed app is told apart by its bundle id.
+                    ChatRules.bundleId(subject.kind, subject.key)?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.testTag("access.bundleId"))
+                    }
                     Text(request.tag(subject), style = MaterialTheme.typography.bodySmall, color = colors.muted)
                 }
             }

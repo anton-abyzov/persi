@@ -44,7 +44,8 @@ PROJECT_SCOPED_KEYS = frozenset((
     'worktreeLocationMode', 'worktreesDirectory',
     'defaultModelProviders',
     'defaultRuntimeMode', 'defaultThreadEnvMode', 'newWorktreesStartFromOrigin', 'worktreeSubmodules',
-    'defaultAutoPull', 'defaultProjectScripts', 'enableAgentBrowserAccess', 'agentBrowserProfileId',
+    'defaultAutoPull', 'keepCheckoutsCurrent', 'defaultProjectScripts', 'enableAgentBrowserAccess',
+    'agentBrowserProfileId',
     'enableAgentDeviceAccess', 'textGenerationModelSelection', 'sourceControlWriterModelSelection',
     'sourceControlWritingStyle', 'removeAgentCreditsOnMerge', 'branchNamingMode', 'branchNamePrefix',
     'branchNameInstructions', 'pullRequestMergeMethod', 'threadFinishAction', 'sidebarAutoSettleOnMerge',
@@ -55,7 +56,7 @@ PROJECT_SCOPED_KEYS = frozenset((
     'providerLimitSpendCredits',
     'providerLimitUseApiCredits', 'providerLimitMachineTargets', 'providerLimitTargetOrder',
     'providerLimitUnknownUsageEligible', 'taskRouting', 'modelLanes', 'modelTiers', 'adversarialReview', 'advisor', 'learnedModelPreferences',
-    'keepActiveThreadsPerProject', 'threadModelMode'))
+    'keepActiveThreadsPerProject', 'threadModelMode', 'skillInstallScope'))
 OVERRIDES = 'projectSettingsOverrides'
 SIMPLIFIED_MARKER = '/projectSettingsSimplified'
 # packages/shared/src/serverSettings.ts deriveLegacyProjectOverrides: legacy map -> override key.

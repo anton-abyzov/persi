@@ -4,6 +4,7 @@ import {
   OtlpProtocol,
   type SignalExport,
 } from "@specweave-studio/shared/observability";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as OtelEnvironment from "@specweave-studio/shared/otelEnvironment";
 import { parsePersistedServerObservabilitySettings } from "@specweave-studio/shared/serverSettings";
 import { DesktopBackendBootstrap, PortSchema } from "@specweave-studio/contracts";
@@ -21,12 +22,15 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import { Argument, Flag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
+import { isExtraAccountHome } from "../accountHome.ts";
 import { readBootstrapEnvelope } from "../bootstrap.ts";
 import * as ServerConfig from "../config.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
+import { runningServiceOf } from "../persistence/liveServiceOwner.ts";
 import { teamRulesExportAllowed } from "@specweave-studio/shared/teamRules";
 import { currentTeamRules } from "../teamRules/TeamRules.ts";
-import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import { readPortListeners, type ProcNetRead } from "../studio/switchListenerOwner.ts";
+import { updatePortOwnershipReport } from "../tailscalePublish.ts";
 
 /**
  * `specwithcode` (or `start`) found a live server already serving this state
@@ -38,7 +42,7 @@ export class ServerAlreadyRunningError extends Schema.TaggedError<ServerAlreadyR
   { baseDir: Schema.String, pid: Schema.Number, origin: Schema.String },
 ) {
   override get message(): string {
-    return `A SpecWithCode server is already running for ${this.baseDir} (pid ${String(this.pid)}, ${this.origin}). Connect to that server, stop it before starting another, or use a different --base-dir.`;
+    return `A Persi server is already running for ${this.baseDir} (pid ${String(this.pid)}, ${this.origin}). Connect to that server, stop it before starting another, or use a different --base-dir.`;
   }
 }
 
@@ -57,7 +61,7 @@ const hostFlag = Flag.String("host").pipe(
 );
 export const baseDirFlag = Flag.String("base-dir").pipe(
   Flag.withDescription(
-    "Explicit SpecWithCode data directory; runtime state is stored under userdata (equivalent to STUDIO_HOME).",
+    "Explicit Persi data directory; runtime state is stored under userdata (equivalent to STUDIO_HOME).",
   ),
   Flag.optional,
 );
@@ -266,6 +270,73 @@ const loadPersistedObservabilitySettings = Effect.fn(function* (settingsPath: st
   return parsePersistedServerObservabilitySettings(raw);
 });
 
+/** How the start checks the stored port; tests swap in a fake table and bind. */
+export interface StoredPortCheck {
+  readonly read?: ProcNetRead;
+  /** Whether this process can bind the port right now. */
+  readonly canBind?: (port: number) => Effect.Effect<boolean>;
+}
+
+/**
+ * Whether the stored port is taken by someone else at start, on Linux: the
+ * other uids listening there, or an empty list when a socket nobody lists
+ * holds it. Linux lists no socket that is bound but not listening, so a
+ * port with no listener is also test-bound before it is trusted. Null when
+ * the port looks free, when only this uid listens there (the bind decides,
+ * as before), and on other platforms.
+ */
+export const storedPortTakenAtStart = Effect.fn("cli.config.storedPortTakenAtStart")(function* (
+  port: number,
+  check: StoredPortCheck = {},
+) {
+  const platform = yield* HostProcessPlatform;
+  const uid = process.getuid?.();
+  if (platform !== "linux" || uid === undefined) return null;
+  const listeners = yield* Effect.promise(() =>
+    readPortListeners(port, check.read).catch(() => null),
+  );
+  if (listeners !== null && listeners.length > 0) {
+    const others = [
+      ...new Set(listeners.map((listener) => listener.uid).filter((owner) => owner !== uid)),
+    ];
+    return others.length > 0 ? (others as ReadonlyArray<number>) : null;
+  }
+  const canBind =
+    check.canBind ??
+    ((candidate: number) =>
+      Effect.gen(function* () {
+        const net = yield* NetService.NetService;
+        return (
+          (yield* net.canListenOnHost(candidate, "127.0.0.1")) &&
+          (yield* net.canListenOnHost(candidate, "0.0.0.0"))
+        );
+      }).pipe(Effect.provide(NetService.layer)));
+  return (yield* canBind(port)) ? null : ([] as ReadonlyArray<number>);
+});
+
+const recordStoredPortTaken = (
+  baseDir: string,
+  storedPort: number,
+  heldBy: ReadonlyArray<number> | null,
+  port: number,
+) =>
+  Effect.gen(function* () {
+    if (heldBy !== null) {
+      const holder = heldBy.length > 0 ? `uid ${heldBy.join(", uid ")}` : "another process";
+      yield* Effect.logError(
+        `The stored port ${String(storedPort)} is held by ${holder}. This instance runs on the temporary port ${String(port)} and stays reachable through Connect; \`specweave-studio service status\` shows it.`,
+      );
+    }
+    yield* updatePortOwnershipReport(baseDir, {
+      storedPortTaken:
+        heldBy !== null ? { port: storedPort, heldBy, temporaryPort: port } : undefined,
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not record the port ownership report", { cause }),
+      ),
+    );
+  });
+
 export const resolveServerConfig = (
   flags: CliServerFlags,
   cliLogLevel: Option.Option<LogLevel.LogLevel>,
@@ -273,6 +344,7 @@ export const resolveServerConfig = (
     readonly startupPresentation?: ServerConfig.StartupPresentation;
     readonly forceAutoBootstrapProjectFromCwd?: boolean;
     readonly rejectRunningServer?: boolean;
+    readonly storedPortCheck?: StoredPortCheck;
   },
 ) =>
   Effect.gen(function* () {
@@ -310,7 +382,7 @@ export const resolveServerConfig = (
       () => "web",
     );
 
-    const port = yield* Option.match(
+    const requestedPort = yield* Option.match(
       resolveOptionPrecedence(
         normalizedFlags.port,
         Option.fromUndefinedOr(env.port),
@@ -326,6 +398,15 @@ export const resolveServerConfig = (
         },
       },
     );
+    // The service unit passes the stored port as STUDIO_PORT. Another OS user
+    // can bind it while this one restarts; then the server takes a temporary
+    // port instead of failing, so Connect still reaches it (1736 AC-13).
+    const checksStoredPort =
+      mode === "web" && Option.isNone(normalizedFlags.port) && env.port !== undefined;
+    const storedPortTaken = checksStoredPort
+      ? yield* storedPortTakenAtStart(requestedPort, options?.storedPortCheck)
+      : null;
+    const port = storedPortTaken === null ? requestedPort : yield* findAvailablePort(0);
     const devUrl = Option.getOrElse(
       resolveOptionPrecedence(normalizedFlags.devUrl, Option.fromUndefinedOr(env.devUrl)),
       () => undefined,
@@ -352,13 +433,9 @@ export const resolveServerConfig = (
     // race. Lifetime locking and supervisor handoff are separate; this preflight
     // cannot arbitrate two simultaneous starts.
     if (options?.rejectRunningServer && (mode === "web" || mode === "desktop")) {
-      const runtime = yield* readPersistedServerRuntimeState(derivedPaths.serverRuntimeStatePath);
-      if (
-        Option.isSome(runtime) &&
-        runtime.value.pid > 0 &&
-        runtime.value.pid !== process.pid &&
-        isProcessAlive(runtime.value.pid)
-      ) {
+      // A hard restart leaves the record behind, and its pid may be another program's by now.
+      const runtime = yield* runningServiceOf(derivedPaths.serverRuntimeStatePath);
+      if (Option.isSome(runtime) && runtime.value.pid !== process.pid) {
         const running = new ServerAlreadyRunningError({
           baseDir,
           pid: runtime.value.pid,
@@ -370,6 +447,9 @@ export const resolveServerConfig = (
     }
     yield* fs.makeDirectory(cwd, { recursive: true });
     yield* ServerConfig.ensureServerDirectories(derivedPaths);
+    if (checksStoredPort) {
+      yield* recordStoredPortTaken(baseDir, requestedPort, storedPortTaken, port);
+    }
     const persistedObservabilitySettings = yield* loadPersistedObservabilitySettings(
       derivedPaths.settingsPath,
     );
@@ -409,7 +489,7 @@ export const resolveServerConfig = (
       ),
       () => Boolean(devUrl),
     );
-    const tailscaleServeEnabled = Option.getOrElse(
+    const tailscaleServeRequested = Option.getOrElse(
       resolveOptionPrecedence(
         normalizedFlags.tailscaleServeEnabled,
         Option.fromUndefinedOr(env.tailscaleServeEnabled),
@@ -417,6 +497,15 @@ export const resolveServerConfig = (
       ),
       () => false,
     );
+    // Tailscale Serve keeps one mapping per HTTPS port on the machine: an extra account's server
+    // would take the main account's remote address, and turn it off when it stops (2005).
+    const tailscaleServeEnabled = tailscaleServeRequested && !isExtraAccountHome(baseDir);
+    if (tailscaleServeRequested && !tailscaleServeEnabled) {
+      yield* Effect.logWarning(
+        "Tailscale Serve is not configured for an extra account: it would replace the main account's mapping",
+        { baseDir },
+      );
+    }
     const tailscaleServePort = Option.getOrElse(
       resolveOptionPrecedence(
         normalizedFlags.tailscaleServePort,
@@ -438,7 +527,7 @@ export const resolveServerConfig = (
 
     const otel = yield* OtelEnvironment.load;
 
-    // SpecWithCode's own OTLP variables name no signal, so the one answer they give
+    // Persi's own OTLP variables name no signal, so the one answer they give
     // is the answer for all three.
     const signalExport: SignalExport = {
       protocol: env.otlpProtocol,

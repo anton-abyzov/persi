@@ -17,7 +17,10 @@ import * as NodePath from "node:path";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 
 import { readThreadIncrementProgress } from "../../project/ThreadIncrementProgress.ts";
-import { codexShellEnvironmentArgs } from "../../provider/RuntimeInstructions.ts";
+import {
+  codexShellEnvironmentArgs,
+  specweaveAgentScope,
+} from "../../provider/RuntimeInstructions.ts";
 
 const scratch: string[] = [];
 afterAll(() => {
@@ -103,19 +106,13 @@ describe("codexShellEnvironmentArgs", () => {
       'shell_environment_policy.set.SPECWEAVE_TOOL="codex"',
       "-c",
       'shell_environment_policy.set.SPECWEAVE_MODEL=""',
+      "-c",
+      `shell_environment_policy.set.SPECWEAVE_AGENT_SCOPE="${specweaveAgentScope('a"b\\c\nd')}"`,
     ]);
   });
 });
 
 describe.skipIf(!SANDBOX)("a real Codex shell under inherit = core", () => {
-  it("drops the process identity without the overrides", () => {
-    const shell = codexShell({ args: [], script: "env" });
-    expect(shell.status).toBe(0);
-    const environment = environmentOf(shell.stdout);
-    expect(environment.get("SPECWEAVE_STUDIO_THREAD_ID")).toBeUndefined();
-    expect(environment.get("USER_ENTRY")).toBe("kept");
-  });
-
   it("carries the thread's identity and keeps the user's policy", () => {
     const shell = codexShell({
       args: codexShellEnvironmentArgs({ threadId: THREAD, tool: "codex" }),

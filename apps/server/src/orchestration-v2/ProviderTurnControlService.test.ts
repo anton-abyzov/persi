@@ -256,6 +256,8 @@ it.effect(
           getCheckpointCaptureContext: () => Effect.die("not used"),
           getRunMessage: () => Effect.die("not used"),
           canStartQueuedRun: () => Effect.die("not used"),
+          countThreads: () => Effect.die("unused thread count"),
+          countActiveOrRunnableThreads: () => Effect.die("not used"),
           getHeldQueuedRuns: () => Effect.die("not used"),
           getRecoveryThreadIds: () => Effect.die("unused getRecoveryThreadIds"),
           getUnreadableThreadIds: () => Effect.die("unused getUnreadableThreadIds"),

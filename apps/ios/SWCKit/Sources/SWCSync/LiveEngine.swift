@@ -41,6 +41,12 @@ public final class LiveEngine: AppEngine {
     /// the app opens or comes back to the front, before it says offline. It
     /// covers the first attempt; a failed attempt shows at once.
     public var connectingGrace: Duration
+    /// The longest a machine's first attempt may hold a linked Persi's seat
+    /// (see `MachineEntry.isAwaiting`). An attempt ends sooner, as a
+    /// connection or a failure: its descriptor, credential, ticket and socket
+    /// steps each stop at 15 seconds. This is above their sum, so it only
+    /// bounds an attempt that never reports either.
+    public var verdictLimit: Duration
     /// The engine's clock, for the connecting grace.
     public var now: @Sendable () -> ContinuousClock.Instant
 
@@ -56,10 +62,11 @@ public final class LiveEngine: AppEngine {
       resubscribeDelay: Duration = .milliseconds(250),
       resubscribeMaximum: Duration = .seconds(30),
       fleetLinkInterval: Duration = .seconds(600),
-      shellSaveInterval: Duration = .seconds(30),
+      shellSaveInterval: Duration = .seconds(120),
       staleThreadGrace: Duration = .seconds(3),
       resyncInterval: Duration = .seconds(10),
       connectingGrace: Duration = .seconds(3),
+      verdictLimit: Duration = .seconds(90),
       now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) {
       self.clientLabel = clientLabel
@@ -77,6 +84,7 @@ public final class LiveEngine: AppEngine {
       self.staleThreadGrace = staleThreadGrace
       self.resyncInterval = resyncInterval
       self.connectingGrace = connectingGrace
+      self.verdictLimit = verdictLimit
       self.now = now
     }
   }
@@ -90,10 +98,15 @@ public final class LiveEngine: AppEngine {
   let options: Options
 
   weak var model: AppModel?
+  /// The machine each linked Persi opens on from this phone.
+  var aideSeats: AideSeatStore
   var machines: [String: MachineEntry] = [:]
   /// Pairing order, for the machines list.
   var machineOrder: [String] = []
   var controllers: [ChatTarget: SessionController] = [:]
+  /// Utterances already handed to a machine once. Said again, one shows no second
+  /// "sending" row: the machine may hold the first, and its chat will show it.
+  var attemptedUtterances: Set<String> = []
   /// Thread state of recently closed conversations, so reopening one resumes
   /// with `afterSequence` instead of downloading the snapshot again.
   var retainedThreads: [ChatTarget: RetainedThread] = [:]
@@ -104,7 +117,7 @@ public final class LiveEngine: AppEngine {
   var lastResync: ContinuousClock.Instant?
   var started = false
   var loadingDeadlinePassed = false
-  /// SpecWithCode Connect, when the build is configured for it.
+  /// Persi Connect, when the build is configured for it.
   let connect: ConnectRuntime?
   /// Thread lists and last-seen times kept for unreachable machines.
   let fleetCache: FleetCache?
@@ -119,15 +132,22 @@ public final class LiveEngine: AppEngine {
   let summaryCache = ShellSummaries.Cache()
   /// The user's machine nicknames, merged from every machine's settings.
   var fleetNicknames: [String: String] {
-    MachineNickname.merge(machineOrder.compactMap { machines[$0]?.settings?.machineNicknames })
+    fleetNicknameEntries.mapValues(\.name)
+  }
+  var fleetNicknameEntries: [String: MachineNicknameEntry] {
+    MachineNickname.mergeEntries(machineOrder.compactMap { machines[$0] }.compactMap { $0.settings?.machineNicknames ?? $0.cachedNicknames })
   }
   var fleetLinking = false
   var connectionChanges: Set<String> = []
+  /// Voice-only connections for a locked phone, by machine (1690 AC-02).
+  var voiceConnections: [String: MachineConnection] = [:]
   private var publishTask: Task<Void, Never>?
   /// Publishes again when the earliest connecting grace runs out.
   private var graceTask: Task<Void, Never>?
+  /// Publishes again when a row's state may next change with time alone.
+  private var statusTimeTask: Task<Void, Never>?
   private var pathMonitor: NWPathMonitor?
-  private var lastPathSatisfied: Bool?
+  private var lastPath: NWPath?
 
   public init(
     registry: MachineRegistry,
@@ -137,7 +157,8 @@ public final class LiveEngine: AppEngine {
     options: Options = Options(),
     connect: ConnectRuntime? = nil,
     fleetCache: FleetCache? = nil,
-    handoffDefaults: UserDefaults? = nil
+    handoffDefaults: UserDefaults? = nil,
+    aideSeatDefaults: UserDefaults? = nil
   ) {
     self.registry = registry
     self.credentials = credentials
@@ -147,6 +168,7 @@ public final class LiveEngine: AppEngine {
     self.connect = connect
     self.fleetCache = fleetCache
     self.handoffJournal = HandoffJournal(defaults: handoffDefaults)
+    self.aideSeats = AideSeatStore(defaults: aideSeatDefaults)
   }
 
   /// The engine the app uses: the registry in Application Support and tokens in the Keychain.
@@ -155,13 +177,13 @@ public final class LiveEngine: AppEngine {
   }
 
   /// Like `init(clientLabel:)`, asking for the device name at each pairing.
-  /// With `account`, the person can sign in to SpecWithCode Connect.
+  /// With `account`, the person can sign in to Persi Connect.
   public convenience init(clientLabel: @escaping @Sendable @MainActor () -> String, account: (any ConnectAccount)? = nil) {
     let url = (try? MachineRegistry.defaultFileURL()) ?? FileManager.default.temporaryDirectory.appendingPathComponent("machines.json")
     let credentials = KeychainCredentialStore()
     let connect = account.map { ConnectRuntime(account: $0, credentials: credentials, clientLabel: clientLabel(), device: .current(label: clientLabel())) }
     let cache = FleetCache(directory: url.deletingLastPathComponent().appendingPathComponent("Fleet", isDirectory: true))
-    self.init(registry: MachineRegistry(fileURL: url), credentials: credentials, options: Options(clientLabel: clientLabel), connect: connect, fleetCache: cache, handoffDefaults: .standard)
+    self.init(registry: MachineRegistry(fileURL: url), credentials: credentials, options: Options(clientLabel: clientLabel), connect: connect, fleetCache: cache, handoffDefaults: .standard, aideSeatDefaults: .standard)
   }
 
   // MARK: - Lifecycle
@@ -193,9 +215,13 @@ public final class LiveEngine: AppEngine {
   }
 
   func bootstrap() async {
-    for record in await registry.all() where machines[record.environmentId] == nil {
+    for record in await registry.all() {
+      // Read before the machine connects: its first answer builds on these.
+      let nicknames = await fleetCache?.cached(record.environmentId).nicknames
+      guard machines[record.environmentId] == nil else { continue }
       adoptLegacyCredential(record)
       addMachine(record, credential: credentials.bestCredential(for: record))
+      machines[record.environmentId]?.cachedNicknames = nicknames
     }
     await loadFleetCache()
     publishNow()
@@ -221,7 +247,14 @@ public final class LiveEngine: AppEngine {
       for entry in machines.values { startConnectingGrace(entry) }
       scheduleGraceExpiry()
     } else if !value {
-      for entry in machines.values { entry.settlingUntil = nil }
+      // In the background every socket closes. That says nothing about the
+      // machines, so each one keeps "no verdict yet" until it is tried again.
+      for entry in machines.values {
+        entry.settlingUntil = nil
+        entry.awaitsVerdict = true
+        entry.verdictArmed = false
+        entry.verdictDeadline = nil
+      }
       scheduleGraceExpiry()
     }
     for entry in machines.values {
@@ -299,6 +332,10 @@ public final class LiveEngine: AppEngine {
   /// the background, so the window starts anyway; connecting ends it.
   func startConnectingGrace(_ entry: MachineEntry) {
     entry.settlingUntil = entry.record.enabled ? options.now() + options.connectingGrace : nil
+    // The attempt may outlast the grace: its verdict is still out.
+    entry.awaitsVerdict = entry.record.enabled
+    entry.verdictArmed = false
+    entry.verdictDeadline = entry.record.enabled ? options.now() + options.verdictLimit : nil
   }
 
   /// Publishes when the earliest running grace ends, so a machine that never
@@ -307,7 +344,9 @@ public final class LiveEngine: AppEngine {
     graceTask?.cancel()
     graceTask = nil
     let now = options.now()
-    guard let deadline = machines.values.filter({ $0.isSettling(at: now) }).compactMap(\.settlingUntil).min() else { return }
+    let graces = machines.values.filter { $0.isSettling(at: now) }.compactMap(\.settlingUntil)
+    let verdicts = machines.values.filter { $0.isAwaiting(at: now) }.compactMap(\.verdictDeadline)
+    guard let deadline = (graces + verdicts).min() else { return }
     let delay = deadline - now
     graceTask = Task { [weak self] in
       try? await Task.sleep(for: delay)
@@ -340,10 +379,20 @@ public final class LiveEngine: AppEngine {
     // Connected, or the attempt really failed: the grace is over for good.
     if status.state == .connected || MachineEntry.isFailure(status) {
       entry.settlingUntil = nil
+      // A failure is a verdict only on an attempt seen to start since the
+      // app came to the front. A socket closed for the background, or a
+      // failure from before it that arrives late, says nothing.
+      if status.state == .connected || (active && entry.verdictArmed) { entry.awaitsVerdict = false }
     } else if dropped, active {
       // A dropped connection that is reconnecting reads "Connecting" through
       // the grace, as at launch, so a short Wi-Fi blip never says offline.
       startConnectingGrace(entry)
+      scheduleGraceExpiry()
+    }
+    // A new attempt, not a wait between two: its outcome is the verdict. The
+    // deadlines are read again, since an earlier status may have hidden them.
+    if active, !entry.verdictArmed, status.retryAt == nil, status.state == .connecting || status.state == .reconnecting {
+      entry.verdictArmed = true
       scheduleGraceExpiry()
     }
     switch status.state {
@@ -371,6 +420,7 @@ public final class LiveEngine: AppEngine {
       return
     }
     entry.socket = socket
+    entry.settingsAreLive = false
     entry.configTask?.cancel()
     entry.shellTask?.cancel()
     entry.settingsTask?.cancel()
@@ -383,16 +433,18 @@ public final class LiveEngine: AppEngine {
   }
 
   func loadConfig(_ entry: MachineEntry, _ socket: RpcSocket) async {
+    let generation = entry.catalogGeneration
     do {
       let value = try await socket.call(tag: RpcMethod.serverGetConfig.rawValue)
-      let config = try await Self.decode(ServerConfig.self, from: value)
-      guard machines[entry.environmentId] === entry else { return }
+      var config = try await Self.decode(ServerConfig.self, from: value)
+      guard machines[entry.environmentId] === entry, entry.socket === socket else { return }
+      if entry.catalogGeneration != generation, let current = entry.config {
+        config.providers = current.providers
+        config.teamRules = entry.teamRules
+      }
       entry.config = config
       teamRulesChanged(entry, config.teamRules)
-      if let settings = config.settings {
-        entry.settings = settings
-        rememberAide(entry)
-      }
+      if let settings = config.settings, entry.socket === socket { adopt(settings, for: entry) }
       rename(entry, config.environment.label)
       learnRoutes(entry, socket, config.directEndpoints.map(\.httpBaseUrl))
       schedulePublish()
@@ -469,8 +521,10 @@ public final class LiveEngine: AppEngine {
     guard machines[entry.environmentId] === entry else { return }
     let first = entry.snapshot == nil && update.snapshot != nil
     entry.snapshot = update.snapshot
+    entry.reconcileConfirmedSettings()
     if update.snapshot != nil { entry.cachedSnapshot = nil }
     entry.isSynchronized = update.isSynchronized
+    if update.caughtUp { entry.caughtUpAt = Date() }
     if update.isSynchronized { saveShellIfDue(entry) }
     if update.snapshot != nil || update.isSynchronized { entry.answered = true }
     if first { pumpSessions(on: entry.environmentId) }
@@ -523,6 +577,21 @@ public final class LiveEngine: AppEngine {
     }
   }
 
+  /// Publishes when the earliest snooze ends, receipt expires or turn can
+  /// stall, so a quiet fleet's rows follow the clock as the desktop's do.
+  func scheduleStatusTimeChange(now: Date) {
+    statusTimeTask?.cancel()
+    statusTimeTask = nil
+    guard let wake = summaryCache.nextWake(after: now) else { return }
+    let delay = Duration.seconds(wake.timeIntervalSince(now))
+    statusTimeTask = Task { [weak self] in
+      try? await Task.sleep(for: delay)
+      guard !Task.isCancelled, let self else { return }
+      self.statusTimeTask = nil
+      self.publishNow()
+    }
+  }
+
   func publishNow() {
     publishTask?.cancel()
     publishTask = nil
@@ -532,28 +601,43 @@ public final class LiveEngine: AppEngine {
   func publish() {
     guard let model else { return }
     let entries = machineOrder.compactMap { machines[$0] }
-    let nicknames = fleetNicknames
+    let nicknameEntries = fleetNicknameEntries
+    let nicknames = nicknameEntries.mapValues(\.name)
+    let colors = MachineNickname.colors(of: machineOrder + fleetNames.keys, entries: nicknameEntries)
     let now = options.now()
-    assign(model, \.machines, entries.map { summary($0, nicknames: nicknames, now: now) })
+    assign(model, \.machines, entries.map { entry in
+      var machine = summary(entry, nicknames: nicknames, now: now)
+      machine.color = colors[entry.environmentId]
+      return machine
+    })
+    assign(model, \.machineColors, colors)
     // The name machines list for this phone: Connect's, frozen when it started.
     assign(model, \.thisPhoneName, connect?.clientLabel ?? options.clientLabel())
     assign(model, \.thisPhoneShortID, connect?.shortID)
-    // Percy is a switch in the desktop's settings; any machine saying so shows it.
+    // Persi is a switch in the desktop's settings; any machine saying so shows it.
     let aideEnabled = AideSetting.visible(entries.map { aideMachine($0, nicknames: nicknames) }, previous: model.aideEnabled)
     assign(model, \.aideEnabled, aideEnabled)
     assign(model, \.replyStyles, entries.reduce(into: [:]) { styles, entry in
       if let value = replyStyles(entry) { styles[entry.environmentId] = value }
     })
 
+    // One clock reading for the rows and the wake-up, so a change falling between two readings is not lost.
+    let statusNow = Date()
     let output = ShellSummaries.build(entries.map { entry in
       // A live list replaces the saved one wholesale, so a reconnect never doubles rows.
-      ShellSummaries.Machine(environmentId: entry.environmentId, label: entry.label, online: entry.isOnline, settling: entry.isSettling(at: now), snapshot: entry.snapshot ?? entry.cachedSnapshot, projectOrder: entry.settings?.sidebarProjectOrder, scratchWorkspaceRoot: entry.config?.scratchWorkspaceRoot, lastSeenAt: entry.lastSeenAt, providers: entry.config?.providers ?? [])
-    }, names: fleetNames, nicknames: nicknames, home: fleetHome, includeAide: aideEnabled, cache: summaryCache)
+      ShellSummaries.Machine(environmentId: entry.environmentId, label: entry.label, online: entry.isOnline, canOperate: entry.canOperate, settling: entry.isSettling(at: now), awaiting: entry.isAwaiting(at: now), snapshot: entry.snapshot ?? entry.cachedSnapshot, projectOrder: entry.settings?.sidebarProjectOrder, scratchWorkspaceRoot: entry.config?.scratchWorkspaceRoot, lastSeenAt: entry.lastSeenAt, providers: entry.config?.providers ?? [])
+    }, names: fleetNames, nicknames: nicknames, colors: colors, home: fleetHome, includeAide: aideEnabled, aideChoice: aideSeats.choice, cache: summaryCache, now: statusNow)
+    // Automatic keeps the seat it talks to: remember it once its machine is online.
+    var choice = aideSeats.choice
+    choice.last.merge(output.aideTalk) { _, talk in talk }
+    aideSeats.save(choice)
+    assign(model, \.aideSeatPicks, choice.picks)
     assign(model, \.aide, output.aide)
     assign(model, \.aideSeats, output.aideSeats)
     assign(model, \.projects, output.projects)
     assign(model, \.threadsByProject, output.threadsByProject)
     assign(model, \.recentThreads, output.recentThreads)
+    scheduleStatusTimeChange(now: statusNow)
     assign(model, \.devices, entries.reduce(into: [:]) { devices, entry in
       // An offline machine's last state is stale, so it offers no devices.
       if entry.record.enabled, entry.isOnline, let value = entry.devices { devices[entry.environmentId] = value }
@@ -625,6 +709,7 @@ public final class LiveEngine: AppEngine {
     )
     result.isDisconnected = !entry.record.enabled
     result.isSettling = settling
+    result.caughtUpAt = entry.isOnline ? entry.caughtUpAt : nil
     if case .http(status: 429, code: _)? = entry.status.lastError { result.isRefusingSignIns = true }
     if case let .teamRules(message)? = entry.status.lastError { result.teamRulesRefusal = message }
     result.deviceApprovalCode = entry.approvalCode
@@ -641,16 +726,17 @@ public final class LiveEngine: AppEngine {
   private func startPathMonitor() {
     let monitor = NWPathMonitor()
     monitor.pathUpdateHandler = { [weak self] path in
-      let satisfied = path.status == .satisfied
-      Task { @MainActor in self?.pathChanged(satisfied: satisfied) }
+      Task { @MainActor in self?.pathChanged(path) }
     }
     monitor.start(queue: DispatchQueue(label: "com.specwithcode.ios.path"))
     pathMonitor = monitor
   }
 
-  private func pathChanged(satisfied: Bool) {
-    defer { lastPathSatisfied = satisfied }
-    guard let last = lastPathSatisfied, last != satisfied || satisfied else { return }
+  private func pathChanged(_ path: NWPath) {
+    defer { lastPath = path }
+    // Equality includes the effective route, so a Wi-Fi to cellular switch
+    // still interrupts backoff even when both paths are satisfied.
+    guard let lastPath, path.status == .satisfied, path != lastPath else { return }
     for entry in machines.values {
       let connection = entry.connection
       Task { await connection.networkChanged() }
@@ -684,7 +770,13 @@ final class MachineEntry {
   let shell = ShellSync()
   var status = MachineConnection.Status(state: .offline)
   var config: ServerConfig?
+  /// A provider event can arrive before an older getConfig reply.
+  var catalogGeneration = 0
+  /// Mutation responses received ahead of the shell stream, keyed by project.
+  var confirmedSettings: [String: ProjectWorkspaceSettings] = [:]
   var settings: ServerSettings?
+  /// `settings` came over the current socket.
+  var settingsAreLive = false
   /// Last known Team rules: `config`'s, then whatever the settings stream says.
   var teamRules: TeamRulesSummary?
   var snapshot: ShellSnapshot?
@@ -692,15 +784,27 @@ final class MachineEntry {
   var cachedSnapshot: ShellSnapshot?
   /// The machine's `aideEnabled` saved on the phone, used until `settings` arrive.
   var cachedAideEnabled: Bool?
+  /// The names and colors saved on the phone, used until `settings` arrive.
+  var cachedNicknames: [String: MachineNicknameEntry]?
   /// When the phone last had this machine connected.
   var lastSeenAt: Date?
   var shellSavedAt: ContinuousClock.Instant?
   var isSynchronized = false
+  /// When a shell subscription last finished catching up (a foreground resync
+  /// included), so the phone knows its thread list is current since then.
+  var caughtUpAt: Date?
   /// The machine answered once, or failed; `isLoading` waits for this.
   var answered = false
   /// Until then the machine, not connected yet, reads "Connecting" while its
   /// first attempt runs. Cleared once it connects or an attempt fails.
   var settlingUntil: ContinuousClock.Instant?
+  /// The attempt that started when the app opened, came back to the front or
+  /// lost this machine has neither connected nor failed. In the background it
+  /// stays set, with no deadline, until the next attempt.
+  var awaitsVerdict = false
+  /// The attempt whose outcome ends the wait has been seen to start.
+  var verdictArmed = false
+  var verdictDeadline: ContinuousClock.Instant?
   var socket: RpcSocket?
   var permissions: [String]?
   var tokenDaysLeft: Int?
@@ -750,6 +854,15 @@ final class MachineEntry {
   func isSettling(at now: ContinuousClock.Instant) -> Bool {
     guard let settlingUntil, record.enabled, status.state != .connected, approvalCode == nil, !Self.isFailure(status) else { return false }
     return now < settlingUntil
+  }
+
+  /// Whether this machine is reachable is not known yet: its attempt is still
+  /// out, also past the connecting grace. A linked Persi keeps its seat until
+  /// then (1989). A machine turned off or waiting for its code never holds.
+  func isAwaiting(at now: ContinuousClock.Instant) -> Bool {
+    // The last status is not asked: it may be from before the attempt.
+    guard awaitsVerdict, record.enabled, status.state != .connected, approvalCode == nil else { return false }
+    return verdictDeadline.map { now < $0 } ?? true
   }
 
   /// An attempt finished with an error, or the pairing needs the person.

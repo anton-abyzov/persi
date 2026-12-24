@@ -25,13 +25,17 @@ import {
   type CopyActivity,
 } from "../../studio/folderCopyActivity";
 import { toastManager } from "../ui/toast";
+import { repositoryDecisionPending } from "./useRepositoryReplan";
+import { offerCopyReview } from "./folderCopyToasts";
 import { notifyCopyReview } from "../../notificationConnection";
+import { projectAlertsAllowedHere } from "../../notificationProjectScope";
 import {
   folderCopyStorageKey,
   isFolderCopyNotFound,
   readPendingCopy,
   pendingSecrets,
   secretsPromised,
+  settledSecrets,
   type PendingCopy,
 } from "./handoffFolderCopyPending";
 import { stageForStatus } from "./handoffCopySteps";
@@ -277,8 +281,8 @@ export function HandoffFolderCopyWatcher({
   /** Restored after a reload: a copy that already finished is not announced again. */
   readonly restored?: boolean;
   /**
-   * Closed at its review by the person: shows the copy as waiting, with no toast and no
-   * approval, until a dialog takes it back or it changes on the machines.
+   * Closed at its review by the person: shows the copy as waiting with one Review toast and
+   * no approval, until a dialog takes it back or it changes on the machines.
    */
   readonly reviewOnly?: boolean;
   /**
@@ -416,6 +420,8 @@ export function HandoffFolderCopyWatcher({
       homeSecretFiles: latest.current.homeSecrets(saved.environmentId) === true,
     });
 
+    /** Every window's choice the last staged list was made from; null before one is staged. */
+    let stagedWith: string | null = null;
     /**
      * Sends the copy's saved secrets choice (What comes along showed it) before an approval
      * here: every file the dialog would send, `~/` files included when that machine takes
@@ -430,7 +436,10 @@ export function HandoffFolderCopyWatcher({
       const saved = readPendingCopy(key);
       if (stopped || !summary || saved?.operationId !== operationId) return false;
       const blocked = secretsBlockedNow(environmentId, saved.environmentId);
-      const choice = blocked ? withoutSecrets(pendingSecrets(saved)) : pendingSecrets(saved);
+      // Every window's exclusions count, whichever saved the pointer last.
+      const wanted = settledSecrets(key, pendingSecrets(saved));
+      stagedWith = JSON.stringify(wanted);
+      const choice = blocked ? withoutSecrets(wanted) : wanted;
       // Never leave `~/` files out on a guess: the person decides at the review.
       if (
         choice.included &&
@@ -489,28 +498,37 @@ export function HandoffFolderCopyWatcher({
         // Another tab changed the choice, and may have approved, while this list was on its way:
         // put the current choice back on the source and leave the copy to the person.
         const now = readPendingCopy(key);
+        const settled = now ? settledSecrets(key, pendingSecrets(now)) : null;
         const current =
           now?.operationId === operationId &&
+          settled &&
           sendableSecrets({
             summary,
             plan: previewed,
             repositories: null,
             machine: destinationOf(now),
-            choice: pendingSecrets(now),
+            choice: secretsBlockedNow(environmentId, now.environmentId)
+              ? withoutSecrets(settled)
+              : settled,
           });
         if (now && current) await send(now, current);
         return false;
       }
       return !stopped && sent._tag === "Success" ? paths : false;
     };
-    /** The pointer still says what this run acted on: same copy, Replace all and secrets. */
+    /**
+     * The pointer still says what this run acted on: same copy, Replace all and secrets, and
+     * no window has left out a file since the list was staged.
+     */
     const unchanged = (acted: PendingCopy) => {
       const now = readPendingCopy(key);
       const choice = (copy: PendingCopy) => JSON.stringify(pendingSecrets(copy));
       return (
         now?.operationId === operationId &&
         Boolean(now.replaceAll) === Boolean(acted.replaceAll) &&
-        choice(now) === choice(acted)
+        choice(now) === choice(acted) &&
+        (stagedWith === null ||
+          JSON.stringify(settledSecrets(key, pendingSecrets(now))) === stagedWith)
       );
     };
 
@@ -540,7 +558,7 @@ export function HandoffFolderCopyWatcher({
         return "again" as const;
       }
       const approvable = saved.replaceAll
-        ? replaceAllReady(previewed)
+        ? replaceAllReady(previewed, saved.replaceAllBasis)
         : saved.auto === true && replacesNothing(previewed);
       if (!approvable) {
         const now = readPendingCopy(key);
@@ -581,9 +599,10 @@ export function HandoffFolderCopyWatcher({
       const input = approveInput(
         operationId,
         environmentId,
-        pendingSecrets(saved).included,
+        settledSecrets(key, pendingSecrets(saved)).included,
         staged,
         saved.environmentId,
+        previewed.previewRevision,
       );
       const approved = await approve({ environmentId: destination, input });
       if (approved._tag === "Success") return "again" as const;
@@ -650,6 +669,7 @@ export function HandoffFolderCopyWatcher({
     const check = async (saved: PendingCopy): Promise<boolean> => {
       // A cancelled copy only waits for the dialog to retell the source; never announce it.
       if (saved.cancelled) return false;
+      if (repositoryDecisionPending(operationId)) return true;
       const { commands, machineLabel, sourceLabel } = latest.current;
       const machine = machineLabel(saved.environmentId);
       const destination = await commands.status({
@@ -660,6 +680,13 @@ export function HandoffFolderCopyWatcher({
       const firstCheck = quiet;
       quiet = false;
       if (destination._tag === "Success") {
+        // While the destination compares, the source reads the chosen files: show its counts.
+        const comparing =
+          destination.value.state === "planned" || destination.value.state === "scanning";
+        const measuring = comparing
+          ? await commands.sourceStatus({ environmentId, input: { operationId } })
+          : null;
+        if (stopped) return false;
         const activity = named(
           copyActivityFromStatus(
             destination.value,
@@ -667,6 +694,9 @@ export function HandoffFolderCopyWatcher({
             saved.environmentId,
             saved.existingDestination,
             sourceLabel,
+            measuring?._tag === "Success" && measuring.value.state === "building"
+              ? measuring.value.progress
+              : null,
           ),
         );
         setCopyActivity(activityKey, activity);
@@ -685,7 +715,11 @@ export function HandoffFolderCopyWatcher({
         if (firstCheck && !(reviewOnly && destination.value.state !== "previewed")) {
           // Found waiting after a restart: nothing else says so, so the toast and a system
           // notification do, each with a way to the review.
-          if (activity?.waiting && !reviewOnly) {
+          // The sidebar stays available even when this device suppresses alerts.
+          const canAlert =
+            activity?.waiting && projectAlertsAllowedHere(environmentId, ProjectId.make(projectId));
+          if (canAlert && reviewOnly) offerCopyReview(activityKey, activity);
+          if (canAlert && !reviewOnly) {
             const review = () => openCopyReview(activityKey);
             const title = copyActivityText(activity);
             addWithOpen(
@@ -724,16 +758,20 @@ export function HandoffFolderCopyWatcher({
         const summary = destination.value.state === "applied" ? await readSummary() : null;
         if (stopped) return false;
         const open = latest.current.onOpenDialog ?? copyDetailsOpener(activityKey);
-        announceCopy(
-          REOPEN,
-          destination.value,
-          machine,
-          summary,
-          sourceLabel,
-          open ? () => open() : null,
-          secretsSenderNow(environmentId, saved.environmentId),
-        );
-        if (destination.value.state === "previewed" && activity)
+        const reviewQuiet =
+          destination.value.state === "previewed" &&
+          !projectAlertsAllowedHere(environmentId, ProjectId.make(projectId));
+        if (!reviewQuiet)
+          announceCopy(
+            REOPEN,
+            destination.value,
+            machine,
+            summary,
+            sourceLabel,
+            open ? () => open() : null,
+            secretsSenderNow(environmentId, saved.environmentId),
+          );
+        if (destination.value.state === "previewed" && activity && !reviewQuiet)
           notifyCopyReview({
             tag: `folder-copy-review:${operationId}`,
             title: copyActivityText(activity),

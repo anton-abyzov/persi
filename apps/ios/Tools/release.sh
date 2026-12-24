@@ -1,5 +1,5 @@
 #!/bin/bash
-# Archive, export and upload the iPhone app to TestFlight (Internal group).
+# Archive, export and upload the iPhone app and its watch companion to TestFlight (Internal group).
 # It never submits for App Store review; that stays a separate, guarded
 # `asc review submit` after a real-device launch (see docs/app-store.md).
 #
@@ -18,7 +18,7 @@ INTERNAL_GROUP=dd7afb46-e800-4b02-a3a5-48a12dc89140
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode-27.2.app/Contents/Developer}
 set -a; . ~/.config/skill-studio-release/release.env; set +a
-export STUDIO_CLERK_OAUTH_PROVIDERS="${STUDIO_CLERK_OAUTH_PROVIDERS:-$(gh variable get STUDIO_CLERK_OAUTH_PROVIDERS -R anton-abyzov/specwithcode)}"
+export STUDIO_CLERK_OAUTH_PROVIDERS="${STUDIO_CLERK_OAUTH_PROVIDERS:-$(gh variable get STUDIO_CLERK_OAUTH_PROVIDERS -R anton-abyzov/persi)}"
 export STUDIO_APPLE_TEAM_ID=$TEAM_ID STUDIO_CODE_SIGN_ENTITLEMENTS=Config/Connect.entitlements
 unset GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
 AUTH=(-authenticationKeyPath "$APPLE_API_KEY_PATH" -authenticationKeyID "$APPLE_API_KEY_ID" -authenticationKeyIssuerID "$APPLE_API_ISSUER")
@@ -32,7 +32,7 @@ fi
 OUT=build/release/$V-$B
 rm -rf "$OUT"; mkdir -p "$OUT"
 node Tools/generate-device-stream.mjs
-xcodegen generate
+xcodegen generate --spec project-watch.yml
 
 echo "Archiving $V ($B)..."
 xcodebuild -project SpecWithCode.xcodeproj -scheme SpecWithCode -configuration Release \

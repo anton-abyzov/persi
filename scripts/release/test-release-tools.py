@@ -20,6 +20,7 @@ from unittest import mock
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+os.environ.pop('GITHUB_REPOSITORY', None)  # The tests expect the default repository, not a CI run's own.
 import release_tools  # noqa: E402
 
 GIT = ['git', '-c', 'user.name=Release Test', '-c', 'user.email=release-test@example.invalid',
@@ -212,11 +213,21 @@ class Notes(Temporary):
 
         base = commit('Previous release')
         commit('Show usage per project (#250)')
-        head = commit('Prepare SpecWithCode 1.2.0 release')
+        # A subject the public notes check refuses never reaches the draft, so a release cut by a
+        # workflow does not stop for a hand edit. Assembled so this file passes the same check.
+        commit('README: when %s resumes (#251)' % ('T' + '3 Code'))
+        commit('Prepare SpecWithCode 1.1.0 release')
+        commit('Prepare Persi for offline use')
+        head = commit('Prepare Persi 1.2.0 release')
         text = release_tools.notes(repo, head, '1.2.0', base)
+        self.assertNotIn('README', text)
+        self.assertEqual(release_tools.public_notes(text), text)
         self.assertNotIn('<!--', text)
         self.assertIn('- Show usage per project\n', text)
+        self.assertTrue(text.startswith('## Persi 1.2.0\n'))
         self.assertNotIn('Prepare SpecWithCode', text)
+        self.assertNotIn('Prepare Persi 1.2.0 release', text)
+        self.assertIn('- Prepare Persi for offline use\n', text)
         self.assertNotIn('Previous release', text)
         self.assertIn('### Verify your download\n', text)
         self.assertIn('install.md#verify-a-download', text)
@@ -227,12 +238,12 @@ class PublicNotes(Temporary):
     def test_private_names_are_replaced_and_private_shapes_refused(self):
         rules = self.root / 'rules.json'
         rules.write_text(json.dumps({'replace': [['Internal Name', 'Public Name']], 'deny': ['never-ship-this']}))
-        text = release_tools.public_notes('See anton-abyzov/specwithcode#12 and Internal Name.\n', str(rules))
-        self.assertEqual(text, 'See anton-abyzov/specwithcode#12 and Public Name.\n')
+        text = release_tools.public_notes('See anton-abyzov/persi#12 and Internal Name.\n', str(rules))
+        self.assertEqual(text, 'See anton-abyzov/persi#12 and Public Name.\n')
         # Two repositories (release.sh's mirror flow): the private name becomes the public one.
         with mock.patch.object(release_tools, 'PRIVATE_REPO', 'acme/product-dev'):
             text = release_tools.public_notes('See acme/product-dev#12.\n', str(rules))
-        self.assertEqual(text, 'See anton-abyzov/specwithcode#12.\n')
+        self.assertEqual(text, 'See anton-abyzov/persi#12.\n')
         # The branch shape is assembled so this file passes the public mirror's own deny check.
         for leak in ('never-ship-this', 'a path /Users/someone/x', 'host 192.168.1.20', 'on Pats-MacBook-Pro',
                      'branch ' + 'codex' + '/0912-thing'):

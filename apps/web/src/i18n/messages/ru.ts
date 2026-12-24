@@ -2,13 +2,91 @@ import type { Messages } from "./en";
 
 /** Russian. "Тред" for thread, "провайдер" for provider, "резервная модель" for fallback. */
 export const ru: Messages = {
+  "Check that Persi opens at sign-in.": "Проверьте, открывается ли Persi при входе в систему.",
+  "Keep the lid open if this Mac has one.": "Если у этого Mac есть крышка, оставьте её открытой.",
+  "Check whether macOS logs you out after inactivity.":
+    "Проверьте, завершает ли macOS сеанс при бездействии.",
+  "Caps Lock is on at {machine}.": "На {machine} включён Caps Lock.",
+  "Someone at {machine} must unlock it and allow this device to view the screen.":
+    "Нужно на месте разблокировать {machine} и разрешить этому устройству просмотр экрана.",
+  "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
+    "Срок управления {machine} с этого устройства истёк. Разблокируйте {machine} на месте, запросите управление отсюда и выберите там «Всегда разрешать», отметив «Может разблокировать».",
+  "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":
+    "Нужно на месте разблокировать {machine} и включить «Может разблокировать» для этого устройства в настройках общего экрана.",
+  "Someone at {machine} must unlock it and verify this device’s link.":
+    "Нужно на месте разблокировать {machine} и подтвердить связь с этим устройством.",
+  "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.":
+    "Используйте настольное приложение Persi. Нужно на месте разблокировать {machine} и одобрить это устройство.",
+  "Someone at {machine} must unlock it and check this device in Settings > Machines > Screen sharing.":
+    "Нужно на месте разблокировать {machine} и проверить это устройство в разделе «Настройки > Машины > Общий экран».",
+  "Someone at {machine} must unlock it and approve control.":
+    "Нужно на месте разблокировать {machine} и разрешить управление.",
+  "Someone must unlock this screen at {machine}.":
+    "Этот экран нужно разблокировать непосредственно на {machine}.",
+  "Wait for {machine} to lock again, then retry.":
+    "Дождитесь повторной блокировки {machine} и попробуйте снова.",
+  "Someone at {machine} must check the control helper.":
+    "Нужно проверить помощник управления на {machine}.",
+  "Control of {machine} is busy. Try again shortly.":
+    "Управление {machine} занято. Повторите попытку чуть позже.",
+  "Someone at {machine} must restore write access to the screen sharing file.":
+    "Нужно восстановить доступ на запись к файлу общего экрана на {machine}.",
+  "Reconnect in the Persi desktop app to request lock-screen access to {machine}.":
+    "Подключитесь ещё раз в настольном приложении Persi, чтобы запросить доступ к экрану блокировки {machine}.",
+  "Remote unlock of {machine} works until {date}":
+    "Удалённая разблокировка {machine} доступна до {date}",
+  "Less than 7 days left.": "Осталось меньше 7 дней.",
+  "Keep screen sharing on and Persi connected.":
+    "Не отключайте общий доступ к экрану и подключение Persi.",
+  "Check that sharing settings can be read and saved.":
+    "Проверьте, можно ли прочитать и сохранить настройки общего доступа.",
+  "Allow Screen Recording for Persi.": "Разрешите Persi запись экрана.",
+  "Allow Persi in {permission}.": "Разрешите доступ Persi в разделе «{permission}».",
+  "Check lock screen support in the installed app.":
+    "Проверьте поддержку экрана блокировки в установленном приложении.",
+  "Verify the link to {device}.": "Проверьте привязку к устройству {device}.",
+  "Always allow viewing from {device}.": "Всегда разрешайте просмотр с устройства {device}.",
+  "Always allow control from {device}.": "Всегда разрешайте управление с устройства {device}.",
+  "Turn on Can unlock for {device}.":
+    "Включите разрешение на разблокировку для устройства {device}.",
+  "Lock this Mac and test unlocking from {device}.":
+    "Заблокируйте этот Mac и проверьте разблокировку с устройства {device}.",
+  "Check for Persi app updates.": "Проверьте обновления приложения Persi.",
+  "Check for Persi service updates.": "Проверьте обновления службы Persi.",
+  "Keep this Mac plugged in.": "Не отключайте этот Mac от электросети.",
+  "Prevent automatic sleep on AC power.":
+    "Отключите автоматический переход в режим сна при питании от сети.",
+  "Plan for local sign-in after a FileVault restart.":
+    "При включённом FileVault после перезапуска войдите в систему на самом Mac.",
+  "Check when macOS updates can restart this Mac.":
+    "Уточните, когда обновления macOS могут перезапустить этот Mac.",
+  "Require a password immediately after locking.": "Включите запрос пароля сразу после блокировки.",
+  "Up to date": "Актуально",
+  Held: "Приостановлено",
+  Failed: "Ошибка",
+  "Waiting for quiet": "Ожидание простоя",
+  Unknown: "Неизвестно",
+  Pass: "В порядке",
+  Review: "Проверить",
+  "Ready while away": "Готовность к отъезду",
+  "Remote unlock from {device} works until {date}":
+    "Удалённая разблокировка с устройства {device} доступна до {date}",
+  "On this Mac: {step}": "На этом Mac: {step}",
+  "Since {date}": "С {date}",
+  "Last unlocked {date}": "Последняя разблокировка: {date}",
+  "Until {date}": "До {date}",
+  "Allowing control with this box unchecked removes any previous permission to unlock this Mac.":
+    "Если разрешить управление без этого флажка, прежнее разрешение на разблокировку этого Mac будет отменено.",
+  "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
+    "Persi не удалось сохранить разрешение на разблокировку. Проверьте устройство в настройках общего доступа к экрану.",
+  "Last checked {date}": "Последняя проверка {date}",
   "common.sentenceSpace": " ",
   "settings.language.title": "Язык",
   "settings.language.description":
-    "Язык SpecWithCode на этом устройстве. Некоторые экраны пока на английском.",
+    "Язык Persi на этом устройстве. Некоторые экраны пока на английском.",
   "settings.language.system": "Системный ({language})",
 
-  "wizard.title": "Настройка SpecWithCode",
+  "wizard.title": "Настройка Persi",
   "wizard.stage.connect": "Компьютеры",
   "wizard.stage.agents": "Агенты",
   "wizard.stage.access": "Доступ",
@@ -39,7 +117,7 @@ export const ru: Messages = {
   "wizard.connection.connecting": "Подключение…",
   "wizard.connection.addComputer": "Добавить компьютер",
   "wizard.connection.telemetry":
-    "Телеметрия использования по умолчанию выключена. SpecWithCode не отправляет данные об использовании, пока вы не включите это в окружении сервера.",
+    "Телеметрия использования по умолчанию выключена. Persi не отправляет данные об использовании, пока вы не включите это в окружении сервера.",
   "wizard.connect.loadingSignIn": "Загрузка входа…",
   "wizard.connect.signIn": "Войти",
   "wizard.connect.loadingComputers": "Загрузка компьютеров…",
@@ -47,7 +125,7 @@ export const ru: Messages = {
   "wizard.connect.runThis":
     "Выполните эту команду на каждом компьютере, который хотите подключить. Компьютер станет доступен с других ваших устройств без Tailscale и проброса портов.",
   "wizard.connect.keepRunning":
-    "Не закрывайте SpecWithCode. Выберите выше компьютеры, которые хотите настроить.",
+    "Не закрывайте Persi. Выберите выше компьютеры, которые хотите настроить.",
 
   "wizard.pairing.failed": "Не удалось выполнить сопряжение.",
   "wizard.pairing.label": "Ссылка для сопряжения",
@@ -56,7 +134,7 @@ export const ru: Messages = {
   "wizard.pairing.pair": "Подключить",
   "wizard.pairing.runThis": "Выполните эту команду на компьютере с вашим кодом.",
   "wizard.pairing.startFirst":
-    "Сначала запустите SpecWithCode или выполните {serve}. Добавьте {tailscale}, чтобы использовать свою сеть Tailscale.",
+    "Сначала запустите Persi или выполните {serve}. Добавьте {tailscale}, чтобы использовать свою сеть Tailscale.",
 
   "wizard.agents.title": "Подключите агентов",
   "wizard.agents.description":
@@ -140,7 +218,7 @@ export const ru: Messages = {
   "wizard.access.keepSupervised": "Оставить под присмотром",
   "wizard.access.keepCurrent": "Оставить текущий доступ",
   "wizard.access.saving": "Сохранение…",
-  "wizard.access.askedOnce": "Спрашиваем один раз. Изменить можно в Настройки > Общие.",
+  "wizard.access.askedOnce": "Спрашиваем один раз. Изменить можно в Настройки > Проекты > Треды.",
   "wizard.access.saveFailed":
     "Полный доступ не сохранён. Проверьте подключение и попробуйте ещё раз.",
   "wizard.access.calloutTitle": "Рекомендуем: полный доступ",
@@ -154,17 +232,17 @@ export const ru: Messages = {
   "wizard.access.close": "Закрыть",
   "wizard.access.onTitle": "Полный доступ включён",
   "wizard.access.onDescription":
-    "Для этого чата и новых чатов. Изменить можно в поле сообщения или в Настройки > Общие.",
+    "Для этого чата и новых чатов. Изменить можно в поле сообщения или в Настройки > Проекты > Треды.",
   "wizard.access.undo": "Отменить",
-  "wizard.access.undoFailed": "Не удалось отменить. Измените это в Настройки > Общие.",
+  "wizard.access.undoFailed": "Не удалось отменить. Измените это в Настройки > Проекты > Треды.",
 
   "update.downloadFailed": "Не удалось скачать обновление",
   "update.startFailed": "Не удалось начать загрузку обновления",
   "update.unexpected": "Произошла непредвиденная ошибка.",
   "update.downloaded": "Обновление скачано",
-  "update.quitReopen": "Закройте и снова откройте SpecWithCode, чтобы установить его.",
-  "update.productVersion": "SpecWithCode {version}",
-  "update.productNewer": "новая версия SpecWithCode",
+  "update.quitReopen": "Закройте и снова откройте Persi, чтобы установить его.",
+  "update.productVersion": "Persi {version}",
+  "update.productNewer": "новая версия Persi",
   "update.available": "Доступно обновление: {product}. Обновитесь перед настройкой.",
   "update.downloading": "Загрузка обновления…",
   "update.downloadingPercent": "Загрузка обновления ({percent}%)…",
@@ -199,12 +277,14 @@ export const ru: Messages = {
   "limit.sentenceJoin": ". ",
   "limit.reset.unavailable": "Время сброса неизвестно",
   "limit.reset.in": "Сброс через {duration} ({clock})",
+  "limit.reset.monthlyEstimate": "Ожидаемый ежемесячный сброс {clock}",
   "limit.reset.at": "Сброс в {clock}",
   "limit.next.waiting": "Сброс скоро, поэтому тред подождёт и продолжит здесь, а не переключится.",
   "limit.next.resumingNow": "Лимит сброшен, продолжаем здесь.",
-  "limit.next.continuesAtReset": "Тред продолжит сам после сброса.",
+  "limit.next.continuesAtReset":
+    "Тред продолжит сам после сброса или раньше, если лимит освободится раньше.",
   "limit.next.continuingNow": "Лимит сброшен, продолжаем.",
-  "limit.next.byRule": "Продолжаем на {label} по правилу проекта.",
+  "limit.next.byRule": "Проект попробует {label}, если этот вариант доступен.",
   "limit.title.credits": "Кредиты API закончились",
   "limit.title.included": "Достигнут лимит включённого использования",
   "limit.title.usage": "Достигнут лимит использования",
@@ -215,7 +295,7 @@ export const ru: Messages = {
   "limit.error.recovery": "Не удалось изменить восстановление после лимита.",
   "limit.error.project": "Не удалось изменить настройку проекта.",
   "limit.auto.savedHint":
-    "Сохранено для этого треда. SpecWithCode сам продолжит остановленный ход, даже после перезапуска.",
+    "Сохранено для этого треда. Persi сам продолжит остановленный ход, даже после перезапуска.",
   "limit.auto.whenUsage": "Продолжить автоматически, когда появится лимит",
   "limit.auto.whenReset": "Продолжить автоматически после сброса лимита",
   "limit.saving": "Сохранение...",
@@ -223,9 +303,9 @@ export const ru: Messages = {
   "limit.project.hint": "Также продолжает треды этого проекта, которые уже ждут сброса лимита.",
   "limit.project.label": "Автоматически продолжать треды проекта после сброса лимитов",
   "limit.noReset.withHandoffs":
-    "Провайдер не сообщил, когда сбросится лимит, поэтому тред не может продолжить сам. Переключитесь на другую модель или компьютер сейчас или отправьте сообщение после сброса.",
+    "Провайдер не сообщил, когда сбросится лимит. При включённом автопродолжении тред сам повторит попытку несколько раз, а также сразу после повторного входа в его аккаунт. Переключитесь на другую модель или компьютер сейчас или отправьте сообщение после сброса.",
   "limit.noReset":
-    "Провайдер не сообщил, когда сбросится лимит, поэтому тред не может продолжить сам. Отправьте сообщение после сброса.",
+    "Провайдер не сообщил, когда сбросится лимит. При включённом автопродолжении тред сам повторит попытку несколько раз, а также сразу после повторного входа в его аккаунт. Отправьте сообщение после сброса.",
   "limit.orElsewhere": "Или переключитесь на другую модель или компьютер сейчас:",
   "limit.insteadOfWaiting": "Переключиться на другую модель или компьютер, не дожидаясь сброса:",
   "limit.fallback.hint":
@@ -234,6 +314,7 @@ export const ru: Messages = {
   "limit.otherModelsAria": "Другие резервные модели",
   "limit.otherModels": "Другие модели",
   "limit.chooseModel": "Выбрать модель",
+  "limit.chooseAnyModel": "Выбрать любую модель…",
   "limit.device.hint":
     "Начать тред на {label} ({model}) с кратким изложением этого разговора. Изменения, не отправленные с этого устройства, не переносятся.",
   "limit.device.fresh": "Начать заново на {label} (только краткое изложение)",
@@ -253,7 +334,8 @@ export const ru: Messages = {
   "limit.check.unverified":
     "Не удалось проверить разрешение на обычное использование. Тред остаётся остановленным.",
   "limit.approaching.title": "У {provider} осталось {percent}% лимита",
-  "limit.approaching.question": "Переключить тред на {label}, пока лимит не остановил ход?",
+  "limit.approaching.question":
+    "Ходы продолжаются на {provider}, пока он не откажет. Тогда можно закончить на той же модели после сброса или переключиться на {label} сейчас.",
   "limit.approaching.switch": "Переключить на {label}",
   "limit.approaching.notNow": "Не сейчас",
   "limit.preswitch.blocked":
@@ -316,7 +398,7 @@ export const ru: Messages = {
   },
   "fallback.noProviders": "На этом компьютере пока нет провайдеров.",
   "fallback.footnote":
-    "Исключённая модель не участвует ни в одном автоматическом переключении ни у одного провайдера; выбрать её вручную всё равно можно. Новые модели разрешены, пока вы их не исключите. Здесь показан только тот доступ, который видит SpecWithCode: минуты GitHub Actions, подписка X или стартовые кредиты не дают доступа к моделям, если ни один из этих провайдеров не подключён с ними.",
+    "Исключённая модель не участвует ни в одном автоматическом переключении ни у одного провайдера; выбрать её вручную всё равно можно. Новые модели разрешены, пока вы их не исключите. Здесь показан только тот доступ, который видит Persi: минуты GitHub Actions, подписка X или стартовые кредиты не дают доступа к моделям, если ни один из этих провайдеров не подключён с ними.",
   "fallback.summary.models": {
     one: "{count} модель",
     few: "{count} модели",
@@ -349,7 +431,7 @@ export const ru: Messages = {
     "Оставьте список пустым, чтобы следовать уровням моделей; список здесь заменяет их при лимитах.",
   "limitSettings.order.descriptionWaits": "Если ни у одной нет лимита, тред ждёт.",
   "limitSettings.order.descriptionAny":
-    "После них SpecWithCode пробует любого другого готового провайдера.",
+    "После них Persi пробует любого другого готового провайдера.",
   "limitSettings.order.statusTiers": "По уровням моделей",
   "limitSettings.order.statusAny": "Любой готовый провайдер",
   "limitSettings.order.addModel": "Добавить модель",
@@ -384,7 +466,7 @@ export const ru: Messages = {
     "Когда ход останавливается на лимите и свежие данные подтверждают, что лимит исчерпан, использовать один из запасных сбросов аккаунта (их дают Claude и Codex) и продолжить на том же провайдере до любой замены. Не больше одного за окно лимита и никогда при имитации лимитов.",
   "limitSettings.spend.title": "Сначала тратить кредиты Codex",
   "limitSettings.spend.description":
-    "Когда ход Codex останавливается на лимите плана, а на аккаунте есть оплаченные кредиты, продолжить ход на кредитах до любой замены. SpecWithCode никогда не покупает кредиты и не меняет автопополнение.",
+    "Когда ход Codex останавливается на лимите плана, а на аккаунте есть оплаченные кредиты, продолжить ход на кредитах до любой замены. Persi никогда не покупает кредиты и не меняет автопополнение.",
   "limitSettings.api.title": "Сначала использовать кредиты API",
   "limitSettings.api.description":
     "Когда ход по подписке Claude останавливается на лимите и новые данные это подтверждают, продолжить ход на той же модели в экземпляре Claude, оплачиваемом кредитами Anthropic API (по собственному ключу API или через вход в Claude Console), до любой замены. При нескольких аккаунтах API ход, отклонённый одним из-за нехватки кредитов, переходит к следующему. Тред возвращается на подписку после сброса лимита или сразу после выключения этой настройки. Никогда при имитации лимитов. Без этой настройки баннер лимита всё равно предлагает каждый аккаунт кнопкой.",
@@ -409,9 +491,9 @@ export const ru: Messages = {
   "limitSettings.spend.confirm": "Тратить кредиты",
   "limitSettings.api.confirmTitle": "Автоматически использовать кредиты Claude API?",
   "limitSettings.api.confirmProject":
-    "Ходы в этом проекте, остановленные на подтверждённом лимите подписки Claude, будут без вопросов продолжаться в вашем экземпляре Claude с ключом API, переходя к следующему аккаунту API, если у одного закончатся кредиты, и тред останется там до сброса лимита. Каждый ход там и каждый тред, запущенный оттуда, оплачивается организацией API этого ключа по тарифам API. SpecWithCode не может видеть или ограничивать этот баланс; задайте лимит расходов в Claude Console.",
+    "Ходы в этом проекте, остановленные на подтверждённом лимите подписки Claude, будут без вопросов продолжаться в вашем экземпляре Claude с ключом API, переходя к следующему аккаунту API, если у одного закончатся кредиты, и тред останется там до сброса лимита. Каждый ход там и каждый тред, запущенный оттуда, оплачивается организацией API этого ключа по тарифам API. Persi не может видеть или ограничивать этот баланс; задайте лимит расходов в Claude Console.",
   "limitSettings.api.confirmGlobal":
-    "Ходы, остановленные на подтверждённом лимите подписки Claude, будут без вопросов продолжаться в вашем экземпляре Claude с ключом API, переходя к следующему аккаунту API, если у одного закончатся кредиты, во всех проектах, которые это не переопределяют, и тред останется там до сброса лимита. Каждый ход там и каждый тред, запущенный оттуда, оплачивается организацией API этого ключа по тарифам API. SpecWithCode не может видеть или ограничивать этот баланс; задайте лимит расходов в Claude Console.",
+    "Ходы, остановленные на подтверждённом лимите подписки Claude, будут без вопросов продолжаться в вашем экземпляре Claude с ключом API, переходя к следующему аккаунту API, если у одного закончатся кредиты, во всех проектах, которые это не переопределяют, и тред останется там до сброса лимита. Каждый ход там и каждый тред, запущенный оттуда, оплачивается организацией API этого ключа по тарифам API. Persi не может видеть или ограничивать этот баланс; задайте лимит расходов в Claude Console.",
   "limitSettings.api.confirm": "Использовать кредиты API",
   "providerModels.count": {
     one: "{count} модель",

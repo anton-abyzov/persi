@@ -94,6 +94,7 @@ export function HandoffCopyFooter({
   onCompareAgain,
   error,
   busy,
+  replanning = false,
   working,
   pending,
   copy,
@@ -138,6 +139,8 @@ export function HandoffCopyFooter({
   readonly onCompareAgain?: () => void;
   readonly error: string | null;
   readonly busy: boolean;
+  /** Review compares again after a Clone or Skip change; the review stays on screen. */
+  readonly replanning?: boolean;
   readonly working: boolean;
   readonly pending: PendingCopy | null;
   readonly copy: FolderCopyStatus | null;
@@ -192,8 +195,11 @@ export function HandoffCopyFooter({
   const blockers = [
     ...(busy ? ["Wait for the current check to finish."] : []),
     ...(sourceChanged ? [tx("The source changed. Compare again.")] : []),
-    ...(copy?.disk ? ["The destination needs more disk space before copying."] : []),
   ];
+  // A past shortage informs but never blocks: approving measures the space again.
+  const diskNote = copy?.disk
+    ? " The last try needed more disk space here; free some, and copying checks again."
+    : "";
   const decisions = copy?.totals?.decisionsNeeded;
   const choicesReason =
     decisions === undefined
@@ -223,9 +229,10 @@ export function HandoffCopyFooter({
       {stage === "scanning" && (
         <StopCopyButton disabled={false} move={mode === "copy-and-move"} onStop={onCancelMeasure} />
       )}
-      {(stage === "scanning" || stage === "planning" || stage === "copying") && (
-        <RunInBackgroundButton />
-      )}
+      {(stage === "scanning" ||
+        stage === "planning" ||
+        stage === "copying" ||
+        (stage === "preview" && replanning)) && <RunInBackgroundButton />}
       {stage === "setup" &&
         (pending ? (
           <Button disabled={busy} onClick={() => onResume(pending)}>
@@ -256,6 +263,7 @@ export function HandoffCopyFooter({
             className="order-first basis-full text-sm text-muted-foreground"
           >
             {availability}
+            {diskNote}
             {replaced &&
               choicesReason &&
               !replaceBlocked &&

@@ -1,3 +1,4 @@
+import { accountMaskNumbers } from "@specweave-studio/shared/maskEmail";
 /**
  * Subscription limits per machine. Every host runs its own CLIs with its own
  * sign-ins, so Claude on m4 and Claude on M3 can be different accounts with
@@ -58,11 +59,19 @@ export interface HostProviderRow {
   readonly key: string;
   /** The native instance behind the row; absent on readings saved before it was kept. */
   readonly instanceId?: string;
+  /** Raw instance name. Older saved readings only have the presentation label. */
+  readonly displayName?: string | null;
   readonly driver: ServerProvider["driver"];
+  /**
+   * The open-model preset (`deepseek`) a Claude Code instance was made from, so
+   * the row draws and names the vendor. Absent on readings saved before it was kept.
+   */
+  readonly openModelPreset?: string | undefined;
   readonly label: string;
   readonly iconUrl: string | undefined;
   /** Who is signed in: the email when reported, otherwise the instance name. */
   readonly identity: string | null;
+  readonly maskNumber?: number | undefined;
   readonly plan: string | null;
   /** Labels of the other hosts signed in to this same account. */
   readonly sharedWith: readonly string[];
@@ -257,16 +266,22 @@ function peakOf(windows: readonly HostLimitWindow[]): number | null {
  * reports no limits still gets a row with its reason, so a missing Copilot
  * reads as "reports no limits" rather than as absent.
  */
+/** A provider's name when its instance has none; gets the instance so a registry agent names itself. */
+export type HostDriverLabel = (
+  driver: ServerProvider["driver"],
+  provider?: { readonly displayName?: string | undefined; readonly iconUrl?: string | undefined },
+) => string;
+
 function providerRows(
   providers: readonly ServerProvider[],
-  driverLabel: (driver: ServerProvider["driver"]) => string,
+  driverLabel: HostDriverLabel,
   now: number,
 ): HostProviderRow[] {
   return providers
     .filter((provider) => provider.enabled && provider.installed && isProviderAvailable(provider))
     .map((provider): HostProviderRow => {
       const limits = provider.usageLimits;
-      const label = provider.displayName?.trim() || driverLabel(provider.driver);
+      const label = provider.displayName?.trim() || driverLabel(provider.driver, provider);
       const notice =
         limits === undefined
           ? missingLimitsNotice(provider)
@@ -276,12 +291,18 @@ function providerRows(
       // A failed probe keeps its last good bars, as the Limits page does.
       const windows = limits && notice === null ? windowsOf(limits, now) : [];
       const email = provider.auth.email;
+      const preset = provider.openModelPreset;
       return {
-        key:
-          limitAccountKey(provider.driver, email, limits) ??
-          `instance:${provider.driver}:${provider.instanceId}`,
+        // An open-model instance is its own account: it never shares a quota with a
+        // Claude sign-in that happens to report the same email.
+        key: preset
+          ? `instance:${preset}:${provider.instanceId}`
+          : (limitAccountKey(provider.driver, email, limits) ??
+            `instance:${provider.driver}:${provider.instanceId}`),
         instanceId: provider.instanceId,
         driver: provider.driver,
+        ...(preset ? { openModelPreset: preset } : {}),
+        displayName: provider.displayName?.trim() || null,
         label,
         iconUrl: provider.iconUrl,
         identity: email?.trim() || null,
@@ -322,7 +343,7 @@ export function collectHostLimitBlocks(
   options: {
     readonly projectEnvironmentId: EnvironmentId | null;
     readonly saved: ReadonlyMap<EnvironmentId, SavedHostReading>;
-    readonly driverLabel: (driver: ServerProvider["driver"]) => string;
+    readonly driverLabel: HostDriverLabel;
     /** The display name for a host: its nickname when the user set one. */
     readonly machineName?: (environmentId: EnvironmentId, hostLabel: string) => string;
     readonly now: number;
@@ -377,6 +398,9 @@ export function collectHostLimitBlocks(
       providers,
     });
   }
+  const numbers = accountMaskNumbers(
+    blocks.flatMap((block) => block.providers.map((row) => row.identity)),
+  );
   const hostsByAccount = new Map<string, Set<string>>();
   for (const block of blocks) {
     for (const row of block.providers) {
@@ -392,6 +416,7 @@ export function collectHostLimitBlocks(
       ...block,
       providers: block.providers.map((row) => ({
         ...row,
+        maskNumber: numbers.get(row.identity?.trim().toLowerCase() ?? ""),
         sharedWith: [...(hostsByAccount.get(row.key) ?? [])]
           .filter((label) => label !== block.label)
           .sort(),

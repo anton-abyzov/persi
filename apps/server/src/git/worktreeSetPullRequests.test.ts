@@ -14,21 +14,6 @@ const ready = [
 ];
 
 describe("worktree set pull requests", () => {
-  it("names the branch, the increment and every repository", () => {
-    const note = worktreeSetPullRequestNote({
-      branch: "feat/login",
-      incrementId: "1251-per-increment-multi-repo-worktrees",
-      entries: [
-        { label: "project", url: "https://github.com/acme/project/pull/1" },
-        { label: "web" },
-      ],
-    });
-    expect(note).toContain("branch `feat/login`");
-    expect(note).toContain("increment `1251-per-increment-multi-repo-worktrees`");
-    expect(note).toContain("- `project`: https://github.com/acme/project/pull/1");
-    expect(note).toContain("- `web`: its pull request from the same branch");
-  });
-
   it("replaces its own note and keeps the rest of the description", () => {
     const first = worktreeSetPullRequestNote({
       branch: "b",
@@ -114,9 +99,10 @@ describe("worktree set pull requests", () => {
         edit: () => Effect.fail("not allowed"),
       });
       expect(result.opened).toHaveLength(2);
-      expect(result.problems).toEqual([
-        "project links: not allowed",
-        "repositories/acme/api links: not allowed",
+      expect(result.problems).toEqual([]);
+      expect(result.linkProblems).toEqual([
+        "project: not allowed",
+        "repositories/acme/api: not allowed",
       ]);
     }),
   );

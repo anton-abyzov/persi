@@ -41,7 +41,9 @@ describe("release-windows-linux.yml retry job", () => {
     expect(names.at(-1)).toBe("retry");
     // Every build job, not the macOS checksums signature: a signature that failed is redone by the
     // next daily run (mac-sums-signature), never by building the version again.
-    expect(retry?.needs).toEqual(names.filter((name) => name !== "retry" && name !== "mac-sums-signature"));
+    expect(retry?.needs).toEqual(
+      names.filter((name) => name !== "retry" && name !== "mac-sums-signature"),
+    );
     // A job that ran into its timeout ends cancelled and failure() does not see it. cancelled()
     // is the run a person cancelled.
     expect(retry?.if).toBe(
@@ -200,7 +202,7 @@ exit "$FAKE_STATE_FEED"
       expect(result.calls).toContain("--event workflow_dispatch");
       expect(result.calls).toContain("gh api repos/owner/repo/releases/tags/v1.0.304 ");
       expect(result.calls).toContain(
-        "node release-windows-linux.ts release-state --version 1.0.304 --repo owner/repo\n",
+        "node release-windows-linux.ts release-state --version 1.0.304 --repo owner/repo --allow-prerelease\n",
       );
     });
 
@@ -334,7 +336,7 @@ exit "$FAKE_STATE_FEED"
       expect(partial).toMatchObject({ status: 4, dispatched: 0 });
       // The helper printed the replace repair; a plain dispatch would be refused.
       expect(partial.output).not.toContain("was not started again");
-      const both = { RELEASE_REPOSITORIES: "owner/repo anton-abyzov/specwithcode" };
+      const both = { RELEASE_REPOSITORIES: "owner/repo anton-abyzov/persi" };
       expect(outcome({ ...both })).toEqual({ status: 0, dispatched: 1 });
       expect(outcome({ ...both, FAKE_STATE: "0", FAKE_STATE_FEED: "0" })).toEqual({
         status: 0,

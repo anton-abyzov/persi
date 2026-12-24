@@ -21,8 +21,9 @@ object ShellSnapshotSerializer : ObjectSerializer<ShellSnapshot>("ShellSnapshot"
     override fun JsonReader.read() = ShellSnapshot(
         schemaVersion = optInt("schemaVersion") ?: 1,
         snapshotSequence = int("snapshotSequence"),
-        threads = list("threads"),
-        archivedThreads = list("archivedThreads"),
+        // One thread this build cannot read must not empty the whole machine's list.
+        threads = lossyList("threads"),
+        archivedThreads = lossyList("archivedThreads"),
         projects = list("projects"),
     )
 
@@ -34,6 +35,13 @@ object ShellSnapshotSerializer : ObjectSerializer<ShellSnapshot>("ShellSnapshot"
         put("projects", value.projects)
     }
 }
+
+/** `orchestration.getArchivedShellSnapshot`: the archived threads the live shell leaves out. */
+@Serializable
+data class ArchivedShellSnapshot(
+    val snapshotSequence: Int = 0,
+    val threads: List<ThreadShell> = emptyList(),
+)
 
 /** One value of the `orchestration.subscribeShell` stream. */
 @Serializable(with = ShellStreamItemSerializer::class)

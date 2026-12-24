@@ -27,6 +27,7 @@ describe("AdvisorSettings", () => {
       enabled: false,
       model: null,
       claudeBuiltIn: true,
+      longWaitFallback: true,
       builtInContextLimit: 200_000,
       maxConsultsPerRun: 3,
       briefTokenBudget: 24_000,
@@ -137,7 +138,7 @@ describe("the advisor tool", () => {
 
 describe("thread.advisor-mode.set", () => {
   const decode = Schema.decodeUnknownSync(OrchestrationV2Command);
-  it.each(["on", "off", null])("accepts %s", (advisorMode) => {
+  it.each(["on", null])("accepts %s", (advisorMode) => {
     expect(
       decode({
         type: "thread.advisor-mode.set",

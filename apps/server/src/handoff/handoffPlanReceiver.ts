@@ -2,13 +2,15 @@
  * The receiving side of a hand off plan: what this machine answers when another
  * asks what it would run a thread on, before anything is copied here.
  */
-import type {
-  HandoffModeErrorCode,
-  ModelSelection,
-  Project,
-  ProjectId,
-  ServerProvider,
+import {
+  complexFallsBackToDaily,
+  type HandoffModeErrorCode,
+  type ModelSelection,
+  type Project,
+  type ProjectId,
+  type ServerProvider,
 } from "@specweave-studio/contracts";
+import { dailyForComplexWork } from "@specweave-studio/shared/dailyContinuation";
 import { launchTrackLanes, TRACK_LANES } from "@specweave-studio/shared/modelTracks";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import * as DateTime from "effect/DateTime";
@@ -18,7 +20,7 @@ import { accountInGrant } from "../fleet/workGrantPolicy.ts";
 import type * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import { trackStartCapabilityFailure } from "../orchestration-v2/limitHandoffTrack.ts";
-import { providerUsageSummary } from "../usage/providerUsageSummary.ts";
+import { legacyAccountFingerprint, providerUsageSummary } from "../usage/providerUsageSummary.ts";
 import {
   confirmTarget,
   type PeerCheckRequest,
@@ -155,6 +157,7 @@ export const makePeerCheck =
       const signIns = list.map((provider) => ({
         provider: toPreflightProvider(provider),
         usage: providerUsageSummary(provider, nowMs),
+        legacyAccountFingerprint: legacyAccountFingerprint(provider),
       }));
       const current = yield* document;
       const results = yield* Effect.forEach(request.threads, (thread) =>
@@ -169,17 +172,29 @@ export const makePeerCheck =
           // Null says this copy of the project has no such track, and then it is no
           // target for a thread on one. The Review list is the reviewer's own, so
           // the named reviewer is what is checked.
-          const trackEntries =
+          const lanes =
             resolved === null || thread.track === null || resolved.threadModelMode !== "tracks"
+              ? null
+              : launchTrackLanes(resolved.modelLanes, list, resolved.defaultModelProviders, nowMs);
+          // A Complex thread runs on the track's real entries. This machine's
+          // Daily entries that take complex work count only when the source
+          // allows it, this machine's own switch is on and it has no Complex
+          // entry; never an open-route or held source (1934).
+          const dailyFallback =
+            thread.track === "complex" &&
+            thread.allowDailyFallback === true &&
+            resolved !== null &&
+            lanes !== null &&
+            lanes.complex.length === 0 &&
+            complexFallsBackToDaily(resolved.modelLanes);
+          const trackEntries =
+            lanes === null || thread.track === null
               ? null
               : thread.track === "review"
                 ? [thread.modelSelection]
-                : launchTrackLanes(
-                    resolved.modelLanes,
-                    list,
-                    resolved.defaultModelProviders,
-                    nowMs,
-                  )[TRACK_LANES[thread.track]];
+                : dailyFallback
+                  ? dailyForComplexWork(lanes, list)
+                  : lanes[TRACK_LANES[thread.track]];
           const confirmed = confirmTarget({
             machineLabel: label,
             sourceLabel: request.sourceLabel,

@@ -14,7 +14,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import android.widget.Toast
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -50,19 +58,49 @@ import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
 import com.specwithcode.sync.MachineSummary
 
+/**
+ * What to do on the computer. With Persi in this build, pairing is the fallback for a computer
+ * Persi can't reach. [machineLabel] names the machine when pairing it again.
+ */
+internal fun pairingInstructions(connect: Boolean, machineLabel: String?): String {
+    val steps = if (connect) {
+        "open Persi, go to Settings > Machines and choose Pair a phone, then Use a private QR code instead. " +
+            "Then scan the code, copy the link, or type the address and code it shows."
+    } else {
+        "open Persi, go to Settings > Machines and choose Pair a phone. If it offers Persi first, choose Use a private QR code instead. " +
+            "Then scan the code, copy the link, or type the address and code it shows."
+    }
+    val place = "On ${machineLabel ?: "your computer"}, $steps"
+    if (!connect) return place
+    return "This is the fallback for a computer you can't reach with Persi. Your phone must reach it on the same network or over Tailscale. $place"
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PairingScreen(
     viewModel: PairingViewModel,
+    /** The machine's full label when pairing it again. */
     pairingAgain: String?,
     isSample: Boolean,
     onExitSample: () -> Unit,
     onBack: () -> Unit,
     onPaired: (MachineSummary) -> Unit,
+    /** Persi is set up in this build: pairing is the fallback. */
+    connect: Boolean = false,
 ) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     var scanning by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(ui.paired) { ui.paired?.let(onPaired) }
+    val context = LocalContext.current
+    LaunchedEffect(ui.paired) {
+        ui.paired?.let { machine ->
+            Toast.makeText(context, "Paired with ${machine.label}", Toast.LENGTH_SHORT).show()
+            onPaired(machine)
+        }
+    }
+    @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
+    // Paste shows only while the clipboard holds text, so it is never a dead control.
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val canPaste = remember(ui.link, lifecycle) { clipboard.hasText() }
     Scaffold(
         containerColor = Weave.colors.canvas,
         topBar = {
@@ -71,7 +109,7 @@ fun PairingScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                 },
-                title = { Text(if (pairingAgain == null) "Pair a computer" else "Pair again") },
+                title = { Text(if (pairingAgain == null) "Pair a machine" else "Pair again") },
             )
         },
     ) { padding ->
@@ -86,8 +124,7 @@ fun PairingScreen(
             verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s4),
         ) {
             Text(
-                "On ${pairingAgain ?: "your computer"}, open SpecWithCode, go to Settings > Machines and choose Pair a phone. " +
-                    "Then scan the code, copy the link, or type the address and code it shows.",
+                pairingInstructions(connect, pairingAgain),
                 style = MaterialTheme.typography.bodyMedium,
                 color = Weave.colors.muted,
             )
@@ -128,6 +165,25 @@ fun PairingScreen(
                     enabled = !ui.connecting,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
                     keyboardActions = KeyboardActions(onGo = { viewModel.connect() }),
+                    trailingIcon = when {
+                        ui.link.isNotEmpty() -> {
+                            {
+                                IconButton(onClick = { viewModel.setLink("") }, enabled = !ui.connecting, modifier = Modifier.testTag("pairing.link.clear")) {
+                                    Icon(Icons.Filled.Cancel, contentDescription = "Clear link", tint = Weave.colors.muted)
+                                }
+                            }
+                        }
+                        canPaste -> {
+                            {
+                                TextButton(
+                                    onClick = { clipboard.getText()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let(viewModel::setLink) },
+                                    enabled = !ui.connecting,
+                                    modifier = Modifier.padding(end = WeaveSpacing.s1).testTag("pairing.link.paste"),
+                                ) { Text("Paste") }
+                            }
+                        }
+                        else -> null
+                    },
                     modifier = Modifier.fillMaxWidth().testTag("pairing.link"),
                 )
                 PairingMode.Manual -> {

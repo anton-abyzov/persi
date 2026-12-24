@@ -27,7 +27,7 @@ public struct ThreadRef: Hashable, Sendable, Codable {
   }
 }
 
-/// Where a message goes. Percy and projects talk to their coordinator.
+/// Where a message goes. Persi and projects talk to their coordinator.
 public enum ChatTarget: Hashable, Sendable, Codable {
   case aide(ProjectRef)
   case project(ProjectRef)
@@ -66,6 +66,8 @@ public struct MachineSummary: Identifiable, Hashable, Sendable {
   public var label: String
   /// The user's nickname for it, else its short name: what rows and notices show.
   public var displayName: String
+  /// The color it is told apart by, the same on every device.
+  public var color: MachineColor? = nil
   public var status: MachineStatus
   /// e.g. "macOS · arm64"
   public var platform: String?
@@ -77,11 +79,11 @@ public struct MachineSummary: Identifiable, Hashable, Sendable {
   /// Online, but the machine's projects and threads are not live right now:
   /// the app is catching up or subscribing again after a failed stream.
   public var isStale: Bool
-  /// Reached through SpecWithCode Connect, the signed-in account.
+  /// Reached through Persi Connect, the signed-in account.
   public var viaConnect: Bool
   /// The account signed out; signing in again reconnects it.
   public var needsSignIn: Bool
-  /// When SpecWithCode Connect last checked an offline computer.
+  /// When Persi Connect last checked an offline computer.
   public var checkedAt: Date?
   /// Paired with a link or QR code, so it has a pairing that expires.
   public var hasDirectPairing: Bool
@@ -91,6 +93,9 @@ public struct MachineSummary: Identifiable, Hashable, Sendable {
   /// back to the front is still inside the connecting grace (3 seconds), so
   /// it reads "Connecting" instead of offline. A failed attempt ends it at once.
   public var isSettling: Bool = false
+  /// When its thread list last finished catching up over a live connection;
+  /// nil while offline or before the first catch-up.
+  public var caughtUpAt: Date? = nil
   /// The computer is refusing sign-ins from this network for a while after
   /// too many failed attempts, usually from another device on the same Wi-Fi.
   public var isRefusingSignIns: Bool = false
@@ -145,13 +150,21 @@ public struct ProjectSummary: Identifiable, Hashable, Sendable {
   public var machineOnline: Bool
   /// The machine is still on its first attempt; see `MachineSummary.isSettling`.
   public var machineSettling: Bool = false
+  /// Persi's seat only: its machine is not connected and the attempt that
+  /// would say whether it is reachable has not ended. True through the
+  /// connecting grace and after it, and all the time the app is in the
+  /// background. The seat is kept until then (1989).
+  public var machineAwaiting: Bool = false
   public var isPinned: Bool
   public var paused: Bool
   public var archived: Bool
   /// Made by a check or agent for itself; listed under "Automated", apart from the person's projects.
   public var isAutomated: Bool
-  /// Threads of this project that are working right now.
+  /// Threads of this project the desktop calls working, as its sidebar
+  /// counts them: the row's spinner and "N working".
   public var workingCount: Int
+  /// Threads of this project the desktop calls waiting: "N waiting".
+  public var waitingCount: Int = 0
   public var hasUnread: Bool
   /// Each machine's copy of a project linked across machines, coordinator
   /// first. Empty for a project on one machine.
@@ -164,6 +177,11 @@ public struct ProjectSummary: Identifiable, Hashable, Sendable {
   public var coordinatorElsewhereId: String?
   /// The linked project its copies share; nil for an unlinked project.
   public var logicalProjectId: String?
+  /// Navigation hints only. A matching remote never makes two projects members.
+  public var repositoryPlaces: [ProjectRef: String] = [:]
+  /// An assistant that is not part of the linked Persi listed beside it, so
+  /// its row says which machine it is on.
+  public var aideNotJoined = false
 
   public init(ref: ProjectRef, title: String, icon: ProjectIcon = .none, kind: ProjectKind = .code, machineLabel: String, machineOnline: Bool, isPinned: Bool = false, paused: Bool = false, archived: Bool = false, isAutomated: Bool = false, workingCount: Int = 0, hasUnread: Bool = false, members: [ProjectMember] = []) {
     self.ref = ref
@@ -195,11 +213,15 @@ public struct ProjectSummary: Identifiable, Hashable, Sendable {
 public struct ProjectMember: Identifiable, Hashable, Sendable {
   public var id: ProjectRef { ref }
   public let ref: ProjectRef
+  /// Only the linked roster names this copy. Its shell has never loaded.
+  public var isUnreached = false
   /// The machine's nickname.
   public var machineLabel: String
   public var machineOnline: Bool
   /// The machine is still on its first attempt; see `MachineSummary.isSettling`.
   public var machineSettling: Bool = false
+  /// A seat of Persi only; see `ProjectSummary.machineAwaiting`.
+  public var machineAwaiting: Bool = false
   /// When the phone last had the machine connected.
   public var lastSeenAt: Date?
   /// This copy's coordinator is the project's active coordinator.
@@ -245,6 +267,8 @@ public struct ThreadSummary: Identifiable, Hashable, Sendable {
   public var activity: ThreadActivity
   /// Latest status line or message preview.
   public var preview: String?
+  /// When the step `preview` names ("Running a command") started; nil when it names none.
+  public var stepStartedAt: Date?
   public var updatedAt: Date
   public var activityAt: Date
   public var identity: ThreadIdentity
@@ -258,7 +282,10 @@ public struct ThreadSummary: Identifiable, Hashable, Sendable {
   /// When the current run started, for "2m" style elapsed labels.
   public var workStartedAt: Date?
   public var isPinned: Bool
-  public var isResolved: Bool
+  /// The person's own Resolve, for a row built without the engine (samples,
+  /// tests). Nothing reads it but `state`: whether a row is resolved is
+  /// `isResolved`, which follows the canonical state.
+  public var settled: Bool
   public var isUnread: Bool
   /// A coordinator started it: its project lists it, the recents leave it
   /// out, as the desktop's chats do.
@@ -284,6 +311,14 @@ public struct ThreadSummary: Identifiable, Hashable, Sendable {
   /// Where the thread lives and runs, by machine nickname, and whether its
   /// state is unknown because that machine is unreachable.
   public var placement: ThreadPlacement
+  /// The desktop's state for the thread, from `ThreadStatusEngine`. Rows
+  /// built by hand (samples, tests) leave it nil and read `state` from the
+  /// older fields instead.
+  public var canonicalState: CanonicalThreadState?
+  /// Only for a failed thread: when it failed, as the desktop's fold of old
+  /// failures dates it (`FailureTime`). Nil when nothing dates it, and it is
+  /// then never folded.
+  public var failedAt: Date?
 
   public init(ref: ThreadRef, projectRef: ProjectRef? = nil, projectTitle: String? = nil, title: String, activity: ThreadActivity, preview: String? = nil, updatedAt: Date, workStartedAt: Date? = nil, isPinned: Bool = false, isResolved: Bool = false, isUnread: Bool = false, machineLabel: String, machineOnline: Bool, planProgress: PlanProgress? = nil, placement: ThreadPlacement? = nil, activityAt: Date? = nil, identity: ThreadIdentity = .unknown, waitsOnUser: Bool = false) {
     self.ref = ref
@@ -298,7 +333,7 @@ public struct ThreadSummary: Identifiable, Hashable, Sendable {
     self.waitsOnUser = waitsOnUser
     self.workStartedAt = workStartedAt
     self.isPinned = isPinned
-    self.isResolved = isResolved
+    settled = isResolved
     self.isUnread = isUnread
     self.machineLabel = machineLabel
     self.machineOnline = machineOnline
@@ -311,6 +346,34 @@ public struct ThreadSummary: Identifiable, Hashable, Sendable {
 
   /// Its machine is unreachable and past its first attempt, so rows say offline.
   public var showsMachineOffline: Bool { !machineOnline && !machineSettling }
+
+  /// The desktop's state for the thread. Every group, count and status word reads this.
+  public var state: CanonicalThreadState { canonicalState ?? legacyState }
+
+  /// The group a project's thread list shows it under.
+  public var group: CanonicalThreadGroup { state.group }
+
+  /// Resolved exactly when the desktop says so: a settled time alone is
+  /// finished, and a request made after Resolve needs you. Every list that
+  /// hides resolved rows, and every Resolve or Reopen action, reads this.
+  public var isResolved: Bool { state == .resolved }
+
+  /// The row action for it: Reopen a resolved thread, otherwise Resolve.
+  public var resolveAction: ThreadAction { isResolved ? .unresolve : .resolve }
+
+  /// A row built without the engine, read from the older fields in the
+  /// engine's order: an unreachable machine, settlement, the person, then
+  /// the run. A resolved thread reopens only for a request made after it was
+  /// resolved, which these fields cannot tell, so resolved wins.
+  private var legacyState: CanonicalThreadState {
+    if showsMachineOffline || isUnknown { return settled ? .resolved : .unknown }
+    if settled { return .resolved }
+    if activity == .needsYou || (activity != .working && waitsOnUser) { return .needsYou }
+    if activity == .failed { return .failed }
+    if activity == .working { return .working }
+    if waitReason != nil { return .waiting }
+    return isDone ? .finished : .planned
+  }
 }
 
 public struct PlanProgress: Hashable, Sendable {
@@ -374,7 +437,7 @@ public struct TranscriptRow: Identifiable, Hashable, Sendable {
     /// The agent asks to use apps, devices, machines or folders. One answer covers them all.
     case access(AccessRequestRow)
     case subagent(title: String, child: ThreadRef?, isRunning: Bool = false)
-    case error(message: String)
+    case error(message: String, isUsageLimit: Bool = false, resetAt: String? = nil)
     case notice(text: String)
     /// A turn's folded steps: "Worked · Ran 3 commands". Tap to open them.
     case fold(label: String, summary: String?, failures: Int, expanded: Bool, running: Bool)
@@ -382,6 +445,9 @@ public struct TranscriptRow: Identifiable, Hashable, Sendable {
 
   public let id: String
   public var kind: Kind
+  var coordinatorReceipt: CoordinatorReceipt?
+  var agentAttention: String?
+  public var questions: [UserInputQuestion] = []
 
   public init(id: String, kind: Kind) {
     self.id = id
@@ -508,12 +574,19 @@ public final class ChatSession: Identifiable {
   public var rows: [TranscriptRow] = []
   /// True from the moment the first cached or live data arrives.
   public var isLoaded = false
+  var history = HistoryPosition()
+  public var historyPin: String? { history.turnStart }
+  public var historyGeneration: UUID { history.generation }
+  public var historyCursor: String? { history.cursor }
+  public internal(set) var loadingEarlier = false
+  public internal(set) var earlierError: String?
   /// Content came from the disk cache and is not live yet. Stop and queue stay disabled.
   public var isStale = false
   public var isRunning = false
   public var queuedCount = 0
-  /// The predicted next prompt: set when the latest run completed with one.
-  public var promptSuggestion: String?
+  var suggestion = ComposerSuggestion()
+  /// The completed run’s suggestion until a new message is sent.
+  public var promptSuggestion: String? { suggestion.visible }
   public var plan: PlanProgress?
   public var machineLabel: String
   public var machineOnline: Bool
@@ -523,6 +596,9 @@ public final class ChatSession: Identifiable {
   public var sendBlockedReason: String?
   /// Team rules pause this chat's machine, or it runs above a limit.
   public var teamRulesNotice: ChatTeamRulesNotice?
+  public var machineLastSeenAt: Date?
+  public var coordinatorModel: String?
+  public var canEditCoordinatorModel = false
   /// Last send error, shown inline above the composer.
   public var lastError: String?
   /// The conversation could not be loaded; `AppEngine.reload` tries again.
@@ -530,7 +606,7 @@ public final class ChatSession: Identifiable {
   /// Opening this chat may create the project's coordinator thread.
   public var startsCoordinator = true
 
-  /// The line under a thread's title. Each machine has its own Percy, so an Percy thread names the machine it runs on.
+  /// The line under a thread's title. A chat with Persi stays on the machine it was started on, so it names that machine.
   public static func threadSubtitle(_ projectTitle: String, machine: String, isPersonal: Bool) -> String {
     isPersonal && !machine.isEmpty ? "\(projectTitle) · \(machine)" : projectTitle
   }
@@ -549,6 +625,13 @@ public final class ChatSession: Identifiable {
   /// A run is in progress right now. A transcript cached mid-run is not live,
   /// so it shows as settled: no live row and no typing dots until the machine answers.
   public var showsRunning: Bool { isRunning && !isStale }
+
+  /// Nothing has been said here yet; nil while that is not known (not loaded,
+  /// or the load failed).
+  public var isEmptyConversation: Bool? {
+    if !rows.isEmpty || historyCursor != nil { return false }
+    return isLoaded && loadError == nil ? true : nil
+  }
 }
 
 // MARK: - Settings
@@ -559,7 +642,22 @@ public struct ProjectSettingsDraft: Hashable, Sendable {
   public var instructions: String
   public var paused: Bool
   public var archived: Bool
-  /// Display name of the coordinator model, read only in v1.
+  public var coordinatorChoices: [ModelChoice] = []
+  public var savedCoordinatorSelection: ModelSelection?
+  public var inheritedCoordinatorSelection: ModelSelection?
+  public var pickedCoordinatorSelection: ModelSelection?
+
+  public var selectedChoice: ModelChoice? {
+    guard let selection = coordinatorSelection else { return nil }
+    return coordinatorChoices.first { $0.matches(selection) }
+  }
+
+  public mutating func pickCoordinatorModel(_ choice: ModelChoice) {
+    guard selectedChoice?.id != choice.id else { return }
+    pickedCoordinatorSelection = (savedCoordinatorSelection ?? inheritedCoordinatorSelection).map(choice.matches) == true ? nil : choice.selection
+  }
+
+  /// Name of the saved coordinator model, including a model no longer listed.
   public var coordinatorModel: String?
   /// Optimistic-concurrency revision from the last read.
   public var revision: Int
@@ -643,9 +741,17 @@ public protocol AppEngine: AnyObject {
   func close(_ session: ChatSession)
   /// Loads an open conversation again after `loadError`.
   func reload(_ session: ChatSession)
+  func loadEarlier(_ session: ChatSession) async
   func send(_ text: String, images: [OutgoingImage], to target: ChatTarget) async throws
   /// Sends with the model and options for this message, as the desktop's composer does.
   func send(_ text: String, images: [OutgoingImage], modelSelection: ModelSelection?, to target: ChatTarget) async throws
+  /// Sends one utterance under the caller's own id: the same id again, after
+  /// an answer that never arrived, runs once on the machine.
+  func send(_ text: String, utterance id: String, to target: ChatTarget) async throws
+  /// Sends words said aloud (1886): alone with `spoken.origin` to a machine
+  /// that reports `spokenCoordinatorSend`, else with the written note. Under
+  /// the caller's id when there is one, as above.
+  func send(_ text: String, utterance id: String?, spoken: SpokenSend, to target: ChatTarget) async throws
   /// Where to fetch an attachment shown in the transcript. Nil when it cannot be shown.
   func attachmentURL(_ attachment: TranscriptAttachment, on environmentId: String) async throws -> URL?
   /// A signed URL for a file on the machine of `target`, by absolute path. Nil when it cannot be shown.
@@ -654,19 +760,31 @@ public protocol AppEngine: AnyObject {
   /// Every thread each machine holds, for resolving links. Nil to use the model's lists.
   func threadLinkMachines() -> [ThreadLinkResolver.Machine]?
   func archivedThreadLinkMachines() async -> [ThreadLinkResolver.Machine]
+  /// Threads whose messages match a finder query, from every machine that
+  /// can answer. Best effort: a machine that cannot answer adds nothing.
+  func searchThreadContent(_ query: String) async -> [ThreadContentMatch]
   /// Stops the active run and holds the queue.
   func stop(_ target: ChatTarget) async throws
+  func answerQuestions(_ answers: [String: UserInputAnswer], requestId: String, in target: ChatTarget) async throws
   func respond(to requestId: String, in target: ChatTarget, decision: ApprovalDecision) async throws
   /// Answers an access request card with `access.answerRequest`.
   func answerAccess(_ request: AccessRequestRow, in target: ChatTarget, answer: AccessAnswer) async throws
 
   func perform(_ action: ThreadAction, on thread: ThreadRef) async throws
+  func previewPersonalContinuation(_ route: PersonalContinuationRoute) async throws -> PersonalContinuationPreview
+  func sendPersonalContinuation(_ route: PersonalContinuationRoute, preview: PersonalContinuationPreview, requestId: String) async throws -> PersonalContinuationReceipt
   func handoffOptions(for thread: ThreadRef) async throws -> HandoffOptions
   func checkHandoff(_ thread: ThreadRef, destination: HandoffDestination) async throws -> HandoffCheck
   func continueThread(_ thread: ThreadRef, destination: HandoffDestination) async throws -> ThreadRef
   func incrementProgress(for target: ChatTarget) async throws -> IncrementRead
   func setupAide() async throws -> ProjectRef
+  /// Makes `seat` the machine a linked Persi opens on from this phone; nil
+  /// goes back to automatic. It moves no chat and changes no machine.
+  func chooseAideSeat(_ seat: ProjectRef?, link: String)
 
+  func coordinatorSettings(_ project: ProjectRef) -> ProjectSettingsDraft?
+  func reloadCoordinatorSettings(_ project: ProjectRef) async throws -> ProjectSettingsDraft
+  func saveCoordinatorModel(_ draft: ProjectSettingsDraft, for project: ProjectRef) async throws
   func loadProjectSettings(_ project: ProjectRef) async throws -> ProjectSettingsDraft
   func saveProjectSettings(_ draft: ProjectSettingsDraft, for project: ProjectRef) async throws
   func loadMachineSettings(_ machineId: String) async throws -> MachineSettings
@@ -677,11 +795,11 @@ public protocol AppEngine: AnyObject {
   /// The thread a chat shows: the thread itself, or a project's coordinator thread.
   func shownThread(for target: ChatTarget) -> ThreadRef?
 
-  /// Signs in to SpecWithCode Connect and adds the account's computers.
+  /// Signs in to Persi Connect and adds the account's computers.
   func connectSignIn(with method: ConnectSignInMethod) async throws
   /// Signs out and forgets the computers that came from the account.
   func connectSignOut() async
-  /// Deletes the SpecWithCode account, then signs out.
+  /// Deletes the Persi account, then signs out.
   func connectDeleteAccount() async throws
   /// Lists the account's computers again.
   func connectRefresh() async
@@ -703,6 +821,16 @@ public protocol AppEngine: AnyObject {
 }
 
 extension AppEngine {
+  public func loadEarlier(_ session: ChatSession) async {}
+  public func chooseAideSeat(_ seat: ProjectRef?, link: String) {}
+  public func coordinatorSettings(_ project: ProjectRef) -> ProjectSettingsDraft? { nil }
+  public func reloadCoordinatorSettings(_ project: ProjectRef) async throws -> ProjectSettingsDraft {
+    try await loadProjectSettings(project)
+  }
+  public func saveCoordinatorModel(_ draft: ProjectSettingsDraft, for project: ProjectRef) async throws {
+    try await saveProjectSettings(draft, for: project)
+  }
+
   public func send(_ text: String, to target: ChatTarget) async throws {
     try await send(text, images: [], to: target)
   }
@@ -719,6 +847,7 @@ extension AppEngine {
 
   public func threadLinkMachines() -> [ThreadLinkResolver.Machine]? { nil }
   public func archivedThreadLinkMachines() async -> [ThreadLinkResolver.Machine] { [] }
+  public func searchThreadContent(_ query: String) async -> [ThreadContentMatch] { [] }
 
   public func incrementProgress(for target: ChatTarget) async throws -> IncrementRead {
     .unavailable("SpecWeave increment progress is unavailable in this connection.")
@@ -778,13 +907,18 @@ extension AppEngine {
 @MainActor @Observable
 public final class AppModel {
   public var machines: [MachineSummary] = []
+  /// Every known machine's color by environment id, also one this phone is not paired with.
+  public var machineColors: [String: MachineColor] = [:]
   /// The personal assistant project, if one exists on any machine.
   public var aide: ProjectSummary?
-  /// Every machine's live Percy, `aide` first. Each machine keeps its own
-  /// chats, so the phone lists them all and opens whichever is picked.
+  /// Persi's rows, `aide` first: one for the seats machines linked, whose
+  /// members are those seats, then one per assistant that is not linked.
   public var aideSeats: [ProjectSummary] = []
-  /// Whether Percy is shown: true when any machine's settings turn it on.
-  /// While false, `aide` is nil and Percy's chats are left out of every list.
+  /// The machine chosen on this phone for each linked Persi, by link id.
+  /// Absent means automatic.
+  public var aideSeatPicks: [String: ProjectRef] = [:]
+  /// Whether Persi is shown: true when any machine's settings turn it on.
+  /// While false, `aide` is nil and Persi's chats are left out of every list.
   public var aideEnabled = false
   /// Code projects across machines, pinned first, then by title.
   public var projects: [ProjectSummary] = []
@@ -795,12 +929,12 @@ public final class AppModel {
   /// True until every enabled machine has answered once (or failed).
   public var isLoading = true
   /// False while a paired machine's projects and threads have not arrived
-  /// yet, so a missing Percy or project may only be missing for now.
+  /// yet, so a missing Persi or project may only be missing for now.
   public var allShellsLoaded = true
   /// Machines whose live projects and threads have not arrived, enabled or
   /// not: a thread missing from one of them may only be missing for now.
   public var unloadedShells: Set<String> = []
-  /// SpecWithCode Connect, nil when this build has no Connect configuration.
+  /// Persi Connect, nil when this build has no Connect configuration.
   public var connect: ConnectState?
   /// How machines name this phone in their approval dialogs and device lists
   /// (1406). The short ID is the four characters they show beside it; nil
@@ -826,6 +960,7 @@ public final class AppModel {
   public var replyStyles: [String: MachineReplyStyles] = [:]
 
   @ObservationIgnored public let engine: AppEngine
+  @ObservationIgnored let personalRequests: PersonalContinuationRequests
   @ObservationIgnored private let defaults: UserDefaults
   @ObservationIgnored private var sessions: [ChatTarget: ChatSession] = [:]
   @ObservationIgnored private var sessionViewers: [ChatTarget: Int] = [:]
@@ -833,6 +968,7 @@ public final class AppModel {
   public init(engine: AppEngine, defaults: UserDefaults = .standard) {
     self.engine = engine
     self.defaults = defaults
+    self.personalRequests = PersonalContinuationRequests(defaults: defaults)
     self.appearance = defaults.string(forKey: "appearance").flatMap(AppearancePreference.init) ?? .system
     self.timelineDetail = TimelineDetail.stored(in: defaults)
     self.threadTimelineDetails = ThreadDetailStore.stored(in: defaults)
@@ -872,7 +1008,7 @@ public final class AppModel {
     detailChoice = detailChoice.changingScope(to: scope, for: shownThread(for: target))
   }
 
-  /// The project whose reply style a chat follows: Percy's or a project's
+  /// The project whose reply style a chat follows: Persi's or a project's
   /// coordinator, or the project a thread belongs to.
   public func replyStyleProject(for target: ChatTarget) -> ProjectRef? {
     switch target {
@@ -896,15 +1032,16 @@ public final class AppModel {
 
   public func machine(_ id: String) -> MachineSummary? { machines.first { $0.id == id } }
 
-  /// Whether a project is a machine's Percy.
+  /// Whether a project is a machine's Persi: a row, or a seat of a linked one.
   public func isAideSeat(_ ref: ProjectRef) -> Bool {
-    aide?.ref == ref || aideSeats.contains { $0.ref == ref }
+    aide?.contains(ref) == true || aideSeats.contains { $0.contains(ref) }
   }
 
   /// The project row for a project or any machine's copy of it.
   public func project(_ ref: ProjectRef) -> ProjectSummary? {
     if aide?.ref == ref { return aide }
     if let seat = aideSeats.first(where: { $0.ref == ref }) { return seat }
+    if let seat = ([aide].compactMap(\.self) + aideSeats).first(where: { $0.contains(ref) }) { return seat }
     return projects.first { $0.ref == ref } ?? projects.first { $0.contains(ref) }
   }
 
@@ -931,6 +1068,16 @@ public final class AppModel {
     if startingCoordinator || sessionViewers[session.id] == nil { session.startsCoordinator = startingCoordinator }
     sessionViewers[session.id, default: 0] += 1
     engine.open(session)
+    clearDeliveredNotifications(for: session.id)
+  }
+
+  /// Removes the thread's notifications from Notification Center: called when
+  /// the person opens it, answers it or resolves it.
+  public func clearDeliveredNotifications(for target: ChatTarget) {
+    let thread: ThreadRef?
+    if case let .thread(ref) = target { thread = ref } else { thread = shownThread(for: target) }
+    guard let thread else { return }
+    Task { await DeliveredNotifications.clear(thread) }
   }
 
   /// The engine stops following a chat only when its last viewer goes.
@@ -939,6 +1086,9 @@ public final class AppModel {
     sessionViewers[session.id] = remaining > 0 ? remaining : nil
     if remaining <= 0 { engine.close(session) }
   }
+
+  /// A watch send can target a closed chat. Leave unseen chats unallocated.
+  public func cachedSession(for target: ChatTarget) -> ChatSession? { sessions[target] }
 
   /// The shared session for a target; views call `openSession` on appear.
   public func session(for target: ChatTarget) -> ChatSession {

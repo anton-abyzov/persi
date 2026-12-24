@@ -8,6 +8,7 @@ import {
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 
 import type * as ServerSettings from "../serverSettings.ts";
 import { routeUnnamedLaunch } from "./TracksLaunch.ts";
@@ -184,6 +185,10 @@ it.effect("starts a thread the track moves with the row's Ultracode", () =>
     assert.strictEqual(result.modelSelection.model, "claude-opus-5-5");
     assert.isTrue(result.routing?.moved);
     assert.strictEqual(isOn(result.modelSelection), true);
+    const off = yield* ultracodeLaunch({ ...shown, options: [{ id: "ultracode", value: false }] });
+    assert.isTrue(off.routing?.moved);
+    assert.strictEqual(isOn(off.modelSelection), false);
+    assert.strictEqual(isOn(off.routing!.selection), false);
   }),
 );
 
@@ -242,6 +247,53 @@ it.effect("drops a Daily row's Ultracode from an unpicked draft routed to a row 
   }),
 );
 
+it.effect("drops a Daily row's Claude Fast from a draft or routine nobody chose it for", () =>
+  Effect.gen(function* () {
+    const fast = { id: "fastMode", value: true };
+    const fastSources = [
+      {
+        ...providers[0]!,
+        models: providers[0]!.models.map((model) => ({
+          ...model,
+          capabilities: {
+            optionDescriptors: [{ id: "fastMode", label: "Fast Mode", type: "boolean" as const }],
+          },
+        })),
+      },
+      providers[1]!,
+    ];
+    const opus = { instanceId: claude, model: "claude-opus-5-5" };
+    const seeded = { ...opus, options: [fast] };
+    const settings = Option.some({
+      getSettings: Effect.succeed({
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: {
+          [projectId]: {
+            threadModelMode: "tracks" as const,
+            modelLanes: { routine: [seeded], complex: [opus] },
+          },
+        },
+      }),
+    } as unknown as ServerSettings.ServerSettingsService["Service"]);
+    const isFast = (selection: Parameters<typeof isOn>[0]) =>
+      selection.options?.some((option) => option.id === "fastMode" && option.value === true) ??
+      false;
+    const base = { settings, providers: fastSources, seededFromTrack: true };
+    const hard = yield* ultracodeLaunch(seeded, { ...base, laneHint: "complex" });
+    assert.isFalse(isFast(hard.modelSelection));
+    const daily = yield* ultracodeLaunch(seeded, { ...base, laneHint: "routine" });
+    assert.isTrue(isFast(daily.modelSelection));
+    const routine = yield* ultracodeLaunch(shown, {
+      settings,
+      providers: fastSources,
+      laneHint: "routine",
+      rowUltracode: false,
+    });
+    assert.isTrue(routine.routing?.moved);
+    assert.isFalse(isFast(routine.modelSelection));
+  }),
+);
+
 it.effect("starts a moved thread without the row's Ultracode where its model lists none", () =>
   Effect.gen(function* () {
     const result = yield* ultracodeLaunch(shown, { providers });
@@ -259,5 +311,260 @@ it.effect("keeps a routine's own thread off the row's Ultracode", () =>
     assert.isUndefined(isOn(moved.routing!.selection));
     const opus = { instanceId: claude, model: "claude-opus-5-5" };
     assert.deepEqual((yield* ultracodeLaunch(opus, { rowUltracode: false })).modelSelection, opus);
+  }),
+);
+
+// 1934: complex work with no Complex model and the Daily fallback switch off.
+const fableless = Option.some({
+  getSettings: Effect.succeed({
+    ...DEFAULT_SERVER_SETTINGS,
+    modelLanes: { complex: [], routine: [], complexEmpty: true, complexFallsBackToDaily: false },
+    projectSettingsOverrides: { [projectId]: { threadModelMode: "tracks" } },
+  }),
+} as unknown as ServerSettings.ServerSettingsService["Service"]);
+const launchHard = (seededFromTrack: boolean | undefined) =>
+  routeUnnamedLaunch({
+    project: { projectId },
+    providers,
+    modelSelection: shown,
+    title: "New thread",
+    text: "Design the sync protocol",
+    laneHint: "complex",
+    settings: fableless,
+    ...(seededFromTrack === undefined ? {} : { seededFromTrack }),
+  });
+
+it.effect(
+  "refuses a draft seeded from the track when Complex has no model and the switch is off",
+  () =>
+    Effect.gen(function* () {
+      const result = yield* launchHard(true);
+      assert.deepEqual(result.modelSelection, shown);
+      assert.isNull(result.routing);
+      assert.isTrue(result.refused?.startsWith("Complex work has no model that can run here"));
+      assert.include(result.refused, "Use Daily when Complex has no model");
+    }),
+);
+
+it.effect("keeps a model the person picked, though the switch is off (D-05)", () =>
+  Effect.gen(function* () {
+    assert.deepEqual(yield* launchHard(undefined), {
+      modelSelection: shown,
+      routing: null,
+      refused: null,
+    });
+  }),
+);
+
+// 1934: an emptied Complex track with the Daily fallback switch on (the default).
+const emptiedOn = (routine: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>) =>
+  Option.some({
+    getSettings: Effect.succeed({
+      ...DEFAULT_SERVER_SETTINGS,
+      modelLanes: { complex: [], routine, complexEmpty: true },
+      projectSettingsOverrides: { [projectId]: { threadModelMode: "tracks" } },
+    }),
+  } as unknown as ServerSettings.ServerSettingsService["Service"]);
+const opusHere = { instanceId: claude, model: "claude-opus-5-5" };
+const luna = { instanceId: codex, model: "gpt-6-luna" };
+const withLuna = [
+  providers[0]!,
+  source(codex, "codex", "chatgpt", "gpt-6.1-sol", {
+    models: [
+      { slug: "gpt-6.1-sol", name: "gpt-6.1-sol", isCustom: false, capabilities: null },
+      { slug: "gpt-6-luna", name: "gpt-6-luna", isCustom: false, capabilities: null },
+    ],
+  }),
+];
+const launchEmptied = (
+  routine: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>,
+  modelSelection: { instanceId: ProviderInstanceId; model: string },
+) =>
+  routeUnnamedLaunch({
+    project: { projectId },
+    providers: withLuna,
+    modelSelection,
+    title: "New thread",
+    text: "Design the sync protocol",
+    laneHint: "complex",
+    settings: emptiedOn(routine),
+    seededFromTrack: true,
+  });
+
+it.effect(
+  "starts a draft's complex work on Daily in Daily's order when Complex was emptied, switch on",
+  () =>
+    Effect.gen(function* () {
+      const firstPaid = yield* launchEmptied([opusHere, luna, shown], shown);
+      assert.deepEqual(
+        {
+          instanceId: firstPaid.modelSelection.instanceId,
+          model: firstPaid.modelSelection.model,
+        },
+        opusHere,
+      );
+      assert.strictEqual(firstPaid.routing?.lane, "complex");
+      assert.isNull(firstPaid.refused);
+
+      // When a free model comes first on Daily, complex work follows Daily's order and starts on it.
+      const firstFree = yield* launchEmptied([luna, opusHere, shown], shown);
+      assert.deepEqual(
+        {
+          instanceId: firstFree.modelSelection.instanceId,
+          model: firstFree.modelSelection.model,
+        },
+        luna,
+      );
+      assert.strictEqual(firstFree.routing?.lane, "complex");
+      assert.isNull(firstFree.refused);
+    }),
+);
+
+it.effect(
+  "starts a draft seeded with a free model when only it is left on Daily for complex work",
+  () =>
+    Effect.gen(function* () {
+      const result = yield* launchEmptied([luna], luna);
+      assert.deepEqual(
+        {
+          instanceId: result.modelSelection.instanceId,
+          model: result.modelSelection.model,
+        },
+        luna,
+      );
+      assert.strictEqual(result.routing?.lane, "complex");
+      assert.isNull(result.refused);
+    }),
+);
+
+const freeLeft = (
+  over: Record<string, unknown>,
+  list: ReadonlyArray<ServerProvider>,
+  seededFromTrack = true,
+) =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-10-25T01:00:00.000Z"));
+    return yield* routeUnnamedLaunch({
+      project: { projectId },
+      providers: list,
+      modelSelection: luna,
+      title: "New thread",
+      text: "Design the sync protocol",
+      laneHint: "complex",
+      settings: Option.some({
+        getSettings: Effect.succeed({
+          ...DEFAULT_SERVER_SETTINGS,
+          providerLimitSwitchAtPercent: 90,
+          modelLanes: { complex: [], routine: [luna], complexEmpty: true },
+          ...over,
+          projectSettingsOverrides: { [projectId]: { threadModelMode: "tracks" } },
+        }),
+      } as unknown as ServerSettings.ServerSettingsService["Service"]),
+      seededFromTrack,
+    });
+  });
+
+const busy = (percent: number) => ({
+  usageLimits: {
+    checkedAt: "2026-10-25T00:00:00.000Z",
+    windows: [
+      {
+        id: "five_hour",
+        kind: "session" as const,
+        label: "Session",
+        usedPercent: percent,
+        resetsAt: "2099-10-25T05:00:00.000Z",
+      },
+    ],
+  },
+});
+
+it.effect("skips a free Daily entry at its usage threshold or ruled out by an avoid rule", () =>
+  Effect.gen(function* () {
+    const lunaAt92 = [providers[0]!, { ...withLuna[1]!, ...busy(92) }];
+    const byLimit = yield* freeLeft(
+      { modelLanes: { complex: [], routine: [luna, opusHere], complexEmpty: true } },
+      lunaAt92,
+    );
+    assert.strictEqual(byLimit.modelSelection.model, opusHere.model);
+    assert.strictEqual(byLimit.routing?.lane, "complex");
+    assert.isNull(byLimit.refused);
+
+    const byAvoid = yield* freeLeft(
+      {
+        modelLanes: { complex: [], routine: [luna, opusHere], complexEmpty: true },
+        learnedModelPreferences: [
+          {
+            id: "avoid-luna",
+            keywords: [],
+            lane: "complex" as const,
+            action: { kind: "avoid" as const, model: luna },
+            createdAt: "2026-10-25T00:00:00.000Z",
+          },
+        ],
+      },
+      withLuna,
+    );
+    assert.strictEqual(byAvoid.modelSelection.model, opusHere.model);
+    assert.strictEqual(byAvoid.routing?.lane, "complex");
+    assert.isNull(byAvoid.refused);
+  }),
+);
+
+it.effect(
+  "keeps a free model the person picked when the switch is off, and refuses a seeded draft",
+  () =>
+    Effect.gen(function* () {
+      const off = {
+        modelLanes: {
+          complex: [],
+          routine: [luna],
+          complexEmpty: true,
+          complexFallsBackToDaily: false,
+        },
+      };
+      const picked = yield* freeLeft(off, withLuna, false);
+      assert.isNull(picked.routing);
+      assert.isNull(picked.refused);
+      assert.deepEqual(picked.modelSelection, luna);
+
+      const seeded = yield* freeLeft(off, withLuna, true);
+      assert.isNull(seeded.routing);
+      assert.isTrue(seeded.refused?.startsWith("Complex work has no model that can run here"));
+    }),
+);
+
+it.effect("records the preferred Complex row only when capacity diverted an unpicked launch", () =>
+  Effect.gen(function* () {
+    const at = "2026-12-18T12:00:00.000Z";
+    yield* TestClock.setTime(Date.parse(at));
+    const home = { instanceId: claude, model: "claude-opus-5-5" };
+    const result = yield* routeUnnamedLaunch({
+      project: { projectId },
+      providers: [
+        {
+          ...providers[0]!,
+          usageLimits: {
+            checkedAt: at,
+            windows: [{ id: "weekly", label: "Weekly", kind: "weekly", usedPercent: 100 }],
+          },
+        },
+        providers[1]!,
+      ],
+      modelSelection: shown,
+      title: "New thread",
+      text: "Design the sync protocol",
+      laneHint: "complex",
+      seededFromTrack: true,
+      settings: Option.some({
+        getSettings: Effect.succeed({
+          ...DEFAULT_SERVER_SETTINGS,
+          threadModelMode: "tracks",
+          modelLanes: { complex: [home, shown], routine: [shown] },
+        }),
+      } as unknown as ServerSettings.ServerSettingsService["Service"]),
+    });
+    assert.strictEqual(result.modelSelection.instanceId, codex);
+    assert.deepEqual(result.launchFallbackFrom, home);
   }),
 );

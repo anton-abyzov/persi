@@ -12,6 +12,8 @@ import { afterEach, beforeEach, expect, vi } from "vite-plus/test";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 vi.mock("../../state/queries", () => ({
   useTurnItemDetail: () => ({ data: undefined, isPending: false, error: null }),
+  // The threads pane's find asks for message matches; these tests list titles only.
+  useThreadSearch: () => ({ matches: [], query: "", isPending: false }),
 }));
 
 // Keep exported fixture mock signatures portable in composite TypeScript declarations.
@@ -27,6 +29,14 @@ const state = vi.hoisted(() => ({
   refresh: vi.fn<FixtureProcedure>(),
   settle: vi.fn<FixtureProcedure>(),
   navigate: vi.fn<FixtureProcedure>(),
+  /** The page runs inside a real router, so its URL moves and `navigate` is not used. */
+  realRouter: false,
+  /** What the Library read returns. */
+  library: null as Record<string, unknown> | null,
+  libraryPending: false,
+  libraryListeners: new Set<() => void>(),
+  /** SpecWeave is set up, so the project has a board. */
+  specweave: undefined as Record<string, unknown> | undefined,
   /** The thread the stand-in chat's "Open related thread" button opens. */
   relatedThreadId: "worker",
   /** The routing value the stand-in chat last saw. */
@@ -75,7 +85,17 @@ const state = vi.hoisted(() => ({
   /** The coordinator's runtime requests; a pending user_input one with its card asks a question. */
   runtimeRequests: [] as unknown[],
   detailStatus: "live",
+  peerCards: [] as unknown[],
+  history: {
+    generation: 0,
+    hasMoreHistory: false,
+    loading: false,
+    historyCursor: null as string | null,
+    error: null as string | null,
+  },
+  loadHistory: vi.fn<FixtureProcedure>(),
   shellRefresh: vi.fn<FixtureProcedure>(),
+  detailReload: vi.fn<FixtureProcedure>(),
   coordinatorId: "coord" as string | null,
   coordinatorModel: { instanceId: "claude-native", model: "coordinator-model" } as {
     instanceId: string;
@@ -111,6 +131,7 @@ const state = vi.hoisted(() => ({
   sendShortcut: "enter",
   /** The client's timeline detail, which sets how soon worker messages fold. */
   timelineDetail: "normal" as "concise" | "normal" | "verbose",
+  threadTimelineDetail: {} as Record<string, "concise" | "normal" | "verbose">,
   uploadsSupported: true,
   /** The host takes files with a question's answer. */
   questionAttachments: true,
@@ -124,6 +145,12 @@ const state = vi.hoisted(() => ({
   prepareImage: vi.fn<FixtureProcedure>(),
   /** Other machines' checkouts of the project. */
   otherCheckouts: [] as Array<{ id: string; environmentId: string; workspaceRoot: string }>,
+  /** Other sidebar groups, such as a linked project that holds another machine's copy. */
+  extraGroups: [] as Array<{
+    projectKey: string;
+    displayName: string;
+    memberProjects: Array<Record<string, unknown>>;
+  }>,
   recoveryHosts: [] as string[],
   /** Other machines whose servers this device cannot reach. */
   offlineHosts: [] as string[],
@@ -173,8 +200,23 @@ vi.mock("./ProjectIconEditor", () => ({
   ProjectIconButton: () => null,
 }));
 vi.mock("../settings/useSettingsProjectGroups", () => ({
+  // Grouped as the sidebar groups them: a checkout under another link id is not a member.
   useSettingsProjectGroups: () => [
-    { projectKey: "atlas", memberProjects: [state.project, ...state.otherCheckouts] },
+    {
+      projectKey: "atlas",
+      memberProjects: [
+        state.project,
+        ...state.otherCheckouts.filter((checkout) => {
+          const own = (checkout as { workspaceSettings?: { logicalProject?: { id: string } } })
+            .workspaceSettings?.logicalProject?.id;
+          const viewed = (
+            state.project as { workspaceSettings?: { logicalProject?: { id: string } } }
+          ).workspaceSettings?.logicalProject?.id;
+          return own === undefined || own === viewed;
+        }),
+      ],
+    },
+    ...state.extraGroups,
   ],
 }));
 const noArchivedSnapshots = vi.hoisted(() => Object.freeze([]));
@@ -246,7 +288,7 @@ vi.mock("../../state/entities", () => ({
   },
   useThreadShell: (ref: { threadId: string } | null) =>
     ref === null ? null : (state.shells.find((shell) => shell.id === ref.threadId) ?? null),
-  useThreadHistory: () => ({ hasMoreHistory: false }),
+  useThreadHistory: () => state.history,
   useThreadStatus: () => state.detailStatus,
   // The More menu reads each machine's scratch folder to leave Design off "No project".
   // Resolve reads each machine's version: one that predates it cannot resolve threads.
@@ -277,9 +319,22 @@ function serverConfigsByHost() {
   return keptServerConfigs.configs;
 }
 const noUnreachableEnvironments = vi.hoisted(() => new Set<string>());
+vi.mock("../../studio/unreachableHosts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../studio/unreachableHosts")>();
+  return {
+    ...actual,
+    useUnreachableHosts: () => new Set([...noUnreachableEnvironments, ...state.offlineHosts]),
+    useHostOffline: (environmentId: string) => state.offlineHosts.includes(environmentId),
+  };
+});
 // Retired machine records come from Connect and the fleet; none in these fixtures.
 vi.mock("../settings/useReplacedMachineRecords", () => ({
   useRetiredMachineRecords: () => new Map(),
+}));
+const noRelayDiscovery = vi.hoisted(() => ({
+  environments: new Map(),
+  refreshing: false,
+  offline: false,
 }));
 vi.mock("../../state/environments", () => ({
   useEnvironments: () => ({
@@ -305,7 +360,23 @@ vi.mock("../../state/environments", () => ({
     ],
   }),
   usePrimaryEnvironmentId: () => (state.primaryRegistered ? "primary" : null),
-  useUnreachableEnvironmentIds: () => noUnreachableEnvironments,
+  usePrimaryEnvironment: () =>
+    state.primaryRegistered
+      ? {
+          environmentId: "primary",
+          label: "primary",
+          entry: {
+            target: {
+              _tag: "PrimaryConnectionTarget",
+              httpBaseUrl: "http://127.0.0.1:3773",
+            },
+          },
+        }
+      : null,
+  useUnreachableEnvironmentIds: () =>
+    new Set([...noUnreachableEnvironments, ...state.offlineHosts]),
+  // This window is not signed in to Persi Connect in these tests.
+  useRelayEnvironmentDiscovery: () => noRelayDiscovery,
   useEnvironment: (environmentId: string) => ({
     label: environmentId === "host" || environmentId === undefined ? "Test host" : environmentId,
     connection: {
@@ -428,9 +499,21 @@ vi.mock("../../state/session", async (importOriginal) => ({
 }));
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: (query: { starters?: true; reports?: true; library?: true } | null) => {
+    useSyncExternalStore(
+      (listener) => {
+        state.libraryListeners.add(listener);
+        return () => state.libraryListeners.delete(listener);
+      },
+      () => state.libraryPending,
+    );
     // The artifacts shelf's Library read: an empty project here.
     if (query === null || query.library)
-      return { data: null, isPending: false, error: null, refresh: vi.fn<FixtureProcedure>() };
+      return {
+        data: query === null ? null : state.library,
+        isPending: query !== null && state.libraryPending,
+        error: null,
+        refresh: vi.fn<FixtureProcedure>(),
+      };
     if (query.reports) {
       return { data: state.threadReports, isPending: false, error: null, refresh: state.refresh };
     }
@@ -462,6 +545,7 @@ const projectRead = vi.hoisted(() => () => ({
           ...(state.projectKind ? { kind: state.projectKind } : {}),
         },
         memory: { files: [], totalBytes: 0 },
+        ...(state.specweave ? { specweave: state.specweave } : {}),
       },
   isPending: state.projectReadPending,
   refresh: state.refresh,
@@ -478,13 +562,16 @@ vi.mock("../design/useProjectDesigns", () => ({
     error: null,
   }),
 }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.send }));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (command: unknown) => (command === "history" ? state.loadHistory : state.send),
+}));
 vi.mock("../../state/assets", () => ({ assetEnvironment: { createUrl: {} } }));
 vi.mock("../../state/use-atom-query-runner", () => ({
   useAtomQueryRunner: () => async () => ({ _tag: "Failure" }),
 }));
 vi.mock("../../state/threads", () => ({
-  threadEnvironment: { loadEarlierHistory: {}, updateMetadata: {}, startTurn: {} },
+  threadEnvironment: { loadEarlierHistory: "history", updateMetadata: {}, startTurn: {} },
+  useReloadEnvironmentThread: () => state.detailReload,
 }));
 /** The failure unsettleThread answers with, in the shape this file's squash mock reads. */
 function settlementUnsupportedFailure() {
@@ -515,6 +602,7 @@ vi.mock("../../studio/projectWorkspace", () => ({
     threadReports: () => ({ reports: true }),
     threadReportSave: {},
     threadIncrementProgress: () => null,
+    threadSkillUses: () => null,
     library: () => ({ library: true }),
     coordinatorMessages: () => null,
   },
@@ -524,7 +612,11 @@ vi.mock("@specweave-studio/client-runtime/state/runtime", async (importOriginal)
   squashAtomCommandFailure: (r: { error: Error }) => r.error,
 }));
 vi.mock("../../hooks/useThreadActionMenu", () => ({
-  useThreadActionMenu: () => ({ openMenu: state.openMenu }),
+  useThreadActionMenu: () => ({
+    openMenu: state.openMenu,
+    openMenuFor: () => false,
+    canUnpin: () => true,
+  }),
 }));
 vi.mock("../../browser/useOpenLink", () => ({ useOpenLink: () => state.openLink }));
 vi.mock("../../env", () => ({ isElectron: false }));
@@ -535,7 +627,10 @@ const serverConfigFixture = await vi.hoisted(async () => {
   const configs = new Map();
   return { atom: Atom.make(configs), configs };
 });
-vi.mock("@effect/atom-react", () => ({
+vi.mock("@effect/atom-react", async () => ({
+  RegistryContext: (await import("react")).createContext({
+    refresh: (id: string) => state.shellRefresh(id),
+  }),
   useAtomValue: (atom: unknown) =>
     atom === serverConfigFixture.atom ? serverConfigFixture.configs : [],
   useAtomRefresh: () => state.shellRefresh,
@@ -563,6 +658,7 @@ vi.mock("../../hooks/useMediaQuery", () => ({
 vi.mock("../../hooks/useSettings", async () => {
   const { DEFAULT_SERVER_SETTINGS } = await import("@specweave-studio/contracts");
   return {
+    useAideEnabled: () => false,
     useEnvironmentSettings: () => DEFAULT_SERVER_SETTINGS,
     mergeEnvironmentSettings: (server: object, client: object) => ({ ...client, ...server }),
     persistClientSettingsPatch: async () => {},
@@ -574,14 +670,18 @@ vi.mock("../../hooks/useSettings", async () => {
         sendShortcut: string;
         projectCoordinatorMachines: Record<string, string>;
         timelineDetail: "concise" | "normal" | "verbose";
-        threadTimelineDetail: Record<string, never>;
+        threadTimelineDetail: typeof state.threadTimelineDetail;
+        sidebarProjectGroupingMode: "repository";
+        sidebarProjectGroupingOverrides: Record<string, never>;
       }) => unknown,
     ) => {
       const settings = {
         sendShortcut: state.sendShortcut,
         projectCoordinatorMachines: state.savedMachines,
         timelineDetail: state.timelineDetail,
-        threadTimelineDetail: {},
+        threadTimelineDetail: state.threadTimelineDetail,
+        sidebarProjectGroupingMode: "repository" as const,
+        sidebarProjectGroupingOverrides: {},
       };
       return select ? select(settings) : settings;
     },
@@ -630,13 +730,23 @@ vi.mock("./shell/ModelBadge", () => ({
   useProviderEntries: () => new Map(),
   useProviderEntriesByEnvironment: () => new Map([["host", new Map()]]),
 }));
-vi.mock("@tanstack/react-router", () => ({
-  useNavigate: () => state.navigate,
-  // No `?pane=` deep link in these tests.
-  useSearch: () => null,
-  useRouter: () => ({ navigate: state.navigate }),
-  Link: ({ children, ...p }: React.PropsWithChildren) => <a {...p}>{children}</a>,
-}));
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-router")>();
+  const real = <T extends FixtureProcedure>(hook: T, fixture: FixtureProcedure) =>
+    ((...args: unknown[]) => (state.realRouter ? hook(...args) : fixture(...args))) as T;
+  return {
+    ...actual,
+    useNavigate: real(actual.useNavigate, () => state.navigate),
+    // No `?pane=` deep link in these tests.
+    useSearch: real(actual.useSearch as FixtureProcedure, () => null),
+    useLocation: real(
+      actual.useLocation as FixtureProcedure,
+      ({ select }: { select: (location: object) => unknown }) => select({ search: {} }),
+    ),
+    useRouter: real(actual.useRouter as FixtureProcedure, () => ({ navigate: state.navigate })),
+    Link: ({ children, ...p }: React.PropsWithChildren) => <a {...p}>{children}</a>,
+  };
+});
 vi.mock("../WorkspacePageHeader", () => ({
   WorkspacePageHeader: ({ children }: React.PropsWithChildren) => <header>{children}</header>,
 }));
@@ -723,6 +833,7 @@ vi.mock("./ProjectWorkspaceSettings", () => ({
     <div data-settings-tab={props.initialTab} data-settings-row={props.initialRow ?? ""} />
   ),
 }));
+vi.mock("./SharedFolderNotice", () => ({ SharedFolderNotice: () => null }));
 vi.mock("../../studio/useProjectFolderHealth", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../studio/useProjectFolderHealth")>();
   return {
@@ -769,12 +880,9 @@ vi.mock("../../studio/useProjectAttention", async (importOriginal) => {
   };
 });
 vi.mock("../../studio/fleet", () => ({
-  REMOTE_WORKERS_REFRESH_MS: 10_000,
   useProjectRemoteWorkers: () => ({
     workers: [],
     loaded: true,
-    available: false,
-    refresh: () => {},
   }),
   useStudioFleet: () => ({ snapshot: null, loading: false, failed: false, refresh: () => {} }),
 }));
@@ -908,7 +1016,17 @@ beforeEach(() => {
   state.turnItems = [];
   state.runtimeRequests = [];
   state.detailStatus = "live";
+  state.peerCards = [];
+  state.history = {
+    generation: 0,
+    hasMoreHistory: false,
+    loading: false,
+    historyCursor: null,
+    error: null,
+  };
+  state.loadHistory.mockReset();
   state.shellRefresh.mockReset();
+  state.detailReload.mockReset();
   state.send.mockReset();
   state.navigate.mockReset();
   state.relatedThreadId = "worker";
@@ -916,6 +1034,10 @@ beforeEach(() => {
   state.settle.mockReset();
   state.refresh.mockReset();
   localStorage.clear();
+  state.realRouter = false;
+  state.library = null;
+  state.libraryPending = false;
+  state.specweave = undefined;
   state.coordinatorId = "coord";
   state.coordinatorModel = { instanceId: "claude-native", model: "coordinator-model" };
   state.realCoordinatorModelPicker = false;
@@ -936,6 +1058,8 @@ beforeEach(() => {
   state.serverConfigPending = false;
   state.project.defaultModelSelection = { instanceId: "codex-native", model: "worker-model" };
   state.otherCheckouts = [];
+  state.extraGroups = [];
+  Reflect.deleteProperty(state.project, "repositoryIdentity");
   state.recoveryHosts = [];
   state.offlineHosts = [];
   state.pairedHosts = [];
@@ -961,6 +1085,7 @@ beforeEach(() => {
   state.coarse = false;
   state.sendShortcut = "enter";
   state.timelineDetail = "normal";
+  state.threadTimelineDetail = {};
   state.uploadsSupported = true;
   state.questionAttachments = true;
   state.uploadFails = false;
@@ -1091,4 +1216,4 @@ export {
   recreateRoot,
 };
 
-vi.mock("../../state/shell", () => ({ environmentShell: { stateAtom: () => ({}) } }));
+vi.mock("../../state/shell", () => ({ environmentShell: { stateAtom: (id: string) => id } }));

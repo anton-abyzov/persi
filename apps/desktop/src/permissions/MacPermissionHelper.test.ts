@@ -1,17 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as Electron from "electron";
-import { MacPermissionHelper, helperHtml, macAppBundlePath } from "./MacPermissionHelper.ts";
+import {
+  MacPermissionHelper,
+  helperHtml,
+  macAppBundleName,
+  macAppBundlePath,
+} from "./MacPermissionHelper.ts";
 import type { SettingsWindow } from "./MacSettingsWindow.ts";
 import { MAC_PERMISSION_HELPER_CHANNEL } from "../ipc/channels.ts";
 
 const mocks = vi.hoisted(() => ({
   granted: false,
   createFromPath: vi.fn(),
+  getFileIcon: vi.fn(),
   startDrag: vi.fn(),
   showItemInFolder: vi.fn(),
   send: vi.fn(),
   loadURL: vi.fn(),
   stopTracking: vi.fn(),
+  insertCSS: vi.fn(async () => ""),
   trackingFailed: undefined as (() => void) | undefined,
   settingsChanged: undefined as ((state: SettingsWindow) => void) | undefined,
 }));
@@ -33,6 +40,7 @@ vi.mock("electron", async () => {
       mainFrame: {},
       startDrag: mocks.startDrag,
       send: mocks.send,
+      insertCSS: mocks.insertCSS,
       setWindowOpenHandler: vi.fn(),
     });
     constructor(_options: unknown) {
@@ -62,6 +70,7 @@ vi.mock("electron", async () => {
   return {
     app: {
       getPath: () => "/Applications/SpecWeave Studio (Nightly).app/Contents/MacOS/SpecWeave Studio",
+      getFileIcon: mocks.getFileIcon,
     },
     nativeImage: { createFromPath: mocks.createFromPath },
     BrowserWindow: class extends MockWindow {},
@@ -123,13 +132,42 @@ function send(action: string, trusted = true) {
 }
 
 describe("macAppBundlePath", () => {
-  it("resolves bundles with spaces and refuses non-bundle executables", () => {
-    expect(macAppBundlePath("/Applications/SpecWeave Studio.app/Contents/MacOS/SpecWeave Studio")).toBe(
-      "/Applications/SpecWeave Studio.app",
+  it("offers the exact development copy outside Applications", () => {
+    const bundle = "/preview/.electron-runtime/Persi (Dev).app";
+    const host = macAppBundlePath(bundle + "/Contents/MacOS/Electron");
+    expect(host).toBe(bundle);
+    expect(macAppBundleName(host!)).toBe("Persi (Dev)");
+    expect(helperHtml("screen-recording", "", macAppBundleName(host!))).toContain(
+      "Drag Persi (Dev)",
     );
-    expect(macAppBundlePath("/usr/local/bin/electron")).toBeUndefined();
-    expect(macAppBundlePath("/Applications/SpecWeave Studio.app/other/MacOS/SpecWeave Studio")).toBeUndefined();
   });
+  it("resolves bundles with spaces and refuses non-bundle executables", () => {
+    expect(
+      macAppBundlePath("/Applications/SpecWeave Studio.app/Contents/MacOS/SpecWeave Studio"),
+    ).toBe("/Applications/SpecWeave Studio.app");
+    expect(macAppBundlePath("/usr/local/bin/electron")).toBeUndefined();
+    expect(
+      macAppBundlePath("/Applications/SpecWeave Studio.app/other/MacOS/SpecWeave Studio"),
+    ).toBeUndefined();
+  });
+});
+it("never asks Electron for a large file icon, which aborts the app on macOS", async () => {
+  const icon = { toDataURL: () => "data:image/png;base64,abc" };
+  mocks.getFileIcon.mockResolvedValueOnce({ isEmpty: () => false, resize: () => icon });
+  const show = (path: string, name: string) =>
+    helper.show("full-disk-access", "/bundle/preload.cjs", null, iconPaths, () => false, {
+      path,
+      name,
+    });
+  await show("/opt/node/bin/node", "node");
+  expect(mocks.getFileIcon.mock.calls).toEqual([["/opt/node/bin/node", { size: "normal" }]]);
+  expect(windows).toHaveLength(1);
+
+  // The app's own bundle keeps its packaged icon; Finder's lookup is not asked.
+  mocks.getFileIcon.mockClear();
+  await show("/Applications/SpecWeave Studio (Nightly).app", "SpecWeave Studio (Nightly)");
+  expect(mocks.getFileIcon).not.toHaveBeenCalled();
+  expect(windows).toHaveLength(2);
 });
 it("drags the running app bundle only for the helper's own renderer", async () => {
   await open();
@@ -142,15 +180,39 @@ it("drags the running app bundle only for the helper's own renderer", async () =
     icon: mocks.createFromPath.mock.results[0]!.value.resize(),
   });
   send("finder");
-  expect(mocks.showItemInFolder).toHaveBeenCalledWith("/Applications/SpecWeave Studio (Nightly).app");
+  expect(mocks.showItemInFolder).toHaveBeenCalledWith(
+    "/Applications/SpecWeave Studio (Nightly).app",
+  );
 });
 it("rechecks permissions and releases resources when granted", async () => {
   await open();
   mocks.granted = true;
   await vi.advanceTimersByTimeAsync(1000);
+  // The card says the app is allowed before it goes.
+  expect(mocks.insertCSS).toHaveBeenCalledOnce();
+  expect(windows[0]!.destroyed).toBe(false);
+  await vi.advanceTimersByTimeAsync(2200);
   expect(windows[0]!.destroyed).toBe(true);
   expect(Electron.ipcMain.listenerCount(MAC_PERMISSION_HELPER_CHANNEL)).toBe(0);
   expect(vi.getTimerCount()).toBe(0);
+});
+it("checks the effective grant before drawing and returns to its owner after a verified drop", async () => {
+  const owner = new Electron.BrowserWindow();
+  const grant = vi.fn(async () => false);
+  mocks.granted = true;
+  await helper.show("accessibility", "/preload.cjs", owner, iconPaths, grant);
+  const panel = windows.at(-1)!;
+  send("drag");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(panel.destroyed).toBe(false);
+  expect(owner.focus).not.toHaveBeenCalled();
+  grant.mockResolvedValue(true);
+  await vi.advanceTimersByTimeAsync(2200);
+  expect(panel.destroyed).toBe(true);
+  expect(owner.focus).toHaveBeenCalledOnce();
+  await helper.show("accessibility", "/preload.cjs", owner, iconPaths, grant);
+  expect(windows).toHaveLength(2);
+  expect(owner.focus).toHaveBeenCalledTimes(2);
 });
 it("keeps only one helper and cleans up on dismissal", async () => {
   await open();
@@ -168,7 +230,7 @@ it("does not open for a permission already granted", async () => {
 });
 it("does not show a helper with a missing packaged icon", async () => {
   mocks.createFromPath.mockReturnValueOnce({ isEmpty: () => true });
-  await expect(open()).rejects.toThrow("packaged SpecWithCode icon is missing");
+  await expect(open()).rejects.toThrow("packaged Persi icon is missing");
   expect(windows).toHaveLength(0);
 });
 it("cleans up when the helper page fails to load", async () => {
@@ -184,7 +246,9 @@ it("offers the Finder fallback when native dragging fails", async () => {
     throw new Error("drag failed");
   });
   send("drag");
-  expect(mocks.showItemInFolder).toHaveBeenCalledWith("/Applications/SpecWeave Studio (Nightly).app");
+  expect(mocks.showItemInFolder).toHaveBeenCalledWith(
+    "/Applications/SpecWeave Studio (Nightly).app",
+  );
   expect(windows[0]!.destroyed).toBe(false);
 });
 
@@ -192,7 +256,7 @@ it("returns focus to onboarding when the permission is granted", async () => {
   const owner = new Electron.BrowserWindow({});
   await helper.show("screen-recording", "/preload.cjs", owner, iconPaths);
   mocks.granted = true;
-  await vi.advanceTimersByTimeAsync(1000);
+  await vi.advanceTimersByTimeAsync(2200);
   expect(owner.show).toHaveBeenCalledOnce();
   expect(owner.focus).toHaveBeenCalledOnce();
   expect(windows[1]!.destroyed).toBe(true);
@@ -252,10 +316,14 @@ it("hides on tracking failure and resumes on a valid update", async () => {
   const state = { x: 100, y: 100, width: 723, height: 719, frontmost: true };
   mocks.settingsChanged!(state);
   mocks.trackingFailed!();
+  mocks.granted = true;
+  await vi.advanceTimersByTimeAsync(3000);
   expect(windows[0]!.destroyed).toBe(false);
   expect(windows[0]!.hide).toHaveBeenCalledOnce();
   mocks.settingsChanged!(state);
   expect(windows[0]!.showInactive).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(2200);
+  expect(windows[0]!.destroyed).toBe(true);
 });
 
 it("waits for an asynchronous Full Disk Access check and returns to the owner", async () => {
@@ -274,7 +342,7 @@ it("waits for an asynchronous Full Disk Access check and returns to the owner", 
   expect(probe).toHaveBeenCalledTimes(2);
   expect(windows[1]!.destroyed).toBe(false);
   pending.resolve(true);
-  await pending.promise;
+  await vi.advanceTimersByTimeAsync(1200);
   expect(windows[1]!.destroyed).toBe(true);
   expect(owner.focus).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
@@ -293,7 +361,7 @@ it("keeps the helper open after a failed access check and retries", async () => 
   await vi.advanceTimersByTimeAsync(1000);
   expect(windows[0]!.destroyed).toBe(false);
   probe.mockResolvedValue(true);
-  await vi.advanceTimersByTimeAsync(1000);
+  await vi.advanceTimersByTimeAsync(2200);
   expect(windows[0]!.destroyed).toBe(true);
 });
 
@@ -314,16 +382,16 @@ it("does not reopen a superseded helper when its initial probe completes", async
 });
 
 describe("helperHtml", () => {
-  it("offers the named item to drag on panes that take a drop", () => {
-    const html = helperHtml("full-disk-access", "data:image/png;base64,AA", "node");
-    expect(html).toContain("Drag node into the list above");
-    expect(html).toContain('id="app"');
-  });
-
   it("shows an instruction instead of a drag row on Automation", () => {
     const html = helperHtml("automation", "data:image/png;base64,AA");
-    expect(html).toContain("Turn on SpecWithCode in the list above");
+    expect(html).toContain("Turn on Persi in the list above");
     expect(html).not.toContain('id="app"');
+  });
+
+  it("names the running app as its bundle is named, also before it renames itself", () => {
+    expect(macAppBundleName("/Applications/Persi.app")).toBe("Persi");
+    expect(macAppBundleName("/Applications/Persi (Nightly).app")).toBe("Persi (Nightly)");
+    expect(macAppBundleName("/Applications/SpecWithCode.app")).toBe("SpecWithCode");
   });
 
   it("escapes the item name", () => {

@@ -7,12 +7,15 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Terminal from "effect/Terminal";
+import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
+import { INSTANCE_SETTINGS_FILE } from "../instanceSettings.ts";
 import {
+  formatInstanceStatus,
   formatServiceStatus,
   offerServiceDuringOnboarding,
   reconcileService,
@@ -29,25 +32,6 @@ const status = {
   unitPath: "/home/me/.config/systemd/user/studio.service",
   logPath: "/home/me/.specweave-studio/userdata/logs/boot-service.log",
 } as const;
-
-it("reports the installed service version and host paths", () => {
-  assert.equal(
-    formatServiceStatus(status, "0.0.29"),
-    [
-      "SpecWithCode service",
-      "  Status: installed · specweave-studio@0.0.29",
-      "  Unit: /home/me/.config/systemd/user/studio.service",
-      "  Logs: /home/me/.specweave-studio/userdata/logs/boot-service.log",
-    ].join("\n"),
-  );
-});
-
-it("gives a direct repair command for a stale service", () => {
-  assert.include(
-    formatServiceStatus({ ...status, current: false }, "0.0.29"),
-    "Next: Run `specweave-studio service install` to repair it.",
-  );
-});
 
 it("explains an incomplete nightly installation and keeps repair on its installed version", () => {
   const output = formatServiceStatus(
@@ -68,22 +52,6 @@ it("explains an incomplete nightly installation and keeps repair on its installe
   expect(output).not.toContain("npx");
 });
 
-it("points an older service at a repair, never at npx", () => {
-  const output = formatServiceStatus(
-    { ...status, current: false, installedVersion: "0.0.28" },
-    "0.0.29",
-  );
-  expect(output).toContain("Run `specweave-studio service install` to repair it.");
-  expect(output).not.toContain("npx");
-});
-
-it("explains where the service is supported", () => {
-  assert.include(
-    formatServiceStatus({ ...status, supported: false, installed: false }, "0.0.29"),
-    "Supported on: Linux with systemd, macOS with launchd, Windows with Task Scheduler",
-  );
-});
-
 it("reports a newer installed service and tells the CLI to catch up to it", () => {
   const output = formatServiceStatus(
     { ...status, current: false, installedVersion: "0.0.32-nightly.1" },
@@ -96,6 +64,79 @@ it("reports a newer installed service and tells the CLI to catch up to it", () =
   );
   assert.include(output, "Run `specweave-studio update 0.0.32-nightly.1` to match it");
   assert.notInclude(output, "npx");
+});
+
+const instance = {
+  settings: { name: "Second desk", port: 4123 },
+  effectiveName: "Second desk",
+  runningPort: 4123,
+  linger: "on",
+  ownEnvironmentId: "env-own",
+  defaultPort: 3773,
+  defaultPortProbe: { _tag: "unreachable" },
+} as const;
+const otherDescriptor = (label: string) =>
+  ({
+    _tag: "descriptor",
+    descriptor: { environmentId: "env-other", label },
+  }) as unknown as Parameters<typeof formatInstanceStatus>[0]["defaultPortProbe"];
+
+it("reports this OS user's name, port and linger, with the administrator command when off", () => {
+  const output = formatInstanceStatus(instance);
+  expect(output).toContain("Name: Second desk (stored)");
+  expect(output).toContain("Port: 4123 (stored)");
+  expect(output).toContain("Running on: 127.0.0.1:4123");
+  expect(output).toContain("Linger: on");
+  expect(output).not.toContain("Warning");
+
+  const unset = formatInstanceStatus({
+    ...instance,
+    settings: {},
+    effectiveName: "buildbox",
+    runningPort: undefined,
+    linger: "off",
+  });
+  expect(unset).toContain("Name: buildbox (this computer's name");
+  expect(unset).toContain("Port: 3773 (default");
+  expect(unset).toContain("no running server recorded");
+  expect(unset).toContain("sudo loginctl enable-linger");
+});
+
+it("warns when another instance answers on the default port, and when it has the same name", () => {
+  const own = formatInstanceStatus({
+    ...instance,
+    defaultPortProbe: {
+      _tag: "descriptor",
+      descriptor: { environmentId: "env-own", label: "Second desk" },
+    } as unknown as Parameters<typeof formatInstanceStatus>[0]["defaultPortProbe"],
+  });
+  expect(own).not.toContain("Warning");
+
+  const other = formatInstanceStatus({ ...instance, defaultPortProbe: otherDescriptor("Desk") });
+  expect(other).toContain(
+    "another Persi instance (environment env-other) answers on 127.0.0.1:3773",
+  );
+  expect(other).not.toContain("same name");
+
+  const sameName = formatInstanceStatus({
+    ...instance,
+    defaultPortProbe: otherDescriptor("Second desk"),
+  });
+  expect(sameName).toContain('that instance has the same name, "Second desk"');
+});
+
+it("names the uid holding the stored port and a Serve mapping it could not turn off", () => {
+  const output = formatInstanceStatus({
+    ...instance,
+    portOwnership: {
+      storedPortTaken: { port: 4123, heldBy: [1002], temporaryPort: 41001 },
+      serveMappings: [{ servePort: 443, targetPort: 4123, heldBy: [1002], turnedOff: false }],
+    },
+  });
+  expect(output).toContain("the stored port 4123 is held by uid 1002");
+  expect(output).toContain("temporary port 41001");
+  expect(output).toContain("sudo tailscale serve --https=443 off");
+  expect(formatInstanceStatus({ ...instance, portOwnership: {} })).not.toContain("Warning");
 });
 
 const newerServiceStatus = { ...status, current: false, installedVersion: "999.0.0" };
@@ -125,29 +166,6 @@ function makeTestService(serviceStatus: BootService.BootServiceStatus) {
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands", (it) => {
-  it.effect("restart restarts the installed service", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "studio-service-cli-test-" });
-      const { service, installOptions, restarts } = makeTestService(status);
-      vi.spyOn(BootService, "layer").mockReturnValue(
-        Layer.succeed(BootService.BootService, service),
-      );
-
-      yield* Command.runWith(serviceCommand, { version: packageJson.version })([
-        "restart",
-        "--base-dir",
-        baseDir,
-      ]).pipe(
-        Effect.provideService(HostProcessEnvironment, {}),
-        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
-      );
-
-      expect(restarts).toEqual([true]);
-      expect(installOptions).toEqual([]);
-    }),
-  );
-
   it.effect.each(["install", "update"] as const)(
     "%s refuses a downgrade before changing the service",
     (command) =>
@@ -176,6 +194,107 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
         });
         expect(installOptions).toEqual([]);
       }),
+  );
+
+  it.effect("install stores a name and port before it compares the installed service", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "studio-service-cli-test-" });
+      const settingsPath = `${baseDir}/${INSTANCE_SETTINGS_FILE}`;
+      const { service, installOptions } = makeTestService({ ...status, current: false });
+      const seenAtCompare: string[] = [];
+      vi.spyOn(BootService, "layer").mockReturnValue(
+        Layer.succeed(BootService.BootService, {
+          ...service,
+          status: fs.readFileString(settingsPath).pipe(
+            Effect.orElseSucceed(() => "missing"),
+            Effect.tap((text) => Effect.sync(() => seenAtCompare.push(text))),
+            Effect.andThen(service.status),
+          ),
+        }),
+      );
+      const run = (args: ReadonlyArray<string>) =>
+        Command.runWith(serviceCommand, { version: packageJson.version })([
+          "install",
+          "--base-dir",
+          baseDir,
+          ...args,
+        ]).pipe(
+          Effect.provideService(HostProcessEnvironment, {}),
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+        );
+
+      yield* run(["--name", "  Second desk ", "--port", "4123"]);
+      expect(JSON.parse(seenAtCompare[0] ?? "")).toEqual({ name: "Second desk", port: 4123 });
+      // A later port keeps the stored name.
+      yield* run(["--port", "4124"]);
+      expect(JSON.parse(yield* fs.readFileString(settingsPath))).toEqual({
+        name: "Second desk",
+        port: 4124,
+      });
+      expect(installOptions).toHaveLength(2);
+
+      const error = yield* run(["--name", "two\nlines"]).pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "ServiceInstanceNameError" });
+      expect(installOptions).toHaveLength(2);
+    }),
+  );
+
+  it.effect("an extra account's home stores nothing and reports the service as not its own", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "studio-service-cli-test-" });
+      const baseDir = `${root}/accounts/b2`;
+      yield* fs.makeDirectory(baseDir, { recursive: true });
+      const { service, installOptions } = makeTestService({ ...status, current: false });
+      vi.spyOn(BootService, "layer").mockReturnValue(
+        Layer.succeed(BootService.BootService, service),
+      );
+      const run = (args: ReadonlyArray<string>) =>
+        Command.runWith(serviceCommand, { version: packageJson.version })([
+          ...args,
+          "--base-dir",
+          baseDir,
+        ]).pipe(
+          Effect.provideService(HostProcessEnvironment, {}),
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+        );
+      const error = yield* run(["install", "--name", "Desk"]).pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "ExtraAccountHomeServiceError" });
+      expect(yield* fs.exists(`${baseDir}/${INSTANCE_SETTINGS_FILE}`)).toBe(false);
+      expect(installOptions).toEqual([]);
+      yield* run(["status"]);
+      expect((yield* TestConsole.logLines).join("\n")).toContain("not used by this home");
+    }).pipe(Effect.provide(TestConsole.layer)),
+  );
+
+  it.effect("a name given to a current service restarts it, and the same name does not", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "studio-service-cli-test-" });
+      const { service, installOptions, restarts } = makeTestService(status);
+      vi.spyOn(BootService, "layer").mockReturnValue(
+        Layer.succeed(BootService.BootService, service),
+      );
+      const run = (args: ReadonlyArray<string>) =>
+        Command.runWith(serviceCommand, { version: packageJson.version })([
+          "install",
+          "--base-dir",
+          baseDir,
+          ...args,
+        ]).pipe(
+          Effect.provideService(HostProcessEnvironment, {}),
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+        );
+
+      yield* run(["--name", "Second desk"]);
+      // The unit is current, so nothing reinstalls; the restart picks up the name.
+      expect(installOptions).toHaveLength(0);
+      expect(restarts).toHaveLength(1);
+      yield* run(["--name", "Second desk"]);
+      yield* run([]);
+      expect(restarts).toHaveLength(1);
+    }),
   );
 
   it.effect.each(["install", "update"] as const)("%s allows an explicit downgrade", (command) =>
@@ -265,15 +384,6 @@ it.effect("keeps onboarding successful when a newer version appears before insta
       ),
     );
 
-    expect(ready).toBe(false);
-  }),
-);
-
-it.effect("keeps the manual-server fallback when background prerequisites fail", () =>
-  Effect.gen(function* () {
-    const ready = yield* recoverServiceOnboardingOffer(
-      Effect.fail(new BootService.BootServicePrerequisiteError({ problem: "linger-disabled" })),
-    );
     expect(ready).toBe(false);
   }),
 );

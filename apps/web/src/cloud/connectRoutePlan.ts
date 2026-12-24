@@ -7,6 +7,7 @@ import {
   hasRelayRoute,
 } from "@specweave-studio/client-runtime/connection";
 import type { EnvironmentConnectionPhase } from "@specweave-studio/client-runtime/connection";
+import { accountScopedName } from "../connection/accountNamespace";
 
 export interface ConnectRoutePlanMachine {
   readonly environmentId: string;
@@ -59,7 +60,7 @@ export function unreachableMachines<
   );
 }
 
-const DECLINED_KEY = "specwithcode:connect-route-declined";
+const DECLINED_KEY = accountScopedName("specwithcode:connect-route-declined");
 // Mirrors the stored list so a removal holds for the session when storage is blocked.
 const declinedThisSession = new Set<string>();
 const undeclinedThisSession = new Set<string>();
@@ -128,7 +129,7 @@ export function isConnectRouteRemoving(environmentId: string): boolean {
 const connectRouteRequestListeners = new Set<(environmentIds: ReadonlyArray<string>) => void>();
 
 /**
- * The user asked to use SpecWithCode Connect for these machines (from the
+ * The user asked to use Persi Connect for these machines (from the
  * Connections banner). Lifts an earlier removal on this device and asks the
  * reconciler to add the routes now, Connect first, with its usual bookkeeping.
  */

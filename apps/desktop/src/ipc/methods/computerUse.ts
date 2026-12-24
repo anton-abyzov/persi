@@ -12,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
@@ -21,6 +22,7 @@ import {
   resetPermission,
   runComputerUseAction,
 } from "../../computerUse/MacComputerUse.ts";
+import { makeConsoleGuard } from "../../computerUse/consoleGuard.ts";
 import type { MacPermission } from "../../permissions/MacPermission.ts";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
 import {
@@ -35,6 +37,10 @@ import {
   TAKE_FIRST_RUN_RESUME_CHANNEL,
 } from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
+import { liveControlGate } from "../../window/liveControlGate.ts";
+import { screenControlled } from "../../screenShare/screenControl.logic.ts";
+import { screenViewing } from "../../screenShare/screenViewing.logic.ts";
+import { SCREEN_SHARE_CONTROLLED_REFUSAL, SCREEN_SHARE_VIEWING_REFUSAL } from "./screenShare.ts";
 
 class ComputerUseRunFailed extends Data.TaggedError("ComputerUseRunFailed")<{
   readonly reason: string;
@@ -160,6 +166,15 @@ export const makeIphoneMirroringMethods = (
   }),
 });
 
+// Renderer hosts can disconnect while a native operation is still running.
+// Keep the permit in the main process until the native promise settles.
+export const makeDesktopActionGate = () => {
+  const turn = Semaphore.makeUnsafe(1);
+  return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    turn.withPermits(1)(Effect.uninterruptible(effect));
+};
+const desktopActionGate = makeDesktopActionGate();
+
 /**
  * Runs agents' computer-use actions in the app's main process: macOS grants
  * Screen Recording and Accessibility to the app, so its child processes may
@@ -171,6 +186,25 @@ export const installComputerUse = Effect.fn("desktop.ipc.installComputerUse")(fu
   const ipc = yield* DesktopIpc.DesktopIpc;
   const permissions = yield* MacPermissions.MacPermissions;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  // A locked Mac, or a focused password field, is the owner's (1715).
+  const consoleGuard = makeConsoleGuard();
+  yield* Effect.addFinalizer(() => Effect.sync(consoleGuard.dispose));
+  const guarded = async (action: ComputerUseAction) => {
+    const refusal = await consoleGuard.check(action);
+    if (refusal !== null) throw new Error(refusal);
+    if (action.kind === "status") {
+      // The readiness check reports the real lock state (1715 AC-03).
+      const [result, screenLocked] = await Promise.all([
+        runComputerUseAction(action, showHelper),
+        consoleGuard.locked(),
+      ]);
+      return screenLocked === undefined ? result : { ...result, screenLocked };
+    }
+    return runComputerUseAction(action, showHelper, async () => {
+      const postWaitRefusal = await consoleGuard.check(action);
+      if (postWaitRefusal !== null) throw new Error(postWaitRefusal);
+    });
+  };
   // The drag-to-allow helper sits next to System Settings while the action waits.
   const showHelper = (permission: MacPermission) =>
     void runPromise(
@@ -186,12 +220,22 @@ export const installComputerUse = Effect.fn("desktop.ipc.installComputerUse")(fu
       result: ComputerUseIpcResult,
       handler: (action) =>
         Effect.tryPromise({
-          try: () => runComputerUseAction(action, showHelper),
+          // A window here shows another machine's screen (1490): its picture stays out of threads.
+          // A person controls this machine from another device (1519): the pointer is theirs.
+          try: () =>
+            action.kind === "status"
+              ? guarded(action)
+              : screenControlled.active
+                ? Promise.reject(new Error(SCREEN_SHARE_CONTROLLED_REFUSAL))
+                : screenViewing.active()
+                  ? Promise.reject(new Error(SCREEN_SHARE_VIEWING_REFUSAL))
+                  : liveControlGate.withAgent(() => guarded(action)),
           catch: (error) =>
             new ComputerUseRunFailed({
               reason: error instanceof Error ? error.message : String(error),
             }),
         }).pipe(
+          desktopActionGate,
           Effect.map((result) => ({ ok: true as const, result })),
           Effect.catch((error) =>
             Effect.gen(function* () {

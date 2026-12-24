@@ -45,6 +45,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
@@ -67,21 +68,95 @@ class LiveEngine(
     internal val clientLabel: String,
     internal val http: MachineHttp = MachineHttp(),
     private val connector: WebSocketConnector = OkHttpWebSocketConnector(),
-    private val configuration: MachineConnection.Configuration = MachineConnection.Configuration(),
-    /** SpecWithCode Connect; null when the build has no Connect configuration. */
+    internal val configuration: MachineConnection.Configuration = MachineConnection.Configuration(),
+    /** Persi; null when the build has no Connect configuration. */
     val connect: ConnectRuntime? = null,
+    /** Handoffs dispatched and not confirmed; the app keeps them across restarts. */
+    internal val handoffJournal: HandoffJournal = InMemoryHandoffJournal(),
     internal val engineDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
-) : AppEngine {
+    /** Machines and thread lists kept between launches; null keeps nothing (tests). */
+    internal val fleetCache: FleetCache? = null,
+    /** Waits, graces and the clock; tests shorten them. */
+    internal val timing: LiveTiming = LiveTiming(),
+    /** Choices kept on this phone (Persi's machine, continuations in flight); null keeps them in memory. */
+    internal val preferences: PhonePreferences? = null,
+) : AppEngine, LinkedProjectEngine {
     internal val scope = CoroutineScope(SupervisorJob() + engineDispatcher)
+
+    /** One lane for fleet cache writes, so they land in the order the engine made them. */
+    internal val fleetIo: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
     internal lateinit var model: AppModel
     internal val machines = LinkedHashMap<String, MachineEntry>()
     internal val sessions = SessionHub(this)
+
+    /**
+     * Handoffs proven refused whose note could not be cleared yet, by [HandoffJournal.key]. Kept in
+     * memory only: storage that cannot clear the note cannot record this either, so after a restart
+     * the thread stays in doubt, the safe side.
+     */
+    internal val refusedHandoffs: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     internal var isActive = false
     private var started = false
     private var lastConnectRefresh = 0L
 
+    /** `isLoading` stops waiting for machines that never answer once this passes. */
+    private var loadingDeadlinePassed = false
+
+    /** When every live stream last caught up on a return to the front, by [LiveTiming.now]. */
+    private var lastResync: Long? = null
+
+    /** The one pending publish of a coalesced change; see [publish]. */
+    private var publishJob: Job? = null
+
+    /** The one pending publish for when the earliest connecting grace or verdict ends. */
+    private var graceJob: Job? = null
+
+    /**
+     * Utterances already handed to a machine once. Said again, one shows no second "sending"
+     * row: the machine may hold the first, and its chat will show it.
+     */
+    internal val attemptedUtterances: MutableSet<String> = mutableSetOf()
+
+    /** This phone's short ID, shown next to approval codes; read once from the Connect key. */
+    internal var thisPhoneShortId: String? = null
+
     /** Thread rows of machines whose shell did not change since the last [publish]. */
     private val summaryCache = ShellSummaries.Cache()
+
+    /** Which machine each linked Persi opens on: the phone's choice and automatic's last seat. Engine lane only. */
+    internal val aideSeatStore = AideSeatStore(preferences)
+    override val personalContinuationRequests = PersonalContinuationRequests(preferences ?: MemoryPhonePreferences())
+
+    /** Labels from fleet rosters, for machines the phone never connected to. */
+    internal var fleetNames: Map<String, String> = emptyMap()
+
+    /** Machines whose projects the phone lists, as the desktop lists its own machine's. */
+    internal var fleetHome: MutableSet<String> = mutableSetOf()
+    internal var fleetLinking = false
+    internal val fleetLinkedAt = mutableMapOf<String, Long>()
+
+    /** Machines removed this run; a roster link in flight for one of them is dropped. */
+    internal val fleetRemoved = mutableSetOf<String>()
+
+    /**
+     * Bumped per machine by Remove and by pairing by hand. A roster pairing remembers the value
+     * from when it picked the machine and is refused if it changed, so it never overwrites a
+     * newer choice.
+     */
+    internal val pairingGeneration = mutableMapOf<String, Int>()
+
+    internal fun bumpPairingGeneration(environmentId: String) {
+        pairingGeneration[environmentId] = (pairingGeneration[environmentId] ?: 0) + 1
+    }
+
+    /** Serializes Remove and the writes of every pairing (by hand or from a roster), per machine. */
+    private val machineLocks = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
+
+    internal fun machineLock(environmentId: String): kotlinx.coroutines.sync.Mutex =
+        machineLocks.getOrPut(environmentId) { kotlinx.coroutines.sync.Mutex() }
+
+    /** Each machine as linked-project screens read it, rebuilt on the engine lane at every publish. */
+    @Volatile internal var linkedMachines: Map<String, LinkedMachineView> = emptyMap()
 
     /** One paired machine. */
     internal inner class MachineEntry(var record: MachineRecord) {
@@ -90,16 +165,69 @@ class LiveEngine(
             CoroutineScope(SupervisorJob() + Dispatchers.Default),
         )
         val shell = ShellSync()
+
+        /** Bumped to subscribe the shell again on the same socket, from its sequence. */
+        val shellRestart = kotlinx.coroutines.flow.MutableStateFlow(0)
         var snapshot: ShellSnapshot? = null
+
+        /** The last thread list saved on the phone, shown until the machine answers. */
+        var cachedSnapshot: ShellSnapshot? = null
+
+        /** When the live thread list was last saved, in epoch milliseconds. */
+        var shellSavedAt: Long? = null
+
+        /** The machine's `aideEnabled` as saved on the phone. */
+        var cachedAideEnabled: Boolean? = null
+
+        /** The machine names and colours saved on the phone, used until its settings arrive. */
+        var cachedNicknames: Map<String, com.specwithcode.wire.MachineNicknameEntry>? = null
+
+        /** [settings] came over the current socket. */
+        var settingsLive = false
+
+        /** Bumped each time settings are adopted, so a call answered with older ones is dropped. */
+        var settingsGeneration = 0
+
+        /** The socket whose config was last read (or failed to read): settings calls wait for it. */
+        val configuredSocket = kotlinx.coroutines.flow.MutableStateFlow<RpcSocket?>(null)
+
+        /**
+         * Until then the machine, not connected yet, reads "Connecting" while its first attempt
+         * runs. Cleared once it connects or an attempt fails. By [LiveTiming.now].
+         */
+        var settlingUntil: Long? = null
+
+        /**
+         * The attempt that started when the app opened, came back to the front or lost this
+         * machine has neither connected nor failed. In the background it stays set, with no
+         * deadline, until the next attempt.
+         */
+        var awaitsVerdict = false
+
+        /** The attempt whose outcome ends the wait has been seen to start. */
+        var verdictArmed = false
+        var verdictDeadline: Long? = null
+
+        /** When the shell list last finished a subscription's catch-up: the list was current then. */
+        var caughtUpAt: Instant? = null
         var config: ServerConfig? = null
+
+        /** The machine's Team rules, from its config and provider updates. */
+        var teamRules: com.specwithcode.wire.TeamRulesSummary? = null
         var status: MachineConnection.Status = connection.status.value
 
         /** Answered once (shell arrived) or failed once, for [AppState.isLoading]. */
         var answered = false
         var lastSeenAt: Instant? = null
 
+        /** The code the owner types on this machine to let this phone in, while it waits. */
+        var approvalCode: String? = null
+
         /** The token of the socket in use may change settings and operate the machine; read when its config loads. */
         var settingsWritable = false
+
+        /** The machine's open devices, from `subscribeDeviceState`; null until the first socket asks. */
+        var devices: MachineDevices? = null
         val jobs = mutableListOf<Job>()
 
         val environmentId: String get() = record.environmentId
@@ -108,33 +236,93 @@ class LiveEngine(
         val viaConnect: Boolean get() = record.routes.isEmpty() && record.connectRoute != null
         val settings: ServerSettings? get() = config?.settings
 
+        /** Not connected yet and its first attempt has neither failed nor run past the connecting grace. */
+        fun isSettling(now: Long): Boolean {
+            val until = settlingUntil ?: return false
+            if (!record.enabled || status.state == MachineConnection.State.CONNECTED || approvalCode != null || isFailure(status)) return false
+            return now < until
+        }
+
+        /**
+         * Whether this machine is reachable is not known yet: its attempt is still out, also past
+         * the connecting grace. A machine turned off or waiting for its code never holds.
+         */
+        fun isAwaiting(now: Long): Boolean {
+            if (!awaitsVerdict || !record.enabled || status.state == MachineConnection.State.CONNECTED || approvalCode != null) return false
+            return verdictDeadline?.let { now < it } ?: true
+        }
+
         fun project(id: String): ProjectShell? = snapshot?.projects?.firstOrNull { it.id == id }
+
+        /** Project settings a save confirmed, by project, kept until the shell's own revision catches up. */
+        val confirmedSettings = mutableMapOf<String, com.specwithcode.wire.ProjectWorkspaceSettings>()
+
+        /**
+         * Keeps an acknowledged edit visible through unrelated shell updates, as on iPhone. The
+         * stream takes over once its revision catches up or the project is gone. [projectId] weighs
+         * only that project, for a snapshot that already shows the others' saves, as on iPhone.
+         */
+        fun reconcileConfirmedSettings(projectId: String? = null) {
+            val current = snapshot ?: return
+            if (confirmedSettings.isEmpty()) return
+            var projects = current.projects
+            for ((id, settings) in confirmedSettings.toMap()) {
+                if (projectId != null && id != projectId) continue
+                val index = projects.indexOfFirst { it.id == id && it.deletedAt == null }
+                if (index < 0 || (projects[index].workspaceSettings?.revision ?: -1) >= settings.revision) {
+                    confirmedSettings.remove(id)
+                    continue
+                }
+                projects = projects.toMutableList().also { it[index] = it[index].copy(workspaceSettings = settings) }
+            }
+            if (projects !== current.projects) snapshot = current.copy(projects = projects)
+        }
         fun thread(id: String): ThreadShell? = snapshot?.threads?.firstOrNull { it.id == id }
 
         fun startWatching() {
             jobs += scope.launch {
                 connection.status.collect { next ->
+                    val wasOnline = online
                     status = next
+                    approvalCode = noteApproval(approvalCode, next)
                     if (next.state == MachineConnection.State.CONNECTED) lastSeenAt = Instant.now()
+                    // Connected until now: keep when, and its thread list, for the next launch.
+                    val dropped = wasOnline && !online
+                    if (dropped) markSeen(this@MachineEntry)
+                    graceStatusChanged(this@MachineEntry, next, dropped)
                     if (next.state in FAILED_STATES || (next.lastError != null && next.state != MachineConnection.State.CONNECTED)) {
                         answered = true
                     }
                     // The relay said the Clerk session is gone: the account screen and this
                     // machine should ask to sign in, not to pair again.
                     if (isSignedOut(next.lastError)) connect?.refreshSignedIn()
+                    // Refused after a fresh token: ask the account before showing signed out.
+                    if (isSessionRefused(next.lastError)) scope.launch { connectSessionRejected() }
+                    if (next.state == MachineConnection.State.CONNECTED && next.route?.issuer == ConnectAuthorizer.ISSUER) connect?.session?.setNotice(null)
                     publish()
                     sessions.machineChanged(environmentId)
                 }
             }
             jobs += scope.launch {
                 connection.socket.collectLatest { socket ->
+                    if (socket != null) settingsLive = false
                     if (socket == null || !loadConfig(this@MachineEntry, socket)) return@collectLatest
                     coroutineScope {
                         val settings = launch { followSettings(this@MachineEntry, socket) }
+                        val devices = launch { followDevices(this@MachineEntry, socket) }
                         try {
-                            followShell(this@MachineEntry, socket)
+                            var first = true
+                            // A resync restarts the shell stream from its sequence on the same socket.
+                            // Only the socket's first subscription takes the HTTP snapshot; the
+                            // stream never returns on its own, so the flag flips before it runs.
+                            shellRestart.collectLatest {
+                                val seed = first
+                                first = false
+                                followShell(this@MachineEntry, socket, seed = seed)
+                            }
                         } finally {
                             settings.cancel()
+                            devices.cancel()
                         }
                     }
                 }
@@ -164,20 +352,60 @@ class LiveEngine(
                 syncLog.log(Level.WARNING, "Could not read paired machines: ${it.message}")
                 emptyList()
             }
-            for (record in records) addMachine(record)
+            // Names and colours saved on the phone are read before any machine connects: its first
+            // answer builds on them, as on iPhone. Nothing suspends between adding and seeding.
+            val savedNicknames = fleetCache?.let { cache ->
+                runCatching { withContext(Dispatchers.IO) { records.associate { it.environmentId to cache.cached(it.environmentId).nicknames } } }.getOrNull()
+            } ?: emptyMap()
+            for (record in records) {
+                addMachine(record)
+                machines[record.environmentId]?.let { entry -> if (entry.cachedNicknames == null) entry.cachedNicknames = savedNicknames[record.environmentId] }
+            }
+            // However long a machine takes, the list stops saying it is loading after this.
+            launch {
+                delay(timing.loadingTimeoutMillis)
+                loadingDeadlinePassed = true
+                publish()
+            }
+            runCatching { loadFleetCache() }.onFailure { syncLog.log(Level.WARNING, "Could not read the fleet cache: ${it.message}") }
+            // Counted before anything suspends: a [setActive] running while this start reads the
+            // device key must not see a refresh that is long overdue and start a second one.
+            if (connect != null) lastConnectRefresh = System.currentTimeMillis()
             started = true
             publish()
             if (connect != null) {
-                lastConnectRefresh = System.currentTimeMillis()
-                refreshConnect()
+                thisPhoneShortId = loadThisPhoneShortId()
+                publish()
             }
+            if (connect != null) refreshConnect()
         }
     }
 
     override fun setActive(active: Boolean) {
         scope.launch {
+            val wasActive = isActive
             isActive = active
+            if (!active) saveFleetCache()
+            if (active && !wasActive) {
+                // Back in front, every connection starts again: each machine not yet connected
+                // reads "Connecting" through its first attempt.
+                for (entry in machines.values) startConnectingGrace(entry)
+                scheduleGraceExpiry()
+            } else if (!active) {
+                // In the background every socket closes. That says nothing about the machines,
+                // so each one keeps "no verdict yet" until it is tried again.
+                for (entry in machines.values) {
+                    entry.settlingUntil = null
+                    entry.awaitsVerdict = true
+                    entry.verdictArmed = false
+                    entry.verdictDeadline = null
+                }
+                scheduleGraceExpiry()
+            }
             for (entry in machines.values) entry.connection.setActive(active && entry.record.enabled)
+            // Back in front with sockets that stayed open: they may have stalled unnoticed, so
+            // the lists and open chats catch up from where they were.
+            if (active && wasActive) resyncLive()
             // Coming back to the foreground also picks up machines added to the Connect account.
             val now = System.currentTimeMillis()
             if (active && started && connect?.isSignedIn() == true && now - lastConnectRefresh > CONNECT_REFRESH_MILLIS) {
@@ -194,29 +422,44 @@ class LiveEngine(
 
     override suspend fun pair(link: String, expectedEnvironmentId: String?): MachineSummary = withContext(engineDispatcher) {
         val result = try {
-            MachinePairing(http, credentials, registry).pair(link, clientLabel, expectedEnvironmentId)
+            MachinePairing(http, credentials, registry).pair(link, clientLabel, expectedEnvironmentId) { id, write ->
+                // Pairing by hand undoes a removal, saved together with the pairing itself.
+                machineLock(id).withLock {
+                    bumpPairingGeneration(id)
+                    // The registry write that saves the pairing also clears a removal mark.
+                    write().also {
+                        undismiss(id)
+                        adopt(it, resumeConnection = true)
+                    }
+                }
+            }
         } catch (e: Exception) {
             throw SyncError.wrap(e)
         }
-        val existing = machines[result.record.environmentId]
-        if (existing != null) {
-            existing.record = result.record
-            existing.connection.update(result.record)
-            existing.connection.reconnect()
-            existing.connection.setActive(isActive && result.record.enabled)
-        } else {
-            addMachine(result.record)
-        }
+        // A new machine paired by hand lists its projects; pairing a known one again keeps its place.
+        pairedByHand(result.record.environmentId, isNew = expectedEnvironmentId == null)
         publish()
         summary(machines.getValue(result.record.environmentId))
     }
 
     override fun removeMachine(id: String) {
         scope.launch {
-            machines.remove(id)?.close()
-            runCatching { registry.remove(id) }
-            runCatching { credentials.remove(id) }
-            sessions.machineRemoved(id)
+            // At once, so a roster pairing already in flight is refused at its commit.
+            bumpPairingGeneration(id)
+            machineLock(id).withLock {
+                // One registry write drops the pairing and leaves the removal mark; if it fails,
+                // nothing was removed and the machine stays listed.
+                try {
+                    registry.markRemoved(id, machines[id]?.label.orEmpty())
+                } catch (e: Exception) {
+                    syncLog.log(Level.WARNING, "Could not remove $id: ${e.message}")
+                    return@withLock
+                }
+                dismissFromFleet(id)
+                machines.remove(id)?.close()
+                runCatching { credentials.remove(id) }
+                sessions.machineRemoved(id)
+            }
             publish()
         }
     }
@@ -230,71 +473,209 @@ class LiveEngine(
     }
 
     override suspend fun setConnectionEnabled(enabled: Boolean, machineId: String) = withContext(engineDispatcher) {
-        val entry = machines[machineId] ?: throw SyncError.UnknownMachine
-        registry.setEnabled(enabled, machineId)
-        entry.record = entry.record.copy(enabled = enabled)
-        entry.connection.update(entry.record)
-        entry.connection.setActive(isActive && enabled)
-        publish()
+        // Under the machine's lock, like pairing and Remove, so neither can adopt a record from
+        // before this change; the entry is read once the lock is held.
+        machineLock(machineId).withLock {
+            val entry = machines[machineId] ?: throw SyncError.UnknownMachine
+            val record = registry.update(machineId) { it.copy(enabled = enabled) } ?: throw SyncError.UnknownMachine
+            if (!enabled && entry.online) markSeen(entry)
+            entry.record = record
+            // Turned back on, it reads "Connecting" through its first attempt; turned off, it has no grace.
+            if (isActive) {
+                startConnectingGrace(entry)
+            } else {
+                entry.settlingUntil = null
+                entry.awaitsVerdict = enabled
+                entry.verdictArmed = false
+                entry.verdictDeadline = null
+            }
+            scheduleGraceExpiry()
+            entry.connection.update(record)
+            entry.connection.setActive(isActive && enabled)
+        }
+        publishNow()
     }
 
     override fun open(session: ChatSession) = sessions.open(session)
+
+    override fun shownThread(target: ChatTarget): ThreadRef? {
+        val project = when (target) {
+            is ChatTarget.Thread -> return target.thread
+            is ChatTarget.Project -> target.project
+            is ChatTarget.Aide -> target.project
+        }
+        return ThreadRef(project.environmentId, coordinatorThreads[project] ?: ProjectShell.defaultCoordinatorThreadId(project.projectId))
+    }
+
+    /** Each listed project's coordinator thread, from the last publish; read off the engine lane. */
+    @Volatile
+    private var coordinatorThreads: Map<ProjectRef, String> = emptyMap()
 
     override fun close(session: ChatSession) = sessions.close(session)
 
     override suspend fun send(text: String, images: List<OutgoingImage>, target: ChatTarget) = sessions.send(text, images, target)
 
+    override suspend fun send(text: String, images: List<OutgoingImage>, target: ChatTarget, modelSelection: ModelSelection?) =
+        sessions.send(text, images, target, modelSelection)
+
+    override suspend fun send(text: String, utteranceId: String?, spoken: SpokenSend?, target: ChatTarget) =
+        sessions.send(text, emptyList(), target, utteranceId = utteranceId, spoken = spoken)
+
+    override suspend fun answerQuestions(answers: Map<String, com.specwithcode.wire.UserInputAnswer>, requestId: String, target: ChatTarget) {
+        sessions.answerQuestions(answers, requestId, target)
+        threadSeen(target)
+    }
+
+    /** An answered or resolved thread's notifications leave the shade. */
+    private fun threadSeen(target: ChatTarget) {
+        if (::model.isInitialized) model.clearDeliveredNotifications(target)
+    }
+
+    override suspend fun searchThreadContent(text: String): List<ThreadContentMatch> = sessions.searchThreadContent(text)
+
+    override suspend fun analyzeRecording(data: ByteArray, mime: String, target: ChatTarget, consent: Boolean): RecordingAnalysis =
+        sessions.analyzeRecording(data, mime, target, consent)
+
+    override suspend fun voiceStatus(environmentId: String): VoiceStatusAnswer = readVoiceStatus(environmentId)
+
+    override suspend fun synthesizeReply(text: String, environmentId: String): ByteArray? = synthesizeOn(text, environmentId)
+
+    override fun voiceRpc(environmentId: String): VoiceRpc = MachineVoiceRpc(this, environmentId)
+
+    override suspend fun transcribe(request: com.specwithcode.wire.VoiceTranscribeRequest, environmentId: String): String? =
+        transcribeOn(request, environmentId)
+
+    override suspend fun loadReplyVoice(machineId: String): com.specwithcode.wire.ReplyVoiceSettings = readReplyVoice(machineId)
+
+    override suspend fun saveReplyVoice(edit: com.specwithcode.wire.ReplyVoiceEdit, machineId: String): com.specwithcode.wire.ReplyVoiceSettings =
+        writeReplyVoice(edit, machineId)
+
+    override suspend fun reloadCoordinatorSettings(project: ProjectRef): ProjectSettingsDraft = reloadProjectCatalog(project)
+
+    override suspend fun saveCoordinatorModel(draft: ProjectSettingsDraft, project: ProjectRef) = writeCoordinatorModel(draft, project)
+
+    override suspend fun handoffOptions(thread: ThreadRef): HandoffOptions = liveHandoffOptions(thread)
+
+    override suspend fun checkHandoff(thread: ThreadRef, destination: HandoffDestination): HandoffCheck = liveCheckHandoff(thread, destination)
+
+    override suspend fun continueThread(thread: ThreadRef, destination: HandoffDestination): ThreadRef = liveContinueThread(thread, destination)
+
+    override suspend fun forgetHandoff(thread: ThreadRef) = withContext(engineDispatcher) { liveForgetHandoff(thread) }
+
+    override suspend fun incrementProgress(target: ChatTarget): IncrementRead = liveIncrementProgress(target)
+
+    override suspend fun withheldOutput(target: ChatTarget, output: WithheldOutput): String = liveWithheldOutput(target, output)
+
+    override suspend fun attachmentURL(attachment: TranscriptAttachment, environmentId: String): String? =
+        sessions.attachmentURL(attachment, environmentId)
+
     override suspend fun stop(target: ChatTarget) = sessions.stop(target)
 
-    override suspend fun respond(requestId: String, target: ChatTarget, decision: ApprovalDecision) =
+    override suspend fun respond(requestId: String, target: ChatTarget, decision: ApprovalDecision) {
         sessions.respond(requestId, target, decision)
+        threadSeen(target)
+    }
 
-    override suspend fun answerAccess(request: AccessRequestRow, target: ChatTarget, answer: AccessAnswer) =
+    override suspend fun answerAccess(request: AccessRequestRow, target: ChatTarget, answer: AccessAnswer) {
         sessions.answerAccess(request, target, answer)
+        threadSeen(target)
+    }
 
-    override suspend fun perform(action: ThreadAction, thread: ThreadRef) = sessions.perform(action, thread)
+    override suspend fun perform(action: ThreadAction, thread: ThreadRef) {
+        sessions.perform(action, thread)
+        if (action == ThreadAction.Resolve) threadSeen(ChatTarget.Thread(thread))
+    }
 
     override suspend fun startThread(request: NewThreadRequest): ThreadRef = sessions.startThread(request)
 
-    override suspend fun setupAide(): ProjectRef =
-        throw SyncError.SendBlocked("Set up Percy in SpecWithCode on your computer.")
+    override suspend fun hostFileURL(path: String, thumbnail: Boolean, target: ChatTarget): String? =
+        sessions.hostFileURL(path, thumbnail, target)
 
-    override suspend fun loadProjectSettings(project: ProjectRef): ProjectSettingsDraft =
-        throw SyncError.SendBlocked("Project settings can be changed on your computer for now.")
-
-    override suspend fun saveProjectSettings(draft: ProjectSettingsDraft, project: ProjectRef) =
-        throw SyncError.SendBlocked("Project settings can be changed on your computer for now.")
-
-    override suspend fun loadMachineSettings(machineId: String): MachineSettings = withContext(engineDispatcher) {
-        val entry = machines[machineId] ?: throw SyncError.UnknownMachine
-        val settings = entry.settings ?: throw SyncError.MachineOffline(entry.label)
-        MachineSettings(
-            defaultRuntimeMode = settings.defaultRuntimeMode?.let { RuntimeModeChoice.fromRaw(it.rawValue) },
-            defaultModel = settings.defaultModelSelection?.model,
-        )
+    override suspend fun threadLinkMachines(): List<ThreadLinkResolver.Machine> = withContext(engineDispatcher) {
+        machines.values.map { entry ->
+            ThreadLinkResolver.Machine(
+                entry.environmentId,
+                (entry.snapshot ?: entry.cachedSnapshot)?.threads?.map { ThreadLinkResolver.Thread(it.id, it.title, isDeleted = it.deletedAt != null) },
+            )
+        }
     }
+
+    override suspend fun archivedThreadLinkMachines(): List<ThreadLinkResolver.Machine> = sessions.archivedThreadLinkMachines()
+
+    override fun loadEarlier(session: ChatSession) = sessions.loadEarlier(session)
+
+    override suspend fun connectPhones(): List<ConnectPhone> = connectPhonesOnAccount()
+
+    override suspend fun connectRemovePhone(phoneId: String) = connectRemovePhoneFromAccount(phoneId)
+
+    override suspend fun connectDeleteAccount() = connectDeleteThisAccount()
+
+    override suspend fun allowDeviceListing(machineId: String): AllowDeviceListing = allowDeviceListingOn(machineId)
+
+    override suspend fun deviceHubAccess(machineId: String, hostId: String): DeviceHubAccess = deviceHubAccessOn(machineId, hostId)
+
+    override suspend fun allowDevice(code: String, machineId: String): AllowDeviceOutcome = allowDeviceOn(code, machineId)
+
+    override fun setPushToken(token: String?) = connectSetPushToken(token)
+
+    override suspend fun setupAide(): ProjectRef = createAide()
+
+    override fun chooseAideSeat(seat: ProjectRef?, link: String) {
+        scope.launch {
+            aideSeatStore.save(aideSeatStore.choice.picking(seat, link))
+            publishNow()
+        }
+    }
+
+    override suspend fun previewPersonalContinuation(route: PersonalContinuationRoute): PersonalContinuationPreview =
+        livePreviewPersonalContinuation(route)
+
+    override suspend fun sendPersonalContinuation(route: PersonalContinuationRoute, preview: PersonalContinuationPreview, requestId: String): PersonalContinuationReceipt =
+        liveSendPersonalContinuation(route, preview, requestId)
+
+    override suspend fun loadProjectSettings(project: ProjectRef): ProjectSettingsDraft = readProjectSettings(project)
+
+    override suspend fun saveProjectSettings(draft: ProjectSettingsDraft, project: ProjectRef) = writeProjectSettings(draft, project)
+
+    override suspend fun loadMachineSettings(machineId: String): MachineSettings = readMachineSettings(machineId)
+
+    // LinkedProjectEngine
+
+    override fun linkedCopies(project: ProjectRef, state: AppState): List<LinkedProjectResolver.Copy> = linkedCopiesOf(project, state)
+
+    override suspend fun linkSyncStatus(copy: ProjectRef): com.specwithcode.wire.ProjectLinkSyncStatus = syncStatusOf(copy)
+
+    override suspend fun takeOverCoordinator(
+        copy: ProjectRef,
+        knownEpoch: Int,
+        predecessor: com.specwithcode.wire.LogicalProjectMember,
+    ): com.specwithcode.wire.ProjectTakeoverResult = takeOverAt(copy, knownEpoch, predecessor)
+
+    override suspend fun disarmStaleStandby(copy: ProjectRef, logicalProjectId: String, belowEpoch: Int) = disarmAt(copy, logicalProjectId, belowEpoch)
 
     override suspend fun saveMachineSettings(settings: MachineSettings, machineId: String) {
         val entry = withContext(engineDispatcher) { machines[machineId] } ?: throw SyncError.UnknownMachine
-        val current = withContext(engineDispatcher) { entry.settings }
-        val model = settings.defaultModel?.let { slug ->
-            val instance = current?.defaultModelSelection?.instanceId?.takeIf { current.defaultModelSelection?.model == slug }
-                ?: entry.config?.providers?.firstOrNull { p -> p.models.any { it.slug == slug } }?.instanceId
-                ?: throw SyncError.SendBlocked("That model is not available on ${entry.label}.")
-            ModelSelection(instance, slug)
+        if (!withContext(engineDispatcher) { canOperate(entry) }) throw SyncError.SendBlocked(READ_ONLY_REASON)
+        val model = withContext(engineDispatcher) {
+            val current = entry.settings
+            settings.defaultModel?.let { slug ->
+                val instance = current?.defaultModelSelection?.instanceId?.takeIf { current.defaultModelSelection?.model == slug }
+                    ?: entry.config?.providers?.firstOrNull { p -> p.models.any { it.slug == slug } }?.instanceId
+                    ?: throw SyncError.SendBlocked("That model is not available on ${entry.label}.")
+                ModelSelection(instance, slug)
+            }
         }
         val patch = ServerSettingsPatch(
             defaultRuntimeMode = settings.defaultRuntimeMode?.let { RuntimeMode(it.rawValue) },
             defaultModelSelection = if (settings.defaultModel == null) null else Nullable.of(model),
         )
         if (patch.isEmpty) return
+        var generation = 0
         val updated = sessions.withRetry(machineId) { socket ->
+            generation = settingsGenerationFor(entry, socket)
             socket.call(RpcMethod.ServerUpdateSettings, UpdateServerSettingsInput(patch), UpdateServerSettingsInput.serializer(), ServerSettings.serializer())
         }
-        withContext(engineDispatcher) {
-            entry.config = entry.config?.copy(settings = updated)
-            publish()
-        }
+        withContext(engineDispatcher) { settingsChanged(entry, updated, generation) }
     }
 
     override suspend fun setReplyStyle(style: ReplyStyle, project: ProjectRef) {
@@ -307,13 +688,42 @@ class LiveEngine(
                 project.projectId to ProjectSettingsOverrideChange(set = ProjectSettingsOverrides(responseStyle = style.rawValue)),
             ),
         )
+        var generation = 0
         val updated = sessions.withRetry(project.environmentId) { socket ->
+            generation = settingsGenerationFor(entry, socket)
             socket.call(RpcMethod.ServerUpdateSettings, UpdateServerSettingsInput(patch), UpdateServerSettingsInput.serializer(), ServerSettings.serializer())
         }
-        withContext(engineDispatcher) {
-            entry.config = entry.config?.copy(settings = updated)
-            publish()
+        withContext(engineDispatcher) { settingsChanged(entry, updated, generation) }
+    }
+
+    /**
+     * [MachineEntry.settingsGeneration] for a settings call about to go out on [socket], read once
+     * that socket's config has landed: a reconnect's config is older than the call's answer. A
+     * socket replaced or refused meanwhile never gets its config, so the call starts over.
+     */
+    internal suspend fun settingsGenerationFor(entry: MachineEntry, socket: RpcSocket): Int {
+        withTimeoutOrNull(timing.socketWaitMillis) {
+            kotlinx.coroutines.flow.combine(entry.configuredSocket, entry.connection.socket) { configured, current ->
+                configured === socket || current !== socket
+            }.first { it }
         }
+        if (entry.connection.socket.value !== socket) throw TransportException.Closed(sent = false)
+        return withContext(engineDispatcher) { entry.settingsGeneration }
+    }
+
+    /**
+     * Settings a call answered with, taken as the settings stream's are: names and colours keep
+     * their newest, the phone's copy is saved, and a machine removed meanwhile is left alone.
+     * [generation] is [settingsGenerationFor] the socket the call went out on: settings adopted
+     * since (the stream, a new socket's config) are newer, so the answer is dropped. Before any
+     * config the answer is dropped too; the config, read after it, carries settings as new.
+     * Runs on the engine lane.
+     */
+    internal fun settingsChanged(entry: MachineEntry, settings: ServerSettings, generation: Int) {
+        if (machines[entry.environmentId] !== entry || entry.settingsGeneration != generation) return
+        entry.config = entry.config?.copy(settings = adoptSettings(entry, settings))
+        rememberAide(entry)
+        publish()
     }
 
     /**
@@ -334,7 +744,7 @@ class LiveEngine(
         val default = ReplyStyle.fromRaw(settings.responseStyle) ?: return null
         val capable = entry.config?.environment?.capabilities?.projectSettingsOverrideChanges == true
         val reason = when {
-            !capable -> "Update SpecWithCode on ${entry.label} to change this from the phone."
+            !capable -> "Update Persi on ${entry.label} to change this from the phone."
             !entry.online -> "${entry.label} is offline."
             !entry.settingsWritable -> "This phone's pairing with ${entry.label} can't change settings."
             else -> null
@@ -358,13 +768,86 @@ class LiveEngine(
         val entry = MachineEntry(record)
         machines[record.environmentId] = entry
         entry.startWatching()
+        if (isActive) {
+            startConnectingGrace(entry)
+            scheduleGraceExpiry()
+        }
         entry.connection.setActive(isActive && record.enabled)
     }
 
+    // Connecting grace
+
+    /**
+     * Starts the window in which [entry], until it connects, reads "Connecting". A status that
+     * still says connected may be from before the app went to the background, so the window
+     * starts anyway; connecting ends it.
+     */
+    internal fun startConnectingGrace(entry: MachineEntry) {
+        val now = timing.now()
+        val enabled = entry.record.enabled
+        entry.settlingUntil = if (enabled) now + timing.connectingGraceMillis else null
+        // The attempt may outlast the grace: its verdict is still out.
+        entry.awaitsVerdict = enabled
+        entry.verdictArmed = false
+        entry.verdictDeadline = if (enabled) now + timing.verdictLimitMillis else null
+    }
+
+    /** Publishes when the earliest running grace or verdict ends, so a machine that never answered turns offline on screen. */
+    internal fun scheduleGraceExpiry() {
+        graceJob?.cancel()
+        graceJob = null
+        val now = timing.now()
+        val graces = machines.values.filter { it.isSettling(now) }.mapNotNull { it.settlingUntil }
+        val verdicts = machines.values.filter { it.isAwaiting(now) }.mapNotNull { it.verdictDeadline }
+        val deadline = (graces + verdicts).minOrNull() ?: return
+        graceJob = scope.launch {
+            delay((deadline - now).coerceAtLeast(0))
+            graceJob = null
+            publishNow()
+            scheduleGraceExpiry()
+        }
+    }
+
+    /** The grace and verdict rules of a new connection status. Port of the iOS `statusChanged`. */
+    private fun graceStatusChanged(entry: MachineEntry, status: MachineConnection.Status, dropped: Boolean) {
+        val connected = status.state == MachineConnection.State.CONNECTED
+        if (connected || isFailure(status)) {
+            // Connected, or the attempt really failed: the grace is over for good.
+            entry.settlingUntil = null
+            // A failure is a verdict only on an attempt seen to start since the app came to the
+            // front. A socket closed for the background, or a late failure from before, says nothing.
+            if (connected || (isActive && entry.verdictArmed)) entry.awaitsVerdict = false
+        } else if (dropped && isActive) {
+            // A dropped connection that is reconnecting reads "Connecting" through the grace, as
+            // at launch, so a short Wi-Fi blip never says offline.
+            startConnectingGrace(entry)
+            scheduleGraceExpiry()
+        }
+        // A new attempt, not a wait between two: its outcome is the verdict.
+        if (isActive && !entry.verdictArmed && status.retryAt == null &&
+            (status.state == MachineConnection.State.CONNECTING || status.state == MachineConnection.State.RECONNECTING)
+        ) {
+            entry.verdictArmed = true
+            scheduleGraceExpiry()
+        }
+    }
+
+    /**
+     * Subscribes the shells and open chats again on their live sockets, resuming from the last
+     * sequence, at most once per [LiveTiming.resyncIntervalMillis].
+     */
+    internal fun resyncLive() {
+        val now = timing.now()
+        lastResync?.let { if (now - it < timing.resyncIntervalMillis) return }
+        lastResync = now
+        for (entry in machines.values) if (entry.online) entry.shellRestart.value += 1
+        sessions.resyncAll()
+    }
+
     /** Config, then the shell: HTTP snapshot first, then `subscribeShell` from its sequence. Runs per socket. */
-    private suspend fun followShell(entry: MachineEntry, socket: RpcSocket) {
+    private suspend fun followShell(entry: MachineEntry, socket: RpcSocket, seed: Boolean = true) {
         var failures = 0
-        var first = true
+        var first = seed
         while (true) {
             // Without the server's completion marker the stream never says `synchronized`.
             val marker = entry.config?.shellResumeCompletionMarker == true
@@ -372,16 +855,31 @@ class LiveEngine(
             // A new socket (a reconnect) takes a fresh snapshot, so nothing missed while away is lost.
             if (first) seedShell(entry)
             first = false
+            // Without the marker the list is current once the snapshot lands, or at once when
+            // resuming: the stream's own chunks then never mark the catch-up.
+            if (!marker && entry.shell.isSynchronized) {
+                entry.caughtUpAt = Instant.now()
+                entry.answered = true
+                publish()
+            }
             try {
                 val input = WireJson.encodeToJsonElement(
                     SubscribeShellInputSerializer,
                     SubscribeShellInput(afterSequence = entry.shell.resumeSequence, requestCompletionMarker = marker.takeIf { it }),
                 )
                 socket.stream(RpcMethod.SubscribeShell.tag, input).collect { values ->
+                    val wasSynchronized = entry.shell.isSynchronized
                     val update = entry.shell.apply(values) ?: return@collect
                     failures = 0
+                    // This chunk finished the subscription's catch-up: the list is now current.
+                    if (!wasSynchronized && update.isSynchronized) entry.caughtUpAt = Instant.now()
                     entry.snapshot = update.snapshot
-                    if (update.isSynchronized) entry.answered = true
+                    entry.reconcileConfirmedSettings()
+                    if (update.snapshot != null) entry.cachedSnapshot = null
+                    if (update.isSynchronized) {
+                        entry.answered = true
+                        saveShellIfDue(entry)
+                    }
                     publish()
                     sessions.shellChanged(entry.environmentId)
                 }
@@ -414,15 +912,22 @@ class LiveEngine(
                         when (item) {
                             is ServerConfigStreamItem.Snapshot -> {
                                 if (item.config.environment.environmentId != entry.environmentId) continue
-                                entry.config = item.config
+                                entry.config = item.config.copy(settings = item.config.settings?.let { adoptSettings(entry, it) })
+                                entry.teamRules = item.config.teamRules
                                 entry.settingsWritable = settingsWritable(entry, entry.connection.routeOf(socket))
                             }
                             is ServerConfigStreamItem.SettingsUpdated -> {
-                                entry.config = entry.config?.copy(settings = item.settings)
+                                entry.config = entry.config?.copy(settings = adoptSettings(entry, item.settings))
+                            }
+                            is ServerConfigStreamItem.ProviderStatuses -> {
+                                // The catalog always follows the machine: new models appear without a rules change.
+                                entry.config = entry.config?.copy(providers = item.providers)
+                                entry.teamRules = item.teamRules
                             }
                             else -> continue
                         }
-                        publish()
+                        rememberAide(entry)
+                        schedulePublish()
                     }
                 }
                 return
@@ -443,6 +948,8 @@ class LiveEngine(
             val snapshot = http.shellSnapshot(auth, route.httpBase)
             entry.shell.seed(snapshot)?.let { update ->
                 entry.snapshot = update.snapshot
+                entry.reconcileConfirmedSettings()
+                entry.cachedSnapshot = null
                 entry.answered = true
                 publish()
                 sessions.shellChanged(entry.environmentId)
@@ -463,6 +970,7 @@ class LiveEngine(
             throw e
         } catch (e: Exception) {
             syncLog.log(Level.INFO, "Config failed on ${entry.label}: ${e.message}")
+            entry.configuredSocket.value = socket
             return true
         }
         // The socket must belong to the paired machine (PROTOCOL.md step 7): a reused hostname
@@ -473,22 +981,32 @@ class LiveEngine(
             entry.connection.reject(socket, TransportException.EnvironmentMismatch(entry.environmentId, actual))
             return false
         }
-        entry.config = config
+        entry.config = config.copy(settings = config.settings?.let { adoptSettings(entry, it) })
+        entry.teamRules = config.teamRules
         entry.settingsWritable = settingsWritable(entry, entry.connection.routeOf(socket))
+        rememberAide(entry)
+        entry.configuredSocket.value = socket
         // Learn the machine's other addresses, bound to the issuer of the token in use.
         val route = entry.connection.routeOf(socket)
-        if (route != null && route.issuer != ConnectAuthorizer.ISSUER && config.directEndpoints.isNotEmpty()) {
-            runCatching {
-                registry.mergeLearnedRoutes(config.directEndpoints.map { it.httpBaseUrl }, route.issuer, entry.environmentId)
-            }.getOrNull()?.let {
-                entry.record = it
-                entry.connection.update(it)
+        // Under the machine's lock, so a Disconnect, pairing or Remove meanwhile is never undone by
+        // the record read here; a machine removed meanwhile is left alone.
+        machineLock(entry.environmentId).withLock {
+            if (machines[entry.environmentId] !== entry) return@withLock
+            if (route != null && route.issuer != ConnectAuthorizer.ISSUER && config.directEndpoints.isNotEmpty()) {
+                runCatching {
+                    registry.mergeLearnedRoutes(config.directEndpoints.map { it.httpBaseUrl }, route.issuer, entry.environmentId)
+                }.getOrNull()?.let {
+                    entry.record = it
+                    entry.connection.update(it)
+                }
+            }
+            if (config.environment.label.isNotEmpty() && config.environment.label != entry.record.label) {
+                runCatching { registry.update(entry.environmentId) { it.copy(label = config.environment.label) } }.getOrNull()?.let { entry.record = it }
             }
         }
-        if (config.environment.label.isNotEmpty() && config.environment.label != entry.record.label) {
-            runCatching { registry.update(entry.environmentId) { it.copy(label = config.environment.label) } }.getOrNull()?.let { entry.record = it }
-        }
         publish()
+        // Ask this machine for the rest of its fleet, off the socket's own work.
+        scope.launch { linkFleet(entry, socket) }
         return true
     }
 
@@ -512,19 +1030,30 @@ class LiveEngine(
 
     // Publishing
 
-    internal fun summary(entry: MachineEntry): MachineSummary {
+    internal fun summary(
+        entry: MachineEntry,
+        nicknames: Map<String, String> = fleetNicknames,
+        color: com.specwithcode.wire.MachineColor? = null,
+        now: Long = timing.now(),
+    ): MachineSummary {
         val status = entry.status
+        val settling = entry.isSettling(now)
         val overConnect = status.state == MachineConnection.State.CONNECTED && status.route?.issuer == ConnectAuthorizer.ISSUER
         val descriptor = status.descriptor ?: entry.config?.environment
         val signedOut = entry.viaConnect && connect?.isSignedIn() == false
+        // Waiting for the owner to type the code: each retry or a Reconnect would otherwise
+        // flash "Connecting" over the code.
+        val waiting = entry.approvalCode != null && status.state != MachineConnection.State.CONNECTED
         return MachineSummary(
             id = entry.environmentId,
             label = entry.label,
-            status = when (status.state) {
-                MachineConnection.State.OFFLINE -> MachineStatus.Offline
+            status = if (waiting) MachineStatus.Offline else when (status.state) {
+                // No attempt has answered yet: offline here only means "no socket yet", and a
+                // dropped connection reads "Connecting" as at launch.
+                MachineConnection.State.OFFLINE -> if (settling) MachineStatus.Connecting else MachineStatus.Offline
                 MachineConnection.State.CONNECTING -> MachineStatus.Connecting
                 MachineConnection.State.CONNECTED -> MachineStatus.Connected
-                MachineConnection.State.RECONNECTING -> MachineStatus.Reconnecting
+                MachineConnection.State.RECONNECTING -> if (settling) MachineStatus.Connecting else MachineStatus.Reconnecting
                 MachineConnection.State.NEEDS_REPAIR -> MachineStatus.NeedsRepair
                 MachineConnection.State.UNSUPPORTED -> MachineStatus.Unsupported
             },
@@ -547,48 +1076,142 @@ class LiveEngine(
             teamRulesRefusal = (status.lastError as? TransportException.TeamRules)?.message,
             reapprovalNotice = (status.lastError as? TransportException.NeedsRepair)?.takeIf { it.reapprovalRequired }?.message,
             lastErrorMessage = connectionErrorText(status.lastError, status.state, entry.viaConnect),
+            displayName = displayName(entry, nicknames),
+            teamRules = entry.teamRules?.let(TeamRulesInfo::from),
+            canOperate = canOperate(entry),
+            deviceApprovalCode = entry.approvalCode,
+            // A remembered code with a different last error: the machine did not answer.
+            approvalReachable = entry.approvalCode == null || status.lastError == null ||
+                status.lastError is TransportException.AwaitingApproval,
+            color = color,
+            isSettling = settling,
+            caughtUpAt = if (entry.online) entry.caughtUpAt else null,
+            checkedAt = if (entry.online) null else connect?.session?.checkedAt?.get(entry.environmentId),
         )
     }
 
-    /** Rebuilds [AppState] from every machine. */
-    internal fun publish() {
+    /** The one pending republish for when a thread's state changes with time alone; see [scheduleStatusTimeChange]. */
+    private var statusTimeJob: Job? = null
+
+    /**
+     * Publishes again when the earliest snooze ends, receipt expires or turn can stall, so a
+     * quiet fleet's rows follow the clock as the desktop's do. Replaces any earlier wake-up;
+     * schedules nothing when no row changes with time.
+     */
+    private fun scheduleStatusTimeChange(now: Instant) {
+        statusTimeJob?.cancel()
+        statusTimeJob = null
+        val wake = summaryCache.nextWake(now) ?: return
+        val delayMs = (wake.toEpochMilli() - now.toEpochMilli()).coerceAtLeast(0)
+        statusTimeJob = scope.launch {
+            delay(delayMs)
+            statusTimeJob = null
+            publish()
+        }
+    }
+
+    /** Coalesces bursts (the settings stream, a catalog reload) into one publish after [LiveTiming.publishIntervalMillis]. */
+    internal fun schedulePublish() {
+        if (publishJob != null) return
+        publishJob = scope.launch {
+            delay(timing.publishIntervalMillis)
+            publishJob = null
+            publishNow()
+        }
+    }
+
+    internal fun publish() = publishNow()
+
+    /** Rebuilds [AppState] from every machine now, dropping a scheduled publish. */
+    internal fun publishNow() {
+        publishJob?.cancel()
+        publishJob = null
         if (!::model.isInitialized) return
         val entries = machines.values.toList()
-        val aideEnabled = entries.any { it.settings?.aideEnabled == true }
+        val nicknameEntries = fleetNicknameEntries
+        coordinatorThreads = buildMap {
+            for (entry in entries) {
+                for (project in (entry.snapshot ?: entry.cachedSnapshot)?.projects.orEmpty()) {
+                    put(ProjectRef(entry.environmentId, project.id), project.coordinatorThreadId)
+                }
+            }
+        }
+        val nicknames = nicknameEntries.mapValues { it.value.name }
+        val colors = MachineNickname.colors(machines.keys + fleetNames.keys, nicknameEntries)
+        val clock = timing.now()
+        // Persi is a switch in the desktop's settings; any switched-on machine saying so shows it.
+        val aideEnabled = AideSetting.visible(
+            entries.map {
+                AideSetting.Machine(
+                    environmentId = it.environmentId,
+                    enabled = it.record.enabled,
+                    aideEnabled = it.settings?.aideEnabled,
+                    cachedAideEnabled = it.cachedAideEnabled,
+                    listed = it.online || it.cachedSnapshot != null,
+                )
+            },
+            previous = model.value.aideEnabled,
+        )
+        // Rows are judged by this clock, and the next wake-up is set against it.
+        val now = Instant.now()
         val output = ShellSummaries.build(
             entries.map {
                 ShellSummaries.Machine(
                     environmentId = it.environmentId,
                     label = it.label,
                     online = it.online,
-                    snapshot = it.snapshot,
+                    snapshot = it.snapshot ?: it.cachedSnapshot,
                     projectOrder = it.settings?.sidebarProjectOrder,
                     scratchWorkspaceRoot = it.config?.scratchWorkspaceRoot,
                     lastSeenAt = it.lastSeenAt,
                     providers = it.config?.providers ?: emptyList(),
+                    settling = it.isSettling(clock),
+                    canOperate = canOperate(it),
+                    awaiting = it.isAwaiting(clock),
                 )
             },
             includeAide = aideEnabled,
             cache = summaryCache,
+            names = fleetNames,
+            nicknames = nicknames,
+            home = fleetHome,
+            now = now,
+            colors = colors,
+            aideChoice = aideSeatStore.choice,
         )
+        // Automatic keeps the seat it talks to: remember it once its machine is online.
+        aideSeatStore.save(aideSeatStore.choice.remembering(output.aideTalk))
+        val seatPicks = aideSeatStore.choice.picks
+        scheduleStatusTimeChange(now)
         val enabled = entries.filter { it.record.enabled }
         val choices = entries.associate { it.environmentId to modelChoices(it.config) }.filterValues { it.isNotEmpty() }
-        val summaries = entries.map(::summary)
-        val loading = !started || enabled.any { !it.answered && it.snapshot == null }
+        val summaries = entries.map { summary(it, nicknames, colors[it.environmentId], clock) }
+        linkedMachines = entries.associate { it.environmentId to linkedView(it, nicknames) }
+        val loading = !started || (!loadingDeadlinePassed && enabled.any { !it.answered && it.snapshot == null && it.cachedSnapshot == null })
         model.update {
             it.copy(
                 machines = summaries,
                 aide = output.aide,
+                aideSeats = output.aideSeats,
+                aideSeatPicks = seatPicks,
                 aideEnabled = aideEnabled,
                 projects = output.projects,
                 threadsByProject = output.threadsByProject,
                 recentThreads = output.recentThreads,
                 isLoading = loading,
+                // A list saved on the phone is not the machine's answer, as [unloadedShells] says.
                 allShellsLoaded = enabled.all { entry -> entry.snapshot != null },
+                unloadedShells = entries.filter { it.snapshot == null }.map { it.environmentId }.toSet(),
                 modelChoices = choices,
                 replyStyles = entries.mapNotNull { entry -> replyStyles(entry)?.let { entry.environmentId to it } }.toMap(),
+                thisPhoneName = clientLabel,
+                thisPhoneShortId = thisPhoneShortId,
+                // An offline machine's last state is stale, so it offers no devices.
+                devices = entries.mapNotNull { entry -> entry.devices?.takeIf { entry.record.enabled && entry.online }?.let { entry.environmentId to it } }.toMap(),
+                machineColors = colors,
             )
         }
+        sessions.published()
     }
 
     internal fun newId(): String = UUID.randomUUID().toString()
@@ -602,9 +1225,23 @@ class LiveEngine(
 
     companion object {
         private const val CONNECT_REFRESH_MILLIS = 5 * 60_000L
+
+        /** A live thread list is saved on the phone at most this often. */
+        internal const val SHELL_SAVE_INTERVAL_MILLIS = 60_000L
+
+        /** A machine is asked for its fleet roster at most this often. */
+        internal const val FLEET_LINK_INTERVAL_MILLIS = 10 * 60_000L
+
+        internal fun firstPairedByHand(records: List<MachineRecord>): String? = firstPairedByHandOf(records)
+
+        internal fun homeFromRoster(roster: com.specwithcode.transport.PhoneRoster, home: Set<String>): List<String> = homeFromRosterOf(roster, home)
         private const val SETTINGS_WRITE = "settings:write"
         private const val OPERATE = "orchestration:operate"
         private val FAILED_STATES = setOf(MachineConnection.State.NEEDS_REPAIR, MachineConnection.State.UNSUPPORTED)
+
+        /** An attempt finished with an error, or the pairing needs the person. */
+        internal fun isFailure(status: MachineConnection.Status): Boolean =
+            status.lastError != null || status.state in FAILED_STATES
 
         /** A failure that means the token or session is no longer accepted. */
         internal fun isAuthFailure(error: Throwable?): Boolean = when (error) {
@@ -631,13 +1268,7 @@ class LiveEngine(
         }
 
         /** Ready providers' models, as the new thread screen offers them. */
-        fun modelChoices(config: ServerConfig?): List<ModelChoice> {
-            val providers = config?.providers ?: return emptyList()
-            return providers.filter { it.enabled && it.installed && it.status == "ready" }.flatMap { provider ->
-                val name = provider.displayName?.ifEmpty { null } ?: provider.driver
-                provider.models.map { ModelChoice(provider.instanceId, it.slug, "${it.name} · $name") }
-            }
-        }
+        fun modelChoices(config: ServerConfig?): List<ModelChoice> = ModelChoice.available(config?.providers ?: emptyList())
     }
 }
 
@@ -648,9 +1279,9 @@ class LiveEngine(
 internal fun connectionErrorText(error: TransportException?, state: MachineConnection.State, viaConnect: Boolean): String? {
     if (error == null || state != MachineConnection.State.OFFLINE) return null
     return when (error) {
-        is TransportException.TeamRules, is TransportException.NeedsRepair -> null
+        is TransportException.TeamRules, is TransportException.NeedsRepair, is TransportException.AwaitingApproval -> null
         is TransportException.Unreachable ->
-            if (viaConnect) "The computer could not be reached through SpecWithCode Connect. Check that it is awake and online." else error.message
+            if (viaConnect) "The computer could not be reached through Persi. Check that it is awake and online." else error.message
         else -> error.message
     }
 }

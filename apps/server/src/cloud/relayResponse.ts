@@ -15,6 +15,7 @@ export class RelayRequestError extends Schema.TaggedError<RelayRequestError>()(
   {
     rejection: Schema.Literals(["unauthorized", "forbidden", "rejected", "unavailable"]),
     description: Schema.String,
+    independentVerificationRequired: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {
   override get message(): string {
@@ -29,7 +30,7 @@ export function relayRequestError(cause: unknown): RelayRequestError {
     ? cause
     : new RelayRequestError({
         rejection: "unavailable",
-        description: `Could not complete the SpecWithCode Connect relay request. ${isHttpClientError(cause) ? `The relay request failed (${cause.reason._tag}).` : "The relay returned an unexpected response."} Check this machine's network connection and relay availability, then retry.`,
+        description: `Could not complete the Persi relay request. ${isHttpClientError(cause) ? `The relay request failed (${cause.reason._tag}).` : "The relay returned an unexpected response."} Check this machine's network connection and relay availability, then retry.`,
       });
 }
 
@@ -41,13 +42,15 @@ function recoveryHint(error: RelayProtectedError): string {
   switch (error._tag) {
     case "RelayEnvironmentLinkLimitExceededError":
       return error.reason === "service_capacity"
-        ? "SpecWithCode Connect is at capacity and is not accepting new machines right now. Try again later; machines already linked keep working."
-        : `This account allows ${error.maxTunnels} linked machines. Unlink an unused environment in SpecWithCode Connect, then restart SpecWithCode on this machine.`;
+        ? "Persi is at capacity and is not accepting new machines right now. Try again later; machines already linked keep working."
+        : `This account allows ${error.maxTunnels} linked machines. Unlink an unused environment in Persi, then restart Persi on this machine.`;
     case "RelayAuthInvalidError":
-      return "Run `specweave-studio connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `specweave-studio connect logout`, then run `specweave-studio connect` again. Restart SpecWithCode after signing in.";
+      if (error.independentVerificationRequired)
+        return "Use an independently approved key for this operation.";
+      return "Run `specweave-studio connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `specweave-studio connect logout`, then run `specweave-studio connect` again. Restart Persi after signing in.";
     case "RelayEnvironmentLinkProofExpiredError":
     case "RelayEnvironmentLinkProofInvalidError":
-      return "Check this machine's date and time, update SpecWithCode, then restart it.";
+      return "Check this machine's date and time, update Persi, then restart it.";
     default:
       return "Retry when the relay is available. If this continues, include the trace ID when reporting it.";
   }
@@ -64,11 +67,19 @@ export const filterRelayResponse = Effect.fn("cloud.filter_relay_response")(func
   const ray = response.headers["cf-ray"];
   const requestId = ray && /^[a-zA-Z0-9-]{1,128}$/.test(ray) ? ` Cloudflare Ray ID: ${ray}.` : "";
   const description = Option.isSome(decoded)
-    ? `SpecWithCode Connect: ${decoded.value.message}. ${recoveryHint(decoded.value)} Trace ID: ${decoded.value.traceId}.`
-    : `SpecWithCode Connect relay returned HTTP ${response.status} without a recognized error response. Check relay access and any proxy or firewall restrictions, then restart SpecWithCode.${requestId}`;
+    ? `Persi: ${decoded.value.message}. ${recoveryHint(decoded.value)} Trace ID: ${decoded.value.traceId}.`
+    : `Persi relay returned HTTP ${response.status} without a recognized error response. Check relay access and any proxy or firewall restrictions, then restart Persi.${requestId}`;
 
   if (response.status === 401) {
-    return yield* new RelayRequestError({ rejection: "unauthorized", description });
+    return yield* new RelayRequestError({
+      rejection: "unauthorized",
+      description,
+      ...(Option.isSome(decoded) &&
+      decoded.value._tag === "RelayAuthInvalidError" &&
+      decoded.value.independentVerificationRequired
+        ? { independentVerificationRequired: true as const }
+        : {}),
+    });
   }
   if (response.status === 403) {
     return yield* new RelayRequestError({ rejection: "forbidden", description });

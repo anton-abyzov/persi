@@ -6,6 +6,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/shell";
+import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { HomeProjectScope } from "../home/homeThreadList";
 import {
   filterProjectScopes,
@@ -15,6 +16,7 @@ import {
   newTaskDestinationProjects,
   newTaskProjectUnavailableReason,
   resolveNewTaskEnvironment,
+  restoreDraftProjectContext,
   retainNewTaskProjectContext,
 } from "./new-task-project-selection";
 
@@ -23,7 +25,7 @@ function makeProject(
   environmentId = "environment",
   options: {
     readonly title?: string;
-    readonly workspaceRoot?: string;
+    readonly workspaceRoot?: string | null;
     readonly repositoryKey?: string;
   } = {},
 ): EnvironmentProject {
@@ -31,7 +33,7 @@ function makeProject(
     environmentId: EnvironmentId.make(environmentId),
     id: ProjectId.make(id),
     title: options.title ?? id,
-    workspaceRoot: options.workspaceRoot ?? `/work/${id}`,
+    workspaceRoot: options.workspaceRoot === undefined ? `/work/${id}` : options.workspaceRoot,
     repositoryIdentity: options.repositoryKey
       ? {
           canonicalKey: options.repositoryKey,
@@ -132,6 +134,30 @@ describe("resolveEnvironmentProjectMatch", () => {
   });
 });
 
+describe("projects without a folder", () => {
+  it("never matches two folderless projects as the same folder, only by title", () => {
+    const selected = makeProject("notes", "mac", { workspaceRoot: null, title: "Notes" });
+    const target = [
+      makeProject("other", "server", { workspaceRoot: null, title: "Other" }),
+      makeProject("same-title", "server", { workspaceRoot: null, title: "Notes" }),
+    ];
+    expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[1]);
+    expect(resolveEnvironmentProjectMatch([target[0]!], selected)).toBeNull();
+    // A folder project with a basename never adopts a folderless target by basename.
+    const withFolder = makeProject("studio", "mac", { workspaceRoot: "/Users/me/studio" });
+    expect(resolveEnvironmentProjectMatch([target[0]!], withFolder)).toBeNull();
+  });
+
+  it("searches a folderless project by name without a path", () => {
+    const notes = {
+      ...makeScope([makeProject("notes", "mac", { workspaceRoot: null })]),
+      title: "Notes",
+    };
+    expect(filterProjectScopes([notes], "notes")).toEqual([notes]);
+    expect(filterProjectScopes([notes], "/work")).toEqual([]);
+  });
+});
+
 describe("resolveDraftProjectSelection", () => {
   it("preserves an explicit project selection", () => {
     const project = makeProject("studio");
@@ -145,14 +171,6 @@ describe("resolveDraftProjectSelection", () => {
     expect(resolveDraftProjectSelection(null, [project], [makeScope([project])])).toEqual({
       kind: "select",
       project,
-    });
-  });
-
-  it("selects one logical project even when it has multiple physical workspaces", () => {
-    const projects = [makeProject("studio"), makeProject("studio-2"), makeProject("studio-3")];
-    expect(resolveDraftProjectSelection(null, projects, [makeScope(projects)])).toEqual({
-      kind: "select",
-      project: projects[0],
     });
   });
 
@@ -186,13 +204,6 @@ describe("filterProjectScopes", () => {
     expect(filterProjectScopes(scopes, "REMOTE-WORKSPACE")).toEqual([code]);
     expect(filterProjectScopes(scopes, "documentation")).toEqual([docs]);
     expect(filterProjectScopes(scopes, "missing-project")).toEqual([]);
-  });
-
-  it("preserves the whole logical project and preferred environment when a workspace matches", () => {
-    const matches = filterProjectScopes(scopes, "REMOTE-WORKSPACE");
-    expect(matches[0]).toBe(code);
-    expect(getProjectScopeSelectionTarget(matches[0]!, EnvironmentId.make("mac"))).toBe(mac);
-    expect(code.projects).toEqual([mac, server]);
   });
 });
 
@@ -255,7 +266,7 @@ describe("new task destination eligibility", () => {
       newTaskProjectUnavailableReason({ ...selected, workspaceRoot: "/scratch" }, () => "/scratch"),
     ).toBeNull();
   });
-  it("keeps the personal assistant a destination, since mobile has no Percy entry of its own", () => {
+  it("keeps the personal assistant a destination, since mobile has no Persi entry of its own", () => {
     const assistant = {
       ...makeProject("aide", "a"),
       workspaceSettings: { ...DEFAULT_PROJECT_WORKSPACE_SETTINGS, kind: "personal" as const },
@@ -327,5 +338,37 @@ describe("missing draft machine context", () => {
       environmentId: null,
       environmentLabel: "Environment",
     });
+  });
+});
+
+describe("restoreDraftProjectContext", () => {
+  const original = makeProject("app", "A", { title: "Original" });
+  const other = makeProject("app", "B");
+  const stamp = {
+    environmentId: original.environmentId,
+    projectId: original.id,
+    createdAt: original.createdAt,
+  };
+
+  it("reopens offline without borrowing an unrelated checkout and follows late hydration", () => {
+    const context = restoreDraftProjectContext(stamp, other);
+    expect(context).toMatchObject({ environmentId: "A", id: "app", workspaceRoot: null });
+    const key = scopedProjectKey(stamp.environmentId, stamp.projectId);
+    for (const projects of [[], [other], [other, original]]) {
+      const live = projects.find((p) => scopedProjectKey(p.environmentId, p.id) === key);
+      const selected = retainNewTaskProjectContext(key, live, context);
+      expect(selected).toBe(live ?? context);
+      const reason = newTaskProjectUnavailableReason(selected, () => undefined, !live);
+      if (live) expect(reason).toBeNull();
+      else expect(reason).toContain("no longer available");
+    }
+  });
+
+  it("keeps known metadata only for the exact identity and yields to an explicit switch", () => {
+    expect(restoreDraftProjectContext(stamp, original)).toBe(original);
+    const context = restoreDraftProjectContext(stamp, null);
+    const replacement = scopedProjectKey(other.environmentId, other.id);
+    expect(retainNewTaskProjectContext(replacement, undefined, context)).toBeNull();
+    expect(retainNewTaskProjectContext(replacement, other, context)).toBe(other);
   });
 });

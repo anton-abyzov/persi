@@ -11,9 +11,14 @@ import {
   MonitorUpIcon,
   RefreshCwIcon,
   SendIcon,
+  ShapesIcon,
 } from "lucide-react";
+import { useState } from "react";
+
 import { useTx } from "../../i18n";
 import { Dialog, DialogPopup, DialogTitle, DialogTrigger } from "../ui/dialog";
+import { GuidedTourButton } from "./guidedTour/GuidedTourSetting";
+import { GUIDED_TOUR_SETTING_DESCRIPTION } from "./guidedTour/guidedTour.logic";
 
 const guides = [
   {
@@ -41,17 +46,17 @@ const guides = [
   {
     id: "artifacts",
     title: "Artifacts",
-    icon: FilesIcon,
+    icon: ShapesIcon,
     steps: [
       {
         icon: FilesIcon,
         title: "Create an artifact",
-        body: "Artifacts are project outputs such as reports, spreadsheets, documents, and whiteboards. Ask an agent to make one, or use New on the Artifacts shelf.",
+        body: "Artifacts are project outputs such as reports, spreadsheets, documents, and whiteboards. Ask an agent to make one, or use New in the project's Artifacts tab.",
       },
       {
         icon: FolderOpenIcon,
         title: "Open it from Artifacts",
-        body: "Open the project's Artifacts shelf and select the file. You can also open an artifact from the card an agent shares in a thread.",
+        body: "Open the project's Artifacts tab and select the file. You can also open an artifact from the card an agent shares in a thread.",
       },
       {
         icon: FilePenLineIcon,
@@ -87,13 +92,21 @@ const guides = [
 export function QuickGuides() {
   const tx = useTx();
   const machineMenuLabels = { sync: tx("Sync…"), add: tx("Add to another machine…") };
+  const [open, setOpen] = useState(false);
   return (
-    <Dialog>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger type="button" className="studio-secondary">
         <BookOpenIcon aria-hidden="true" /> {tx("Quick guides")}
       </DialogTrigger>
       <DialogPopup className="max-w-xl gap-0 overflow-y-auto p-0">
         <DialogTitle className="px-5 pt-5 pb-4 pe-12">{tx("Quick guides")}</DialogTitle>
+        {/* 1486: the tour points at the real controls; the dialog closes first so its focus trap lets go. */}
+        <div className="flex flex-wrap items-center gap-2 px-5 pb-4">
+          <GuidedTourButton onStart={() => setOpen(false)} />
+          <span className="text-xs text-muted-foreground">
+            {tx(GUIDED_TOUR_SETTING_DESCRIPTION)}
+          </span>
+        </div>
         <Tabs.Root defaultValue="specweave">
           <Tabs.List
             aria-label={tx("Quick guides")}

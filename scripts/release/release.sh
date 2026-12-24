@@ -1,5 +1,5 @@
 #!/bin/bash
-# One-command SpecWithCode release: bump, test, build, sign, publish and roll out, in resumable stages.
+# One-command Persi release: bump, test, build, sign, publish and roll out, in resumable stages.
 #
 #   bash scripts/release/release.sh <version> [--resume] [--dry-run] [--stop-after STAGE]
 #                                   [--previous X.Y.Z] [--no-project-migrations] [--jobs N] [--ci]
@@ -61,13 +61,13 @@
 # Environment: RELEASE_ENV (default ~/.config/skill-studio-release/release.env, see
 # release.env.example), RELEASE_STAGING_ROOT, RELEASE_TREES (persistent trees, default
 # ~/.specwithcode/release.noindex), RELEASE_PRIVATE_REPO and RELEASE_PUBLIC_REPO (both
-# anton-abyzov/specwithcode: one repository, released with the public notes and no mirror; set
+# the app repository under its current name: one repository, released with the public notes and no mirror; set
 # them apart for the old private-plus-public-mirror flow), RELEASE_JOBS,
 # RELEASE_NODE_BIN (the Node $NODE_VERSION bin folder, default nvm's), RELEASE_SERVER_SHARDS
 # (default 4), RELEASE_RETRY_MAX_JOBS (2), RELEASE_RETRY_MAX_FILES (5), RELEASE_BUILD_HEADROOM_GIB
 # (10: M4's free disk kept for the build by preflight_fleet.py; it never turns that check off).
 # RELEASE_FLEET_SSH=1 passes --ssh-fallback to preflight_fleet.py (disk-room) and to fleet-workers:
-# M1 and M3 are otherwise asked over SpecWithCode Connect only, and their desktop apps are left to
+# M1 and M3 are otherwise asked over Persi Connect only, and their desktop apps are left to
 # their own updaters. Use it once for the release that first ships `fleet room` (the disk check
 # reports `unsupported` until M4 and a worker run it), or when Connect is down.
 # RELEASE_STUB=1 (with RELEASE_STAGING_ROOT and RELEASE_TREES) records commands instead of
@@ -81,8 +81,14 @@ TOOLS="$HERE/release_tools.py"
 FLEET_SSH=""  # --ssh-fallback with RELEASE_FLEET_SSH=1; expanded unquoted, so empty adds nothing.
 [ "${RELEASE_FLEET_SSH:-}" != 1 ] || FLEET_SSH="--ssh-fallback"
 
-PRIVATE_REPO="${RELEASE_PRIVATE_REPO:-anton-abyzov/specwithcode}"
-PUBLIC_REPO="${RELEASE_PUBLIC_REPO:-anton-abyzov/specwithcode}"
+# The repository was renamed from anton-abyzov/specwithcode to anton-abyzov/persi. A workflow run knows the name it runs
+# under (GITHUB_REPOSITORY); anywhere else it is the current one.
+case "${GITHUB_REPOSITORY:-}" in
+  anton-abyzov/persi | anton-abyzov/specwithcode) PRODUCT_REPO="$GITHUB_REPOSITORY" ;;
+  *) PRODUCT_REPO=anton-abyzov/persi ;;
+esac
+PRIVATE_REPO="${RELEASE_PRIVATE_REPO:-$PRODUCT_REPO}"
+PUBLIC_REPO="${RELEASE_PUBLIC_REPO:-$PRODUCT_REPO}"
 # The repository whose deploy-docs.yml builds the download page (dispatch_site_deploy).
 SITE_REPO="${RELEASE_SITE_REPO:-anton-abyzov/specweave}"
 # One repository is developed and released in public: no public clone, mirror snapshot or second
@@ -93,7 +99,14 @@ PRIVATE_URL="https://github.com/$PRIVATE_REPO.git"
 RELEASE_ENV="${RELEASE_ENV:-$HOME/.config/skill-studio-release/release.env}"
 STAGING_ROOT="${RELEASE_STAGING_ROOT:-$HOME/.specwithcode/release-staging}"
 TREES="${RELEASE_TREES:-$HOME/.specwithcode/release.noindex}"
-APP="${RELEASE_DESKTOP_APP:-/Applications/SpecWithCode.app}"
+# The folder of the installed desktop app (release-desktop.sh finds it there under any of its names).
+APP_DIR="${RELEASE_DESKTOP_APP_DIR:-/Applications}"
+# The earlier setting named the app itself; its folder is where the app is looked for.
+[ -z "${RELEASE_DESKTOP_APP:-}" ] || APP_DIR="$(dirname "$RELEASE_DESKTOP_APP")"
+# The prefix of the macOS assets this build makes (DESKTOP_ASSET_PREFIX in scripts/desktop-naming.ts),
+# and the one builds before the Persi rename made (mac_asset in release-desktop.sh takes either).
+MAC_ASSET_PREFIX=Persi
+LEGACY_MAC_ASSET_PREFIX=SpecWithCode
 STAGE_NAMES="preflight trees prev bump candidate stage1 build bundle sign verify helpers plan drafts server-wait quit-desktop publish-candidate publish-private publish-public fleet-m4 desktop canary-soak fleet-workers promote-stable merge fleet-linux"
 VERSION_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 POLICY_RE='^1\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
@@ -160,7 +173,7 @@ stage_preflight() {
       [ -e "$var" ] || check_fail "missing $var"
     done
     # Disk for this version's update on M4 (+ build headroom), M1 and M3 (update.py room); 1.0.184.
-    # M1 and M3 over SpecWithCode Connect; pinned SSH only with RELEASE_FLEET_SSH=1.
+    # M1 and M3 over Persi Connect; pinned SSH only with RELEASE_FLEET_SSH=1.
     [ "$MODE" != dry ] || say "    disk-room: python3 -B $HERE/preflight_fleet.py --version $VERSION${FLEET_SSH:+ $FLEET_SSH}"
     # shellcheck disable=SC2086 # FLEET_SSH is one flag or nothing.
     t disk-room -- python3 -B "$HERE/preflight_fleet.py" --version "$VERSION" $FLEET_SSH ||
@@ -267,7 +280,7 @@ discard_failed_ci_branch() {
   subjects="$(q stale-commits -C "$BUILD" -- git log --format=%s refs/release-ci/main..refs/release-ci/stale --)"
   while IFS= read -r subject; do
     case "$subject" in
-      "" | "Prepare SpecWithCode $VERSION release") ;;
+      "" | "Prepare Persi $VERSION release" | "Prepare SpecWithCode $VERSION release") ;;
       *) die "release/$VERSION on $PRIVATE_REPO has commits other than the bump; merge or remove them first" ;;
     esac
   done << EOF
@@ -289,7 +302,7 @@ stage_bump() {
   extra="$(q local-release-branch -C "$BUILD" --may-fail -- git log --format=%s "FETCH_HEAD..refs/heads/release/$VERSION" --)"
   while IFS= read -r subject; do
     case "$subject" in
-      "" | "Prepare SpecWithCode $VERSION release") ;;
+      "" | "Prepare Persi $VERSION release" | "Prepare SpecWithCode $VERSION release") ;;
       *) die "the local branch release/$VERSION has commits that are not on main; push them or delete the branch first" ;;
     esac
   done << EOF
@@ -300,7 +313,7 @@ EOF
   x install -C "$BUILD" -- "${NO_GH_TOKEN[@]}" pnpm install --frozen-lockfile
   x bump -C "$BUILD" -- node scripts/update-release-package-versions.ts "$VERSION"
   if ! t bump-unchanged -C "$BUILD" -- git diff --quiet; then
-    x commit -C "$BUILD" -- git commit -qam "Prepare SpecWithCode $VERSION release"
+    x commit -C "$BUILD" -- git commit -qam "Prepare Persi $VERSION release"
   fi
 }
 
@@ -408,6 +421,9 @@ electron_runtime() {
 . "$HERE/release_rehearsal.sh"
 # Candidate channel, canary and finalize: publish-candidate canary-soak promote-stable, release_tail.
 . "$HERE/release-canary.sh"
+# mac_asset, and the quit-desktop and desktop stages.
+# shellcheck source=release-desktop.sh
+. "$HERE/release-desktop.sh"
 
 run_job() {  # run_job OUT NAME|DIR|KIND: one stage-1 job, leaving OUT/NAME.exit and .secs
   local out="$1" name dir kind started code
@@ -505,6 +521,15 @@ prefetch_test_objects() {
         "$PRIVATE_URL" "$sha" 2> /dev/null || ! t pinned-complete -C "$TEST" -- objects_complete "$sha"; then
         absent+=("$sha")
         continue
+      fi
+    fi
+    # No branch reaches most of these, and git's own gc drops such commits two weeks on (it runs
+    # after a fetch). Some exist in no other place, so a ref of their own keeps them.
+    # The commit is complete for this release either way, so a ref that cannot be written is said,
+    # not fatal.
+    if ! t pinned-kept -C "$TEST" -- git rev-parse -q --verify "refs/release-baselines/$sha^{object}" > /dev/null 2>&1; then
+      if ! x keep-pinned -C "$TEST" -- git update-ref "refs/release-baselines/$sha" "$sha"; then
+        say "stage1: could not write refs/release-baselines/$sha; git gc may drop that commit"
       fi
     fi
     tips+=(--negotiation-tip="$sha")
@@ -703,9 +728,11 @@ stage_server() {
   out="$STAGE/server/$SHA12-$(date +%s)"
   ensure_dir "$STAGE/server"
   # The suite never needs the release's GitHub token, and gh-backed tests read it before their fakes.
+  # The two release shards now approach an hour on the signing Mac.
+  # Keep a hard deadline inside the 240-minute workflow budget.
   x server-shards -C "$TEST" -- env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
     CI=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
-    node scripts/release/test-sharded.mjs --shards "$SERVER_SHARDS" --out "$out" ${extra[@]+"${extra[@]}"} || rc=$?
+    node scripts/release/test-sharded.mjs --shards "$SERVER_SHARDS" --timeout-minutes 100 --out "$out" ${extra[@]+"${extra[@]}"} || rc=$?
   if [ "$MODE" = dry ]; then
     say "    server-retry: (in $TEST) when at most $RETRY_MAX_FILES files failed and no shard crashed or timed out, only those, once, as one shard: test-sharded.mjs --shards 1 --out $out/retry-1 -- FILE..."
   fi
@@ -767,7 +794,7 @@ load_google_pair() {  # Exports only the two Google OAuth variables; never evalu
   done < "$GOOGLE_OAUTH_ENV_FILE"
 }
 
-# SpecWithCode Connect ships on only when all four public values are set (release.env, or the
+# Persi Connect ships on only when all four public values are set (release.env, or the
 # STUDIO_* repository variables in release-macos.yml). Then the build bakes hosted services on
 # for the server and the web client; with any value missing the gate stays off and the values
 # are not passed, so the build matches a release without Connect.
@@ -783,11 +810,11 @@ load_connect_public_config() {
   if connect_public_config_complete; then
     for key in $CONNECT_PUBLIC_KEYS; do export "$key=${!key}"; done
     export STUDIO_ENABLE_HOSTED_SERVICES=true VITE_STUDIO_ENABLE_HOSTED_SERVICES=true
-    say "build: SpecWithCode Connect on (relay $STUDIO_RELAY_URL)"
+    say "build: Persi Connect on (relay $STUDIO_RELAY_URL)"
   else
     for key in $CONNECT_PUBLIC_KEYS; do unset "$key"; done
     unset STUDIO_ENABLE_HOSTED_SERVICES VITE_STUDIO_ENABLE_HOSTED_SERVICES
-    say "build: SpecWithCode Connect off (public values not configured)"
+    say "build: Persi Connect off (public values not configured)"
   fi
 }
 
@@ -799,6 +826,15 @@ stage_build() {
   (
     load_google_pair
     load_connect_public_config
+    # Google Picker's browser key is public and optional: without it, shared-client users
+    # cannot pick Drive files, and nothing else changes.
+    if [ -n "${STUDIO_GOOGLE_PICKER_API_KEY:-}" ]; then
+      export STUDIO_GOOGLE_PICKER_API_KEY
+      say "build: Google Picker on"
+    else
+      unset STUDIO_GOOGLE_PICKER_API_KEY
+      say "build: Google Picker off (STUDIO_GOOGLE_PICKER_API_KEY not set)"
+    fi
     x build-desktop -C "$BUILD" -- env APP_VERSION="$VERSION" node node_modules/vite-plus/bin/vp run build:desktop
   )
 }
@@ -819,19 +855,27 @@ verify_bundle() {
 # fleet (docs/user/linux-worker.md). Built here because every native dependency ships all targets.
 LINUX_ARCHS="x64 arm64"
 
+# Each archive carries the resource monitor built for its target (resource-monitor-helper.mjs):
+# native for this Mac, and static for Linux, so this Mac links it with the linker Rust ships.
 stage_bundle() {
   local archive="$ASSETS/studio-$VERSION-$SHA12.tar.gz" runtime="$STAGE/runtime-$SHA12"
   local verify="$STAGE/google-verify-$SHA12" fresh="$STAGE/verify-runtime-$SHA12" target
+  local helpers="$STAGE/resource-monitor-$SHA12"
   ensure_dir "$ASSETS"
-  remove_owned "$runtime" "$archive" "$archive.receipt.json" "$verify" "$fresh"
-  x bundle -C "$BUILD" -- node scripts/studio-fleet/bundle.mjs --out "$runtime" --archive "$archive"
+  remove_owned "$runtime" "$archive" "$archive.receipt.json" "$verify" "$fresh" "$helpers"
+  x resource-monitor -C "$BUILD" -- node scripts/studio-fleet/resource-monitor-helper.mjs build \
+    --platform darwin --arch arm64 --out "$helpers/darwin-arm64/studio-resource-monitor"
+  x bundle -C "$BUILD" -- node scripts/studio-fleet/bundle.mjs --out "$runtime" --archive "$archive" \
+    --platform darwin --arch arm64 --resource-monitor "$helpers/darwin-arm64/studio-resource-monitor"
   verify_bundle verify-bundle "$archive" "$fresh"
   for target in $LINUX_ARCHS; do
     remove_owned "$STAGE/runtime-linux-$target-$SHA12" "$ASSETS/studio-$VERSION-linux-$target-$SHA12.tar.gz" \
       "$ASSETS/studio-$VERSION-linux-$target-$SHA12.tar.gz.receipt.json" "$STAGE/verify-runtime-linux-$target-$SHA12"
+    x "resource-monitor-linux-$target" -C "$BUILD" -- node scripts/studio-fleet/resource-monitor-helper.mjs build \
+      --platform linux --arch "$target" --out "$helpers/linux-$target/studio-resource-monitor"
     x "bundle-linux-$target" -C "$BUILD" -- node scripts/studio-fleet/bundle.mjs \
       --out "$STAGE/runtime-linux-$target-$SHA12" --archive "$ASSETS/studio-$VERSION-linux-$target-$SHA12.tar.gz" \
-      --platform linux --arch "$target"
+      --platform linux --arch "$target" --resource-monitor "$helpers/linux-$target/studio-resource-monitor"
     verify_bundle "verify-bundle-linux-$target" "$ASSETS/studio-$VERSION-linux-$target-$SHA12.tar.gz" \
       "$STAGE/verify-runtime-linux-$target-$SHA12"
   done
@@ -861,11 +905,11 @@ stage_sign() {
   # it while the zip from the same run had it. One fresh signing run fixes that; a second failure
   # is a real signing problem and stops the release.
   if ! x mac-signature -C "$BUILD" -- node scripts/studio-projects/mac-signature.mjs \
-    "$ASSETS/SpecWithCode-$VERSION-arm64.dmg" "$ASSETS/SpecWithCode-$VERSION-arm64.zip"; then
+    "$ASSETS/$(mac_asset "$VERSION" dmg)" "$ASSETS/$(mac_asset "$VERSION" zip)"; then
     say "sign: the signature check refused the build; signing once more"
     sign_artifacts
     x mac-signature-retry -C "$BUILD" -- node scripts/studio-projects/mac-signature.mjs \
-      "$ASSETS/SpecWithCode-$VERSION-arm64.dmg" "$ASSETS/SpecWithCode-$VERSION-arm64.zip"
+      "$ASSETS/$(mac_asset "$VERSION" dmg)" "$ASSETS/$(mac_asset "$VERSION" zip)"
   fi
 }
 
@@ -876,8 +920,10 @@ stage_helpers() {
 }
 
 desktop_assets() {
-  printf '%s\n' "SpecWithCode-$VERSION-arm64.dmg" "SpecWithCode-$VERSION-arm64.dmg.blockmap" \
-    "SpecWithCode-$VERSION-arm64.zip" "SpecWithCode-$VERSION-arm64.zip.blockmap" SpecWithCode-arm64.dmg latest-mac.yml
+  printf '%s\n' "$(mac_asset "$VERSION" dmg)" "$(mac_asset "$VERSION" dmg.blockmap)" \
+    "$(mac_asset "$VERSION" zip)" "$(mac_asset "$VERSION" zip.blockmap)"
+  mac_latest_dmgs
+  printf '%s\n' latest-mac.yml
 }
 
 linux_assets() {
@@ -947,7 +993,7 @@ replace_draft() {  # replace_draft REPO TARGET NOTES LABEL: a fresh draft for th
     true) x "delete-old-draft-$label" -- gh release delete "v$VERSION" -R "$repo" --yes ;;
   esac
   x "draft-$label" -- gh release create "v$VERSION" -R "$repo" --draft --target "$target" \
-    --title "SpecWithCode $VERSION" --notes-file "$notes" ${FLAGS[@]+"${FLAGS[@]}"}
+    --title "Persi $VERSION" --notes-file "$notes" ${FLAGS[@]+"${FLAGS[@]}"}
 }
 
 # A gate failed after the drafts were made: delete both (drafts only) so nothing half-made is left.
@@ -964,9 +1010,9 @@ drop_drafts() {
 upload_assets() {  # upload_assets REPO LABEL
   local files=() name
   while read -r name; do
-    # The version-free DMG is only for the public releases/latest/download link; SHA256SUMS
-    # still lists it, and nothing downloads it from the private repo.
-    if [ "$2" = private ] && [ "$name" = SpecWithCode-arm64.dmg ]; then continue; fi
+    # The version-free DMGs are only for the public releases/latest/download links; SHA256SUMS
+    # still lists them, and nothing downloads them from the private repo.
+    if [ "$2" = private ] && is_mac_latest_dmg "$name"; then continue; fi
     files+=("$ASSETS/$name")
   done << EOF
 $(release_assets)
@@ -1014,39 +1060,6 @@ stage_drafts() {
     trap - EXIT INT TERM
     [ "$private_rc" -eq 0 ] || die "drafts: the upload to $PRIVATE_REPO failed (exit $private_rc); --resume uploads again"
   fi
-}
-
-stage_quit_desktop() {
-  local pids pid command waited
-  if [ "$MODE" = dry ]; then say "    quit $APP if it runs: TERM its pid (checked against the bundle path), wait up to 60s"; fi
-  pids="$(q desktop-pids --may-fail -- pgrep -x SpecWithCode)"
-  for pid in $pids; do
-    command="$(q desktop-command --may-fail -- ps -o comm= -p "$pid")"
-    # A helper listed by pgrep exits with the app it belongs to; skip it once it is gone.
-    if [ -z "$command" ] && ! t desktop-running -- kill -0 "$pid" 2> /dev/null; then continue; fi
-    # The iOS app in a Simulator has the same name; it is not this install.
-    case "$command" in */Library/Developer/CoreSimulator/Devices/*) continue ;; esac
-    # One still exiting after the app quit shows another name for a moment; give it 5s.
-    if [ "$command" != "$APP/Contents/MacOS/SpecWithCode" ]; then
-      waited=0
-      while [ $waited -lt 5 ] && t desktop-running -- kill -0 "$pid" 2> /dev/null; do
-        sleep 1
-        waited=$((waited + 1))
-      done
-      t desktop-running -- kill -0 "$pid" 2> /dev/null || continue
-      command="$(q desktop-command --may-fail -- ps -o comm= -p "$pid")"
-    fi
-    [ "$command" = "$APP/Contents/MacOS/SpecWithCode" ] ||
-      die "process $pid is called SpecWithCode but is not $APP; quit it yourself"
-    x quit-desktop -- kill -TERM "$pid"
-    waited=0
-    while t desktop-running -- kill -0 "$pid" 2> /dev/null; do
-      [ $waited -lt 60 ] || die "the desktop app (pid $pid) did not quit within 60s; quit it yourself and --resume"
-      sleep 1
-      waited=$((waited + 1))
-    done
-    if [ "$MODE" = real ]; then say "quit-desktop: pid $pid exited"; fi
-  done
 }
 
 publish() {  # publish REPO NOTES LABEL: flip the draft and check it is public
@@ -1172,136 +1185,6 @@ dispatch_site_deploy() {
     say "warning: could not start the download page deploy for $VERSION; $SITE_REPO's release watch starts it within 15 minutes, or run: gh workflow run deploy-docs.yml -R $SITE_REPO --ref develop"
 }
 
-# The pid of the ShipIt that Squirrel.Mac runs from this app's own bundle, when one runs. Matched
-# as stage_quit_desktop matches the app: the exact process name, then the exact executable path,
-# which no other app's ShipIt has.
-desktop_shipit() {
-  local pids pid
-  pids="$(q shipit-pids --may-fail -- pgrep -x ShipIt)"
-  for pid in $pids; do
-    if [ "$(q shipit-command --may-fail -- ps -o comm= -p "$pid")" = "$APP/Contents/Frameworks/Squirrel.framework/Resources/ShipIt" ]; then
-      printf '%s\n' "$pid"
-      return 0
-    fi
-  done
-}
-
-# An old app that saw the public release installs it when it quits. An unsigned build's swap.sh
-# (macSwapInstall.ts) moves the old bundle to $APP.studio-update-old, the new one in, then removes
-# the old; a signed build updates through Squirrel.Mac (ElectronUpdater), whose ShipIt replaces the
-# bundle once the app has quit. Wait up to 60s for either to finish.
-desktop_swap_settled() {
-  local waited=0 pause=1 shipit
-  if [ "$MODE" = dry ]; then
-    say "    desktop-settle: wait up to 60s while $APP.studio-update-old exists or the app's own ShipIt runs"
-    return 0
-  fi
-  if [ "$MODE" != real ]; then pause=0; fi
-  while :; do
-    shipit="$(desktop_shipit)"
-    if [ ! -e "$APP.studio-update-old" ] && [ -z "$shipit" ]; then return 0; fi
-    if [ $waited -ge 60 ]; then
-      [ -z "$shipit" ] ||
-        die "the app's own Squirrel.Mac update (ShipIt, pid $shipit) still runs after 60s; let it finish, check $APP and --resume"
-      die "$APP.studio-update-old is still there after 60s: the app's own update swap did not finish; check $APP, move the leftover aside and --resume"
-    fi
-    sleep "$pause"
-    waited=$((waited + 1))
-  done
-}
-
-stage_desktop() {
-  local zip="$ASSETS/SpecWithCode-$VERSION-arm64.zip" version current="" grants="$STAGE/desktop-grants.json" probed=0 aside="" moved_old=0
-  # The new app is unpacked and checked beside $APP, on the same volume, and only then renamed into
-  # place, so a ditto cut short (a full disk, a killed run) never leaves a broken $APP or moves the
-  # working one to the Trash. The dot keeps Launch Services from listing the unpacked copy.
-  local unpack="${APP%/*}/.${APP##*/}-$VERSION-unpack" old="$APP.release-old"
-  local fresh="$unpack/${APP##*/}"
-  stage_quit_desktop
-  need_output "$zip" "the signed desktop zip from the sign stage"
-  desktop_swap_settled
-  # A run killed mid-unpack leaves a partial app in its hidden folder; no copy stays loose.
-  if [ "$MODE" = real ]; then
-    for aside in "${APP%/*}/.${APP##*/}"-*-unpack; do
-      if [ -d "$aside" ]; then x desktop-unpack-stale -- rm -rf "$aside"; fi
-    done
-    aside=""
-  fi
-  # An earlier attempt stopped between its two renames: put the previous app back, or, when the
-  # new one made it in, send the previous one to the Trash it was headed for.
-  if [ "$MODE" = real ] && [ -d "$old" ]; then
-    if [ ! -e "$APP" ]; then
-      x desktop-restore -- mv "$old" "$APP"
-    else
-      x desktop-trash-old -- osascript -e "tell application \"Finder\" to delete POSIX file \"$old\""
-    fi
-  fi
-  # Read once that update is over: it may have just put this release in.
-  if [ "$MODE" != dry ]; then
-    current="$(q app-version-before --may-fail -- /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
-  fi
-  if [ "$current" = "$VERSION" ] && t desktop-signed -- codesign --verify --deep --strict "$APP"; then
-    # Its own updater already installed this release: a snapshot now would zip the new version and
-    # prune the previous version's rollback copy.
-    say "desktop: $APP is already $VERSION (the app's own updater swapped it in); keeping it"
-  else
-    if [ "$current" = "$VERSION" ] || { [ "$MODE" != dry ] && [ -z "$current" ] && [ -d "$APP" ]; }; then
-      # Not a whole app: an install cut short, such as an earlier attempt's ditto, either after it
-      # wrote Info.plist (it reports this release but fails its signature check) or before (it has
-      # no readable version). Moved aside, never deleted, under a name Launch Services does not
-      # take for an app; not snapshotted, which would copy it and prune the previous version's
-      # rollback copy, and its grants not recorded, which would replace the record that earlier
-      # attempt took of the previous app before its swap.
-      aside="$APP.partial-$(date -u +%Y%m%dT%H%M%SZ)"
-      if [ -n "$current" ]; then
-        say "desktop: $APP reports $VERSION but fails its signature check; moving it to $aside and installing again"
-      else
-        say "desktop: $APP has no readable version (an install cut short); moving it to $aside and installing again"
-      fi
-    elif [ "$MODE" != real ] || [ -d "$APP" ]; then
-      # Computer use keeps one Accessibility and Screen Recording grant only while each release
-      # satisfies the installed one's designated requirement; record both before the swap.
-      x desktop-grants-before -C "$BUILD" -- node scripts/studio-projects/mac-upgrade-grant.mjs before "$APP" "$grants"
-      probed=1
-      x desktop-backup -C "$BUILD" -- python3 -B scripts/studio-fleet/desktop_backup.py snapshot "$APP"
-      x desktop-prune -C "$BUILD" -- python3 -B scripts/studio-fleet/desktop_backup.py prune --keep 1
-    fi
-    x desktop-unpack-clear -- rm -rf "$unpack"
-    x desktop-unpack-dir -- mkdir -p "$unpack"
-    if ! x desktop-install -- ditto -x -k "$zip" "$unpack" ||
-      ! x desktop-unpacked-codesign -- codesign --verify --deep --strict "$fresh"; then
-      x desktop-unpack-drop -- rm -rf "$unpack" || true
-      die "could not unpack and verify $zip (is the disk full?); $APP was left as it was"
-    fi
-    if [ -n "$aside" ]; then
-      x desktop-aside -- mv "$APP" "$aside"
-    elif [ "$MODE" != real ] || [ -d "$APP" ]; then
-      # Renamed aside, not trashed, until the new app is in place: a failed swap puts it back.
-      x desktop-old-aside -- mv "$APP" "$old"
-      moved_old=1
-    fi
-    if ! x desktop-swap -- mv "$fresh" "$APP"; then
-      if [ -d "$old" ] && [ ! -e "$APP" ]; then x desktop-restore -- mv "$old" "$APP" || true; fi
-      die "could not move the new app to $APP; the previous app is back in place or at ${aside:-$old}"
-    fi
-    x desktop-unpack-done -- rm -rf "$unpack"
-    if [ "$moved_old" -eq 1 ]; then
-      # The previous app goes to the Trash only now, where it can still be restored.
-      x desktop-trash -- osascript -e "tell application \"Finder\" to delete POSIX file \"$old\"" ||
-        say "(could not move $old to the Trash; remove it by hand)"
-    fi
-  fi
-  x desktop-codesign -- codesign --verify --deep --strict "$APP"
-  x desktop-signature -C "$BUILD" -- node scripts/studio-projects/mac-signature.mjs "$APP"
-  if [ "$probed" -eq 1 ] || { [ "$MODE" = real ] && [ -f "$grants" ]; }; then
-    x desktop-grants -C "$BUILD" -- node scripts/studio-projects/mac-upgrade-grant.mjs after "$APP" "$grants" ||
-      die "the new desktop app lost the computer-use grants the previous one had; the previous app is in the desktop_backup.py rollback copy"
-  fi
-  version="$(q app-version -- /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
-  [ "$version" = "$VERSION" ] || die "$APP reports $version after the swap, not $VERSION"
-  x desktop-open -- open "$APP"
-}
-
 # A plain call: on the left of || bash would turn off set -e inside merge_release_pr.
 stage_merge() {
   merge_release_pr
@@ -1318,8 +1201,8 @@ merge_release_pr() {
       return 0
     fi
     x pr-create -- gh pr create -R "$PRIVATE_REPO" --base main --head "release/$VERSION" \
-      --title "Release SpecWithCode $VERSION" \
-      --body "Version bump and release fixes for SpecWithCode $VERSION, published as v$VERSION from $SHA12."
+      --title "Release Persi $VERSION" \
+      --body "Version bump and release fixes for Persi $VERSION, published as v$VERSION from $SHA12."
   fi
   required_checks_settled
   x pr-merge -- gh pr merge "release/$VERSION" -R "$PRIVATE_REPO" --merge
@@ -1441,11 +1324,11 @@ main() {
   stage_entry
   trap on_exit EXIT
   if [ "$MODE" = dry ]; then
-    say "Dry-run of SpecWithCode $VERSION: every command is printed, nothing runs or is written."
+    say "Dry-run of Persi $VERSION: every command is printed, nothing runs or is written."
     say "Query results are stand-ins (candidate <candidate>, previous ${PREV_OVERRIDE:-<previous>})."
   fi
   init_state
-  say "SpecWithCode $VERSION (previous $PREV), state in $STAGE"
+  say "Persi $VERSION (previous $PREV), state in $STAGE"
   run_stage preflight always
   run_stage trees always
   run_stage prev once
@@ -1486,7 +1369,7 @@ main() {
     return 0
   fi
   if [ -n "$STAGE_ONLY" ]; then say "Stage $STAGE_ONLY of $VERSION: done." && return 0; fi
-  say "SpecWithCode $VERSION is released."
+  say "Persi $VERSION is released."
   print_timings
 }
 

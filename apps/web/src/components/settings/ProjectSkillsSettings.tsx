@@ -64,7 +64,7 @@ import {
   projectSkillFacets,
   projectSkillLevel,
   projectSkillLevelLabel,
-  projectSkillLevels,
+  projectSkillScopeChips,
   projectSkillTierLabel,
   pickSkillsMember,
   type ProjectSkillFacetOption,
@@ -154,14 +154,20 @@ export function ProjectSkillsSettings() {
     <div className="flex min-h-0 flex-1 flex-col">
       <SettingsPageContainer width="wide">
         {member ? (
-          <ProjectSkillsView
-            key={`${member.environmentId}:${member.id}`}
-            environmentId={member.environmentId}
-            projectId={member.id}
-            folder={member.workspaceRoot}
-            memberProjects={group?.memberProjects ?? []}
-            projectIdFor={projectIdFor}
-          />
+          member.workspaceRoot === null ? (
+            <p className="text-sm text-muted-foreground">
+              {tx("This project has no folder, so it has no project skills.")}
+            </p>
+          ) : (
+            <ProjectSkillsView
+              key={`${member.environmentId}:${member.id}`}
+              environmentId={member.environmentId}
+              projectId={member.id}
+              folder={member.workspaceRoot}
+              memberProjects={group?.memberProjects ?? []}
+              projectIdFor={projectIdFor}
+            />
+          )
         ) : (
           <p className="text-sm text-muted-foreground">
             {/* One machine per page: never read another machine's copy in its place. */}
@@ -210,9 +216,9 @@ function SkillDetails({ row, entries }: { row: ProjectSkillRow; entries: Provide
               : "Needs attention"}
         </Badge>
         {row.lock?.tier ? <TierCell row={row} /> : null}
-        {projectSkillLevels(row).map((level) => (
-          <Badge key={level} size="sm" variant="outline">
-            {projectSkillLevelLabel(level)}
+        {projectSkillScopeChips(row).map((chip) => (
+          <Badge key={chip.level} size="sm" variant="outline">
+            {chip.alsoFound ? `Also found: ${chip.label}` : chip.label}
           </Badge>
         ))}
       </div>
@@ -226,8 +232,9 @@ function SkillDetails({ row, entries }: { row: ProjectSkillRow; entries: Provide
       {!row.lock?.skillId ? (
         <p className="text-xs text-muted-foreground">
           File version:{" "}
-          {[...new Set(row.providers.map((p) => p.fileVersion).filter(Boolean))].join(" / ") ||
-            "Not declared"}
+          {[
+            ...new Set(row.providers.map((p) => p.pluginVersion ?? p.fileVersion).filter(Boolean)),
+          ].join(" / ") || "Not declared"}
           . Publish a version to enable registry updates and distribution.
         </p>
       ) : null}
@@ -613,15 +620,16 @@ function ScopedProjectSkillsView({
   );
   const [view, setView] = useState<"machine" | "across">("machine");
   const canWrite = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const readError = query.error ?? (query.isFailure ? "Connection interrupted" : null);
   const currentRead = useMemo(
     () => ({
       snapshot: snapshot ?? null,
-      error: query.error,
+      error: readError,
       pending: query.isPending,
       connected: !machineOffline,
       successful: query.isSuccess,
     }),
-    [snapshot, query.error, query.isPending, query.isSuccess, machineOffline],
+    [snapshot, readError, query.isPending, query.isSuccess, machineOffline],
   );
   const remoteProjectId = useCallback(
     (remote: EnvironmentId) =>
@@ -822,7 +830,9 @@ function ScopedProjectSkillsView({
                 {filtered ? (
                   <span className="text-muted-foreground">
                     {" "}
-                    {renderRich(tx("· showing {length}"), { length: rows.length })}
+                    {rows.length > pageSize
+                      ? renderRich(tx("· {length} matches"), { length: rows.length })
+                      : renderRich(tx("· showing {length}"), { length: rows.length })}
                   </span>
                 ) : null}
               </p>
@@ -931,9 +941,9 @@ function ScopedProjectSkillsView({
             })}
           </p>
         </div>
-      ) : query.error && !snapshot ? (
+      ) : readError && !snapshot ? (
         <p role="alert" className="px-3 py-4 text-sm text-destructive-foreground sm:px-4">
-          {`Could not read this project's skills${environment ? ` on ${machineName}` : ""}: ${query.error}`}
+          {`Could not read this project's skills${environment ? ` on ${machineName}` : ""}: ${readError}`}
         </p>
       ) : !snapshot ? (
         <p
@@ -945,8 +955,8 @@ function ScopedProjectSkillsView({
         </p>
       ) : snapshot.rows.length === 0 ? (
         <>
-          <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
-            {tx("No skills or lock entries were found in this read.")}
+          <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4" data-testid="skills-empty">
+            {tx("This read found no skills to display.")}
           </p>
           <div className="px-3 pb-2 sm:px-4">
             <SkillsReadState snapshot={snapshot} machine={machineName} />
@@ -955,16 +965,28 @@ function ScopedProjectSkillsView({
         </>
       ) : (
         <>
-          {query.error ? (
+          {readError ? (
             <p role="alert" className="px-3 text-xs text-destructive-foreground sm:px-4">
               {renderRich(tx("The last rescan failed ({error}); showing the previous result."), {
-                error: query.error,
+                error: readError,
               })}
             </p>
           ) : null}
           {!anyInstalled ? (
-            <p className="px-3 py-2 text-sm text-muted-foreground sm:px-4">
-              {tx("Nothing is installed on {machine} yet.", { machine: machineName })}
+            <p
+              className="px-3 py-2 text-sm text-muted-foreground sm:px-4"
+              data-testid="skills-empty"
+            >
+              {readError ||
+              snapshot.providers.length === 0 ||
+              snapshot.providers.some(
+                (provider) =>
+                  provider.incomplete ||
+                  provider.state !== "ok" ||
+                  provider.discovery === "folder-scan",
+              )
+                ? tx("This read found no installed skills on {machine}.", { machine: machineName })
+                : tx("Nothing is installed on {machine} yet.", { machine: machineName })}
             </p>
           ) : (
             <div className="px-1 sm:px-2" data-testid="skills-table">
@@ -1056,7 +1078,9 @@ function ScopedProjectSkillsView({
                     key={`${detailRow.name}:${sheetFocus ?? "overview"}`}
                     row={detailRow}
                     machineLabel={environment?.label ?? "This machine"}
-                    initialView={sheetFocus === "compare" ? "compare" : "overview"}
+                    initialView={
+                      sheetFocus === "compare" || sheetFocus === "evals" ? sheetFocus : "overview"
+                    }
                     editError={editError}
                     onChanged={query.refresh}
                     onEdit={(copy) => {

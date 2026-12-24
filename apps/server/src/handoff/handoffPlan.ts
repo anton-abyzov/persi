@@ -15,6 +15,7 @@
 import {
   EnvironmentId,
   HANDOFF_MAX_BUNDLE_BYTES,
+  HANDOFF_MAX_PARTS_BUNDLE_BYTES,
   HANDOFF_MAX_SNAPSHOT_FILE_BYTES,
   HANDOFF_MAX_SNAPSHOT_FILES,
   HandoffCapabilities,
@@ -36,7 +37,12 @@ import { judgeAccountEvidence } from "@specweave-studio/shared/machineFallback";
 import * as Schema from "effect/Schema";
 
 import { runGit } from "../fleet/folderTransfer/git.ts";
-import { createBundle, measureCommitRange, negotiationCandidates } from "./bundleGit.ts";
+import {
+  createBundle,
+  estimateBundleBytes,
+  measureCommitRange,
+  negotiationCandidates,
+} from "./bundleGit.ts";
 import { refComponent, writeCheckpoint } from "./checkpointGit.ts";
 import {
   type CheckFacts,
@@ -66,7 +72,7 @@ export function planCapabilityFailure(input: {
 }
 
 const needsUpdate = (label: string) =>
-  `Needs update: ${label} runs a SpecWithCode from before hand off plans, so nothing is planned between it and this machine. Update SpecWithCode on ${label} first.`;
+  `Needs update: ${label} runs a Persi from before hand off plans, so nothing is planned between it and this machine. Update Persi on ${label} first.`;
 
 /** What the peer client makes of a 404 for `check`: the machine is from before it and changed nothing. */
 export function unknownCheckPath(label: string) {
@@ -107,6 +113,24 @@ export const PeerCheckRequest = Schema.Struct({
       /** The provider the thread ran out on, and the account pools its track is out on. */
       driverKind: text(64),
       accountFingerprints: Schema.Array(fingerprint).check(Schema.isMaxLength(16)),
+      /**
+       * Every account the source can name, and the providers where it ran out
+       * on a sign-in it cannot name. `accountFingerprints` keeps only what a
+       * machine released before these keys compares, and such a machine
+       * ignores this field. Left out by such a source.
+       */
+      accountKeys: Schema.optionalKey(
+        Schema.Struct({
+          fingerprints: Schema.Array(fingerprint).check(Schema.isMaxLength(16)),
+          unnamedDrivers: Schema.Array(text(64)).check(Schema.isMaxLength(16)),
+        }),
+      ),
+      /**
+       * A Complex thread may run on the receiver's Daily entries that take
+       * complex work: the source's Complex is empty by choice and its Daily
+       * fallback switch is on (1934). Older machines ignore it and answer Complex only.
+       */
+      allowDailyFallback: Schema.optionalKey(Schema.Boolean),
     }),
   ).check(Schema.isMaxLength(100)),
 });
@@ -148,6 +172,12 @@ export type PeerCheckResponse = typeof PeerCheckResponse.Type;
 export interface CheckSignIn {
   readonly provider: PreflightProvider;
   readonly usage: OrchestratorMcpProviderUsage;
+  /**
+   * The fingerprint a source that sends no `accountKeys` could have computed
+   * for this sign-in, null when it had no key for it. Left out, the sign-in
+   * is compared by `usage.accountFingerprint` whatever the source.
+   */
+  readonly legacyAccountFingerprint?: string | null;
 }
 
 /**
@@ -168,7 +198,7 @@ export function confirmTarget(input: {
   readonly otherHolder: string | null;
   readonly thread: Pick<
     PeerCheckRequest["threads"][number],
-    "modelSelection" | "track" | "driverKind" | "accountFingerprints"
+    "modelSelection" | "track" | "driverKind" | "accountFingerprints" | "accountKeys"
   >;
   /**
    * This machine's entries for the thread's track, in order. Null when its copy
@@ -261,12 +291,30 @@ export function confirmTarget(input: {
       continue;
     }
     const name = providerName(provider);
+    // A source that sends no `accountKeys` named only the accounts it had a
+    // key for. A fingerprint it could never have computed proves no other
+    // account, so this sign-in is compared as that source would compute it.
+    const keys = thread.accountKeys;
+    const sourceFingerprints = keys?.fingerprints ?? thread.accountFingerprints;
+    const compared =
+      keys !== undefined || signIn.legacyAccountFingerprint === undefined
+        ? signIn.usage
+        : { ...signIn.usage, accountFingerprint: signIn.legacyAccountFingerprint };
+    // The source ran out on a sign-in to this provider that it could not name.
+    // Unless this one is a named spent account, it may be that very account.
+    const unnamed =
+      keys?.unnamedDrivers.includes(provider.driver) === true &&
+      !(
+        compared.accountFingerprint !== null &&
+        sourceFingerprints.includes(compared.accountFingerprint)
+      );
+    const usage = unnamed ? { ...compared, accountFingerprint: null } : compared;
     const evidence = judgeAccountEvidence({
       providerName: name,
       sourceLabel: input.sourceLabel,
-      sameDriver: provider.driver === thread.driverKind,
-      sourceFingerprints: thread.accountFingerprints,
-      usage: signIn.usage,
+      sameDriver: unnamed || provider.driver === thread.driverKind,
+      sourceFingerprints,
+      usage,
       thresholdPercent: input.thresholdPercent,
       nowMs: input.nowMs,
     });
@@ -277,7 +325,7 @@ export function confirmTarget(input: {
       line: evidence.line,
       percentLeft: evidence.percentLeft,
       automatic: evidence.automatic,
-      accountFingerprint: signIn.usage.accountFingerprint,
+      accountFingerprint: usage.accountFingerprint,
       usedPercent: signIn.usage.usedPercent,
       resetsAt: signIn.usage.resetsAt,
       observedAt: signIn.usage.observedAt,
@@ -380,7 +428,12 @@ export interface HandoffMeasure {
 export type HandoffOverLimit =
   | { readonly limit: "file"; readonly path: string; readonly bytes: number }
   | { readonly limit: "files"; readonly count: number }
-  | { readonly limit: "bundle"; readonly bytes: number };
+  | {
+      readonly limit: "bundle";
+      readonly bytes: number;
+      /** The limit it is over, when not one frame: the target takes a bundle in parts. */
+      readonly maxBytes?: number;
+    };
 
 export interface HandoffLimits {
   readonly maxFileBytes: number;
@@ -404,7 +457,7 @@ export function overLimitText(over: HandoffOverLimit, limits: HandoffLimits = HA
     case "files":
       return `${over.count.toLocaleString("en-US")} files, over the ${limits.maxFiles.toLocaleString("en-US")} file limit`;
     case "bundle":
-      return `${megabytes(over.bytes)} MB to send, over the ${megabytes(limits.maxBundleBytes)} MB limit`;
+      return `${megabytes(over.bytes)} MB to send, over the ${megabytes(over.maxBytes ?? limits.maxBundleBytes)} MB limit`;
   }
 }
 
@@ -432,8 +485,15 @@ export async function measureTravel(input: {
   readonly cwd: string;
   readonly threadId: string;
   readonly operationId: string;
-  /** Which of these commits the target holds; a failure here fails the measure. */
-  readonly known: (candidates: ReadonlyArray<string>) => Promise<ReadonlyArray<string>>;
+  /**
+   * Which of these commits the target holds, and whether it takes a bundle in
+   * parts (`handoff.bundle-parts`); a failure here fails the measure.
+   */
+  readonly known: (
+    candidates: ReadonlyArray<string>,
+  ) => Promise<
+    ReadonlyArray<string> | { readonly known: ReadonlyArray<string>; readonly parts: boolean }
+  >;
   readonly limits?: HandoffLimits;
 }): Promise<HandoffMeasure> {
   const limits = input.limits ?? HANDOFF_LIMITS;
@@ -448,22 +508,43 @@ export async function measureTravel(input: {
   });
   const root = checkpoint.root;
   try {
-    const known = await input.known(await negotiationCandidates(root, checkpoint.baseCommit));
+    const answer = await input.known(await negotiationCandidates(root, checkpoint.baseCommit));
+    const target: { readonly known: ReadonlyArray<string>; readonly parts: boolean } =
+      "known" in answer ? answer : { known: answer, parts: false };
+    const known = target.known;
+    // What would really be refused: one frame, or the ceiling of a bundle in parts.
+    const maxBundleBytes =
+      input.limits === undefined && target.parts
+        ? HANDOFF_MAX_PARTS_BUNDLE_BYTES
+        : limits.maxBundleBytes;
     const range = await measureCommitRange({
       root,
       commit: checkpoint.commit,
       exclude: known,
       maxFileBytes: limits.maxFileBytes,
     });
-    const bundle = await createBundle({
-      root,
-      ref,
-      commit: checkpoint.commit,
-      exclude: known,
-      maxBytes: Number.POSITIVE_INFINITY,
-    });
-    const bytes = bundle.bytes;
-    await bundle.dispose();
+    // A bundle that would travel in parts is weighed from what its objects take
+    // on disk: writing hundreds of megabytes for every look at the dialog helps
+    // nobody. The weight is rough (loose objects weigh more than they will in a
+    // bundle, deltas less), so it never stands in for the one-frame limit: a
+    // machine that takes one frame only gets the bundle itself measured.
+    const estimate = target.parts
+      ? await estimateBundleBytes({ root, commit: checkpoint.commit, exclude: known })
+      : null;
+    let bytes: number;
+    if (estimate !== null && estimate > HANDOFF_MAX_BUNDLE_BYTES) {
+      bytes = estimate;
+    } else {
+      const bundle = await createBundle({
+        root,
+        ref,
+        commit: checkpoint.commit,
+        exclude: known,
+        maxBytes: Number.POSITIVE_INFINITY,
+      });
+      bytes = bundle.bytes;
+      await bundle.dispose();
+    }
 
     // The checkpoint leaves out what is over its own limits, so a skip is an item over a limit.
     const skipped = checkpoint.overLimit;
@@ -484,7 +565,13 @@ export async function measureTravel(input: {
             limits.maxFileBytes + 1,
         };
       } else if (range.files > limits.maxFiles) over = { limit: "files", count: range.files };
-      else if (bytes > limits.maxBundleBytes) over = { limit: "bundle", bytes };
+      else if (bytes > maxBundleBytes) {
+        over = {
+          limit: "bundle",
+          bytes,
+          ...(maxBundleBytes === limits.maxBundleBytes ? {} : { maxBytes: maxBundleBytes }),
+        };
+      }
     }
     return { bytes, files: range.files, over };
   } finally {
@@ -614,6 +701,8 @@ export interface HandoffThreadFact {
   readonly check: HandoffTargetCheck;
   /** Null until it was measured: such a row cannot be ticked. */
   readonly measure: HandoffMeasure | null;
+  /** What the target said when it would not take the thread's repository; the handoff would hear the same. */
+  readonly refusal?: string | null | undefined;
   /** Its sign-in's usage here, for the automatic start. */
   readonly usage: {
     readonly usedPercent: number | null;
@@ -764,7 +853,11 @@ export function planThread(
     );
   }
   // A row is offered only with its size: what was not measured promises nothing.
-  if (thread.measure === null) return stays("unmeasured", UNMEASURED);
+  if (thread.measure === null) {
+    return thread.refusal == null
+      ? stays("unmeasured", UNMEASURED)
+      : stays("target", thread.refusal);
+  }
   if (thread.measure.over !== null) return stays("limit", overLimitText(thread.measure.over));
   switch (thread.check.kind) {
     case "needs-update":

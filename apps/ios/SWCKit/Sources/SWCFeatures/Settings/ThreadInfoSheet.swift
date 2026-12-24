@@ -33,7 +33,7 @@ struct ThreadInfoSheet: View {
           if let summary {
             WeaveRow("Provider", trailingText: summary.identity.provider)
             WeaveRow("Model", trailingText: summary.identity.model)
-            WeaveRow("Status", trailingText: summary.isResolved ? "Resolved" : summary.activity.label)
+            WeaveRow("Status", trailingText: summary.state.label)
             if let plan = summary.planProgress {
               WeaveRow("Tasks", trailingText: "\(plan.completed) of \(plan.total) done")
             }
@@ -57,7 +57,7 @@ struct ThreadInfoSheet: View {
         if let preview = summary?.preview {
           VStack(alignment: .leading, spacing: WeaveSpacing.s2) {
             FieldLabel("Latest")
-            Text(preview)
+            Text(summary?.stepStartedAt.map { "\(preview) · \(Elapsed.short(since: $0))" } ?? preview)
               .weaveFont(.body)
               .foregroundStyle(Color.weave.ink)
               .textSelection(.enabled)

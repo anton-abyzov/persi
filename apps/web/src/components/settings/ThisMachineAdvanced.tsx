@@ -1,12 +1,13 @@
 /**
  * The folded "Advanced" part of Settings > Machines, and the rows of it that
- * stand on their own: SpecWithCode Connect for this machine, activity for phone
+ * stand on their own: Persi for this machine, activity for phone
  * notifications and held webhooks. The page (MachinesSettings) sets the order;
  * ConnectionsSettings still builds the rows that share its network state.
  */
 import { AuthRelayWriteScope } from "@specweave-studio/contracts";
 import { type ReactNode, useState } from "react";
 
+import { LINKED_TO_ANOTHER_ACCOUNT_MESSAGE } from "~/cloud/cloudLinkAccount";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { useRememberConnectChoice } from "~/cloud/useRememberConnectChoice";
@@ -67,7 +68,7 @@ function CloudLinkSwitch({
   disabled,
   disabledReason,
   onCheckedChange,
-  ariaLabel = "Enable SpecWithCode Connect",
+  ariaLabel = "Enable Persi remote access",
 }: {
   readonly checked: boolean;
   readonly disabled: boolean;
@@ -104,6 +105,7 @@ function ConfiguredCloudLinkRow({ canManageRelay }: { readonly canManageRelay: b
   ) : null;
   const {
     isSignedIn,
+    linkedToAnotherAccount,
     linkState: primaryCloudLinkState,
     managedTunnelActive,
     publishAgentActivity,
@@ -116,11 +118,15 @@ function ConfiguredCloudLinkRow({ canManageRelay }: { readonly canManageRelay: b
   const [isUpdating, setIsUpdating] = useState(false);
   const [isUpdatingPreference, setIsUpdatingPreference] = useState(false);
 
+  // Linked to another account, none of the switches can work from this window (1736).
+  const otherAccount = linkedToAnotherAccount === true;
   const disabledReason = !isSignedIn
-    ? "Sign in to SpecWithCode Connect to change this."
-    : !canManageRelay
-      ? "Your session does not have permission to manage SpecWithCode Connect access."
-      : null;
+    ? "Sign in to Persi to change this."
+    : otherAccount
+      ? tx(LINKED_TO_ANOTHER_ACCOUNT_MESSAGE)
+      : !canManageRelay
+        ? "Your session does not have permission to manage Persi access."
+        : null;
   const isBusy = isUpdating || isUpdatingPreference;
 
   const updateManagedTunnel = async (enabled: boolean) => {
@@ -139,15 +145,15 @@ function ConfiguredCloudLinkRow({ canManageRelay }: { readonly canManageRelay: b
       toastManager.add({
         type: "success",
         title: enabled
-          ? "SpecWithCode Connect linked"
+          ? "Persi linked"
           : publishAgentActivity
-            ? "SpecWithCode Connect turned off"
-            : "SpecWithCode Connect unlinked",
+            ? "Persi remote access turned off"
+            : "Persi unlinked",
         description: enabled
-          ? "Your other devices can reach this machine through SpecWithCode Connect."
+          ? "Your other devices can reach this machine through Persi."
           : publishAgentActivity
             ? "Your other devices can no longer reach this machine. Activity for phone notifications stays on."
-            : "Your other devices can no longer reach this machine through SpecWithCode Connect.",
+            : "Your other devices can no longer reach this machine through Persi.",
       });
     }
     setIsUpdating(false);
@@ -187,7 +193,7 @@ function ConfiguredCloudLinkRow({ canManageRelay }: { readonly canManageRelay: b
         type: "success",
         title: enabled ? "Webhooks held while offline" : "Webhooks no longer held",
         description: enabled
-          ? "SpecWithCode Connect keeps webhook requests for up to 24 hours while this machine is offline."
+          ? "Persi keeps webhook requests for up to 24 hours while this machine is offline."
           : "Requests to this machine now fail while it is offline. Anything already held is still delivered.",
       });
     }
@@ -199,7 +205,7 @@ function ConfiguredCloudLinkRow({ canManageRelay }: { readonly canManageRelay: b
       {/* On desktop, the phone card signs in and links this machine in one step. */}
       {isSignedIn === false && !isPhoneConnectShown() ? (
         <SettingsRow
-          title="SpecWithCode Connect account"
+          title="Persi account"
           description={
             connectLock?.message ??
             "Optional. Sign in to reach your machines from anywhere and to change the settings below."
@@ -231,6 +237,7 @@ function ConfiguredCloudLinkRow({ canManageRelay }: { readonly canManageRelay: b
                 disabled={
                   !canManageRelay ||
                   !isSignedIn ||
+                  otherAccount ||
                   primaryCloudLinkState.data === null ||
                   primaryCloudLinkState.isPending ||
                   isBusy
@@ -249,10 +256,10 @@ function ConfiguredCloudLinkRow({ canManageRelay }: { readonly canManageRelay: b
           // The switch needs the account: notifications go to the phones signed in to it.
           (isSignedIn
             ? tx(
-                "Send agent activity to your phone's notifications and Live Activities, even while SpecWithCode Connect is off for this machine. Turn off and your phone shows no activity from this machine.",
+                "Send agent activity to your phone's notifications and Live Activities, even while Persi remote access is off for this machine. Turn off and your phone shows no activity from this machine.",
               )
             : tx(
-                "Sign in to SpecWithCode Connect to change this. Notifications go to the phones signed in to your account.",
+                "Sign in to Persi to change this. Notifications go to the phones signed in to your account.",
               ))
         }
         status={connectLockLabel ?? undefined}
@@ -264,6 +271,7 @@ function ConfiguredCloudLinkRow({ canManageRelay }: { readonly canManageRelay: b
               disabled={
                 !canManageRelay ||
                 !isSignedIn ||
+                otherAccount ||
                 primaryCloudLinkState.data === null ||
                 primaryCloudLinkState.isPending ||
                 isBusy
@@ -279,7 +287,7 @@ function ConfiguredCloudLinkRow({ canManageRelay }: { readonly canManageRelay: b
           title={searchableSetting("hold-webhooks-while-offline").title}
           description={
             webhooksLock?.message ??
-            "Keep webhook requests for up to 24 hours while this machine is offline, then deliver them. Turn off and SpecWithCode Connect only forwards requests and stores nothing."
+            "Keep webhook requests for up to 24 hours while this machine is offline, then deliver them. Turn off and Persi only forwards requests and stores nothing."
           }
           status={webhooksLock ? <TeamRulesLabel>{webhooksLock.setBy}</TeamRulesLabel> : undefined}
           control={
@@ -288,7 +296,11 @@ function ConfiguredCloudLinkRow({ canManageRelay }: { readonly canManageRelay: b
                 ariaLabel="Hold webhook requests while this machine is offline"
                 checked={holdWebhooksWhileOffline}
                 disabled={
-                  !canManageRelay || !isSignedIn || primaryCloudLinkState.isPending || isBusy
+                  !canManageRelay ||
+                  !isSignedIn ||
+                  otherAccount ||
+                  primaryCloudLinkState.isPending ||
+                  isBusy
                 }
                 disabledReason={disabledReason}
                 onCheckedChange={(enabled) => void updateHoldWebhooks(enabled)}
@@ -314,7 +326,7 @@ export function CloudLinkRow({
     const lock = teamRulesReachLock(teamRules, "connect");
     return (
       <SettingsRow
-        title="SpecWithCode Connect"
+        title="Persi remote access"
         description={
           lock?.message ??
           "To change these settings, pair this connection with both View Connect and Manage Connect permissions."

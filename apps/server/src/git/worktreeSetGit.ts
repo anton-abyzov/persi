@@ -12,6 +12,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { removeWorktreeOrigin } from "../worktreeOrigin.ts";
 import {
   planWorktreeSet,
   removeWorktreeSetManifest,
@@ -69,7 +70,7 @@ export const resolveWorktreeSetRepositories = Effect.fn("worktreeSet.resolveRepo
         const relative = path.relative(root, repository);
         if (relative.startsWith("..") || path.isAbsolute(relative))
           return yield* Effect.fail(
-            `Repository "${entry}" is outside the project folder; add it to the project's environment repositories and name it by id.`,
+            `Repository "${entry}" leads outside the project folder and is not a repository this project lists. Name it by its path inside the project folder, or by owner/name as the project's repositories note lists it.`,
           );
         id = checkouts.find((checkout) => path.resolve(checkout.path) === repository)?.id;
       }
@@ -679,6 +680,8 @@ export const removeWorktreeSetMembers = Effect.fn("worktreeSet.remove")(function
     );
     yield* removeNestedExcludes(input.folder, input.members);
     yield* removeWorktreeSetManifest(input.folder).pipe(Effect.ignore);
+    // A plain worktree that became a set keeps its owner record until now.
+    yield* removeWorktreeOrigin(input.folder).pipe(Effect.ignore);
     // The folder of an umbrella set is plain; remove it once it is empty.
     const remaining = yield* fs
       .readDirectory(input.folder)

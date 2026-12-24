@@ -52,11 +52,18 @@ import { HandoffFolderPicker } from "./HandoffFolderPicker";
 import { toastManager } from "../ui/toast";
 import { HandoffFolderCopy, folderCopyStorageKey } from "./HandoffFolderCopy";
 import { useRetiredMachineRecords } from "../settings/useReplacedMachineRecords";
-import { machineHoldings, otherProjectOf, pickedHolding } from "../../studio/sendToMachine";
+import {
+  machineHoldings,
+  otherProjectOf,
+  hasProjectFolder,
+  pickedHolding,
+  type FolderProject,
+} from "../../studio/sendToMachine";
 import { addToMachineRoute } from "../../studio/addToMachine";
 import { addableMachineIds, projectFoldersElsewhere } from "../../studio/addableMachines";
 import { useTx } from "../../i18n";
 import { moveRefusal } from "./ProjectMoveOptions";
+import { closeCopyReviewToast } from "./folderCopyToasts";
 import {
   copyActivityKey,
   registerCopyOpener,
@@ -141,7 +148,8 @@ export function ProjectMachineHandoff({
   onRequestHandled,
   showTrigger = true,
 }: {
-  readonly project: EnvironmentProject;
+  /** Moving or copying sends the project's folder, so only a project with one comes here. */
+  readonly project: FolderProject;
   readonly coordinatorId: ThreadId | null;
   readonly onOpenChange?: (open: boolean) => void;
   readonly requestedTarget?: string | null;
@@ -158,6 +166,8 @@ export function ProjectMachineHandoff({
   const tx = useTx();
   const { environments, isReady: catalogReady } = useNamedEnvironments();
   const projects = useProjects();
+  // Copies land in folders: a project with no folder is never a copy or a destination.
+  const folderProjects = useMemo(() => projects.filter(hasProjectFolder), [projects]);
   const configs = useAtomValue(environmentServerConfigsAtom);
   const sourceThread = useThreadShell(
     coordinatorId ? { environmentId: project.environmentId, threadId: coordinatorId } : null,
@@ -434,16 +444,19 @@ export function ProjectMachineHandoff({
   useLayoutEffect(() => {
     latestDiscard.current = discardPreview;
   });
-  const changeOpen = (value: boolean) => {
+  /** `keepWatch`: the dialog opens without the copy flow (Add held by a copy), which goes on being watched. */
+  const changeOpen = (value: boolean, keepWatch = false) => {
     // Closing cancels an unpublished review, so the next opening starts from the choices.
     if (!value && phase !== "complete" && discardPreview() === "none") setError(null);
     // The folder copy keeps running on the machines; say when it is ready.
     // The app-wide watcher follows it, whichever project is open next.
     const activityKey = copyActivityKey(project.environmentId, project.id);
-    // Closed at its review, a copy stays offered: the sidebar, banner and Needs you show
-    // Review again. The watcher only observes it: nothing is approved and no toast repeats.
+    // Closed at its review, a copy stays offered: the sidebar, banner, Needs you and one toast
+    // show Review again. The watcher only observes it: nothing is approved.
     const atReview = !copyRunning.current && copyAtReview.current && copyAwaitsReview(project);
-    if (!value && open && (copyRunning.current || atReview))
+    // Add held by an unfinished copy never showed that copy: its own watch carries on.
+    const heldOnly = addOnly && heldCopy !== null;
+    if (!value && open && !heldOnly && (copyRunning.current || atReview))
       watchCopy({
         ...(atReview ? { reviewOnly: true } : {}),
         environmentId: project.environmentId,
@@ -455,7 +468,10 @@ export function ProjectMachineHandoff({
         projectName: logicalProjectTitle(project),
       });
     // An open dialog follows the copy itself.
-    if (value) unwatchCopy(activityKey);
+    if (value && !keepWatch) {
+      unwatchCopy(activityKey);
+      closeCopyReviewToast(activityKey);
+    }
     setOpen(value);
     holdPage?.(value);
     onOpenChange?.(value);
@@ -466,6 +482,10 @@ export function ProjectMachineHandoff({
   useEffect(
     () =>
       registerCopyOpener(copyActivityKey(project.environmentId, project.id), () => {
+        // Details and Review open the running copy itself, however the dialog was last
+        // opened: Add's fresh setup would hide it (1332 AC-04, AC-09).
+        setAddOnly(false);
+        setHeldCopy(null);
         latestChangeOpen.current(true);
       }),
     [project.environmentId, project.id],
@@ -933,7 +953,7 @@ export function ProjectMachineHandoff({
   const sendOther = otherProjectOf({
     source: project,
     copy: sendCopy?.kind === "copy" || sendCopy?.kind === "main" ? sendCopy.copy : null,
-    projects,
+    projects: folderProjects,
     retired,
   });
   const send =
@@ -1009,8 +1029,9 @@ export function ProjectMachineHandoff({
     const unfinished = adding
       ? readPendingCopy(folderCopyStorageKey(project.environmentId, project.id))
       : null;
-    setHeldCopy(unfinished && unfinished.doneSeen !== true ? unfinished : null);
-    changeOpen(true);
+    const held = unfinished && unfinished.doneSeen !== true ? unfinished : null;
+    setHeldCopy(held);
+    changeOpen(true, held !== null);
     setMoveAsked(false);
     setSyncKey(syncCandidate ? syncTarget! : null);
     if (syncCandidate) setCopyMachine(null);
@@ -1114,7 +1135,7 @@ export function ProjectMachineHandoff({
       ) : null}
       <MachineHandoffDialog
         open={open}
-        onOpenChange={changeOpen}
+        onOpenChange={(value: boolean) => changeOpen(value)}
         machinesLoading={machinesLoading}
         machinesExtra={
           open ? <HandoffAccountMachines sourceEnvironmentId={project.environmentId} /> : null
@@ -1232,7 +1253,7 @@ export function ProjectMachineHandoff({
                 if (done && machine) rememberMachine(machine);
               }}
               savedProject={(environmentId, folder) =>
-                projects.find(
+                folderProjects.find(
                   (item) =>
                     copyDestinationKey(item.environmentId, item.workspaceRoot) ===
                     copyDestinationKey(environmentId, folder),
@@ -1261,7 +1282,7 @@ export function ProjectMachineHandoff({
               // Each opening, and each machine, starts from a fresh folder.
               key={`${open}:${gitMachine ?? ""}`}
               title={logicalProjectTitle(project)}
-              existingFolders={projects}
+              existingFolders={folderProjects}
               machines={machines}
               machine={gitMachine}
               sourceFolder={project.workspaceRoot}

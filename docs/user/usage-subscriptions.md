@@ -78,3 +78,23 @@ When the subscription in the first lines is signed in on your main machine on a 
 It ends by itself at the window's reset: a boost past that time is not read at all. With the app open on any device it also ends when the provider resets the window early, when under 5% is left, or when that sign-in is turned off, signed out or moved to another account, and it follows a change of the provider's regular model. While it runs the banner reads "New worker threads use Codex Pro until 6:40 AM", also with the warnings turned off; **End now** stops it. It is not offered for a per-token key, a paid router, a model billed by the token, a banked reset, or an account signed in only on another machine.
 
 An offline machine's reading is stale, so it raises no warning, and neither does an account you signed out of. The hosted app has no main machine to save a dismissal on, so it shows no banner. Turn the warnings off under Settings > Models, "Warn before quota resets unused"; the choice is saved on your main machine.
+
+## Accounts across your machines
+
+Open **Usage**, then **Accounts** (press **A** on the Usage page). It answers three questions without visiting each machine: how many accounts you have with each provider, which machines share each one, and what each has left and has used.
+
+- A tile per provider gives the number of different accounts, how many are shared and on how many machines. Select a tile to see only that provider, more tiles to add theirs, and a selected tile to take it out again.
+- Each account is one row, however many machines are signed in to it. Its limits come once, from the newest reading, with the machine and age of that reading. Its use is the sum of its machines in the chosen range, with a line for each machine.
+- Several accounts of one provider on the same machine are separate rows.
+- One address with two subscriptions, such as a personal plan and a team plan, stays one account and shows the limits of each. Its use is one figure, because the records name the address and not the plan.
+
+Search by address, plan or machine, or show only **Shared**, **One machine** or **Needs attention**. The machine filter at the top keeps the accounts signed in on, or used by, the machines you pick, and still shows every machine that shares them.
+
+What the app cannot know, it says:
+
+- A sign-in that names no account is "not named". It is counted apart, because it may be an account already listed. API keys are counted apart too, since they have no plan.
+- A machine that is out of reach keeps its last known sign-ins, with their date. A machine this device never reached is named at the top, since it may hold more accounts.
+- A limit reading older than an hour is marked **Old reading**.
+- "At least" before a figure means a machine that shares the account sent no current report. "Use not known" is never shown as zero.
+
+Addresses are partly hidden everywhere on the page. Two that would look the same get a number.

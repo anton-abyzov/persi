@@ -16,7 +16,7 @@ import time
 
 from installation_descriptor import owned_path
 import live_database
-from quiescence import managed_tunnel_pids, server_browser_pids
+from quiescence import managed_tunnel_pids, resource_monitor_pids, server_browser_pids
 from update_read import TERMINAL_RUNS, run_work
 
 
@@ -77,6 +77,8 @@ def assert_held(service, request, now=None):
     began, ends, launched = _utc(hold.get('startedAt')), _utc(hold.get('expiresAt')), _utc(runtime.get('startedAt'))
     requested, cancelled = _utc(request), config.get('installCancelledAt')
     assert hold.get('schemaVersion') == 1 and type(hold.get('pid')) is int and hold['pid'] == runtime['pid'], HOLD_REFUSAL
+    # An app restart's lease lets the restarted app sign in (a guarded pairing row): never this proof.
+    assert hold.get('reason') != 'app-restart', HOLD_REFUSAL
     assert None not in (began, ends, launched, requested) and began <= now < ends, HOLD_REFUSAL
     assert config.get('installMode') == 'force' and config.get('installRequestedAt') == request, HOLD_REFUSAL
     assert cancelled is None or (_utc(cancelled) is not None and _utc(cancelled) <= requested), HOLD_REFUSAL
@@ -196,7 +198,7 @@ def _name(value):
 def descendant_names(pid, processes, home=None):
     """Executable basenames beneath the service, with counts; the one supervisor is left out, and
     with the service's `home` its own server browser (which an update stops itself) and its own
-    tunnel (which never keeps it waiting) unless nothing else is there. Only `ps comm` is read, never argv, so no argument or secret can appear."""
+    tunnel and resource monitor (which never keep it waiting) unless nothing else is there. Only `ps comm` is read, never argv, so no argument or secret can appear."""
     names, pending, seen, supervisor, tree = {}, [pid], {pid}, False, []
     while pending:
         parent = pending.pop()
@@ -210,6 +212,7 @@ def descendant_names(pid, processes, home=None):
                 continue
             tree.append(child)
     spared = (server_browser_pids(processes, pid, home, tree) | managed_tunnel_pids(processes, pid, home, tree)
+              | resource_monitor_pids(processes, pid, home, tree)
               if home and tree and pid in processes else set())
     for child in [item for item in tree if item['pid'] not in spared] or tree:
         name = _name(child['executable'])

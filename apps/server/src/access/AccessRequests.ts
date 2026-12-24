@@ -13,13 +13,15 @@
  * @module AccessRequests
  */
 import {
-  type AccessGrant,
   type AccessGrantListResult,
+  APP_BUNDLE_GRANT_KEY_PREFIX,
   AccessRequestError,
   type AccessRequestAnswerInput,
   type AccessRequestScope,
   type AccessRequestSubject,
+  CardAnswerProvenance,
   CommandId,
+  isPersonAnswer,
   type ThreadId,
 } from "@specweave-studio/contracts";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
@@ -35,17 +37,25 @@ import * as Semaphore from "effect/Semaphore";
 
 import { writeFileStringAtomically } from "../atomicWrite.ts";
 import * as ServerConfig from "../config.ts";
+import { thisMachineLabel } from "../environment/thisMachineLabel.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
 export const ACCESS_GRANTS_FILE = "access-grants.json";
 
 const StoredGrant = Schema.Struct({
-  // "permission" is never stored (System Settings holds it); listed so the kinds match the card.
-  kind: Schema.Literals(["app", "device", "machine", "folder", "permission"]),
+  // "permission" (System Settings holds it) and "sign-in" (one view, 1488) are never
+  // stored; listed so the kinds match the card.
+  kind: Schema.Literals(["app", "device", "machine", "folder", "permission", "sign-in"]),
   key: Schema.String,
   label: Schema.String,
   grantedAt: Schema.String,
+  /**
+   * Who allowed it (1550), on grants given since. Optional, so a file written
+   * before it, or read by a server from before it, still decodes.
+   */
+  answeredBy: Schema.optional(CardAnswerProvenance),
 });
+type StoredGrant = typeof StoredGrant.Type;
 
 const GrantsFile = Schema.fromJsonString(
   Schema.Struct({
@@ -80,11 +90,29 @@ export function dropExpiredThreadGrants(file: GrantsFile, nowMs: number): Grants
   return changed ? { ...file, threads } : file;
 }
 
+/**
+ * An app grant from before 1973, keyed by the app's name (`app:<name>`).
+ * Nothing asks for those keys any more, so they never allow anything; they
+ * stay in the file untouched, so an older build still reads them, and
+ * Settings does not list them. Each app is asked about once more.
+ */
+export const isNameKeyedAppGrant = (grant: { readonly kind: string; readonly key: string }) =>
+  grant.kind === "app" && !grant.key.startsWith(APP_BUNDLE_GRANT_KEY_PREFIX);
+
 export class AccessRequests extends Context.Service<
   AccessRequests,
   {
-    /** Answers a pending card: Allow writes its grants, then the card records the answer. */
-    readonly answer: (input: AccessRequestAnswerInput) => Effect.Effect<void, AccessRequestError>;
+    /**
+     * Answers a pending card: Allow writes its grants, then the card records the answer.
+     *
+     * `answeredBy` is who answered, derived on this machine from the caller's
+     * own session (1550). Only a person may Allow; anyone may deny. Missing
+     * provenance counts as code, so it can deny but never allow.
+     */
+    readonly answer: (
+      input: AccessRequestAnswerInput,
+      answeredBy: CardAnswerProvenance | undefined,
+    ) => Effect.Effect<void, AccessRequestError>;
     /** Whether a subject key is allowed in this thread, by its own or a machine grant. */
     readonly isAllowed: (threadId: ThreadId, key: string) => Effect.Effect<boolean>;
     /** Whether the thread holds any grant of this kind (its own or the machine's). */
@@ -153,11 +181,16 @@ const make = Effect.gen(function* () {
       ? Effect.succeed(true)
       : Effect.map(currentThreadGrants(threadId), (list) => grantedIn(list, key));
 
+  /** Old name-keyed app grants allow nothing, so they count as no grant (1973 AC-07). */
+  const counts = (
+    grant: { readonly kind: string; readonly key: string },
+    kind: AccessRequestSubject["kind"],
+  ) => grant.kind === kind && !isNameKeyedAppGrant(grant);
   const hasAnyGrant: AccessRequests["Service"]["hasAnyGrant"] = (threadId, kind) =>
-    grants.machine.some((grant) => grant.kind === kind)
+    grants.machine.some((grant) => counts(grant, kind))
       ? Effect.succeed(true)
       : Effect.map(currentThreadGrants(threadId), (list) =>
-          list.some((grant) => grant.kind === kind),
+          list.some((grant) => counts(grant, kind)),
         );
 
   /** Adds grants; returns the keys that were new, so a failed record can take them back. */
@@ -165,15 +198,18 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     subjects: ReadonlyArray<AccessRequestSubject>,
     scope: AccessRequestScope,
+    answeredBy: CardAnswerProvenance | undefined,
   ) =>
     writeLock.withPermits(1)(
       Effect.gen(function* () {
         const grantedAt = DateTime.formatIso(yield* DateTime.now);
         // An expired thread grant is given again, not taken as already there.
         const current = scope === "machine" ? grants.machine : yield* currentThreadGrants(threadId);
-        const added: Array<AccessGrant> = subjects
+        const added: Array<StoredGrant> = subjects
           .filter(
             (subject, index) =>
+              // A sign-in is allowed once, for the view it opens; nothing lasts.
+              subject.kind !== "sign-in" &&
               !grantedIn(current, subject.key) &&
               subjects.findIndex((other) => other.key === subject.key) === index,
           )
@@ -182,6 +218,7 @@ const make = Effect.gen(function* () {
             key: subject.key,
             label: subject.label,
             grantedAt,
+            ...(answeredBy === undefined ? {} : { answeredBy }),
           }));
         if (added.length === 0) return [] as ReadonlyArray<string>;
         const nextList = [...current, ...added];
@@ -200,7 +237,7 @@ const make = Effect.gen(function* () {
       : writeLock
           .withPermits(1)(
             Effect.gen(function* () {
-              const drop = (list: ReadonlyArray<AccessGrant>) =>
+              const drop = (list: ReadonlyArray<StoredGrant>) =>
                 list.filter((entry) => !keys.includes(entry.key));
               yield* save(
                 scope === "machine"
@@ -221,7 +258,7 @@ const make = Effect.gen(function* () {
             ),
           );
 
-  const answer: AccessRequests["Service"]["answer"] = (input) =>
+  const answer: AccessRequests["Service"]["answer"] = (input, answeredBy) =>
     // The card is read inside the lock, so an answer that waited sees the one before it.
     answerLock
       .withPermits(1)(
@@ -229,7 +266,15 @@ const make = Effect.gen(function* () {
           yield* Effect.annotateCurrentSpan({
             "orchestration_v2.thread_id": input.threadId,
             "access_request.answer": input.answer.type,
+            "access_request.answered_by": answeredBy?.presence ?? "missing",
           });
+          // Checked before anything is read or granted: a refused Allow grants nothing.
+          if (input.answer.type === "allow" && !isPersonAnswer(answeredBy)) {
+            const machineLabel = yield* thisMachineLabel.pipe(
+              Effect.catchCause(() => Effect.succeed(undefined)),
+            );
+            return yield* AccessRequestError.personOnly(machineLabel);
+          }
           const records = yield* threadManagement
             .getThreadRecords(input.threadId, ["runs", "turnItems"], {
               turnItemTypes: ["access_request"],
@@ -258,7 +303,9 @@ const make = Effect.gen(function* () {
           }
           // Grants first: the card says allowed only once they are written.
           const added =
-            allowed === null ? [] : yield* grant(input.threadId, item.subjects, allowed.scope);
+            allowed === null
+              ? []
+              : yield* grant(input.threadId, item.subjects, allowed.scope, answeredBy);
           const accessStatus = allowed === null ? "denied" : "allowed";
           yield* threadManagement
             .dispatch({
@@ -273,6 +320,8 @@ const make = Effect.gen(function* () {
               subjects: item.subjects,
               accessStatus,
               ...(allowed === null ? {} : { accessScope: allowed.scope }),
+              // Missing provenance is code for the check above, but the card shows no line for it.
+              ...(answeredBy === undefined ? {} : { answeredBy }),
             })
             .pipe(
               Effect.mapError(
@@ -305,8 +354,12 @@ const make = Effect.gen(function* () {
       )
       .pipe(Effect.withSpan("AccessRequests.answer"));
 
+  // Who allowed a grant stays in the file; the list shows only the grant.
   const listMachineGrants = Effect.sync((): AccessGrantListResult => ({
-    grants: grants.machine.toReversed(),
+    grants: grants.machine
+      .filter((grant) => !isNameKeyedAppGrant(grant))
+      .toReversed()
+      .map(({ kind, key, label, grantedAt }) => ({ kind, key, label, grantedAt })),
   }));
 
   const revokeMachineGrant: AccessRequests["Service"]["revokeMachineGrant"] = (key) =>

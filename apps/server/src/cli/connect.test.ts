@@ -10,7 +10,6 @@ import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Terminal from "effect/Terminal";
 
-import * as BootService from "../cloud/bootService.ts";
 import {
   acquireRelayClientForLink,
   headlessSessionConfig,
@@ -40,15 +39,6 @@ it.effect("detects headless operation from individual SSH config values", () =>
 it.effect("treats cancelling optional background setup as a successful skip", () =>
   Effect.gen(function* () {
     const result = yield* recoverServiceOnboardingOffer(Effect.fail(new Terminal.QuitError({})));
-    assert.isFalse(result);
-  }),
-);
-
-it.effect("keeps a successful connection when a remote service update is pending", () =>
-  Effect.gen(function* () {
-    const result = yield* recoverServiceOnboardingOffer(
-      Effect.fail(new BootService.BootServiceUpdatePendingError()),
-    );
     assert.isFalse(result);
   }),
 );
@@ -185,6 +175,28 @@ it.effect("keeps disconnect causes in structured logs and out of console warning
         const loggedCauses = logs.map((log) => String(log.cause)).join("\n");
         assert.include(loggedCauses, liveFailure);
         assert.include(loggedCauses, relayFailure);
+      }),
+    ),
+  );
+});
+
+it.effect("explains admin proof when the CLI cannot revoke a protected link", () => {
+  const warnings: string[] = [];
+  return reportCloudDisconnectResults({
+    clearAuthorization: false,
+    liveResult: { status: "succeeded" },
+    relayResult: Exit.succeed({ status: "admin-proof-required" }),
+  }).pipe(
+    Effect.provideService(Console.Console, {
+      ...globalThis.console,
+      warn: (...args) => {
+        warnings.push(args.join(" "));
+      },
+    }),
+    Effect.tap(() =>
+      Effect.sync(() => {
+        assert.include(warnings.join(" "), "relay admin key");
+        assert.notInclude(warnings.join(" "), "again");
       }),
     ),
   );

@@ -21,17 +21,20 @@ vi.mock("../lib/runtime", () => ({
   },
 }));
 
+vi.mock("./CloudEnvironmentLinkDriver", () => ({ CloudEnvironmentLinkDriver: () => null }));
 vi.mock("./ConnectRouteReconciler", () => ({
   ConnectRouteReconciler: () => null,
 }));
 
-vi.mock("./ConnectMachineOwnersSync", () => ({
-  ConnectMachineOwnersSync: () => null,
+vi.mock("./LegacyMachineOwnersUpgrade", () => ({
+  LegacyMachineOwnersUpgrade: () => null,
 }));
 
 vi.mock("./ConnectSessionGuard", () => ({
   ConnectSessionGuard: () => null,
 }));
+
+vi.mock("./homeLinkOwner", () => ({ useHomeLinkOwner: () => null }));
 
 vi.mock("../connection/catalog", () => ({
   environmentCatalog: {
@@ -54,10 +57,8 @@ describe("managed relay authentication", () => {
     expect(token).toBe("account-1-token");
 
     deactivateManagedRelayAuthentication();
-    const cleanup = Promise.reject(new Error("Persistence removal failed.")).catch(() => undefined);
 
     expect(appAtomRegistry.get(managedRelaySessionAtom)).toBeNull();
-    await cleanup;
   });
 
   it("replaces an existing account session atomically", () => {

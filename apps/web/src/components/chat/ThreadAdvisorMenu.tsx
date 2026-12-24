@@ -20,6 +20,8 @@ import type {
 } from "@specweave-studio/contracts";
 import { threadReviewState } from "@specweave-studio/shared/adversarialReview";
 import {
+  type AdvisorThreadKind,
+  isReviewThreadForAdvisor,
   threadAdvisorPreview,
   threadAdvisorState,
   type ThreadAdvisorPreview,
@@ -29,7 +31,11 @@ import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings
 import { InfoIcon } from "lucide-react";
 
 import { useTx } from "../../i18n";
-import { useThreadShell, useThreadVisibleTurnItems } from "../../state/entities";
+import {
+  useThreadProjection,
+  useThreadShell,
+  useThreadVisibleTurnItems,
+} from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -72,11 +78,15 @@ export interface ThreadAdvisorMenuState {
 export function threadAdvisorMenuState(
   mode: ThreadAdvisorMode | null | undefined,
   projectSettings: Pick<AdvisorSettings, "enabled">,
+  kind: AdvisorThreadKind = {},
 ): ThreadAdvisorMenuState {
+  // A review thread that follows the project is advised by nobody: the review
+  // is the second opinion. Follow project then reads "off" here too.
+  const following = isReviewThreadForAdvisor(kind) ? { enabled: false } : projectSettings;
   return {
     choice: threadAdvisorChoice(mode),
-    enabled: threadAdvisorState(mode, projectSettings).enabled,
-    projectEnabled: projectSettings.enabled,
+    enabled: threadAdvisorState(mode, following).enabled,
+    projectEnabled: following.enabled,
   };
 }
 
@@ -335,6 +345,7 @@ export function ThreadAdvisorMenu(props: {
   readonly separated: boolean;
 }) {
   const shell = useThreadShell(props.threadRef);
+  const projection = useThreadProjection(props.threadRef);
   const turnItems = useThreadVisibleTurnItems(props.threadRef);
   const environment = useEnvironment(props.threadRef.environmentId);
   const setAdvisorMode = useOrchestrationCommand(threadEnvironment.setAdvisorMode);
@@ -354,7 +365,10 @@ export function ThreadAdvisorMenu(props: {
   });
   if (!showAdvisor && !showReview) return null;
   const projectSettings = resolveProjectSettings(settings, shell.projectId).settings;
-  const advisorState = threadAdvisorMenuState(shell.source.advisorMode, projectSettings.advisor);
+  const advisorState = threadAdvisorMenuState(shell.source.advisorMode, projectSettings.advisor, {
+    title: shell.title,
+    routing: projection?.projection.thread.routing ?? shell.source.routing,
+  });
   const providers = config?.providers ?? [];
   // The same rule the session uses, read when the menu opens; the context
   // size is not read, so a long thread's model shows as its own line.
@@ -370,6 +384,11 @@ export function ThreadAdvisorMenu(props: {
                 sourceOrder: projectSettings.defaultModelProviders,
                 excludedModels: projectSettings.providerLimitExcludedModels,
                 thread: shell.modelSelection,
+                origin: {
+                  title: shell.title,
+                  routing: projection?.projection.thread.routing ?? shell.source.routing,
+                },
+                longWaitFallback: projectSettings.advisor.longWaitFallback,
                 claudeBuiltIn: projectSettings.advisor.claudeBuiltIn,
                 nowMs: Date.now(),
               })

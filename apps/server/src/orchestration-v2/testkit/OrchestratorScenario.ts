@@ -1,5 +1,7 @@
 import type {
+  CardAnswerProvenance,
   OrchestrationV2Command,
+  OrchestrationV2ServerCommand,
   OrchestrationV2DomainEvent,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Run,
@@ -24,6 +26,14 @@ import { TestClock } from "effect/testing";
 
 import * as Orchestrator from "../Orchestrator.ts";
 import type { ProviderReplayGate } from "./ProviderReplayGate.testkit.ts";
+
+/** A scenario's card answers stand for the person in this machine's own app (1550). */
+const SCENARIO_PERSON: CardAnswerProvenance = { presence: "person", route: "own-app" };
+
+const asServerCommand = (command: OrchestrationV2Command): OrchestrationV2ServerCommand =>
+  command.type === "runtime-request.respond" || command.type === "thread.user-input.dismiss"
+    ? { ...command, answeredBy: SCENARIO_PERSON }
+    : command;
 
 export type OrchestratorV2ScenarioStep =
   | {
@@ -79,6 +89,7 @@ export type OrchestratorV2ScenarioStep =
       readonly threadId: ThreadId;
       readonly runId: OrchestrationV2Run["id"];
       readonly itemType: OrchestrationV2TurnItem["type"];
+      readonly minCount?: number;
     }
   | {
       readonly type: "release_replay_gate_after_waiting";
@@ -452,6 +463,7 @@ export function runOrchestratorV2Scenario(
         threadId: ThreadId,
         runId: OrchestrationV2Run["id"],
         itemType: OrchestrationV2TurnItem["type"],
+        minCount = 1,
         attemptsRemaining = SCENARIO_WAIT_ATTEMPTS,
         deadlineAt = scenarioWaitDeadline(),
       ): Effect.Effect<
@@ -461,16 +473,16 @@ export function runOrchestratorV2Scenario(
       > =>
         Effect.gen(function* () {
           const projection = yield* orchestrator.getThreadProjection(threadId);
-          const hasTurnItem = projection.turnItems.some(
+          const matchingCount = projection.turnItems.filter(
             (item) => item.runId === runId && item.type === itemType,
-          );
-          if (hasTurnItem) {
+          ).length;
+          if (matchingCount >= minCount) {
             return;
           }
           if (scenarioWaitExhausted(attemptsRemaining, deadlineAt)) {
             return yield* new OrchestratorV2ScenarioStepError({
               scenario: scenario.name,
-              step: `await_run_turn_item:${runId}:${itemType}`,
+              step: `await_run_turn_item:${runId}:${itemType}:${matchingCount}/${minCount}`,
             });
           }
           yield* yieldToRuntime;
@@ -478,6 +490,7 @@ export function runOrchestratorV2Scenario(
             threadId,
             runId,
             itemType,
+            minCount,
             attemptsRemaining - 1,
             deadlineAt,
           );
@@ -628,7 +641,7 @@ export function runOrchestratorV2Scenario(
         switch (step.type) {
           case "dispatch": {
             if (step.await ?? true) {
-              const result = yield* orchestrator.dispatch(step.command);
+              const result = yield* orchestrator.dispatch(asServerCommand(step.command));
               storedEventGroups.push(result.storedEvents);
               break;
             }
@@ -637,7 +650,7 @@ export function runOrchestratorV2Scenario(
             const key = step.key ?? `dispatch:${anonymousBackgroundDispatchIndex}`;
             backgroundDispatches.set(
               key,
-              yield* orchestrator.dispatch(step.command).pipe(
+              yield* orchestrator.dispatch(asServerCommand(step.command)).pipe(
                 Effect.map((result) => result.storedEvents),
                 Effect.forkScoped,
               ),
@@ -671,7 +684,7 @@ export function runOrchestratorV2Scenario(
             yield* finishHeldRun(step);
             break;
           case "await_run_turn_item":
-            yield* waitForRunTurnItem(step.threadId, step.runId, step.itemType);
+            yield* waitForRunTurnItem(step.threadId, step.runId, step.itemType, step.minCount);
             break;
           case "release_replay_gate_after_waiting":
             yield* releaseReplayGateAfterWaiting(step.label, step.threadId, step.runId);
@@ -697,6 +710,7 @@ export function runOrchestratorV2Scenario(
               requestId: request.id,
               ...(step.decision === undefined ? {} : { decision: step.decision }),
               ...(step.answers === undefined ? {} : { answers: step.answers }),
+              answeredBy: SCENARIO_PERSON,
             });
             storedEventGroups.push(result.storedEvents);
             break;

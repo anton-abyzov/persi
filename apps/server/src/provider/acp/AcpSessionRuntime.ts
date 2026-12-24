@@ -28,14 +28,22 @@ import * as EffectAcpErrors from "@specweave-studio/effect-acp/errors";
 import type * as EffectAcpSchema from "@specweave-studio/effect-acp/compat";
 import type * as EffectAcpProtocol from "@specweave-studio/effect-acp/protocol";
 import { resolveSpawnCommand } from "@specweave-studio/shared/shell";
-import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
+import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 
 import { signalProcessGroup } from "../../process/processGroup.ts";
-import { ProviderProcessSupervisor } from "../../process/ProviderProcessSupervisor.ts";
+import {
+  CurrentProviderProcessOwner,
+  ProviderProcessSupervisor,
+} from "../../process/ProviderProcessSupervisor.ts";
 import { agentWorkCgroup } from "../../resourceTelemetry/agentWorkCgroup.ts";
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./AcpStderr.ts";
 import { normalizeAcpTerminalAuthMethod } from "./AcpTerminalAuthentication.ts";
 import { headlessChildProcessEnvironment } from "../RuntimeInstructions.ts";
+import { windowsSystem32Path } from "../../process/windowsSystemTools.ts";
+import {
+  inheritableAgentEnvironment,
+  withoutAppImageRuntimeEnvironment,
+} from "../ProviderInstanceEnvironment.ts";
 import {
   collectSessionConfigOptionValues,
   decideToolCallUpdateEmission,
@@ -95,6 +103,28 @@ export interface AcpSpawnInput {
   readonly shell?: false;
 }
 
+/**
+ * The environment an agent starts with. Some launches pass only the variables
+ * they add and let the child extend the server's own environment. That would
+ * hand the agent another thread's MCP credentials when the server itself runs
+ * inside an agent session, and on the Linux AppImage build the app's launcher
+ * variables and mount folders. So when the server's environment would carry
+ * any of them it is copied without them and passed as the complete
+ * environment instead. Variables the launch sets itself always reach the agent.
+ */
+function agentLaunchEnvironment(
+  spawn: AcpSpawnInput,
+  hostEnvironment: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): { readonly env: NodeJS.ProcessEnv | undefined; readonly extendEnv: boolean } {
+  const own =
+    spawn.env === undefined ? undefined : withoutAppImageRuntimeEnvironment(spawn.env, platform);
+  const extendEnv = spawn.extendEnv ?? true;
+  const inherited = inheritableAgentEnvironment(hostEnvironment, platform);
+  if (!extendEnv || inherited === hostEnvironment) return { env: own, extendEnv };
+  return { env: { ...inherited, ...own }, extendEnv: false };
+}
+
 export interface AcpSessionRuntimeOptions {
   readonly spawn: AcpSpawnInput;
   readonly cwd: string;
@@ -131,6 +161,8 @@ export interface AcpSessionRuntimeOptions {
    * account vs API key) from the method, so the session must not open first.
    */
   readonly authenticateEagerly?: boolean;
+  /** Chat-only declarations independent of the per-thread bridge transport. */
+  readonly userMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   /** Extra workspace roots the agent may read and write besides `cwd`. */
   readonly additionalDirectories?: ReadonlyArray<string>;
@@ -918,7 +950,7 @@ export function capturePosixOwnershipLedger(input: {
 
 export function terminatePosixOwnedProcessTree(input: {
   readonly controller: AcpPosixProcessTreeController;
-  /** This SpecWithCode process: never signalled, nor its group or session. Defaults to `process.pid`. */
+  /** This Persi process: never signalled, nor its group or session. Defaults to `process.pid`. */
   readonly currentPid?: number;
   readonly discoveryPasses?: number;
   readonly grace?: Duration.Input;
@@ -954,7 +986,7 @@ export function terminatePosixOwnedProcessTree(input: {
     discover(table);
     const byPid = new Map(table.map((entry) => [entry.pid, entry]));
     const current = input.controller.identity(currentPid);
-    if (current === undefined) throw fail("Cannot identify the current SpecWithCode process group");
+    if (current === undefined) throw fail("Cannot identify the current Persi process group");
     const ledgerByPid = new Map(
       [...ledger.values()].map((process) => [process.pid, process] as const),
     );
@@ -1064,7 +1096,7 @@ export function terminatePosixOwnedProcessTree(input: {
   }).pipe(withWallClock);
 }
 
-export function windowsTaskkillResultIsSuccess(exitCode: number, _output?: string): boolean {
+function windowsTaskkillResultIsSuccess(exitCode: number, _output?: string): boolean {
   return exitCode === 0;
 }
 
@@ -1075,7 +1107,7 @@ export const terminateWindowsProcessTreeWithTaskkill = (
   Effect.scoped(
     Effect.gen(function* () {
       const taskkill = yield* spawner.spawn(
-        ChildProcess.make("taskkill", ["/PID", String(pid), "/T", "/F"]),
+        ChildProcess.make(windowsSystem32Path("taskkill.exe"), ["/PID", String(pid), "/T", "/F"]),
       );
       const outputFiber = yield* Stream.decodeText(taskkill.all).pipe(
         Stream.mkString,
@@ -1140,6 +1172,7 @@ export interface AcpSessionActivationOptions {
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  readonly additionalDirectories?: ReadonlyArray<string>;
 }
 
 /**
@@ -1557,12 +1590,18 @@ export const make = (
         ),
       );
 
+    const hostEnvironment = yield* HostProcessEnvironment;
+    const launchEnvironment = agentLaunchEnvironment(
+      options.spawn,
+      hostEnvironment,
+      yield* HostProcessPlatform,
+    );
     const spawnCommand =
       options.spawn.shell === false
         ? { command: options.spawn.command, args: options.spawn.args, shell: false }
         : yield* resolveSpawnCommand(options.spawn.command, options.spawn.args, {
-            ...(options.spawn.env ? { env: options.spawn.env } : {}),
-            extendEnv: options.spawn.extendEnv ?? true,
+            ...(launchEnvironment.env ? { env: launchEnvironment.env } : {}),
+            extendEnv: launchEnvironment.extendEnv,
           });
     const linuxCgroupLease =
       options.ownDescendantProcessGroups === true && options.processGroupPlatform === "linux"
@@ -1592,7 +1631,9 @@ export const make = (
             const resolved = resolveLinuxCgroupTargetCommand(
               spawnCommand.command,
               options.spawn.cwd ?? options.cwd,
-              { ...process.env, ...options.spawn.env },
+              launchEnvironment.extendEnv
+                ? { ...hostEnvironment, ...launchEnvironment.env }
+                : (launchEnvironment.env ?? {}),
             );
             if (resolved !== undefined) return resolved;
             // The same NotFound shape a direct spawn ENOENT has, so callers
@@ -1620,9 +1661,9 @@ export const make = (
           };
     const spawnEnvironment =
       linuxCgroupLease === undefined
-        ? options.spawn.env
+        ? launchEnvironment.env
         : {
-            ...options.spawn.env,
+            ...launchEnvironment.env,
             ELECTRON_RUN_AS_NODE: "1",
             STUDIO_ACP_CGROUP_WRAPPER: "1",
           };
@@ -1638,7 +1679,7 @@ export const make = (
           ...(options.spawn.cwd ? { cwd: options.spawn.cwd } : {}),
           ...headlessChildProcessEnvironment({
             env: spawnEnvironment,
-            extendEnv: options.spawn.extendEnv ?? true,
+            extendEnv: launchEnvironment.extendEnv,
           }),
           // Windows has no process groups: ownership there is a taskkill /T
           // tree kill, and `detached` would only give the agent (and the
@@ -1660,7 +1701,7 @@ export const make = (
         ),
       );
 
-    yield* superviseProviderProcess(Number(child.pid));
+    yield* superviseProviderProcess(Number(child.pid), yield* CurrentProviderProcessOwner);
 
     const posixOwnershipLedger = new Map<string, AcpOwnedPosixProcess>();
     const posixOwnershipFrontier = new Map<number, AcpOwnedPosixProcess>();
@@ -2283,7 +2324,14 @@ export const make = (
       return yield* effect;
     });
 
-    const sessionMcpServers = (
+    const sessionFolders = (activation?: AcpSessionActivationOptions) => {
+      if (activation?.additionalDirectories !== undefined)
+        return { additionalDirectories: activation.additionalDirectories };
+      const dirs = options.additionalDirectories;
+      return dirs?.length ? { additionalDirectories: dirs } : {};
+    };
+
+    const bridgeServers = (
       initializeResult: EffectAcpSchema.InitializeResponse,
       activationOptions?: AcpSessionActivationOptions,
     ): ReadonlyArray<EffectAcpSchema.McpServer> => {
@@ -2300,6 +2348,11 @@ export const make = (
       }
       return activationOptions?.mcpServers ?? options.mcpServers ?? [];
     };
+
+    const sessionMcpServers = (...args: Parameters<typeof bridgeServers>) => [
+      ...bridgeServers(...args),
+      ...(options.userMcpServers ?? []),
+    ];
 
     const startOnce = Effect.gen(function* () {
       const initializeResult = yield* initialize;
@@ -2355,9 +2408,7 @@ export const make = (
           | EffectAcpSchema.LoadSessionResponse
           | EffectAcpSchema.NewSessionResponse
           | EffectAcpSchema.ResumeSessionResponse;
-        const additionalDirectories = options.additionalDirectories?.length
-          ? { additionalDirectories: options.additionalDirectories }
-          : {};
+        const additionalDirectories = sessionFolders();
         if (options.resumeSessionId) {
           sessionId = options.resumeSessionId;
           if (
@@ -2608,6 +2659,7 @@ export const make = (
             const requestPayload = {
               sessionId,
               cwd: options.cwd,
+              ...sessionFolders(activationOptions),
               mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
             } satisfies EffectAcpSchema.LoadSessionRequest;
             return runLoadSessionWithReplayIdle(requestPayload, started.initializeResult);
@@ -2620,6 +2672,7 @@ export const make = (
             const requestPayload = {
               sessionId,
               cwd: options.cwd,
+              ...sessionFolders(activationOptions),
               mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
             } satisfies EffectAcpSchema.ResumeSessionRequest;
             return runLoggedRequest(
@@ -2636,6 +2689,7 @@ export const make = (
             const requestPayload = {
               sessionId,
               cwd: options.cwd,
+              ...sessionFolders(activationOptions),
               mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
             } satisfies EffectAcpSchema.ForkSessionRequest;
             return runLoggedRequest(

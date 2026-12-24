@@ -1,13 +1,21 @@
 import { remapComposerContextAttachments } from "@specweave-studio/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
-import type { ChatAttachment, OrchestrationV2Command } from "@specweave-studio/contracts";
+import type {
+  CardAnswerProvenance,
+  ChatAttachment,
+  OrchestrationV2Command,
+} from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Ref from "effect/Ref";
+import { FallbackBeforeSend, followsRecoveredModel } from "./fallbackRecovery.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { WorkGrants } from "../fleet/WorkGrants.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
+import { withAnswerProvenance } from "./CardAnswerIntake.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -51,10 +59,56 @@ const releaseUnusedClaims = Effect.fn("ThreadMessageIntake.releaseUnusedClaims")
   );
 });
 
+/**
+ * A client command, after the WebSocket intake. `answeredBy` says who the
+ * connection's session is (1550); it is read only for a card answer (respond
+ * or dismiss), Resolve and an explicit access change (as `raisedBy`), and written over
+ * whatever the command carried.
+ */
 export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(function* (
-  command: OrchestrationV2Command,
+  clientCommand: OrchestrationV2Command,
+  answeredBy: Effect.Effect<CardAnswerProvenance>,
 ) {
   const threads = yield* ThreadManagement.ThreadManagementService;
+  if (clientCommand.type === "thread.settle") {
+    // RPC operate access has already been checked on this machine. A fleet
+    // window can park work too, but never gains person status for a card.
+    const session = yield* answeredBy;
+    return yield* threads.dispatch({
+      ...clientCommand,
+      directResolve: session.presence === "person" || session.route === "fleet-window",
+    });
+  }
+  if (clientCommand.type === "thread.user-input.dismiss")
+    return yield* threads.dispatch(withAnswerProvenance(clientCommand, yield* answeredBy));
+  if (clientCommand.type === "thread.runtime-mode.set") {
+    const raisedBy = yield* answeredBy;
+    // Look up only this worker. A descendant must never borrow its parent's grant.
+    const grants = yield* WorkGrants;
+    const origin =
+      raisedBy.presence === "person" && clientCommand.runtimeMode !== "approval-required"
+        ? yield* grants
+            .originOf({ id: clientCommand.threadId })
+            .pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+    const ownerWorkerFrom =
+      origin?.singleHop && origin.hops === 1 ? origin.coordinatorEnvironmentId : undefined;
+    return yield* threads.dispatch({
+      type: clientCommand.type,
+      commandId: clientCommand.commandId,
+      threadId: clientCommand.threadId,
+      runtimeMode: clientCommand.runtimeMode,
+      ...(clientCommand.applyOnNextTurn === undefined
+        ? {}
+        : { applyOnNextTurn: clientCommand.applyOnNextTurn }),
+      raisedBy,
+      ...(ownerWorkerFrom === undefined ? {} : { ownerWorkerFrom }),
+    });
+  }
+  const command =
+    clientCommand.type === "runtime-request.respond"
+      ? withAnswerProvenance(clientCommand, yield* answeredBy)
+      : clientCommand;
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;
     const incomingByQuestionId = command.attachmentsByQuestionId;
@@ -135,6 +189,10 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
     threadId: command.threadId,
     attachments: command.attachments ?? [],
   });
+  if (command.type === "message.dispatch" && followsRecoveredModel(command)) {
+    const check = yield* Ref.get(yield* FallbackBeforeSend);
+    yield* check(command.threadId, command.commandId).pipe(Effect.catchCause(() => Effect.void));
+  }
   return yield* threads
     .dispatch({
       ...command,

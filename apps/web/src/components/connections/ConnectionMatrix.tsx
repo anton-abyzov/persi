@@ -1,13 +1,14 @@
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
 import { Fragment, useId, useState, type ReactNode } from "react";
-import type {
-  NativeConnection,
-  NativeConnectionApplyInput,
-  NativeConnectionsSnapshot,
-  NativeOtherTool,
-  NativeOtherToolInventory,
-  NativeTool,
+import {
+  nativeListedTools,
+  type NativeConnection,
+  type NativeConnectionApplyInput,
+  type NativeConnectionsSnapshot,
+  type NativeListedTool as NativeOtherTool,
+  type NativeListedToolInventory as NativeOtherToolInventory,
+  type NativeTool,
 } from "@specweave-studio/contracts";
 import {
   CheckIcon,
@@ -28,7 +29,9 @@ import {
   type CellTone,
   type StatusFilter,
 } from "./connectionFilters";
+import { otherToolNames, toolLabels } from "./toolLabels";
 import "./connections.css";
+export { toolLabels };
 
 const providers = ["codex", "claude"] as const;
 type Provider = (typeof providers)[number];
@@ -56,14 +59,6 @@ const sourceFiles: Record<string, string> = {
   "claude-all-projects": "~/.claude.json",
   "claude-project": ".mcp.json",
 };
-const otherToolNames: Record<NativeOtherTool, string> = {
-  "claude-desktop": "Claude Desktop",
-  gemini: "Gemini CLI",
-  copilot: "Copilot CLI",
-  cursor: "Cursor",
-  opencode: "OpenCode",
-  windsurf: "Windsurf",
-};
 const otherToolFiles: Record<NativeOtherTool, string> = {
   "claude-desktop": "claude_desktop_config.json",
   gemini: "~/.gemini/settings.json",
@@ -71,11 +66,7 @@ const otherToolFiles: Record<NativeOtherTool, string> = {
   cursor: "~/.cursor/mcp.json",
   opencode: "opencode.json",
   windsurf: "mcp_config.json",
-};
-export const toolLabels: Record<NativeTool, string> = {
-  codex: "Codex",
-  claude: "Claude Code",
-  ...otherToolNames,
+  antigravity: "~/.gemini/config/mcp_config.json",
 };
 const toolName = (provider: Provider) => (provider === "codex" ? "Codex" : "Claude Code");
 const sourceName = (id: string) => sourceNames[id] ?? "Native configuration";
@@ -216,7 +207,7 @@ function Tip({ content, children }: { content: ReactNode; children: ReactNode })
   );
 }
 
-/** Configuration evidence only: no cell claims native authentication, trust, or admission. */
+/** Configuration evidence: a mark never claims trust or admission. Sign-in shows only in `signInCell`, as each tool reported it. */
 export function ConnectionMatrix({
   snapshot,
   project = false,
@@ -225,13 +216,19 @@ export function ConnectionMatrix({
   computerUseNote,
   manage = true,
   initialDensity = "compact",
+  signInBar,
+  signInCell,
 }: {
+  /** Above the table: each tool's sign-in check for web-address servers (1557). */
+  signInBar?: ReactNode;
+  /** Under a cell's mark: that tool's sign-in state for the server. */
+  signInCell?: (name: string, tool: NativeTool) => ReactNode;
   /** The machine supports the full edit set; an older one only enables and copies. */
   manage?: boolean;
   snapshot: NativeConnectionsSnapshot;
   project?: boolean;
   /**
-   * Shown in a `computer-use` row's details: agents use SpecWithCode's own computer
+   * Shown in a `computer-use` row's details: agents use Persi's own computer
    * use whatever Codex or Claude Code declare, so the note says what it needs.
    */
   computerUseNote?: ReactNode;
@@ -253,7 +250,7 @@ export function ConnectionMatrix({
   const uid = useId();
   const detailed = density === "detailed";
   // A tool gets a column once its configuration exists on this machine.
-  const others = (snapshot.otherTools ?? []).filter((t) => t.status !== "missing");
+  const others = nativeListedTools(snapshot).filter((t) => t.status !== "missing");
   const allColumns: ReadonlyArray<Column> = [
     ...providers.map((provider) => ({ id: provider, label: toolName(provider) })),
     ...others.map((t) => ({ id: t.tool, label: otherToolNames[t.tool], inventory: t })),
@@ -423,7 +420,7 @@ export function ConnectionMatrix({
       glyph: found.state,
       title: `${stateName[found.state]} in ${tool}`,
       text: glyphLabel[found.state],
-      where: `${found.parked ? "Kept aside by SpecWithCode" : "User"} · ${found.transport}`,
+      where: `${found.parked ? "Kept aside by Persi" : "User"} · ${found.transport}`,
       offer: null,
       selectId: found.id,
     };
@@ -566,15 +563,19 @@ export function ConnectionMatrix({
   }
   const locationOf = (c: NativeConnection) => {
     const file = sourceFiles[c.sourceId];
-    // A kept-aside entry lives in SpecWithCode's own state, not in the tool's file.
+    // A kept-aside entry lives in Persi's own state, not in the tool's file.
     if (!file || c.plugin !== undefined || c.parked) return null;
     if (c.provider === "codex") return `${file} [mcp_servers.${c.name}]`;
     if (c.project !== undefined) return `${file} projects.<${c.project}>.mcpServers.${c.name}`;
     if (c.sourceId === "claude-local") return `${file} projects.<this folder>.mcpServers.${c.name}`;
     return `${file} mcpServers.${c.name}`;
   };
-  const otherLocation = (tool: NativeOtherTool, name: string) =>
-    `${otherToolFiles[tool]} ${tool === "opencode" ? "mcp" : "mcpServers"}.${name}`;
+  const otherFile = (tool: NativeOtherTool, id: string) =>
+    id.startsWith("antigravity-legacy:")
+      ? "~/.gemini/antigravity/mcp_config.json"
+      : otherToolFiles[tool];
+  const otherLocation = (tool: NativeOtherTool, name: string, id: string) =>
+    `${otherFile(tool, id)} ${tool === "opencode" ? "mcp" : "mcpServers"}.${name}`;
   /** Edits for one declaration in a user file: off or on, remove, copy to every tool. */
   function manageActions(entry: {
     readonly id: string;
@@ -727,8 +728,8 @@ export function ConnectionMatrix({
         ) : selectedOther ? (
           <p className="text-sm">
             {selectedOther.parked
-              ? `Turned off: SpecWithCode keeps the entry until you turn it on again.`
-              : `Declared in ${otherToolFiles[selectedOther.tool]}.`}
+              ? `Turned off: Persi keeps the entry until you turn it on again.`
+              : `Declared in ${otherFile(selectedOther.tool, selectedOther.id)}.`}
           </p>
         ) : (
           <p className="text-sm">
@@ -745,7 +746,10 @@ export function ConnectionMatrix({
                 ? pluginButton(selectedPlugin)
                 : null
             : selectedOther
-              ? manageActions({ ...selectedOther, native: selectedOther.tool === "opencode" })
+              ? manageActions({
+                  ...selectedOther,
+                  native: selectedOther.tool === "opencode" || selectedOther.tool === "antigravity",
+                })
               : null}
           {selected && !manage && selected.state === "disabled"
             ? enableButton(enableOffer(selected))
@@ -757,7 +761,7 @@ export function ConnectionMatrix({
                   selectedOther.id,
                   selectedOther.parked
                     ? null
-                    : otherLocation(selectedOther.tool, selectedOther.name),
+                    : otherLocation(selectedOther.tool, selectedOther.name, selectedOther.id),
                 )
               : null}
         </div>
@@ -766,7 +770,7 @@ export function ConnectionMatrix({
         ) : null}
         <p className="text-xs text-muted-foreground">
           {tx(
-            "Project trust, account permissions and runtime policy may prevent use. SpecWithCode project grants apply only to SpecWithCode-managed calls.",
+            "Project trust, account permissions and runtime policy may prevent use. Persi project grants apply only to Persi-managed calls.",
           )}
         </p>
       </div>
@@ -832,6 +836,7 @@ export function ConnectionMatrix({
           {tx("Connection limit reached. Results are incomplete.")}
         </p>
       )}
+      {signInBar}
       {names.length === 0 ? (
         <p role="status">
           {issues.length || otherIssues.length || snapshot.truncated
@@ -1021,7 +1026,7 @@ export function ConnectionMatrix({
                                     {name === COMPUTER_USE_CONNECTION && computerUseNote ? (
                                       <Hint
                                         inline={false}
-                                        text="Agents in SpecWithCode use the app's own computer use. Open for the permissions it needs."
+                                        text="Agents in Persi use the app's own computer use. Open for the permissions it needs."
                                       />
                                     ) : null}
                                   </th>
@@ -1035,6 +1040,7 @@ export function ConnectionMatrix({
                                         column.label,
                                         `${uid}-${group.id}-${rowIndex}-${columnIndex}`,
                                       )}
+                                      {signInCell?.(name, column.id)}
                                     </td>
                                   ))}
                                 </tr>
@@ -1116,7 +1122,7 @@ export function ConnectionMatrix({
               {tx(sourceName(s.id))} · {s.status.replaceAll("_", " ")}
             </li>
           ))}
-          {(snapshot.otherTools ?? []).map((t) => (
+          {nativeListedTools(snapshot).map((t) => (
             <li key={t.tool}>
               {otherToolNames[t.tool]} {otherToolFiles[t.tool]} · {t.status.replaceAll("_", " ")}
             </li>

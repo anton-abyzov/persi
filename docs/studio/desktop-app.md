@@ -4,9 +4,9 @@ The desktop app wraps the same web UI as the browser workbench in an Electron
 shell, so every browser feature is available on desktop. macOS is the first
 target; Windows builds from the same code as an unsigned x64 installer.
 
-## One server per SpecWithCode home
+## One server per Persi home
 
-The desktop never runs a second server on data another SpecWithCode process owns.
+The desktop never runs a second server on data another Persi process owns.
 On launch it looks for a live server, in this order:
 
 1. Its own home: `STUDIO_HOME`, or `~/.specwithcode` by default (a legacy
@@ -21,6 +21,24 @@ pairs once through that installation's own `specweave-studio pair` command,
 so a newer desktop never writes an older server's database. An installed
 service that is still starting gets a few seconds' grace. Only when no server
 answers does the desktop start its own backend on its own home.
+
+## Opening at sign-in (macOS)
+
+The installed app registers itself as a macOS login item (`SMAppService.mainApp`), so it
+opens once after each sign-in (`apps/desktop/src/app/openAtLogin.ts`). It registers only
+from `/Applications` or `~/Applications` and only on the default home: development runs,
+disk images, translocated copies and a custom `STUDIO_HOME` never do.
+
+macOS reports an item someone removed exactly like one that was never added. So the app
+records the bundle path macOS confirmed as enabled. Once confirmed and no longer enabled,
+the person turned it off, and the app does not register again until they use the switch.
+macOS reports an app that was moved by hand the same way, so a move also needs the switch.
+A denial in System Settings is never registered over.
+
+At sign-in the app can start beside a `persi service install` agent. It waits for that
+agent and attaches to it. If the agent stays down for 15 seconds, the app starts its own
+server on the same home. A `server-runtime.json` from before the restart is ignored when
+its server does not answer, because its process id may belong to another program.
 
 ## Build on a Mac
 
@@ -127,12 +145,12 @@ provisioning profile.
 These follow [security.md](security.md) where it covers the desktop:
 
 - The embedded server stays on loopback. Reach other devices through
-  SpecWithCode Connect (**Settings → Machines → SpecWithCode Connect**), not
+  Persi (**Settings → Machines → Persi remote access**), not
   the `0.0.0.0` exposure mode. Tailscale Serve is optional, as a direct
   route tried first for worker delegation and folder copy.
 - The connection catalog is encrypted with the OS secure store (Keychain on
-  macOS) and kept in the SpecWithCode state folder, never in web storage.
+  macOS) and kept in the Persi state folder, never in web storage.
 - The CLIProxyAPI management key and provider tokens stay server-side; the
   renderer never receives them.
 - Telemetry stays off. Self-update is on by default and
-  reads only SpecWithCode's own releases; see [updates.md](updates.md).
+  reads only Persi's own releases; see [updates.md](updates.md).

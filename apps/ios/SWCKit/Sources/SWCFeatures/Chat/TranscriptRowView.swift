@@ -7,6 +7,7 @@ struct TranscriptRowView: View {
   let row: TranscriptRow
   let busyRequests: Set<String>
   var thinkingBrand: String? = nil
+  var changeModel: (() -> Void)?
   let onDecision: (String, ApprovalDecision) -> Void
   /// Answers an access request card.
   var onAccess: ((AccessRequestRow, AccessAnswer) -> Void)? = nil
@@ -88,11 +89,23 @@ struct TranscriptRowView: View {
       SubagentRow(title: title, child: child, onOpen: onOpenThread)
         .padding(.leading, Self.textInset)
 
-    case let .error(message):
-      Banner(message, kind: .fail)
+    case let .error(message, limited, resetAt):
+      ChatErrorBanner(message: message, limited: limited, resetAt: resetAt, changeModel: changeModel)
 
     case let .notice(text):
-      Text(text)
+      let markdown = TranscriptFolding.noticeMarkdown(text)
+      let inline = markdown.contains("[") && markdown.contains("](")
+        ? try? AttributedString(markdown: markdown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        : nil
+      Text(inline ?? AttributedString(text))
+        .environment(\.openURL, OpenURLAction { url in
+          if MarkdownThreadLink.threadId(url) != nil || HostFileLink.path(url) != nil {
+            guard let onOpenLink else { return .discarded }
+            onOpenLink(url)
+            return .handled
+          }
+          return ["https", "http", "mailto", "tel"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
+        })
         .weaveFont(.caption)
         .foregroundStyle(Color.weave.muted)
         .multilineTextAlignment(.center)

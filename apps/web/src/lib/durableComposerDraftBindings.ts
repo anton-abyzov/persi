@@ -10,6 +10,8 @@ import {
   WS_METHODS,
   type ComposerDraftKey,
   type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
 } from "@specweave-studio/contracts";
 import { parseScopedThreadKey } from "@specweave-studio/client-runtime/environment";
 import {
@@ -33,17 +35,32 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentCatalog } from "../connection/catalog";
 import { environmentSession, readEnvironmentScope } from "../state/session";
-import type { ProjectCoordinatorComposer } from "../studio/projectCoordinatorComposer";
-import { releaseDraftAttachment, startAttachmentUpload } from "./attachmentUploadQueue";
+import {
+  getProjectCoordinatorComposer,
+  type ProjectCoordinatorComposer,
+} from "../studio/projectCoordinatorComposer";
+import { pendingDraftWork } from "../components/chat/pendingDraftWork";
+import type { LocalDraft } from "../studio/personalContinuationDraft";
+import {
+  getPendingSnapShotAnimations,
+  pendingSnapShotAnimationIdsForTarget,
+} from "./snapShotAnimation";
+import {
+  readAttachmentUpload,
+  releaseDraftAttachment,
+  startAttachmentUpload,
+} from "./attachmentUploadQueue";
 import { createIndexedDbDraftJournal } from "./durableComposerDraftJournal";
+import { createOpenComposerRecheck } from "./openComposerRecheck";
 import {
   createDurableDraftSync,
   type DurableDraftAttachment,
   type DurableDraftEdit,
   type DurableDraftSnapshot,
 } from "./durableComposerDrafts";
+import { accountScopedName } from "../connection/accountNamespace";
 
-const EDIT_LOG_STORAGE_KEY = "studio:composer-draft-edits:v1";
+const EDIT_LOG_STORAGE_KEY = accountScopedName("studio:composer-draft-edits:v1");
 const EDIT_LOG_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000;
 
 const commands = {
@@ -219,6 +236,8 @@ function refreshOpenComposers(): void {
     });
   }
 }
+
+const recheckOpenComposers = createOpenComposerRecheck({ run: refreshOpenComposers });
 
 function openComposerInput(environmentId: string, key: ComposerDraftKey): RestoreInput | undefined {
   return openComposers.get(`${environmentId}\u0000${key}`);
@@ -500,6 +519,8 @@ export function useDurableCoordinatorDraft(
         });
         const incoming = new Set(restored.map((attachment) => attachment.id));
         for (const replaced of composer.getSnapshot().attachments) {
+          // Each restored image owns a new URL, even when its upload ID survives.
+          if (replaced.type === "image") URL.revokeObjectURL(replaced.previewUrl);
           if (!incoming.has(replaced.id)) releaseDraftAttachment(replaced);
         }
         composer.setPrompt(snapshot.prompt);
@@ -539,8 +560,67 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   window.addEventListener("focusout", flush);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") flush();
-    else refreshOpenComposers();
+    else recheckOpenComposers();
   });
   // Back in front: a draft shown here may have been sent from another window or machine.
-  window.addEventListener("focus", refreshOpenComposers);
+  window.addEventListener("focus", () => {
+    recheckOpenComposers();
+  });
+}
+
+// A personal continuation snapshots the visible editor but never clears or transfers its
+// ownership. Keep both the topic key and the main assistant's project key on their host.
+export async function readContinuationDraft(ref: ScopedThreadRef, main: ProjectId | null) {
+  const key = main ? coordinatorKey(main) : asDraftKey("thread:" + ref.threadId);
+  if (!key || !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) {
+    throw new Error("Reconnect to the original conversation with permission to use it.");
+  }
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    commands.get,
+    {
+      environmentId: ref.environmentId,
+      input: { key, metadataOnly: true },
+    },
+    quiet,
+  );
+  if (result._tag !== "Success")
+    throw new Error("Open the original conversation and check its saved draft, then try again.");
+  const host = result.value.draft;
+  const store = useComposerDraftStore.getState();
+  const storeKey = composerTargetKey(ref);
+  const topic = main ? undefined : store.draftsByThreadKey[storeKey];
+  const composer = main ? getProjectCoordinatorComposer(ref.environmentId, main) : null;
+  const assistant = composer?.getSnapshot();
+  const attachments = assistant?.attachments ?? [...(topic?.images ?? []), ...(topic?.files ?? [])];
+  const pending = assistant
+    ? assistant.submitting ||
+      !!assistant.problem ||
+      !!assistant.preparing.length ||
+      !!composer?.outgoing.size
+    : !!store.backgroundSubmissionThreadKeys[storeKey] ||
+      pendingDraftWork.has(storeKey) ||
+      !!pendingSnapShotAnimationIdsForTarget(getPendingSnapShotAnimations(), ref).length;
+  const local: LocalDraft = {
+    prompt: assistant?.prompt ?? topic?.prompt ?? "",
+    attachments,
+    pending:
+      pending ||
+      attachments.some(({ id }) => {
+        const upload = readAttachmentUpload(id);
+        return (
+          !!upload && (upload.status !== "ready" || upload.environmentId !== ref.environmentId)
+        );
+      }),
+    hasLocalReferences: !!(
+      topic?.terminalContexts.length ||
+      topic?.threadContexts.length ||
+      topic?.reviewComments.length ||
+      topic?.previewAnnotations.length
+    ),
+    missingImage: !!topic?.persistedAttachments.some(
+      ({ id }) => !topic.images.some((image) => image.id === id),
+    ),
+  };
+  return { local, host };
 }

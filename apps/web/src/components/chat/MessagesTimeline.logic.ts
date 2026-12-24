@@ -1,3 +1,4 @@
+import { visibleConciseStep } from "./conciseHistory";
 import { isMetadataOnlyAssistantMessage } from "../../studio/messagePresentation";
 import {
   isSettledRunStatus,
@@ -74,6 +75,8 @@ import {
   formatSearchToolLabel,
 } from "@specweave-studio/shared/toolActivity";
 import { isWindowsAbsolutePath } from "@specweave-studio/shared/path";
+import { foldLimitHops, sameLimitHopsRow, type LimitHopsRow } from "./limitHopGroups";
+import { mergeWakeNoticesIntoTurnFolds, type TurnFoldWake } from "./MessagesTimeline.wakeFold";
 
 function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "message") {
@@ -542,6 +545,45 @@ export function timelineMovedDown(
   return previousScroll !== undefined && scroll !== undefined && scroll > previousScroll + 0.5;
 }
 
+export type TimelineEndTransition =
+  | { readonly action: "noop" }
+  | { readonly action: "hide-scroll-to-bottom"; readonly nextClampedAtEnd: boolean }
+  | { readonly action: "show-scroll-to-bottom"; readonly nextClampedAtEnd: false }
+  | { readonly action: "resume-follow"; readonly nextClampedAtEnd: false }
+  | { readonly action: "leave-end"; readonly nextClampedAtEnd: false };
+
+/**
+ * Resolves how a timeline end-state update affects follow mode and the
+ * "Jump to latest" button. Preserves pause-on-clamp when shrinking rows (e.g.
+ * collapsing a report or swapping into <ReportArtifact>) or a taller window
+ * clamp the viewport to the bottom, while hiding "Jump to latest" until content
+ * extends past the viewport again.
+ */
+export function resolveTimelineEndTransition(input: {
+  readonly isAtEnd: boolean;
+  readonly reachedByScrolling: boolean;
+  readonly liveFollowMatchesAnchor: boolean;
+  readonly currentIsAtEnd: boolean;
+  readonly clampedAtEnd: boolean;
+}): TimelineEndTransition {
+  if (!input.isAtEnd && input.liveFollowMatchesAnchor) {
+    return { action: "hide-scroll-to-bottom", nextClampedAtEnd: false };
+  }
+  if (input.currentIsAtEnd === input.isAtEnd) {
+    if (!input.isAtEnd && input.clampedAtEnd) {
+      return { action: "show-scroll-to-bottom", nextClampedAtEnd: false };
+    }
+    return { action: "noop" };
+  }
+  if (input.isAtEnd && !input.reachedByScrolling) {
+    return { action: "hide-scroll-to-bottom", nextClampedAtEnd: true };
+  }
+  if (input.isAtEnd) {
+    return { action: "resume-follow", nextClampedAtEnd: false };
+  }
+  return { action: "leave-end", nextClampedAtEnd: false };
+}
+
 export function shouldPreserveAssistantLineBreaks(text: string): boolean {
   return /^★ Insight(?:\s|─)/mu.test(text);
 }
@@ -724,6 +766,7 @@ export interface TurnSubagentReference {
 }
 
 type MessagesTimelineRowContent =
+  | LimitHopsRow
   | {
       /**
        * The thread opened inside one long turn: its earlier steps are still on
@@ -824,6 +867,8 @@ type MessagesTimelineRowContent =
       activitySummary?: string;
       /** Concise only: the whole sentence the short label stands for, for its tooltip. */
       activityDetail?: string;
+      /** The wake notice that started this turn, merged into its fold. */
+      wake?: TurnFoldWake;
       expanded: boolean;
     } & ToolFailureCounts)
   | {
@@ -901,6 +946,8 @@ type MessagesTimelineRowContent =
       id: string;
       createdAt: string;
       htmlRender: HtmlRenderReference;
+      /** A later page in this thread has the same title: this one is an earlier version. */
+      replaced?: true;
     };
 
 export interface StableMessagesTimelineRowsState {
@@ -1018,64 +1065,6 @@ function isDisclosed<T>(
 ): boolean {
   const wasToggled = toggled?.has(id) ?? false;
   return detail === "verbose" ? !wasToggled : wasToggled;
-}
-
-/**
- * Concise hides thinking everywhere and, in the response still running, every
- * assistant message but the latest. That message moves up to where the
- * response's current segment starts, so the work around it sits together and
- * folds into one live row below it. Settled turns keep their messages: their
- * fold already hides them, and failed or interrupted turns stay readable.
- * Earlier turns are never touched, even when runless work cannot tell them
- * apart from the running one, and a superseded attempt keeps its own fold.
- */
-function applyConciseDetail(
-  entries: ReadonlyArray<TimelineEntry>,
-  runIsActive: (runId: RunId | null | undefined) => boolean,
-): ReadonlyArray<TimelineEntry> {
-  const withoutThinking = entries.filter(
-    (entry) => !(entry.kind === "work" && entry.entry.itemType === "reasoning"),
-  );
-  const isUserMessage = (entry: TimelineEntry) =>
-    entry.kind === "message" && entry.message.role === "user";
-  // The running response starts after the person's last prompt; a steer is part of it.
-  const turnStartIndex = withoutThinking.findLastIndex(
-    (entry) =>
-      entry.kind === "message" &&
-      entry.message.role === "user" &&
-      entry.message.inputIntent !== "steer" &&
-      entry.message.inputIntent !== "promoted_queued_to_steer",
-  );
-  const isCurrent = (entry: TimelineEntry, index: number) =>
-    index > turnStartIndex && entry.attempt?.status !== "superseded";
-  const isActiveAssistantMessage = (entry: TimelineEntry, index: number) =>
-    isCurrent(entry, index) &&
-    entry.kind === "message" &&
-    entry.message.role === "assistant" &&
-    runIsActive(entry.message.runId);
-  const latestIndex = withoutThinking.findLastIndex(isActiveAssistantMessage);
-  if (latestIndex < 0) return withoutThinking;
-  const latest = withoutThinking[latestIndex]!;
-  // Never move a reply above the user message (or steer) that prompted it.
-  const lastUserIndex = withoutThinking.findLastIndex(isUserMessage);
-  let anchorIndex = withoutThinking.findIndex(
-    (entry, index) =>
-      index > lastUserIndex &&
-      (isActiveAssistantMessage(entry, index) ||
-        (isCurrent(entry, index) &&
-          entry.kind === "work" &&
-          entry.entry.itemType !== "system_notice" &&
-          entry.entry.itemType !== "notification" &&
-          runIsActive(entry.entry.runId))),
-  );
-  if (anchorIndex < 0 || anchorIndex > latestIndex) anchorIndex = latestIndex;
-  const result: TimelineEntry[] = [];
-  for (const [index, entry] of withoutThinking.entries()) {
-    if (index === anchorIndex) result.push(latest);
-    if (isActiveAssistantMessage(entry, index)) continue;
-    result.push(entry);
-  }
-  return result;
 }
 
 interface SupersededAttemptFold {
@@ -1287,6 +1276,7 @@ function deriveTurnFolds(input: {
   }
 
   interface TurnGroup {
+    firstIndex: number;
     entries: Array<TimelineEntry>;
     terminalEntry: Extract<TimelineEntry, { kind: "message" }> | null;
     hasStreamingMessage: boolean;
@@ -1350,6 +1340,7 @@ function deriveTurnFolds(input: {
     let group = groupsByRunId.get(runId);
     if (!group) {
       group = {
+        firstIndex: index,
         entries: [],
         terminalEntry: null,
         hasStreamingMessage: false,
@@ -1388,6 +1379,27 @@ function deriveTurnFolds(input: {
     if (group.hasStreamingMessage && !concise) {
       continue;
     }
+    // A single duration row is safe only if it cannot move work across content.
+    // Otherwise the adjacent work groups below preserve each boundary.
+    if (
+      concise &&
+      (group.anchorEntryId !== group.entries[0]?.id ||
+        group.entries.some((entry, index) => {
+          // Events outside this run still separate its adjacent stretches of work.
+          if (input.timelineEntries[group.firstIndex + index] !== entry) return true;
+          if (entry.kind === "message")
+            return (
+              Boolean(entry.message.text.trim() || entry.message.attachments?.length) &&
+              (entry.id !== group.terminalEntry?.id || index !== group.entries.length - 1)
+            );
+          return (
+            entry.kind !== "work" ||
+            visibleConciseStep(entry.entry) ||
+            entry.entry.itemType === "notification"
+          );
+        }))
+    )
+      continue;
     const hiddenEntryIds = new Set<string>();
     const terminalEntryIndex = group.terminalEntry
       ? group.entries.findIndex((entry) => entry.id === group.terminalEntry?.id)
@@ -1411,8 +1423,7 @@ function deriveTurnFolds(input: {
       if (!isCompaction && !concise && index > terminalEntryIndex && !isFoldableTrailingActivity) {
         continue;
       }
-      // Results only folds every tool call, failed ones included: their counts
-      // show on the fold. The turn's own error stays visible.
+      // A turn error is always visible.
       if (
         concise &&
         entry.kind === "work" &&
@@ -1721,6 +1732,25 @@ function settleSupersededReasoning(entries: ReadonlyArray<TimelineEntry>) {
   });
 }
 
+/**
+ * Reports republished under the same title: every entry but the newest of each title.
+ * An agent that revises a page calls html_render again, which stores a new page; the
+ * thread then shows the earlier ones as versions instead of as more full cards.
+ * Diagrams (`kind: "visual"`) are left alone, since a thread may hold several alike.
+ */
+export function replacedHtmlRenderEntryIds(entries: ReadonlyArray<TimelineEntry>): Set<string> {
+  const newestByTitle = new Map<string, string>();
+  const replaced = new Set<string>();
+  for (const entry of entries) {
+    if (entry.kind !== "html-render" || entry.htmlRender.kind === "visual") continue;
+    const title = entry.htmlRender.title.trim().toLowerCase();
+    const previous = newestByTitle.get(title);
+    if (previous !== undefined && previous !== entry.id) replaced.add(previous);
+    newestByTitle.set(title, entry.id);
+  }
+  return replaced;
+}
+
 export function deriveMessagesTimelineRows(input: {
   timelineEntries: ReadonlyArray<TimelineEntry>;
   latestRun?: TimelineLatestRun | null;
@@ -1761,7 +1791,9 @@ export function deriveMessagesTimelineRows(input: {
     runId == null ? runlessWorkActive : activeVisualResponseRunIds.has(runId);
   const timelineEntries =
     detail === "concise"
-      ? applyConciseDetail(unfilteredEntries, runIdIsActiveResponse)
+      ? unfilteredEntries.filter(
+          (entry) => entry.kind !== "work" || entry.entry.itemType !== "reasoning",
+        )
       : unfilteredEntries;
   const turnDiffSummaryByAssistantMessageId = new Map<MessageId, TurnDiffSummary>();
   for (const summary of input.turnDiffSummaries) {
@@ -1778,6 +1810,7 @@ export function deriveMessagesTimelineRows(input: {
         checkpoints: input.turnDiffSummaries,
       })
     : new Map<MessageId, number>();
+  const replacedHtmlRenderIds = replacedHtmlRenderEntryIds(unfilteredEntries);
   const nextRows: MessagesTimelineRow[] = [];
   // Settled tool rows a "Used N tools" summary may fold, with the calls each stands for.
   const foldableToolEntriesByRowId = new Map<string, ReadonlyArray<WorkLogEntry>>();
@@ -1839,9 +1872,7 @@ export function deriveMessagesTimelineRows(input: {
   // row that survives between actions: while a tool runs it shows that tool,
   // and once everything settles it keeps the latest tool in past tense
   // instead of vanishing (#8984).
-  // Results only gathers every tool call of the running response into that one
-  // row, across errors, notices and attempts, so no command or output shows on
-  // its own until the row is opened.
+  // Only the trailing stretch of routine work belongs to the live row.
   const activeToolEntries: Array<Extract<TimelineEntry, { kind: "work" }>> = [];
   if (input.isWorking && (unsettledRunId !== null || runlessWorkActive)) {
     let tailAttemptId: string | null | undefined;
@@ -1859,17 +1890,7 @@ export function deriveMessagesTimelineRows(input: {
         !collapsedSupersededEntryIds.has(entry.id) &&
         !foldsByAnchorEntryId.has(entry.id) &&
         !supersededFoldsByAnchorEntryId.has(entry.id);
-      if (concise) {
-        if (
-          activeWork &&
-          entry.kind === "work" &&
-          entry.entry.sourceActivityKind !== "runtime.error" &&
-          entry.entry.itemType !== "error"
-        ) {
-          activeToolEntries.unshift(entry);
-        }
-        continue;
-      }
+      if (concise && entry.kind === "work" && visibleConciseStep(entry.entry)) break;
       if (
         !activeWork ||
         entry.kind !== "work" ||
@@ -1902,8 +1923,7 @@ export function deriveMessagesTimelineRows(input: {
     latestVisibleToolEntry === undefined
       ? null
       : timelineEntryFailureKind(latestVisibleToolEntry.entry);
-  // A failed latest call leaves the live row and shows on its own, except in
-  // Results only, where the row stays and carries the failure itself.
+  // Concise already separates failures when collecting active work.
   const latestToolFailed =
     !concise &&
     latestRunningToolEntry === undefined &&
@@ -2053,7 +2073,9 @@ export function deriveMessagesTimelineRows(input: {
 
     if (timelineEntry.kind === "work") {
       if (
-        (timelineEntry.entry.runId != null && failedRunIds.has(timelineEntry.entry.runId)) ||
+        (concise
+          ? visibleConciseStep(timelineEntry.entry)
+          : timelineEntry.entry.runId != null && failedRunIds.has(timelineEntry.entry.runId)) ||
         (timelineEntry.entry.itemType === "error" &&
           timelineEntry.entry.toolLifecycleStatus === "failed") ||
         timelineEntry.entry.tone === "error" ||
@@ -2078,6 +2100,7 @@ export function deriveMessagesTimelineRows(input: {
           !nextEntry ||
           nextEntry.kind !== "work" ||
           nextEntry.entry.sourceActivityKind === "context-compaction" ||
+          (concise && visibleConciseStep(nextEntry.entry)) ||
           nextEntry.entry.tone === "error" ||
           nextEntry.entry.sourceActivityKind === "runtime.error" ||
           nextEntry.entry.itemType === "system_notice" ||
@@ -2123,6 +2146,7 @@ export function deriveMessagesTimelineRows(input: {
             );
           }
         } else if (
+          !concise &&
           visibleGroupedEntries.length === 1 &&
           workLogEntryIsToolLike(visibleGroupedEntries[0]!)
         ) {
@@ -2229,6 +2253,7 @@ export function deriveMessagesTimelineRows(input: {
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
         htmlRender: timelineEntry.htmlRender,
+        ...(replacedHtmlRenderIds.has(timelineEntry.id) ? { replaced: true as const } : {}),
       });
       continue;
     }
@@ -2448,11 +2473,10 @@ export function deriveMessagesTimelineRows(input: {
     }
   }
 
-  const trailingAttached = attachTrailingToolGroupsToAssistant(
-    attachCreatedThreadSummaries(nextRows, timelineEntries),
-  );
-  const attached =
-    detail === "verbose"
+  const withThreads = attachCreatedThreadSummaries(nextRows, timelineEntries);
+  const trailingAttached = concise ? withThreads : attachTrailingToolGroupsToAssistant(withThreads);
+  const toolActivityRows =
+    concise || detail === "verbose"
       ? trailingAttached
       : foldToolActivity(trailingAttached, {
           entriesByRowId: foldableToolEntriesByRowId,
@@ -2460,7 +2484,8 @@ export function deriveMessagesTimelineRows(input: {
           terminalMessageIds: terminalAssistantMessageIds,
           isExpanded: (groupId) => isDisclosed(input.expandedWorkGroupIds, groupId, detail),
         });
-  const result =
+  const attached = concise ? toolActivityRows : mergeWakeNoticesIntoTurnFolds(toolActivityRows);
+  const result = foldLimitHops(
     detail === "verbose"
       ? attached
       : withTurnFoldEnds(
@@ -2468,7 +2493,9 @@ export function deriveMessagesTimelineRows(input: {
           new Map(
             [...foldsByAnchorEntryId.values()].map((fold) => [fold.runId, fold.terminalEntryId]),
           ),
-        );
+        ),
+    (groupId) => isDisclosed(input.expandedWorkGroupIds, groupId, detail),
+  );
   return result.map((row, index) =>
     timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])
       ? { ...row, continuesWorkLog: true }
@@ -2703,6 +2730,7 @@ function timelineRowIsWorkLog(row: MessagesTimelineRow | undefined): boolean {
     (row.kind === "work" ||
       row.kind === "work-toggle" ||
       row.kind === "tool-activity" ||
+      row.kind === "limit-hops" ||
       row.kind === "work-live" ||
       row.kind === "thinking")
   );
@@ -2959,11 +2987,15 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.label === bf.label &&
         a.activitySummary === bf.activitySummary &&
         a.activityDetail === bf.activityDetail &&
+        a.wake?.label === bf.wake?.label &&
+        a.wake?.childThreadId === bf.wake?.childThreadId &&
         a.expanded === bf.expanded &&
         sameToolFailureCounts(a, bf)
       );
     }
 
+    case "limit-hops":
+      return sameLimitHopsRow(a, b as typeof a);
     case "tool-activity": {
       const bt = b as typeof a;
       return (
@@ -3005,7 +3037,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
     case "html-render": {
       // Entries rebuild on any tool update; an equal page must keep its mounted frame.
       const bh = b as typeof a;
-      return a.createdAt === bh.createdAt && htmlRenderReferencesEqual(a.htmlRender, bh.htmlRender);
+      return (
+        a.createdAt === bh.createdAt &&
+        a.replaced === bh.replaced &&
+        htmlRenderReferencesEqual(a.htmlRender, bh.htmlRender)
+      );
     }
 
     case "event":

@@ -17,5 +17,20 @@ export const providerSignInPt: PhraseCatalog = {
     "Pular mantém este provedor em {environmentLabel} sem login. Ele não poderá executar threads lá até você fazer login em Configurações > Provedores.",
   "Installed on {environmentLabel}. Google refused this account for Gemini CLI.":
     "Instalado em {environmentLabel}. O Google recusou esta conta para o Gemini CLI.",
+  "Google accepted the sign-in, but no longer serves Gemini CLI on personal Google accounts (free, Google AI Pro or Ultra). Sign in with a Gemini API key, Vertex AI, or a Gemini Code Assist Standard or Enterprise licence.":
+    "O Google aceitou o login, mas o Gemini CLI não aceita mais contas pessoais do Google (gratuitas, Google AI Pro ou Ultra). Faça login com uma chave de API do Gemini, o Vertex AI ou uma licença do Gemini Code Assist Standard ou Enterprise.",
   "Use an API key": "Usar uma chave de API",
+  "The check did not finish. Try again in a moment.":
+    "A verificação não terminou. Tente novamente em instantes.",
+  "Check status": "Verificar estado",
+  "Could not check the sign-in. Try again.": "Não foi possível verificar o login. Tente novamente.",
+  "Checked: signed in.": "Verificado: conectado.",
+  "Checked: sign-in failed.": "Verificado: o login falhou.",
+  "Checked: sign-in could not be verified.": "Verificado: não foi possível confirmar o login.",
+  "Checked: not signed in yet.": "Verificado: ainda não conectado.",
+  "Check {account} sign-in": "Verificar login do {account}",
+  "Check sign-in": "Verificar login",
+  "Checking your {account} sign-in on {environmentLabel}…":
+    "Verificando seu login do {account} em {environmentLabel}…",
+  "Checking the sign-in on {environmentLabel}…": "Verificando o login em {environmentLabel}…",
 };

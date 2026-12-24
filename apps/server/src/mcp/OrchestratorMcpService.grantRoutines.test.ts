@@ -108,15 +108,18 @@ const world = (
   grants: Record<string, ScheduledTaskGrantedBy | undefined>,
   /** Routines this machine only keeps a copy of, by the hash of what its list shows. */
   shown: Record<string, string> = {},
+  stale = false,
 ) => {
   const saved: Array<{
     readonly input: ScheduledTaskUpsertInput;
     readonly grantedBy: ScheduledTaskGrantedBy | null | undefined;
+    readonly savedBy?: unknown;
   }> = [];
   const deleted: Array<string> = [];
   const deletes: Array<Record<string, unknown>> = [];
   const tasks = ["owner-made", "m4-made", "m1-made"].map((id) => ({
     ...task(id),
+    ...(stale ? { modelSelection: { instanceId: claude, model: "opus" } } : {}),
     ...(shown[id] === undefined ? {} : { definitionHash: shown[id] }),
   }));
   const layer = OrchestratorMcpService.layer.pipe(
@@ -141,7 +144,7 @@ const world = (
             }),
           upsert: (input, options) =>
             Effect.sync(() => {
-              saved.push({ input, grantedBy: options?.grantedBy });
+              saved.push({ input, grantedBy: options?.grantedBy, savedBy: options?.savedBy });
               return {
                 task: { ...task(input.id ?? "new"), ...input, threadId: null },
               } as never;
@@ -195,6 +198,20 @@ describe("routines under a grant that allows them", () => {
     expect(saved).toHaveLength(1);
     expect(saved[0]?.input.runtimeMode).toBe("auto");
     expect(saved[0]?.grantedBy).toEqual(m4Grant);
+    // Another machine's work saves as code, named after that machine (1550 AC-10).
+    expect(saved[0]?.savedBy).toEqual({ presence: "code", route: "worker-grant", machineId: M4 });
+  });
+
+  it("accepts a track edit after the grant no longer lists the saved snapshot", async () => {
+    const { run, saved } = world({ "m4-made": m4Grant }, {}, true);
+    await run((service) =>
+      service.updateScheduledTask(fromM4, {
+        scheduledTaskId: ScheduledTaskId.make("m4-made"),
+        modelTrack: "lightweight",
+      }),
+    );
+    expect(saved[0]?.grantedBy).toEqual(m4Grant);
+    expect(saved[0]?.input.modelTrack).toBe("lightweight");
   });
 
   it("refuses a model on a sign-in the grant does not allow", async () => {
@@ -231,6 +248,7 @@ describe("routines under a grant that allows them", () => {
       }),
     );
     expect(saved.map((entry) => [entry.input.id, entry.grantedBy])).toEqual([["m4-made", m4Grant]]);
+    expect(saved[0]?.savedBy).toEqual({ presence: "code", route: "worker-grant", machineId: M4 });
   });
 
   it("refuses to change the owner's routine or another machine's", async () => {

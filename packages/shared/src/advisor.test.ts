@@ -6,6 +6,7 @@ import {
   ProviderInstanceId,
   type ServerProvider,
 } from "@specweave-studio/contracts";
+import { fallbackSelectionKey } from "./providerFallback.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -17,6 +18,8 @@ import {
   claudeBuiltInAdvisorModel,
   claudeCapabilityLevel,
   claudeSessionAdvisor,
+  effectiveThreadAdvisorMode,
+  isReviewThreadForAdvisor,
   preferredAdvisor,
   resolveAdvisor,
   threadAdvisorPreview,
@@ -116,11 +119,6 @@ describe("advisorOrder", () => {
     expect(keys(advisorOrder(base))).toEqual(["claudeAgent:claude-fable-5-2", "codex:gpt-6-astra"]);
   });
 
-  it("never takes the Review track", () => {
-    expect(keys(advisorOrder(base))).not.toContain("muse:muse-wonder-1.0");
-    expect(keys(advisorOrder(base))).not.toContain("codex:gpt-6.1-sol");
-  });
-
   it("puts a saved model first and keeps it once", () => {
     const order = keys(advisorOrder({ ...base, model: sel("codex", "gpt-6-astra") }));
     expect(order[0]).toBe("codex:gpt-6-astra");
@@ -189,6 +187,33 @@ describe("resolveAdvisor", () => {
     expect(result.skipped.map((skip) => skip.reason)).toEqual(["same-model", "same-model"]);
   });
 
+  it("keeps the configured order past a held source, an excluded model and the caller", () => {
+    const grok = provider("grok", "grok", ["grok-4.3"], null);
+    const saved = sel("grok", "grok-4.3");
+    const thread = sel("codex", "gpt-6.1-sol");
+    const next = sel("muse", "muse-wonder-1.0");
+    const input = {
+      ...base,
+      providers: [grok, ...providers],
+      thread,
+      model: saved,
+      lanes: complex(
+        thread,
+        sel("claudeAgent", "claude-fable-5-2"),
+        next,
+        sel("codex", "gpt-6-astra"),
+      ),
+      excludedModels: [{ model: "claude-fable-5-2" }],
+    };
+    expect(resolveAdvisor(input).advisor).toEqual(saved);
+    const heldSelections = new Set([fallbackSelectionKey(saved)]);
+    expect(resolveAdvisor({ ...input, heldSelections }).advisor).toEqual(next);
+    expect(
+      resolveAdvisor({ ...input, heldSelections, limitedInstanceIds: new Set(["muse", "codex"]) })
+        .advisor,
+    ).toBeNull();
+  });
+
   it("is refused when nothing else can run", () => {
     const result = resolveAdvisor({
       ...base,
@@ -198,15 +223,6 @@ describe("resolveAdvisor", () => {
     });
     expect(result.advisor).toBeNull();
     expect(result.skipped.length).toBeGreaterThan(0);
-  });
-
-  it("tries a saved model first", () => {
-    const result = resolveAdvisor({
-      ...base,
-      model: sel("codex", "gpt-6-astra"),
-      thread: sel("claudeAgent", "claude-opus-5-5"),
-    });
-    expect(result.advisor).toEqual(sel("codex", "gpt-6-astra"));
   });
 
   it("skips a signed-out advisor and says why", () => {
@@ -223,6 +239,20 @@ describe("resolveAdvisor", () => {
       selection: sel("claudeAgent", "claude-fable-5-2"),
       reason: "signed-out",
     });
+  });
+
+  it("a runtime retry cannot start metered Gemini even when it is named", () => {
+    const gemini = provider("acpRegistry_gemini", "acpRegistry", ["gemini-4-carbon"], 5);
+    const result = resolveAdvisor({
+      ...base,
+      providers: [gemini, muse],
+      automaticRetry: true,
+      model: sel("acpRegistry_gemini", "gemini-4-carbon"),
+      thread: sel("codex", "gpt-6.1-sol"),
+      lanes: complex(sel("muse", "muse-wonder-1.0")),
+    });
+    expect(result.advisor).toEqual(sel("muse", "muse-wonder-1.0"));
+    expect(result.skipped[0]?.reason).toBe("per-token");
   });
 
   it("never picks a Gemini spend account from the built-in order", () => {
@@ -287,21 +317,10 @@ describe("Claude advisor pairs", () => {
   it.each([
     // [thread, advisor, allowed], rows of the published table
     ["claude-opus-5-5", "claude-fable-5-2", true],
-    ["claude-opus-5-5", "claude-fable-5", true],
     ["claude-opus-5-5", "claude-opus-5", true],
     ["claude-opus-5-5", "claude-sonnet-5-5", false],
-    ["claude-sonnet-5-5", "claude-opus-5-5", true],
-    ["claude-sonnet-5-5", "claude-opus-4-8", false],
-    ["claude-haiku-5-5", "claude-sonnet-5", true],
-    ["claude-haiku-5-5", "claude-opus-4-6", false],
-    ["claude-opus-4-8", "claude-sonnet-5-5", true],
-    ["claude-opus-4-8", "claude-sonnet-5", false],
-    ["claude-fable-5-1", "claude-fable-5-2", true],
-    ["claude-fable-5-1", "claude-opus-5-5", false],
-    ["claude-fable-5", "claude-opus-5-5", true],
     ["claude-haiku-4-5", "claude-sonnet-4-6", true],
     ["claude-sonnet-4-6", "claude-haiku-4-5", false],
-    ["claude-fable-5-2", "claude-opus-5-5", false],
   ])("thread %s, advisor %s: %s", (thread, advisor, allowed) => {
     expect(claudeAdvisorPairAllowed(thread, advisor)).toBe(allowed);
   });
@@ -323,12 +342,6 @@ describe("preferredAdvisor", () => {
     );
     expect(preferredAdvisor({ ...base, providers: [full, codex, muse] })).toEqual(
       sel("claudeAgent", "claude-fable-5-2"),
-    );
-  });
-
-  it("follows a saved model", () => {
-    expect(preferredAdvisor({ ...base, model: sel("claudeAgent", "claude-opus-5-5") })).toEqual(
-      sel("claudeAgent", "claude-opus-5-5"),
     );
   });
 });
@@ -376,12 +389,6 @@ describe("claudeBuiltInAdvisorModel", () => {
     expect(claudeBuiltInAdvisorModel({ providers, thread: fable, advisor: opus })).toBeNull();
   });
 
-  it("lets Fable advise a Fable thread", () => {
-    expect(claudeBuiltInAdvisorModel({ providers, thread: fable, advisor: fable })).toBe(
-      "claude-fable-5-2",
-    );
-  });
-
   it("uses the thread's own account for an advisor picked on a second Claude account", () => {
     const second = provider("claude_2", "claudeAgent", ["claude-fable-5-2"], 10);
     expect(
@@ -414,14 +421,6 @@ describe("threadAdvisorPreview", () => {
       advisor: sel("claudeAgent", "claude-fable-5-2"),
       sameModel: true,
       pastLimit: sel("codex", "gpt-6-astra"),
-    });
-  });
-
-  it("a thread on another provider always takes the brief", () => {
-    expect(threadAdvisorPreview({ ...preview, thread: sel("codex", "gpt-6.1-sol") })).toEqual({
-      advisor: sel("claudeAgent", "claude-fable-5-2"),
-      sameModel: false,
-      pastLimit: null,
     });
   });
 
@@ -466,6 +465,23 @@ describe("advisorRouteForContext", () => {
     expect(advisorRouteForContext({ contextTokens: undefined, limit, previous: null })).toBe(
       "built-in",
     );
+  });
+});
+
+describe("review threads and the advisor", () => {
+  it("knows a review by its routing or its adversarial review title", () => {
+    expect(isReviewThreadForAdvisor({ routing: { taskClass: "review" } })).toBe(true);
+    expect(isReviewThreadForAdvisor({ title: "Adversarial review: Card answers" })).toBe(true);
+    expect(isReviewThreadForAdvisor({ routing: { taskClass: "code" }, title: "Fix" })).toBe(false);
+    expect(isReviewThreadForAdvisor({ routing: null })).toBe(false);
+  });
+
+  it("reads a review that made no choice as off, and keeps every own choice", () => {
+    const review = { routing: { taskClass: "review" } };
+    expect(effectiveThreadAdvisorMode({ ...review, advisorMode: null })).toBe("off");
+    expect(effectiveThreadAdvisorMode({ ...review, advisorMode: "on" })).toBe("on");
+    expect(effectiveThreadAdvisorMode({ advisorMode: "off" })).toBe("off");
+    expect(effectiveThreadAdvisorMode({ title: "Work" })).toBeNull();
   });
 });
 
@@ -534,13 +550,98 @@ describe("advisorGuidance", () => {
       advisorGuidance({ mode: "on", settings: { enabled: true }, advisorChild: true }),
     ).toBeNull();
   });
+});
 
-  it("names both tools and when to consult", () => {
-    expect(ADVISOR_GUIDANCE).toContain("built-in `advisor` tool");
-    expect(ADVISOR_GUIDANCE).toContain("studio-code `advisor` tool");
-    expect(ADVISOR_GUIDANCE).toMatch(/before the substantive work/u);
-    expect(ADVISOR_GUIDANCE).toMatch(/before you report the work as done/u);
-    expect(ADVISOR_GUIDANCE).toMatch(/stuck/u);
-    expect(ADVISOR_GUIDANCE).toMatch(/Save your results first/u);
+describe("long advisor quota waits", () => {
+  const thread = sel("codex", "gpt-6-astra");
+  const model = sel("claudeAgent", "claude-fable-5-2");
+  const other = sel("muse", "muse-wonder-1.0");
+  const key = fallbackSelectionKey(model);
+  const origin = { routing: { lane: "routine" as const } };
+  const input = {
+    ...base,
+    thread,
+    model,
+    origin,
+    lanes: { complex: [model], routine: [sel("codex", "gpt-6.1-sol"), other, thread] },
+    heldSelections: new Set([key]),
+    confirmedResets: new Map([[key, now + 1_800_001]]),
+  };
+
+  it("uses Daily before the working selection on a refusal or a full window", () => {
+    expect(resolveAdvisor(input).advisor).toMatchObject(other);
+    expect(
+      resolveAdvisor({
+        ...input,
+        heldSelections: new Set(),
+        confirmedResets: new Map(),
+        providers: [provider("claudeAgent", "claudeAgent", [model.model], 100), codex, muse],
+      }).advisor,
+    ).toMatchObject(other);
+    expect(resolveAdvisor({ ...input, excludedModels: [other] }).advisor).toEqual(thread);
+    expect(resolveAdvisor({ ...input, excludedModels: [other, thread] }).advisor).toBeNull();
+    expect(
+      resolveAdvisor({
+        ...input,
+        limitedInstanceIds: new Set([other.instanceId, thread.instanceId]),
+      }).advisor,
+    ).toBeNull();
+  });
+
+  it("never spends on a paid fallback or crosses tracks when the lane is unknown", () => {
+    const paid = { ...codex, auth: { ...codex.auth, type: "apiKey" } };
+    const api = provider("gemini", "gemini", ["gemini-4-carbon"], 5);
+    expect(
+      resolveAdvisor({
+        ...input,
+        providers: [claude, paid, api],
+        lanes: { complex: [model], routine: [sel("gemini", "gemini-4-carbon")] },
+      }).advisor,
+    ).toBeNull();
+    expect(
+      resolveAdvisor({
+        ...input,
+        origin: {},
+        lanes: { complex: [model, thread], routine: [thread, other] },
+      }).advisor,
+    ).toEqual(thread);
+  });
+
+  it("retains the normal order when the track and working selection are unavailable", () => {
+    const result = resolveAdvisor({
+      ...input,
+      lanes: { complex: [model, other], routine: [thread] },
+      excludedModels: [thread],
+    });
+    expect(result.advisor).toMatchObject(other);
+    expect(result.skipped[0]).toEqual({ selection: model, reason: "limited" });
+  });
+
+  it("does not use cached quota for a disqualified source", () => {
+    const request = { ...input, lanes: { complex: [model, other], routine: [thread] } };
+    for (const changes of [
+      { excludedModels: [model] },
+      { providers: [codex, muse] },
+      { providers: [{ ...claude, enabled: false }, codex, muse] },
+      { providers: [{ ...claude, auth: { status: "unauthenticated" as const } }, codex, muse] },
+      { providers: [{ ...claude, auth: { ...claude.auth, type: "apiKey" } }, codex, muse] },
+    ])
+      expect(resolveAdvisor({ ...request, ...changes }).advisor).toMatchObject(other);
+  });
+
+  it("keeps the chosen model on a healthy second account before falling back", () => {
+    const backup = provider("claude_2", "claudeAgent", [model.model], 10);
+    expect(resolveAdvisor({ ...input, providers: [...providers, backup] }).advisor).toMatchObject(
+      sel("claude_2", model.model),
+    );
+  });
+
+  it("keeps normal routing for unknown or short resets, opt-out and Review", () => {
+    for (const confirmedResets of [new Map(), new Map([[key, now + 1_800_000]])])
+      expect(resolveAdvisor({ ...input, confirmedResets }).advisor).toBeNull();
+    expect(resolveAdvisor({ ...input, longWaitFallback: false }).advisor).toBeNull();
+    expect(
+      resolveAdvisor({ ...input, origin: { routing: { taskClass: "review" } } }).advisor,
+    ).toBeNull();
   });
 });

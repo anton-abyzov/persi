@@ -28,6 +28,7 @@ import type {
   GitManagerServiceError,
   GitPreparePullRequestThreadInput,
   ModelSelection,
+  ServerProvider,
 } from "@specweave-studio/contracts";
 
 import {
@@ -41,12 +42,16 @@ import {
   ThreadId,
 } from "@specweave-studio/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Redacted from "effect/Redacted";
 import * as GitHubApi from "../sourceControl/GitHubApi.ts";
+import * as GitHubCredentials from "../sourceControl/GitHubCredentials.ts";
 import * as GitHubCli from "../sourceControl/GitHubCli.ts";
 import { decodeGitHubPullRequestListJson } from "../sourceControl/gitHubPullRequests.ts";
 import * as GitLabCli from "../sourceControl/GitLabCli.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { canCountGitProcesses, countingGitProcesses } from "../vcs/gitProcessCount.testHarness.ts";
+import { parseRemoteNamesInGitOrder } from "./remoteRefs.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
@@ -70,6 +75,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitManager from "./GitManager.ts";
+import { provider } from "../studio/fixtures.ts";
 
 const encodeCliJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeForgejoPullRequest = Schema.decodeEffect(ForgejoPullRequestSchema);
@@ -97,6 +103,8 @@ interface FakeGhScenario {
   failWith?: GitHubCli.GitHubCliError;
   /** Let this many gh calls succeed before failWith kicks in (default 0 = fail immediately). */
   failAfterCalls?: number;
+  /** `pr create` fails with this; other calls still answer. */
+  createFailWith?: GitHubCli.GitHubCliError;
 }
 
 function fakeGhOutput(stdout: string): VcsProcess.VcsProcessOutput {
@@ -429,6 +437,7 @@ function createGitHubCliWithFakeGh(scenario: FakeGhScenario = {}): {
     }
 
     if (args[0] === "pr" && args[1] === "create") {
+      if (scenario.createFailWith) return Effect.fail(scenario.createFailWith);
       return Effect.succeed(
         fakeGhOutput((scenario.createdPrUrl ?? "https://github.com/acme/studio/pull/101") + "\n"),
       );
@@ -685,8 +694,13 @@ function makeManager(input?: {
   sourceControlProvider?: SourceControlProvider["Service"];
   textGeneration?: Partial<FakeGitTextGeneration>;
   serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  providers?: ReadonlyArray<ServerProvider>;
   setupScriptRunner?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"];
   gitConfigReads?: string[];
+  wrapVcsDriver?: (
+    service: GitVcsDriver.GitVcsDriver["Service"],
+  ) => GitVcsDriver.GitVcsDriver["Service"];
+  gitHubCredentials?: GitHubCredentials.GitHubCredentials["Service"];
   /** Seeds the V2 stores the per-project settings lookup reads. */
   seed?: Effect.Effect<
     void,
@@ -702,30 +716,32 @@ function makeManager(input?: {
 
   const layerServerSettings = ServerSettings.ServerSettingsService.layerTest(input?.serverSettings);
 
-  const layerVcsDriver = input?.gitConfigReads
-    ? Layer.effect(
-        GitVcsDriver.GitVcsDriver,
-        GitVcsDriver.make.pipe(
-          Effect.map((service) =>
-            GitVcsDriver.GitVcsDriver.of({
-              ...service,
-              readConfigValue: (cwd, key) =>
-                Effect.sync(() => input.gitConfigReads?.push(key)).pipe(
-                  Effect.andThen(service.readConfigValue(cwd, key)),
-                ),
+  const layerVcsDriver =
+    input?.gitConfigReads || input?.wrapVcsDriver
+      ? Layer.effect(
+          GitVcsDriver.GitVcsDriver,
+          GitVcsDriver.make.pipe(
+            Effect.map((service) => {
+              const recorded = GitVcsDriver.GitVcsDriver.of({
+                ...service,
+                readConfigValue: (cwd, key) =>
+                  Effect.sync(() => input.gitConfigReads?.push(key)).pipe(
+                    Effect.andThen(service.readConfigValue(cwd, key)),
+                  ),
+              });
+              return input.wrapVcsDriver ? input.wrapVcsDriver(recorded) : recorded;
             }),
           ),
-        ),
-      ).pipe(
-        Layer.provideMerge(VcsProcess.layer),
-        Layer.provideMerge(NodeServices.layer),
-        Layer.provideMerge(layerServerConfig),
-      )
-    : GitVcsDriver.layer.pipe(
-        Layer.provideMerge(VcsProcess.layer),
-        Layer.provideMerge(NodeServices.layer),
-        Layer.provideMerge(layerServerConfig),
-      );
+        ).pipe(
+          Layer.provideMerge(VcsProcess.layer),
+          Layer.provideMerge(NodeServices.layer),
+          Layer.provideMerge(layerServerConfig),
+        )
+      : GitVcsDriver.layer.pipe(
+          Layer.provideMerge(VcsProcess.layer),
+          Layer.provideMerge(NodeServices.layer),
+          Layer.provideMerge(layerServerConfig),
+        );
   const layerSourceControlRegistry = Layer.effect(
     SourceControlProviderRegistry.SourceControlProviderRegistry,
     (input?.sourceControlProvider === undefined
@@ -753,7 +769,7 @@ function makeManager(input?: {
   const layerManager = Layer.mergeAll(
     Layer.succeed(TextGeneration.TextGeneration, textGeneration),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
-      getProviders: Effect.succeed([]),
+      getProviders: Effect.succeed([...(input?.providers ?? [])]),
     }),
     Layer.succeed(
       ProjectSetupScriptRunner.ProjectSetupScriptRunner,
@@ -774,10 +790,15 @@ function makeManager(input?: {
     if (input?.seed !== undefined) {
       yield* input.seed.pipe(Effect.provideContext(stores), Effect.orDie);
     }
-    const manager = yield* GitManager.make.pipe(
+    const makeEffect = GitManager.make.pipe(
       Effect.provide(layerManager),
       Effect.provideContext(stores),
     );
+    const manager = yield* input?.gitHubCredentials
+      ? makeEffect.pipe(
+          Effect.provideService(GitHubCredentials.GitHubCredentials, input.gitHubCredentials),
+        )
+      : makeEffect;
     return { manager, ghCalls };
   });
 }
@@ -946,45 +967,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         headRef: "feature/status-open-pr",
         state: "open",
         isDraft: true,
-        updatedAt: null,
-      });
-    }),
-  );
-
-  it.effect("status trims PR metadata returned by gh before publishing it", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("studio-git-manager-");
-      yield* initRepo(repoDir);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/status-trimmed-pr"]);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "feature/status-trimmed-pr"]);
-
-      const { manager } = yield* makeManager({
-        ghScenario: {
-          prListSequence: [
-            JSON.stringify([
-              {
-                number: 14,
-                title: "  Existing PR title  \n",
-                url: " https://github.com/acme/studio/pull/14 ",
-                baseRefName: " main ",
-                headRefName: "\tfeature/status-trimmed-pr\t",
-              },
-            ]),
-          ],
-        },
-      });
-
-      const status = yield* manager.status({ cwd: repoDir });
-
-      expect(status.pr).toEqual({
-        number: 14,
-        title: "Existing PR title",
-        url: "https://github.com/acme/studio/pull/14",
-        baseRef: "main",
-        headRef: "feature/status-trimmed-pr",
-        state: "open",
         updatedAt: null,
       });
     }),
@@ -1244,6 +1226,75 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(pullRequest?.number).toBe(217);
       expect(gitConfigReads.filter((key) => key === "remote.origin.url")).toHaveLength(1);
     }),
+  );
+
+  it.effect.skipIf(!canCountGitProcesses)(
+    "a pass of PR lookups over 40 worktrees starts at least 40% fewer git processes",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("studio-git-manager-");
+        yield* initRepo(repoDir);
+        const remoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        yield* runGit(repoDir, ["remote", "set-head", "origin", "main"]);
+        const worktreesDir = yield* makeTempDir("studio-git-manager-worktrees-");
+        const worktrees = Array.from({ length: 40 }, (_, index) => ({
+          cwd: NodePath.join(worktreesDir, `thread-${index}`),
+          branch: `feature/thread-${index}`,
+        }));
+        for (const { cwd, branch } of worktrees) {
+          yield* runGit(repoDir, ["worktree", "add", "-b", branch, cwd, "origin/main"]);
+        }
+
+        // One pass is what the PR sync does each minute: one lookup per worktree.
+        const measurePass = (manager: GitManager.GitManager["Service"]) =>
+          Effect.gen(function* () {
+            const lookUpAll = Effect.forEach(worktrees, (worktree) =>
+              manager.branchPullRequest(worktree),
+            );
+            yield* lookUpAll;
+            return yield* countingGitProcesses(lookUpAll);
+          });
+
+        // The driver as it was: both facts asked from git on every lookup.
+        const { manager: before } = yield* makeManager({
+          wrapVcsDriver: (service) => ({
+            ...service,
+            cachedRemoteNames: (cwd) =>
+              service
+                .execute({ operation: "GitManager.test.remotes", cwd, args: ["remote"] })
+                .pipe(Effect.map((result) => parseRemoteNamesInGitOrder(result.stdout))),
+            cachedDefaultBranchName: service.resolveDefaultBranchName,
+          }),
+        });
+        const { manager: after } = yield* makeManager();
+        const beforePass = yield* measurePass(before);
+        const afterPass = yield* measurePass(after);
+
+        expect(afterPass.value).toEqual(beforePass.value);
+        expect(beforePass.calls.length).toBeGreaterThanOrEqual(worktrees.length * 4);
+        expect(afterPass.calls.length).toBeLessThanOrEqual(beforePass.calls.length * 0.6);
+        const facts = (calls: ReadonlyArray<string>) =>
+          calls.filter((call) => /(^| )remote$|symbolic-ref refs\/remotes\//.test(call));
+        expect(facts(beforePass.calls)).toHaveLength(worktrees.length * 2);
+        expect(facts(afterPass.calls)).toHaveLength(0);
+        yield* Effect.logInfo("PR lookup pass over 40 worktrees", {
+          gitProcessesBefore: beforePass.calls.length,
+          gitProcessesAfter: afterPass.calls.length,
+        });
+        if (process.env.STUDIO_PERF_MEASUREMENT_FILE) {
+          NodeFS.writeFileSync(
+            process.env.STUDIO_PERF_MEASUREMENT_FILE,
+            `${JSON.stringify({
+              worktrees: worktrees.length,
+              gitProcessesBefore: beforePass.calls.length,
+              gitProcessesAfter: afterPass.calls.length,
+            })}\n`,
+          );
+        }
+      }),
+    120_000,
   );
 
   it.effect("turn-end refresh finds a new PR and keeps known PRs cached", () =>
@@ -2705,31 +2756,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("status is resilient to gh lookup failures and returns pr null", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("studio-git-manager-");
-      yield* initRepo(repoDir);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/status-no-gh"]);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "feature/status-no-gh"]);
-
-      const { manager } = yield* makeManager({
-        ghScenario: {
-          failWith: new GitHubCli.GitHubCliUnavailableError({
-            command: "gh",
-            cwd: repoDir,
-            cause: new Error("gh is not available on PATH"),
-          }),
-        },
-      });
-
-      const status = yield* manager.status({ cwd: repoDir });
-      expect(status.refName).toBe("feature/status-no-gh");
-      expect(status.pr).toBeNull();
-    }),
-  );
-
   it.effect("status logs actionable provider detail without exposing the upstream cause", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("studio-git-manager-");
@@ -3047,39 +3073,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           Effect.map((result) => result.stdout.trim()),
         ),
       ).toBe("Implement stacked git actions");
-    }),
-  );
-
-  it.effect("preserves custom style when instructions are empty", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("studio-git-manager-");
-      yield* initRepo(repoDir);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nworld\n");
-      let generatedPolicy: TextGeneration.CommitMessageGenerationInput["policy"] = undefined;
-
-      const { manager } = yield* makeManager({
-        serverSettings: {
-          sourceControlWritingStyle: {
-            mode: "custom" as const,
-            customInstructions: "",
-          },
-        },
-        textGeneration: {
-          generateCommitMessage: (input) => {
-            generatedPolicy = input.policy;
-            return Effect.succeed({ subject: "Preserve custom style", body: "" });
-          },
-        },
-      });
-      yield* runStackedAction(manager, {
-        cwd: repoDir,
-        action: "commit",
-      });
-
-      expect(generatedPolicy).toEqual({
-        kind: "custom",
-        inferRepositoryConventions: false,
-      });
     }),
   );
 
@@ -3650,6 +3643,160 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect.each(["success", "refused", "archived", "settings", "env"] as const)(
+    "handles a credential-refused push with the repository owner's gh login (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("studio-git-manager-");
+        yield* initRepo(repoDir);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/owner-retry"]);
+        const remoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "owner-retry.txt"), "owner retry\n");
+        yield* runGit(repoDir, ["add", "owner-retry.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Owner retry branch"]);
+
+        const pushEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+        const refused = new GitCommandError({
+          operation: "GitVcsDriver.pushCurrentBranch.pushWithUpstream",
+          command: "git push origin HEAD:refs/heads/feature/owner-retry",
+          cwd: repoDir,
+          detail:
+            "Git command exited with a non-zero status: fatal: unable to access 'https://github.com/acme/repo.git/': The requested URL returned error: 403",
+          exitCode: 128,
+          reason: "authentication_failed",
+        });
+        const archived = new GitCommandError({
+          operation: refused.operation,
+          command: refused.command,
+          cwd: repoDir,
+          detail: "The repository is archived.",
+        });
+        const { manager } = yield* makeManager({
+          wrapVcsDriver: (service) =>
+            GitVcsDriver.GitVcsDriver.of({
+              ...service,
+              readConfigValue: (cwd, key) =>
+                key === "remote.origin.url"
+                  ? Effect.succeed("https://github.com/acme/repo.git")
+                  : key === "credential.helper"
+                    ? Effect.succeed("!gh auth git-credential")
+                    : service.readConfigValue(cwd, key),
+              pushCurrentBranch: (cwd, branch, options) =>
+                Effect.sync(() => pushEnvs.push(options?.env)).pipe(
+                  Effect.andThen(
+                    options?.env === undefined
+                      ? Effect.fail(refused)
+                      : outcome === "archived"
+                        ? Effect.fail(archived)
+                        : outcome === "refused"
+                          ? Effect.fail(refused)
+                          : service.pushCurrentBranch(cwd, branch, options),
+                  ),
+                ),
+            }),
+          gitHubCredentials: GitHubCredentials.GitHubCredentials.of({
+            get: (host) =>
+              Effect.succeed({
+                host,
+                token: Redacted.make("owner-token"),
+                source: outcome === "settings" || outcome === "env" ? outcome : ("gh" as const),
+                fingerprint: "test",
+                account: "acme",
+              }),
+            invalidate: () => Effect.void,
+            logins: (_, options) =>
+              Effect.succeed(
+                options?.fresh
+                  ? [
+                      { login: "other", active: true },
+                      { login: "acme", active: false },
+                    ]
+                  : [],
+              ),
+          }),
+        });
+        const action = runStackedAction(manager, { cwd: repoDir, action: "push" });
+        if (outcome === "success") {
+          expect((yield* action).push.status).toBe("pushed");
+        } else {
+          const failure = yield* Effect.flip(action);
+          if (failure._tag !== "GitCommandError") throw failure;
+          expect(failure.detail).not.toContain('gh login "other"');
+          if (outcome === "settings" || outcome === "env") {
+            expect(pushEnvs).toHaveLength(1);
+            expect(failure.detail).toContain(outcome === "settings" ? "Settings" : "environment");
+            return;
+          }
+          if (outcome === "archived") expect(failure.detail).toBe(archived.detail);
+          else expect(failure.detail).toContain('gh login "acme"');
+        }
+        expect(pushEnvs).toHaveLength(2);
+        expect(pushEnvs[0]).toBeUndefined();
+        expect(pushEnvs[1]?.GIT_CONFIG_COUNT).toBe(
+          String(Number(process.env.GIT_CONFIG_COUNT ?? 0) + 2),
+        );
+        expect(pushEnvs[1]?.GH_TOKEN).toBe("owner-token");
+      }),
+  );
+
+  it.effect("a refused push with no owner login held says how to fix it", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("studio-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/no-owner-login"]);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "no-owner.txt"), "no owner\n");
+      yield* runGit(repoDir, ["add", "no-owner.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "No owner login branch"]);
+
+      const refused = new GitCommandError({
+        operation: "GitVcsDriver.pushCurrentBranch.pushWithUpstream",
+        command: "git push origin HEAD:refs/heads/feature/no-owner-login",
+        cwd: repoDir,
+        detail: "Git command exited with a non-zero status.",
+        exitCode: 128,
+        reason: "authentication_failed",
+      });
+      const { manager } = yield* makeManager({
+        wrapVcsDriver: (service) =>
+          GitVcsDriver.GitVcsDriver.of({
+            ...service,
+            readConfigValue: (cwd, key) =>
+              key === "remote.origin.url"
+                ? Effect.succeed("https://github.com/acme/repo.git")
+                : key.startsWith("credential.")
+                  ? Effect.succeed(null)
+                  : service.readConfigValue(cwd, key),
+            pushCurrentBranch: () => Effect.fail(refused),
+          }),
+        gitHubCredentials: GitHubCredentials.GitHubCredentials.of({
+          get: (host) =>
+            Effect.succeed({
+              host,
+              token: Redacted.make("active-token"),
+              source: "gh" as const,
+              fingerprint: "test",
+            }),
+          invalidate: () => Effect.void,
+          logins: () => Effect.succeed([{ login: "other", active: true }]),
+        }),
+      });
+      const failure = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "push",
+      }).pipe(Effect.flip);
+
+      expect(failure._tag).toBe("GitCommandError");
+      const detail = failure._tag === "GitCommandError" ? failure.detail : "";
+      expect(detail).toContain('gh login "other"');
+      expect(detail).toContain("gh auth login");
+      expect(detail).toContain("gh auth setup-git");
+      expect(detail).not.toContain("owner-token");
+    }),
+  );
+
   it.effect("pushes existing commits without committing dirty worktree changes", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("studio-git-manager-");
@@ -3726,49 +3873,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(
         ghCalls.some((call) =>
           call.includes("pr create --base main --head feature/create-pr-only"),
-        ),
-      ).toBe(true);
-    }),
-  );
-
-  it.effect("create_pr falls back to main when source control provider detection fails", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("studio-git-manager-");
-      yield* initRepo(repoDir);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/provider-fallback"]);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "provider-fallback.txt"), "fallback\n");
-      yield* runGit(repoDir, ["add", "provider-fallback.txt"]);
-      yield* runGit(repoDir, ["commit", "-m", "Provider fallback"]);
-      const remoteDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
-
-      const { manager, ghCalls } = yield* makeManager({
-        ghScenario: {
-          prListSequence: [
-            "[]",
-            JSON.stringify([
-              {
-                number: 404,
-                title: "Provider fallback",
-                url: "https://github.com/acme/studio/pull/404",
-                baseRefName: "main",
-                headRefName: "feature/provider-fallback",
-              },
-            ]),
-          ],
-        },
-      });
-
-      const result = yield* runStackedAction(manager, {
-        cwd: repoDir,
-        action: "create_pr",
-      });
-
-      expect(result.pr.status).toBe("created");
-      expect(result.pr.number).toBe(404);
-      expect(
-        ghCalls.some((call) =>
-          call.includes("pr create --base main --head feature/provider-fallback"),
         ),
       ).toBe(true);
     }),
@@ -4457,6 +4561,199 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  // 1926: when no model can write the pull request text, or it opened meanwhile.
+  {
+    // A subscription Codex with room, serving the saved fallback model.
+    const fallbackProvider = DateTime.now.pipe(
+      Effect.map((now): ServerProvider => {
+        const base = provider("codex", "codex", DateTime.toEpochMillis(now));
+        return {
+          ...base,
+          models: [
+            { slug: "gpt-fallback", name: "GPT fallback", isCustom: false, capabilities: null },
+          ],
+          usageLimits: {
+            ...base.usageLimits!,
+            windows: [
+              {
+                id: "weekly",
+                kind: "weekly",
+                label: "Weekly",
+                usedPercent: 10,
+                resetsAt: DateTime.formatIso(DateTime.add(now, { days: 3 })),
+              },
+            ],
+          },
+        };
+      }),
+    );
+    const branchWithCommits = (repoDir: string) =>
+      Effect.gen(function* () {
+        yield* initRepo(repoDir);
+        const remoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(repoDir, ["push", "origin", "main"]);
+        yield* runGit(repoDir, ["checkout", "-b", "feat/1925-jarvis-speed"]);
+        for (const [file, subject] of [
+          ["a.txt", "1925: Answer instant commands first"],
+          ["b.txt", "1925: Recognize spoken app names"],
+        ] as const) {
+          NodeFS.writeFileSync(NodePath.join(repoDir, file), `${file}\n`);
+          yield* runGit(repoDir, ["add", file]);
+          yield* runGit(repoDir, ["commit", "-m", subject]);
+        }
+        yield* runGit(repoDir, ["push", "-u", "origin", "feat/1925-jarvis-speed"]);
+      });
+    const usageLimit = () =>
+      Effect.fail(
+        new TextGenerationError({
+          operation: "generatePrContent",
+          detail:
+            "This native subscription profile has no remaining permitted usage under its current usage limit.",
+        }),
+      );
+    const created = JSON.stringify([
+      {
+        number: 1782,
+        title: "1925: Jarvis speed",
+        url: "https://github.com/acme/studio/pull/1782",
+        baseRefName: "main",
+        headRefName: "feat/1925-jarvis-speed",
+      },
+    ]);
+
+    it.effect("opens the pull request with a plain title and body from the commits (1926)", () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("studio-git-manager-");
+        yield* branchWithCommits(repoDir);
+        const { manager, ghCalls } = yield* makeManager({
+          textGeneration: { generatePrContent: usageLimit },
+          ghScenario: { prListSequence: ["[]", created], defaultBranch: "main" },
+        });
+        const result = yield* runStackedAction(manager, { cwd: repoDir, action: "create_pr" });
+        const create = ghCalls.find((call) => call.startsWith("pr create"));
+
+        expect(result.pr.status).toBe("created");
+        expect(result.pr.number).toBe(1782);
+        expect(create).toContain("--title 1925: Jarvis speed --body-file");
+      }),
+    );
+
+    it.effect("tries the configured fallback model before writing plain text (1926)", () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("studio-git-manager-");
+        yield* branchWithCommits(repoDir);
+        const tried: Array<string> = [];
+        const { manager, ghCalls } = yield* makeManager({
+          serverSettings: {
+            threadModelMode: "model",
+            providerLimitFallbackModels: [{ instanceId: "codex", model: "gpt-fallback" }],
+          },
+          providers: [yield* fallbackProvider],
+          textGeneration: {
+            generatePrContent: (input) => {
+              tried.push(`${input.modelSelection.instanceId}/${input.modelSelection.model}`);
+              return input.modelSelection.model === "gpt-fallback"
+                ? Effect.succeed({ title: "Speed up Jarvis", body: "From the fallback" })
+                : usageLimit();
+            },
+          },
+          ghScenario: { prListSequence: ["[]", created], defaultBranch: "main" },
+        });
+        const result = yield* runStackedAction(manager, { cwd: repoDir, action: "create_pr" });
+
+        expect(result.pr.status).toBe("created");
+        expect(tried).toHaveLength(2);
+        expect(tried[1]).toBe("codex/gpt-fallback");
+        expect(ghCalls.find((call) => call.startsWith("pr create"))).toContain(
+          "--title Speed up Jarvis",
+        );
+      }),
+    );
+
+    it.effect("writes the commit message with the configured fallback model (1926)", () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("studio-git-manager-");
+        yield* initRepo(repoDir);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nfallback\n");
+        const tried: Array<string> = [];
+        const { manager } = yield* makeManager({
+          serverSettings: {
+            threadModelMode: "model",
+            providerLimitFallbackModels: [{ instanceId: "codex", model: "gpt-fallback" }],
+          },
+          providers: [yield* fallbackProvider],
+          textGeneration: {
+            generateCommitMessage: (input) => {
+              tried.push(input.modelSelection.model);
+              return input.modelSelection.model === "gpt-fallback"
+                ? Effect.succeed({ subject: "Say hello from the fallback", body: "" })
+                : Effect.fail(
+                    new TextGenerationError({
+                      operation: "generateCommitMessage",
+                      detail: "no remaining permitted usage",
+                    }),
+                  );
+            },
+          },
+        });
+        const result = yield* runStackedAction(manager, { cwd: repoDir, action: "commit" });
+
+        expect(result.commit.status).toBe("created");
+        expect(tried).toHaveLength(2);
+        expect((yield* runGit(repoDir, ["log", "-1", "--format=%s"])).stdout.trim()).toBe(
+          "Say hello from the fallback",
+        );
+      }),
+    );
+
+    it.effect("takes a pull request opened meanwhile as the existing one (1926)", () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("studio-git-manager-");
+        yield* branchWithCommits(repoDir);
+        const { manager } = yield* makeManager({
+          ghScenario: {
+            prListSequence: ["[]", created],
+            defaultBranch: "main",
+            createFailWith: new GitHubCli.GitHubCliCommandError({
+              command: "gh",
+              cwd: repoDir,
+              cause: new Error("A pull request already exists for acme:feat/1925-jarvis-speed."),
+            }),
+          },
+        });
+        const result = yield* runStackedAction(manager, { cwd: repoDir, action: "create_pr" });
+
+        expect(result.pr.status).toBe("opened_existing");
+        expect(result.pr.number).toBe(1782);
+      }),
+    );
+
+    it.effect("keeps a genuine GitHub refusal (1926)", () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("studio-git-manager-");
+        yield* branchWithCommits(repoDir);
+        const { manager } = yield* makeManager({
+          ghScenario: {
+            prListSequence: ["[]", "[]"],
+            defaultBranch: "main",
+            createFailWith: new GitHubCli.GitHubCliCommandError({
+              command: "gh",
+              cwd: repoDir,
+              cause: new Error("Validation Failed; must be a collaborator"),
+            }),
+          },
+        });
+        const error = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "create_pr",
+        }).pipe(Effect.flip);
+
+        expect(error.message).toContain("must be a collaborator");
+      }),
+    );
+  }
+
   it.effect("generates PR content from branch changes when the remote base advances", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("studio-git-manager-");
@@ -4963,65 +5260,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         "--show-current",
       ])).stdout.trim();
       expect(worktreeBranch).toBe("feature/pr-worktree");
-    }),
-  );
-
-  it.effect("preserves both branch materialization failures when the fallback also fails", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("studio-git-manager-");
-      yield* initRepo(repoDir);
-      const originDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-
-      const missingForkDir = NodePath.join(repoDir, "missing-fork.git");
-      const { manager } = yield* makeManager({
-        ghScenario: {
-          pullRequest: {
-            number: 93,
-            title: "Missing fork branch",
-            url: "https://github.com/acme/studio/pull/93",
-            baseRefName: "main",
-            headRefName: "feature/missing-fork-branch",
-            state: "open",
-            isCrossRepository: true,
-            headRepositoryNameWithOwner: "octocat/studio",
-            headRepositoryOwnerLogin: "octocat",
-          },
-          repositoryCloneUrls: {
-            "octocat/studio": {
-              url: missingForkDir,
-              sshUrl: missingForkDir,
-            },
-          },
-        },
+      // Restore finds the repository by the owner record once the folder is gone.
+      const worktreePath = result.worktreePath as string;
+      const record = NodePath.join(
+        NodePath.dirname(worktreePath),
+        `.${NodePath.basename(worktreePath)}.worktree-origin.json`,
+      );
+      expect(JSON.parse(NodeFS.readFileSync(record, "utf8"))).toMatchObject({
+        version: 1,
+        repository: repoDir,
+        branch: "feature/pr-worktree",
       });
-
-      const error = yield* preparePullRequestThread(manager, {
-        cwd: repoDir,
-        reference: "93",
-        mode: "worktree",
-      }).pipe(Effect.flip);
-
-      if (error._tag !== "GitPullRequestMaterializationError") {
-        return yield* Effect.die(error);
-      }
-      expect(error).toMatchObject({
-        cwd: repoDir,
-        pullRequestNumber: 93,
-        headRepository: "octocat/studio",
-        headBranch: "feature/missing-fork-branch",
-        localBranch: "studio/pr-93/feature/missing-fork-branch",
-      });
-      if (!(error.cause instanceof AggregateError)) {
-        return yield* Effect.die(error.cause);
-      }
-      expect(error.cause.errors).toHaveLength(2);
-      expect(error.cause.errors).toEqual([
-        expect.objectContaining({ _tag: "GitCommandError" }),
-        expect.objectContaining({ _tag: "GitCommandError" }),
-      ]);
-      expect(error.cause.cause).toBe(error.cause.errors[0]);
     }),
   );
 

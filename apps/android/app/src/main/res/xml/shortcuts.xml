@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long press the app icon: "Talk to Persi" and "What needs me", as the iPhone's App Shortcuts.
+     They open TalkShortcut, an alias no other app can start, so only they may ask what needs you. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_talk"
+        android:shortcutDisabledMessage="@string/shortcut_disabled"
+        android:shortcutId="talk"
+        android:shortcutLongLabel="@string/shortcut_talk_long"
+        android:shortcutShortLabel="@string/shortcut_talk_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="specwithcode://talk"
+            android:targetClass="com.specwithcode.android.TalkShortcut"
+            android:targetPackage="com.specwithcode.android" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_needs"
+        android:shortcutDisabledMessage="@string/shortcut_disabled"
+        android:shortcutId="what-needs-me"
+        android:shortcutLongLabel="@string/shortcut_needs_long"
+        android:shortcutShortLabel="@string/shortcut_needs_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="specwithcode://talk/what-needs-me"
+            android:targetClass="com.specwithcode.android.TalkShortcut"
+            android:targetPackage="com.specwithcode.android" />
+    </shortcut>
+</shortcuts>

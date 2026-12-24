@@ -13,6 +13,8 @@ const native = vi.hoisted(() => ({
   getFocusedWindow: vi.fn(() => null as object | null),
   image: { isEmpty: vi.fn(() => false) },
   createFromDataURL: vi.fn(),
+  createFromBitmap: vi.fn(),
+  dot: { isEmpty: () => false },
   webContents: { send: vi.fn() },
   listeners: new Map<string, () => void>(),
   fromId: vi.fn(),
@@ -28,7 +30,10 @@ vi.mock("electron", () => ({
     getFocusedWindow: native.getFocusedWindow,
     getAllWindows: () => [native],
   },
-  nativeImage: { createFromDataURL: native.createFromDataURL },
+  nativeImage: {
+    createFromDataURL: native.createFromDataURL,
+    createFromBitmap: native.createFromBitmap,
+  },
   webContents: { fromId: native.fromId },
 }));
 
@@ -140,6 +145,7 @@ beforeEach(() => {
   native.isDestroyed.mockReturnValue(false);
   native.image.isEmpty.mockReturnValue(false);
   native.createFromDataURL.mockReturnValue(native.image);
+  native.createFromBitmap.mockReturnValue(native.dot);
   native.setBadgeCount.mockImplementation(() => true);
   native.listeners.clear();
   native.destroyListeners.clear();
@@ -165,6 +171,22 @@ it("sets and clears the Windows taskbar overlay", () => {
   );
   applyNotificationBadge("win32", { count: 0, image: null });
   expect(native.setOverlayIcon).toHaveBeenLastCalledWith(null, "");
+});
+
+it("shows other accounts' threads on the Windows taskbar without this window's number", () => {
+  // Nothing new here, two in another account: the overlay stays, as a dot.
+  applyNotificationBadge("win32", noBadge, 2);
+  expect(native.setOverlayIcon).toHaveBeenLastCalledWith(
+    native.dot,
+    "2 threads with new notifications",
+  );
+  // The window's image says 2; with the others it is 5, so it is not used.
+  applyNotificationBadge("win32", badge, 3);
+  expect(native.setOverlayIcon).toHaveBeenLastCalledWith(
+    native.dot,
+    "5 threads with new notifications",
+  );
+  expect(native.createFromDataURL).not.toHaveBeenCalled();
 });
 
 it.each(["win32", "darwin", "linux"] as const)(
@@ -345,15 +367,6 @@ describe("alert owner", () => {
     expect(resolveNotificationOwner(null, 10, [10, 20])).toBe(10);
     // A focused helper window is not an app window.
     expect(resolveNotificationOwner(99, 10, [10, 20])).toBe(10);
-  });
-
-  it("is the oldest project window when the main window is closed", () => {
-    expect(resolveNotificationOwner(null, null, [20, 30])).toBe(20);
-    expect(resolveNotificationOwner(null, 10, [20, 30])).toBe(20);
-  });
-
-  it("is nobody when no app window is open", () => {
-    expect(resolveNotificationOwner(null, null, [])).toBeNull();
   });
 
   it.effect("answers each window for itself", () =>

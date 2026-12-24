@@ -13,14 +13,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
- * Modified for SpecWithCode: derived from packages/extension/src/relayConnection.ts
+ * Modified for Persi: derived from packages/extension/src/relayConnection.ts
  * in https://github.com/microsoft/playwright. Changes: plain JavaScript, a
  * pairing handshake, a connection that stays open with no tabs attached, a few
  * more allow-listed tab calls, and agent tabs kept in one tab group. See NOTICE.
  */
 
-/** Allow-listed chrome.* calls the SpecWithCode service may make. Positional params are spread into the call. */
+/** Allow-listed chrome.* calls the Persi service may make. Positional params are spread into the call. */
 export const ALLOWED_CHROME_COMMANDS = new Set([
+  "persi.guideAttach",
+  "persi.guideFocus",
   "chrome.debugger.attach",
   "chrome.debugger.detach",
   "chrome.debugger.sendCommand",
@@ -49,17 +51,19 @@ export function isNonDebuggableUrl(url) {
 export class RelayConnection {
   /**
    * @param {WebSocket} ws an open socket that already passed the pairing handshake
-   * @param {{ chrome?: any, onTabAttached?: (tabId: number) => void, onTabDetached?: (tabId: number) => void }} [options]
+   * @param {{ chrome?: any, onTabAttached?: (tabId: number) => void, onTabDetached?: (tabId: number) => void, beforeCommand?: (method: string, args: unknown[]) => void | Promise<void> }} [options]
    */
   constructor(ws, options = {}) {
     this._ws = ws;
     this._chrome = options.chrome ?? globalThis.chrome;
     this._attachedTabs = new Set();
+    this._guideTabs = new Set();
     this._eventListeners = [];
     this._closed = false;
     this.onclose = undefined;
     this.ontabattached = options.onTabAttached;
     this.ontabdetached = options.onTabDetached;
+    this._beforeCommand = options.beforeCommand;
     this._installEventForwarders();
     this._ws.addEventListener("message", (event) => this._onMessage(event));
     this._ws.addEventListener("close", () => this._onClose());
@@ -85,12 +89,16 @@ export class RelayConnection {
 
   /** Detach one tab on the user's request (the tab left the agents' group). */
   detachTab(tabId) {
-    if (this._closed || !this._attachedTabs.has(tabId)) return;
-    this._detachDebugger(tabId);
-    this._attachedTabs.delete(tabId);
-    this.ontabdetached?.(tabId);
-    // chrome.debugger.detach does not fire onDetach for the caller.
-    this._send({ method: "chrome.debugger.onDetach", params: [{ tabId }, "canceled_by_user"] });
+    if (this._closed) return;
+    if (this._attachedTabs.has(tabId)) {
+      this._detachDebugger(tabId);
+      this._attachedTabs.delete(tabId);
+      if (!this._guideTabs.delete(tabId)) this.ontabdetached?.(tabId);
+      // chrome.debugger.detach does not fire onDetach for the caller.
+      this._send({ method: "chrome.debugger.onDetach", params: [{ tabId }, "canceled_by_user"] });
+    }
+    // Always notify the service so restored (not yet reattached) agent tabs lose ownership too.
+    this._send({ method: "tab_released", params: { tabId } });
   }
 
   _installEventForwarders() {
@@ -110,7 +118,7 @@ export class RelayConnection {
     for (const tabId of [...this._attachedTabs]) {
       this._detachDebugger(tabId);
       this._attachedTabs.delete(tabId);
-      this.ontabdetached?.(tabId);
+      if (!this._guideTabs.delete(tabId)) this.ontabdetached?.(tabId);
     }
     this.onclose?.();
   }
@@ -121,7 +129,7 @@ export class RelayConnection {
     this._send({ method: fullMethod, params: args });
     if (fullMethod === "chrome.debugger.onDetach" || fullMethod === "chrome.tabs.onRemoved") {
       this._attachedTabs.delete(tabId);
-      this.ontabdetached?.(tabId);
+      if (!this._guideTabs.delete(tabId)) this.ontabdetached?.(tabId);
     }
   }
 
@@ -145,11 +153,44 @@ export class RelayConnection {
   }
 
   async _handleCommand(message) {
+    if (this._closed) throw new Error("Connection closed.");
     if (!ALLOWED_CHROME_COMMANDS.has(message.method))
       throw new Error(`Unknown method: ${message.method}`);
     const args = Array.isArray(message.params) ? message.params : [];
+    if (this._beforeCommand) await this._beforeCommand(message.method, args);
+    if (this._closed) throw new Error("Connection closed.");
+    if (message.method === "persi.guideAttach" || message.method === "persi.guideFocus") {
+      const { tabId, windowId, url, title } = args[0] ?? {};
+      const tab = await this._chrome.tabs.get(tabId);
+      if (
+        this._closed ||
+        !Number.isInteger(windowId) ||
+        tab.id !== tabId ||
+        tab.windowId !== windowId ||
+        !/^https?:\/\//i.test(url) ||
+        tab.pendingUrl ||
+        tab.url !== url ||
+        tab.title !== title
+      )
+        throw new Error("The guide tab changed.");
+      if (message.method === "persi.guideFocus") {
+        // Page.bringToFront selects the tab but can leave another window in front.
+        if (!this._attachedTabs.has(tabId) || !tab.active) throw new Error("Guide tab not active.");
+        const window = await this._chrome.windows.update(tab.windowId, { focused: true });
+        return { focused: window?.id === tab.windowId && window.focused === true };
+      }
+      // Temporary guidance must not move the person's tab into an automation group.
+      await this._chrome.debugger.attach({ tabId }, "1.3");
+      if (this._closed) this._detachDebugger(tabId);
+      else {
+        this._attachedTabs.add(tabId);
+        this._guideTabs.add(tabId);
+      }
+      return {};
+    }
     if (message.method === "chrome.debugger.attach") {
       const tab = await this._chrome.tabs.get(args[0]?.tabId);
+      if (this._closed) throw new Error("Connection closed.");
       if (isNonDebuggableUrl(tab?.url))
         throw new Error("Chrome does not let extensions control this page.");
     }
@@ -185,7 +226,8 @@ export class RelayConnection {
     }
     if (message.method === "chrome.debugger.detach") {
       const tabId = args[0]?.tabId;
-      if (tabId !== undefined && this._attachedTabs.delete(tabId)) this.ontabdetached?.(tabId);
+      if (tabId !== undefined && this._attachedTabs.delete(tabId) && !this._guideTabs.delete(tabId))
+        this.ontabdetached?.(tabId);
     }
     return result ?? {};
   }

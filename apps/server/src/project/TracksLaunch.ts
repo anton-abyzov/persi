@@ -7,13 +7,16 @@ import type {
   ServerProvider,
   TaskRoutingDecision,
 } from "@specweave-studio/contracts";
+import { withoutRowClaudeFast } from "@specweave-studio/shared/claudeFastMode";
 import { isHeldSource, withoutTrackUltracode } from "@specweave-studio/shared/modelTracks";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
+import { providerEnforcesNoShell } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as ServerSettings from "../serverSettings.ts";
-import { routedSelection, routeWorkerTask } from "./TaskRouting.ts";
+import { projectKeepsConversationsNarrow } from "./assistantNarrowMode.ts";
+import { COMPLEX_UNAVAILABLE_PREFIX, routedSelection, routeWorkerTask } from "./TaskRouting.ts";
 
 /** The part of a launch request the tracks read. */
 export type UnnamedLaunchInput = Pick<
@@ -22,12 +25,15 @@ export type UnnamedLaunchInput = Pick<
 >;
 
 export interface UnnamedLaunchModel {
+  readonly launchFallbackFrom?: ModelSelection;
   readonly modelSelection: ModelSelection;
   /** The decision that chose it, kept on the thread; null when nothing routed. */
   readonly routing: TaskRoutingDecision | null;
   /**
    * Why the thread must not start: nothing on the tracks can run and the model
-   * it would keep is billed per use, which nobody chose for it. Null otherwise.
+   * it would keep is billed per use, which nobody chose for it; or complex
+   * work has no Complex model, the Daily fallback switch is off and nobody
+   * picked the draft's model. Null otherwise.
    */
   readonly refused: string | null;
 }
@@ -79,14 +85,30 @@ export const routeUnnamedLaunch = Effect.fn("project.routeUnnamedLaunch")(functi
     resolveProjectSettings(preferences, project.id, project).settings.threadModelMode !== "tracks"
   )
     return kept;
+  // Neither a row's Ultracode nor its credit-billed Claude Fast is a choice for this launch.
+  const withoutRowSwitches = (selection: ModelSelection) =>
+    withoutRowClaudeFast(withoutTrackUltracode(selection), input.providers);
   const baseline =
     input.seededFromTrack === true
-      ? withoutTrackUltracode(input.modelSelection)
+      ? withoutRowSwitches(input.modelSelection)
       : input.modelSelection;
+  // A tracked launch is a conversation of its own: in a narrow project the
+  // tracks only consider providers that enforce the no-shell mode (1687 AC-05).
+  const candidates = projectKeepsConversationsNarrow(project)
+    ? input.providers.filter((provider) => providerEnforcesNoShell(provider.driver))
+    : input.providers;
+  let launchFallbackFrom: ModelSelection | undefined;
   const decision = yield* routeWorkerTask({
+    ...(input.seededFromTrack
+      ? {
+          onCapacityFallback: (model: ModelSelection) => {
+            launchFallbackFrom = model;
+          },
+        }
+      : {}),
     project,
     baseline,
-    providers: input.providers,
+    providers: candidates,
     task: { text: input.text, title: input.title },
     settings: input.settings,
     laneHint: input.laneHint,
@@ -107,6 +129,15 @@ export const routeUnnamedLaunch = Effect.fn("project.routeUnnamedLaunch")(functi
       ),
     ),
   );
+  // Complex work with no Complex model and the Daily fallback switch off: a
+  // draft seeded from the track carries a Daily model nobody chose, so the
+  // launch stops with the reason. A model the person picked is kept (1934 D-05).
+  if (
+    decision.failure !== null &&
+    input.seededFromTrack === true &&
+    decision.failure.startsWith(COMPLEX_UNAVAILABLE_PREFIX)
+  )
+    return { ...kept, refused: decision.failure };
   // Routing refused and the model the launch would keep is billed per use:
   // starting on it would be a spend nobody chose.
   const shown = input.providers.find(
@@ -125,7 +156,7 @@ export const routeUnnamedLaunch = Effect.fn("project.routeUnnamedLaunch")(functi
   const modelSelection =
     input.rowUltracode === false
       ? routed.moved
-        ? routedSelection(routed, withoutTrackUltracode(routed.selection), input.providers)
+        ? routedSelection(routed, withoutRowSwitches(routed.selection), input.providers)
         : // Its own model, as it was: an Ultracode the routine saved itself stays.
           input.modelSelection
       : routed.moved
@@ -133,9 +164,10 @@ export const routeUnnamedLaunch = Effect.fn("project.routeUnnamedLaunch")(functi
         : routed.selection;
   return {
     modelSelection,
+    ...(launchFallbackFrom ? { launchFallbackFrom } : {}),
     routing:
       input.rowUltracode === false
-        ? { ...routed, selection: withoutTrackUltracode(routed.selection) }
+        ? { ...routed, selection: withoutRowSwitches(routed.selection) }
         : routed,
     refused: null,
   } satisfies UnnamedLaunchModel;

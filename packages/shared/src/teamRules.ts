@@ -14,6 +14,7 @@ import {
   type ServerSettings,
   TEAM_RULES_MAX_BYTES,
   type TeamRulesCarried,
+  type OrchestrationV2ThreadOrigin,
   TeamRulesFile,
   TeamRulesRepositoryFile,
   type TeamRulesMachines,
@@ -103,7 +104,7 @@ const RUNTIME_MODE_LABELS: Record<RuntimeMode, string> = {
 };
 export const teamRulesModeLabel = (mode: RuntimeMode) => RUNTIME_MODE_LABELS[mode];
 
-/** Providers whose agents the app knows how to run, for spotting a typo in `ai.providers`. */
+/** Known agent and decision providers, for spotting a typo in `ai.providers`. */
 export const TEAM_RULES_KNOWN_PROVIDERS: ReadonlyArray<string> = [
   "claudeAgent",
   "codex",
@@ -117,7 +118,15 @@ export const TEAM_RULES_KNOWN_PROVIDERS: ReadonlyArray<string> = [
   "muse",
   "openrouter",
   "typesafe",
+  "openai",
+  "ollama",
   "elevenLabs",
+  // GPT-Live voice for Persi (1690), on the owner's own OpenAI key.
+  "openaiLive",
+  // A Ask Persi planner on an OpenAI-compatible server the owner chose (1884).
+  "openai-compatible",
+  // A Persi Jarvis planner on the owner's own Anthropic API key (1942).
+  "anthropic",
 ];
 
 const CREDENTIAL_NAME = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE/i;
@@ -489,7 +498,7 @@ export function canonicalTeamRules(rules: TeamRulesFile): string {
     if (typeof value !== "object" || value === null) return value;
     return Object.fromEntries(
       Object.entries(value)
-        .toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
         .map(([key, item]) => [key, sorted(item)]),
     );
   };
@@ -804,6 +813,44 @@ export function teamRulesArrivingCarried(
   return carried?.from === environmentId ? undefined : carried;
 }
 
+/**
+ * Only the access picker may offer a personal worker's wider policy. For older
+ * workers this shape is a hint only. The server also requires a person and the
+ * destination's single-hop record for this exact thread before any increase.
+ */
+export function workerPickerCeiling(
+  origin: OrchestrationV2ThreadOrigin | undefined,
+  parentThreadId?: string | null,
+): TeamRulesCarried | undefined {
+  const carried = origin?.carried;
+  // A local child copies the origin, but the single-hop record belongs to its parent.
+  if (parentThreadId != null) return carried;
+  if (!carried || origin?.kind !== "fleet_machine") return carried;
+  if (carried.workerPolicyCeiling !== undefined)
+    return carried.workerPolicyCeiling === null
+      ? undefined
+      : { ...carried, ceiling: carried.workerPolicyCeiling };
+  return carried.ceiling === "approval-required" &&
+    carried.owner === "Persi" &&
+    carried.contact === undefined &&
+    carried.from === origin.environmentId &&
+    origin.parentThreadRef !== undefined &&
+    origin.parentThreadRef.environmentId === origin.environmentId
+    ? undefined
+    : carried;
+}
+
+/** Name the sender only when its limit is tighter. A worker can carry a limit without team rules. */
+export function carriedModeLimitLabel(
+  state: TeamRulesState,
+  carried: TeamRulesCarried | undefined,
+  mode: RuntimeMode,
+): string | undefined {
+  const local = teamRulesClampMode(state, mode);
+  if (!carried || teamRulesClampToCarried(local, carried) === local) return undefined;
+  return `Limited to ${teamRulesModeLabel(carried.ceiling)} by ${carried.owner} on the sending machine`;
+}
+
 /** Whether this thread's next mode fits; the same answer a menu needs. */
 export function teamRulesThreadModeAllowed(
   state: TeamRulesState,
@@ -816,11 +863,11 @@ export function teamRulesThreadModeAllowed(
 }
 
 export type TeamRulesReachPath = "phones" | "connect" | "webhooks";
-export type TeamRulesTool = "chrome" | "computerUse" | "google" | "telegram";
+export type TeamRulesTool = "chrome" | "computerUse" | "google" | "telegram" | "slack";
 
 const REACH_LABELS: Record<TeamRulesReachPath, string> = {
   phones: "phones",
-  connect: "SpecWithCode Connect",
+  connect: "Persi",
   webhooks: "webhooks",
 };
 
@@ -829,6 +876,7 @@ const TOOL_LABELS: Record<TeamRulesTool, string> = {
   computerUse: "agent use of this computer",
   google: "Google accounts",
   telegram: "Telegram",
+  slack: "Slack",
 };
 
 /** Whether valid rules turn this path off. A hold says nothing, so what exists keeps working. */

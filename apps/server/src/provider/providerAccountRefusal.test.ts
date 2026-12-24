@@ -4,6 +4,8 @@ import {
   PERSONAL_ACCOUNT_UNSUPPORTED_MESSAGE,
   providerAccountRefusal,
   providerAccountRefusalInText,
+  providerAccountRefusalMessage,
+  suspendedProject,
 } from "./providerAccountRefusal.ts";
 import { makeProviderFailure } from "../orchestration-v2/ProviderFailure.ts";
 
@@ -18,6 +20,14 @@ describe("provider account refusal", () => {
     );
     // The bare code from any other provider is not Google's refusal.
     expect(providerAccountRefusalInText("status UNSUPPORTED_CLIENT")).toBeUndefined();
+    for (const error of [
+      "UNSUPPORTED_CLIENT",
+      { errorMessage: "UNSUPPORTED_CLIENT" },
+      { cause: { detail: "UNSUPPORTED_CLIENT" } },
+    ]) {
+      expect(providerAccountRefusal(error, "gemini")).toBe("personal_account_unsupported");
+      expect(providerAccountRefusal(error, "other")).toBeUndefined();
+    }
     expect(providerAccountRefusalInText("login required")).toBeUndefined();
     expect(providerAccountRefusalInText(undefined)).toBeUndefined();
   });
@@ -69,5 +79,35 @@ describe("provider account refusal", () => {
     expect(open.message).toBe(PERSONAL_ACCOUNT_UNSUPPORTED_MESSAGE);
     expect(open.code).toBe("provider_open_failed");
     expect(open.retryable).toBe(true);
+  });
+});
+
+describe("suspended Google Cloud project", () => {
+  // A placeholder number; the real one stays out of the repository.
+  const SUSPENDED =
+    "[API Error: Permission denied: Consumer 'projects/123456789012' has been suspended.] status PERMISSION_DENIED aiplatform.googleapis.com";
+
+  it("names the refusal and the masked project, never guessing where it came from", () => {
+    expect(providerAccountRefusalInText(SUSPENDED)).toBe("project_suspended");
+    expect(providerAccountRefusalInText("reason: CONSUMER_SUSPENDED")).toBe("project_suspended");
+    expect(providerAccountRefusal({ message: "outer", cause: { errorMessage: SUSPENDED } })).toBe(
+      "project_suspended",
+    );
+    expect(suspendedProject({ data: { message: SUSPENDED } })).toBe("123…012");
+    expect(suspendedProject("Consumer 'projects/my-project-1' has been suspended")).toBe("my-…t-1");
+    expect(suspendedProject("Permission denied")).toBeUndefined();
+    const message = providerAccountRefusalMessage("project_suspended", SUSPENDED);
+    expect(message).toContain("projects/123…012");
+    expect(message).not.toContain("123456789012");
+    expect(message).toContain("Pick another Vertex AI project");
+    expect(providerAccountRefusalMessage("project_suspended")).not.toContain("projects/");
+  });
+
+  it("turns a suspended-project turn into one plain sentence that is not retried", () => {
+    const failure = makeProviderFailure({ message: SUSPENDED, class: "provider_error" });
+    expect(failure.message).toContain("projects/123…012");
+    expect(failure.message).not.toContain("123456789012");
+    expect(failure.code).toBe("provider_account_refused");
+    expect(failure.retryable).toBe(false);
   });
 });

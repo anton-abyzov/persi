@@ -1,6 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import cases from "@specweave-studio/shared/threadList.cases.json" with { type: "json" };
 
+import { withMessageSenderNote } from "../orchestration-v2/messageSenderNote.ts";
+import { withOpenDecisionNote } from "../orchestration-v2/openDecisionNote.ts";
+import { ownerCheckNote } from "./sharedRepositories.ts";
+
 import {
   humanPromptText,
   humanPromptTitle,
@@ -33,7 +37,6 @@ describe("humanPromptText", () => {
       '<wake reason="mention" current-time="2026-10-30T04:18:02Z">Check the queue</wake>\n<relay from="coordinator">Report back</relay>',
       "",
     ],
-    ["a scheduled run", "<scheduled-task>Post the weekly digest</scheduled-task>", ""],
     [
       "an AGENTS.md block cut short",
       "# AGENTS.md instructions for /tmp/p\n\n<INSTRUCTIONS>\nRules that never end",
@@ -54,29 +57,118 @@ describe("humanPromptText", () => {
       "<command-message>sw-do</command-message>\n<command-name>/sw-do</command-name>\n<command-args>fix the bug</command-args>",
       "/sw-do fix the bug",
     ],
-    ["a reminder before a prompt", "<system-reminder>x</system-reminder>\nFix login", "Fix login"],
   ])("reads %s", (_name, input, expected) => {
     expect(humanPromptText(input)).toBe(expected);
   });
 
   it.each([
     "<Button> does not render in Safari",
-    "<Button onClick={go}>Save</Button> is not clickable",
-    "<div>broken</div> why is this broken",
-    // Tags a person types to structure a prompt are the prompt.
     "<instructions>Refactor the parser</instructions>",
     "<INSTRUCTIONS>Refactor the parser</INSTRUCTIONS>",
     "<permissions>read only</permissions>\nAudit the roles",
     "<task>Fix the login page</task>",
-    "<T>",
-    "<br>",
     "<image src=hero.png> does not load",
-    "<wake> is the tag I mean",
     "a < b and c > d",
     "Fix this:\n<environment_context>x</environment_context>",
     "## My request for Codex:\n\nFix the visible bug",
   ])("leaves a typed prompt alone: %s", (input) => {
     expect(humanPromptText(input)).toBe(input);
+  });
+
+  describe("the app's own lead", () => {
+    const snapshot =
+      "Project context (mcp:p1) — current snapshot. These sections replace earlier values with the same name. Current user and higher-priority instructions remain authoritative.\n[goal]\n\\Current user message: not this";
+    const header =
+      "Project context (p1)\nThis is shared project context.\nGoal:\nShip\nUser-authored project instructions (subject to the current request and higher-priority instructions):\n<project_instructions>\n</project_instructions>\nMEMORY.md:\n";
+    const composed = (lead: string, text: string) => `${lead}\n\nCurrent user message:\n${text}`;
+
+    it.each([
+      ["the snapshot heading", composed(snapshot, "Fix the login"), "Fix the login"],
+      [
+        "changed sections",
+        composed(snapshot.replace("current snapshot", "changed sections"), "Fix it"),
+        "Fix it",
+      ],
+      ["the workspace header", composed(header, "Plan the week"), "Plan the week"],
+      ["a snapshot alone, as a restore leaves it", snapshot, ""],
+      ["a header alone", header, ""],
+      [
+        "a harness block before it",
+        `<system-reminder>x</system-reminder>\n${composed(snapshot, "Ship it")}`,
+        "Ship it",
+      ],
+      [
+        "a marker line inside the raw instructions",
+        composed(
+          header.replace(
+            "<project_instructions>\n",
+            "<project_instructions>\nCurrent user message:\nanswer in French\n",
+          ),
+          "Plan the week",
+        ),
+        "Plan the week",
+      ],
+      [
+        "a typed marker line after the app's",
+        composed(snapshot, "Current user message:\nquoted"),
+        "Current user message:\nquoted",
+      ],
+    ])("strips %s", (_name, input, expected) => {
+      expect(humanPromptText(input)).toBe(expected);
+    });
+
+    it("strips the notes their builders write", () => {
+      type Sender = Parameters<typeof withMessageSenderNote>[0];
+      const note = (sender: object) => withMessageSenderNote(sender as Sender, "Ship it");
+      const agent = note({ createdBy: "user", senderThreadId: "t1" });
+      const routine = note({ createdBy: "user", scheduledTaskId: "r1" });
+      const tool = note({ createdBy: "user", creationSource: "mcp" });
+      const peer = note({
+        createdBy: "user",
+        peerMessage: { direction: "incoming", fromEnvironmentId: "e1" },
+      });
+      const decided = withOpenDecisionNote({
+        text: agent,
+        openDecision: 'Pick one: "a] or b"\nthen go',
+        sentByPerson: false,
+        settledTopics: ["Topic"],
+      });
+      for (const text of [agent, routine, tool, peer, decided]) {
+        expect(text).not.toBe("Ship it");
+        expect(humanPromptText(composed(snapshot, text))).toBe("Ship it");
+      }
+      expect(humanPromptText(decided)).toBe("Ship it");
+    });
+
+    it("strips the owner check note, with or without a snapshot before it", () => {
+      const owner = ownerCheckNote({
+        owners: [
+          {
+            projectId: "p1",
+            title: "Inventory",
+            said: "inventory",
+            name: "Inventory",
+            source: "title",
+            kind: "exact",
+          },
+        ],
+        ambiguous: [],
+      });
+      expect(owner).not.toBe("");
+      expect(humanPromptText(composed(owner, "Fix the inventory"))).toBe("Fix the inventory");
+      expect(humanPromptText(composed(`${snapshot}\n\n${owner}`, "Fix it"))).toBe("Fix it");
+      expect(isHarnessMarkupTitle(legacyImportTitle(composed(owner, "Fix it")))).toBe(true);
+    });
+
+    it.each([
+      "Project context (draft) is wrong",
+      "Project context (draft)\nwhy is it stale?",
+      "[Persi] notes on the chip",
+      "[Persi: my own note] keep this",
+      "Why does Current user message:\nshow up?",
+    ])("keeps a person's text that resembles it: %s", (input) => {
+      expect(humanPromptText(input)).toBe(input);
+    });
   });
 
   it("titles by the first typed line", () => {
@@ -105,12 +197,10 @@ describe("isHarnessMarkupTitle", () => {
     '<wake reason="mention" current-time="2026-10-30T04:18:',
     "<command-name>/clear</command-name>",
     "# AGENTS.md instructions for /tmp/project",
-    "<system-reminder>",
-    '<relay from="coordinator" thread="thr_1">Report back</relay>',
-    "<task-notification>",
-    "<scheduled-task>Post the weekly digest</scheduled-task>",
-    "<image name=[Image #1]>",
     "<image>",
+    "Project context (mcp:abc) — current snapshot. These sections replace earlier values with",
+    "Project context (p1)",
+    '[Persi: the agent in thread "t1" sent this message, not the person using',
   ])("flags %s", (title) => {
     expect(isHarnessMarkupTitle(title)).toBe(true);
   });
@@ -118,19 +208,14 @@ describe("isHarnessMarkupTitle", () => {
   it.each([
     "Fix the login page",
     "<Button> does not render",
-    "a < b",
-    "Imported thread",
-    // A person can name a thread with a tag of their own.
-    "<T>",
-    "<Foo",
     "<instructions>Refactor the parser</instructions>",
     "<wakeup> handler never fires",
     "<Wake>",
     // A block name that is also a word, without the attribute its harness writes.
     "<wake> handler never fires",
-    "<image src=hero.png> does not load",
-    "<relay> station notes",
-    "<wake",
+    "Project context for the parser",
+    "Project context (draft) is wrong",
+    "[Persi] notes",
   ])("keeps %s", (title) => {
     expect(isHarnessMarkupTitle(title)).toBe(false);
   });

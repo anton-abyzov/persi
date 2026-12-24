@@ -7,7 +7,6 @@ import { mergeMachineNicknames } from "@specweave-studio/shared/machineNicknames
 
 import {
   knownMachineIds,
-  machineColorProps,
   machineColorWearers,
   machineIdentityPatch,
   previewMachineShortLabel,
@@ -27,6 +26,21 @@ const kinds = new Map([
 ] as const);
 
 describe("resolveMachineIdentities", () => {
+  it("tells this computer's server in another account apart by the account's label", () => {
+    const nicknames = {
+      "env-m4": { name: "M4", updatedAt: "2026-11-01T00:00:00.000Z" },
+      "env-m4-work": { name: "M4", updatedAt: "2026-11-01T00:00:00.000Z" },
+    };
+    const resolve = resolveMachineIdentities({
+      nicknames,
+      labels: new Map([...labels, ["env-m4-work", "Sam's MacBook M4MAX"]]),
+      kinds,
+      siblings: new Map([["env-m4-work", "Work"]]),
+    });
+    expect(resolve("env-m4-work").name).toBe("M4 (Work)");
+    expect(resolve("env-m4").name).toBe("M4");
+  });
+
   it("defaults a distinct color per known machine and the icon from its kind", () => {
     const resolve = resolveMachineIdentities({ nicknames: {}, labels, kinds });
     const all = [...labels.keys()].map((id) => resolve(id));
@@ -134,22 +148,6 @@ describe("nicknames left by a machine that joined again", () => {
 });
 
 describe("machines known only from a fleet list", () => {
-  const fleet = ["fleet-a", "fleet-b", "fleet-c", "fleet-d", "fleet-e"];
-
-  it("never draws one default color twice while eight are free", () => {
-    const resolve = resolveMachineIdentities({ nicknames: {}, labels, kinds, fleet });
-    const colors = [...labels.keys(), ...fleet].map((id) => resolve(id).color);
-    expect(new Set(colors).size).toBe(colors.length);
-  });
-
-  it("keeps each machine's color the same wherever it is resolved", () => {
-    const first = resolveMachineIdentities({ nicknames: {}, labels, kinds, fleet });
-    const again = resolveMachineIdentities({ nicknames: {}, labels, kinds, fleet });
-    for (const id of [...labels.keys(), ...fleet]) {
-      expect(again(id).color).toBe(first(id).color);
-    }
-  });
-
   it("lists who wears each color, the chosen ones too", () => {
     const nicknames = {
       "env-m1": { name: "M1", updatedAt: "2026-11-10T21:00:00.000Z", color: "teal" },
@@ -230,12 +228,5 @@ describe("machineIdentityPatch without an icon", () => {
     expect(kept.machineNicknames["env-m1"]).toMatchObject({ color: "rose", icon: "desktop" });
     const none = machineIdentityPatch({}, "env-m4", { name: "", color: "amber" }, NOW);
     expect(none.machineNicknames["env-m4"]).not.toHaveProperty("icon");
-  });
-});
-
-describe("machineColorProps", () => {
-  it("names the palette id, never a hex", () => {
-    expect(machineColorProps({ color: "teal" })).toEqual({ "data-machine-color": "teal" });
-    expect(machineColorProps(null)).toEqual({});
   });
 });

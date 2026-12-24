@@ -1,5 +1,6 @@
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { ModelCapabilities } from "@specweave-studio/contracts";
+import { CLAUDE_FAST_MODE_DESCRIPTION } from "@specweave-studio/shared/claudeFastMode";
 import {
   CLAUDE_ULTRACODE_DESCRIPTOR,
   type ClaudeCatalogModel,
@@ -15,7 +16,42 @@ const text = (value: unknown): string | undefined =>
     ? value.trim()
     : undefined;
 
-function capabilities(row: ModelInfo, existing?: ClaudeCatalogModel): ModelCapabilities {
+const DATED = /-\d{8}$/;
+
+/**
+ * Models whose fast mode Anthropic removed while Claude Code still reports it.
+ * The API rejects their fast requests (Opus 4.8, removed November 30, 2026).
+ */
+const FAST_MODE_REMOVED = new Set(["claude-opus-4-8"]);
+
+/**
+ * Whether each model offers fast mode, by the CLI's own rows. Claude Code leaves
+ * `supportsFastMode` out for a model without it, so once any row carries the
+ * field a missing one means no. A CLI that never sends it says nothing.
+ */
+function nativeFastMode(rows: ReadonlyArray<ModelInfo>): (slug: string) => boolean | undefined {
+  const plain = (slug: string) =>
+    slug
+      .toLowerCase()
+      .replace(/\[[^\]]*\]$/, "")
+      .replace(DATED, "");
+  const reports = rows.some((row) => row?.supportsFastMode !== undefined);
+  const fast = new Set(
+    rows
+      .filter((row) => row?.supportsFastMode === true)
+      .map((row) => plain(text(row.resolvedModel) ?? text(row.value) ?? "")),
+  );
+  return (slug) => {
+    if (FAST_MODE_REMOVED.has(plain(slug))) return false;
+    return reports ? fast.has(plain(slug)) : undefined;
+  };
+}
+
+function capabilities(
+  row: ModelInfo,
+  fastMode: boolean | undefined,
+  existing?: ClaudeCatalogModel,
+): ModelCapabilities {
   const descriptors = [...(existing?.model.capabilities?.optionDescriptors ?? [])];
   const replace = (id: string, values: NonNullable<ModelCapabilities["optionDescriptors"]>) => {
     const index = descriptors.findIndex((entry) => entry.id === id);
@@ -76,15 +112,23 @@ function capabilities(row: ModelInfo, existing?: ClaudeCatalogModel): ModelCapab
         ? [{ id: "thinking", label: "Thinking", type: "boolean", currentValue: true }]
         : [],
     );
-  if (row.supportsFastMode !== undefined)
+  if (fastMode !== undefined)
     replace(
       "fastMode",
-      row.supportsFastMode ? [{ id: "fastMode", label: "Fast Mode", type: "boolean" }] : [],
+      fastMode
+        ? [
+            {
+              id: "fastMode",
+              label: "Fast Mode",
+              type: "boolean",
+              description: CLAUDE_FAST_MODE_DESCRIPTION,
+            },
+          ]
+        : [],
     );
   return { optionDescriptors: descriptors };
 }
 
-const DATED = /-\d{8}$/;
 /** A dated id (claude-haiku-4-5-20251001) joins its undated sibling instead of listing twice. */
 function canonicalSlug(base: ClaudeModelCatalog, nativeSlugs: Set<string>, slug: string): string {
   if (!DATED.test(slug)) return slug;
@@ -107,6 +151,7 @@ export function mergeClaudeNativeModels(
   const nativeDefault = rows.find(
     (row) => row?.value === "default" && text(row.resolvedModel) && row.resolvedModel !== "default",
   )?.resolvedModel;
+  const fastModeOf = nativeFastMode(rows);
   const discovered = new Map<string, ClaudeCatalogModel>();
   const nativeAliasOwners = new Map<string, string>();
   const nativeSlugs = new Set(
@@ -152,7 +197,7 @@ export function mergeClaudeNativeModels(
           value === "default" ||
           prior?.model.isDefault === true ||
           (!nativeDefault && existing?.model.isDefault === true),
-        capabilities: capabilities(row, existing),
+        capabilities: capabilities(row, fastModeOf(slug), existing),
       },
       runtime: existing?.runtime ?? {},
       compatibility: {},

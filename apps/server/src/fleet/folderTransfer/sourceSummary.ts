@@ -7,10 +7,10 @@ import {
   type FolderScan,
   type RepositoryInfo,
 } from "./manifest.ts";
+import { isSecretPath } from "./classify.ts";
 import { PORTABLE_GIT_NOTICE } from "./portableGit.ts";
 import type { SecretHint, SecretLocations } from "./secretLocations.ts";
 import { sha256Hex } from "./wire.ts";
-import { isSecretLikeProjectPath } from "../../workspace/WorkspaceSensitivePaths.ts";
 
 /** Tracked files that look like secrets, listed per copy; the count beyond stays unlisted. */
 const MAX_TRACKED_SECRET_HINTS = 50;
@@ -18,19 +18,29 @@ export const TRACKED_SECRET_SOURCE = "Git";
 export const TRACKED_SECRET_HINT =
   "Tracked in Git, so it travels with the repository's history. If it holds a secret, remove it from Git and rotate it.";
 
-/** Tracked files whose names look like secrets: Git carries them, so the review names them (1328). */
-export function trackedSecretHints(scan: FolderScan): ReadonlyArray<SecretHint> {
-  return scan.entries
-    .filter(
-      (entry) =>
-        entry.class === "tracked" && entry.type === "file" && isSecretLikeProjectPath(entry.path),
+/**
+ * Tracked files whose names look like secrets or match the project's own "Secret files"
+ * patterns: Git carries them, so the review names them (1328).
+ */
+export function trackedSecretHints(
+  scan: FolderScan,
+  secretPattern?: (relative: string) => boolean,
+): ReadonlyArray<SecretHint> {
+  const paths = new Set(scan.indexedSecretPaths);
+  for (const entry of scan.entries) {
+    if (paths.size >= MAX_TRACKED_SECRET_HINTS) break;
+    if (
+      entry.class === "tracked" &&
+      entry.type === "file" &&
+      isSecretPath(entry.path, secretPattern)
     )
-    .slice(0, MAX_TRACKED_SECRET_HINTS)
-    .map((entry) => ({
-      path: entry.path,
-      source: TRACKED_SECRET_SOURCE,
-      hint: TRACKED_SECRET_HINT,
-    }));
+      paths.add(entry.path);
+  }
+  return [...paths].slice(0, MAX_TRACKED_SECRET_HINTS).map((path) => ({
+    path,
+    source: TRACKED_SECRET_SOURCE,
+    hint: TRACKED_SECRET_HINT,
+  }));
 }
 
 /** Skipped worktree paths kept per list; the counts stay true. */
@@ -104,8 +114,9 @@ export function inventoryFingerprint(scan: FolderScan): string {
 function secretHintsOf(
   scan: FolderScan,
   locations: SecretLocations | undefined,
+  secretPattern: ((relative: string) => boolean) | undefined,
 ): { readonly secretHints?: ReadonlyArray<SecretHint> } {
-  const hints = [...trackedSecretHints(scan), ...(locations?.hints ?? [])];
+  const hints = [...trackedSecretHints(scan, secretPattern), ...(locations?.hints ?? [])];
   return hints.length > 0 ? { secretHints: hints } : {};
 }
 
@@ -113,6 +124,8 @@ export function summarize(
   scan: FolderScan,
   warnings: ReadonlyArray<string> = [],
   locations?: SecretLocations,
+  /** The project's own "Secret files" patterns (`secretPatternMatcher`), for tracked files. */
+  secretPattern?: (relative: string) => boolean,
 ): SourceSummary {
   return {
     totals: scan.totals,
@@ -136,7 +149,7 @@ export function summarize(
         )
         .map((entry) => ({ path: entry.path, size: entry.size })),
     ].slice(0, 500),
-    ...secretHintsOf(scan, locations),
+    ...secretHintsOf(scan, locations, secretPattern),
     linksOutside: scan.entries.filter(
       (entry) =>
         entry.type === "symlink" &&

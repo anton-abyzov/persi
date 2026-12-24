@@ -7,10 +7,10 @@ import type {
   ThreadId,
 } from "@specweave-studio/contracts";
 import { Link } from "@tanstack/react-router";
-import { RefreshCwIcon, SearchIcon, SparklesIcon, TriangleAlertIcon } from "lucide-react";
+import { GraduationCapIcon, RefreshCwIcon, SearchIcon, TriangleAlertIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { SkillAuthoringSheet } from "../skills/SkillAuthoringSheet";
+import { FeatureSlot, lazyFeature } from "../LazyFeature";
 import { SkillsPager } from "../skills/SkillsPager";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { TimelineEntry } from "../../session-logic";
@@ -31,6 +31,7 @@ import {
   buildComposerSkillGroups,
   composerSkillCatalog,
   collectSessionSkillUses,
+  composerInventoryRead,
   COMPOSER_SKILLS_SEARCH_THRESHOLD,
   composerSkillsDiscoveryError,
   composerSkillsFailureReason,
@@ -38,6 +39,7 @@ import {
   composerSkillsListScope,
   composerSkillsRescanPlan,
   composerSkillsSourceLine,
+  composerSkillsUntrustedNote,
   composerSkillsVersionsNote,
   countSessionSkillsUsed,
   pageComposerSkillGroups,
@@ -74,19 +76,27 @@ export interface ComposerSkillsPopoverProps {
   readonly uses?: ReadonlyArray<SessionSkillUse> | undefined;
 }
 
+// Writing a new skill is rare; its sheet (and YAML parsing) loads when it opens.
+const SkillAuthoringSheet = lazyFeature(() =>
+  import("../skills/SkillAuthoringSheet").then((module) => module.SkillAuthoringSheet),
+);
+
 export const ComposerSkillsPopover = memo(function ComposerSkillsPopover(
   props: ComposerSkillsPopoverProps,
 ) {
   const tx = useTx();
   const [open, setOpen] = useState(false);
   const [authoringOpen, setAuthoringOpen] = useState(false);
+  // The sheet mounts on its first open and stays, so closing it still animates.
+  const [authoringMounted, setAuthoringMounted] = useState(false);
   const context = `${props.environmentId}:${props.projectId}:${props.cwd}:${props.provider?.instanceId}`;
   const [resolved, setResolved] = useState<{
     context: string;
     snapshot: ProjectSkillsSnapshot;
   } | null>(null);
   const setSnapshot = useCallback(
-    (snapshot: ProjectSkillsSnapshot) => setResolved({ context, snapshot }),
+    (snapshot: ProjectSkillsSnapshot | null) =>
+      setResolved(snapshot ? { context, snapshot } : null),
     [context],
   );
   const catalog = composerSkillCatalog(
@@ -117,7 +127,7 @@ export const ComposerSkillsPopover = memo(function ComposerSkillsPopover(
               />
             }
           >
-            <SparklesIcon aria-hidden="true" />
+            <GraduationCapIcon aria-hidden="true" />
           </TooltipTrigger>
           <TooltipPopup side="top">{`${tx("Skills")}: ${count}`}</TooltipPopup>
         </Tooltip>
@@ -135,6 +145,7 @@ export const ComposerSkillsPopover = memo(function ComposerSkillsPopover(
               {...props}
               onCreate={() => {
                 setOpen(false);
+                setAuthoringMounted(true);
                 setAuthoringOpen(true);
               }}
               onSnapshot={setSnapshot}
@@ -142,18 +153,24 @@ export const ComposerSkillsPopover = memo(function ComposerSkillsPopover(
           ) : null}
         </PopoverPopup>
       </Popover>
-      {props.projectId ? (
-        <SkillAuthoringSheet
-          environmentId={props.environmentId}
-          projectId={props.projectId}
-          cwd={props.cwd ?? undefined}
-          threadId={props.threadId ?? undefined}
-          machineLabel={props.machineLabel}
-          initialInstanceId={props.provider?.instanceId}
-          initialModel={props.model}
-          open={authoringOpen}
-          onOpenChange={setAuthoringOpen}
-        />
+      {props.projectId && authoringMounted ? (
+        <FeatureSlot
+          feature={SkillAuthoringSheet}
+          placement="overlay"
+          onDismiss={() => setAuthoringOpen(false)}
+        >
+          <SkillAuthoringSheet
+            environmentId={props.environmentId}
+            projectId={props.projectId}
+            cwd={props.cwd ?? undefined}
+            threadId={props.threadId ?? undefined}
+            machineLabel={props.machineLabel}
+            initialInstanceId={props.provider?.instanceId}
+            initialModel={props.model}
+            open={authoringOpen}
+            onOpenChange={setAuthoringOpen}
+          />
+        </FeatureSlot>
       ) : null}
     </>
   );
@@ -164,7 +181,7 @@ const retainedSkillSearch = new Map<string, string>();
 function ComposerSkillsPanel(
   props: ComposerSkillsPopoverProps & {
     onCreate: () => void;
-    onSnapshot: (snapshot: ProjectSkillsSnapshot) => void;
+    onSnapshot: (snapshot: ProjectSkillsSnapshot | null) => void;
   },
 ) {
   const tx = useTx();
@@ -194,12 +211,14 @@ function ComposerSkillsPanel(
         })
       : null,
   );
-  // The first Rescan switches the query key; keep the last answer while it scans.
-  const lastSnapshot = useRef(query.data);
-  if (query.data) lastSnapshot.current = query.data;
-  const snapshot = query.data ?? lastSnapshot.current;
+  const [awaitingSince, setAwaitingSince] = useState<number | null>(null);
+  const { snapshot, snapshotPending, awaitingServer } = composerInventoryRead(
+    query,
+    awaitingSince,
+    props.projectId !== null,
+  );
   useEffect(() => {
-    if (snapshot) props.onSnapshot(snapshot);
+    props.onSnapshot(snapshot ?? null);
   }, [snapshot, props.onSnapshot]);
   const catalog = useMemo(
     () => composerSkillCatalog(props.skills, props.provider?.instanceId ?? null, snapshot ?? null),
@@ -233,16 +252,15 @@ function ComposerSkillsPanel(
   const [refreshing, setRefreshing] = useState(false);
   // A repeat Rescan revalidates a key that already has data, which the query
   // may not report as pending; stay busy until an answer newer than the click.
-  const [awaitingSince, setAwaitingSince] = useState<number | null>(null);
-  const awaitingServer =
-    awaitingSince !== null && query.error === null && query.dataUpdatedAt < awaitingSince;
+  useEffect(() => {
+    if (query.isFailure) setAwaitingSince(null);
+  }, [query.isFailure]);
   const failureReason = composerSkillsFailureReason(query.failure);
 
   const instanceId = props.provider?.instanceId ?? null;
   const agent = props.provider?.displayName ?? "Agent";
   const uses = props.uses ?? EMPTY_USES;
-  // No project, or a failed read: the inventory will not answer, so nothing is "checking".
-  const snapshotPending = props.projectId !== null && query.error === null;
+
   // Search every skill first; the page is cut from what matched.
   const allGroups = useMemo(
     () =>
@@ -301,7 +319,7 @@ function ComposerSkillsPanel(
     machine: props.machineLabel.trim() || null,
     cwd: props.cwd,
   });
-  const showSearch = props.skills.length > COMPOSER_SKILLS_SEARCH_THRESHOLD;
+  const showSearch = search.length > 0 || catalog.length > COMPOSER_SKILLS_SEARCH_THRESHOLD;
   const empty = groups.length === 0;
   const total = catalog.length;
   const enabled = catalog.filter((skill) => skill.enabled).length;
@@ -310,15 +328,21 @@ function ComposerSkillsPanel(
     (sum, group) => sum + group.items.filter((item) => !item.missing).length,
     0,
   );
+  const workspaceSnapshot = props.provider?.snapshot.workspaceSnapshots?.find(
+    (entry) => entry.cwd === props.cwd,
+  );
   const sourceLine = composerSkillsSourceLine({
     agent,
     machine: props.machineLabel.trim() || null,
     listScope: composerSkillsListScope({
       skills: props.skills,
-      workspaceDiscovery: props.provider?.snapshot.workspaceSnapshots?.find(
-        (entry) => entry.cwd === props.cwd,
-      )?.skillsDiscovery,
+      workspaceDiscovery: workspaceSnapshot?.skillsDiscovery,
     }),
+  });
+  const untrustedNote = composerSkillsUntrustedNote({
+    agent,
+    workspace: workspaceSnapshot,
+    provider: props.provider?.snapshot,
   });
 
   return (
@@ -332,12 +356,20 @@ function ComposerSkillsPanel(
           {` · ${enabled} enabled${total > enabled ? ` · ${total - enabled} off` : ""}`}
           {usedCount > 0 ? ` · ${usedCount} used` : ""}
         </div>
-        {total > 0 ? (
+        {sourceLine ? (
           <div
             className="text-2xs text-muted-foreground text-pretty"
             data-testid="composer-skills-source"
           >
             {sourceLine}
+          </div>
+        ) : null}
+        {untrustedNote ? (
+          <div
+            className="text-2xs text-warning-foreground text-pretty"
+            data-testid="composer-skills-untrusted"
+          >
+            {untrustedNote}
           </div>
         ) : null}
       </div>

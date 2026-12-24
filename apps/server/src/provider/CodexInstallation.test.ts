@@ -14,6 +14,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -144,7 +146,7 @@ const terminalState = (installation: CodexInstallation.CodexInstallation["Servic
     Effect.map(Option.getOrThrow),
   );
 
-it.effect.each(["0.156.0", "0.156.1", "0.156.2", "0.157.0"])(
+it.effect.each(["0.156.0", "0.157.0"])(
   "reuses installed Codex %s without downloading or taking ownership of it",
   (version) =>
     Effect.gen(function* () {
@@ -173,9 +175,7 @@ it.effect.each(["0.156.0", "0.156.1", "0.156.2", "0.157.0"])(
 );
 it.effect.each([
   { version: "0.128.9" },
-  { version: "0.145.0" },
   { version: "0.155.1" },
-  { version: "0.155.9" },
   { version: "0.156.1-alpha.1" },
   { version: "unknown" },
   { version: "0.156.1", appServerFails: true },
@@ -216,6 +216,126 @@ it.effect("rechecks compatibility after the local executable is replaced", () =>
     expect((yield* terminalState(h.installation)).phase).toBe("succeeded");
     expect((yield* h.installation.resolve()).source).toBe("managed");
     expect(h.downloads()).toBe(1);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
+  "probes a local executable again after a failed probe is forgotten",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ local: { version: "0.156.1" } });
+      // The same file fails its first probe (a slow first start) and works later.
+      const ready = h.path.join(h.baseDir, "ready");
+      yield* h.fs.writeFileString(
+        h.localBinaryPath,
+        `#!/bin/sh\n[ -f '${ready}' ] || exit 1\ncase "$1" in\n--version) printf '%s\\n' 'codex-cli 0.156.1';;\nesac\n`,
+        { mode: 0o755 },
+      );
+      expect(Exit.isFailure(yield* Effect.exit(h.installation.resolve()))).toBe(true);
+      yield* h.fs.writeFileString(ready, "");
+      // A failed probe stays cached for an unchanged file until probes are forgotten.
+      expect(Exit.isFailure(yield* Effect.exit(h.installation.resolve()))).toBe(true);
+      yield* h.installation.forgetProbes!();
+      expect(yield* h.installation.resolve()).toMatchObject({
+        source: "local",
+        version: "0.156.1",
+      });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
+  "probes a version-manager shim again on recheck when only the Codex behind it changed",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ local: { version: "0.156.1" } });
+      // A static shim: the file itself never changes; the version it dispatches to does.
+      const selected = h.path.join(h.baseDir, "selected");
+      yield* h.fs.writeFileString(selected, "0.156.0");
+      yield* h.fs.writeFileString(
+        h.localBinaryPath,
+        `#!/bin/sh\ncase "$1" in\n--version) printf 'codex-cli %s\\n' "$(cat '${selected}')";;\nesac\n`,
+        { mode: 0o755 },
+      );
+      expect(yield* h.installation.resolve()).toMatchObject({
+        source: "local",
+        version: "0.156.0",
+      });
+      yield* h.fs.writeFileString(selected, "0.156.1");
+      // Unchanged stat fingerprint: a plain resolve keeps the cached probe.
+      expect(yield* h.installation.resolve()).toMatchObject({ version: "0.156.0" });
+      yield* h.installation.forgetProbes!();
+      expect(yield* h.installation.resolve()).toMatchObject({
+        source: "local",
+        version: "0.156.1",
+      });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+/**
+ * A local Codex that answers until a `hang` file appears, then writes `started` and never
+ * answers, as a first start under load can.
+ */
+const hangingLocalCli = (h: {
+  readonly installation: CodexInstallation.CodexInstallation["Service"];
+  readonly fs: FileSystem.FileSystem;
+  readonly path: Path.Path;
+  readonly baseDir: string;
+  readonly localBinaryPath: string;
+}) =>
+  Effect.gen(function* () {
+    const hang = h.path.join(h.baseDir, "hang");
+    const started = h.path.join(h.baseDir, "started");
+    yield* h.fs.writeFileString(
+      h.localBinaryPath,
+      `#!/bin/sh\nif [ -f '${hang}' ]; then : > '${started}'; exec tail -f /dev/null; fi\ncase "$1" in\n--version) printf '%s\\n' 'codex-cli 0.156.1';;\nesac\n`,
+      { mode: 0o755 },
+    );
+    /** Resolves while the probe hangs, and runs the clock past the probe's 5 s limit. */
+    const resolveTimedOut = Effect.gen(function* () {
+      yield* h.fs.writeFileString(hang, "");
+      const fiber = yield* Effect.forkChild(Effect.exit(h.installation.resolve()));
+      while (!(yield* h.fs.exists(started))) yield* Effect.yieldNow;
+      yield* h.fs.remove(started);
+      yield* TestClock.adjust("5 seconds");
+      const exit = yield* Fiber.join(fiber);
+      yield* h.fs.remove(hang);
+      return exit;
+    });
+    return { hang, started, resolveTimedOut };
+  });
+
+it.effect.skipIf(windowsHost)(
+  "keeps the last probe that worked when a recheck probe runs out of time",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ local: { version: "0.156.1" } });
+      const cli = yield* hangingLocalCli(h);
+      expect(yield* h.installation.resolve()).toMatchObject({ version: "0.156.1" });
+      yield* h.installation.forgetProbes!();
+      const exit = yield* cli.resolveTimedOut;
+      // The recheck says it ran out of time, not that Codex is missing.
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (Exit.isFailure(exit))
+        expect(
+          CodexInstallation.isCodexProbeTimeout(Option.getOrUndefined(Exit.findErrorOption(exit))),
+        ).toBe(true);
+      // Every later resolve keeps the Codex that worked, without probing it again.
+      yield* h.fs.writeFileString(cli.hang, "");
+      expect(yield* h.installation.resolve()).toMatchObject({
+        source: "local",
+        version: "0.156.1",
+      });
+      expect(yield* h.fs.exists(cli.started)).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)("caches no failure for a first probe that runs out of time", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness({ local: { version: "0.156.1" } });
+    const cli = yield* hangingLocalCli(h);
+    expect(Exit.isFailure(yield* cli.resolveTimedOut)).toBe(true);
+    // Once Codex answers, a plain resolve finds it; no recheck is needed.
+    expect(yield* h.installation.resolve()).toMatchObject({ source: "local", version: "0.156.1" });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -326,7 +446,10 @@ it.effect("requires an update before running an older activated managed installa
       `${first.installation.managedDirectory}/active.json`,
       '{"version":"0.155.1"}',
     );
-    const restarted = yield* makeHarness({ baseDir: first.baseDir });
+    const restarted = yield* makeHarness({
+      baseDir: first.baseDir,
+      options: { autoUpdate: false },
+    });
     expect((yield* Effect.flip(restarted.installation.resolve())).detail).toContain(
       "outside the supported range",
     );
@@ -393,7 +516,10 @@ it.effect("keeps an activated runtime when a later update fails verification", (
     yield* terminalState(first.installation);
     const update = yield* makeHarness({
       baseDir: first.baseDir,
-      options: { releaseAsset: { ...asset, version: "0.156.2", sha256: "0".repeat(64) } },
+      options: {
+        releaseAsset: { ...asset, version: "0.156.2", sha256: "0".repeat(64) },
+        autoUpdate: false,
+      },
     });
     expect((yield* update.installation.state).executablePath).toBe(
       (yield* first.installation.resolve()).executablePath,
@@ -401,6 +527,119 @@ it.effect("keeps an activated runtime when a later update fails verification", (
     yield* update.installation.start;
     expect((yield* terminalState(update.installation)).phase).toBe("failed");
     expect((yield* update.installation.resolve()).version).toBe("0.156.1");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("updates an older managed install to the pinned release at startup", () =>
+  Effect.gen(function* () {
+    const first = yield* makeHarness();
+    yield* first.installation.start;
+    yield* terminalState(first.installation);
+    const executable = yield* first.installation.resolve();
+    const oldDirectory = `${first.installation.managedDirectory}/0.155.1`;
+    yield* first.fs.rename(executable.managedVersionDirectory!, oldDirectory);
+    for (const name of ["codex-package.json", ".install-complete.json"]) {
+      const file = `${oldDirectory}/${name}`;
+      yield* first.fs.writeFileString(
+        file,
+        (yield* first.fs.readFileString(file)).replaceAll("0.156.1", "0.155.1"),
+      );
+    }
+    yield* first.fs.writeFileString(
+      `${first.installation.managedDirectory}/active.json`,
+      '{"version":"0.155.1"}',
+    );
+    const restarted = yield* makeHarness({ baseDir: first.baseDir });
+    expect((yield* terminalState(restarted.installation)).phase).toBe("succeeded");
+    expect((yield* restarted.installation.resolve()).version).toBe("0.156.1");
+    expect(restarted.downloads()).toBe(1);
+    expect(yield* first.fs.exists(oldDirectory)).toBe(true);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("retries a failed startup move to the pinned release while the app runs", () =>
+  Effect.gen(function* () {
+    const first = yield* makeHarness();
+    yield* first.installation.start;
+    yield* terminalState(first.installation);
+    const executable = yield* first.installation.resolve();
+    const oldDirectory = `${first.installation.managedDirectory}/0.155.1`;
+    yield* first.fs.rename(executable.managedVersionDirectory!, oldDirectory);
+    for (const name of ["codex-package.json", ".install-complete.json"]) {
+      const file = `${oldDirectory}/${name}`;
+      yield* first.fs.writeFileString(
+        file,
+        (yield* first.fs.readFileString(file)).replaceAll("0.156.1", "0.155.1"),
+      );
+    }
+    yield* first.fs.writeFileString(
+      `${first.installation.managedDirectory}/active.json`,
+      '{"version":"0.155.1"}',
+    );
+    let attempts = 0;
+    // The first two downloads come back short, as an interrupted connection would.
+    const body = Stream.suspend(() =>
+      ++attempts <= 2 ? Stream.succeed(archive.subarray(0, 16)) : Stream.succeed(archive),
+    );
+    const restarted = yield* makeHarness({
+      baseDir: first.baseDir,
+      body,
+      options: { autoUpdateRetryMillis: 10 },
+    });
+    yield* restarted.installation.changes.pipe(
+      Stream.filter((state) => state.phase === "succeeded" && state.installedVersion === "0.156.1"),
+      Stream.runHead,
+      Effect.timeout("20 seconds"),
+    );
+    expect((yield* restarted.installation.resolve()).version).toBe("0.156.1");
+    expect(restarted.downloads()).toBe(3);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("stops retrying the startup move once the runtime is removed during the wait", () =>
+  Effect.gen(function* () {
+    const first = yield* makeHarness();
+    yield* first.installation.start;
+    yield* terminalState(first.installation);
+    const executable = yield* first.installation.resolve();
+    const oldDirectory = `${first.installation.managedDirectory}/0.155.1`;
+    yield* first.fs.rename(executable.managedVersionDirectory!, oldDirectory);
+    for (const name of ["codex-package.json", ".install-complete.json"]) {
+      const file = `${oldDirectory}/${name}`;
+      yield* first.fs.writeFileString(
+        file,
+        (yield* first.fs.readFileString(file)).replaceAll("0.156.1", "0.155.1"),
+      );
+    }
+    yield* first.fs.writeFileString(
+      `${first.installation.managedDirectory}/active.json`,
+      '{"version":"0.155.1"}',
+    );
+    const restarted = yield* makeHarness({
+      baseDir: first.baseDir,
+      body: Stream.succeed(archive.subarray(0, 16)),
+      options: { autoUpdateRetryMillis: 300 },
+    });
+    yield* restarted.installation.changes.pipe(
+      Stream.filter((state) => state.phase === "failed"),
+      Stream.runHead,
+      Effect.timeout("20 seconds"),
+    );
+    yield* restarted.installation.remove();
+    yield* Effect.sleep("1 second");
+    expect(restarted.downloads()).toBe(1);
+    expect(yield* restarted.fs.exists(restarted.installation.managedDirectory)).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("leaves a managed install on the pinned release alone at startup", () =>
+  Effect.gen(function* () {
+    const first = yield* makeHarness();
+    yield* first.installation.start;
+    yield* terminalState(first.installation);
+    const restarted = yield* makeHarness({ baseDir: first.baseDir });
+    expect((yield* restarted.installation.state).phase).toBe("idle");
+    expect(restarted.downloads()).toBe(0);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

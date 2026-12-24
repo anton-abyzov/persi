@@ -151,6 +151,77 @@ DECLARED = {
          "definition_hash TEXT NOT NULL )"),
         ('index', 'sqlite_autoindex_scheduled_task_copy_definitions_1', 'scheduled_task_copy_definitions', None),
     )),
+    # 079_ProjectMemoryStats.ts
+    79: ('ProjectMemoryStats', (
+        ('table', 'project_memory_stats', 'project_memory_stats',
+         "CREATE TABLE project_memory_stats ( project_id TEXT NOT NULL, name TEXT NOT NULL, "
+         "read_count INTEGER NOT NULL DEFAULT 0, last_read_at TEXT NOT NULL, "
+         "PRIMARY KEY (project_id, name) ) STRICT"),
+        ('index', 'sqlite_autoindex_project_memory_stats_1', 'project_memory_stats', None),
+        ('table', 'project_memory_dream', 'project_memory_dream',
+         "CREATE TABLE project_memory_dream ( project_id TEXT PRIMARY KEY, "
+         "set_up_at TEXT NOT NULL ) STRICT"),
+        ('index', 'sqlite_autoindex_project_memory_dream_1', 'project_memory_dream', None),
+    )),
+    # 080_ReportBlockerVerdict.ts
+    80: ('ReportBlockerVerdict', (
+        ('table', 'orchestration_v2_projection_blocker_verdicts', 'orchestration_v2_projection_blocker_verdicts',
+         "CREATE TABLE orchestration_v2_projection_blocker_verdicts ( message_id TEXT PRIMARY KEY, "
+         "thread_id TEXT NOT NULL, created_at TEXT NOT NULL, verdict TEXT NOT NULL )"),
+        ('index', 'sqlite_autoindex_orchestration_v2_projection_blocker_verdicts_1', 'orchestration_v2_projection_blocker_verdicts', None),
+        ('index', 'orchestration_v2_projection_blocker_verdicts_thread_idx', 'orchestration_v2_projection_blocker_verdicts',
+         "CREATE INDEX orchestration_v2_projection_blocker_verdicts_thread_idx ON "
+         "orchestration_v2_projection_blocker_verdicts (thread_id, created_at DESC, message_id DESC)"),
+    )),
+    # 081_ShellThreadArchiveIndexes.ts
+    81: ('ShellThreadArchiveIndexes', (
+        ('index', 'orchestration_v2_projection_threads_live_updated_idx', 'orchestration_v2_projection_threads',
+         "CREATE INDEX orchestration_v2_projection_threads_live_updated_idx ON "
+         "orchestration_v2_projection_threads(updated_at ASC, thread_id ASC) WHERE deleted_at IS NULL"),
+        ('index', 'orchestration_v2_projection_threads_active_updated_idx', 'orchestration_v2_projection_threads',
+         "CREATE INDEX orchestration_v2_projection_threads_active_updated_idx ON "
+         "orchestration_v2_projection_threads(updated_at ASC, thread_id ASC) WHERE deleted_at IS NULL AND archived_at IS NULL"),
+        ('index', 'orchestration_v2_projection_threads_archived_updated_idx', 'orchestration_v2_projection_threads',
+         "CREATE INDEX orchestration_v2_projection_threads_archived_updated_idx ON "
+         "orchestration_v2_projection_threads(updated_at ASC, thread_id ASC) WHERE deleted_at IS NULL AND archived_at IS NOT NULL"),
+    )),
+    82: ('ShareGrantsAndEvents', (
+        ('table', 'share_grants', 'share_grants',
+         "CREATE TABLE share_grants ( grant_id TEXT PRIMARY KEY NOT NULL, bundle_id TEXT NOT NULL, root_hash "
+         "TEXT NOT NULL, channel TEXT NOT NULL, permission TEXT NOT NULL, principal_ref TEXT, created_at "
+         "INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER, expired_at INTEGER, "
+         "passcode_hash TEXT, deleted_at INTEGER )"),
+        ('index', 'sqlite_autoindex_share_grants_1', 'share_grants', None),
+        ('index', 'share_grants_bundle', 'share_grants',
+         "CREATE INDEX share_grants_bundle ON share_grants(bundle_id)"),
+        ('table', 'share_events', 'share_events',
+         "CREATE TABLE share_events ( id INTEGER PRIMARY KEY, bundle_id TEXT, grant_id TEXT, kind TEXT NOT "
+         "NULL, at INTEGER NOT NULL, client_key TEXT, outcome TEXT, toggle_source TEXT )"),
+        ('index', 'share_events_bundle', 'share_events',
+         "CREATE INDEX share_events_bundle ON share_events(bundle_id, id)"),
+        ('index', 'share_events_grant', 'share_events',
+         "CREATE INDEX share_events_grant ON share_events(grant_id, id)"),
+        ('index', 'share_events_deleted', 'share_events',
+         "CREATE INDEX share_events_deleted ON share_events(at) WHERE kind = 'deleted'"),
+        ('index', 'share_events_toggle', 'share_events',
+         "CREATE INDEX share_events_toggle ON share_events(id) WHERE kind='web_links_toggled'"),
+        ('index', 'share_events_eviction', 'share_events',
+         "CREATE INDEX share_events_eviction ON share_events( (kind NOT IN "
+         "('first_opened','refused','passcode_failed','passcode_locked')), at, id )"),
+        ('table', 'share_access_rollup', 'share_access_rollup',
+         "CREATE TABLE share_access_rollup ( grant_id TEXT NOT NULL, client_key TEXT NOT NULL, hour INTEGER "
+         "NOT NULL, bundle_id TEXT NOT NULL, opens INTEGER NOT NULL, files INTEGER NOT NULL, zip_starts "
+         "INTEGER NOT NULL, bytes_sent INTEGER NOT NULL, last_opened_at INTEGER, deleted_at INTEGER, PRIMARY KEY (grant_id, "
+         "client_key, hour, bundle_id) )"),
+        ('index', 'sqlite_autoindex_share_access_rollup_1', 'share_access_rollup', None),
+        ('index', 'share_rollup_bundle', 'share_access_rollup',
+         "CREATE INDEX share_rollup_bundle ON share_access_rollup(bundle_id, hour)"),
+        ('table', 'share_link_misses', 'share_link_misses',
+         "CREATE TABLE share_link_misses ( grant_id TEXT NOT NULL, client_key TEXT NOT NULL, window_start "
+         "INTEGER NOT NULL, failures INTEGER NOT NULL, blocked_until INTEGER NOT NULL, PRIMARY KEY "
+         "(grant_id, client_key) )"),
+        ('index', 'sqlite_autoindex_share_link_misses_1', 'share_link_misses', None),
+    )),
 }
 
 # Server migrations the page proof refuses (a rebuild, alter, drop or rename): an update that runs
@@ -161,6 +232,9 @@ DECLARED = {
 FULL_READ = {
     # 069_AuthSessionProofKeyThumbprint.ts: alters auth_sessions (a widening the full read accepts).
     69: 'AuthSessionProofKeyThumbprint',
+    # 078_ProjectWorkspaceRootOptional.ts: makes projection_projects.workspace_root nullable
+    # (add a column, copy, drop the old one, rename) and replaces its index with a partial one.
+    78: 'ProjectWorkspaceRootOptional',
 }
 FIRST_TRACKED = 68
 
@@ -204,6 +278,15 @@ REBUILT = {
 _SESSION_ROW = {'subject': 'owner', 'scopes': 'operate', 'method': 'browser-session-cookie',
                 'issued_at': '2026-10-21T00:00:00Z', 'expires_at': '2026-12-30T00:00:00Z'}
 FIXTURES = {
+    78: {'projection_projects': tuple({'project_id': 'fixture-project-%02d' % index,
+                                       'title': 'Fixture %d' % index,
+                                       'workspace_root': '/fixtures/project-%02d' % index,
+                                       'scripts_json': '[]',
+                                       'created_at': '2026-11-%02dT10:00:00Z' % (1 + index),
+                                       'updated_at': '2026-11-%02dT11:00:00Z' % (1 + index),
+                                       'deleted_at': '2026-11-30T00:00:00Z' if index % 4 == 0 else None,
+                                       'auto_pull': index % 2}
+                                      for index in range(12))},
     69: {'auth_sessions': tuple(dict(_SESSION_ROW, session_id='fixture-session-%d' % index,
                                      last_connected_at=None if index % 3 == 0 else '2026-10-22T13:%02d:00Z' % index,
                                      revoked_at='2026-10-23T00:00:00Z' if index % 4 == 0 else None)

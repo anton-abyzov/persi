@@ -9,7 +9,6 @@
  *
  * @module storageCleanup
  */
-import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type {
   ProjectId,
@@ -18,8 +17,10 @@ import type {
   StorageCleanupPlan,
   StorageCleanupPlanItem,
   StorageCleanupRunResult,
+  StorageReclaim,
+  StorageReclaimRunInput,
+  StorageReclaimRunResult,
   TerminalSummary,
-  WorktreeCleanupRules,
 } from "@specweave-studio/contracts";
 import { resolveWorktreeCleanup } from "@specweave-studio/shared/projectSettings";
 import { makeDrainableWorker } from "@specweave-studio/shared/DrainableWorker";
@@ -43,9 +44,12 @@ import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import { livePathsOrFail, otherHomeUses, readOtherHomesLivePaths } from "./accountLivePaths.ts";
+import { makeLivePathsPublisher, publishesLivePathsAfter } from "./accountLivePublisher.ts";
 import * as ServerConfig from "./config.ts";
 import { elapsedMs, olderThan } from "./failClosedAge.ts";
 import * as GitManager from "./git/GitManager.ts";
+import { BackupRetention } from "./homeUsage/backupRetention.ts";
 import { makeHomeUsageGuard } from "./homeUsage/guard.ts";
 import { listProcessCwds } from "./homeUsage/processCwds.ts";
 import {
@@ -54,7 +58,9 @@ import {
   cloneSweepLivePaths,
   cloneSweepRoots,
   decideDependencyPrune,
+  excludedCloneSweepRoots,
   ghMergedPullRequest,
+  isSafeManagedWorktreeRoot,
   planCloneSweep,
   pruneDependencies,
   registeredRepositories,
@@ -74,43 +80,64 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
-import {
-  findStaleGitPacks,
-  removeStaleGitPacks,
-  SWEEP_STALE_PACK_MS,
-  verificationCopyGitDirs,
-} from "./staleGitPacks.ts";
+import { SWEEP_STALE_PACK_MS } from "./staleGitPacks.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import {
   dependencyInstallPaths,
   linkedWorktreeGitDir,
   newestReflogEntryMs,
-  onlyDependencyIgnores,
   onlyRebuildableUntracked,
-  ORPHAN_SWEEP_INTERVAL_MS,
   ORPHAN_MERGED_IDLE_MS,
   orphanDependenciesPrunable,
   orphanWorktreeRemovable,
 } from "./orphanWorktrees.ts";
+import { onlyRebuildableIgnoresWithSnapshot, type TreeStatEntry } from "./worktreeCleanupWalks.ts";
+import {
+  evidenceStamp,
+  pruneStagedDependencyInstalls,
+  retireOrphanWorktree,
+} from "./worktreeCleanupRemoval.ts";
 import {
   isFilesystemRoot,
   legacyStudioPathAlias,
+  managedWorktreesDirectories,
   resolveWorktreesDirectory,
 } from "./worktreesDirectory.ts";
+import { machineHeavyCheckPaths } from "./cli/checks.ts";
+import { machineHandoffWorktreeParent } from "./fleet/MachineHandoffStore.ts";
+import {
+  collectInterruptedDownloads,
+  findAnotherInstanceDatabaseSync,
+  planVerificationCopyDependencyPrunes,
+  pruneVerificationCopyDependencies,
+  sweepInterruptedDownloads,
+} from "./verifyDependencyPrune.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import { hiddenTrackedChangeReason, nestedRepositoryReason } from "./worktreeHiddenWork.ts";
 import { anyWorktreePolicy, makeWorktreeCleanupSweep } from "./worktreeCleanupSweep.ts";
 import { removableLogFile } from "./storageLogRetention.ts";
+import { makeStorageReclaim } from "./storageReclaim.ts";
 import {
   LowDiskBackoff,
   MERGED_PULL_REQUESTS_REMEMBERED,
   MergedPullRequests,
+  sameProjectWorktreePolicies,
   SweepScope,
   sweepThreadAfterEvent,
+  worktreeRulesOn,
 } from "./storageCleanupTriggers.ts";
 
+import {
+  decodeStorageCleanupState,
+  encodeStorageCleanupState,
+  MERGED_CLONE_SWEEP_INTERVAL_MS,
+  orphanSweepDue,
+  STORAGE_CLEANUP_STATE_FILE,
+} from "./storageCleanupState.ts";
+
 export { MERGED_PULL_REQUESTS_REMEMBERED, MergedPullRequests };
+export { MERGED_CLONE_SWEEP_INTERVAL_MS, orphanSweepDue, STORAGE_CLEANUP_STATE_FILE };
 
 const DAY_MS = 86_400_000;
 
@@ -130,45 +157,6 @@ export const STARTUP_SWEEP_DELAY_MS = 5 * 60_000;
  */
 export const EVENT_SWEEP_INTERVAL_MS = 2 * 60_000;
 
-/**
- * `storage-cleanup.json` in the state folder: when the orphan-worktree sweep
- * last ran, so a restart does not run it again within the hour.
- */
-export const STORAGE_CLEANUP_STATE_FILE = "storage-cleanup.json";
-/** A recorded sweep further ahead than this is a clock that moved back: sweep anyway. */
-const ORPHAN_SWEEP_FUTURE_SKEW_MS = 60_000;
-
-const StorageCleanupState = Schema.Struct({
-  schemaVersion: Schema.Literal(1),
-  /** When the orphan-worktree sweep last started. */
-  orphanSweepAt: Schema.String,
-});
-const decodeStorageCleanupState = Schema.decodeUnknownOption(
-  Schema.fromJsonString(StorageCleanupState),
-);
-const encodeStorageCleanupState = Schema.encodeSync(Schema.fromJsonString(StorageCleanupState));
-
-/** The merged-clone sweep runs at most this often. */
-export const MERGED_CLONE_SWEEP_INTERVAL_MS = 3_600_000;
-
-/** Whether the orphan sweep may run at `now`, given when it last started (null: never). */
-export function orphanSweepDue(lastSweepAt: number | null, now: number): boolean {
-  if (lastSweepAt === null || !Number.isFinite(lastSweepAt)) return true;
-  if (lastSweepAt > now + ORPHAN_SWEEP_FUTURE_SKEW_MS) return true;
-  return now - lastSweepAt >= ORPHAN_SWEEP_INTERVAL_MS;
-}
-
-const worktreeCleanupEnabled = (rules: WorktreeCleanupRules) =>
-  rules.worktreeAfterDays !== null ||
-  rules.worktreeOnMerge ||
-  rules.worktreeOnDelete ||
-  rules.worktreeUnchanged;
-
-/** Whether any switched-on rule can remove a chat's worktree, so a sweep has that work to do. */
-const worktreeRulesOn = (settings: ServerSettings) =>
-  settings.storageCleanup.removeResolvedWorktrees ||
-  anyWorktreePolicy(settings, worktreeCleanupEnabled);
-
 /** A folder or leftover file a sweep removed, with its size outside dependency installs. */
 interface RemovedItem {
   readonly path: string;
@@ -182,21 +170,9 @@ interface RemovedItem {
 type SweepRequest =
   | { readonly kind: "scheduled" }
   | { readonly kind: "now"; readonly done: Deferred.Deferred<ReadonlyArray<RemovedItem>> }
-  | { readonly kind: "plan"; readonly done: Deferred.Deferred<StorageCleanupPlan> };
-
-function sameProjectWorktreePolicies(left: ServerSettings, right: ServerSettings): boolean {
-  return [
-    ...new Set([
-      ...Object.keys(left.projectSettingsOverrides),
-      ...Object.keys(right.projectSettingsOverrides),
-    ]),
-  ].every((projectId) =>
-    Equal.equals(
-      left.projectSettingsOverrides[projectId as ProjectId]?.worktreeCleanup,
-      right.projectSettingsOverrides[projectId as ProjectId]?.worktreeCleanup,
-    ),
-  );
-}
+  | { readonly kind: "plan"; readonly done: Deferred.Deferred<StorageCleanupPlan> }
+  /** A Reclaim check or run (storageReclaim.ts): it answers its own caller. */
+  | { readonly kind: "job"; readonly run: Effect.Effect<void> };
 
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -265,7 +241,7 @@ export const make = Effect.gen(function* () {
   ) {
     const reason = yield* hiddenWorkReason(worktreePath, options);
     if (reason === null) return false;
-    yield* Effect.logDebug("storage cleanup kept worktree", { worktreePath, reason });
+    yield* Effect.logInfo("storage cleanup kept worktree", { worktreePath, reason });
     return true;
   });
 
@@ -294,7 +270,44 @@ export const make = Effect.gen(function* () {
         maxOutputBytes: 64 * 1024,
       })
       .pipe(
-        Effect.map((result) => !result.stdoutTruncated && onlyDependencyIgnores(result.stdout)),
+        Effect.flatMap(
+          (
+            result,
+          ): Effect.Effect<{
+            readonly state: "none" | "rebuildable" | "blocked";
+            readonly snapshot: ReadonlyArray<TreeStatEntry> | null;
+            readonly rawOutput: string;
+          }> =>
+            result.stdoutTruncated
+              ? Effect.succeed({ state: "blocked", snapshot: null, rawOutput: "" })
+              : Effect.promise((signal) =>
+                  onlyRebuildableIgnoresWithSnapshot(cwd, result.stdout, undefined, signal)
+                    .then((snapshot) =>
+                      snapshot === null
+                        ? { state: "blocked" as const, snapshot: null, rawOutput: result.stdout }
+                        : {
+                            state:
+                              result.stdout === "" ? ("none" as const) : ("rebuildable" as const),
+                            snapshot,
+                            rawOutput: result.stdout,
+                          },
+                    )
+                    .catch(() => ({
+                      state: "blocked" as const,
+                      snapshot: null,
+                      rawOutput: result.stdout,
+                    })),
+                ).pipe(
+                  Effect.timeoutOption(Duration.seconds(30)),
+                  Effect.map((option) =>
+                    Option.getOrElse(option, () => ({
+                      state: "blocked" as const,
+                      snapshot: null,
+                      rawOutput: result.stdout,
+                    })),
+                  ),
+                ),
+        ),
       );
 
   // Null when the listing is too long to trust.
@@ -350,20 +363,24 @@ export const make = Effect.gen(function* () {
     return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY;
   });
 
-  // Any owner keeps an orphan candidate: a thread in any state, session or live
-  // terminal using the folder, inside it or around it, or a project rooted in it.
-  const orphanOwned = Effect.fn("StorageCleanup.orphanOwned")(function* (worktreePath: string) {
-    const bindings = yield* readBindings;
-    // Every stored thread, deleted ones included even after their cleanup
-    // settled: worktreeOnDelete decides those folders, never this sweep. Read
-    // without decoding, so a payload of another shape still keeps its folder.
-    const recorded = yield* sql<{ worktreePath: unknown }>`
+  // Any owner keeps an orphan candidate: a thread in any state, session or live terminal using
+  // the folder, in or around it, a project rooted in it, or another Persi account's home (2005).
+  // Every stored thread, deleted ones included even after their cleanup settled: worktreeOnDelete
+  // decides those folders, never this sweep. Undecoded, so a payload of another shape still counts.
+  const storedWorktrees = Effect.suspend(
+    () => sql<{ worktreePath: unknown }>`
       SELECT json_extract(payload_json, '$.worktreePath') AS "worktreePath"
       FROM orchestration_v2_projection_threads
       WHERE json_extract(payload_json, '$.worktreePath') IS NOT NULL
-    `;
+    `,
+  );
+  const orphanOwned = Effect.fn("StorageCleanup.orphanOwned")(function* (worktreePath: string) {
+    const others = yield* otherHomes;
+    const bindings = yield* readBindings;
+    const recorded = yield* storedWorktrees;
     return yield* Effect.gen(function* () {
       const spellings = yield* pathSpellings(worktreePath);
+      if (spellings.some((each) => otherHomeUses(others, each, casesFoldOn(platform)))) return true;
       for (const row of recorded) {
         if (typeof row.worktreePath !== "string") continue;
         for (const spelling of yield* pathSpellings(row.worktreePath))
@@ -433,8 +450,8 @@ export const make = Effect.gen(function* () {
     return newest;
   });
 
-  // Worktrees agents made without a thread, under the managed worktree folders
-  // and Scratch: direct children, or one level down in a per-project folder.
+  // Worktrees agents made without a thread, under the managed worktree folders,
+  // Scratch and received handoffs: direct children, or one level down.
   const orphanWorktreeCandidates = Effect.fn("StorageCleanup.orphanWorktreeCandidates")(function* (
     roots: ReadonlyArray<string>,
   ) {
@@ -444,6 +461,8 @@ export const make = Effect.gen(function* () {
       depth: number,
     ): Effect.fn.Return<void, PlatformError> {
       for (const name of yield* fs.readDirectory(directory)) {
+        // Leave retiring set-aside folders alone so another sweep never touches them.
+        if (/^\..+\.retiring-\d{8}-\d{6}$/.test(name)) continue;
         const target = path.join(directory, name);
         const stat = yield* fs.stat(target).pipe(Effect.option);
         if (Option.isNone(stat) || stat.value.type !== "Directory") continue;
@@ -472,7 +491,20 @@ export const make = Effect.gen(function* () {
   // Measures the app folder every few hours and runs scratch retention from
   // that walk; folders any owner uses are kept by the orphan sweep's own check.
   const diskSpace = yield* Effect.serviceOption(DiskSpaceMonitor.DiskSpaceMonitor);
+  const backupRetention = yield* Effect.serviceOption(BackupRetention);
   const platform = yield* HostProcessPlatform;
+  /** The database of another instance on this base dir (a dev server), or null. */
+  const anotherInstanceDatabase = Effect.sync(() => {
+    const r = findAnotherInstanceDatabaseSync(
+      config.baseDir,
+      config.stateDir,
+      casesFoldOn(platform),
+    );
+    return r.ok ? r.otherDb : r.reason;
+  });
+  const otherHomes = Effect.flatMap(Clock.currentTimeMillis, (at) =>
+    Effect.sync(() => readOtherHomesLivePaths(config.baseDir, at)),
+  );
   const homeUsage = yield* makeHomeUsageGuard({
     baseDir: config.baseDir,
     stateDir: config.stateDir,
@@ -486,6 +518,7 @@ export const make = Effect.gen(function* () {
       }),
     processCwds: listProcessCwds(platform),
     isOwned: orphanOwned,
+    anotherInstance: anotherInstanceDatabase,
     guardRemoval: withWorkspaceLease,
   });
 
@@ -520,21 +553,6 @@ export const make = Effect.gen(function* () {
       // Unrecorded, the next start sweeps again: slower, never unsafe.
       Effect.catch((error) => Effect.logWarning("storage cleanup state write failed", { error })),
     );
-  /** The database of another instance on this base dir (a dev server), or null. */
-  const anotherInstanceDatabase = Effect.gen(function* () {
-    for (const name of yield* fs
-      .readDirectory(config.baseDir)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))) {
-      if (path.join(config.baseDir, name) === path.resolve(config.stateDir)) continue;
-      const database = path.join(config.baseDir, name, "statev2.sqlite");
-      const found = yield* fs.stat(database).pipe(
-        Effect.map(() => true),
-        Effect.orElseSucceed(() => false),
-      );
-      if (found) return database;
-    }
-    return null;
-  });
   const cleanOrphanWorktrees = Effect.fn("StorageCleanup.cleanOrphanWorktrees")(function* (
     serverSettings: ServerSettings,
     now: number,
@@ -569,6 +587,8 @@ export const make = Effect.gen(function* () {
       legacyStudioPathAlias(config.worktreesDir, path),
       current,
       path.resolve(config.baseDir, "scratch"),
+      // A received handoff's checkout, once no project is rooted in it (1889).
+      machineHandoffWorktreeParent(path, config.stateDir),
     ]) {
       if (directory === null) continue;
       const root = yield* fs.exists(directory).pipe(
@@ -595,7 +615,7 @@ export const make = Effect.gen(function* () {
         if (yield* fs.exists(path.join(gitDir, "locked"))) return;
         // A folder that stays and has nothing left to prune needs no PR lookup.
         if (
-          (!(yield* ignoredOnlyDependencies(worktreePath)) ||
+          ((yield* ignoredOnlyDependencies(worktreePath)).state === "blocked" ||
             (yield* reflogOnlyCommits(worktreePath)) > 0) &&
           ((yield* dependencyInstalls(worktreePath))?.length ?? 0) === 0
         )
@@ -616,6 +636,8 @@ export const make = Effect.gen(function* () {
         // umbrella) must allow it; with none, the global rule decides.
         const projectIds: Array<ProjectId> = [];
         for (const project of projects) {
+          // A project with no folder is on no repository.
+          if (project.workspaceRoot === null) continue;
           const projectReal = yield* canonical(project.workspaceRoot);
           if (
             projectReal === mainReal ||
@@ -699,9 +721,9 @@ export const make = Effect.gen(function* () {
           return;
         if (!(yield* untrackedNone(worktreePath))) return;
         if (yield* keptForHiddenWork(worktreePath, { nestedRepositories: false })) return;
+        const ignoreResult = yield* ignoredOnlyDependencies(worktreePath);
         const keepFolder =
-          !(yield* ignoredOnlyDependencies(worktreePath)) ||
-          (yield* reflogOnlyCommits(worktreePath)) > 0;
+          ignoreResult.state === "blocked" || (yield* reflogOnlyCommits(worktreePath)) > 0;
         if (!allowed(yield* settingsService.getSettings)) return;
         // Owners last, right before removal: a thread, project, terminal or session
         // that moved in meanwhile keeps the folder.
@@ -709,22 +731,111 @@ export const make = Effect.gen(function* () {
         if (yield* fs.exists(path.join(gitDir, "locked"))) return;
         if (keepFolder) {
           if (!orphanDependenciesPrunable(facts)) return;
+          const realWorktree = yield* fs
+            .realPath(worktreePath)
+            .pipe(Effect.orElseSucceed(() => null));
+          if (realWorktree === null) return;
           const installs = (yield* dependencyInstalls(worktreePath)) ?? [];
-          for (const install of installs)
-            yield* fs.remove(path.join(worktreePath, install), { recursive: true, force: true });
-          if (installs.length > 0)
+          const pruned = yield* pruneStagedDependencyInstalls({
+            realMember: realWorktree,
+            installs,
+            fs,
+            path,
+            platform,
+            inside: (root, target) => pathWithin(path, root, target),
+            stillSafe: Effect.gen(function* () {
+              if (!allowed(yield* settingsService.getSettings)) return false;
+              if (yield* orphanOwned(worktreePath)) return false;
+              if (yield* fs.exists(path.join(gitDir, "locked"))) return false;
+              return !(yield* keptForHiddenWork(worktreePath, { nestedRepositories: false }));
+            }),
+          });
+          if (pruned > 0)
             yield* Effect.logInfo("storage cleanup removed a finished worktree's dependencies", {
               worktreePath,
               branch: status.branch,
             });
           return;
         }
-        yield* git.removeWorktree({
-          cwd: mainCheckout,
-          path: worktreePath,
-          force: false,
-          keepLeftBehind: true,
+        // Set aside with `git worktree move` before final holder and content checks
+        // so no process can race into the original path between verification and removal.
+        const stamp = evidenceStamp(DateTime.toEpochMillis(yield* DateTime.now));
+        const target = path.join(
+          path.dirname(worktreePath),
+          `.${path.basename(worktreePath)}.retiring-${stamp}`,
+        );
+        const removed = yield* retireOrphanWorktree({
+          git,
+          fs,
+          mainCheckout,
+          worktreePath,
+          target,
+          platform,
+          stillSafe: Effect.gen(function* () {
+            if (!allowed(yield* settingsService.getSettings)) return false;
+            if (yield* orphanOwned(worktreePath)) return false;
+            return !(yield* fs.exists(path.join(gitDir, "locked")));
+          }),
+          verifyMoved: (movedTarget) =>
+            Effect.gen(function* () {
+              const postMoveStatus = yield* git.statusDetailsLocal(movedTarget);
+              if (
+                !postMoveStatus.isRepo ||
+                postMoveStatus.hasWorkingTreeChanges ||
+                postMoveStatus.branch !== status.branch
+              )
+                return null;
+              if (
+                (yield* git.resolveCommit({ cwd: movedTarget, revision: "HEAD" })).commitSha !==
+                head.commitSha
+              )
+                return null;
+              if (!(yield* untrackedNone(movedTarget))) return null;
+              if (yield* keptForHiddenWork(movedTarget, { nestedRepositories: true })) return null;
+              if ((yield* reflogOnlyCommits(movedTarget)) > 0) return null;
+              const postMoveIgnores = yield* ignoredOnlyDependencies(movedTarget);
+              if (postMoveIgnores.state === "blocked" || postMoveIgnores.snapshot === null)
+                return null;
+              return {
+                snapshot: postMoveIgnores.snapshot,
+                requireVerifiedHolders:
+                  ignoreResult.state === "rebuildable" || postMoveIgnores.state === "rebuildable",
+                recheckGit: Effect.gen(function* () {
+                  const recheckStatus = yield* git.statusDetailsLocal(movedTarget);
+                  if (
+                    !recheckStatus.isRepo ||
+                    recheckStatus.hasWorkingTreeChanges ||
+                    recheckStatus.branch !== status.branch
+                  )
+                    return false;
+                  if (
+                    (yield* git.resolveCommit({ cwd: movedTarget, revision: "HEAD" })).commitSha !==
+                    head.commitSha
+                  )
+                    return false;
+                  if (!(yield* untrackedNone(movedTarget))) return false;
+                  const recheckIgnored = yield* git.execute({
+                    operation: "StorageCleanup.recheckIgnoredFiles",
+                    cwd: movedTarget,
+                    args: [
+                      "ls-files",
+                      "--others",
+                      "--ignored",
+                      "--exclude-standard",
+                      "--directory",
+                      "-z",
+                    ],
+                    maxOutputBytes: 64 * 1024,
+                  });
+                  return (
+                    !recheckIgnored.stdoutTruncated &&
+                    recheckIgnored.stdout === postMoveIgnores.rawOutput
+                  );
+                }),
+              };
+            }),
         });
+        if (!removed) return;
         yield* gitManager.invalidateStatus(mainCheckout);
         // The branch ref stays, so the work can be checked out again.
         yield* Effect.logInfo("storage cleanup removed orphan worktree", {
@@ -735,7 +846,7 @@ export const make = Effect.gen(function* () {
       }).pipe(
         (effect) => withWorkspaceLease(worktreePath, effect),
         Effect.catch((error) =>
-          Effect.logDebug("storage cleanup skipped orphan worktree", { worktreePath, error }),
+          Effect.logInfo("storage cleanup skipped orphan worktree", { worktreePath, error }),
         ),
       );
     }
@@ -784,15 +895,27 @@ export const make = Effect.gen(function* () {
    * lookup. Every clone is logged with what happened to it and why.
    */
   let lastMergedCloneSweepAt = Number.NEGATIVE_INFINITY;
+  const ownLivePaths = Effect.gen(function* () {
+    const bindings = yield* readBindings;
+    const terminalPaths = [...liveTerminals.values()]
+      .flatMap((entries) => [...entries.values()])
+      .filter((t) => t.status === "starting" || t.status === "running")
+      .map((t) => ({ paths: [path.resolve(t.cwd)], owner: `terminal of thread ${t.threadId}` }));
+    return { bindings, terminalPaths };
+  });
+  // What this home uses, for other accounts' sweeps of shared folders (2005).
+  const livePaths = yield* makeLivePathsPublisher(config.baseDir, ownLivePaths, storedWorktrees);
   const cleanMergedClones = Effect.fn("StorageCleanup.cleanMergedClones")(function* (
     serverSettings: ServerSettings,
     now: number,
   ) {
-    if (!serverSettings.storageCleanup.removeMergedClones) return;
     if (now - lastMergedCloneSweepAt < MERGED_CLONE_SWEEP_INTERVAL_MS) return;
+    yield* livePaths.publish;
+    if (!serverSettings.storageCleanup.removeMergedClones) return;
     lastMergedCloneSweepAt = now;
-    // As for orphan worktrees: another instance's threads are not in this database.
-    const otherInstance = yield* anotherInstanceDatabase;
+    // As for orphan worktrees: another instance's or account's threads are not in this database.
+    const others = yield* otherHomes;
+    const otherInstance = others.ok ? yield* anotherInstanceDatabase : others.reason;
     if (otherInstance !== null) {
       yield* Effect.logInfo("storage cleanup skipped merged clones: another instance", {
         database: otherInstance,
@@ -804,30 +927,48 @@ export const make = Effect.gen(function* () {
       readonly workspace_settings_json: string | null;
     }>(CLONE_SWEEP_PROJECTS_SQL);
     const registered = yield* Effect.promise(() => registeredRepositories(projects));
+    const excludeRoots = excludedCloneSweepRoots(config.baseDir);
+    const foldCase = casesFoldOn(platform);
+    const worktreeRoots = managedWorktreesDirectories(
+      serverSettings,
+      config.worktreesDir,
+      path,
+    ).filter((root) => isSafeManagedWorktreeRoot(root, config.baseDir, foldCase));
+    const canApply = Effect.gen(function* () {
+      if (!(yield* settingsService.getSettings).storageCleanup.removeMergedClones) return false;
+      if (!(yield* otherHomes).ok) return false;
+      return (yield* anotherInstanceDatabase) === null;
+    });
     const readContext = Effect.gen(function* () {
-      const bindings = yield* readBindings;
-      const terminalPaths = [...liveTerminals.values()]
-        .flatMap((entries) => [...entries.values()])
-        .filter((terminal) => terminal.status === "starting" || terminal.status === "running")
-        .map((terminal) => ({
-          paths: [path.resolve(terminal.cwd)],
-          owner: `terminal of thread ${terminal.threadId}`,
-        }));
+      const { bindings, terminalPaths } = yield* ownLivePaths;
+      const others = yield* livePathsOrFail(yield* otherHomes);
       return {
         registeredRemotes: registered.remotes,
         sourceTreeNames: registered.sourceTreeNames,
-        livePaths: [...cloneSweepLivePaths(bindings, registered.checkouts), ...terminalPaths],
+        livePaths: [
+          ...cloneSweepLivePaths(bindings, registered.checkouts),
+          ...terminalPaths,
+          ...others,
+        ],
         processCwds: yield* listProcessCwds(platform),
         now: yield* Clock.currentTimeMillis,
-        foldCase: casesFoldOn(platform),
+        foldCase,
+        excludeRoots,
+        worktreeRoots,
         mergedPullRequest: ghMergedPullRequest,
       } satisfies CloneSweepContext;
     });
     const context = yield* readContext;
     const decisions = yield* Effect.promise(() =>
-      planCloneSweep(cloneSweepRoots(config.baseDir, registered.projectRoots), context, {
-        sourceTreeNames: registered.sourceTreeNames,
-      }),
+      planCloneSweep(
+        cloneSweepRoots(config.baseDir, registered.projectRoots, worktreeRoots),
+        context,
+        {
+          sourceTreeNames: registered.sourceTreeNames,
+          worktreeRoots,
+          excludeRoots,
+        },
+      ),
     );
     for (const decision of decisions) {
       if (decision.action !== "remove") {
@@ -835,10 +976,9 @@ export const make = Effect.gen(function* () {
           path: decision.path,
           reason: decision.reason,
         });
-        // A copy that stays still loses its dependency installs once it sat unused for a day.
         const prune = yield* Effect.promise(() => decideDependencyPrune(decision, context));
         if (prune?.action !== "prune") continue;
-        if (!(yield* settingsService.getSettings).storageCleanup.removeMergedClones) return;
+        if (!(yield* canApply)) return;
         const current = yield* readContext;
         const pruned = yield* Effect.promise(() => pruneDependencies(decision, current));
         yield* Effect.logInfo(`merged clone sweep dependencies ${pruned.result}`, {
@@ -849,14 +989,63 @@ export const make = Effect.gen(function* () {
         });
         continue;
       }
-      // The setting and the owners are read again right before each removal.
-      if (!(yield* settingsService.getSettings).storageCleanup.removeMergedClones) return;
+      if (!(yield* canApply)) return;
       const fresh = yield* readContext;
       const removal = yield* Effect.promise(() => removeClone(decision, fresh));
       yield* Effect.logInfo(`merged clone sweep ${removal.result}`, {
         path: decision.path,
         reason: decision.reason,
         ...(removal.detail === undefined ? {} : { detail: removal.detail }),
+      });
+    }
+    const heavyCheckPaths = machineHeavyCheckPaths();
+    const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+    const verifyPrunes = yield* Effect.promise(() =>
+      planVerificationCopyDependencyPrunes(config.baseDir, {
+        livePaths: context.livePaths,
+        processCwds: context.processCwds,
+        now: context.now,
+        foldCase: context.foldCase,
+        heavyCheckPaths,
+      }),
+    );
+    for (const verifyPrune of verifyPrunes) {
+      if (verifyPrune.action !== "prune") {
+        yield* Effect.logInfo("verify copy dependency prune kept", {
+          path: verifyPrune.copy,
+          reason: verifyPrune.reason,
+        });
+        continue;
+      }
+      if (!(yield* canApply)) return;
+      const current = yield* readContext;
+      const pruned = yield* Effect.promise(() =>
+        pruneVerificationCopyDependencies(verifyPrune.copy, {
+          livePaths: current.livePaths,
+          processCwds: current.processCwds,
+          now: current.now,
+          foldCase: current.foldCase,
+          heavyCheckPaths,
+          refreshContext: () =>
+            runPromise(
+              Effect.gen(function* () {
+                if (!(yield* canApply))
+                  return { abortReason: "cleanup disabled or another instance active" };
+                const locked = yield* readContext;
+                return {
+                  livePaths: locked.livePaths,
+                  processCwds: locked.processCwds,
+                  now: locked.now,
+                };
+              }).pipe(Effect.catch((error) => Effect.succeed({ abortReason: error.message }))),
+            ),
+        }),
+      );
+      yield* Effect.logInfo(`verify copy dependencies ${pruned.result}`, {
+        path: verifyPrune.copy,
+        reason: verifyPrune.reason,
+        installs: pruned.removed.length,
+        ...(pruned.detail === undefined ? {} : { detail: pruned.detail }),
       });
     }
   });
@@ -871,58 +1060,30 @@ export const make = Effect.gen(function* () {
   /** Leftover download files in each checks copy (`<baseDir>/verify/*`), one item per copy. */
   const interruptedDownloads = (now: number) =>
     Effect.sync(() =>
-      verificationCopyGitDirs(config.baseDir).flatMap(
-        (gitDir): ReadonlyArray<StorageCleanupPlanItem> => {
-          const packs = findStaleGitPacks(gitDir, {
-            olderThanMs: SWEEP_STALE_PACK_MS,
-            nowMs: now,
-          });
-          if (packs.length === 0) return [];
-          return [
-            {
-              kind: "interrupted-downloads",
-              path: path.dirname(gitDir),
-              action: "remove",
-              reason: "interrupted-downloads",
-              detail: packs.length === 1 ? "1 leftover file" : `${packs.length} leftover files`,
-              bytes: packs.reduce((total, pack) => total + pack.bytes, 0),
-              threadId: null,
-              threadTitle: null,
-              threadCount: 0,
-            },
-          ];
-        },
+      collectInterruptedDownloads(config.baseDir, now, SWEEP_STALE_PACK_MS).map(
+        ({ copy, count, bytes }): StorageCleanupPlanItem => ({
+          kind: "interrupted-downloads",
+          path: copy,
+          action: "remove",
+          reason: "interrupted-downloads",
+          detail: count === 1 ? "1 leftover file" : `${count} leftover files`,
+          bytes,
+          threadId: null,
+          threadTitle: null,
+          threadCount: 0,
+        }),
       ),
     );
   /** Removes them; one item per checks copy, as the plan lists them, with the files' summed size. */
   const removeInterruptedDownloads = (now: number) =>
-    Effect.sync(() => {
-      let files = 0;
-      const removed = verificationCopyGitDirs(config.baseDir).flatMap(
-        (gitDir): ReadonlyArray<RemovedItem> => {
-          const packs = removeStaleGitPacks(gitDir, {
-            olderThanMs: SWEEP_STALE_PACK_MS,
-            nowMs: now,
-          }).removed;
-          if (packs.length === 0) return [];
-          files += packs.length;
-          return [
-            {
-              path: path.dirname(gitDir),
-              bytes: packs.reduce((total, pack) => total + pack.bytes, 0),
-            },
-          ];
-        },
-      );
-      return { removed, files };
-    }).pipe(
+    Effect.sync(() => sweepInterruptedDownloads(config.baseDir, now, SWEEP_STALE_PACK_MS)).pipe(
       Effect.tap(({ removed, files }) =>
         files === 0
           ? Effect.void
           : Effect.logInfo("storage cleanup removed leftover download files", {
               copies: removed.length,
               files,
-              bytes: removed.reduce((total, item) => total + (item.bytes ?? 0), 0),
+              bytes: removed.reduce((total, item) => total + item.bytes, 0),
             }),
       ),
       Effect.map(({ removed }) => removed),
@@ -935,7 +1096,7 @@ export const make = Effect.gen(function* () {
   /** A scheduled sweep is queued and has not started; later requests join it. */
   let sweepWaiting = false;
   const sweep = Effect.fn("StorageCleanup.sweep")(function* (
-    request: Exclude<SweepRequest, { readonly kind: "plan" }>,
+    request: Exclude<SweepRequest, { readonly kind: "plan" | "job" }>,
     removed: Array<RemovedItem>,
   ) {
     if (request.kind === "scheduled") sweepWaiting = false;
@@ -1004,6 +1165,8 @@ export const make = Effect.gen(function* () {
     yield* cleanFiles(config.logsDir, settings.logsAfterDays, now, true).pipe(
       Effect.catch((error) => Effect.logWarning("rotated log cleanup failed", { error })),
     );
+    // Old pre-update database copies, hourly (1767): logs what it removed and what it left.
+    if (Option.isSome(backupRetention)) yield* backupRetention.value.pruneWhenDue;
     // Last: it measures what the cleanups above left.
     yield* homeUsage
       .run(serverSettings, now)
@@ -1098,6 +1261,7 @@ export const make = Effect.gen(function* () {
   // One worker runs sweeps and plans in turn: a plan fetches default branches
   // and asks hosts, and beside a sweep the two would fetch the same refs.
   const worker = yield* makeDrainableWorker((request: SweepRequest) => {
+    if (request.kind === "job") return request.run;
     if (request.kind === "plan")
       return makePlan.pipe(
         Effect.flatMap((made) => Deferred.succeed(request.done, made)),
@@ -1114,6 +1278,16 @@ export const make = Effect.gen(function* () {
         request.kind === "now" ? Deferred.succeed(request.done, removed) : Effect.void,
       ),
     );
+  });
+  // Settings > Machines > Storage > Reclaim (1767): its checks and removals run on this worker too.
+  const reclaim = yield* makeStorageReclaim({
+    enqueue: (run) => worker.enqueue({ kind: "job", run }),
+    settings: settingsService.getSettings,
+    anotherInstance: anotherInstanceDatabase,
+    worktreeRulesOn,
+    worktreeSweep,
+    backups: backupRetention,
+    homeUsage,
   });
   /** Queues a sweep unless one is already waiting to start: requests collapse into it. */
   const enqueueSweep = Effect.suspend(() => {
@@ -1195,6 +1369,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     yield* forkParked(eventSweeps);
+    yield* forkParked(livePaths.run);
     yield* forkParked(
       Stream.runForEach(changes, (settings) => {
         if (
@@ -1209,10 +1384,10 @@ export const make = Effect.gen(function* () {
     );
     // Merges recorded before this start are old news; the first scheduled sweep
     // covers them. Unreadable, the set starts empty: at most one extra sweep.
-    const known = yield* readThreads().pipe(
-      Effect.map((read) => read.threads),
-      Effect.orElseSucceed(() => []),
-    );
+    // Restore just the links. Full worktree safety checks stay in the sweep.
+    const known = yield* projections
+      .getThreadsWithPullRequests(undefined, { includeArchived: true })
+      .pipe(Effect.orElseSucceed(() => []));
     for (const thread of known) mergedPullRequests.note(thread.id, thread.pullRequests ?? []);
     yield* forkParked(
       Stream.runForEach(events, (event) => {
@@ -1222,7 +1397,8 @@ export const make = Effect.gen(function* () {
           mergedPullRequests,
           worktreeRulesOn(lastSettings),
         );
-        return threadId === null ? Effect.void : requestEventSweep(threadId);
+        const publish = publishesLivePathsAfter(event) ? livePaths.request : Effect.void;
+        return threadId === null ? publish : Effect.andThen(publish, requestEventSweep(threadId));
       }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Storage cleanup event stream failed", { cause }),
@@ -1290,6 +1466,8 @@ export const make = Effect.gen(function* () {
     plan,
     /** Removes what the plan lists now, whatever the startup delay, and reports it. */
     cleanNow,
+    reclaim: reclaim.get,
+    runReclaim: reclaim.run,
   };
 });
 
@@ -1302,6 +1480,9 @@ export class StorageCleanupService extends Context.Service<
     readonly runOnce: Effect.Effect<void>;
     readonly plan: Effect.Effect<StorageCleanupPlan>;
     readonly cleanNow: Effect.Effect<StorageCleanupRunResult>;
+    /** Settings > Machines > Storage > Reclaim: held, safe and offered per category. Removes nothing. */
+    readonly reclaim: Effect.Effect<StorageReclaim>;
+    readonly runReclaim: (input: StorageReclaimRunInput) => Effect.Effect<StorageReclaimRunResult>;
   }
 >()("specweave-studio/storageCleanup/StorageCleanupService") {}
 

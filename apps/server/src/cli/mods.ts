@@ -44,7 +44,9 @@ const resolveModsPaths = Effect.fn(function* (explicitBaseDir: Option.Option<str
 });
 
 const modsListCommand = Command.make("list", { baseDir: baseDirFlag }).pipe(
-  Command.withDescription("List the mods installed on this machine and whether each runs."),
+  Command.withDescription(
+    "List local mods and bundled starters on this machine and whether each runs.",
+  ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -64,7 +66,9 @@ const modsListCommand = Command.make("list", { baseDir: baseDirFlag }).pipe(
       for (const mod of mods) {
         const version = mod.version === undefined ? "" : ` ${mod.version}`;
         const permissions = mod.permissions.length === 0 ? "none" : mod.permissions.join(", ");
-        yield* Console.log(`${mod.name}${version}: ${mod.status} (permissions: ${permissions})`);
+        yield* Console.log(
+          `${mod.name}${version}${mod.starter ? " (Persi starter)" : ""}: ${mod.status} (permissions: ${permissions})`,
+        );
         for (const problem of mod.problems) yield* Console.log(`  - ${problem}`);
       }
       yield* Console.log("");
@@ -77,9 +81,7 @@ const modsValidateCommand = Command.make("validate", {
     Argument.withDescription("Mod folder holding mod.json and its module."),
   ),
 }).pipe(
-  Command.withDescription(
-    "Check a mod folder the way SpecWithCode loads it, without installing it.",
-  ),
+  Command.withDescription("Check a mod folder the way Persi loads it, without installing it."),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -95,7 +97,7 @@ const modsValidateCommand = Command.make("validate", {
           `${mod.manifest?.name} ${mod.manifest?.version} is a loadable mod.`,
           `Permissions: ${permissions.length === 0 ? "none" : [...new Set(permissions)].join(", ")}`,
           `Content hash: ${mod.sha256}`,
-          "Copy the folder into the mods folder of a SpecWithCode home, then approve it in Settings > Mods.",
+          "Copy the folder into the mods folder of a Persi home, then approve it in Settings > Mods.",
           "",
         ].join("\n"),
       );
@@ -104,6 +106,6 @@ const modsValidateCommand = Command.make("validate", {
 );
 
 export const modsCommand = Command.make("mods").pipe(
-  Command.withDescription("Inspect SpecWithCode Mods and validate a mod folder."),
+  Command.withDescription("Inspect Persi Mods and validate a mod folder."),
   Command.withSubcommands([modsListCommand, modsValidateCommand]),
 );

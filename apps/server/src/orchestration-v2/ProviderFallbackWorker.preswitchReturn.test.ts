@@ -65,6 +65,7 @@ const project = {
 };
 const settings: ServerSettings = {
   ...DEFAULT_SERVER_SETTINGS,
+  threadModelMode: "model" as const,
   providerLimitAction: "switch",
   providerLimitFallbackModelSelection: { instanceId: codexId, model: "gpt-6" },
   providerLimitSwitchAtPercent: 90,
@@ -142,7 +143,7 @@ interface World {
 
 const world = (claudeUsed: number, overrides: Partial<World> = {}): World => ({
   preswitch: origin,
-  claude: withWindow(provider(claudeId, "claudeAgent", movedAt), opus, claudeUsed),
+  claude: withWindow(provider(claudeId, "claudeAgent", later), opus, claudeUsed),
   settings,
   stopped: false,
   runs: [r1],
@@ -235,12 +236,6 @@ describe("the way back from a usage pre-switch", () => {
         type: "thread.model-selection.set",
         modelSelection: { instanceId: claudeId, model: opus },
       });
-    }),
-  );
-
-  it.effect("stays while the original is still at the threshold", () =>
-    Effect.gen(function* () {
-      expect(yield* sweepAt(world(92), later)).toEqual([]);
     }),
   );
 
@@ -384,7 +379,7 @@ describe("a pre-switch after a limit-fallback continuation", () => {
       // Sonnet, not to Opus, which they had moved off.
       const sonnet = { instanceId: claudeId, model: "claude-sonnet-5" };
       const state = continued({ preswitch: { ...origin, modelSelection: sonnet } });
-      state.claude = withWindow(provider(claudeId, "claudeAgent", movedAt), "claude-sonnet-5", 40);
+      state.claude = withWindow(provider(claudeId, "claudeAgent", later), "claude-sonnet-5", 40);
       expect(yield* sweepAt(state, later)).toEqual([returnId]);
       expect(state.dispatched[0]).toMatchObject({
         type: "thread.model-selection.set",

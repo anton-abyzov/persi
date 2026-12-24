@@ -44,6 +44,7 @@ import * as ServiceUpdateClosedQuestions from "./serviceUpdate/ServiceUpdateClos
 import * as ServiceUpdateHold from "./serviceUpdate/ServiceUpdateHold.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
+import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -64,7 +65,9 @@ import {
   formatHeadlessServeOutput,
   formatHostForUrl,
   isWildcardHost,
+  formatServiceServeOutput,
   issueHeadlessServeAccessInfo,
+  resolveServeConnectionString,
 } from "./startupAccess.ts";
 
 export class ServerRuntimeStartupError extends Schema.TaggedError<ServerRuntimeStartupError>()(
@@ -159,16 +162,12 @@ export const makeCommandGate = Effect.gen(function* () {
 const recordStartupHeartbeat = Effect.gen(function* () {
   const analytics = yield* AnalyticsService.AnalyticsService;
   const projects = yield* ProjectService.ProjectService;
-  const threads = yield* ThreadManagement.ThreadManagementService;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
 
   const { threadCount, projectCount } = yield* Effect.all({
-    projects: projects.snapshot,
-    threads: threads.getShellSnapshot(),
+    projectCount: projects.snapshot.pipe(Effect.map((snapshot) => snapshot.projects.length)),
+    threadCount: projections.countThreads(),
   }).pipe(
-    Effect.map(({ projects: projectSnapshot, threads: shellSnapshot }) => ({
-      projectCount: projectSnapshot.projects.length,
-      threadCount: shellSnapshot.threads.length + shellSnapshot.archivedThreads.length,
-    })),
     Effect.catch((cause) =>
       Effect.logWarning("failed to gather V2 startup counts for telemetry", {
         cause,
@@ -271,7 +270,7 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
 const resolveStartupBrowserTarget = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-  const localUrl = `http://localhost:${serverConfig.port}`;
+  const localUrl = `http://127.0.0.1:${serverConfig.port}`;
   const bindUrl =
     serverConfig.host && !isWildcardHost(serverConfig.host)
       ? `http://${formatHostForUrl(serverConfig.host)}:${serverConfig.port}`
@@ -309,6 +308,46 @@ const runStartupPhase = <A, E, R>(phase: string, effect: Effect.Effect<A, E, R>)
     Effect.annotateSpans({ "startup.phase": phase }),
     Effect.withSpan(`server.startup.${phase}`),
   );
+
+/**
+ * What the server prints once it listens. Under the service launcher that
+ * output is the service log, a file another local user may read: no startup
+ * token and no pairing URL, and no startup credential is issued (1736 AC-10);
+ * `pair --owner` gives the owner a one-time link instead.
+ */
+export const presentStartupAccess = Effect.fn("presentStartupAccess")(function* (
+  managedByServiceLauncher: boolean,
+) {
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  if (managedByServiceLauncher) {
+    yield* runStartupPhase(
+      "service.output",
+      resolveServeConnectionString.pipe(
+        Effect.flatMap((connectionString) =>
+          Console.log(formatServiceServeOutput(connectionString)),
+        ),
+      ),
+    );
+  } else if (serverConfig.startupPresentation === "headless") {
+    yield* Effect.logDebug("startup phase: headless access info");
+    const accessInfo = yield* issueHeadlessServeAccessInfo();
+    yield* runStartupPhase("headless.output", Console.log(formatHeadlessServeOutput(accessInfo)));
+  } else {
+    yield* Effect.logDebug("startup phase: browser open check");
+    yield* runBrowserStartupAccess(
+      serverConfig,
+      Effect.gen(function* () {
+        const startupBrowserTarget = yield* resolveStartupBrowserTarget;
+        if (serverConfig.mode !== "desktop") {
+          yield* Effect.logInfo("Authentication required. Open Persi using the pairing URL.").pipe(
+            Effect.annotateLogs({ pairingUrl: startupBrowserTarget }),
+          );
+        }
+        yield* runStartupPhase("browser.open", maybeOpenBrowser(startupBrowserTarget));
+      }),
+    );
+  }
+});
 
 interface StartupOptions {
   readonly activate?: Effect.Effect<void>;
@@ -789,28 +828,7 @@ const make = (options?: StartupOptions) =>
             Effect.withSpan("server.startup.heartbeat.record"),
             Effect.ignoreCause({ log: true }),
           );
-          if (serverConfig.startupPresentation === "headless") {
-            yield* Effect.logDebug("startup phase: headless access info");
-            const accessInfo = yield* issueHeadlessServeAccessInfo();
-            yield* runStartupPhase(
-              "headless.output",
-              Console.log(formatHeadlessServeOutput(accessInfo)),
-            );
-          } else {
-            yield* Effect.logDebug("startup phase: browser open check");
-            yield* runBrowserStartupAccess(
-              serverConfig,
-              Effect.gen(function* () {
-                const startupBrowserTarget = yield* resolveStartupBrowserTarget;
-                if (serverConfig.mode !== "desktop") {
-                  yield* Effect.logInfo(
-                    "Authentication required. Open SpecWithCode using the pairing URL.",
-                  ).pipe(Effect.annotateLogs({ pairingUrl: startupBrowserTarget }));
-                }
-                yield* runStartupPhase("browser.open", maybeOpenBrowser(startupBrowserTarget));
-              }),
-            );
-          }
+          yield* presentStartupAccess(launcher.managed);
         }),
       );
 

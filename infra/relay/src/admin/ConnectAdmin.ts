@@ -5,6 +5,7 @@
 import { RelayApi } from "@specweave-studio/contracts/relay";
 import {
   RELAY_ADMIN_ACCOUNTS_PAGE_SIZE,
+  parseRelayAdminAccountsFilter,
   type RelayAdminAccount,
   RelayAdminAccountNotFoundError,
   RelayAdminAuth,
@@ -21,6 +22,9 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import { hasVerification } from "@specweave-studio/shared/connectVerification";
+import * as Option from "effect/Option";
+import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as PhoneRemovals from "../agentActivity/PhoneRemovals.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
@@ -31,7 +35,7 @@ import {
 } from "../http/ClerkBearer.ts";
 import { currentTraceId } from "../http/mapErrorTags.ts";
 import * as PhoneRemovalApi from "../http/PhoneRemovalApi.ts";
-import { readHttpAuthorizationCredential } from "../http/requestCredentials.ts";
+import { readHttpAuthorizationCredential, requireDpopProof } from "../http/requestCredentials.ts";
 import * as AdminIdentities from "./AdminIdentities.ts";
 import * as AdminSignUps from "./AdminSignUps.ts";
 import * as ConnectAdminQueries from "./ConnectAdminQueries.ts";
@@ -69,6 +73,7 @@ export const layerAdminAuth = Layer.effect(
     const config = yield* RelayConfiguration.RelayConfiguration;
     const removals = yield* PhoneRemovals.PhoneRemovals;
     const owners = new Set(config.adminUserIds ?? []);
+    const replay = yield* Effect.serviceOption(DpopProofs.DpopProofReplay);
     /** The owner a token belongs to, or null. Any doubt or failure is "not an owner". */
     const ownerOf = Effect.fnUntraced(
       function* (token: string) {
@@ -84,19 +89,31 @@ export const layerAdminAuth = Layer.effect(
         ) {
           return null;
         }
-        const { sid } = clerkSessionIdClaim(verified);
-        if (sid) {
-          // The token names its Clerk session: one removed with a phone is
-          // refused, and so is one the relay cannot check. A token without a
-          // session id (the relay's own JWT template) is not checked here; it
-          // stops working when it expires.
-          const session = yield* PhoneRemovalApi.clerkSessionStatus({
-            userId: verified.sub,
-            clerkSessionId: sid,
-          }).pipe(Effect.provideService(PhoneRemovals.PhoneRemovals, removals));
-          if (session !== "allowed") return null;
+        const policy = config.connectVerification;
+        if (policy && policy.userId === verified.sub) {
+          if (Option.isNone(replay)) return null;
+          const key = yield* requireDpopProof({ expectedAccessToken: token }).pipe(
+            Effect.provideService(DpopProofs.DpopProofReplay, replay.value),
+          );
+          if (
+            !hasVerification(
+              policy,
+              (yield* DateTime.now).epochMilliseconds / 1000,
+              "admin",
+              key,
+              "relay",
+            )
+          )
+            return null;
         }
-        return verified.sub;
+        // A deleted owner is refused for as long as the token is valid. A token
+        // that names its Clerk session is also refused when that session was
+        // removed with a phone, and when the relay cannot check either.
+        const session = yield* PhoneRemovalApi.clerkSessionStatus({
+          userId: verified.sub,
+          clerkSessionId: clerkSessionIdClaim(verified).sid,
+        }).pipe(Effect.provideService(PhoneRemovals.PhoneRemovals, removals));
+        return session === "allowed" ? verified.sub : null;
       },
       Effect.catchCause(() => Effect.succeed(null)),
     );
@@ -234,12 +251,17 @@ export const layerApi = HttpApiBuilder.group(
         "listAccounts",
         Effect.fn("relay.api.admin.listAccounts")(function* ({ query }) {
           const listed = yield* queries
-            .listAccounts({ limit: RELAY_ADMIN_ACCOUNTS_PAGE_SIZE, cursor: query.cursor })
+            .listAccounts({
+              limit: RELAY_ADMIN_ACCOUNTS_PAGE_SIZE,
+              cursor: query.cursor,
+              filter: parseRelayAdminAccountsFilter(query),
+            })
             .pipe(Effect.catch(() => unavailable("persistence_failed")));
           return {
             ...(yield* identify(listed.accounts)),
             nextCursor: listed.nextCursor,
             searchTruncated: false,
+            total: listed.total,
           };
         }),
       )
@@ -258,12 +280,17 @@ export const layerApi = HttpApiBuilder.group(
                     .pipe(Effect.catch(() => unavailable("identity_lookup_failed")));
           // A search reads at most one page of people, so its result is one page.
           const listed = yield* queries
-            .listAccounts({ limit: RELAY_ADMIN_ACCOUNTS_PAGE_SIZE, userIds: found.userIds })
+            .listAccounts({
+              limit: RELAY_ADMIN_ACCOUNTS_PAGE_SIZE,
+              userIds: found.userIds,
+              filter: parseRelayAdminAccountsFilter(payload.filter),
+            })
             .pipe(Effect.catch(() => unavailable("persistence_failed")));
           return {
             ...(yield* identify(listed.accounts)),
             nextCursor: null,
             searchTruncated: found.truncated,
+            total: listed.total,
           };
         }),
       )

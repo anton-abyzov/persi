@@ -67,6 +67,7 @@ import SWCWire
   @Test func aCarriedCeilingAppliesWithNoRulesHere() throws {
     let carried = TeamRulesCarried(ceiling: .approvalRequired, owner: "Globex")
     let notice = try #require(ChatTeamRulesNotice.make(rules: nil, carried: carried, mode: .auto, thread: ref))
+    #expect(notice.title == "Sending machine limits access to Ask before changes")
     #expect(notice.message == "Set by Globex, on the machine this work came from. This thread uses Auto.")
     #expect(notice.switchTo == .approvalRequired)
     #expect(ChatTeamRulesNotice.make(rules: nil, carried: carried, mode: .approvalRequired, thread: ref) == nil)
@@ -95,7 +96,7 @@ import SWCWire
     var machine = MachineSummary(id: "e", label: "m4", status: .reconnecting)
     machine.deviceApprovalCode = "K7QX2M"
     #expect(machine.recoveryTitle == "Waiting for approval on m4")
-    #expect(machine.recoveryMessage.hasPrefix("Open SpecWithCode on m4 and type this code: K7QX2M."))
+    #expect(machine.recoveryMessage.hasPrefix("Open Persi on m4 and type this code: K7QX2M."))
     #expect(machine.canRetryConnection)
   }
 
@@ -104,7 +105,7 @@ import SWCWire
     var machine = MachineSummary(id: "e", label: "m1", status: .offline)
     machine.deviceApprovalCode = "6X9SF6"
     #expect(machine.approvalTitle == "Allow this phone on m1")
-    #expect(machine.approvalInstruction == "Open SpecWithCode on m1 and type this code:")
+    #expect(machine.approvalInstruction == "Open Persi on m1 and type this code:")
     #expect(machine.approvalProgress == "Connects on its own once m1 allows it.")
     #expect(machine.approvalComposerLine == "Waiting for m1 to allow this phone. Your draft is kept.")
     #expect(machine.approvalBanner(code: "6X9SF6") == "Waiting for approval. Type 6X9SF6 on m1.")

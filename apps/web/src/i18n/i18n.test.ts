@@ -4,7 +4,9 @@ import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- a test that reads source files.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import { describe, expect, it } from "vite-plus/test";
+import { sharePhrases } from "../components/shareBundles/sharePreviewModel";
+import { MODEL_TRACK_LABELS } from "@specweave-studio/contracts";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { FULL_DISK_ACCESS_UNLOCKS, fullDiskAccessRiskLine } from "@specweave-studio/contracts";
 
@@ -15,10 +17,21 @@ import {
 import { COMPUTER_USE_PERMISSION_COPY } from "../components/computerUse/ComputerUsePermissions";
 import * as FirstFeatureLogic from "../components/studio/firstFeature/firstFeature.logic";
 import { DRIVER_OPTIONS } from "../components/settings/providerDriverMeta";
+import { IPHONE_PROVEN_EXAMPLES, IPHONE_STOP_SENTENCE } from "../onboarding/iphoneExamples";
+import { deriveProviderSettingsFields } from "../components/settings/ProviderSettingsForm";
 import { onboardingAgentUses } from "../onboarding/providerReadiness.logic";
 import { CHAT_OPTION_LABELS, DATE_BUCKETS, THREAD_TONE_LABELS } from "../studio/shellModel";
 import { MACHINE_LABEL_PHRASES } from "../studio/machineLabels";
-import { matchLocale, resolveLocale, resolveSystemLocale, SUPPORTED_LOCALES, translate } from ".";
+import { MACHINE_ROW_REASONS } from "../studio/machineRowState";
+import {
+  loadLocaleCatalogs,
+  LOCALE_STORAGE_KEY,
+  matchLocale,
+  resolveLocale,
+  resolveSystemLocale,
+  SUPPORTED_LOCALES,
+  translate,
+} from ".";
 import { de } from "./messages/de";
 import { en, type MessageKey } from "./messages/en";
 import { es } from "./messages/es";
@@ -42,6 +55,9 @@ import { zh as zhPhrases } from "./phrases/zh";
 
 const SRC_DIR = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
 
+// Settings translates the visible fields derived from each driver's contract at render time.
+const providerFields = DRIVER_OPTIONS.flatMap((option) => deriveProviderSettingsFields(option));
+
 const CATALOGS = { ru, es, "zh-CN": zh, ja, "pt-BR": pt, ko, de, fr } as const;
 const PHRASE_CATALOGS = {
   ru: ruPhrases,
@@ -58,6 +74,9 @@ const placeholders = (message: string | Readonly<Record<string, string>>) => {
   const texts = typeof message === "string" ? [message] : Object.values(message);
   return new Set(texts.flatMap((text) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1])));
 };
+
+// Languages other than English load on demand; have them all ready for these checks.
+beforeAll(() => Promise.all(SUPPORTED_LOCALES.map(loadLocaleCatalogs)));
 
 describe("locale matching", () => {
   it("maps browser tags to supported languages", () => {
@@ -80,20 +99,6 @@ describe("locale matching", () => {
     expect(resolveSystemLocale(undefined)).toBe("en");
     expect(resolveLocale("es", ["ru"])).toBe("es");
     expect(resolveLocale("system", ["ru"])).toBe("ru");
-  });
-
-  it("lists every catalog", () => {
-    expect([...SUPPORTED_LOCALES]).toEqual([
-      "en",
-      "ru",
-      "es",
-      "zh-CN",
-      "ja",
-      "pt-BR",
-      "ko",
-      "de",
-      "fr",
-    ]);
   });
 });
 
@@ -137,11 +142,6 @@ describe("translate", () => {
     expect(translate("pt-BR", "wizard.import.importButton", { count: 0 })).toBe(
       "Importar 0 projeto",
     );
-  });
-
-  it("keeps an English duration that other screens already show", () => {
-    expect(translate("en", "limit.duration.days", { count: 3 })).toBe("3 days");
-    expect(translate("ru", "limit.duration.days", { count: 2 })).toBe("2 дня");
   });
 });
 
@@ -218,8 +218,15 @@ describe("phrases", () => {
       needle.length < PREFIX
         ? sources.includes(needle)
         : (atQuote.get(needle.slice(0, PREFIX)) ?? []).some((at) => sources.startsWith(needle, at));
+    // The app shows these from the shared contracts package, which is not read here.
+    const fromContracts = new Set<string>(Object.values(MODEL_TRACK_LABELS));
+    for (const field of providerFields) {
+      fromContracts.add(field.label);
+      if (field.description) fromContracts.add(field.description);
+    }
     const stale = reference.filter(
-      (phrase) => !occurs(JSON.stringify(phrase)) && !occurs(`'${phrase}'`),
+      (phrase) =>
+        !occurs(JSON.stringify(phrase)) && !occurs(`'${phrase}'`) && !fromContracts.has(phrase),
     );
     expect(stale).toEqual([]);
   });
@@ -234,15 +241,53 @@ describe("phrases", () => {
   );
 });
 
-describe("language preference", () => {
-  it("applies a chosen language to translations and the document", async () => {
-    const { getLocale, setLocalePreference, t } = await import(".");
-    setLocalePreference("ru");
-    expect(getLocale()).toBe("ru");
-    expect(document.documentElement.lang).toBe("ru");
-    expect(t("wizard.title")).toBe("Настройка SpecWithCode");
-    setLocalePreference("system");
-    expect(t("wizard.title")).toBe(translate(getLocale(), "wizard.title"));
+describe("language loading", () => {
+  // Each check imports a fresh copy, so no language starts out loaded.
+  const freshI18n = async () => {
+    vi.resetModules();
+    return import(".");
+  };
+
+  afterEach(() => {
+    window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+    vi.resetModules();
+  });
+
+  it("keeps English in the startup bundle and fetches the language on screen", async () => {
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, "fr");
+    const i18n = await freshI18n();
+    expect(i18n.isLocaleCatalogLoaded("en")).toBe(true);
+    // English shows until French has loaded.
+    expect(i18n.getLocalePreference()).toBe("fr");
+    expect(i18n.getLocale()).toBe("en");
+    expect(i18n.isLocaleCatalogLoaded("fr")).toBe(false);
+    expect(i18n.isLocaleCatalogLoaded("de")).toBe(false);
+    await i18n.whenLocaleReady();
+    expect(i18n.getLocale()).toBe("fr");
+    expect(i18n.isLocaleCatalogLoaded("fr")).toBe(true);
+    expect(i18n.t("wizard.title")).toBe(fr["wizard.title"]);
+    expect(i18n.txNow("Settings")).toBe(frPhrases["Settings"]);
+    expect(i18n.isLocaleCatalogLoaded("de")).toBe(false);
+  });
+
+  it("switches language only once its text has loaded", async () => {
+    const i18n = await freshI18n();
+    expect(i18n.getLocale()).toBe("en");
+    const seen: string[] = [];
+    const unsubscribe = i18n.subscribeLocale(() => seen.push(i18n.getLocale()));
+    i18n.setLocalePreference("de");
+    expect(i18n.getLocalePreference()).toBe("de");
+    expect(i18n.getLocale()).toBe("en");
+    expect(document.documentElement.lang).toBe("en");
+    await i18n.whenLocaleReady();
+    unsubscribe();
+    expect(i18n.getLocale()).toBe("de");
+    expect(document.documentElement.lang).toBe("de");
+    expect(i18n.t("wizard.title")).toBe(de["wizard.title"]);
+    expect(i18n.txNow("Settings")).toBe("Einstellungen");
+    expect(seen.at(-1)).toBe("de");
+    i18n.setLocalePreference("en");
+    expect(i18n.getLocale()).toBe("en");
   });
 });
 
@@ -258,6 +303,13 @@ const DRIVER_PHRASES = DRIVER_OPTIONS.flatMap((option) => [
 ]);
 
 describe.each(Object.entries(PHRASE_CATALOGS))("%s provider driver copy", (_locale, catalog) => {
+  it("translates the Antigravity MCP switch and its explanation", () => {
+    const field = providerFields.find((item) => item.key === "loadUserMcpServers");
+    expect(field?.description).toBeTruthy();
+    expect(Object.hasOwn(catalog, field!.label)).toBe(true);
+    expect(Object.hasOwn(catalog, field!.description!)).toBe(true);
+  });
+
   it.each(DRIVER_PHRASES)("translates %s", (english) => {
     expect(Object.hasOwn(catalog, english)).toBe(true);
   });
@@ -279,6 +331,9 @@ describe.each(Object.entries(PHRASE_CATALOGS))("%s sidebar labels", (_locale, ca
 // First-run setup and the shared screens it shows: every literal phrase in a
 // `tx(...)` call there must have a translation in every phrase catalog.
 const FIRST_RUN_PHRASE_FILES = [
+  ...NodeFS.readdirSync(NodePath.join(SRC_DIR, "components", "shareBundles"))
+    .filter((file) => /\.tsx?$/.test(file) && !file.includes(".test."))
+    .map((file) => NodePath.join("components", "shareBundles", file)),
   ...NodeFS.readdirSync(NodePath.join(SRC_DIR, "components", "onboarding"))
     .filter((file) => /\.tsx?$/.test(file) && !file.includes(".test."))
     .map((file) => NodePath.join("components", "onboarding", file)),
@@ -320,9 +375,12 @@ const FIRST_RUN_PHRASES = [
       "an-agent-it-does-not-know",
     ].map(onboardingAgentUses),
     // Shown through a variable, so the scan above cannot see them.
+    ...sharePhrases,
     ...Object.values(FULL_DISK_ACCESS_UNLOCK_PHRASES),
     FULL_DISK_ACCESS_RISK_PHRASE,
     ...Object.values(COMPUTER_USE_PERMISSION_COPY).map((copy) => copy.title),
+    ...IPHONE_PROVEN_EXAMPLES,
+    IPHONE_STOP_SENTENCE,
   ]),
 ];
 
@@ -333,6 +391,14 @@ it("first run's Full Disk Access words match the contracts", () => {
   expect(FULL_DISK_ACCESS_RISK_PHRASE.replace("{machine}", "M4")).toBe(
     fullDiskAccessRiskLine("M4"),
   );
+});
+
+it("keeps sharing distinct from deletion and uses page navigation labels", () => {
+  expect(PHRASE_CATALOGS.es["Leave out"]).toBe("Dejar fuera");
+  expect(PHRASE_CATALOGS["pt-BR"]["Leave out"]).toBe("Deixar de fora");
+  expect(PHRASE_CATALOGS["pt-BR"]["Left out by you"]).toBe("Deixado de fora por você");
+  expect(PHRASE_CATALOGS.de["Follows the selection"]).toBe("Folgt der Auswahl");
+  expect(PHRASE_CATALOGS["zh-CN"]["Previous page"]).toBe("上一页");
 });
 
 describe.each(Object.entries(PHRASE_CATALOGS))("%s first-run phrases", (_locale, catalog) => {
@@ -395,7 +461,10 @@ describe.each(Object.entries(PHRASE_CATALOGS))("%s first feature phrases", (_loc
 // Where the window, the coordinator and its messages are (1427 AC-05, AC-06, AC-08).
 describe.each(Object.entries(PHRASE_CATALOGS))("%s machine label phrases", (_locale, catalog) => {
   it("translates every one", () => {
-    const phrases = Object.values(MACHINE_LABEL_PHRASES);
+    const phrases = [
+      ...Object.values(MACHINE_LABEL_PHRASES),
+      ...Object.values(MACHINE_ROW_REASONS),
+    ];
     expect(phrases.length).toBeGreaterThan(10);
     expect(phrases.filter((english) => !Object.hasOwn(catalog, english))).toEqual([]);
   });

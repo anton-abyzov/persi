@@ -10,14 +10,16 @@ import {
   AuthFilesystemWriteScope,
   type DesignSummary,
   type EnvironmentId,
+  ThreadId,
+  type ProjectLibraryReport,
   type ProjectEntry,
   type ProjectId,
   type ProjectLibrarySnapshot,
-  type ThreadId,
 } from "@specweave-studio/contracts";
 import { squashAtomCommandFailure } from "@specweave-studio/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 import {
+  ArrowRightIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ExternalLinkIcon,
@@ -33,12 +35,18 @@ import {
   PresentationIcon,
   RotateCwIcon,
   SearchIcon,
-  SparklesIcon,
+  ShapesIcon,
 } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
 
 import { isWebUrl } from "../../../browser/browserLinkTarget";
 import { useOpenLink } from "../../../browser/useOpenLink";
+import { useThreadShellsForProjectRefs } from "../../../state/entities";
+import { isThreadPageId } from "../../../pinnedPages";
+import { useRightPanelStore } from "../../../rightPanelStore";
+import { useShareSelection } from "../../shareBundles/ShareDialog";
+import { pathRow, type PickRow } from "../../shareBundles/selectionModel";
+import { useTx } from "../../../i18n";
 import { useEnvironmentScope } from "../../../state/session";
 import { useLocalStorage } from "../../../hooks/useLocalStorage";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -70,14 +78,7 @@ import {
   MenuTrigger,
 } from "../../ui/menu";
 import { ProjectPaneBar, type ProjectPaneBarProps } from "./ProjectPaneBar";
-import { ProjectArtifactsLibrary } from "./ProjectArtifactsLibrary";
-import {
-  LIBRARY_SECTIONS,
-  registeredArtifacts,
-  type ArtifactTypeFilter,
-  type LibrarySection,
-} from "../../../studio/projectArtifacts";
-import type { ProjectArtifacts } from "../../../studio/useProjectArtifacts";
+import { registeredArtifacts } from "../../../studio/projectArtifacts";
 import { Tip } from "./Tip";
 import { designFile, useProjectDesignActions } from "./useProjectDesignActions";
 import { Button } from "../../ui/button";
@@ -87,7 +88,6 @@ const VIEW_STORAGE_KEY = "studio:project-library-view:v1";
 const ViewSchema = Schema.Literals(["list", "grid"]);
 const ARTIFACTS_ROW = "artifacts:";
 
-const SECTION_LABELS: Record<LibrarySection, string> = { artifacts: "Artifacts", files: "Files" };
 const DESIGNS_ROW = "designs:";
 
 /** One line of the tree: an artifact, a folder or a file inside one. */
@@ -104,7 +104,10 @@ interface LibraryRow {
   readonly expandable: boolean;
   readonly expanded: boolean;
   readonly note?: string;
+  readonly report?: ProjectLibraryReport;
   readonly design?: DesignSummary;
+  /** A row that leads to another tab, with the count it shows there. */
+  readonly shortcut?: number;
 }
 
 /** What a row's type is read from: an artifact's file, not its title. */
@@ -113,7 +116,7 @@ function typed(row: LibraryRow) {
 }
 
 function RowIcon({ row }: { row: LibraryRow }) {
-  if (row.id === ARTIFACTS_ROW) return <SparklesIcon aria-hidden />;
+  if (row.id === ARTIFACTS_ROW) return <ShapesIcon aria-hidden />;
   if (row.id === DESIGNS_ROW) return <PaletteIcon aria-hidden />;
   if (row.kind === "design")
     return row.design?.kind === "slides" ? (
@@ -135,28 +138,24 @@ export function LibraryPane({
   workspaceRoot,
   canChange,
   bar,
-  section = "files",
-  onSectionChange,
-  artifacts,
-  onOpenThread,
+  artifactCount,
+  onShowArtifacts,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId;
   workspaceRoot: string;
   canChange: boolean;
   bar: ProjectPaneBarProps;
-  /** Artifacts lists what the project's threads produced; Files is the tree. */
-  section?: LibrarySection;
-  onSectionChange?: (section: LibrarySection) => void;
-  /** Without it the Library is the tree alone. */
-  artifacts?: ProjectArtifacts;
-  onOpenThread?: (threadId: ThreadId, environmentId: EnvironmentId) => void;
+  /** Every artifact the project has, as the Artifacts tab counts them. */
+  artifactCount?: number | undefined;
+  /** Shows the Artifacts tab; the Library's Artifacts row leads there. */
+  onShowArtifacts?: (() => void) | undefined;
 }) {
   const library = useEnvironmentQuery(
     projectWorkspace.library({ environmentId, input: { projectId } }),
   );
   const addArtifact = useAtomCommand(projectWorkspace.libraryAddArtifact);
-  // The same cached list as the Designs tab and the header button.
+  // The same cached list as the Artifacts tab.
   const designs = useProjectDesigns(environmentId, projectId, true);
   const designActions = useProjectDesignActions(environmentId, projectId);
   const directory = useDirectoryEntries(environmentId, workspaceRoot, { details: true });
@@ -169,7 +168,6 @@ export function LibraryPane({
     ViewSchema,
   );
   const [type, setType] = useState<LibraryTypeFilter>("all");
-  const [artifactType, setArtifactType] = useState<ArtifactTypeFilter>("all");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set([ARTIFACTS_ROW, DESIGNS_ROW]),
   );
@@ -193,6 +191,9 @@ export function LibraryPane({
     });
   };
 
+  const projectThreads = useThreadShellsForProjectRefs(
+    useMemo(() => [{ projectId, environmentId }], [projectId, environmentId]),
+  );
   const rows = useMemo(() => {
     const result: LibraryRow[] = [];
     const childrenOf = (path: string, depth: number) => {
@@ -247,25 +248,65 @@ export function LibraryPane({
         }
       }
     }
+    if (onShowArtifacts) {
+      // Every project has one, SpecWeave or not. The project's artifacts live in their own tab. The hub's registered list is only part
+      // of them, so listing it here read as "0 artifacts" while the tab had many.
+      const count = artifactCount ?? 0;
+      result.push({
+        id: ARTIFACTS_ROW,
+        name: "Artifacts",
+        kind: "directory",
+        depth: 0,
+        location: null,
+        modifiedAt: undefined,
+        expandable: false,
+        expanded: false,
+        note:
+          count === 1
+            ? "1 artifact, in the Artifacts tab"
+            : `${count} artifacts, in the Artifacts tab`,
+        shortcut: count,
+      });
+    }
     if (!data) return result;
+    const threads = new Set<string>(
+      projectThreads
+        .filter((t) => t.environmentId === environmentId && t.deletedAt === null)
+        .map((t) => t.id),
+    );
+    for (const report of data.reports ?? []) {
+      if (threads.has(report.threadId) && isThreadPageId(report.threadId, report.attachmentId))
+        result.push({
+          id: "report:" + report.attachmentId,
+          name: report.title,
+          kind: "file",
+          depth: 0,
+          location: null,
+          modifiedAt: report.publishedAt,
+          expandable: false,
+          expanded: false,
+          report,
+        });
+    }
     const usesSpecWeave = data.specweave || data.hub !== null || data.folders.length > 0;
     if (!usesSpecWeave) {
       childrenOf("", 0);
       return result;
     }
     const artifactsOpen = expanded.has(ARTIFACTS_ROW);
-    const registered = registeredArtifacts(data.artifacts);
-    result.push({
-      id: ARTIFACTS_ROW,
-      name: "Artifacts",
-      kind: "directory",
-      depth: 0,
-      location: null,
-      modifiedAt: data.hub?.updatedAt ?? undefined,
-      expandable: true,
-      expanded: artifactsOpen,
-      note: `${registered.length} registered`,
-    });
+    const registered = onShowArtifacts ? [] : registeredArtifacts(data.artifacts);
+    if (!onShowArtifacts)
+      result.push({
+        id: ARTIFACTS_ROW,
+        name: "Artifacts",
+        kind: "directory",
+        depth: 0,
+        location: null,
+        modifiedAt: data.hub?.updatedAt ?? undefined,
+        expandable: true,
+        expanded: artifactsOpen,
+        note: `${registered.length} registered`,
+      });
     if (artifactsOpen) {
       for (const artifact of registered) {
         result.push({
@@ -298,8 +339,18 @@ export function LibraryPane({
       if (open) childrenOf(folder.path, 1);
     }
     return result;
-  }, [data, designs.designs, directory.directories, expanded]);
+  }, [
+    projectThreads,
+    environmentId,
+    artifactCount,
+    data,
+    designs.designs,
+    directory.directories,
+    expanded,
+    onShowArtifacts,
+  ]);
 
+  const txShare = useTx();
   const needle = query.trim().toLowerCase();
   const visible = rows.filter(
     (row) =>
@@ -310,8 +361,40 @@ export function LibraryPane({
 
   const { openDesign, copyToPlayground } = designActions;
   const showDesignFile = (summary: DesignSummary) => setOpened(designFile(summary));
-  const designMenu = (summary: DesignSummary) => (
+  const share = useShareSelection(
+    { environmentId, projectId, workspaceRoot },
+    visible.flatMap((row): PickRow[] =>
+      row.report
+        ? [
+            {
+              id: row.id,
+              name: row.name,
+              item: {
+                kind: "html-render",
+                threadId: ThreadId.make(row.report.threadId),
+                attachmentId: row.report.attachmentId,
+              },
+            },
+          ]
+        : row.missing || row.kind === "link"
+          ? []
+          : pathRow(row.id, row.name, row.location),
+    ),
+  );
+  const shareMenu = (row: LibraryRow) => {
+    const item = share.menu(row.id);
+    return item ? (
+      <span className="flex-none [&>button]:size-6! [&>button]:w-6!">
+        <Menu>
+          <MenuTrigger aria-label={txShare("Share…") + " " + row.name}>⋯</MenuTrigger>
+          <MenuPopup>{item}</MenuPopup>
+        </Menu>
+      </span>
+    ) : null;
+  };
+  const designMenu = (summary: DesignSummary, id: string) => (
     <LibraryDesignMenu
+      extraItems={share.menu(id)}
       title={summary.title || "Untitled"}
       canCopy={canWrite}
       onOpen={() => openDesign(summary)}
@@ -321,7 +404,15 @@ export function LibraryPane({
   );
 
   const open = (row: LibraryRow) => {
+    if (row.report)
+      return useRightPanelStore
+        .getState()
+        .openPage(
+          { environmentId, threadId: ThreadId.make(row.report.threadId) },
+          { attachmentId: row.report.attachmentId, title: row.name, height: 600 },
+        );
     if (row.design) return openDesign(row.design);
+    if (row.shortcut !== undefined) return onShowArtifacts?.();
     if (row.kind === "directory") return toggle(row);
     if (row.location === null || row.missing) return;
     if (row.kind === "link") {
@@ -380,25 +471,6 @@ export function LibraryPane({
     />
   ) : null;
 
-  const sectionSwitch = artifacts ? (
-    <div className="sws-library-sections" role="group" aria-label="Library">
-      {LIBRARY_SECTIONS.map((value) => (
-        <button
-          key={value}
-          type="button"
-          aria-pressed={section === value}
-          className="sws-library-section"
-          onClick={() => onSectionChange?.(value)}
-        >
-          {SECTION_LABELS[value]}
-          {value === "artifacts" && artifacts.artifacts.length > 0 ? (
-            <span className="sws-library-section-count">{artifacts.artifacts.length}</span>
-          ) : null}
-        </button>
-      ))}
-    </div>
-  ) : null;
-
   const findField =
     findOpen || query !== "" ? (
       <label className="sws-find">
@@ -420,49 +492,6 @@ export function LibraryPane({
       </label>
     ) : null;
 
-  if (section === "artifacts" && artifacts) {
-    return (
-      <>
-        <ProjectPaneBar {...bar} tools={tools} />
-        <div
-          className="sws-threads-body sws-library"
-          id="sws-pane-library"
-          role="tabpanel"
-          aria-labelledby="sws-pane-tab-library"
-        >
-          {findField}
-          {library.error ? (
-            <p className="project-notice" role="alert">
-              {library.error}{" "}
-              <button type="button" className="sws-link-button" onClick={refresh}>
-                Reload
-              </button>
-            </p>
-          ) : null}
-          {data?.hubProblem ? (
-            <p className="project-notice" role="status">
-              {data.hubProblem}
-            </p>
-          ) : null}
-          <ProjectArtifactsLibrary
-            environmentId={environmentId}
-            workspaceRoot={data?.workspaceRoot ?? workspaceRoot}
-            artifacts={artifacts.artifacts}
-            loaded={artifacts.loaded}
-            query={query}
-            type={artifactType}
-            onTypeChange={setArtifactType}
-            view={view}
-            onViewChange={setView}
-            onPin={artifacts.setPinned}
-            onOpenThread={onOpenThread}
-            sectionSwitch={sectionSwitch}
-          />
-        </div>
-      </>
-    );
-  }
-
   return (
     <>
       <ProjectPaneBar {...bar} tools={tools} />
@@ -473,7 +502,7 @@ export function LibraryPane({
         aria-labelledby="sws-pane-tab-library"
       >
         <div className="sws-library-toolbar">
-          {sectionSwitch}
+          {share.header}
           <Menu>
             <MenuTrigger
               render={<button type="button" className="sws-library-filter" />}
@@ -576,6 +605,8 @@ export function LibraryPane({
               setAdding(false);
               setExpanded((current) => new Set(current).add(ARTIFACTS_ROW));
               library.refresh();
+              // Artifacts live in their own tab: show the one just added there.
+              onShowArtifacts?.();
               return null;
             }}
           />
@@ -614,8 +645,14 @@ export function LibraryPane({
           <ul className="sws-library-grid" aria-label="Library">
             {visible.map((row) => (
               <li key={row.id} className="relative">
+                <span className="absolute top-1 left-1 z-10 flex items-center gap-1">
+                  {share.checkbox(row.id)}
+                  {!row.design && shareMenu(row)}
+                </span>
                 {row.design ? (
-                  <span className="absolute top-1 right-1 z-10">{designMenu(row.design)}</span>
+                  <span className="absolute top-1 right-1 z-10">
+                    {designMenu(row.design, row.id)}
+                  </span>
                 ) : null}
                 <button
                   type="button"
@@ -628,13 +665,18 @@ export function LibraryPane({
                   <span className="sws-library-tile-icon">
                     <RowIcon row={row} />
                   </span>
-                  <span className="sws-library-tile-name">{row.name}</span>
+                  <span className="sws-library-tile-name">
+                    {row.name}
+                    {row.shortcut !== undefined ? ` (${row.shortcut})` : ""}
+                  </span>
                   <span className="sws-library-tile-meta">
-                    {row.missing
-                      ? row.kind === "link"
-                        ? "Unsafe link"
-                        : "Missing"
-                      : libraryKindLabel(typed(row))}
+                    {row.shortcut !== undefined
+                      ? "Opens the Artifacts tab"
+                      : row.missing
+                        ? row.kind === "link"
+                          ? "Unsafe link"
+                          : "Missing"
+                        : libraryKindLabel(typed(row))}
                   </span>
                 </button>
               </li>
@@ -658,15 +700,11 @@ export function LibraryPane({
                 data-kind={row.kind}
                 data-missing={row.missing || undefined}
               >
-                <span
-                  role="gridcell"
-                  className={
-                    row.design ? "sws-library-name flex items-center gap-1" : "sws-library-name"
-                  }
-                >
+                <span role="gridcell" className={"sws-library-name flex items-center gap-1"}>
+                  {share.checkbox(row.id)}
                   <button
                     type="button"
-                    className={row.design ? "w-auto! min-w-0 flex-1" : undefined}
+                    className="w-auto! min-w-0 flex-1"
                     style={{ paddingInlineStart: `${row.depth * 16 + 4}px` }}
                     onClick={() => open(row)}
                     aria-description={row.note ?? row.location ?? undefined}
@@ -682,13 +720,20 @@ export function LibraryPane({
                     )}
                     <RowIcon row={row} />
                     <span className="sws-library-label">{row.name}</span>
+                    {row.shortcut !== undefined ? (
+                      <>
+                        <span className="sws-library-shortcut-count">{row.shortcut}</span>
+                        <ArrowRightIcon aria-hidden className="sws-library-shortcut-arrow" />
+                      </>
+                    ) : null}
                     {row.kind === "link" ? (
                       <ExternalLinkIcon aria-hidden className="sws-library-external" />
                     ) : null}
                   </button>
+                  {!row.design && shareMenu(row)}
                   {row.design ? (
                     <span className="flex-none [&>button]:size-6! [&>button]:w-6!">
-                      {designMenu(row.design)}
+                      {designMenu(row.design, row.id)}
                     </span>
                   ) : null}
                 </span>
@@ -699,11 +744,13 @@ export function LibraryPane({
                     : formatLibrarySize(row.byteLength)}
                 </span>
                 <span role="gridcell">
-                  {row.missing
-                    ? row.kind === "link"
-                      ? "Unsafe link"
-                      : "Missing"
-                    : libraryKindLabel(typed(row))}
+                  {row.shortcut !== undefined
+                    ? "Artifacts tab"
+                    : row.missing
+                      ? row.kind === "link"
+                        ? "Unsafe link"
+                        : "Missing"
+                      : libraryKindLabel(typed(row))}
                 </span>
               </div>
             ))}

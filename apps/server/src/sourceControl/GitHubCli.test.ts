@@ -10,6 +10,7 @@ import { ChildProcessSpawner } from "effect/process";
 
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { explainPullRequestOpenFailure } from "../orchestration-v2/ThreadFinishActionService.ts";
 import * as GitHubApi from "./GitHubApi.ts";
 import * as GitHubCli from "./GitHubCli.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
@@ -351,6 +352,117 @@ describe("GitHubCli.listPullRequestsByHead", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("marks a renamed repository's own pull requests with the remote's old name", () => {
+    // `acme/web` was renamed to `acme/site`; the remote still says `acme/web`.
+    const renamed = {
+      ...node(1782, "feature/a"),
+      url: "https://github.com/acme/site/pull/1782",
+      headRepository: { name: "site", nameWithOwner: "acme/site" },
+    };
+    const fork = {
+      ...node(1783, "feature/a", "someone"),
+      headRepository: { name: "site", nameWithOwner: "someone/site" },
+    };
+    const documents: Array<string> = [];
+    const { layer } = harness({
+      remotes,
+      api: {
+        graphql: (input) =>
+          Effect.sync(() => {
+            documents.push(input.query);
+            return encodeJson({
+              data: {
+                repository:
+                  input.variables?.number === undefined
+                    ? { nameWithOwner: "acme/site", h0: { nodes: [renamed, fork] } }
+                    : { nameWithOwner: "acme/site", pullRequest: renamed },
+              },
+            });
+          }),
+      },
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubCli.GitHubCli;
+      const listed = yield* gh
+        .listPullRequestsByHead({
+          cwd: "/repo",
+          headSelector: "feature/a",
+          state: "open",
+          limit: 5,
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("50 millis");
+      const rows = yield* Fiber.join(listed);
+      assert.deepStrictEqual(
+        rows.map((pr) => [
+          pr.number,
+          pr.headRepositoryNameWithOwner,
+          pr.headRepositoryPreviousNameWithOwner,
+          pr.url,
+        ]),
+        [
+          [1782, "acme/site", "acme/web", "https://github.com/acme/site/pull/1782"],
+          [1783, "someone/site", undefined, fork.url],
+        ],
+      );
+      const byNumber = yield* gh.getPullRequest({ cwd: "/repo", reference: "1782" });
+      assert.strictEqual(byNumber.headRepositoryPreviousNameWithOwner, "acme/web");
+      assert.isTrue(documents.every((query) => query.includes("nameWithOwner\n")));
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "finds a transferred repository's pull request under the owner the remote names",
+    () => {
+      // `acme/web` moved to `neworg/site`; `acme:feature/a` still names its branch.
+      const moved = {
+        ...node(1782, "feature/a", "neworg"),
+        isCrossRepository: false,
+        url: "https://github.com/neworg/site/pull/1782",
+        headRepository: { name: "site", nameWithOwner: "neworg/site" },
+      };
+      // acme forked it back since: that owner's own fork still comes first.
+      const ownFork = {
+        ...node(1790, "feature/a"),
+        isCrossRepository: true,
+        headRepository: { name: "site", nameWithOwner: "acme/site" },
+      };
+      const { layer } = harness({
+        remotes,
+        api: {
+          graphql: () =>
+            Effect.succeed(
+              encodeJson({
+                data: {
+                  repository: { nameWithOwner: "neworg/site", h0: { nodes: [moved, ownFork] } },
+                },
+              }),
+            ),
+        },
+      });
+      return Effect.gen(function* () {
+        const gh = yield* GitHubCli.GitHubCli;
+        const listed = yield* gh
+          .listPullRequestsByHead({
+            cwd: "/repo",
+            headSelector: "acme:feature/a",
+            state: "open",
+            limit: 5,
+          })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("50 millis");
+        const rows = yield* Fiber.join(listed);
+        assert.deepStrictEqual(
+          rows.map((pr) => [pr.number, pr.headRepositoryPreviousNameWithOwner]),
+          [
+            [1790, undefined],
+            [1782, "acme/web"],
+          ],
+        );
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
   it.effect("maps API failures onto the errors callers handle", () => {
     const { layer } = harness({
       remotes,
@@ -464,6 +576,45 @@ describe("GitHubCli writes", () => {
         body: "Body",
         maintainer_can_modify: true,
       });
+    }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)), Effect.scoped);
+  });
+
+  it.effect("keeps GitHub's refusal, its login and repository on a failed create", () => {
+    const { layer } = harness({
+      remotes: remotesOutput(["origin", "https://github.com/anton-abyzov/specweave-umb.git"]),
+      api: {
+        rest: () =>
+          Effect.fail(
+            new GitHubApi.GitHubApiResponseError({
+              host: "github.com",
+              operation: "createPullRequest",
+              status: 422,
+              githubErrors: ["Validation Failed", "must be a collaborator"],
+              repository: "anton-abyzov/specweave-umb",
+              account: "abycrash",
+              credentialSource: "gh",
+            }),
+          ),
+      },
+    });
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const bodyFile = yield* fs.makeTempFileScoped({ suffix: ".md" });
+      yield* fs.writeFileString(bodyFile, "Body");
+      const gh = yield* GitHubCli.GitHubCli;
+      const error = yield* Effect.flip(
+        gh.createPullRequest({
+          cwd: "/repo",
+          baseBranch: "main",
+          headSelector: "feature",
+          title: "Title",
+          bodyFile,
+        }),
+      );
+      assert.strictEqual(
+        explainPullRequestOpenFailure(error)?.cause,
+        "GitHub login abycrash cannot write to anton-abyzov/specweave-umb",
+      );
     }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)), Effect.scoped);
   });
 

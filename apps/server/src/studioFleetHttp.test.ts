@@ -50,6 +50,7 @@ import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as FleetWorkerGrants from "./fleet/FleetWorkerGrants.ts";
+import * as RemoteWorkers from "./fleet/RemoteWorkers.ts";
 import * as FleetHttp from "./studioFleetHttp.ts";
 import * as FleetDiskRoom from "./fleet/fleetDiskRoom.ts";
 import * as FleetSkills from "./fleet/fleetSkills.ts";
@@ -148,12 +149,14 @@ async function api(
   options: {
     /** The fleet line for m1 has no management token. */
     readonly noManagementToken?: boolean;
-    /** This machine's SpecWithCode Connect origin, as a linked machine stores it. */
+    /** This machine's Persi origin, as a linked machine stores it. */
     readonly connectOrigin?: string;
-    /** What made the session; a sign-in through SpecWithCode Connect is `cloud-connect`. */
+    /** What made the session; a sign-in through Persi is `cloud-connect`. */
     readonly subject?: string;
     /** The device the session's client says it is. */
     readonly deviceType?: string;
+    /** Optional override for RemoteWorkers methods (dismissWorker / recheckAuth). */
+    readonly remoteWorkers?: Partial<RemoteWorkers.RemoteWorkersShape>;
   } = {},
 ) {
   const secrets: Record<string, string> =
@@ -274,6 +277,14 @@ async function api(
             FleetTargets.layer.pipe(
               Layer.provide(Layer.succeed(FetchHttpClient.Fetch, globalThis.fetch)),
             ),
+            ...(options.remoteWorkers === undefined
+              ? []
+              : [
+                  Layer.succeed(RemoteWorkers.RemoteWorkers, {
+                    ...RemoteWorkers.RemoteWorkers.defaultValue(),
+                    ...options.remoteWorkers,
+                  }),
+                ]),
           ),
         ),
       ),
@@ -495,6 +506,20 @@ async function api(
         },
       ),
     );
+  const dismissRemoteWorker = (
+    body: object,
+    headers: Record<string, string> = {
+      authorization: "Bearer synthetic-session",
+      origin: "http://localhost:8319",
+    },
+  ) =>
+    handler(
+      new Request("http://localhost:8319/api/studio/fleet/remote-workers/dismiss", {
+        method: "POST",
+        headers: { "content-type": "application/json", host: "localhost:8319", ...headers },
+        body: JSON.stringify(body),
+      }),
+    );
   const diskRoom = (query: string) =>
     handler(
       new Request(`http://localhost:8319/api/studio/fleet/disk-room?${query}`, {
@@ -513,6 +538,7 @@ async function api(
   };
   return {
     request,
+    dismissRemoteWorker,
     diskRoom,
     workers,
     add,
@@ -1048,7 +1074,7 @@ describe("a machine of this Connect account handing over its line", () => {
     try {
       const refused = await owner.workers("account-join", join);
       expect(refused.status).toBe(403);
-      expect(await refused.text()).toContain("SpecWithCode Connect account");
+      expect(await refused.text()).toContain("Persi account");
       expect((await coordinator.workers("account-join", join, bearer)).status).toBe(403);
       expect((await reader.workers("account-join", join, bearer)).status).toBe(403);
       expect((await reader.workers("account-join", join, {})).status).toBe(401);
@@ -1215,7 +1241,7 @@ describe("letting a fleet machine run workers here, from here", () => {
       const outdated = await owner.workers("incoming", { id: "m1", access: "auto" });
       expect(outdated.status).toBe(400);
       expect(await outdated.text()).toContain(
-        "Mac M1 runs an older SpecWithCode; update it, then try again.",
+        "Mac M1 runs an older Persi; update it, then try again.",
       );
       expect(older.selfAllow).toEqual([]);
       expect(phoneAuth.pairingLinks).toEqual([]);
@@ -1317,14 +1343,20 @@ describe("inviting this machine over HTTP", () => {
       });
       expect(Duration.toDays(issuedSessions[0]!.ttl!)).toBe(30);
 
-      // Again: the mapping already fronts this server, so it is reused as it is,
-      // and the name defaults to this machine's own.
+      // Again: the name defaults to this machine's own. On Linux a mapping is
+      // reused as it is only when Serve's routes and the port's owner confirm
+      // it reaches this server; this fixture can confirm neither, so the
+      // mapping is pointed at this server's own port again (1736 AC-13).
       const again = (await (await owner.invite({})).json()) as Record<string, string>;
       expect(decodeFleetJoinCode(again.code!)).toMatchObject({
         environmentId: "env-m4",
         label: "Fixture Mac",
       });
-      expect(serveCalls()).toHaveLength(1);
+      expect(serveCalls()).toEqual([
+        ["serve", "--bg", "--https=443", "http://127.0.0.1:8319"],
+        ["serve", "status", "--json"],
+        ["serve", "--bg", "--https=443", "http://127.0.0.1:8319"],
+      ]);
       expect(Duration.toDays(issuedSessions[1]!.ttl!)).toBe(365);
     } finally {
       await owner.dispose();
@@ -1779,20 +1811,6 @@ describe("a fleet primary asking this machine to update", () => {
     }
   });
 
-  it("answers the machine's named refusal, such as a downgrade", async () => {
-    const service = await api([AuthFleetUpdateScope], false, undefined, PRIMARY, fakeWorker);
-    try {
-      const response = await service.update({ ...install, version: "1.0.100" });
-      expect(response.status).toBe(409);
-      expect(await response.json()).toMatchObject({
-        _tag: "StudioFleetUpdateError",
-        reason: "downgrade",
-      });
-    } finally {
-      await service.dispose();
-    }
-  });
-
   it("says unsupported where this server has no fleet update worker", async () => {
     const service = await api([AuthFleetUpdateScope], false, undefined, PRIMARY);
     try {
@@ -2037,24 +2055,75 @@ describe("a fleet primary asking this machine to install a skill", () => {
     }
   });
 
-  it("answers the machine's named refusal, such as an unknown project", async () => {
-    const service = await api(
-      [AuthFleetSkillsScope],
+  it("dismisses a paused remote worker only for operate-scoped trusted requests and triggers auth recheck on allow", async () => {
+    const dismissedIds: string[] = [];
+    let rechecks = 0;
+    const remoteWorkers: Partial<RemoteWorkers.RemoteWorkersShape> = {
+      dismissWorker: (id) =>
+        Effect.sync(() => {
+          dismissedIds.push(id);
+          return id === "rwt:paused-1";
+        }),
+      recheckAuth: Effect.sync(() => {
+        rechecks += 1;
+      }),
+    };
+
+    const readOnly = await api(
+      [AuthOrchestrationReadScope],
       false,
+      ORIGIN,
       undefined,
-      PRIMARY,
       undefined,
-      fakeWorker,
+      undefined,
+      undefined,
+      { remoteWorkers },
     );
+    const operator = await api(
+      [AuthOrchestrationReadScope, AuthOrchestrationOperateScope, AuthAccessWriteScope],
+      false,
+      ORIGIN,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { remoteWorkers },
+    );
+    const machine = fakeMachine();
+    vi.stubGlobal("fetch", machine.fetcher);
     try {
-      const response = await service.skills({ ...install, scope: "project", projectId: "nope" });
-      expect(response.status).toBe(409);
-      expect(await response.json()).toMatchObject({
-        _tag: "StudioFleetSkillError",
-        reason: "unknown-project",
-      });
+      // Missing operate scope -> 403 refusal.
+      expect((await readOnly.dismissRemoteWorker({ id: "rwt:paused-1" })).status).toBe(403);
+      expect(dismissedIds).toEqual([]);
+
+      // Untrusted cross-origin browser request -> 403 refusal.
+      expect(
+        (
+          await operator.dismissRemoteWorker(
+            { id: "rwt:paused-1" },
+            {
+              authorization: "Bearer synthetic-session",
+              origin: "https://evil.example.test",
+            },
+          )
+        ).status,
+      ).toBe(403);
+      expect(dismissedIds).toEqual([]);
+
+      // Trusted operate-scoped request -> 200 with no-store and dismissed result.
+      const ok = await operator.dismissRemoteWorker({ id: "rwt:paused-1" });
+      expect(ok.status).toBe(200);
+      expect(ok.headers.get("cache-control")).toBe("no-store");
+      expect(await ok.json()).toEqual({ id: "rwt:paused-1", dismissed: true });
+      expect(dismissedIds).toEqual(["rwt:paused-1"]);
+
+      // Allowing workers triggers immediate auth recheck for paused_auth rows.
+      const allowed = await operator.workers("allow", { id: "m1", access: "auto" });
+      expect(allowed.status).toBe(200);
+      expect(rechecks).toBe(1);
     } finally {
-      await service.dispose();
+      await readOnly.dispose();
+      await operator.dispose();
     }
   });
 

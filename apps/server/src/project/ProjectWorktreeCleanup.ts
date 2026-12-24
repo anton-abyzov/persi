@@ -43,6 +43,7 @@ import * as Settings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "../worktreesDirectory.ts";
 import { removeWorktreeSetMembers } from "../git/worktreeSetGit.ts";
+import { removeWorktreeOrigin } from "../worktreeOrigin.ts";
 import { readWorktreeSet, worktreeSetMemberPath } from "../worktreeSet.ts";
 
 const ThreadWorktree = Schema.Struct({
@@ -127,7 +128,7 @@ export const make = Effect.gen(function* () {
     projectId: ProjectId,
   ) {
     const rows = yield* sql<{
-      workspaceRoot: string;
+      workspaceRoot: string | null;
       deletedAt: string | null;
       coordinatorThreadId: string | null;
     }>`
@@ -363,6 +364,9 @@ export const make = Effect.gen(function* () {
 
   const read = Effect.fn("ProjectWorktreeCleanup.read")(function* (input: ProjectWorktreesInput) {
     const project = yield* readProject(input.projectId);
+    // A project with no folder has no Git worktrees of its own.
+    if (project.workspaceRoot === null) return { projectId: input.projectId, worktrees: [] };
+    const workspaceRoot = project.workspaceRoot;
     const candidates = yield* readCandidates(input.projectId, project, input.threadsOnly === true);
     const existing = yield* Effect.filter(candidates, (candidate) =>
       fs.exists(candidate.path).pipe(Effect.orElseSucceed(() => false)),
@@ -370,7 +374,7 @@ export const make = Effect.gen(function* () {
     if (existing.length === 0) return { projectId: input.projectId, worktrees: [] };
     const roots = yield* readManagedRoots;
     const bindings = yield* listWorktreeBindings.pipe(Effect.provideContext(services));
-    const projectRoot = yield* realProjectRoot(project.workspaceRoot);
+    const projectRoot = yield* realProjectRoot(workspaceRoot);
     const worktrees = yield* Effect.forEach(
       existing,
       (candidate) =>
@@ -406,6 +410,17 @@ export const make = Effect.gen(function* () {
     input: ProjectWorktreesRemoveInput,
   ) {
     const project = yield* readProject(input.projectId);
+    // A project with no folder has no Git worktrees, so nothing is removed.
+    if (project.workspaceRoot === null)
+      return {
+        projectId: input.projectId,
+        removed: [],
+        kept: [...new Set(input.paths.map((entry) => path.resolve(entry)))].map((entry) => ({
+          path: entry,
+          reason: "This project has no folder.",
+        })),
+      } satisfies ProjectWorktreesRemoval;
+    const workspaceRoot = project.workspaceRoot;
     const candidates = new Map(
       (yield* readCandidates(input.projectId, project, input.threadsOnly === true)).map(
         (candidate) => [candidate.path, candidate],
@@ -413,7 +428,7 @@ export const make = Effect.gen(function* () {
     );
     const discard = new Set(input.discardLocalChanges.map((entry) => path.resolve(entry)));
     const roots = yield* readManagedRoots;
-    const projectRoot = yield* realProjectRoot(project.workspaceRoot);
+    const projectRoot = yield* realProjectRoot(workspaceRoot);
     const removed: Array<string> = [];
     const kept: Array<{ path: string; reason: string }> = [];
     // One at a time: Git serializes worktree changes per repository anyway.
@@ -431,7 +446,13 @@ export const make = Effect.gen(function* () {
         });
         continue;
       }
+      // The folder is discarded for good, so its owner record goes with it.
+      const forgetOrigin = removeWorktreeOrigin(requested).pipe(
+        Effect.provideContext(services),
+        Effect.ignore,
+      );
       if (!(yield* fs.exists(requested).pipe(Effect.orElseSucceed(() => true)))) {
+        yield* forgetOrigin;
         removed.push(requested);
         continue;
       }
@@ -466,7 +487,7 @@ export const make = Effect.gen(function* () {
       }
       const outcome = yield* gitWorkflow
         .removeWorktree(
-          { cwd: project.workspaceRoot, path: requested },
+          { cwd: workspaceRoot, path: requested },
           { confirmedDeletion: { discardLocalChanges: discard.has(requested) } },
         )
         .pipe(
@@ -479,8 +500,10 @@ export const make = Effect.gen(function* () {
             ),
           ),
         );
-      if (outcome === null) removed.push(requested);
-      else kept.push({ path: requested, reason: outcome });
+      if (outcome === null) {
+        yield* forgetOrigin;
+        removed.push(requested);
+      } else kept.push({ path: requested, reason: outcome });
     }
     yield* Effect.logInfo("project worktrees removed", {
       projectId: input.projectId,

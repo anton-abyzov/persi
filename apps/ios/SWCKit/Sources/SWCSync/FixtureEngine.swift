@@ -6,17 +6,22 @@ import SWCWire
 // change the summaries in memory, and settings live for the app session.
 
 public enum FixtureScenario: String, Sendable, CaseIterable {
-  /// Three machines, Percy, four projects and fourteen threads.
+  /// Three machines, Persi, four projects and fourteen threads.
   case `default`
   /// No machines yet, as on first launch.
   case empty
-  /// First launch with SpecWithCode Connect offered and not signed in yet.
+  /// First launch with Persi offered and not signed in yet.
   case connectWelcome = "connect-welcome"
   /// Like `default`, but every opened chat is mid-run with one queued message.
   case running
   /// Like `default`, but every opened chat streams one long reply, for
   /// checks of what stays put while the transcript keeps changing.
   case streaming
+  /// Like `streaming`, but the run thinks and calls tools instead of
+  /// replying: a reasoning row grows behind the "Working" fold while tool
+  /// steps come and go, and a thread's summary changes on every delta, as
+  /// the server's updatedAt does during a live run.
+  case streamingWork = "streaming-work"
   /// One project linked across M4 and Minis; one thread lives on M4 and runs
   /// on Minis.
   case fleet
@@ -24,7 +29,7 @@ public enum FixtureScenario: String, Sendable, CaseIterable {
   case m4Blip = "m4-blip"
   /// `fleet`, then Minis goes offline and comes back.
   case minisBlip = "minis-blip"
-  /// Like `default`, but Percy's chat holds a long history with links, for
+  /// Like `default`, but Persi's chat holds a long history with links, for
   /// scroll, link and app lifecycle checks on a simulator.
   case long
   /// Rich text, thread navigation and explicitly simulated ledger states.
@@ -46,7 +51,7 @@ public enum FixtureScenario: String, Sendable, CaseIterable {
   case offlineRecovery = "offline-recovery"
   /// Paired machines are offline and no project/chat cache has loaded yet.
   case offlineStartup = "offline-startup"
-  /// Like `default`, signed in to SpecWithCode Connect with this iPhone and
+  /// Like `default`, signed in to Persi with this iPhone and
   /// two more phones on the account.
   case connect
   /// Like `default`, with Team rules: a limit on the Office Mac, a broken rules
@@ -58,11 +63,22 @@ public enum FixtureScenario: String, Sendable, CaseIterable {
   /// chats show saved messages.
   case approval
   case approvalSaved = "approval-saved"
+  /// One Persi for linked machines (1448): Studio and Laptop hold linked
+  /// seats, Desktop holds an assistant that never joined.
+  case onePercy = "one-percy"
+  /// `one-percy` with Laptop offline: its chats wait for it.
+  case onePercyAway = "one-percy-away"
   /// The Office Mac has two devices waiting and this phone may allow them; the
   /// build box answers like an older server, which has no such list.
   case allowDevice = "allow-device"
+  case waitingDeviceNotices = "waiting-device-notices"
+  /// Replies with Mermaid diagrams and links to a saved report, a page, a
+  /// sheet, a picture and a whiteboard, served from a temporary folder, for
+  /// checks of how the phone shows what agents hand over.
+  case artifacts
 
   var isFleet: Bool { self == .fleet || self == .m4Blip || self == .minisBlip }
+  var isOnePercy: Bool { self == .onePercy || self == .onePercyAway }
 }
 
 @MainActor
@@ -85,6 +101,8 @@ public final class FixtureEngine: AppEngine {
   private var threadModes: [ThreadRef: RuntimeModeChoice] = [:]
   /// Machines that stay offline when asked to reconnect.
   private var unreachable: Set<String> = []
+  /// The machine chosen for the linked Persi, kept while the engine lives.
+  private var aideChoice = AideLink.Choice()
   /// When the phone last had each offline machine connected.
   private var lastSeen: [String: Date] = [:]
   /// Threads that run on another machine than the one they live on.
@@ -94,7 +112,7 @@ public final class FixtureEngine: AppEngine {
   public var faultStep: Duration = .seconds(6)
   private var counter = 0
   private var continuedThreads: [ThreadRef: ThreadRef] = [:]
-  /// Whether the sample machines turn Percy on. On by default, so screenshots
+  /// Whether the sample machines turn Persi on. On by default, so screenshots
   /// and UI tests show it; `-SWCAide off` launches with it hidden.
   public let aideEnabled: Bool
   /// The Connect account's phones in the `connect` scenario.
@@ -110,18 +128,7 @@ public final class FixtureEngine: AppEngine {
   // Simulated handoff updates the same in-memory summaries and transcript the UI reads.
   // It is not evidence of a remote provider executing.
   func fixtureHandoffOptions(for thread: ThreadRef) -> HandoffOptions {
-    guard let model, let summary = model.thread(thread), scenario.isFleet else {
-      return HandoffOptions(badge: nil, destinations: [], notices: ["Sample data has no linked destination for this thread."])
-    }
-    if continuedThreads[thread] != nil {
-      return HandoffOptions(badge: "continued", destinations: [], notices: [LiveEngine.handedOffReason])
-    }
-    let candidates = model.machines.filter { $0.id != thread.environmentId }
-    let destinations = candidates.filter { $0.status.isOnline }.map {
-      HandoffDestination(id: $0.id, name: $0.label, usesReplica: !summary.machineOnline)
-    }
-    return HandoffOptions(badge: "ready", destinations: destinations,
-      notices: ["Sample preview. No real machine or provider will run."] + candidates.filter { !$0.status.isOnline }.map { "\($0.label): offline or unreachable from this phone." })
+    Self.projectHandoffOptions(for: thread, model: model, fleet: scenario.isFleet, continued: continuedThreads[thread] != nil)
   }
 
   func simulateHandoff(_ thread: ThreadRef, to destination: HandoffDestination) async throws -> ThreadRef {
@@ -139,23 +146,8 @@ public final class FixtureEngine: AppEngine {
     replies[sourceTarget] = nil
     running.remove(sourceTarget)
     let rows = transcripts[sourceTarget] ?? initialTranscript(for: sourceTarget)
-    transcripts[nextTarget] = rows.map { original in
-      var row = Self.finished(original)
-      switch row.kind {
-      case let .approval(_, prompt, _, _, _), let .question(_, prompt, _):
-        row.kind = .notice(text: "Previous machine request (historical): " + prompt)
-      case let .access(request):
-        row.kind = .notice(text: "Previous machine request (historical): " + request.title)
-      case let .plan(steps):
-        row.kind = .plan(steps: steps.map { step in
-          var step = step
-          if step.status == .running { step.status = .pending }
-          return step
-        })
-      default: break
-      }
-      return row
-    } + [row("handoff", .assistant(markdown: "**Sample continuation on \(destination.name).** The conversation and checkpoint are represented here. No real provider has started; send a sample message to try the composer.", streaming: false))]
+    let receipt = row("handoff", .assistant(markdown: "**Sample continuation on \(destination.name).** The conversation and checkpoint are represented here. No real provider has started; send a sample message to try the composer.", streaming: false))
+    transcripts[nextTarget] = Self.projectHandoffRows(rows.map(Self.finished), receipt: receipt)
     continuedThreads[thread] = next
     let moved = ThreadSummary(ref: next, projectRef: project, projectTitle: original.projectTitle,
       title: original.title, activity: .idle, preview: "Sample continuation", updatedAt: Date(),
@@ -165,6 +157,23 @@ public final class FixtureEngine: AppEngine {
     updateThread(thread) { $0.activity = .idle; $0.placement.runsOn = destination.name }
     recompute()
     return next
+  }
+
+  func personalSample(_ route: PersonalContinuationRoute) throws -> (PersonalContinuationPreview, [TranscriptRow]) {
+    guard scenario.isOnePercy, let model, try model.personalRoute(for: route.target, to: route.destination) == route,
+      !running.contains(route.target), queued[route.target, default: 0] == 0 else {
+      throw FixtureFailure("Wait for the current reply to finish and check the machines again.")
+    }
+    return FixtureOnePercy.preview(route, rows: transcripts[route.target] ?? initialTranscript(for: route.target))
+  }
+
+  func recordPersonalSample(_ route: PersonalContinuationRoute, next: ThreadRef, rows: [TranscriptRow]) throws -> Bool {
+    guard let model else { throw FixtureFailure("Open the sample conversation again.") }
+    if model.thread(next) != nil { return true }
+    try FixtureOnePercy.addTopic(next, from: route, model: model)
+    transcripts[.thread(next)] = rows.map { row("copied", $0.kind) }
+    recompute()
+    return false
   }
 
   // MARK: AppEngine
@@ -177,12 +186,44 @@ public final class FixtureEngine: AppEngine {
     guard scenario != .empty, scenario != .connectWelcome else { return }
     let now = Date()
     if scenario.isFleet {
-      model.machines = FixtureFleet.machines
+      model.machineColors = FixtureFleet.colors
+      model.machines = FixtureFleet.machines.map { machine in
+        var machine = machine
+        machine.color = FixtureFleet.colors[machine.id]
+        return machine
+      }
       model.projects = [FixtureFleet.project]
+      if ProcessInfo.processInfo.arguments.contains("-SWCCoordinatorAsleep") {
+        model.machines[0].status = .offline
+        lastSeen[FixtureFleet.m4] = now.addingTimeInterval(-1800)
+      }
+      if ProcessInfo.processInfo.arguments.contains("-SWCSwitcherFixture") {
+        let reached = ProcessInfo.processInfo.arguments.contains("-SWCLinuxReached")
+        let id = "fixture-linux"
+        model.machines.append(MachineSummary(id: id, label: "linux-mini", status: reached ? .connected : .offline))
+        var member = ProjectMember(ref: ProjectRef(environmentId: id, projectId: "specweave"), machineLabel: "linux-mini", machineOnline: reached)
+        member.isUnreached = !reached
+        model.projects[0].members.append(member)
+      }
       model.threadsByProject = [FixtureFleet.onM4: FixtureFleet.threads(now: now)]
       runsOn = FixtureFleet.runsOn
       recompute()
       runBlip()
+      return
+    }
+    if scenario.isOnePercy {
+      let away = scenario == .onePercyAway
+      let output = FixtureOnePercy.output(now: now, away: away, includeAide: aideEnabled)
+      model.machines = FixtureOnePercy.machines(away: away)
+      if away {
+        unreachable = [FixtureOnePercy.laptop]
+        lastSeen = [FixtureOnePercy.laptop: now.addingTimeInterval(-3 * 3600)]
+      }
+      model.aide = output.aide
+      model.aideSeats = output.aideSeats
+      model.projects = output.projects
+      model.threadsByProject = output.threadsByProject
+      recompute()
       return
     }
     if scenario == .duplicates {
@@ -194,6 +235,15 @@ public final class FixtureEngine: AppEngine {
       return
     }
     model.machines = FixtureSample.machines
+    if scenario == .waitingDeviceNotices {
+      model.machines[0].displayName = "m3"
+      model.machines[0].color = .teal
+      model.machines[1].displayName = "win"
+      model.machines[1].platform = "Windows · x64"
+      model.machines[1].color = .blue
+      let requestId = ProcessInfo.processInfo.environment["SWCNoticeRequestID"] ?? "request-tablet"
+      waitingDevices = [WaitingDevice(id: requestId, label: "Spare iPad", shortId: "K3PX", expiresAt: nil)]
+    }
     if scenario == .teamRules {
       model.machines = FixtureTeamRules.apply(to: model.machines, limited: FixtureSample.studio, broken: FixtureSample.buildBox, refusing: FixtureSample.travel)
       machineSettings[FixtureSample.studio] = MachineSettings(defaultRuntimeMode: .fullAccess, defaultModel: nil)
@@ -204,15 +254,7 @@ public final class FixtureEngine: AppEngine {
     model.aideSeats = aideEnabled ? [FixtureSample.aide, FixtureSample.buildBoxAide] : []
     model.projects = FixtureSample.projects
     var threads = FixtureSample.threads(now: now)
-    if scenario == .threadLists {
-      threads = Array(threads.prefix(6))
-      for i in threads.indices {
-        let days = [0, 1, 4, 12, 40, 45][i]
-        let at = Calendar.current.date(byAdding: .day, value: -days, to: now)!
-        threads[i].activityAt = at
-        threads[i].updatedAt = at
-      }
-    }
+    if scenario == .threadLists { threads = FixtureSample.threadLists(threads, now: now) }
     if scenario == .imported { threads = FixtureSample.importedThreads(now: now) }
     model.threadsByProject = Dictionary(grouping: threads) { $0.projectRef ?? FixtureSample.specweave }
     if scenario == .devices { model.devices = FixtureSample.devices }
@@ -255,6 +297,9 @@ public final class FixtureEngine: AppEngine {
   }
 
   public func allowDeviceListing(machineId: String) async -> AllowDeviceListing {
+    if scenario == .waitingDeviceNotices, [FixtureSample.studio, FixtureSample.buildBox].contains(machineId) {
+      return .ready(waitingDevices)
+    }
     guard scenario == .allowDevice, machineId == FixtureSample.studio else { return .unavailable }
     return .ready(waitingDevices)
   }
@@ -330,15 +375,15 @@ public final class FixtureEngine: AppEngine {
     let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
     await pause(latency)
     guard !trimmed.isEmpty, !trimmed.lowercased().contains("bad") else {
-      throw FixtureFailure("This pairing link didn't work. It may have expired or been used already. Create a new one in SpecWithCode on your computer and try again.")
+      throw FixtureFailure("This pairing link didn't work. It may have expired or been used already. Create a new one in Persi on your computer and try again.")
     }
-    guard let model else { throw FixtureFailure("SpecWithCode isn't ready yet. Try again in a moment.") }
+    guard let model else { throw FixtureFailure("Persi isn't ready yet. Try again in a moment.") }
     let url = URL(string: trimmed)
     let host = url?.host()
     let address = host.map { h in "\(url?.scheme ?? "https")://\(h)\(url?.port.map { ":\($0)" } ?? "")" }
     if let expectedEnvironmentId, address == nil || model.machines.first(where: { $0.address == address })?.id != expectedEnvironmentId {
       let label = model.machine(expectedEnvironmentId)?.label ?? "this machine"
-      throw FixtureFailure("This pairing link is for a different machine. Create one in SpecWithCode on \(label) and try again.")
+      throw FixtureFailure("This pairing link is for a different machine. Create one in Persi on \(label) and try again.")
     }
     if let address, let index = model.machines.firstIndex(where: { $0.address == address }) {
       model.machines[index].status = .connected
@@ -417,6 +462,10 @@ public final class FixtureEngine: AppEngine {
       running.insert(target)
       startReply((1...900).map { "tick \($0)" }.joined(separator: " "), in: target)
     }
+    if scenario == .streamingWork, replies[target] == nil, !running.contains(target) {
+      running.insert(target)
+      replies[target] = Task { [weak self] in await self?.work(in: target) }
+    }
     if case let .thread(ref) = target { updateThread(ref) { $0.isUnread = false } }
     refresh(target)
   }
@@ -440,8 +489,32 @@ public final class FixtureEngine: AppEngine {
     try await send(text, images: images, to: target)
   }
 
+  /// Utterances already taken, as a machine remembers its commands.
+  public private(set) var utterances: Set<String> = []
+  /// Makes the next sends fail after the machine took them: the answer was lost.
+  public var losesSendAnswers = false
+
+  public func send(_ text: String, utterance id: String, to target: ChatTarget) async throws {
+    if utterances.insert(id).inserted { try await send(text, images: [], to: target) }
+    if losesSendAnswers { throw FixtureFailure("The machine did not answer in time.") }
+  }
+
+  /// What each spoken send carried beside its words, oldest first.
+  public private(set) var spokenSends: [SpokenOrigin] = []
+
+  /// As a machine that knows spoken sends: the words alone, the origin beside them.
+  public func send(_ text: String, utterance id: String?, spoken: SpokenSend, to target: ChatTarget) async throws {
+    if let id, !utterances.insert(id).inserted {
+      if losesSendAnswers { throw FixtureFailure("The machine did not answer in time.") }
+      return
+    }
+    spokenSends.append(spoken.origin)
+    try await send(text, images: [], to: target)
+    if losesSendAnswers { throw FixtureFailure("The machine did not answer in time.") }
+  }
+
   public func send(_ text: String, images: [OutgoingImage], to target: ChatTarget) async throws {
-    guard let model else { throw FixtureFailure("SpecWithCode isn't ready yet. Try again in a moment.") }
+    guard let model else { throw FixtureFailure("Persi isn't ready yet. Try again in a moment.") }
     if case let .thread(ref) = target, continuedThreads[ref] != nil { throw FixtureFailure(LiveEngine.handedOffReason) }
     let machine = model.machine(target.environmentId)
     guard machine?.status.isOnline == true else {
@@ -468,6 +541,14 @@ public final class FixtureEngine: AppEngine {
     let held = queued[target] ?? 0
     transcripts[target, default: []].append(row("n", .notice(text: held > 0 ? "Stopped. \(held) queued message\(held == 1 ? " is" : "s are") on hold." : "Stopped.")))
     touch(target, preview: "Stopped", activity: .idle)
+    refresh(target)
+  }
+
+  public func answerQuestions(_ answers: [String: UserInputAnswer], requestId: String, in target: ChatTarget) async throws {
+    guard var rows = transcripts[target], let index = rows.firstIndex(where: { Self.requestId(of: $0) == requestId }),
+          case let .question(id, prompt, false) = rows[index].kind else { throw SyncError.requestGone }
+    rows[index].kind = .question(requestId: id, prompt: prompt, resolved: true)
+    transcripts[target] = rows
     refresh(target)
   }
 
@@ -525,8 +606,8 @@ public final class FixtureEngine: AppEngine {
     switch action {
     case .pin: updateThread(thread) { $0.isPinned = true }
     case .unpin: updateThread(thread) { $0.isPinned = false }
-    case .resolve: updateThread(thread) { $0.isResolved = true }
-    case .unresolve: updateThread(thread) { $0.isResolved = false }
+    case .resolve: updateThread(thread) { $0.settled = true; if $0.canonicalState != nil { $0.canonicalState = .resolved } }
+    case .unresolve: updateThread(thread) { $0.settled = false; if $0.canonicalState == .resolved { $0.canonicalState = nil } }
     case .markUnread: updateThread(thread) { $0.isUnread = true }
     case let .setRuntimeMode(mode):
       threadModes[thread] = mode
@@ -545,24 +626,35 @@ public final class FixtureEngine: AppEngine {
     recompute()
   }
 
+  public func chooseAideSeat(_ seat: ProjectRef?, link: String) {
+    guard scenario.isOnePercy, let model else { return }
+    aideChoice.picks[link] = seat
+    // Only Persi's rows change: the chats each seat lists stay as they are.
+    let output = FixtureOnePercy.output(now: Date(), away: scenario == .onePercyAway, includeAide: aideEnabled, choice: aideChoice)
+    aideChoice.last.merge(output.aideTalk) { _, talk in talk }
+    model.aideSeatPicks = aideChoice.picks
+    model.aide = output.aide
+    model.aideSeats = output.aideSeats
+  }
+
   public func setupAide() async throws -> ProjectRef {
-    guard let model else { throw FixtureFailure("SpecWithCode isn't ready yet. Try again in a moment.") }
+    guard let model else { throw FixtureFailure("Persi isn't ready yet. Try again in a moment.") }
     guard aideEnabled else { throw SyncError.aideDisabled }
     if let aide = model.aide { return aide.ref }
-    // Every client puts Percy on the machine with the lowest environment id,
+    // Every client puts Persi on the machine with the lowest environment id,
     // offline ones included, and creates nothing while a machine is offline:
-    // that machine may already hold Percy.
+    // that machine may already hold Persi.
     guard let machine = model.machines.min(by: { $0.id < $1.id }) else {
-      throw FixtureFailure("Connect a machine before setting up Percy.")
+      throw FixtureFailure("Connect a machine before setting up Persi.")
     }
     guard model.machines.allSatisfy({ $0.status.isOnline }) else {
-      throw FixtureFailure("Percy may already be on a machine that's offline. Reconnect your machines, then try again.")
+      throw FixtureFailure("Persi may already be on a machine that's offline. Reconnect your machines, then try again.")
     }
     await pause(latency)
     let ref = ProjectRef(environmentId: machine.id, projectId: "aide")
-    model.aide = ProjectSummary(ref: ref, title: "Percy", icon: .symbol(name: "concierge-bell", color: "violet"), kind: .personal, machineLabel: machine.label, machineOnline: true)
+    model.aide = ProjectSummary(ref: ref, title: "Persi", icon: .symbol(name: "concierge-bell", color: "violet"), kind: .personal, machineLabel: machine.label, machineOnline: true)
     model.aideSeats = [model.aide!]
-    transcripts[.aide(ref)] = [row("a", .assistant(markdown: "Hi, I'm Percy. Ask me anything, or tell me what to start. I can open threads in any project on \(machine.label).", streaming: false))]
+    transcripts[.aide(ref)] = [row("a", .assistant(markdown: "Hi, I'm Persi. Ask me anything, or tell me what to start. I can open threads in any project on \(machine.label).", streaming: false))]
     recompute()
     return ref
   }
@@ -588,6 +680,11 @@ public final class FixtureEngine: AppEngine {
     var saved = draft
     saved.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !saved.title.isEmpty else { throw FixtureFailure("A project needs a name.") }
+    if let pick = saved.pickedCoordinatorSelection {
+      saved.coordinatorModel = saved.selectedChoice?.name ?? pick.model
+      saved.savedCoordinatorSelection = pick
+      saved.pickedCoordinatorSelection = nil
+    }
     saved.revision += 1
     let icon = saved.icon
     saved.icon = nil
@@ -658,7 +755,8 @@ public final class FixtureEngine: AppEngine {
     func refreshed(_ project: ProjectSummary) -> ProjectSummary {
       var p = project
       let threads = model.threadsByProject[p.ref] ?? []
-      p.workingCount = threads.filter { $0.activity == .working && !$0.isResolved }.count
+      p.workingCount = threads.count { $0.state == .working }
+      p.waitingCount = threads.count { $0.state == .waiting }
       p.hasUnread = threads.contains { $0.isUnread }
       p.machineOnline = online[p.ref.environmentId] ?? false
       p.machineLabel = model.machine(p.ref.environmentId)?.label ?? p.machineLabel
@@ -705,12 +803,15 @@ public final class FixtureEngine: AppEngine {
     session.plan = Self.plan(in: rows, running: running.contains(target))
     session.machineLabel = machine?.label ?? ""
     session.machineOnline = online
+    session.machineLastSeenAt = lastSeen[target.environmentId]
     session.isStale = !online
     session.sendBlockedReason = online ? nil : "\(machine?.label ?? "This machine") is offline. You can send again when it reconnects."
     if case let .thread(ref) = target, continuedThreads[ref] != nil { session.sendBlockedReason = LiveEngine.handedOffReason }
     session.teamRulesNotice = teamRulesNotice(for: target, machine: machine)
     switch target {
     case let .aide(ref), let .project(ref):
+      session.canEditCoordinatorModel = online
+      session.coordinatorModel = (try? currentSettings(ref))?.coordinatorModel
       if let project = model.project(ref) { session.title = project.title }
       session.subtitle = "Coordinator · \(machine.map { MachineNickname.shortName($0.label) } ?? "machine")"
     case let .thread(ref):
@@ -787,7 +888,7 @@ public final class FixtureEngine: AppEngine {
   private func currentSettings(_ project: ProjectRef) throws -> ProjectSettingsDraft {
     if let saved = projectSettings[project] { return saved }
     guard let summary = model?.project(project) else { throw FixtureFailure("This project is no longer available.") }
-    let draft = ProjectSettingsDraft(
+    var draft = ProjectSettingsDraft(
       title: summary.title,
       goal: FixtureSample.goal(for: project.projectId),
       instructions: project.projectId == FixtureSample.specweave.projectId ? "Keep pull requests small. Run the full test suite before asking for a merge." : "",
@@ -796,6 +897,11 @@ public final class FixtureEngine: AppEngine {
       coordinatorModel: "Default",
       revision: 1
     )
+    draft.coordinatorChoices = FixtureSample.modelChoices
+    if scenario.isFleet, let choice = draft.coordinatorChoices.first {
+      draft.coordinatorModel = choice.name
+      draft.savedCoordinatorSelection = choice.selection
+    }
     projectSettings[project] = draft
     return draft
   }
@@ -838,6 +944,39 @@ public final class FixtureEngine: AppEngine {
       touch(target, preview: text, activity: .idle)
       refresh(target)
     }
+  }
+
+  /// A run that only thinks and calls tools, for `streamingWork`.
+  private func work(in target: ChatTarget) async {
+    guard !Task.isCancelled else { return }
+    let busy = model?.recentThreads.first?.ref
+    for step in 1...40 {
+      let id = nextId("r")
+      transcripts[target, default: []].append(TranscriptRow(id: id, kind: .reasoning(text: "", streaming: true, seconds: nil)))
+      var text = ""
+      for word in 1...40 {
+        text += "thought \(step).\(word) "
+        guard let index = transcripts[target]?.firstIndex(where: { $0.id == id }) else { return }
+        transcripts[target]?[index].kind = .reasoning(text: text, streaming: true, seconds: nil)
+        if let busy { updateThread(busy) { $0.updatedAt = Date() } }
+        refresh(target)
+        guard await pause(streamDelay) else { return }
+      }
+      if let index = transcripts[target]?.firstIndex(where: { $0.id == id }) {
+        transcripts[target]?[index].kind = .reasoning(text: text, streaming: false, seconds: 2)
+      }
+      let tool = row("t", .tool(title: "Running step \(step)", detail: nil, symbol: "terminal", status: .running))
+      transcripts[target, default: []].append(tool)
+      refresh(target)
+      guard await pause(streamDelay * 10) else { return }
+      if let index = transcripts[target]?.firstIndex(where: { $0.id == tool.id }) {
+        transcripts[target]?[index].kind = .tool(title: "Ran step \(step)", detail: nil, symbol: "terminal", status: .completed)
+      }
+      refresh(target)
+    }
+    replies[target] = nil
+    running.remove(target)
+    refresh(target)
   }
 
   /// The oldest queued message's run starts.
@@ -890,17 +1029,23 @@ public final class FixtureEngine: AppEngine {
   private func initialTranscript(for target: ChatTarget) -> [TranscriptRow] {
     if scenario == .checkOutput { return Self.checkOutputRows.map { row("check-output", $0) } }
     if scenario == .readability { return Self.readabilityRows.map { row("readability", $0) } }
+    if scenario == .artifacts { return FixtureArtifacts.rows.map { row("artifacts", $0) } }
     switch target {
     case .aide:
-      let rows = scenario == .long ? FixtureSample.longAideTranscript : FixtureSample.aideTranscript
+      // A Persi nobody has written to yet.
+      if ProcessInfo.processInfo.arguments.contains("-SWCNewPersi") { return [] }
+      let rows = scenario.isOnePercy ? FixtureOnePercy.transcript : scenario == .long ? FixtureSample.longAideTranscript : FixtureSample.aideTranscript
       return rows.map { row("a", $0) }
     case let .project(ref):
+      if scenario.isFleet, ProcessInfo.processInfo.arguments.contains("-SWCCoordinatorLimit") {
+        return [row("limit", .error(message: "Subscription usage limit reached.", isUsageLimit: true, resetAt: "2026-11-28T13:59:59.000Z"))]
+      }
       let title = model?.project(ref)?.title ?? "this project"
       let threads = model?.threads(in: ref) ?? []
-      let working = threads.filter { $0.activity == .working }.count
-      let needs = threads.filter { $0.activity == .needsYou }.count
-      var summary = "Here's where **\(title)** stands: \(working) working, \(needsYouLabel(needs)), \(threads.count - working - needs) idle."
-      if let first = threads.first(where: { $0.activity == .needsYou }) {
+      let working = threads.filter { $0.state == .working }.count
+      let needs = threads.filter(\.needsAttention).count
+      var summary = "Here's where **\(title)** stands: \(working) working, \(needsYouLabel(needs)), \(threads.count - working - needs) not running."
+      if let first = threads.first(where: \.needsAttention) {
         summary += "\n\n*\(first.title)* needs an answer before it can continue."
       }
       return [row("u", .user(text: "What's the status?")), row("a", .assistant(markdown: summary, streaming: false))]
@@ -923,7 +1068,7 @@ public final class FixtureEngine: AppEngine {
         rows.append(row("t", .tool(title: "Ran npm test", detail: "3 files failed · exit code 1", symbol: "terminal", status: .failed)))
         rows.append(row("e", .error(message: thread.preview ?? "The run failed.")))
       case .needsYou:
-        rows.append(row("q", .approval(requestId: "req-\(ref.threadId)", prompt: "git push origin HEAD", resolved: false)))
+        rows.append(row("q", .approval(requestId: "req-\(ref.threadId)", prompt: "git push origin HEAD", resolved: false, kind: "command", options: [ApprovalChoice(decision: .approve, label: "Approve"), ApprovalChoice(decision: .deny, label: "Deny")])))
       case .idle:
         rows.append(row("a", .assistant(markdown: thread.preview ?? "Done.", streaming: false)))
       }
@@ -1012,7 +1157,8 @@ private struct FixtureFailure: LocalizedError {
 
 // MARK: - Sample data
 
-private enum FixtureSample {
+/// Sample data for the fixtures; extended in the scenario files beside it.
+enum FixtureSample {
   /// Opus's options as a machine lists them.
   static let claudeOptions: [ProviderOptionDescriptor] = [
     ProviderOptionDescriptor(id: "contextWindow", label: "Context window", kind: .select([
@@ -1089,17 +1235,17 @@ private enum FixtureSample {
 
   static let aide = ProjectSummary(
     ref: ProjectRef(environmentId: studio, projectId: "aide"),
-    title: "Percy",
+    title: "Persi",
     icon: .symbol(name: "concierge-bell", color: "violet"),
     kind: .personal,
     machineLabel: "Office Mac",
     machineOnline: true
   )
 
-  /// The build box's own Percy: a second seat, so the phone lists both.
+  /// The build box's assistant, not linked to the Office Mac's, so the phone lists both.
   static let buildBoxAide = ProjectSummary(
     ref: ProjectRef(environmentId: buildBox, projectId: "aide"),
-    title: "Percy",
+    title: "Persi",
     icon: .symbol(name: "concierge-bell", color: "violet"),
     kind: .personal,
     machineLabel: "Build box",
@@ -1152,6 +1298,7 @@ private enum FixtureSample {
       }
       // Handed to the build box, so the project's threads span two machines.
       if id == "t-flaky" { summary.placement.runsOn = "Build box" }
+      if activity == .failed { summary.failedAt = summary.activityAt }
       return summary
     }
     return [
@@ -1169,8 +1316,8 @@ private enum FixtureSample {
       thread("t-images", recipes, "Recipe app", "Build box", "Shrink the image cache", .idle, "Cache now capped at 200 MB", updated: 1500),
       thread("t-search-index", docs, "Docs site", "Travel laptop", "Rebuild the search index", .idle, "Index rebuilt; 1,284 pages", updated: 2880),
       thread("t-links", docs, "Docs site", "Travel laptop", "Fix broken links after the move", .idle, "12 links fixed; 3 need a decision", updated: 5760),
-      // Percy's own thread: a long research prompt and a reply with a table.
-      thread("t-aide-research", aide.ref, "Percy", "Office Mac", "Rail pass research", .idle, "Compared five rail passes", updated: 15),
+      // Persi's own thread: a long research prompt and a reply with a table.
+      thread("t-aide-research", aide.ref, "Persi", "Office Mac", "Rail pass research", .idle, "Compared five rail passes", updated: 15),
     ]
   }
 
@@ -1326,45 +1473,11 @@ private enum FixtureSample {
 
       Say the word if you'd like a dry run first.
       """, streaming: false),
-    .approval(requestId: "req-publish", prompt: "npm publish --tag next", resolved: false),
+    .approval(requestId: "req-publish", prompt: "npm publish --tag next", resolved: false, kind: "command", options: [ApprovalChoice(decision: .approve, label: "Approve"), ApprovalChoice(decision: .deny, label: "Deny")]),
   ]
 }
 
-private extension FixtureSample {
-  /// A new install's first project, as its machine lists it: the Claude Code
-  /// and Codex sessions the welcome step imported, resolved, and the one thread
-  /// the coordinator started. One title is what a desktop before the import
-  /// fix stored, to show how the row reads until that desktop updates.
-  static func importedThreads(now: Date) -> [ThreadSummary] {
-    func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
-    let claude = ThreadIdentity(provider: "Claude Code", model: "Opus 5.5", providerBrand: "claude", modelBrand: "claude")
-    let codex = ThreadIdentity(provider: "Codex", model: "GPT-5.5", providerBrand: "openai", modelBrand: "openai")
-    func thread(_ id: String, _ title: String, _ identity: ThreadIdentity, updated: Double, resolved: Bool = true) -> ThreadSummary {
-      var summary = ThreadSummary(
-        ref: ThreadRef(environmentId: studio, threadId: id),
-        projectRef: specweave,
-        projectTitle: "SpecWeave",
-        title: ThreadTitle.shown(title),
-        activity: .idle,
-        updatedAt: ago(updated),
-        isResolved: resolved,
-        machineLabel: "Office Mac",
-        machineOnline: true,
-        identity: identity
-      )
-      summary.isDone = true
-      summary.runtimeMode = .fullAccess
-      return summary
-    }
-    let day = 1440.0
-    return [
-      thread("i-inventory", "In-progress tasks inventory", claude, updated: 28, resolved: false),
-      thread("i-workouts", "Plan this week of workouts", claude, updated: 3 * 60),
-      thread("i-readme", "Initialize Git and add a README.", codex, updated: 26 * 60),
-      thread("i-login", "/sw-do fix the login page", claude, updated: 2 * day),
-      thread("i-prices", "Compare the three pricing tables", codex, updated: 4 * day),
-      thread("i-older", "<environment_context>", codex, updated: 9 * day),
-      thread("i-invoice", "Why does the invoice total round down?", claude, updated: 16 * day),
-    ]
-  }
+extension FixtureEngine {
+  /// The sample threads' refs, for content search (FixtureSearch.swift).
+  static func sampleThreadRefs() -> [ThreadRef] { FixtureSample.threads(now: .now).map(\.ref) }
 }

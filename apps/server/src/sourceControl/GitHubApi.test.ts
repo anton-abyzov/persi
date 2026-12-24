@@ -41,20 +41,36 @@ afterEach(() => {
 
 const NOW = Date.parse("2026-10-05T12:00:00.000Z");
 
-function harness(respond: (request: HttpClientRequest.HttpClientRequest) => Response) {
+function harness(
+  respond: (request: HttpClientRequest.HttpClientRequest) => Response,
+  ownerLogin?: string,
+  boundRepository?: string,
+) {
   const requests: Array<HttpClientRequest.HttpClientRequest> = [];
   let tokens = ["first", "second"];
   let invalidations = 0;
+  const owners: Array<string | undefined> = [];
   const credentials = Layer.succeed(
     GitHubCredentials.GitHubCredentials,
     GitHubCredentials.GitHubCredentials.of({
-      get: (host) =>
-        Effect.sync(() => ({
-          host,
-          token: Redacted.make(tokens[0]!),
-          source: "gh" as const,
-          fingerprint: `${host}:${tokens[0]}`,
-        })),
+      get: (host, options) =>
+        Effect.sync(() => {
+          owners.push(options?.owner);
+          const bound = boundRepository !== undefined && boundRepository === options?.repository;
+          const token = bound
+            ? "bound-token"
+            : ownerLogin && options?.owner === ownerLogin
+              ? "owner-token"
+              : tokens[0]!;
+          return {
+            host,
+            token: Redacted.make(token),
+            source: "gh" as const,
+            fingerprint: `${host}:${token}`,
+            ...(bound ? { repositoryBound: true, login: "work" } : {}),
+          };
+        }),
+      logins: () => Effect.succeed(boundRepository ? [{ login: "acme", active: true }] : []),
       invalidate: () =>
         Effect.sync(() => {
           invalidations++;
@@ -74,7 +90,7 @@ function harness(respond: (request: HttpClientRequest.HttpClientRequest) => Resp
     Layer.provideMerge(GitHubGraphQlBudget.layer),
     Layer.provideMerge(SourceControlRateLimit.layer),
   );
-  return { layer, requests, invalidations: () => invalidations };
+  return { layer, requests, owners, invalidations: () => invalidations };
 }
 
 const json = (body: unknown, init?: ResponseInit) =>
@@ -118,7 +134,107 @@ describe("environmentToken", () => {
   });
 });
 
+describe("repositoryOwnerOfPath", () => {
+  it("reads the owner of a repository path only", () => {
+    expect(GitHubApi.repositoryOwnerOfPath("repos/acme/web/pulls")).toBe("acme");
+    expect(GitHubApi.repositoryOwnerOfPath("/repos/Acme%2DInc/web")).toBe("Acme-Inc");
+    expect(GitHubApi.repositoryOwnerOfPath("repos/acme/web?per_page=1")).toBe("acme");
+    expect(GitHubApi.repositoryOwnerOfPath("user")).toBeUndefined();
+    expect(GitHubApi.repositoryOwnerOfPath("orgs/acme/repos")).toBeUndefined();
+    expect(GitHubApi.repositoryOwnerOfPath("repos/acme")).toBeUndefined();
+    expect(GitHubApi.repositoryOwnerOfPath("search/issues?q=repos/acme/web")).toBeUndefined();
+    expect(GitHubApi.repositoryOwnerOfPath("repos/%E0%A4%A/web")).toBeUndefined();
+  });
+});
+
 describe("GitHubApi", () => {
+  it.effect(
+    "uses one repository credential for GraphQL and never retries a refused bound write as owner",
+    () => {
+      const { layer, requests } = harness(
+        (request) =>
+          request.url.endsWith("/graphql")
+            ? json({ data: { ok: true } })
+            : json({ message: "Not Found" }, { status: 404 }),
+        "acme",
+        "acme/web",
+      );
+      return Effect.gen(function* () {
+        const api = yield* GitHubApi.GitHubApi;
+        yield* api.graphql({
+          host: "github.com",
+          operation: "read",
+          query: "query { viewer { login } }",
+          variables: { owner: "acme", name: "web" },
+        });
+        const refused = yield* Effect.flip(
+          api.rest({
+            host: "github.com",
+            operation: "write",
+            method: "POST",
+            path: "repos/acme/web/pulls",
+          }),
+        );
+        expect(refused._tag).toBe("GitHubApiNotFoundError");
+        expect(requests.map((r) => r.headers.authorization)).toEqual([
+          "Bearer bound-token",
+          "Bearer bound-token",
+        ]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("asks for the repository owner's credential on repository REST paths only", () => {
+    const { layer, owners } = harness(() => json({ ok: true }));
+    return Effect.gen(function* () {
+      const api = yield* GitHubApi.GitHubApi;
+      yield* api.rest({
+        host: "github.com",
+        operation: "createPullRequest",
+        method: "POST",
+        path: "repos/acme/web/pulls",
+        body: { title: "t" },
+      });
+      yield* api.rest({ host: "github.com", operation: "getViewer", path: "user" });
+      yield* api.graphql({
+        host: "github.com",
+        operation: "q",
+        query: "query { viewer { login } }",
+      });
+      // A viewer query has no repository owner.
+      expect(owners.slice(0, 2)).toEqual(["acme", undefined]);
+      expect(owners.slice(2).every((owner) => owner === undefined)).toBe(true);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "uses the owner for both the PR lookup budget and the private repository request",
+    () => {
+      const { layer, owners } = harness(
+        (request) =>
+          json({
+            data: {
+              repository:
+                request.headers.authorization === "Bearer owner-token" ? { name: "web" } : null,
+            },
+          }),
+        "acme",
+      );
+      return Effect.gen(function* () {
+        const api = yield* GitHubApi.GitHubApi;
+        const body = yield* api.graphql({
+          host: "github.com",
+          operation: "PullRequestsByHead",
+          query:
+            "query PullRequestsByHead($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { name } }",
+          variables: { owner: "acme", name: "web" },
+        });
+        expect(owners).toEqual(["acme"]);
+        expect(JSON.parse(body).data.repository).toEqual({ name: "web" });
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
   it.effect("sends GraphQL with the token and records the reported budget", () => {
     const { layer, requests } = harness(() =>
       json({

@@ -5,7 +5,7 @@ import Foundation
 /// thread can have its own level (`ThreadDetailStore`). It is apart from
 /// Replies (`ReplyStyle`), which tells agents how to write.
 public enum TimelineDetail: String, CaseIterable, Sendable, Identifiable {
-  /// Results only: your messages, each turn's reply and one fold per turn.
+  /// Results only: your messages, replies and adjacent groups of steps.
   case concise
   /// Folded steps: finished turns fold; the running turn folds each run of steps.
   case normal
@@ -26,7 +26,7 @@ public enum TimelineDetail: String, CaseIterable, Sendable, Identifiable {
 
   public var summary: String {
     switch self {
-    case .concise: "Hide thinking, tool runs and in-between messages; one line per turn, opened on tap"
+    case .concise: "Show conversation and decisions. Choose Everything for activity."
     case .normal: "Fold finished turns and tool groups"
     case .verbose: "Show every step, thought and message"
     }
@@ -41,6 +41,49 @@ public enum TimelineDetail: String, CaseIterable, Sendable, Identifiable {
 /// Folds a transcript's steps to the chosen detail level. Pure, so every
 /// engine (live, cached and fixture) shows the same thing.
 public enum TranscriptFolding {
+  /// Count and display the same rows. Full history and the expandable Folded
+  /// steps view remain available without reloading or modifying the session.
+  public static func conversation(_ source: [TranscriptRow], detail: TimelineDetail, isRunning: Bool, expandedFolds: Set<String> = [], target: ChatTarget? = nil) -> [TranscriptRow] {
+    guard detail == .concise else {
+      return rows(source, detail: detail, isRunning: isRunning, expandedFolds: expandedFolds)
+    }
+    let coordinator: Bool
+    switch target {
+    case .project, .aide: coordinator = true
+    case let .thread(ref): coordinator = ref.threadId.hasPrefix("project-coordinator:")
+    case nil: coordinator = false
+    }
+    var result: [TranscriptRow] = []
+    var successfulCommands = Set<String>()
+    for row in CoordinatorReceipt.visible(source, coordinator: coordinator).reversed() {
+      switch row.kind {
+      case .reasoning, .fold: continue
+      // Coordinator actions have their own request cards. A todo or tool echo
+      // must not take a visible history slot, including while it is running.
+      case .plan where coordinator, .tool where coordinator: continue
+      case let .subagent(title, child, running):
+        guard let status = row.agentAttention, !coordinator || status == "Failed" else { continue }
+        var visible = row
+        visible.kind = .subagent(title: "\(status): \(title)", child: child, isRunning: running)
+        result.append(visible)
+        continue
+      case let .error(message, limited, _):
+        if !limited && CoordinatorReceipt.clientCancelled(message) { continue }
+      case let .tool(title, detail, symbol, status):
+        if symbol == "terminal" && status == .completed { successfulCommands.insert(title) }
+        if status == .failed {
+          if symbol == "terminal" && successfulCommands.contains(title) { continue }
+        } else if symbol != "pencil" && !["Tool: apply_patch", "Tool: request_user_input"].contains(detail ?? "") {
+          continue
+        }
+      case .user, .assistant: successfulCommands.removeAll(keepingCapacity: true)
+      default: break
+      }
+      result.append(row)
+    }
+    return result.reversed()
+  }
+
   /// The rows the chat shows. Turns are the rows after each of your messages.
   /// `isRunning` keeps the last turn open as the running one; a turn waiting on
   /// your approval or answer counts as running too. `expandedFolds` holds the
@@ -49,9 +92,11 @@ public enum TranscriptFolding {
     _ rows: [TranscriptRow],
     detail: TimelineDetail,
     isRunning: Bool,
-    expandedFolds: Set<String> = []
+    expandedFolds: Set<String> = [],
+    coordinator: Bool = false
   ) -> [TranscriptRow] {
     guard detail != .verbose else { return rows }
+    let rows = coordinator && detail == .concise ? CoordinatorReceipt.visible(rows) : rows
     var segments: [[TranscriptRow]] = [[]]
     for row in rows {
       if row.isUser { segments.append([row]) } else { segments[segments.count - 1].append(row) }
@@ -81,11 +126,11 @@ public enum TranscriptFolding {
     running: Bool,
     expandedFolds: Set<String>
   ) -> [TranscriptRow] {
-    if active, detail == .normal {
-      return foldStepRuns(segment, running: running, expandedFolds: expandedFolds)
+    if active || detail == .concise {
+      return foldStepRuns(segment, running: running, expandedFolds: expandedFolds,
+                          concise: detail == .concise, active: active)
     }
-    // Results only never shows thinking, opened or not.
-    let rows = detail == .concise ? segment.filter { !$0.isReasoning } : segment
+    let rows = segment
     let lastReply = rows.lastIndex { row in
       if case let .assistant(markdown, _) = row.kind { !markdown.isEmpty } else { false }
     }
@@ -112,13 +157,6 @@ public enum TranscriptFolding {
       expanded: expanded,
       running: running
     ))
-    if active {
-      // The running turn in Results only: its latest reply, then its live work.
-      let kept = rows.filter { !stepIds.contains($0.id) }
-      let tools = steps.filter { !$0.isAssistant }
-      guard !tools.isEmpty else { return kept }
-      return kept + [foldRow] + (expanded ? tools : [])
-    }
     if expanded {
       var opened = rows
       opened.insert(foldRow, at: firstStep)
@@ -136,18 +174,19 @@ public enum TranscriptFolding {
   /// step stays on its own only while it is the turn's latest row: once the
   /// agent has moved on, it folds with the steps around it and the fold
   /// counts it. The rule is docs/transcript-detail.md.
-  static func foldStepRuns(_ segment: [TranscriptRow], running: Bool, expandedFolds: Set<String>) -> [TranscriptRow] {
+  static func foldStepRuns(_ segment: [TranscriptRow], running: Bool, expandedFolds: Set<String>, concise: Bool, active: Bool) -> [TranscriptRow] {
     var result: [TranscriptRow] = []
     var run: [TranscriptRow] = []
     func flush(trailing: Bool) {
       defer { run = [] }
       guard let first = run.first else { return }
       let live = running && trailing
-      if run.count == 1, !live {
+      if !concise, run.count == 1, !live {
         result.append(first)
         return
       }
-      let id = foldId(for: first, inProgress: true)
+      let anchor = concise && result.count == 1 && result.first?.isUser == true ? result.first : first
+      let id = foldId(for: anchor, inProgress: active)
       let expanded = expandedFolds.contains(id)
       result.append(TranscriptRow(id: id, kind: .fold(
         label: live ? "Working" : "Worked",
@@ -159,8 +198,17 @@ public enum TranscriptFolding {
       if expanded { result += run }
     }
     for (index, row) in segment.enumerated() {
+      if concise {
+        if row.isReasoning { continue }
+        if case let .assistant(text, false) = row.kind, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+        if row.isConciseBoundary {
+          flush(trailing: false)
+          result.append(row)
+          continue
+        }
+      }
       let latest = index == segment.count - 1
-      if row.isFoldableStep || (row.isFailedTool && !latest) {
+      if row.isFoldableStep || (!concise && row.isFailedTool && !latest) {
         run.append(row)
       } else {
         flush(trailing: false)
@@ -201,6 +249,16 @@ public enum TranscriptFolding {
 extension TranscriptRow {
   var isUser: Bool { if case .user = kind { true } else { false } }
   var isAssistant: Bool { if case .assistant = kind { true } else { false } }
+  var isConciseBoundary: Bool {
+    switch kind {
+    case .subagent, .tool(_, _, "pencil", _): return true
+    case let .tool(_, detail?, "wrench.and.screwdriver", _):
+      guard detail.hasPrefix(ToolPresentation.toolLinePrefix) else { return false }
+      let name = String(detail.dropFirst(ToolPresentation.toolLinePrefix.count))
+      return ["studio_thread_send", "studio_thread_launch", "studio_thread_create", "delegate_task", "request_user_input", "apply_patch"].contains(name)
+    default: return false
+    }
+  }
   var isReasoning: Bool { if case .reasoning = kind { true } else { false } }
   /// Thinking, a tool call, a command or a finished agent that did not fail.
   /// An agent still at work stays visible: its row links to the worker.

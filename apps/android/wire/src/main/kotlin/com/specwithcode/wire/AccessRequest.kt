@@ -34,7 +34,10 @@ object LenientAccessScope : LenientSerializer<AccessRequestScope>(AccessRequestS
 @Serializable
 data class AccessRequestSubject(
     val kind: AccessRequestSubjectKind,
-    /** The grant this subject is recorded under, e.g. `app:activity monitor`. */
+    /**
+     * The grant this subject is recorded under, e.g. `app-bundle:com.apple.activitymonitor`
+     * for an app (keyed by its bundle id) or `device:local/<udid>`.
+     */
     val key: String,
     /** Its name, e.g. "Activity Monitor" or "iPhone 17 Pro". */
     val label: String,
@@ -103,7 +106,7 @@ object AccessRequestCopy {
         return "${names.dropLast(1).joinToString(", ")} and ${names.last()}"
     }
 
-    /** "Claude wants to use SpecWithCode", "Codex wants to control iPhone 17 Pro". */
+    /** "Claude wants to use Persi", "Codex wants to control iPhone 17 Pro". */
     fun headline(agentLabel: String?, subjects: List<SubjectName>): String {
         val trimmed = agentLabel?.trim().orEmpty()
         val agent = trimmed.ifEmpty { "The agent" }

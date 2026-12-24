@@ -5,13 +5,89 @@ import type { Messages } from "./en";
  * "Fallback" for fallback. Both machine nouns (Mac, Rechner) are masculine.
  */
 export const de: Messages = {
+  "Check that Persi opens at sign-in.": "Prüfe, ob Persi bei der Anmeldung startet.",
+  "Keep the lid open if this Mac has one.": "Lass den Deckel offen, falls dieser Mac einen hat.",
+  "Check whether macOS logs you out after inactivity.":
+    "Prüfe, ob macOS dich bei Inaktivität abmeldet.",
+  "Caps Lock is on at {machine}.": "Auf {machine} ist die Feststelltaste aktiviert.",
+  "Someone at {machine} must unlock it and allow this device to view the screen.":
+    "Jemand muss {machine} vor Ort entsperren und diesem Gerät erlauben, den Bildschirm anzusehen.",
+  "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
+    "Die Steuerung von {machine} über dieses Gerät ist abgelaufen. Lass {machine} vor Ort entsperren, fordere von hier die Steuerung an und wähle dort „Immer erlauben“ mit aktiviertem „Darf entsperren“.",
+  "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":
+    "Jemand vor Ort muss {machine} entsperren und in den Bildschirmfreigabe-Einstellungen „Darf entsperren“ für dieses Gerät aktivieren.",
+  "Someone at {machine} must unlock it and verify this device’s link.":
+    "Jemand vor Ort muss {machine} entsperren und die Verbindung mit diesem Gerät bestätigen.",
+  "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.":
+    "Verwende die Persi-Desktop-App. Jemand vor Ort muss {machine} entsperren und dieses Gerät zulassen.",
+  "Someone at {machine} must unlock it and check this device in Settings > Machines > Screen sharing.":
+    "Jemand vor Ort muss {machine} entsperren und dieses Gerät unter Einstellungen > Maschinen > Bildschirmfreigabe prüfen.",
+  "Someone at {machine} must unlock it and approve control.":
+    "Jemand vor Ort muss {machine} entsperren und die Steuerung erlauben.",
+  "Someone must unlock this screen at {machine}.":
+    "Dieser Bildschirm muss direkt an {machine} entsperrt werden.",
+  "Wait for {machine} to lock again, then retry.":
+    "Warte, bis {machine} wieder gesperrt ist, und versuche es erneut.",
+  "Someone at {machine} must check the control helper.":
+    "Jemand muss an {machine} das Hilfsprogramm für die Steuerung prüfen.",
+  "Control of {machine} is busy. Try again shortly.":
+    "Die Steuerung von {machine} ist belegt. Versuche es gleich erneut.",
+  "Someone at {machine} must restore write access to the screen sharing file.":
+    "Jemand muss an {machine} den Schreibzugriff auf die Bildschirmfreigabedatei wiederherstellen.",
+  "Reconnect in the Persi desktop app to request lock-screen access to {machine}.":
+    "Verbinde dich in der Persi-Desktop-App erneut, um Zugriff auf den Sperrbildschirm von {machine} anzufordern.",
+  "Remote unlock of {machine} works until {date}":
+    "Fernentsperrung von {machine} möglich bis {date}",
+  "Less than 7 days left.": "Weniger als 7 Tage übrig.",
+  "Keep screen sharing on and Persi connected.":
+    "Bildschirmfreigabe aktiviert und Persi verbunden lassen.",
+  "Check that sharing settings can be read and saved.":
+    "Prüfen, ob die Freigabeeinstellungen gelesen und gespeichert werden können.",
+  "Allow Screen Recording for Persi.": "Bildschirmaufnahme für Persi erlauben.",
+  "Allow Persi in {permission}.": "Persi unter „{permission}“ erlauben.",
+  "Check lock screen support in the installed app.":
+    "Sperrbildschirm-Unterstützung der installierten App prüfen.",
+  "Verify the link to {device}.": "Verknüpfung mit {device} prüfen.",
+  "Always allow viewing from {device}.": "Anzeige über {device} immer erlauben.",
+  "Always allow control from {device}.": "Steuerung über {device} immer erlauben.",
+  "Turn on Can unlock for {device}.": "„Kann entsperren“ für {device} aktivieren.",
+  "Lock this Mac and test unlocking from {device}.":
+    "Diesen Mac sperren und das Entsperren über {device} testen.",
+  "Check for Persi app updates.": "Nach Updates für die Persi-App suchen.",
+  "Check for Persi service updates.": "Nach Updates für den Persi-Dienst suchen.",
+  "Keep this Mac plugged in.": "Diesen Mac am Stromnetz lassen.",
+  "Prevent automatic sleep on AC power.": "Automatischen Ruhezustand im Netzbetrieb verhindern.",
+  "Plan for local sign-in after a FileVault restart.":
+    "Nach einem Neustart mit FileVault die Anmeldung vor Ort einplanen.",
+  "Check when macOS updates can restart this Mac.":
+    "Prüfen, wann macOS-Updates diesen Mac neu starten können.",
+  "Require a password immediately after locking.": "Passwort sofort nach dem Sperren verlangen.",
+  "Up to date": "Aktuell",
+  Held: "Zurückgestellt",
+  Failed: "Fehlgeschlagen",
+  "Waiting for quiet": "Wartet auf Leerlauf",
+  Unknown: "Unbekannt",
+  Pass: "Bestanden",
+  Review: "Prüfen",
+  "Ready while away": "Bereit für unterwegs",
+  "Remote unlock from {device} works until {date}":
+    "Fernentsperrung über {device} funktioniert bis {date}",
+  "On this Mac: {step}": "Auf diesem Mac: {step}",
+  "Since {date}": "Seit {date}",
+  "Last unlocked {date}": "Zuletzt entsperrt am {date}",
+  "Until {date}": "Bis {date}",
+  "Allowing control with this box unchecked removes any previous permission to unlock this Mac.":
+    "Wenn du die Steuerung ohne dieses Häkchen erlaubst, entziehst du die bisherige Berechtigung zum Entsperren dieses Mac.",
+  "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
+    "Persi konnte die Berechtigung zum Entsperren nicht speichern. Prüfe das Gerät in den Einstellungen für die Bildschirmfreigabe.",
+  "Last checked {date}": "Zuletzt geprüft am {date}",
   "common.sentenceSpace": " ",
   "settings.language.title": "Sprache",
   "settings.language.description":
-    "Die Sprache von SpecWithCode auf diesem Gerät. Einige Bildschirme sind noch auf Englisch.",
+    "Die Sprache von Persi auf diesem Gerät. Einige Bildschirme sind noch auf Englisch.",
   "settings.language.system": "System ({language})",
 
-  "wizard.title": "SpecWithCode einrichten",
+  "wizard.title": "Persi einrichten",
   "wizard.stage.connect": "Computer",
   "wizard.stage.agents": "Agenten",
   "wizard.stage.access": "Zugriff",
@@ -41,7 +117,7 @@ export const de: Messages = {
   "wizard.connection.connecting": "Verbinde…",
   "wizard.connection.addComputer": "Computer hinzufügen",
   "wizard.connection.telemetry":
-    "Nutzungstelemetrie ist standardmäßig aus. SpecWithCode sendet keine Nutzungsdaten, solange du sie nicht in der Serverumgebung einschaltest.",
+    "Nutzungstelemetrie ist standardmäßig aus. Persi sendet keine Nutzungsdaten, solange du sie nicht in der Serverumgebung einschaltest.",
   "wizard.connect.loadingSignIn": "Anmeldung wird geladen…",
   "wizard.connect.signIn": "Anmelden",
   "wizard.connect.loadingComputers": "Computer werden geladen…",
@@ -49,7 +125,7 @@ export const de: Messages = {
   "wizard.connect.runThis":
     "Führe das auf jedem Computer aus, den du verbinden willst. Dann ist er von deinen anderen Geräten erreichbar, ohne Tailscale oder Portweiterleitung.",
   "wizard.connect.keepRunning":
-    "Lass SpecWithCode laufen. Wähle oben die Computer aus, die du einrichten willst.",
+    "Lass Persi laufen. Wähle oben die Computer aus, die du einrichten willst.",
 
   "wizard.pairing.failed": "Kopplung fehlgeschlagen.",
   "wizard.pairing.label": "Kopplungslink",
@@ -58,7 +134,7 @@ export const de: Messages = {
   "wizard.pairing.pair": "Koppeln",
   "wizard.pairing.runThis": "Führe das auf dem Computer mit deinem Code aus.",
   "wizard.pairing.startFirst":
-    "Starte zuerst SpecWithCode oder führe {serve} aus. Füge {tailscale} hinzu, um dein Tailnet zu nutzen.",
+    "Starte zuerst Persi oder führe {serve} aus. Füge {tailscale} hinzu, um dein Tailnet zu nutzen.",
 
   "wizard.agents.title": "Verbinde deine Agenten",
   "wizard.agents.description":
@@ -132,7 +208,7 @@ export const de: Messages = {
   "wizard.access.keepSupervised": "Beaufsichtigt lassen",
   "wizard.access.keepCurrent": "Aktuellen Zugriff behalten",
   "wizard.access.saving": "Wird gespeichert…",
-  "wizard.access.askedOnce": "Nur einmal gefragt. Ändern unter Einstellungen > Allgemein.",
+  "wizard.access.askedOnce": "Nur einmal gefragt. Ändern unter Einstellungen > Projekte > Threads.",
   "wizard.access.saveFailed":
     "Voller Zugriff wurde nicht gespeichert. Prüfe die Verbindung und versuche es erneut.",
   "wizard.access.calloutTitle": "Empfohlen: voller Zugriff",
@@ -146,18 +222,18 @@ export const de: Messages = {
   "wizard.access.close": "Schließen",
   "wizard.access.onTitle": "Voller Zugriff ist an",
   "wizard.access.onDescription":
-    "Für diesen Chat und neue Chats. Ändern im Nachrichtenfeld oder unter Einstellungen > Allgemein.",
+    "Für diesen Chat und neue Chats. Ändern im Nachrichtenfeld oder unter Einstellungen > Projekte > Threads.",
   "wizard.access.undo": "Rückgängig",
   "wizard.access.undoFailed":
-    "Konnte nicht rückgängig gemacht werden. Ändere es unter Einstellungen > Allgemein.",
+    "Konnte nicht rückgängig gemacht werden. Ändere es unter Einstellungen > Projekte > Threads.",
 
   "update.downloadFailed": "Update konnte nicht heruntergeladen werden",
   "update.startFailed": "Update-Download konnte nicht gestartet werden",
   "update.unexpected": "Ein unerwarteter Fehler ist aufgetreten.",
   "update.downloaded": "Update heruntergeladen",
-  "update.quitReopen": "Beende SpecWithCode und öffne es erneut, um es zu installieren.",
-  "update.productVersion": "SpecWithCode {version}",
-  "update.productNewer": "Ein neueres SpecWithCode",
+  "update.quitReopen": "Beende Persi und öffne es erneut, um es zu installieren.",
+  "update.productVersion": "Persi {version}",
+  "update.productNewer": "Ein neueres Persi",
   "update.available": "{product} ist verfügbar. Aktualisiere vor der Einrichtung.",
   "update.downloading": "Update wird heruntergeladen…",
   "update.downloadingPercent": "Update wird heruntergeladen ({percent} %)…",
@@ -187,13 +263,15 @@ export const de: Messages = {
   "limit.sentenceJoin": ". ",
   "limit.reset.unavailable": "Zeitpunkt des Zurücksetzens unbekannt",
   "limit.reset.in": "Wird in {duration} zurückgesetzt ({clock})",
+  "limit.reset.monthlyEstimate": "Voraussichtlicher monatlicher Reset am {clock}",
   "limit.reset.at": "Zurückgesetzt um {clock}",
   "limit.next.waiting":
     "Das Zurücksetzen steht kurz bevor, daher wartet dieser Thread und macht hier weiter, statt zu wechseln.",
   "limit.next.resumingNow": "Das Limit wurde zurückgesetzt, es geht hier weiter.",
-  "limit.next.continuesAtReset": "Dieser Thread macht beim Zurücksetzen von selbst weiter.",
+  "limit.next.continuesAtReset":
+    "Dieser Thread macht beim Zurücksetzen von selbst weiter, oder früher, wenn das Limit vorher frei wird.",
   "limit.next.continuingNow": "Das Limit wurde zurückgesetzt, es geht weiter.",
-  "limit.next.byRule": "Weiter mit {label} laut Projektregel.",
+  "limit.next.byRule": "Das Projekt versucht es mit {label}, falls verfügbar.",
   "limit.title.credits": "API-Guthaben aufgebraucht",
   "limit.title.included": "Inklusive Nutzungslimit erreicht",
   "limit.title.usage": "Nutzungslimit erreicht",
@@ -205,7 +283,7 @@ export const de: Messages = {
   "limit.error.recovery": "Die Limit-Wiederaufnahme konnte nicht geändert werden.",
   "limit.error.project": "Die Projekteinstellung konnte nicht geändert werden.",
   "limit.auto.savedHint":
-    "Für diesen Thread gespeichert. SpecWithCode setzt den gestoppten Turn von selbst fort, auch nach einem Neustart.",
+    "Für diesen Thread gespeichert. Persi setzt den gestoppten Turn von selbst fort, auch nach einem Neustart.",
   "limit.auto.whenUsage": "Automatisch weitermachen, wenn Nutzung verfügbar ist",
   "limit.auto.whenReset": "Automatisch weitermachen, wenn das Limit zurückgesetzt wird",
   "limit.saving": "Speichere...",
@@ -215,9 +293,9 @@ export const de: Messages = {
   "limit.project.label":
     "Threads dieses Projekts automatisch fortsetzen, wenn Limits zurückgesetzt werden",
   "limit.noReset.withHandoffs":
-    "Der Anbieter hat nicht angegeben, wann dieses Limit zurückgesetzt wird, daher kann der Thread nicht von selbst weitermachen. Wechsle jetzt zu einem anderen Modell oder Rechner oder sende nach dem Zurücksetzen eine Nachricht.",
+    "Der Anbieter hat nicht angegeben, wann dieses Limit zurückgesetzt wird. Mit automatischem Fortsetzen versucht es der Thread einige Male von selbst erneut, und sofort, wenn sein Konto wieder angemeldet wird. Wechsle jetzt zu einem anderen Modell oder Rechner oder sende nach dem Zurücksetzen eine Nachricht.",
   "limit.noReset":
-    "Der Anbieter hat nicht angegeben, wann dieses Limit zurückgesetzt wird, daher kann der Thread nicht von selbst weitermachen. Sende nach dem Zurücksetzen eine Nachricht.",
+    "Der Anbieter hat nicht angegeben, wann dieses Limit zurückgesetzt wird. Mit automatischem Fortsetzen versucht es der Thread einige Male von selbst erneut, und sofort, wenn sein Konto wieder angemeldet wird. Sende nach dem Zurücksetzen eine Nachricht.",
   "limit.orElsewhere": "Oder jetzt zu einem anderen Modell oder Rechner wechseln:",
   "limit.insteadOfWaiting": "Statt zu warten zu einem anderen Modell oder Rechner wechseln:",
   "limit.fallback.hint":
@@ -226,6 +304,7 @@ export const de: Messages = {
   "limit.otherModelsAria": "Andere Fallback-Modelle",
   "limit.otherModels": "Andere Modelle",
   "limit.chooseModel": "Modell wählen",
+  "limit.chooseAnyModel": "Beliebiges Modell wählen…",
   "limit.device.hint":
     "Starte einen Thread auf {label} ({model}) mit einer schriftlichen Zusammenfassung dieser Unterhaltung. Änderungen, die nicht von diesem Gerät gepusht wurden, kommen nicht mit.",
   "limit.device.fresh": "Neu starten auf {label} (nur Zusammenfassung)",
@@ -246,7 +325,7 @@ export const de: Messages = {
     "Die Berechtigung zur normalen Nutzung konnte nicht geprüft werden. Der Thread bleibt gestoppt.",
   "limit.approaching.title": "{provider} hat noch {percent} % seiner Nutzung übrig",
   "limit.approaching.question":
-    "Diesen Thread auf {label} umstellen, bevor das Limit einen Turn stoppt?",
+    "Turns laufen weiter auf {provider}, bis es einen ablehnt. Danach kannst du nach dem Reset mit demselben Modell weitermachen oder jetzt zu {label} wechseln.",
   "limit.approaching.switch": "Zu {label} wechseln",
   "limit.approaching.notNow": "Nicht jetzt",
   "limit.preswitch.blocked":
@@ -307,7 +386,7 @@ export const de: Messages = {
   },
   "fallback.noProviders": "Noch keine Anbieter auf diesem Rechner.",
   "fallback.footnote":
-    "Ein ausgeschlossenes Modell bleibt bei jedem automatischen Wechsel auf jedem Anbieter außen vor; du kannst es trotzdem selbst wählen. Neue Modelle sind erlaubt, bis du sie ausschließt. Der hier gezeigte Zugriff ist nur das, was SpecWithCode sehen kann: GitHub-Actions-Minuten, ein X-Abo oder Startup-Guthaben sind kein Modellzugriff, es sei denn, einer dieser Anbieter ist damit angemeldet.",
+    "Ein ausgeschlossenes Modell bleibt bei jedem automatischen Wechsel auf jedem Anbieter außen vor; du kannst es trotzdem selbst wählen. Neue Modelle sind erlaubt, bis du sie ausschließt. Der hier gezeigte Zugriff ist nur das, was Persi sehen kann: GitHub-Actions-Minuten, ein X-Abo oder Startup-Guthaben sind kein Modellzugriff, es sei denn, einer dieser Anbieter ist damit angemeldet.",
   "fallback.summary.models": { one: "{count} Modell", other: "{count} Modelle" },
   "fallback.summary.ready": "{count} jetzt bereit",
   "fallback.summary.excluded": "{count} ausgeschlossen",
@@ -334,8 +413,7 @@ export const de: Messages = {
   "limitSettings.order.descriptionTiers":
     "Lass sie leer, um stattdessen deinen Modellstufen zu folgen; eine Liste hier ersetzt sie bei Limits.",
   "limitSettings.order.descriptionWaits": "Wenn keines davon Luft hat, wartet der Thread.",
-  "limitSettings.order.descriptionAny":
-    "Danach versucht SpecWithCode jeden anderen bereiten Anbieter.",
+  "limitSettings.order.descriptionAny": "Danach versucht Persi jeden anderen bereiten Anbieter.",
   "limitSettings.order.statusTiers": "Nutzt deine Modellstufen",
   "limitSettings.order.statusAny": "Jeder bereite Anbieter",
   "limitSettings.order.addModel": "Modell hinzufügen",
@@ -370,7 +448,7 @@ export const de: Messages = {
     "Wenn ein Turn am Limit stoppt und ein frischer Nutzungswert bestätigt, dass das Konto am Limit ist, wird einer der gesparten Resets des Kontos eingelöst (Claude und Codex vergeben sie) und vor jedem Fallback auf demselben Anbieter weitergemacht. Höchstens einer pro Limitfenster, nie während Limits simuliert werden.",
   "limitSettings.spend.title": "Zuerst Codex-Guthaben verwenden",
   "limitSettings.spend.description":
-    "Wenn ein Codex-Turn am Tariflimit stoppt und das Konto bezahltes Guthaben hat, wird dieser Turn vor jedem Fallback mit Guthaben fortgesetzt. SpecWithCode kauft nie Guthaben und ändert nie das automatische Aufladen.",
+    "Wenn ein Codex-Turn am Tariflimit stoppt und das Konto bezahltes Guthaben hat, wird dieser Turn vor jedem Fallback mit Guthaben fortgesetzt. Persi kauft nie Guthaben und ändert nie das automatische Aufladen.",
   "limitSettings.api.title": "Zuerst API-Guthaben verwenden",
   "limitSettings.api.description":
     "Wenn ein Turn mit Claude-Abo am Limit stoppt und ein neuer Nutzungswert das bestätigt, wird dieser Turn vor jedem Fallback mit demselben Modell auf einer Claude-Instanz fortgesetzt, die über Anthropic-API-Guthaben abrechnet (eigener API-Schlüssel oder Anmeldung über die Claude Console). Bei mehreren API-Konten wechselt ein Turn, den eines mangels Guthaben ablehnt, zum nächsten. Der Thread kehrt zum Abo zurück, wenn das Limit zurückgesetzt wird oder sobald das ausgeschaltet wird. Nie während Limits simuliert werden. Ohne diese Option bietet das Limit-Banner trotzdem jedes Konto als Schaltfläche an.",
@@ -395,9 +473,9 @@ export const de: Messages = {
   "limitSettings.spend.confirm": "Guthaben verwenden",
   "limitSettings.api.confirmTitle": "Claude-API-Guthaben automatisch verwenden?",
   "limitSettings.api.confirmProject":
-    "Turns in diesem Projekt, die an einem bestätigten Claude-Abo-Limit stoppen, machen ohne Nachfrage auf deiner Claude-Instanz mit API-Schlüssel weiter, wechseln zum nächsten API-Konto, wenn eines kein Guthaben mehr hat, und der Thread bleibt dort, bis das Limit zurückgesetzt wird. Jeder Turn dort und jeder Thread, der von dort startet, wird der API-Organisation des Schlüssels zu API-Preisen berechnet. SpecWithCode kann dieses Guthaben weder lesen noch begrenzen; lege in der Claude Console ein Ausgabenlimit fest.",
+    "Turns in diesem Projekt, die an einem bestätigten Claude-Abo-Limit stoppen, machen ohne Nachfrage auf deiner Claude-Instanz mit API-Schlüssel weiter, wechseln zum nächsten API-Konto, wenn eines kein Guthaben mehr hat, und der Thread bleibt dort, bis das Limit zurückgesetzt wird. Jeder Turn dort und jeder Thread, der von dort startet, wird der API-Organisation des Schlüssels zu API-Preisen berechnet. Persi kann dieses Guthaben weder lesen noch begrenzen; lege in der Claude Console ein Ausgabenlimit fest.",
   "limitSettings.api.confirmGlobal":
-    "Turns, die an einem bestätigten Claude-Abo-Limit stoppen, machen ohne Nachfrage auf deiner Claude-Instanz mit API-Schlüssel weiter, wechseln zum nächsten API-Konto, wenn eines kein Guthaben mehr hat, in jedem Projekt, das das nicht überschreibt, und der Thread bleibt dort, bis das Limit zurückgesetzt wird. Jeder Turn dort und jeder Thread, der von dort startet, wird der API-Organisation des Schlüssels zu API-Preisen berechnet. SpecWithCode kann dieses Guthaben weder lesen noch begrenzen; lege in der Claude Console ein Ausgabenlimit fest.",
+    "Turns, die an einem bestätigten Claude-Abo-Limit stoppen, machen ohne Nachfrage auf deiner Claude-Instanz mit API-Schlüssel weiter, wechseln zum nächsten API-Konto, wenn eines kein Guthaben mehr hat, in jedem Projekt, das das nicht überschreibt, und der Thread bleibt dort, bis das Limit zurückgesetzt wird. Jeder Turn dort und jeder Thread, der von dort startet, wird der API-Organisation des Schlüssels zu API-Preisen berechnet. Persi kann dieses Guthaben weder lesen noch begrenzen; lege in der Claude Console ein Ausgabenlimit fest.",
   "limitSettings.api.confirm": "API-Guthaben verwenden",
   "providerModels.count": { one: "{count} Modell", other: "{count} Modelle" },
   "providerModels.favorites": { one: "{count} Favorit", other: "{count} Favoriten" },

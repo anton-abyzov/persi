@@ -5,8 +5,17 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- To reconnect to computers as soon as the phone's network changes. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Only for scanning the pairing QR code; asked when the scanner opens. -->
+    <!-- For scanning the pairing QR code, "Take photo" and "Record video"; asked when each is used. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- For dictating, talking to Persi and recording voice memos; asked the first time each is used. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Keeps a Talk turn going with the screen off, with its phase and a Stop action in a notification. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Agent alerts; asked on Android 13 and later only after Connect sign-in. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Lets Android 16 show the agent activity card as a live update; asks the person nothing. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
     <uses-feature
         android:name="android.hardware.camera"
@@ -34,7 +43,11 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Pairing links and thread links from the desktop app and QR codes. -->
+            <!-- "Talk to Persi" and "What needs me" on a long press of the app icon. -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+            <!-- Pairing links, thread links and Talk links from the desktop app, QR codes and shortcuts. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -45,7 +58,52 @@
             </intent-filter>
         </activity>
 
-        <!-- Receives the SpecWithCode Connect sign-in redirect from the browser. -->
+        <!-- The launcher shortcuts' entry: not exported, so a web page or another app cannot start it.
+             The launcher starts shortcuts as this app, so the alias still opens from them. -->
+        <activity-alias
+            android:name=".TalkShortcut"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
+
+        <!-- Shares a cache file with the camera app for "Take photo" and "Record video"; nothing else is exposed. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.attachments"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/attachment_paths" />
+        </provider>
+        <!-- Agent alerts from Persi Connect; idle in builds without a Firebase project. -->
+        <service
+            android:name=".push.SpecWithCodeMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <!-- A Talk turn: the microphone stays open with the screen off; its notification has Stop. -->
+        <service
+            android:name=".app.voice.VoiceTurnService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+        <!-- Dismiss on the agent activity card, and a swipe of it. -->
+        <receiver
+            android:name=".push.AgentActivityDismissReceiver"
+            android:exported="false" />
+        <!-- No token before the person allows notifications; the app asks for one itself. -->
+        <meta-data
+            android:name="firebase_messaging_auto_init_enabled"
+            android:value="false" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_notification" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="agent-alerts" />
+
+        <!-- Receives the Persi Connect sign-in redirect from the browser. -->
         <activity
             android:name=".app.connect.ConnectCallbackActivity"
             android:exported="true"
@@ -68,6 +126,22 @@
     <queries>
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+        <!-- The phone's speech recognizer, for dictation and Talk. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <!-- The phone's voice, which reads Persi's replies aloud. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <!-- The camera app, for "Take photo". -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <!-- The camera app, for "Record video" in a recorded memo. -->
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
         </intent>
     </queries>
 </manifest>

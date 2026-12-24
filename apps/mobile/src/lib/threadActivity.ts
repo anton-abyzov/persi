@@ -58,11 +58,13 @@ import {
 } from "@specweave-studio/shared/toolActivity";
 import { formatDuration, thoughtLabel } from "@specweave-studio/shared/orchestrationTiming";
 import type { HtmlRenderReference } from "@specweave-studio/shared/htmlRender";
+import { openingSelectedOptionValues } from "@specweave-studio/shared/questionRecommendation";
 import {
   compactDynamicToolOutput,
   htmlRenderFromToolItem,
 } from "@specweave-studio/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
+import { mergeWakeNoticesIntoRunFolds } from "./threadWakeFold";
 
 export type PendingApproval = ThreadPendingApproval;
 export type PendingUserInput = ThreadPendingUserInput;
@@ -204,6 +206,8 @@ type ThreadFeedEntryContent =
       readonly createdAt: string;
       readonly runId: RunId;
       readonly label: string;
+      /** The wake notice that started this run, merged into its fold. */
+      readonly wakeLabel?: string;
       readonly expanded: boolean;
     }
   | {
@@ -237,6 +241,8 @@ function compactWorkEntryText(value: string): string {
   return value.replace(/\s+/gu, " ").trim();
 }
 
+const FOLDERS_BEHIND_NOTICE = /:signal:repositories-behind$/;
+
 /** Expanded work rows keep their detail while compact rows show a stable one-line label. */
 export function workEntryRowLabel(entry: WorkLogPresentationEntry, expanded = false): string {
   if (expanded && entry.itemType === "reasoning")
@@ -267,6 +273,7 @@ export function workEntryRowLabel(entry: WorkLogPresentationEntry, expanded = fa
     }
     if (!expanded) return "Read file";
   }
+  if (!expanded && FOLDERS_BEHIND_NOTICE.test(entry.id)) return entry.label;
   const preview =
     entry.command ??
     (isToolRead || (!expanded && (action === "code-search" || action === "search"))
@@ -376,10 +383,32 @@ function normalizeSelectedOptionValues(
   );
 }
 
-function resolvePendingUserInputAnswer(
+/**
+ * The draft every reader works from: what the card shows ticked, what a tap
+ * changes and what Submit sends. A draft nobody answered through (no option
+ * tapped, nothing typed, no file attached) takes the card's opening ticks,
+ * by the rule the web card uses. Any tap writes `customAnswer`, so unticking
+ * everything does not bring the opening ticks back.
+ */
+function effectivePendingUserInputDraft(
   question: ThreadUserInputQuestion,
   draft: PendingUserInputDraftAnswer | undefined,
+): PendingUserInputDraftAnswer | undefined {
+  const untouched =
+    draft === undefined ||
+    (draft.selectedOptionValues === undefined &&
+      draft.customAnswer === undefined &&
+      !((draft.attachmentCount ?? 0) > 0));
+  if (!untouched) return draft;
+  const opening = openingSelectedOptionValues(question);
+  return opening.length > 0 ? { ...draft, selectedOptionValues: opening } : draft;
+}
+
+function resolvePendingUserInputAnswer(
+  question: ThreadUserInputQuestion,
+  rawDraft: PendingUserInputDraftAnswer | undefined,
 ): string | ReadonlyArray<string> | null {
+  const draft = effectivePendingUserInputDraft(question, rawDraft);
   if (draft?.attachmentsBlocked) return null;
   const customAnswer =
     question.allowCustomAnswer === false ? null : normalizeDraftAnswer(draft?.customAnswer);
@@ -389,6 +418,8 @@ function resolvePendingUserInputAnswer(
 
   const selectedOptionValues = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
   if (question.multiSelect) {
+    // An optional multi-select is answered even with nothing ticked.
+    if (selectedOptionValues.length === 0 && question.required === false) return [];
     return selectedOptionValues.length > 0
       ? selectedOptionValues
       : question.allowCustomAnswer !== false && (draft?.attachmentCount ?? 0) > 0
@@ -576,7 +607,11 @@ function itemSummary(
   toolPresentation: StudioMcpToolPresentation | null = null,
 ): string {
   if (item.type === "notification") return item.summary;
-  if (item.type === "system_notice") return item.message;
+  // The row shows the notice's one line; opening it shows the folders.
+  if (item.type === "system_notice")
+    return FOLDERS_BEHIND_NOTICE.test(item.id)
+      ? (item.message.split("\n", 1)[0] ?? item.message)
+      : item.message;
   if (item.type === "compaction") return contextCompactionLabel(item);
   const title =
     (item.type === "dynamic_tool" ? dynamicToolTitle(item.toolName, item.input) : undefined) ??
@@ -1317,8 +1352,9 @@ export function deriveThreadFeedPresentation(
   ) {
     result.push(thinkingRow(activeWorkStartedAt, activeRunId));
   }
-  return result.map((row, index) => {
-    if (!isWorkLogFeedRow(row) || !isWorkLogFeedRow(result[index + 1])) return row;
+  const merged = mergeWakeNoticesIntoRunFolds(result);
+  return merged.map((row, index) => {
+    if (!isWorkLogFeedRow(row) || !isWorkLogFeedRow(merged[index + 1])) return row;
     let continued = continuedWorkLogRows.get(row);
     if (!continued) {
       continued = { ...row, continuesWorkLog: true };
@@ -1619,9 +1655,10 @@ export function setPendingUserInputCustomAnswer(
 
 export function isPendingUserInputOptionSelected(
   question: ThreadUserInputQuestion,
-  draft: PendingUserInputDraftAnswer | undefined,
+  rawDraft: PendingUserInputDraftAnswer | undefined,
   optionValue: string,
 ): boolean {
+  const draft = effectivePendingUserInputDraft(question, rawDraft);
   if (question.allowCustomAnswer !== false && normalizeDraftAnswer(draft?.customAnswer)) {
     return false;
   }
@@ -1637,13 +1674,14 @@ export function isPendingUserInputOptionSelected(
 
 export function togglePendingUserInputOptionSelection(
   question: ThreadUserInputQuestion,
-  draft: PendingUserInputDraftAnswer | undefined,
+  rawDraft: PendingUserInputDraftAnswer | undefined,
   optionValue: string,
 ): PendingUserInputDraftAnswer {
   const resolvedOptionValue = resolvePendingUserInputOptionValue(question, optionValue);
   if (resolvedOptionValue === null) {
-    return draft ?? {};
+    return rawDraft ?? {};
   }
+  const draft = effectivePendingUserInputDraft(question, rawDraft);
 
   if (question.multiSelect) {
     const selectedOptionValues = normalizeSelectedOptionValues(

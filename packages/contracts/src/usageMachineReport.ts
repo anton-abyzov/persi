@@ -6,9 +6,9 @@
  * much was used on no reporting machine at all.
  *
  * Providers that keep local transcripts (Claude, Codex, Grok) are read from
- * them, so sessions run outside SpecWithCode on the machine are included and
+ * them, so sessions run outside Persi on the machine are included and
  * marked `native`. Providers that keep none (Copilot and other ACP agents) are
- * read from the turns SpecWithCode recorded.
+ * read from the turns Persi recorded.
  *
  * @module usageMachineReport
  */
@@ -30,7 +30,7 @@ export const USAGE_MACHINE_REPORT_HOURLY_DAYS = 14 as const;
 export const USAGE_MACHINE_REPORT_MAX_DAYS = 92 as const;
 
 /**
- * `app`: a SpecWithCode thread owns the session. `native`: a session on this
+ * `app`: a Persi thread owns the session. `native`: a session on this
  * machine that no thread owns, such as the CLI in a terminal.
  */
 export const UsageMachineOrigin = Schema.Literals(["app", "native"]);
@@ -94,7 +94,7 @@ export const UsageMachineCell = Schema.Struct({
   origin: UsageMachineOrigin,
   /** The owning thread's project; absent for `native` and for chats without one. */
   projectId: Schema.optional(TrimmedNonEmptyString),
-  /** Index into `sources`; absent for turns read from SpecWithCode's own records. */
+  /** Index into `sources`; absent for turns read from Persi's own records. */
   source: Schema.optional(NonNegativeInt),
   tokens: NonNegativeInt,
   costUsd: Schema.Number,
@@ -119,6 +119,11 @@ export const UsageMachineHour = Schema.Struct({
   tokens: NonNegativeInt,
   costUsd: Schema.Number,
   requests: NonNegativeInt,
+  /**
+   * Another Persi account on this computer used this hour (2005); see `otherAccounts`. Sent
+   * as `native`, so a client that does not know the field still weighs it against the limit.
+   */
+  otherAccount: Schema.optional(TrimmedNonEmptyString),
 });
 export type UsageMachineHour = typeof UsageMachineHour.Type;
 
@@ -129,6 +134,18 @@ export const UsageMachineReportInput = Schema.Struct({
   timeZone: TrimmedNonEmptyString,
 });
 export type UsageMachineReportInput = typeof UsageMachineReportInput.Type;
+
+/**
+ * Another Persi account's use on this computer (2005), kept out of `cells`: every account's
+ * home reads the same transcripts. Cells are `native` and name no project.
+ */
+export const UsageMachineOtherAccount = Schema.Struct({
+  /** The account's id on this computer; `main` for the first account. */
+  accountId: TrimmedNonEmptyString,
+  name: Schema.optional(TrimmedNonEmptyString),
+  cells: Schema.Array(UsageMachineCell),
+});
+export type UsageMachineOtherAccount = typeof UsageMachineOtherAccount.Type;
 
 export const UsageMachineReport = Schema.Struct({
   version: Schema.Number,
@@ -144,6 +161,8 @@ export const UsageMachineReport = Schema.Struct({
   hourly: Schema.Array(UsageMachineHour),
   /** First instant `hourly` covers, epoch milliseconds. */
   hourlySinceMs: Schema.Number,
+  /** Absent unless several Persi accounts share this computer. */
+  otherAccounts: Schema.optional(Schema.Array(UsageMachineOtherAccount)),
 });
 export type UsageMachineReport = typeof UsageMachineReport.Type;
 

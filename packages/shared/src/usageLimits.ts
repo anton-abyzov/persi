@@ -1,3 +1,4 @@
+import { accountMaskNumbers } from "./maskEmail.ts";
 /**
  * Selection and pace maths for the provider limits view, shared by web and
  * mobile so both agree on which providers show, what "ahead of pace" means,
@@ -127,7 +128,7 @@ export function collectExternalUsageLinks(presentations: LimitPresentations) {
   return [...links.values()];
 }
 
-/** Prefer the reported email; use an identical credential when no email is available. */
+/** Use the Copilot login and plan digest when reported. Otherwise prefer email, then credential. */
 export function limitAccountKey(
   driver: ServerProvider["driver"],
   email: string | undefined,
@@ -141,11 +142,31 @@ function accountKey(
   email: string | undefined,
   limits?: ServerProviderUsageLimits,
 ): string | null {
+  // Copilot supplies the login + plan digest even for an external CLI sign-in.
+  if (limits?.subscriptionKey?.startsWith("copilot:sha256:"))
+    return `${driver}:subscription:${limits.subscriptionKey}`;
   const normalizedEmail = email?.trim().toLowerCase();
   if (normalizedEmail) return `${driver}:${normalizedEmail}`;
   return limits?.credentialFingerprint
     ? `${driver}:credential:${limits.credentialFingerprint}`
     : null;
+}
+
+/**
+ * A provider's account key. An open model run through Claude Code (its
+ * `openModelPreset`) is its own account: it bills the vendor's key, so it never
+ * pools with a Claude sign-in that reports the same email from a shared home.
+ */
+function providerAccountKey(provider: {
+  readonly driver: ServerProvider["driver"];
+  readonly instanceId: string;
+  readonly openModelPreset?: string | undefined;
+  readonly auth: { readonly email?: string | undefined };
+  readonly usageLimits?: ServerProviderUsageLimits | undefined;
+}): string | null {
+  if (provider.openModelPreset)
+    return `${provider.openModelPreset}:instance:${provider.instanceId}`;
+  return accountKey(provider.driver, provider.auth.email, provider.usageLimits);
 }
 
 /**
@@ -157,6 +178,8 @@ function accountKey(
 export interface LimitAccount {
   readonly key: string;
   readonly driver: ServerProvider["driver"];
+  /** The open-model preset of a Claude Code instance, so it is drawn and named as its vendor. */
+  readonly openModelPreset?: string | undefined;
   /** The instance's configured name, which is not sensitive; null for hub accounts. */
   readonly displayName: string | null;
   /**
@@ -165,6 +188,9 @@ export interface LimitAccount {
    */
   readonly iconUrl?: string | undefined;
   readonly email: string | undefined;
+  readonly maskNumber?: number | undefined;
+  /** The account name the provider's CLI reports (a GitHub login), for naming it without an email. */
+  readonly login?: string | undefined;
   readonly plan: string | undefined;
   readonly accentColor: string | undefined;
   /** Environments the account is signed in on; empty when only a hub reports it. */
@@ -185,7 +211,20 @@ export interface LimitAccount {
     readonly input: ProviderConsumeResetCreditInput;
   } | null;
   readonly limits: ServerProviderUsageLimits;
+  /**
+   * The provider names no account for this sign-in (no email, login digest or
+   * key fingerprint), so it is one machine's reading and is never pooled with
+   * another: it may be an account listed beside it. An open model is not one:
+   * it is its own key on its own machine.
+   */
+  readonly unidentified?: true;
+  /** When the reading that supplied `limits.resetCredits` was taken; it may be older than `limits`. */
+  readonly creditsCheckedAt?: string | undefined;
 }
+
+/** When an account's banked-reset balance was actually read. */
+export const creditsReadAt = (limits: ServerProviderUsageLimits): string =>
+  limits.resetCreditsObservedAt ?? limits.checkedAt;
 
 /**
  * Every account with usable windows across the connected environments, one
@@ -220,7 +259,12 @@ export function collectLimitAccounts(
     if (
       next.limits.resetCredits &&
       (!previousCredit ||
-        Date.parse(next.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt))
+        // A machine in reach can re-read the balance; one out of reach cannot,
+        // so its balance gives way to any connected read, then the newest read wins.
+        (previousCredit.offline && !next.offline) ||
+        (previousCredit.offline === next.offline &&
+          Date.parse(creditsReadAt(next.limits)) >
+            Date.parse(creditsReadAt(previousCredit.limits))))
     ) {
       creditSources.set(key, next);
     }
@@ -245,8 +289,10 @@ export function collectLimitAccounts(
     accounts.set(key, {
       ...previous,
       displayName: previous.displayName ?? next.displayName,
+      openModelPreset: previous.openModelPreset ?? next.openModelPreset,
       iconUrl: previous.iconUrl ?? next.iconUrl,
       plan: previous.plan ?? next.plan,
+      login: previous.login ?? next.login,
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
       offline: previous.offline && next.offline,
@@ -255,6 +301,7 @@ export function collectLimitAccounts(
       redeem:
         hubRedeems.get(key)?.redeem ??
         (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
+      creditsCheckedAt: creditSource ? creditsReadAt(creditSource.limits) : undefined,
       limits: {
         ...winner.limits,
         ...(creditSource?.limits.resetCredits
@@ -270,24 +317,25 @@ export function collectLimitAccounts(
     const offline = !isConnected(presentation);
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
-      merge(
-        accountKey(provider.driver, provider.auth.email, provider.usageLimits) ??
-          `${environmentId}:${provider.instanceId}`,
-        {
-          key: `${environmentId}:${provider.instanceId}`,
-          driver: provider.driver,
-          displayName: provider.displayName?.trim() || null,
-          iconUrl: provider.iconUrl,
-          email: provider.auth.email,
-          plan: provider.auth.label,
-          accentColor: provider.accentColor,
-          environments: [{ environmentId, label }],
-          sourceLabel: null,
-          offline,
-          redeem: { environmentId, input: { instanceId: provider.instanceId } },
-          limits: provider.usageLimits,
-        },
-      );
+      // An open model keys per machine: two machines' `claudeAgent_deepseek` are separate keys.
+      const identity = provider.openModelPreset ? null : providerAccountKey(provider);
+      merge(identity ?? `${environmentId}:${provider.instanceId}`, {
+        key: `${environmentId}:${provider.instanceId}`,
+        ...(identity === null && !provider.openModelPreset ? { unidentified: true } : {}),
+        driver: provider.driver,
+        ...(provider.openModelPreset ? { openModelPreset: provider.openModelPreset } : {}),
+        displayName: provider.displayName?.trim() || null,
+        iconUrl: provider.iconUrl,
+        email: provider.auth.email,
+        login: provider.auth.login,
+        plan: provider.auth.label,
+        accentColor: provider.accentColor,
+        environments: [{ environmentId, label }],
+        sourceLabel: null,
+        offline,
+        redeem: { environmentId, input: { instanceId: provider.instanceId } },
+        limits: provider.usageLimits,
+      });
     }
   }
   // Every hub account, including those a native instance also knows: the hub
@@ -301,36 +349,42 @@ export function collectLimitAccounts(
         : source.label;
       for (const account of source.accounts) {
         if (limitsNotice(account.usageLimits) !== null) continue;
-        merge(
-          accountKey(account.driver, account.email, account.usageLimits) ??
-            `${source.id}:${account.id}`,
-          {
-            key: `${source.id}:${account.id}`,
-            driver: account.driver,
-            displayName: account.email ? null : account.id.replace(/\.json$/i, ""),
-            email: account.email,
-            plan: account.plan,
-            accentColor: undefined,
-            environments: [],
-            sourceLabel,
-            offline: !isConnected(presentation),
-            redeem: account.usageLimits.resetCredits?.nextCreditId
-              ? {
-                  environmentId,
-                  input: {
-                    sourceId: source.id,
-                    accountId: account.id,
-                    creditId: account.usageLimits.resetCredits.nextCreditId,
-                  },
-                }
-              : null,
-            limits: account.usageLimits,
-          },
-        );
+        // Loopback URLs name a different hub on each machine. Shared hubs keep their identity.
+        const sourceKey = /^cliproxy-(?:127\.0\.0\.1|localhost|1)(?:-\d+)?$/.test(source.id)
+          ? `${environmentId}:${source.id}`
+          : source.id;
+        const key = `${sourceKey}:${account.id}`;
+        merge(accountKey(account.driver, account.email, account.usageLimits) ?? key, {
+          key,
+          driver: account.driver,
+          displayName: account.email ? null : account.id.replace(/\.json$/i, ""),
+          email: account.email,
+          plan: account.plan,
+          accentColor: undefined,
+          environments: [],
+          sourceLabel,
+          offline: !isConnected(presentation),
+          redeem: account.usageLimits.resetCredits?.nextCreditId
+            ? {
+                environmentId,
+                input: {
+                  sourceId: source.id,
+                  accountId: account.id,
+                  creditId: account.usageLimits.resetCredits.nextCreditId,
+                },
+              }
+            : null,
+          limits: account.usageLimits,
+        });
       }
     }
   }
-  return [...accounts.values()];
+  const pooled = [...accounts.values()];
+  const numbers = accountMaskNumbers(pooled.map((account) => account.email));
+  return pooled.map((account) => {
+    const number = numbers.get(account.email?.trim().toLowerCase() ?? "");
+    return number === undefined ? account : { ...account, maskNumber: number };
+  });
 }
 
 function isConnected(presentation: {
@@ -396,14 +450,20 @@ export function collectLimitNotices(
   const label = (environmentLabel: string, subject: string) =>
     presentations.size > 1 ? `${environmentLabel} · ${subject}` : subject;
   const notices: string[] = [];
-  const skip = (driver: string) =>
-    options.excludeSubscriptionAgents === true && SUBSCRIPTION_DRIVERS.has(driver);
+  // An open model on Claude Code is not a subscription: its balance stays a notice.
+  const skip = (provider: {
+    readonly driver: string;
+    readonly openModelPreset?: string | undefined;
+  }) =>
+    options.excludeSubscriptionAgents === true &&
+    SUBSCRIPTION_DRIVERS.has(provider.driver) &&
+    !provider.openModelPreset;
   for (const [environmentId, presentation] of presentations) {
     const environmentLabel =
       options.machineName?.(environmentId, presentation.entry.target.label) ??
       presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
-      if (skip(provider.driver)) continue;
+      if (skip(provider)) continue;
       // An account that can never report (API key) is left out unless the
       // server explained why, as it does for a sign-in that hides a
       // subscription; one that failed, or reported nothing, is worth a line.
@@ -423,7 +483,9 @@ export function collectLimitNotices(
     // A subscription agent that never got as far as reading limits would
     // otherwise drop off the page without a word, as if it did not exist.
     for (const provider of presentation.serverConfig?.providers ?? []) {
-      if (skip(provider.driver)) continue;
+      if (skip(provider)) continue;
+      // An open model never reads subscription limits; that is not worth a line.
+      if (provider.openModelPreset) continue;
       if (!SUBSCRIPTION_DRIVERS.has(provider.driver) || provider.usageLimits !== undefined)
         continue;
       if (!provider.enabled || !provider.installed || !isProviderAvailable(provider)) continue;
@@ -453,6 +515,8 @@ const SUBSCRIPTION_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex
 export interface UnreportedLimitAccount {
   readonly key: string;
   readonly driver: ServerProvider["driver"];
+  /** The open-model preset of a Claude Code instance; only with `drivers: "all"`. */
+  readonly openModelPreset?: string | undefined;
   readonly environmentLabel: string;
   readonly offline: boolean;
   readonly email: string | undefined;
@@ -465,6 +529,26 @@ export interface UnreportedLimitAccount {
   readonly instanceId?: ProviderInstanceId;
   /** Only with `drivers: "all"`: the instance's configured name, when it has one. */
   readonly displayName?: string | undefined;
+  /** Only with `drivers: "all"`: a registry agent's icon URL, which names the agent (1571). */
+  readonly iconUrl?: string | undefined;
+}
+
+/** An API sign-in cannot stand in for the subscription last seen under the same email. */
+export function reportedSubscriptionKeys(
+  accounts: readonly LimitAccount[],
+  unreported: readonly UnreportedLimitAccount[],
+): Set<string> {
+  return new Set(
+    [
+      // An open-model route is never a subscription, whatever email its home reports.
+      ...accounts
+        .filter((account) => !account.openModelPreset)
+        .map((account) => limitAccountKey(account.driver, account.email, account.limits)),
+      ...unreported
+        .filter((entry) => entry.reason !== "apiBilling" && !entry.openModelPreset)
+        .map((entry) => limitAccountKey(entry.driver, entry.email)),
+    ].filter((key): key is string => key !== null),
+  );
 }
 
 /** What a board row says for an account without a reading, by its reason. */
@@ -483,17 +567,27 @@ export function collectUnreportedLimitAccounts(
      */
     readonly drivers?: "subscription" | "all";
     /** The driver's name for a row whose instance has none; used only with `drivers: "all"`. */
-    readonly driverLabel?: (driver: ServerProvider["driver"]) => string;
+    readonly driverLabel?: (
+      driver: ServerProvider["driver"],
+      provider?: {
+        readonly displayName?: string | undefined;
+        readonly iconUrl?: string | undefined;
+      },
+    ) => string;
   } = {},
 ): readonly UnreportedLimitAccount[] {
   if (options.drivers === "all") return collectNoReadingAccounts(presentations, pooled, options);
   const pooledKeys = new Set(
-    pooled.map((account) => accountKey(account.driver, account.email, account.limits)),
+    pooled.map((account) =>
+      account.openModelPreset ? null : accountKey(account.driver, account.email, account.limits),
+    ),
   );
   const unreported: UnreportedLimitAccount[] = [];
   for (const [environmentId, presentation] of presentations) {
     for (const provider of presentation.serverConfig?.providers ?? []) {
       if (!SUBSCRIPTION_DRIVERS.has(provider.driver)) continue;
+      // An open model on Claude Code bills its own key: it is not a Claude subscription.
+      if (provider.openModelPreset) continue;
       if (!provider.enabled || !provider.installed) continue;
       const limits = provider.usageLimits;
       // Usage tracked elsewhere (ChatGPT sharing) gets its own link instead.
@@ -502,8 +596,6 @@ export function collectUnreportedLimitAccounts(
       if (limits && notice === null && isProviderAvailable(provider)) continue;
       // Another machine or a hub already reads this account: it is in the pool.
       const key = accountKey(provider.driver, provider.auth.email, limits);
-      if (key !== null && limits?.unavailable?.reason !== "unsupported" && pooledKeys.has(key))
-        continue;
       const reason =
         provider.auth.status === "unauthenticated"
           ? "signedOut"
@@ -512,6 +604,13 @@ export function collectUnreportedLimitAccounts(
               (limits?.unavailable?.reason === "unsupported" && !limits.unavailable.message)
             ? "apiBilling"
             : "unread";
+      if (
+        reason !== "apiBilling" &&
+        key !== null &&
+        limits?.unavailable?.reason !== "unsupported" &&
+        pooledKeys.has(key)
+      )
+        continue;
       unreported.push({
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
@@ -544,11 +643,19 @@ function collectNoReadingAccounts(
   pooled: readonly LimitAccount[],
   options: {
     readonly machineName?: (environmentId: EnvironmentId, hostLabel: string) => string;
-    readonly driverLabel?: (driver: ServerProvider["driver"]) => string;
+    readonly driverLabel?: (
+      driver: ServerProvider["driver"],
+      provider?: {
+        readonly displayName?: string | undefined;
+        readonly iconUrl?: string | undefined;
+      },
+    ) => string;
   },
 ): readonly UnreportedLimitAccount[] {
   const pooledKeys = new Set(
-    pooled.map((account) => accountKey(account.driver, account.email, account.limits)),
+    pooled.map((account) =>
+      account.openModelPreset ? null : accountKey(account.driver, account.email, account.limits),
+    ),
   );
   const rows: UnreportedLimitAccount[] = [];
   for (const [environmentId, presentation] of presentations) {
@@ -557,13 +664,14 @@ function collectNoReadingAccounts(
       const limits = provider.usageLimits;
       if (limits?.externalUsage) continue;
       if (limits && limitsNotice(limits) === null && isProviderAvailable(provider)) continue;
-      const subscription = SUBSCRIPTION_DRIVERS.has(provider.driver);
+      // An open model on Claude Code bills its own key, never a Claude subscription.
+      const subscription = SUBSCRIPTION_DRIVERS.has(provider.driver) && !provider.openModelPreset;
       const signedOut = provider.auth.status === "unauthenticated";
       if (signedOut && !subscription) continue;
-      const key = accountKey(provider.driver, provider.auth.email, limits);
-      if (key !== null && pooledKeys.has(key)) continue;
+      const key = providerAccountKey(provider);
       const displayName = provider.displayName?.trim() || undefined;
-      const name = displayName ?? options.driverLabel?.(provider.driver) ?? String(provider.driver);
+      const name =
+        displayName ?? options.driverLabel?.(provider.driver, provider) ?? String(provider.driver);
       const readerNotice =
         limits?.unavailable?.message?.trim() ||
         (limits?.unavailable?.reason === "probeFailed" ? "Could not read limits." : undefined);
@@ -575,6 +683,7 @@ function collectNoReadingAccounts(
               (limits?.unavailable?.reason === "unsupported" && !readerNotice))
           ? "apiBilling"
           : "unread";
+      if (reason !== "apiBilling" && key !== null && pooledKeys.has(key)) continue;
       const message =
         reason === "signedOut"
           ? provider.message?.trim() || "Signed out"
@@ -595,6 +704,8 @@ function collectNoReadingAccounts(
         environmentId,
         instanceId: provider.instanceId,
         displayName,
+        ...(provider.openModelPreset ? { openModelPreset: provider.openModelPreset } : {}),
+        ...(provider.iconUrl ? { iconUrl: provider.iconUrl } : {}),
       });
     }
   }
@@ -607,9 +718,11 @@ function collectNoReadingAccounts(
  */
 export function missingLimitsNotice(provider: {
   readonly driver: string;
+  readonly openModelPreset?: string | undefined;
   readonly auth: { readonly status: string };
 }): string {
-  if (!SUBSCRIPTION_DRIVERS.has(provider.driver)) return "Does not report subscription limits.";
+  if (!SUBSCRIPTION_DRIVERS.has(provider.driver) || provider.openModelPreset)
+    return "Does not report subscription limits.";
   return provider.auth.status === "unauthenticated"
     ? "Not signed in, so no limits to show."
     : "Could not check the sign-in, so no limits to show.";
@@ -804,6 +917,19 @@ export function limitsNotice(limits: ServerProviderUsageLimits): string | null {
   if (limits.unavailable?.reason === "probeFailed") {
     return limits.unavailable.message ?? "Could not read limits.";
   }
+  const balance = limits.deepSeekBalance;
+  if (limits.windows.length === 0 && balance) {
+    const amounts = balance.balances
+      .map(({ currency, total }) => `${total} ${currency}`)
+      .join(", ");
+    return [
+      balance.isAvailable ? null : "DeepSeek reports this balance is unavailable for use.",
+      amounts ? `Balance ${amounts}.` : null,
+      "DeepSeek bills per token and reports no token limit.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
   return limits.windows.length === 0 ? "No limits reported." : null;
 }
 
@@ -884,14 +1010,18 @@ export function hasProviderUsageLimits(
   driver: ServerProvider["driver"],
   providers: readonly ServerProvider[],
   sources: UsageLimitSourceSnapshots,
+  /** An open model on Claude Code answers only for its own vendor, as the report does. */
+  openModelPreset?: string | undefined,
 ): boolean {
-  return (
-    providersWithLimits(providers).some((provider) => provider.driver === driver) ||
-    sources.some(
-      (source) =>
-        source.accounts.some((account) => account.driver === driver) ||
-        (source.error !== undefined && source.accounts.length === 0),
-    )
+  const sameVendor = (provider: ServerProvider) =>
+    provider.driver === driver && provider.openModelPreset === openModelPreset;
+  if (providersWithLimits(providers).some(sameVendor)) return true;
+  // Hub accounts and their errors are subscriptions, never an open model's.
+  if (openModelPreset) return false;
+  return sources.some(
+    (source) =>
+      source.accounts.some((account) => account.driver === driver) ||
+      (source.error !== undefined && source.accounts.length === 0),
   );
 }
 
@@ -923,7 +1053,8 @@ export function withUsageLimitsCommands(
   sources: UsageLimitSourceSnapshots,
 ): ServerProvider[] {
   return providers.map((provider) => {
-    if (!hasProviderUsageLimits(provider.driver, providers, sources)) return provider;
+    if (!hasProviderUsageLimits(provider.driver, providers, sources, provider.openModelPreset))
+      return provider;
     const commands = (items: readonly ServerProviderSlashCommand[]) => [
       ...items.filter((command) => command.name !== USAGE_LIMITS_COMMAND.name),
       USAGE_LIMITS_COMMAND,
@@ -951,13 +1082,19 @@ export function collectProviderUsageLimits(
   now: number,
 ): UsageLimitsReport | null {
   const selected = providers.find((provider) => provider.instanceId === instanceId);
-  if (!selected || !hasProviderUsageLimits(selected.driver, providers, sources)) return null;
+  if (
+    !selected ||
+    !hasProviderUsageLimits(selected.driver, providers, sources, selected.openModelPreset)
+  )
+    return null;
+  // One report per vendor: a DeepSeek route and a Claude subscription share a driver, not an account.
   const native = providersWithLimits(providers).filter(
-    (provider) => provider.driver === selected.driver,
+    (provider) =>
+      provider.driver === selected.driver && provider.openModelPreset === selected.openModelPreset,
   );
   const nativeAccounts = new Set(
     native.flatMap((provider) => {
-      const key = accountKey(provider.driver, provider.auth.email, provider.usageLimits);
+      const key = providerAccountKey(provider);
       return key && provider.usageLimits?.windows.length && !provider.usageLimits.unavailable
         ? [key]
         : [];
@@ -967,7 +1104,7 @@ export function collectProviderUsageLimits(
   const notices: string[] = [];
   for (const provider of native) {
     if (!provider.usageLimits) continue;
-    const key = accountKey(provider.driver, provider.auth.email, provider.usageLimits);
+    const key = providerAccountKey(provider);
     const hubCredits = sources
       .flatMap((source) => source.accounts.map((account) => ({ source, account })))
       .filter(
@@ -1001,6 +1138,7 @@ export function collectProviderUsageLimits(
       label: `${provider.displayName?.trim() || String(provider.driver)} [${provider.instanceId}]`,
       ...(provider.auth.label ? { plan: provider.auth.label } : {}),
       instanceId: provider.instanceId,
+      ...(provider.openModelPreset ? { openModelPreset: provider.openModelPreset } : {}),
       resetCreditInput:
         hubCreditId && hubCredits
           ? {
@@ -1018,7 +1156,10 @@ export function collectProviderUsageLimits(
     });
   }
   for (const source of sources) {
-    const matching = source.accounts.filter((account) => account.driver === selected.driver);
+    // Hub accounts are subscriptions; an open-model route has none.
+    const matching = selected.openModelPreset
+      ? []
+      : source.accounts.filter((account) => account.driver === selected.driver);
     for (const account of matching) {
       const key = accountKey(account.driver, account.email, account.usageLimits);
       if (key && nativeAccounts.has(key)) continue;
@@ -1043,7 +1184,11 @@ export function collectProviderUsageLimits(
     }
     // A source that failed to read has no accounts left to match on, so its
     // error is reported to every provider rather than silently dropped.
-    if (source.error && (matching.length > 0 || source.accounts.length === 0)) {
+    if (
+      source.error &&
+      !selected.openModelPreset &&
+      (matching.length > 0 || source.accounts.length === 0)
+    ) {
       notices.push(`${source.label}: ${source.error}`);
     }
   }

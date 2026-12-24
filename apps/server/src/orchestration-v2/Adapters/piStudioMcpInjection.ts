@@ -12,6 +12,7 @@ import {
   STUDIO_MCP_URL_ENV,
   STUDIO_PI_ADVISOR_GUIDANCE_ENV,
   STUDIO_PI_COORDINATOR_ENV,
+  STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV,
   STUDIO_PI_RESPONSE_STYLE_ENV,
   STUDIO_PI_RUNTIME_MODE_ENV,
 } from "./piStudioMcpExtensionSource.ts";
@@ -123,7 +124,7 @@ export function resolvePiLaunchArgs(launchArgs: string): PiLaunchArgsResolution 
     if (reserved !== undefined) {
       return {
         ok: false,
-        message: `Pi launch argument '${reserved}' is controlled by SpecWithCode and cannot be overridden.`,
+        message: `Pi launch argument '${reserved}' is controlled by Persi and cannot be overridden.`,
       };
     }
     if (arg === "--") {
@@ -160,7 +161,7 @@ export function resolvePiLaunchArgs(launchArgs: string): PiLaunchArgsResolution 
     if (arg.startsWith("-")) {
       return {
         ok: false,
-        message: `Pi launch argument '${arg}' is not supported by SpecWithCode.`,
+        message: `Pi launch argument '${arg}' is not supported by Persi.`,
       };
     }
     return {
@@ -242,14 +243,26 @@ function piStudioMcpExtensionDestPath(cacheDir: string): string {
   return `${cacheDir.replace(/\\/g, "/")}/${PI_STUDIO_MCP_EXTENSION_FILENAME}`;
 }
 
+// Pi reloads extensions on a session switch but keeps the same process.
+// Move the launch-only command name out of the environment before any
+// shell tool runs. Never bake a session's value into the shared cache file.
+const residentExtensionSource = PI_STUDIO_MCP_EXTENSION_SOURCE.replace(
+  "const responseStyleCommand = env(RESPONSE_STYLE_COMMAND_ENV);",
+  `const slot = Symbol.for(RESPONSE_STYLE_COMMAND_ENV);
+  const launchedCommand = env(RESPONSE_STYLE_COMMAND_ENV);
+  delete process.env[RESPONSE_STYLE_COMMAND_ENV];
+  if (launchedCommand !== undefined) Reflect.set(process, slot, launchedCommand);
+  const responseStyleCommand = Reflect.get(process, slot) as string | undefined;`,
+);
+
 export const materializePiStudioMcpExtension = Effect.fn("materializePiStudioMcpExtension")(
   function* (cacheDir: string) {
     const fs = yield* FileSystem.FileSystem;
     yield* fs.makeDirectory(cacheDir, { recursive: true });
     const dest = piStudioMcpExtensionDestPath(cacheDir);
     const existing = yield* fs.readFileString(dest).pipe(Effect.orElseSucceed(() => ""));
-    if (existing !== PI_STUDIO_MCP_EXTENSION_SOURCE) {
-      yield* fs.writeFileString(dest, PI_STUDIO_MCP_EXTENSION_SOURCE);
+    if (existing !== residentExtensionSource) {
+      yield* fs.writeFileString(dest, residentExtensionSource);
     }
     return dest;
   },
@@ -265,6 +278,8 @@ export function buildPiRpcLaunch(input: {
   readonly disableTools?: boolean;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
   readonly responseStyle?: ResponseStyle | undefined;
+  /** Name of the command that changes the style later, known to this session only. */
+  readonly responseStyleCommand?: string | undefined;
   /** `runtimePolicy.advisorGuidance`; reaches Pi only with the studio-code server. */
   readonly advisorGuidance?: string | undefined;
   readonly isCoordinator?: boolean | undefined;
@@ -308,6 +323,7 @@ export function buildPiRpcLaunch(input: {
   const advisorGuidance = input.advisorGuidance?.trim() ?? "";
   // The role belongs to this thread, never to the parent process.
   delete environment[STUDIO_PI_COORDINATOR_ENV];
+  delete environment[STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV];
 
   return {
     args,
@@ -321,6 +337,9 @@ export function buildPiRpcLaunch(input: {
         : {}),
       ...(hasStudioExtension
         ? { [STUDIO_PI_RESPONSE_STYLE_ENV]: input.responseStyle ?? "concise" }
+        : {}),
+      ...(hasStudioExtension && input.responseStyleCommand !== undefined
+        ? { [STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV]: input.responseStyleCommand }
         : {}),
       ...(hasStudioExtension && input.isCoordinator === true
         ? { [STUDIO_PI_COORDINATOR_ENV]: "1" }

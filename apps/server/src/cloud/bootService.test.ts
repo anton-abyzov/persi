@@ -214,8 +214,9 @@ it("keeps the Windows task alive for the signed-in user without elevation or a w
   expect(task).toContain("<Interval>PT1M</Interval>");
   expect(task).toContain("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>");
   expect(task).toContain("<RestartOnFailure>");
-  expect(task).toContain("<Command>conhost.exe</Command>");
-  expect(task).toContain("<Arguments>--headless cmd.exe /d /c ");
+  // By absolute path: the task starts in the user's home, where a planted conhost.exe could sit.
+  expect(task).toContain("<Command>C:\\Windows\\System32\\conhost.exe</Command>");
+  expect(task).toContain('<Arguments>--headless "C:\\Windows\\System32\\cmd.exe" /d /c ');
   expect(task).not.toContain("STUDIO_HOME");
 });
 
@@ -230,6 +231,9 @@ it("escapes the Windows launcher script and reads the Studio home back", () => {
 /** How the unit quotes a path: a Windows temp folder has backslashes, a POSIX one none. */
 const systemdQuoted = (value: string) =>
   /[\s"'\\]/.test(value) ? `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"` : value;
+
+const WINDOWS_SYSTEM_TOOL =
+  /^C:\\Windows\\System32\\(?:WindowsPowerShell\\v1\.0\\)?(powershell\.exe|schtasks\.exe)$/i;
 
 const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   platform: NodeJS.Platform = "linux",
@@ -255,6 +259,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   );
 
   const commands: string[] = [];
+  const windowsPrograms: string[] = [];
   const timeouts = new Map<string, unknown>();
   const envs = new Map<string, NodeJS.ProcessEnv | undefined>();
   const control: {
@@ -275,10 +280,14 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     run: Effect.fn("test.run_boot_service_command")(function* (
       input: ProcessRunner.ProcessRunInput,
     ) {
+      // Windows system tools run by their System32 path; the log names the tool.
+      const systemTool = WINDOWS_SYSTEM_TOOL.exec(input.command)?.[1];
+      if (platform === "win32") windowsPrograms.push(input.command);
+      const tool = systemTool ?? input.command;
       const command =
-        input.command === "powershell.exe"
+        tool === "powershell.exe"
           ? `powershell.exe ${decodePowerShell(input.args)}`
-          : `${input.command} ${input.args.join(" ")}`;
+          : `${tool} ${input.args.join(" ")}`;
       commands.push(command);
       timeouts.set(command, input.timeout);
       envs.set(command, input.env);
@@ -378,6 +387,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     fs,
     statePath,
     commands,
+    windowsPrograms,
     timeouts,
     envs,
     control,
@@ -463,6 +473,93 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect("tightens existing base, state and log folders to 700 and the log to 600", () =>
+    Effect.gen(function* () {
+      const { service, fs } = yield* makeHarness();
+      const path = yield* Path.Path;
+      const { logPath } = yield* service.status;
+      const logsDir = path.dirname(logPath);
+      const folders = [path.dirname(path.dirname(logsDir)), path.dirname(logsDir)];
+      yield* fs.makeDirectory(logsDir, { recursive: true });
+      for (const folder of [...folders, logsDir]) yield* fs.chmod(folder, 0o755);
+      yield* fs.writeFileString(logPath, "earlier\n", { mode: 0o644 });
+      yield* fs.chmod(logPath, 0o644);
+      yield* service.install();
+      for (const folder of [...folders, logsDir])
+        expect(((yield* fs.stat(folder)).mode & 0o777).toString(8)).toBe("700");
+      expect(((yield* fs.stat(logPath)).mode & 0o777).toString(8)).toBe("600");
+      expect(yield* fs.readFileString(logPath)).toBe("earlier\n");
+    }),
+  );
+
+  it.effect(
+    "replaces a log others can read only with a restart, never on a declined one (AC-11)",
+    () =>
+      Effect.gen(function* () {
+        const { service, fs, commands, makeService } = yield* makeHarness();
+        yield* service.install();
+        const { logPath } = yield* service.status;
+        yield* fs.writeFileString(logPath, "earlier\n");
+        yield* fs.chmod(logPath, 0o644);
+        const before = (yield* fs.stat(logPath)).ino;
+        const lifecycle = () =>
+          commands.filter((command) => / (stop|restart) studio\.service$/.test(command));
+        commands.length = 0;
+
+        // The user declined the restart: nothing stops, and the log is left for later.
+        yield* (yield* makeService(undefined, "1.2.4")).install({ start: false });
+        expect(lifecycle()).toEqual([]);
+        expect((yield* fs.stat(logPath)).ino).toEqual(before);
+        expect(((yield* fs.stat(logPath)).mode & 0o777).toString(8)).toBe("644");
+
+        // The next install that restarts swaps it while the service is stopped.
+        const newer = yield* makeService(undefined, "1.2.5");
+        yield* newer.install();
+        expect(lifecycle()).toEqual([
+          "systemctl --user stop studio.service",
+          "systemctl --user restart studio.service",
+        ]);
+        // A new inode: a descriptor opened on the old log receives nothing more.
+        expect((yield* fs.stat(logPath)).ino).not.toEqual(before);
+        expect(((yield* fs.stat(logPath)).mode & 0o777).toString(8)).toBe("600");
+        expect(yield* fs.readFileString(logPath)).toBe("earlier\n");
+        expect((yield* newer.status).problems).not.toContain("restart-pending");
+      }),
+  );
+
+  it.effect("calls a service with a log others can read out of date, so install swaps it", () =>
+    Effect.gen(function* () {
+      const { service, fs } = yield* makeHarness();
+      yield* service.install();
+      const { logPath } = yield* service.status;
+      expect((yield* service.status).current).toBe(true);
+      // An in-app update leaves the old 644 log; `service install` must not be a no-op.
+      yield* fs.chmod(logPath, 0o644);
+      expect((yield* service.status).current).toBe(false);
+      yield* service.install();
+      expect(((yield* fs.stat(logPath)).mode & 0o777).toString(8)).toBe("600");
+      expect((yield* service.status).current).toBe(true);
+    }),
+  );
+
+  it.effect("swaps a log others can read when restart follows a declined restart (AC-11)", () =>
+    Effect.gen(function* () {
+      const { service, fs, makeService } = yield* makeHarness();
+      yield* service.install();
+      const { logPath } = yield* service.status;
+      yield* fs.writeFileString(logPath, "earlier\n");
+      yield* fs.chmod(logPath, 0o644);
+      const before = (yield* fs.stat(logPath)).ino;
+      const newer = yield* makeService(undefined, "1.2.4");
+      yield* newer.install({ start: false });
+      expect(((yield* fs.stat(logPath)).mode & 0o777).toString(8)).toBe("644");
+      expect(yield* newer.restart).toBe(true);
+      expect((yield* fs.stat(logPath)).ino).not.toEqual(before);
+      expect(((yield* fs.stat(logPath)).mode & 0o777).toString(8)).toBe("600");
+      expect(yield* fs.readFileString(logPath)).toBe("earlier\n");
+    }),
+  );
+
   it.effect("gives systemctl and loginctl the user bus an `env -i` launcher dropped", () =>
     Effect.gen(function* () {
       const { makeService, fs, envs } = yield* makeHarness();
@@ -498,6 +595,25 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         problem,
       });
       expect(yield* fs.exists(statePath)).toBe(false);
+    }),
+  );
+
+  it.effect("writes the stored port into the unit and keeps it through a flagless reinstall", () =>
+    Effect.gen(function* () {
+      const { service, makeService, fs, statePath } = yield* makeHarness();
+      const settingsPath = `${statePath.replace(/runtime\/service-state\.json$/, "")}instance-settings.json`;
+      yield* fs.writeFileString(settingsPath, '{"port":4123}\n');
+      const plan = yield* service.install();
+      expect(plan.port).toBe(4123);
+      expect(yield* fs.readFileString(plan.unitPath)).toContain("Environment=STUDIO_PORT=4123\n");
+      expect((yield* service.status).current).toBe(true);
+      // A new port makes the installed unit stale, so `service install` rewrites it.
+      yield* fs.writeFileString(settingsPath, '{"port":4124}\n');
+      expect((yield* service.status).current).toBe(false);
+      // `specweave-studio update` builds a fresh service and installs without flags.
+      yield* (yield* makeService()).install();
+      expect(yield* fs.readFileString(plan.unitPath)).toContain("Environment=STUDIO_PORT=4124\n");
+      expect((yield* service.status).current).toBe(true);
     }),
   );
 
@@ -877,6 +993,30 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect("restart brings the service back when the log swap fails (AC-11)", () =>
+    Effect.gen(function* () {
+      const { service, commands, fs } = yield* makeHarness();
+      yield* service.install();
+      const { logPath } = yield* service.status;
+      // A log path that is open to others but cannot be copied makes the swap fail.
+      yield* fs.remove(logPath, { force: true });
+      yield* fs.makeDirectory(logPath);
+      yield* fs.chmod(logPath, 0o755);
+      commands.length = 0;
+
+      const error = yield* service.restart.pipe(Effect.flip);
+      expect(error._tag).toBe("BootServiceInstallError");
+      expect(
+        commands.filter(
+          (command) => command.startsWith("systemctl ") && !command.includes("show-environment"),
+        ),
+      ).toEqual([
+        "systemctl --user stop studio.service",
+        "systemctl --user restart studio.service",
+      ]);
+    }),
+  );
+
   it.effect("restarts an installed service when repair fails", () =>
     Effect.gen(function* () {
       const { service, commands, control } = yield* makeHarness();
@@ -970,7 +1110,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
 
   it.effect("installs, reports current state, and uninstalls on Windows", () =>
     Effect.gen(function* () {
-      const { service, fs, statePath, commands, timeouts, runtime, control } =
+      const { service, fs, statePath, commands, timeouts, runtime, control, windowsPrograms } =
         yield* makeHarness("win32");
       const path = yield* Path.Path;
       const plan = yield* service.install();
@@ -983,7 +1123,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       ).toBe(true);
       const task = yield* fs.readFileString(plan.unitPath);
       expect(task).toContain("<UserId>WORKSTATION\\dev</UserId>");
-      expect(task).toContain(`--headless cmd.exe /d /c "${scriptPath}"`);
+      expect(task).toContain(`System32\\cmd.exe" /d /c "${scriptPath}"`);
       const script = yield* fs.readFileString(scriptPath);
       expect(script).toContain(
         `"${runtime.entryPath}" "__service-launcher" >>"${plan.logPath}" 2>&1`,
@@ -992,6 +1132,11 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(parseServiceState(yield* fs.readFileString(statePath))).toMatchObject({
         activeVersion: "1.2.3",
       });
+      // A bare name would be looked up in the current folder first.
+      expect(
+        windowsPrograms.filter((program) => !program.endsWith("specweave-studio.exe")),
+      ).toEqual(windowsPrograms.filter((program) => WINDOWS_SYSTEM_TOOL.test(program)));
+      expect(windowsPrograms.some((program) => WINDOWS_SYSTEM_TOOL.test(program))).toBe(true);
       // Nothing was installed before, so nothing is stopped first.
       expect(commands.filter((command) => !command.includes("--version"))).toEqual([
         `powershell.exe $ErrorActionPreference = 'Stop'\n$xml = [System.IO.File]::ReadAllText('${plan.unitPath}')\nRegister-ScheduledTask -TaskName '${taskName}' -Xml $xml -Force | Out-Null`,
@@ -1026,7 +1171,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(yield* fs.exists(scriptPath)).toBe(false);
       expect((yield* service.status).installed).toBe(false);
       expect(commands[0]).toBe(`schtasks.exe /Delete /TN ${taskName} /F`);
-      expect(commands[1]).toContain("taskkill.exe /F /T /PID");
+      expect(commands[1]).toContain("System32\\taskkill.exe' /F /T /PID");
       expect(commands.some((command) => command.startsWith("systemctl "))).toBe(false);
       expect(timeouts.get(commands[1]!)).toEqual(Duration.seconds(120));
     }),
@@ -1046,8 +1191,8 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const versionsDir = path.join(plan.baseDir, "runtime", "versions");
       expect(commands[1]).toContain(`$root = '${versionsDir}\\'`);
       expect(commands[1]).toContain("-like '*__service-launcher*'");
-      expect(commands[1]).toContain("taskkill.exe /F /T /PID $_.ProcessId");
-      expect(commands[1]).toContain(`schtasks.exe /End /TN '${taskName}'`);
+      expect(commands[1]).toContain("System32\\taskkill.exe' /F /T /PID $_.ProcessId");
+      expect(commands[1]).toContain(`System32\\schtasks.exe' /End /TN '${taskName}'`);
       expect(commands[2]).toContain("Register-ScheduledTask");
       expect(commands[3]).toBe(`schtasks.exe /Run /TN ${taskName}`);
     }),
@@ -1391,7 +1536,7 @@ it.layer(NodeServices.layer)("boot service install from the npm package", (it) =
 
       expect(error.message).toContain("downloading the specweave-studio release checksums");
       expect(requests).toEqual([
-        "https://github.com/anton-abyzov/specwithcode/releases/download/v1.2.4/SHA256SUMS",
+        "https://github.com/anton-abyzov/persi/releases/download/v1.2.4/SHA256SUMS",
       ]);
     }),
   );
@@ -1441,7 +1586,7 @@ it.layer(NodeServices.layer)("boot service install from the npm package", (it) =
 
       expect(error.message).toContain("downloading the specweave-studio release checksums");
       expect(requests).toEqual([
-        "https://github.com/anton-abyzov/specwithcode/releases/download/v1.2.3/SHA256SUMS",
+        "https://github.com/anton-abyzov/persi/releases/download/v1.2.3/SHA256SUMS",
       ]);
     }),
   );
@@ -1490,7 +1635,7 @@ it.layer(NodeServices.layer)("boot service install from the npm package", (it) =
       // The pin is treated as the install target and the release is fetched instead.
       expect(error.message).toContain("downloading the specweave-studio release checksums");
       expect(requests).toEqual([
-        "https://github.com/anton-abyzov/specwithcode/releases/download/v1.2.3/SHA256SUMS",
+        "https://github.com/anton-abyzov/persi/releases/download/v1.2.3/SHA256SUMS",
       ]);
     }),
   );

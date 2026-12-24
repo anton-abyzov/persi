@@ -1,5 +1,6 @@
 import {
   AuthSettingsWriteScope,
+  GROK_BUILD_CURSOR_ACCOUNT_NAME,
   ProviderDriverKind,
   type EnvironmentId,
   type UsageProviderKind,
@@ -165,7 +166,10 @@ export function CursorEnableRow({
           style={{ backgroundColor: PROVIDER_PRESENTATION.cursor.color }}
         />
         <ProviderMark provider="cursor" className="size-4" />
-        <span className="truncate">Cursor{showEnvironment ? ` · ${label}` : ""}</span>
+        <span className="truncate">
+          {GROK_BUILD_CURSOR_ACCOUNT_NAME}
+          {showEnvironment ? ` · ${label}` : ""}
+        </span>
       </span>
       <CursorEnableButton
         environmentId={environmentId}
@@ -191,13 +195,14 @@ export function CursorEnableLimits({
     <section className="flex flex-col gap-3">
       <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
         <ProviderInstanceIcon
+          openModelPreset={null}
           driverKind={ProviderDriverKind.make("cursor")}
-          displayName="Cursor"
+          displayName={GROK_BUILD_CURSOR_ACCOUNT_NAME}
           indicatorBackground="var(--background)"
           className="size-5"
           iconClassName="size-4 text-foreground/80"
         />
-        Cursor
+        {GROK_BUILD_CURSOR_ACCOUNT_NAME}
       </h2>
       <div className="flex flex-col items-start gap-3 rounded-lg border border-border/60 p-4">
         <p className="text-xs text-muted-foreground">{CURSOR_USAGE_COPY}</p>
@@ -229,6 +234,7 @@ export function ProviderMark({
   const presentation = PROVIDER_PRESENTATION[provider];
   return (
     <ProviderInstanceIcon
+      openModelPreset={null}
       driverKind={presentation.driverKind}
       displayName={presentation.label}
       iconClassName={className}

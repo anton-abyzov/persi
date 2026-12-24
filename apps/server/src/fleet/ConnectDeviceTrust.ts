@@ -1,7 +1,7 @@
 /**
  * Which human devices may use this machine (1327).
  *
- * A device signed in to the owner's SpecWithCode Connect account (subject
+ * A device signed in to the owner's Persi account (subject
  * `cloud-connect`), or a phone a hub machine linked here (`phone-link:`), gets
  * no access until someone on this machine types the 6-character code that
  * device shows. Machine-to-machine sessions (`mcp-client` worker grants, the
@@ -56,6 +56,7 @@ import {
   generateDeviceSignInCode,
   normalizeDeviceSignInCode,
 } from "../auth/DeviceSignInRequests.ts";
+import { verificationRequired, verifiedDevice } from "../auth/ConnectVerification.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -203,6 +204,12 @@ const DeviceRecord = Schema.Struct({
   keptByUpdate: Schema.Boolean,
   /** Names this approval: what the device minted dies with it, even if approved again. */
   approvalId: Schema.optionalKey(Schema.String),
+  /**
+   * The environment id of the owner's machine this device is a window of, once
+   * that machine vouched for it (`windowVouch.ts`). Only says how the device
+   * is named; an older app reads the list without it and drops it on a write.
+   */
+  machine: Schema.optionalKey(Schema.String),
 });
 export type DeviceRecord = typeof DeviceRecord.Type;
 
@@ -430,6 +437,9 @@ export class DeviceTrustError extends Schema.TaggedError<DeviceTrustError>()("De
 }
 
 export interface ConnectDeviceTrustShape {
+  /** Remote transfers without a device binding require refusal once opted in. */
+  readonly transferSessionActive: SessionStore.SessionStore["Service"]["transferSessionActive"];
+  readonly requiresBoundTransfer: Effect.Effect<boolean>;
   /**
    * Whether a gated device may go on. Other sessions are allowed unless they
    * carry a binding whose approval no longer stands (or cannot be read), or
@@ -482,6 +492,12 @@ export interface ConnectDeviceTrustShape {
    * how many were. Changes no access.
    */
   readonly later: (requests: ReadonlyArray<string>) => Effect.Effect<number, DeviceTrustError>;
+  /**
+   * Notes which of the owner's machines an approved device is a window of.
+   * Changes how the device is named and nothing else: not its approval, its
+   * bindings or its sessions. False when the key is not approved here.
+   */
+  readonly linkMachine: (key: string, environmentId: string) => Effect.Effect<boolean>;
   /** Forgets one device; the caller ends its sessions. Answers the removed record. */
   readonly remove: (key: string) => Effect.Effect<DeviceRecord | null, DeviceTrustError>;
   readonly confirmReview: Effect.Effect<void, DeviceTrustError>;
@@ -491,11 +507,13 @@ export interface ConnectDeviceTrustShape {
 
 const refusedUnwired: TrustVerdict = {
   _tag: "refused",
-  message: "This machine cannot check new devices yet. Open SpecWithCode on it and update.",
+  message: "This machine cannot check new devices yet. Open Persi on it and update.",
 };
 
 /** Without the store a gated device is refused: failing closed is the point of the gate. */
 const unwired: ConnectDeviceTrustShape = {
+  transferSessionActive: () => Effect.succeed(false),
+  requiresBoundTransfer: Effect.succeed(false),
   check: (session) =>
     Effect.succeed(gatedDevice(session) === null ? { _tag: "allowed" } : refusedUnwired),
   bindingFor: () => Effect.succeed(null),
@@ -509,6 +527,7 @@ const unwired: ConnectDeviceTrustShape = {
   snapshot: Effect.fail(new DeviceTrustError({ reason: "unwired" })),
   approve: () => Effect.fail(new DeviceTrustError({ reason: "unwired" })),
   deny: () => Effect.fail(new DeviceTrustError({ reason: "unwired" })),
+  linkMachine: () => Effect.succeed(false),
   remove: () => Effect.fail(new DeviceTrustError({ reason: "unwired" })),
   later: () => Effect.fail(new DeviceTrustError({ reason: "unwired" })),
   confirmReview: Effect.fail(new DeviceTrustError({ reason: "unwired" })),
@@ -524,6 +543,11 @@ export const ConnectDeviceTrust = Context.Reference<ConnectDeviceTrustShape>(
  * The approved device behind the current request, when there is one: set per
  * RPC from its connection's session, so what the request mints can be bound.
  */
+export const RequestTransferSession = Context.Reference<{
+  readonly sessionId: string;
+  readonly kind: "owner" | "worker";
+} | null>("studio/fleet/RequestTransferSession", { defaultValue: () => null });
+
 export const RequestDevice = Context.Reference<string | null>(
   "studio/fleet/ConnectDeviceTrust/RequestDevice",
   { defaultValue: () => null },
@@ -596,6 +620,8 @@ export const makeWith = (options: MakeOptions = {}) =>
     /** Devices with a live session at the first start after the update, before any request: kept, flagged. */
     const keptByUpdate = (now: string) =>
       Effect.gen(function* () {
+        // Do not turn pre-enrollment sessions into device approvals.
+        if ((yield* sessions.connectVerification).status !== "off") return [];
         const active = yield* sessions.listActive();
         const kept = new Map<string, DeviceRecord>();
         for (const session of active) {
@@ -847,21 +873,21 @@ export const makeWith = (options: MakeOptions = {}) =>
       });
 
     const waitingMessage = (machineName: string, code: string) =>
-      `Open SpecWithCode on ${machineName} and type this code: ${code}`;
+      `Open Persi on ${machineName} and type this code: ${code}`;
     const deniedMessage = (machineName: string) =>
-      `${machineName} turned this device away. Ask again tomorrow, or approve it in SpecWithCode on ${machineName}.`;
+      `${machineName} turned this device away. Ask again tomorrow, or approve it in Persi on ${machineName}.`;
     const fullMessage = (machineName: string) =>
       `Too many devices are waiting for approval on ${machineName}. Try again in a few minutes.`;
     const damagedMessage = (machineName: string) =>
-      `The device list on ${machineName} is damaged. Open SpecWithCode on ${machineName} to repair it.`;
+      `The device list on ${machineName} is damaged. Open Persi on ${machineName} to repair it.`;
 
     const removedMessage = (machineName: string) =>
-      `${machineName} no longer lets this device in. Approve it again in SpecWithCode on ${machineName}.`;
+      `${machineName} no longer lets this device in. Approve it again in Persi on ${machineName}.`;
 
     const bindingFor: ConnectDeviceTrustShape["bindingFor"] = (key) =>
-      withLock(load).pipe(
-        Effect.map((loaded) => {
-          if (loaded._tag !== "ok") return null;
+      Effect.all([withLock(load), sessions.connectVerification]).pipe(
+        Effect.map(([loaded, state]) => {
+          if (loaded._tag !== "ok" || !verifiedDevice(state, key)) return null;
           const device = loaded.file.devices.find((entry) => entry.key === key);
           return device === undefined ? null : { key, approval: approvalOf(device) };
         }),
@@ -871,6 +897,8 @@ export const makeWith = (options: MakeOptions = {}) =>
       Effect.gen(function* () {
         const machineName = yield* machine;
         const loaded = yield* withLock(load);
+        if (!verifiedDevice(yield* sessions.connectVerification, binding.key))
+          return { _tag: "refused", message: verificationRequired } as const;
         // A lost or damaged list cannot vouch for the device, so what it was given stops.
         if (loaded._tag !== "ok")
           return { _tag: "refused", message: damagedMessage(machineName) } as const;
@@ -931,6 +959,13 @@ export const makeWith = (options: MakeOptions = {}) =>
     const check: ConnectDeviceTrustShape["check"] = (session) =>
       Effect.gen(function* () {
         const device = gatedDevice(session);
+        const verification = yield* sessions.connectVerification;
+        if (
+          (session.subject === "mcp-client" &&
+            !verification.allows("worker", session.proofKeyThumbprint)) ||
+          (device !== null && !verification.allows("device", session.proofKeyThumbprint))
+        )
+          return { _tag: "refused", message: verificationRequired } as const;
         if (device === null) {
           if (session.boundDevice !== undefined) return yield* checkBinding(session.boundDevice);
           // Exempt subjects too: a key this machine removed or denied gets nothing here.
@@ -943,7 +978,7 @@ export const makeWith = (options: MakeOptions = {}) =>
         if (device.key === null)
           return {
             _tag: "refused",
-            message: `Sign in to SpecWithCode Connect again on this device to ask ${machineName} for approval.`,
+            message: `Sign in to Persi again on this device to ask ${machineName} for approval.`,
           } as const;
         const loaded = yield* withLock(load);
         if (loaded._tag === "damaged")
@@ -972,6 +1007,8 @@ export const makeWith = (options: MakeOptions = {}) =>
     const refuseAtMint: ConnectDeviceTrustShape["refuseAtMint"] = ({ thumbprint }) =>
       Effect.gen(function* () {
         const machineName = yield* machine;
+        if (!(yield* sessions.connectVerification).allows("device", thumbprint))
+          return verificationRequired;
         const device = gatedDevice({ subject: CONNECT_SUBJECT, proofKeyThumbprint: thumbprint });
         if (device?.key == null) return null;
         const waiting = yield* ensureWaiting({ ...device, key: device.key }).pipe(Effect.result);
@@ -988,10 +1025,12 @@ export const makeWith = (options: MakeOptions = {}) =>
       });
 
     const isApproved: ConnectDeviceTrustShape["isApproved"] = (key) =>
-      withLock(load).pipe(
+      Effect.all([withLock(load), sessions.connectVerification]).pipe(
         Effect.map(
-          (loaded) =>
-            loaded._tag === "ok" && loaded.file.devices.some((entry) => entry.key === key),
+          ([loaded, state]) =>
+            verifiedDevice(state, key) &&
+            loaded._tag === "ok" &&
+            loaded.file.devices.some((entry) => entry.key === key),
         ),
       );
 
@@ -1034,6 +1073,7 @@ export const makeWith = (options: MakeOptions = {}) =>
     const approve: ConnectDeviceTrustShape["approve"] = (input) =>
       Effect.gen(function* () {
         const machineName = yield* machine;
+        const verification = yield* sessions.connectVerification;
         return yield* modify((file, now): readonly [ApproveOutcome, StoreFile | undefined] => {
           if (input.approverKey !== null) {
             if (now - wrongCodes.windowStart >= WRONG_CODE_WINDOW_MS)
@@ -1042,7 +1082,7 @@ export const makeWith = (options: MakeOptions = {}) =>
               return [{ status: "paused" }, undefined];
           }
           const match = file.pending.find((entry) => codeMatches(input.code, entry.codeHash));
-          if (match === undefined) {
+          if (match === undefined || !verifiedDevice(verification, match.key)) {
             if (input.approverKey !== null) wrongCodes.count += 1;
             return [{ status: "not-found" }, undefined];
           }
@@ -1109,6 +1149,23 @@ export const makeWith = (options: MakeOptions = {}) =>
           },
         ] as const;
       });
+
+    const linkMachine: ConnectDeviceTrustShape["linkMachine"] = (key, environmentId) =>
+      modify((file): readonly [boolean, StoreFile | undefined] => {
+        const match = file.devices.find((entry) => entry.key === key);
+        if (match === undefined) return [false, undefined];
+        // Written only when it changes: the same window says so on every view.
+        if (match.machine === environmentId) return [true, undefined];
+        return [
+          true,
+          {
+            ...file,
+            devices: file.devices.map((entry) =>
+              entry.key === key ? { ...entry, machine: environmentId } : entry,
+            ),
+          },
+        ];
+      }).pipe(Effect.orElseSucceed(() => false));
 
     const remove: ConnectDeviceTrustShape["remove"] = (key) =>
       modify((file, now) => {
@@ -1191,6 +1248,10 @@ export const makeWith = (options: MakeOptions = {}) =>
     yield* withLock(load);
 
     return {
+      transferSessionActive: sessions.transferSessionActive,
+      requiresBoundTransfer: sessions.connectVerification.pipe(
+        Effect.map((state) => state.status !== "off"),
+      ),
       check,
       bindingFor,
       checkBinding,
@@ -1203,6 +1264,7 @@ export const makeWith = (options: MakeOptions = {}) =>
       snapshot,
       approve,
       deny,
+      linkMachine,
       remove,
       later,
       confirmReview,

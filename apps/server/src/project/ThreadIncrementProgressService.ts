@@ -27,6 +27,8 @@ import {
   type ProjectBoardIncrementInput,
   type ProjectBoardIncrementResult,
   type ProjectBoardInput,
+  type ProjectBoardMoveInput,
+  type ProjectBoardMoveResult,
   type ProjectBoardResult,
   type ProjectIncrementsListInput,
   type ProjectIncrementsListResult,
@@ -48,8 +50,15 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerConfig } from "../config.ts";
 import { nodePath as NodePath } from "../nodePath.ts";
-import { readProjectBoard } from "./ProjectBoard.ts";
+import {
+  projectBoardLeaseKey,
+  withWorkspaceLease,
+  withWorkspaceLeases,
+} from "../workspace/workspaceLease.ts";
+import { getBoardAutoStartQueuedReasons } from "./BoardAutoStartQueuedReasons.ts";
+import { canonicalRootPath, moveProjectBoardCard, readProjectBoard } from "./ProjectBoard.ts";
 import { readProjectBoardIncrement } from "./ProjectBoardIncrement.ts";
+import * as SpecweaveSetup from "./SpecweaveSetup.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import {
@@ -78,6 +87,9 @@ export class ThreadIncrementProgressService extends Context.Service<
     readonly boardIncrement: (
       input: ProjectBoardIncrementInput,
     ) => Effect.Effect<ProjectBoardIncrementResult, ProjectWorkspaceError>;
+    readonly boardMove: (
+      input: ProjectBoardMoveInput,
+    ) => Effect.Effect<ProjectBoardMoveResult, ProjectWorkspaceError>;
     readonly link: (
       input: ThreadIncrementLinkInput,
     ) => Effect.Effect<ThreadIncrementLinkResult, ProjectWorkspaceError>;
@@ -306,6 +318,9 @@ export const make = Effect.gen(function* () {
     onNone: () => undefined,
     onSome: (config) => NodePath.join(config.stateDir, "board-copies"),
   });
+  const specweaveSetup = Option.getOrUndefined(
+    yield* Effect.serviceOption(SpecweaveSetup.SpecweaveSetup),
+  );
 
   const projectOf = (projectId: ThreadIncrementProgressInput["projectId"]) =>
     projects
@@ -317,6 +332,26 @@ export const make = Effect.gen(function* () {
             : Effect.succeed(project.value),
         ),
       );
+
+  /**
+   * The project with its folder: Plans and the Board live in an attached folder, so a
+   * project with no folder is refused with a plain way forward.
+   */
+  const folderProjectOf = (projectId: ThreadIncrementProgressInput["projectId"]) =>
+    projectOf(projectId).pipe(
+      Effect.flatMap((project) =>
+        project.workspaceRoot === null
+          ? Effect.fail(
+              new ProjectWorkspaceError({
+                code: "invalid",
+                projectId,
+                detail:
+                  "This project has no folder. Attach a folder or repository to use Plans and the Board.",
+              }),
+            )
+          : Effect.succeed({ ...project, workspaceRoot: project.workspaceRoot }),
+      ),
+    );
 
   const threadOf = (
     projectId: ThreadIncrementProgressInput["projectId"],
@@ -713,11 +748,32 @@ export const make = Effect.gen(function* () {
   });
 
   /** One thread's own non-rolled-back file changes, newest first, until the first code change. */
-  const changeKindOf = (threadId: string, roots: ReadonlyArray<string>) =>
+  const changeKindOf = (threadId: string, roots: ReadonlyArray<string>, edits: number) =>
     Effect.gen(function* () {
+      // Sort a small set of edits directly. For more pages seek in order,
+      // using the type index to reject unrelated rows before reading their
+      // payloads. A long thread may have thousands of tool results per edit.
+      const short = edits <= 2 * FILE_CHANGE_PAGE;
+      const index = short
+        ? sql`INDEXED BY project_context_compaction_lookup`
+        : sql`INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx`;
+      const completed = sql`item.type = 'file_change' AND item.status = 'completed'`;
+      // The first seek can cross a long tail of tool output. Once past it
+      // keep advancing the cursor. Rebuilding the full set of changes on
+      // each page makes document-only histories quadratic.
+      const firstPage = short
+        ? completed
+        : sql`item.rowid IN (
+            SELECT rowid FROM orchestration_v2_projection_turn_items
+              INDEXED BY project_context_compaction_lookup
+            WHERE thread_id = ${threadId} AND type = 'file_change' AND status = 'completed'
+          )`;
       let kind: ChangeKind = null;
       let before: { readonly ordinal: number; readonly itemId: string } | null = null;
       for (;;) {
+        // A progress read can visit a hundred threads and their subagents.
+        // Give other requests a turn between pages.
+        yield* Effect.yieldNow;
         const page: ReadonlyArray<FileChangeRow> = yield* sql<FileChangeRow>`
           SELECT item.ordinal AS ordinal, item.turn_item_id AS "itemId",
             json_extract(item.payload_json, '$.fileName') AS "fileName",
@@ -728,16 +784,13 @@ export const make = Effect.gen(function* () {
               ))
               FROM json_each(item.payload_json, '$.changes') change
             ) AS paths
-          FROM orchestration_v2_projection_turn_items item
+          FROM orchestration_v2_projection_turn_items item ${index}
           LEFT JOIN orchestration_v2_projection_runs run ON run.run_id = item.run_id
           WHERE item.thread_id = ${threadId}
-            AND item.type = 'file_change' AND item.status = 'completed'
+            AND ${before === null ? firstPage : completed}
             AND (run.status IS NULL OR run.status <> 'rolled_back')
-            AND (
-              item.ordinal < ${before?.ordinal ?? Number.MAX_SAFE_INTEGER}
-              OR (item.ordinal = ${before?.ordinal ?? Number.MAX_SAFE_INTEGER}
-                AND item.turn_item_id < ${before?.itemId ?? ""})
-            )
+            AND (item.ordinal, item.turn_item_id) <
+              (${before?.ordinal ?? Number.MAX_SAFE_INTEGER}, ${before?.itemId ?? ""})
           ORDER BY item.ordinal DESC, item.turn_item_id DESC
           LIMIT ${FILE_CHANGE_PAGE}
         `;
@@ -828,24 +881,27 @@ export const make = Effect.gen(function* () {
         withChildren.add(child.parentThreadId);
         if (!child.undone) sourcesOf.get(child.parentThreadId)?.push(child.childThreadId);
       }
-      // Which of them changed anything at all, from the index alone. Edits of a
-      // rolled-back run were reverted; runless items have no run to undo.
-      const changed = new Set(
-        (yield* sql<{ readonly threadId: string }>`
-          SELECT DISTINCT item.thread_id AS "threadId"
+      // Count changes without loading item payloads. A rolled-back run
+      // reverted its edits. Runless items have no run to undo.
+      const edits = new Map(
+        (yield* sql<{ readonly threadId: string; readonly count: number }>`
+          SELECT item.thread_id AS "threadId", COUNT(*) AS count
           FROM orchestration_v2_projection_turn_items item
+            INDEXED BY project_context_compaction_lookup
           LEFT JOIN orchestration_v2_projection_runs run ON run.run_id = item.run_id
           WHERE item.type = 'file_change' AND item.status = 'completed'
             AND (run.status IS NULL OR run.status <> 'rolled_back')
             AND item.thread_id IN ${sql.in([...sourcesOf.values()].flat())}
-        `).map((row) => row.threadId),
+          GROUP BY item.thread_id
+        `).map((row) => [row.threadId, row.count] as const),
       );
       for (const threadId of unknown) {
         const run = lastRuns.get(threadId)!;
         let kind: ChangeKind = null;
         for (const source of sourcesOf.get(threadId)!) {
-          if (!changed.has(source)) continue;
-          const own = yield* changeKindOf(source, rootsOf.get(threadId) ?? []);
+          const count = edits.get(source);
+          if (count === undefined) continue;
+          const own = yield* changeKindOf(source, rootsOf.get(threadId) ?? [], count);
           if (own !== null) kind = own;
           if (kind === "code") break;
         }
@@ -881,11 +937,23 @@ export const make = Effect.gen(function* () {
           .toSorted()
           .map((threadId) => ThreadId.make(threadId));
       return { unplanned: listed("code"), documentation: listed("documentation") };
-    }).pipe(Effect.orElseSucceed(() => ({ unplanned: [] as ThreadId[], documentation: [] })));
+    }).pipe(
+      Effect.tapError((cause) => Effect.logDebug("thread file change lookup failed", cause)),
+      Effect.orElseSucceed(() => ({ unplanned: [] as ThreadId[], documentation: [] })),
+    );
 
   const read = (input: ThreadIncrementProgressInput) =>
     Effect.gen(function* () {
       const project = yield* projectOf(input.projectId);
+      // A project with no folder has no Board yet.
+      if (project.workspaceRoot === null)
+        return {
+          projectId: input.projectId,
+          threads: [],
+          specweave: false,
+          specweaveState: "off" as const,
+        };
+      const folder = project.workspaceRoot;
       const ids = [...new Set(input.threadIds)].toSorted();
       const links = yield* linksFor(input.projectId, ids);
       const threads = new Map(
@@ -906,10 +974,9 @@ export const make = Effect.gen(function* () {
           evidence: evidenceOf(threadId, children?.get(threadId) ?? []),
         });
       }
-      const threadsRead =
-        sources.length === 0 ? [] : yield* readProgress(project.workspaceRoot, sources);
+      const threadsRead = sources.length === 0 ? [] : yield* readProgress(folder, sources);
       const specweaveState = yield* Effect.promise(() =>
-        readSpecweaveState(project.workspaceRoot, {
+        readSpecweaveState(folder, {
           personal: project.workspaceSettings?.kind === "personal",
         }),
       );
@@ -923,10 +990,7 @@ export const make = Effect.gen(function* () {
             .filter((source) => source.link === undefined && !bound.has(source.threadId))
             .map((source) => [
               source.threadId,
-              [
-                ...(source.worktreePath === null ? [] : [source.worktreePath]),
-                project.workspaceRoot,
-              ],
+              [...(source.worktreePath === null ? [] : [source.worktreePath]), folder],
             ]),
         ),
       );
@@ -966,7 +1030,7 @@ export const make = Effect.gen(function* () {
 
   const listIncrements = (input: ProjectIncrementsListInput) =>
     Effect.gen(function* () {
-      const project = yield* projectOf(input.projectId);
+      const project = yield* folderProjectOf(input.projectId);
       const thread =
         input.threadId === undefined ? null : yield* threadOf(input.projectId, input.threadId);
       // With a thread, also the increments of the folders it planned in itself.
@@ -999,12 +1063,14 @@ export const make = Effect.gen(function* () {
   /** The project's increments as a board, read from its planning root. */
   const board = (input: ProjectBoardInput) =>
     Effect.gen(function* () {
-      const project = yield* projectOf(input.projectId);
+      const project = yield* folderProjectOf(input.projectId);
       const now = yield* Clock.currentTimeMillis;
+      const queuedReasons = getBoardAutoStartQueuedReasons(input.projectId);
       const result = yield* Effect.promise(() =>
         readProjectBoard(project.workspaceRoot, {
           now,
           cacheDir: boardCopiesDir,
+          ...(queuedReasons === undefined ? {} : { queuedReasons }),
           ...(input.query === undefined ? {} : { query: input.query }),
           ...(input.doneLimit === undefined ? {} : { doneLimit: input.doneLimit }),
         }),
@@ -1020,13 +1086,15 @@ export const make = Effect.gen(function* () {
    */
   const boardIncrement = (input: ProjectBoardIncrementInput) =>
     Effect.gen(function* () {
-      const project = yield* projectOf(input.projectId);
+      const project = yield* folderProjectOf(input.projectId);
       const now = yield* Clock.currentTimeMillis;
+      const queuedReasons = getBoardAutoStartQueuedReasons(input.projectId);
       const increment = yield* Effect.promise(() =>
         readProjectBoardIncrement(project.workspaceRoot, {
           incrementId: input.incrementId,
           now,
           cacheDir: boardCopiesDir,
+          ...(queuedReasons === undefined ? {} : { queuedReasons }),
           ...(input.includeDone === undefined ? {} : { includeDone: input.includeDone }),
         }),
       );
@@ -1036,9 +1104,127 @@ export const make = Effect.gen(function* () {
       return { projectId: input.projectId, incrementId: input.incrementId, increment };
     }).pipe(asWorkspaceError(input.projectId));
 
+  const loadActiveBusyState = (
+    projectId: string,
+    projectWorkspaceRoot: string,
+    incrementId: string,
+  ) =>
+    Effect.gen(function* () {
+      // Check active runs across ALL projects so a second project or worktree
+      // sharing the same canonical checkout root cannot race a board move.
+      const runningRows = yield* sql<{
+        readonly threadId: string;
+        readonly projectId: string;
+        readonly worktreePath: string | null;
+        readonly projectWorkspaceRoot: string | null;
+        readonly linkedIncrementId: string | null;
+      }>`
+        SELECT DISTINCT
+          t.thread_id AS "threadId",
+          t.project_id AS "projectId",
+          json_extract(t.payload_json, '$.worktreePath') AS "worktreePath",
+          p.workspace_root AS "projectWorkspaceRoot",
+          l.increment_id AS "linkedIncrementId"
+        FROM orchestration_v2_projection_runs r
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
+        LEFT JOIN projection_projects p ON p.project_id = t.project_id
+        LEFT JOIN thread_increment_links l ON l.thread_id = t.thread_id
+        WHERE r.status IN ('preparing', 'starting', 'running', 'waiting')
+      `;
+      const incrementBusy = runningRows.some(
+        (row) => row.projectId === projectId && row.linkedIncrementId === incrementId,
+      );
+      const busyRoots = new Set<string>();
+      for (const row of runningRows) {
+        const effectiveRoot =
+          typeof row.worktreePath === "string" && row.worktreePath.trim()
+            ? row.worktreePath
+            : typeof row.projectWorkspaceRoot === "string" && row.projectWorkspaceRoot.trim()
+              ? row.projectWorkspaceRoot
+              : row.projectId === projectId
+                ? projectWorkspaceRoot
+                : null;
+        if (typeof effectiveRoot === "string" && effectiveRoot.trim()) {
+          busyRoots.add(canonicalRootPath(effectiveRoot));
+        }
+      }
+      return { incrementBusy, busyRoots };
+    });
+
+  /** Guarded board move (`planned`, `active`, `paused`, `done`) on a local increment copy. */
+  const boardMove = (input: ProjectBoardMoveInput) =>
+    Effect.gen(function* () {
+      const project = yield* folderProjectOf(input.projectId);
+      const initialBusy = yield* loadActiveBusyState(
+        input.projectId,
+        project.workspaceRoot,
+        input.incrementId,
+      );
+      if (initialBusy.incrementBusy) {
+        return yield* new ProjectWorkspaceError({
+          code: "invalid",
+          projectId: input.projectId,
+          detail:
+            "An active thread is currently running on this increment. Wait for it to finish or stop it before moving the card.",
+        });
+      }
+      const now = yield* Clock.currentTimeMillis;
+      const runCli = specweaveSetup?.runCli;
+      const moved = yield* Effect.promise(() =>
+        moveProjectBoardCard(project.workspaceRoot, {
+          incrementId: input.incrementId,
+          target: input.target,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+          now,
+          cacheDir: boardCopiesDir,
+          busyRoots: initialBusy.busyRoots,
+          withCheckoutLock: (checkoutRoot, fn) => {
+            const resolved = NodePath.resolve(checkoutRoot);
+            const real = canonicalRootPath(checkoutRoot);
+            return runEvidence(
+              withWorkspaceLease(
+                projectBoardLeaseKey(input.projectId),
+                withWorkspaceLeases([resolved, real], Effect.promise(fn)),
+              ),
+            );
+          },
+          assertNotBusy: async (canonicalRoot) => {
+            const latest = await runEvidence(
+              loadActiveBusyState(input.projectId, project.workspaceRoot, input.incrementId),
+            );
+            if (latest.incrementBusy) {
+              return "An active thread is currently running on this increment. Wait for it to finish or stop it before moving the card.";
+            }
+            if (latest.busyRoots.has(canonicalRoot)) {
+              return "An active thread is currently running in this increment's checkout. Wait for it to finish or stop it before moving the card.";
+            }
+            return null;
+          },
+          ...(runCli === undefined
+            ? {}
+            : {
+                runSpecweaveCli: (args, cwd) => runEvidence(runCli(cwd, args)),
+              }),
+        }),
+      );
+      if (!moved.ok) {
+        return yield* new ProjectWorkspaceError({
+          code: moved.code,
+          projectId: input.projectId,
+          detail: moved.detail,
+        });
+      }
+      return {
+        projectId: input.projectId,
+        incrementId: input.incrementId,
+        status: moved.status,
+        column: moved.column,
+      };
+    }).pipe(asWorkspaceError(input.projectId));
+
   const link = (input: ThreadIncrementLinkInput) =>
     Effect.gen(function* () {
-      const project = yield* projectOf(input.projectId);
+      const project = yield* folderProjectOf(input.projectId);
       const thread = yield* threadOf(input.projectId, input.threadId);
       if (input.link.type === "auto") {
         yield* sql`DELETE FROM thread_increment_links WHERE thread_id = ${input.threadId}`;
@@ -1069,6 +1255,7 @@ export const make = Effect.gen(function* () {
     listIncrements,
     board,
     boardIncrement,
+    boardMove,
     link,
   });
 });

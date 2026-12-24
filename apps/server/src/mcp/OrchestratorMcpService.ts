@@ -1,15 +1,41 @@
 import { launchTierModel } from "./launchTier.ts";
+import { mcpCallerProvenance } from "../orchestration-v2/CardAnswerGate.ts";
 import {
   type ReviewDelegationDecision,
   reviewDelegationBrief,
+  reviewDelegationOrder,
   reviewDelegationTarget,
   reviewerLabel,
 } from "../review/reviewDelegation.ts";
+import { openDecisionOf } from "../orchestration-v2/openDecisionNote.ts";
 import { simulatedUsageLimitInstances } from "../orchestration-v2/ProviderFailure.ts";
 import { ProviderFallbackEnv } from "../orchestration-v2/ProviderFallbackWorker.ts";
-import { usageLimitHeldInstances } from "../orchestration-v2/UnopenableHolds.ts";
+import { fallbackSelectionKey } from "@specweave-studio/shared/providerFallback";
+import { accountInGrant } from "../fleet/workGrantPolicy.ts";
+import { advisorHolds } from "../orchestration-v2/AdvisorFallback.ts";
+import { heldInstances, heldLimitSources } from "../orchestration-v2/UnopenableHolds.ts";
 import { readIncrementReviewPolicy } from "../review/incrementReview.ts";
+import { selectionFamily } from "@specweave-studio/shared/adversarialReview";
+import { readBranchReviewRounds } from "../review/reviewBranch.ts";
+import { REVIEW_SKILL_LOAD_LINE, reviewSkillHintWith } from "./reviewSkillHint.ts";
+import * as FileSystem from "effect/FileSystem";
+import * as NodeOS from "node:os";
+import { refreshReviewerUsage } from "../review/reviewerUsageRefresh.ts";
+import {
+  effectiveReviewRounds,
+  shippedReview,
+  withIncrementReviewLock,
+  hasRunningReview,
+  messageFromCoordinator,
+  messageFromPerson,
+  priorReviewRoundsByTitle,
+  reviewsStartedInRun,
+  reviewDeltaLines,
+  reviewRoundRefusal,
+} from "../review/reviewRounds.ts";
 import { MODEL_FAMILY_LABELS } from "@specweave-studio/shared/fallbackOptions";
+import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAssistant";
+import { repeatedOptionValue } from "@specweave-studio/shared/questionRecommendation";
 import { type IncrementReviewPolicy, sameReviewModel } from "@specweave-studio/shared/reviewPolicy";
 import { orchestratorFeatures } from "./orchestratorFeatures.ts";
 import {
@@ -20,7 +46,7 @@ import {
   newestItemsThatFit,
   serializedBytes,
 } from "./mcpResultBudget.ts";
-import { assertPersonalChatBoundary } from "./personalChatBoundary.ts";
+import { assertPersonalChatBoundary, PERSONAL_CHAT_PUSH_REFUSAL } from "./personalChatBoundary.ts";
 import { modelBillingFlags } from "../fleet/remoteWorkerProbe.ts";
 import {
   CommandId,
@@ -88,12 +114,12 @@ import {
   type OrchestratorMcpThreadWaitInput,
   type OrchestratorMcpThreadWaitResult,
   type ProviderInteractionMode,
-  type ProviderOptionDescriptor,
   type ProviderOptionSelection,
   type RuntimeMode,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
   type ServerProvider,
+  providerEnforcesNoShell,
   type ModelLane,
   type ProviderModelTiers,
   type TaskClass,
@@ -121,15 +147,16 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import { guardTopicLaunch, makeThreadLock } from "./topicLaunch.ts";
 import { lastingThreadTitle } from "../orchestration-v2/LastingThreadTitle.ts";
 import {
   subagentResultForRun,
   delegatedTaskProgress,
   taskSummary,
+  subagentThreadTitle,
 } from "../orchestration-v2/SubagentProjection.ts";
 import {
   DispatchModeLimit,
@@ -137,7 +164,16 @@ import {
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as ServerConfig from "../config.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import type { ProjectionRecordField } from "../orchestration-v2/ProjectionStore.ts";
+import {
+  pendingPersonCardCount,
+  type ProjectionRecordField,
+} from "../orchestration-v2/ProjectionStore.ts";
+import { answeredCardByPerson } from "../orchestration-v2/messageSenderNote.ts";
+import {
+  assistantMayReach,
+  NARROW_CONVERSATION_PROVIDER_MESSAGE,
+} from "../project/assistantAccess.ts";
+import { projectKeepsConversationsNarrow } from "../project/assistantNarrowMode.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {
@@ -157,14 +193,11 @@ import {
   resolveProjectSettings,
   type ResolvedProjectSettings,
 } from "@specweave-studio/shared/projectSettings";
-import {
-  holdsSeparateClones,
-  launchWorkspaceDefault,
-  projectUsesWorktrees,
-} from "./toolkits/project/launchWorkspace.ts";
+import { routineDefinitionAllowed } from "../scheduledTasks/ScheduledTaskGrantGate.ts";
 import { checkAllowedFor, isModelPinned } from "../scheduledTasks/ScheduledTaskCheck.ts";
 import { providerUsageSummary } from "../usage/providerUsageSummary.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import { teamRulesForThread } from "../teamRules/TeamRules.ts";
 import {
   clientRuntimeModeCeiling,
   type McpInvocationScope,
@@ -228,6 +261,8 @@ export interface WorkerRoutingOptions {
 }
 
 interface ResolvedTarget {
+  /** The caller's top-level effort resolved to the separate Ultracode switch. */
+  readonly ultracodeFromEffort?: boolean;
   readonly modelSelection: ModelSelection;
   /** The model an inheriting worker stands in for, because its parent stands in for it. */
   readonly launchFallbackFrom?: ModelSelection | null;
@@ -456,24 +491,15 @@ function callerIsCoordinator(
 }
 
 /**
- * Workspace strategy for a scheduled task created/updated over MCP: bound runs
- * post into the existing thread (the strategy is unused, keep root); unbound
- * runs follow the project's "Use worktrees" switch, as a launch naming no
- * workspace does: the project folder unless it is on, then a fresh worktree
- * per run. A routine runs later, so it starts from `main` rather than
- * whichever branch is checked out when it is made. `resolved` is null when the
- * server settings cannot be read, which keeps the project folder.
+ * Workspace strategy for a scheduled task created/updated over MCP: always the
+ * project folder. A bound routine posts into its thread, so the strategy is
+ * unused there. An unbound one is recurring upkeep (checks, reports, posts),
+ * not building work, so it gets no worktree per run even with Use worktrees on
+ * (Anton, December 17, 2026; increment 1731). A routine saved earlier keeps
+ * the strategy it was saved with.
  */
-export function scheduledTaskWorkspaceStrategy(input: {
-  readonly boundToThread: boolean;
-  readonly resolved: Pick<ResolvedProjectSettings, "settings" | "sources"> | null;
-  /** The project folder holds separate clones a worktree of it would leave out. */
-  readonly separateClones: boolean;
-}): ScheduledTask["workspaceStrategy"] {
-  if (input.boundToThread || input.resolved === null || input.separateClones) {
-    return { type: "root" };
-  }
-  return launchWorkspaceDefault({ resolved: input.resolved, currentBranch: "main" });
+export function scheduledTaskWorkspaceStrategy(): ScheduledTask["workspaceStrategy"] {
+  return { type: "root" };
 }
 
 /**
@@ -500,6 +526,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     ...(task.check ? { check: task.check } : {}),
     ...(task.brief ? { brief: task.brief } : {}),
     ...(task.ownThread ? { ownThread: true } : {}),
+    ...(task.modelTrack === undefined ? {} : { modelTrack: task.modelTrack }),
     ...(isModelPinned(task) ? { pinnedModel: task.modelSelection } : {}),
     ...(task.definitionHash === undefined ? {} : { definitionHash: task.definitionHash }),
   };
@@ -526,48 +553,6 @@ function providerConstraints(
     constraints.push("Provider is not authenticated.");
   }
   return constraints;
-}
-
-/**
- * Checks requested option selections for duplicates and, when the model
- * advertises option descriptors, against those descriptors. Models without
- * descriptors skip the descriptor checks (mirroring how model slugs are only
- * validated when the provider advertises models), but duplicate ids always
- * fail: downstream consumers disagree on whether the first or last value of
- * a duplicated id wins.
- */
-function invalidOptionSelections(
-  selections: ReadonlyArray<ProviderOptionSelection>,
-  descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined,
-): ReadonlyArray<string> {
-  const problems: Array<string> = [];
-  const seen = new Set<string>();
-  for (const selection of selections) {
-    if (seen.has(selection.id)) {
-      problems.push(`Option ${selection.id} was specified more than once.`);
-      continue;
-    }
-    seen.add(selection.id);
-    if (descriptors === undefined) continue;
-    const descriptor = descriptors.find((candidate) => candidate.id === selection.id);
-    if (descriptor === undefined) {
-      const known = descriptors.map((candidate) => candidate.id).join(", ");
-      problems.push(`Unknown option ${selection.id}; supported options: ${known || "none"}.`);
-      continue;
-    }
-    if (descriptor.type === "boolean" && typeof selection.value !== "boolean") {
-      problems.push(`Option ${selection.id} expects a boolean value.`);
-      continue;
-    }
-    if (
-      descriptor.type === "select" &&
-      !descriptor.options.some((choice) => choice.id === selection.value)
-    ) {
-      const choices = descriptor.options.map((choice) => choice.id).join(", ");
-      problems.push(`Option ${selection.id} must be one of: ${choices}.`);
-    }
-  }
-  return problems;
 }
 
 function taskStatusForRun(
@@ -887,7 +872,23 @@ function reviewRouting(
   policy: IncrementReviewPolicy | null,
   decidedAt: string,
 ): TaskRoutingDecision | null {
-  if (review.reviewerFamily === "other") return routed;
+  // A reviewer of no known family still runs a review: the round count reads it.
+  if (review.reviewerFamily === "other")
+    return routed !== null
+      ? { ...routed, taskClass: "review" }
+      : {
+          taskClass: "review",
+          confidence: "high",
+          moved: false,
+          tier: null,
+          selection: review.selection,
+          baseline: author,
+          escalation: null,
+          billing: "unknown",
+          reason: `Review by ${review.label}.`,
+          signals: [],
+          decidedAt,
+        };
   // A policy that pins a model keeps the review on it, not just on its family.
   const pinned =
     policy?.model !== undefined && sameReviewModel(review.selection.model, policy.model)
@@ -915,14 +916,16 @@ function taskPrompt(
   input: OrchestratorMcpDelegateTaskInput,
   increment: LaunchIncrementOutcome = {},
   reviewBrief: string | null = null,
+  /** Where the worker finds sw-review, or null for none (reviewSkillHint.ts). */
+  skillLine: string | null = REVIEW_SKILL_LOAD_LINE,
 ): string {
   const task = withIncrementBrief(input.task, increment);
   // `role` is deprecated: it adds no persona, only a pointer to the skill that
   // holds the procedure, and only where such a skill exists. A review task
   // also says who reviews whose work (review/reviewDelegation.ts).
   const body = reviewBrief === null ? task : `${reviewBrief}\n\n${task}`;
-  return input.role === "review" || reviewBrief !== null
-    ? `Load the sw-review skill first, when it is installed.\n\n${body}`
+  return (input.role === "review" || reviewBrief !== null) && skillLine !== null
+    ? `${skillLine}\n\n${body}`
     : body;
 }
 
@@ -941,9 +944,20 @@ function launchIncrementFor(
   /** The state folder of the project's SpecWeave facts (1396); none in tests without a config. */
   stateDir?: string,
 ): Effect.Effect<LaunchIncrementOutcome, OrchestratorMcpFailure> {
+  const workspaceRoot = project.workspaceRoot;
+  // Plans live in an attached folder: a project with no folder runs its tasks without one.
+  if (workspaceRoot === null)
+    return Effect.succeed(
+      input.ref === undefined || input.ref === "none"
+        ? {}
+        : {
+            warning:
+              "This project has no folder, so the task runs without an increment. Attach a folder or repository to plan increments.",
+          },
+    );
   return Effect.promise(async () =>
     resolveLaunchIncrement({
-      workspaceRoot: project.workspaceRoot,
+      workspaceRoot,
       worktreePath: caller.worktreePath ?? null,
       ref: input.ref,
       caller: {
@@ -956,7 +970,9 @@ function launchIncrementFor(
       specweaveDeclined:
         stateDir === undefined
           ? project.workspaceSettings?.kind === "personal"
-          : await launchPlansWithoutSpecweave(setupTargetOf(project, null, stateDir)),
+          : await launchPlansWithoutSpecweave(
+              setupTargetOf({ ...project, workspaceRoot }, null, stateDir),
+            ),
     }),
   ).pipe(
     Effect.flatMap((resolved) =>
@@ -1031,7 +1047,10 @@ export function threadSendHeldQueueReport(input: {
 }
 
 function threadDetail(
-  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "runs" | "runtimeRequests" | "turnItems"
+  >,
   itemCount: number,
   servingEnvironmentId: EnvironmentId | null,
 ): OrchestratorMcpThreadDetail {
@@ -1069,9 +1088,9 @@ function threadDetail(
     relationshipToParent: projection.thread.lineage.relationshipToParent,
     runCount: projection.runs.length,
     itemCount,
-    pendingRequestCount: projection.runtimeRequests.filter(
-      (request) => request.status === "pending",
-    ).length,
+    pendingRequestCount:
+      projection.runtimeRequests.filter((request) => request.status === "pending").length +
+      pendingPersonCardCount(projection),
     ...heldQueuedMessagesField(projection.runs),
     archived: projection.thread.archivedAt !== null,
     ...threadSettlement(projection.thread),
@@ -1217,6 +1236,7 @@ import {
   withProjectWorkerModel,
   workerModelUnderGrant,
   needsExplicitWorkerTarget,
+  withProjectTrackRowOptions,
 } from "../project/ProjectDelegation.ts";
 import { type WorkerLaunch, workerLaunchWithRoom } from "../project/WorkerLaunchRoom.ts";
 import {
@@ -1237,8 +1257,16 @@ import {
   withEffortSelection,
 } from "@specweave-studio/shared/effortLevel";
 import { upgradeLegacyUltracodeEffort } from "@specweave-studio/shared/model";
-import { withTrackEntryUltracode } from "@specweave-studio/shared/modelTracks";
-import { workerFollowUpText } from "../project/workerFollowUp.ts";
+import {
+  fitModelSpeed,
+  requestedCodexSpeed,
+  withoutUnlistedCodexStandard,
+  withTrackEntrySpeed,
+} from "@specweave-studio/shared/codexSpeed";
+import { requestedOptionsRefusal } from "./requestedOptions.ts";
+import { withoutRowClaudeFast } from "@specweave-studio/shared/claudeFastMode";
+import { trackLaunchBaseline, withTrackEntryUltracode } from "@specweave-studio/shared/modelTracks";
+import { forwardedRequestKey, workerFollowUpText } from "../project/workerFollowUp.ts";
 import {
   launchIncrementFields,
   resolveLaunchIncrement,
@@ -1368,30 +1396,28 @@ const make = Effect.gen(function* () {
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
+  // Read only to find where a review worker can load sw-review (reviewSkillHint.ts).
+  const reviewSkillFs = yield* Effect.serviceOption(FileSystem.FileSystem);
   // An advisor call reads its thread's consults and starts one under that
   // thread's lock, so calls from one thread cannot both start a child.
-  const advisorStartLocks = new Map<
-    ThreadId,
-    { readonly lock: Semaphore.Semaphore; users: number }
-  >();
-  const withAdvisorStartLock = <A, E>(threadId: ThreadId, effect: Effect.Effect<A, E>) =>
-    Effect.acquireUseRelease(
-      Effect.sync(() => {
-        const entry = advisorStartLocks.get(threadId) ?? {
-          lock: Semaphore.makeUnsafe(1),
-          users: 0,
-        };
-        entry.users += 1;
-        advisorStartLocks.set(threadId, entry);
-        return entry;
-      }),
-      (entry) => entry.lock.withPermits(1)(effect),
-      (entry) =>
-        Effect.sync(() => {
-          entry.users -= 1;
-          if (entry.users === 0) advisorStartLocks.delete(threadId);
-        }),
-    );
+  const withAdvisorStartLock = makeThreadLock();
+  // A review delegation checks its round limit and creates its child under
+  // the delegating thread's lock, so parallel calls cannot share one slot.
+  const withReviewStartLock = makeThreadLock();
+
+  // Who answered an ask_user card, read from the card on the thread.
+  const cardAnswers = {
+    getRuntimeResponseContext: (threadId: ThreadId, requestId: RuntimeRequestId) =>
+      threadManagement
+        .getThreadRecords(threadId, ["turnItems"], { turnItemTypes: ["user_input_request"] })
+        .pipe(
+          Effect.map((records) => ({
+            item: records.turnItems.find(
+              (item) => item.type === "user_input_request" && item.requestId === requestId,
+            ),
+          })),
+        ),
+  };
 
   /** A caller-named project, which must exist before anything is recorded against it. */
   const requireProject = (projectId: ProjectId) =>
@@ -1409,33 +1435,37 @@ const make = Effect.gen(function* () {
     );
 
   /** Where an MCP-made routine's runs start; see scheduledTaskWorkspaceStrategy. */
-  const routineWorkspaceStrategy = (
-    boundToThread: boolean,
-    project: Effect.Success<ReturnType<typeof requireProject>>,
-  ) =>
-    Effect.gen(function* () {
-      if (boundToThread || Option.isNone(serverSettings)) return { type: "root" as const };
-      const settings = yield* serverSettings.value.getSettings.pipe(
-        Effect.orElseSucceed(() => null),
-      );
-      const resolved =
-        settings === null ? null : resolveProjectSettings(settings, project.id, project);
-      const separateClones =
-        resolved !== null && projectUsesWorktrees(resolved)
-          ? yield* Effect.promise(() => holdsSeparateClones(project.workspaceRoot))
-          : false;
-      return scheduledTaskWorkspaceStrategy({ boundToThread, resolved, separateClones });
-    });
+  const routineWorkspaceStrategy = () => Effect.succeed(scheduledTaskWorkspaceStrategy());
 
   /** The project's tier models, for a worker whose caller names a provider but no model. */
-  const projectModelTiers = (project: Effect.Success<ReturnType<typeof requireProject>>) =>
+  const projectLaunchOptions = (
+    project: Effect.Success<ReturnType<typeof requireProject>>,
+    requested: OrchestratorMcpTarget | undefined,
+    providers: ReadonlyArray<ServerProvider>,
+    routing: WorkerRoutingOptions | undefined,
+  ) =>
     Option.isNone(serverSettings)
-      ? Effect.succeed(undefined)
+      ? Effect.succeed({})
       : serverSettings.value.getSettings.pipe(
-          Effect.map(
-            (settings) => resolveProjectSettings(settings, project.id, project).settings.modelTiers,
+          Effect.flatMap((settings) =>
+            DateTime.now.pipe(
+              Effect.map((now) => ({
+                modelTiers: resolveProjectSettings(settings, project.id, project).settings
+                  .modelTiers,
+                fitTrackSwitch:
+                  routing?.autoRouting !== false &&
+                  !targetPinsModel(requested) &&
+                  projectUsesTracks(settings, project) &&
+                  quotaBoostWorkerModel(
+                    settings,
+                    project,
+                    providers,
+                    DateTime.toEpochMillis(now),
+                  ) === null,
+              })),
+            ),
           ),
-          Effect.orElseSucceed(() => undefined),
+          Effect.orElseSucceed(() => ({})),
         );
 
   /**
@@ -1630,7 +1660,7 @@ const make = Effect.gen(function* () {
         : Effect.fail(
             failure(
               "target_required",
-              "Pass projectId: this MCP client is not running inside a SpecWithCode thread.",
+              "Pass projectId: this MCP client is not running inside a Persi thread.",
             ),
           );
 
@@ -1658,7 +1688,7 @@ const make = Effect.gen(function* () {
       if (parent === undefined)
         return yield* failure(
           "invalid_request",
-          "forwardMessageId needs a caller running inside a SpecWithCode thread.",
+          "forwardMessageId needs a caller running inside a Persi thread.",
         );
       const { messages } = yield* threadManagement
         .getThreadRecords(parent.thread.id, ["messages"], { messageIds: [messageId] })
@@ -1792,11 +1822,14 @@ const make = Effect.gen(function* () {
   const routineGrantOf = (
     work: WorkGrantContext | undefined,
     limits: { readonly runtimeMode: RuntimeMode },
-    modelSelection: ModelSelection,
+    task: ScheduledTaskUpsertInput,
   ) =>
     work === undefined
       ? Effect.succeed(undefined)
-      : assertAccountInGrant(work, modelSelection.instanceId).pipe(
+      : routineDefinitionAllowed(work.grant.accounts, task.projectId, task, serverSettings).pipe(
+          Effect.flatMap((allowed) =>
+            allowed ? Effect.void : assertAccountInGrant(work, task.modelSelection.instanceId),
+          ),
           Effect.as({
             grantedBy: {
               coordinatorEnvironmentId: work.grant.coordinatorEnvironmentId,
@@ -1949,12 +1982,30 @@ const make = Effect.gen(function* () {
       if (shell === null || shell.deletedAt !== null) {
         return yield* failure("thread_not_found", `Thread ${threadId} is no longer available.`);
       }
+      const isRemoteCoordinator = scope.client?.principal?.kind === "coordinator";
+      if (
+        isRemoteCoordinator ||
+        (parent !== undefined && parent.thread.projectId !== shell.projectId)
+      ) {
+        const targetProject = yield* projects
+          .getById(shell.projectId)
+          .pipe(Effect.orElseSucceed(() => Option.none<Project>()));
+        if (Option.isSome(targetProject) && isPersonalAssistantProject(targetProject.value)) {
+          return yield* failure(
+            isRemoteCoordinator ? "outside_grant_scope" : "capability_denied",
+            `Personal assistant threads stay on this machine and cannot be read from another project or machine.${
+              isRemoteCoordinator ? "" : ` ${PERSONAL_CHAT_PUSH_REFUSAL}`
+            }`,
+          );
+        }
+      }
       const target = yield* threadManagement
-        .getProjectThreadRecords({ projectId: shell.projectId, threadId }, [
-          "runs",
-          "runtimeRequests",
-          "contextTransfers",
-        ])
+        .getProjectThreadRecords(
+          { projectId: shell.projectId, threadId },
+          ["runs", "runtimeRequests", "contextTransfers", "turnItems"],
+          // Only the waiting person cards studio_thread_read counts as pending.
+          { turnItemTypes: ["secret_request", "access_request"], turnItemStatuses: ["waiting"] },
+        )
         .pipe(Effect.mapError(threadManagementFailure));
       return { parent, target } as const;
     });
@@ -1974,6 +2025,8 @@ const make = Effect.gen(function* () {
     >,
     providers: ReadonlyArray<ServerProvider>,
     hostDefault: ModelSelection | null,
+    // A review moved off a full source takes only its model and effort (1506).
+    review = false,
   ) => {
     const preferred = callerWorkerModel(project, caller.id, hostDefault);
     return preferred === null
@@ -1983,6 +2036,7 @@ const make = Effect.gen(function* () {
           preferred,
           coordinator: caller.modelSelection,
           providers,
+          review,
           runtimePolicy: {
             runtimeMode: caller.runtimeMode,
             interactionMode: caller.interactionMode,
@@ -2028,6 +2082,8 @@ const make = Effect.gen(function* () {
       Partial<Pick<OrchestrationV2ThreadProjection, "messages" | "runs">>;
     readonly target: OrchestratorMcpTarget | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
+    /** An unnamed launch may resolve against a different model after routing. */
+    readonly fitTrackSwitch?: boolean;
     /** Picks the tier when a provider is named without a model: complex means frontier. */
     readonly taskLane?: ModelLane | undefined;
     readonly modelTiers?: ProviderModelTiers | undefined;
@@ -2135,22 +2191,41 @@ const make = Effect.gen(function* () {
       const descriptors = provider.models.find((candidate) => candidate.slug === model)
         ?.capabilities?.optionDescriptors;
       // Callers written when Ultracode was an effort level keep working.
-      const requestedOptions =
+      const upgradedOptions =
         input.target?.options === undefined || descriptors === undefined
           ? input.target?.options
           : (upgradeLegacyUltracodeEffort(descriptors, input.target.options) ?? undefined);
-      if (requestedOptions !== undefined) {
-        const invalid = invalidOptionSelections(requestedOptions, descriptors);
-        if (invalid.length > 0) {
-          return yield* failure(
-            "invalid_request",
-            `Model ${model} on provider ${instanceId} rejected options: ${invalid.join(" ")}`,
-          );
-        }
-      }
+      // Standard runs on every Codex model; where the catalog offers no speed
+      // choice an explicit Standard is simply dropped, never refused (1570).
+      const speedOptions =
+        provider.driver === "codex"
+          ? withoutUnlistedCodexStandard(upgradedOptions, descriptors)
+          : upgradedOptions;
+      // The original request goes to routedTarget again. An intermediate model
+      // without the switch must not reject it before the track can choose.
+      const switches = speedOptions?.filter((item) => item.id === "ultracode");
+      const fitSwitch =
+        input.fitTrackSwitch &&
+        switches?.length === 1 &&
+        typeof switches[0]?.value === "boolean" &&
+        !descriptors?.some((item) => item.id === "ultracode" && item.type === "boolean");
+      const requestedOptions = fitSwitch
+        ? speedOptions?.length === 1
+          ? undefined
+          : speedOptions?.filter((item) => item.id !== "ultracode")
+        : speedOptions;
+      const refusal = requestedOptionsRefusal({
+        driver: provider.driver,
+        instanceId,
+        model,
+        options: requestedOptions,
+        descriptors,
+      });
+      if (refusal !== undefined) return yield* failure("invalid_request", refusal);
       const sameModelAsParent =
         instanceId === inheritedSelection.instanceId && model === inheritedSelection.model;
       let options = requestedOptions;
+      let ultracodeFromEffort = false;
       const requestedEffort = input.target?.effort;
       if (requestedEffort !== undefined) {
         const resolved = resolveEffort(requestedEffort, descriptors);
@@ -2160,6 +2235,7 @@ const make = Effect.gen(function* () {
             `Model ${model} on provider ${instanceId} cannot run at effort "${requestedEffort}": ${resolved.message}`,
           );
         }
+        ultracodeFromEffort = resolved.ultracode === true;
         // The effort the caller names wins over an inherited or default value.
         options = withEffortSelection(
           requestedOptions ?? (sameModelAsParent ? inheritedSelection.options : undefined),
@@ -2179,13 +2255,13 @@ const make = Effect.gen(function* () {
               input.parent.thread.launchFallbackFrom,
             )?.original as ModelSelection | undefined) ?? null)
           : null;
+      const selection =
+        sameModelAsParent && options === undefined
+          ? inheritedSelection
+          : { instanceId, model, ...(options === undefined ? {} : { options }) };
       return {
-        modelSelection:
-          sameModelAsParent && options === undefined
-            ? inheritedSelection
-            : options === undefined
-              ? { instanceId, model }
-              : { instanceId, model, options },
+        modelSelection: fitModelSpeed(selection, input.providers),
+        ...(ultracodeFromEffort ? { ultracodeFromEffort } : {}),
         ...(parentStandsInFor === null ? {} : { launchFallbackFrom: parentStandsInFor }),
       };
     });
@@ -2201,6 +2277,8 @@ const make = Effect.gen(function* () {
     readonly providers: ReadonlyArray<ServerProvider>;
     readonly policy: IncrementReviewPolicy | null;
     readonly named: ModelSelection | null;
+    /** False when the round will be refused anyway: nothing is read for it. */
+    readonly refreshUsage?: boolean | undefined;
   }) =>
     Effect.gen(function* () {
       const preferences = Option.isNone(serverSettings)
@@ -2213,11 +2291,32 @@ const make = Effect.gen(function* () {
         input.project.id,
         input.project,
       ).settings;
+      // A named reviewer runs as asked; a pick first reads stale reviewer usage
+      // again, within a bound (reviewerUsageRefresh.ts).
+      const providers =
+        input.named !== null || input.refreshUsage === false
+          ? input.providers
+          : yield* refreshReviewerUsage({
+              registry: providerRegistry,
+              providers: input.providers,
+              // The same order the pick walks, the increment's policy applied.
+              candidates: reviewDelegationOrder({
+                providers: input.providers,
+                reviewers: settings.adversarialReview.reviewers,
+                tier: settings.adversarialReview.tier,
+                tiers: settings.modelTiers,
+                sourceOrder: settings.defaultModelProviders,
+                policy: input.policy,
+              }),
+              author: input.parent.thread.modelSelection,
+              nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+            });
+      // Read after the refresh: a reading newer than the clock counts as unknown.
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       const limited = new Set<string>(simulatedUsageLimitInstances(yield* ProviderFallbackEnv));
-      for (const instanceId of yield* usageLimitHeldInstances(nowMs)) limited.add(instanceId);
+      for (const instanceId of yield* heldInstances(nowMs)) limited.add(instanceId);
       return reviewDelegationTarget({
-        providers: input.providers,
+        providers,
         author: input.parent.thread.modelSelection,
         named: input.named,
         reviewers: settings.adversarialReview.reviewers,
@@ -2228,6 +2327,7 @@ const make = Effect.gen(function* () {
         policy: input.policy,
         nowMs,
         limitedInstanceIds: limited,
+        heldSelections: yield* heldLimitSources(nowMs),
       });
     });
 
@@ -2241,9 +2341,29 @@ const make = Effect.gen(function* () {
     readonly selection: ModelSelection;
     readonly effort: string | undefined;
     readonly deep: boolean;
+    /** The caller's own options; only an explicit speed is taken from them (1570). */
+    readonly requested?: ReadonlyArray<ProviderOptionSelection> | undefined;
   }) => {
     // The entry's own options (its saved effort) travel with it; a named effort replaces them.
-    const saved = input.selection.options?.length ? input.selection.options : undefined;
+    const fitted = fitModelSpeed(input.selection, input.providers).options;
+    // An explicit speed replaces the row's and is validated against the picked
+    // reviewer, so a policy pick never drops or silently downgrades it.
+    const requestedSpeed = input.requested?.find(({ id }) => id === "serviceTier");
+    const codexReviewer = input.providers.some(
+      ({ instanceId, driver }) => instanceId === input.selection.instanceId && driver === "codex",
+    );
+    const fasterTier = requestedCodexSpeed(input.requested);
+    if (!codexReviewer && fasterTier !== undefined)
+      return Effect.fail(
+        failure(
+          "invalid_request",
+          `Codex speed "${fasterTier}" is unavailable for ${input.selection.model} on ${input.selection.instanceId}.`,
+        ),
+      );
+    const saved =
+      requestedSpeed === undefined || !codexReviewer
+        ? fitted
+        : [...(fitted ?? []).filter(({ id }) => id !== "serviceTier"), requestedSpeed];
     const base = {
       providerInstanceId: input.selection.instanceId,
       model: input.selection.model,
@@ -2279,6 +2399,25 @@ const make = Effect.gen(function* () {
     );
   };
 
+  /** A named model on a Tracks project takes options from the row it matches. */
+  const namedOnTrackRow = (
+    settings: Parameters<typeof withProjectTrackRowOptions>[0],
+    project: Parameters<typeof withProjectTrackRowOptions>[1],
+    baseline: ResolvedTarget,
+    providers: ReadonlyArray<ServerProvider>,
+    unrouted: { readonly target: ResolvedTarget; readonly routing: TaskRoutingDecision | null },
+  ) => {
+    const modelSelection = withProjectTrackRowOptions(
+      settings,
+      project,
+      baseline.modelSelection,
+      providers,
+    );
+    return modelSelection === baseline.modelSelection
+      ? unrouted
+      : { ...unrouted, target: { ...baseline, modelSelection } };
+  };
+
   /**
    * Auto model routing on top of a resolved worker target (see
    * project/TaskRouting.ts): only when nothing named a model and the app
@@ -2294,6 +2433,9 @@ const make = Effect.gen(function* () {
     readonly task: TaskClassificationInput;
     readonly providers: ReadonlyArray<ServerProvider>;
     readonly baseline: ResolvedTarget;
+    readonly appPicked: boolean;
+    /** Review work (`role` or `taskClass`): a named reviewer never takes a row's Ultracode. */
+    readonly review?: boolean;
     readonly options: WorkerRoutingOptions | undefined;
   }) =>
     Effect.gen(function* () {
@@ -2330,10 +2472,30 @@ const make = Effect.gen(function* () {
           taskLane: input.taskLane,
         })
       )
-        return unrouted;
+        return settings !== null &&
+          tracks &&
+          targetPinsModel(input.requested) &&
+          input.taskClass !== "review" &&
+          input.review !== true
+          ? namedOnTrackRow(settings, input.project, input.baseline, input.providers, unrouted)
+          : unrouted;
       const decision = yield* routeWorkerTask({
         project: input.project,
-        baseline: input.baseline.modelSelection,
+        baseline: trackLaunchBaseline(
+          tracks &&
+            input.appPicked &&
+            !input.requested?.options?.some((option) => option.id === "fastMode")
+            ? withoutRowClaudeFast(input.baseline.modelSelection, input.providers)
+            : input.baseline.modelSelection,
+          tracks &&
+            input.appPicked &&
+            !input.baseline.ultracodeFromEffort &&
+            !input.requested?.options?.some(
+              (option) =>
+                option.id === "ultracode" ||
+                (option.id === "effort" && option.value === "ultracode"),
+            ),
+        ),
         providers: input.providers,
         task: { ...input.task, hint: input.taskClass },
         laneHint: input.taskLane,
@@ -2341,8 +2503,7 @@ const make = Effect.gen(function* () {
         settings: serverSettings,
       });
       if (decision === null) return unrouted;
-      // The track picked the model the worker already had: it keeps its own
-      // options and takes the row's Ultracode where it set none.
+      // The worker keeps its own options when it stays on the baseline model.
       if (!decision.moved)
         return {
           target:
@@ -2354,6 +2515,7 @@ const make = Effect.gen(function* () {
       const moved = yield* resolveTarget({
         parent: input.parent,
         target: routedTarget(decision, input.requested),
+        fitTrackSwitch: tracks,
         providers: input.providers,
       }).pipe(Effect.option);
       if (Option.isNone(moved)) {
@@ -2373,11 +2535,18 @@ const make = Effect.gen(function* () {
           },
         };
       }
-      // Target resolution passes the model and effort only; the entry's
-      // Ultracode goes on here, unless the caller named the option.
+      // Landing on the parent's own model copies its options; its credit-billed
+      // Claude Fast stays behind unless the request named it (2006).
+      const landed = input.requested?.options?.some((option) => option.id === "fastMode")
+        ? moved.value.modelSelection
+        : withoutRowClaudeFast(moved.value.modelSelection, input.providers);
       const modelSelection = routedSelection(
         decision,
-        withTrackEntryUltracode(moved.value.modelSelection, decision.selection, input.providers),
+        withTrackEntrySpeed(
+          withTrackEntryUltracode(landed, decision.selection, input.providers),
+          decision.selection,
+          input.providers,
+        ),
         input.providers,
       );
       return {
@@ -2446,14 +2615,21 @@ const make = Effect.gen(function* () {
       };
       // A restart cut the child's run and its continuation has not settled, or
       // the child started working again after this read.
-      const heldForRestart =
+      // Wait for the parent projection before accepting an advisor failure.
+      // A limit continuation may already be starting in that same child.
+      const heldForContinuation =
         task.result === null &&
         progress.state === "result_available" &&
-        (yield* threadManagement
-          .delegatedTaskResultPending(task.childThreadId)
-          .pipe(Effect.mapError(threadManagementFailure)));
+        ((task.purpose === "advisor" && progress.resultRun?.status === "failed") ||
+          (yield* threadManagement
+            .delegatedTaskResultPending(task.childThreadId)
+            .pipe(Effect.mapError(threadManagementFailure))));
       const workState =
-        task.result !== null ? "result_available" : heldForRestart ? "working" : progress.state;
+        task.result !== null
+          ? "result_available"
+          : heldForContinuation
+            ? "working"
+            : progress.state;
       const status =
         task.result !== null
           ? taskStatusForRun(
@@ -2510,6 +2686,10 @@ const make = Effect.gen(function* () {
         childQuestionsGoToLead(scope.thread.threadId, leadProject.value)
           ? childQuestions
           : [];
+      const advisorSelection =
+        task.purpose === "advisor"
+          ? ThreadManagementService.latestRun(childControls)?.modelSelection
+          : undefined;
       const response = {
         taskId: task.id,
         childThreadId: task.childThreadId,
@@ -2523,8 +2703,8 @@ const make = Effect.gen(function* () {
         workState,
         hasPendingChildRuns: hasPendingChildRuns(childProjection, childRun),
         ...heldQueuedMessagesField(childControls.runs),
-        providerInstanceId: task.providerInstanceId,
-        model: task.model,
+        providerInstanceId: advisorSelection?.instanceId ?? task.providerInstanceId,
+        model: advisorSelection?.model ?? task.model,
         ...effortField(childControls.thread.modelSelection),
         ...(task.routing ? { routing: task.routing } : {}),
         summary: derivedResult,
@@ -2622,7 +2802,31 @@ const make = Effect.gen(function* () {
   const scheduledTaskRunModes = (task: ScheduledTask) =>
     Effect.gen(function* () {
       const modes = [{ runtimeMode: task.runtimeMode, interactionMode: task.interactionMode }];
-      if (task.threadId === null) return modes;
+      if (task.threadId === null) {
+        // A person's unbound routine takes the project's saved default (clamped
+        // by team rules) on first run via ScheduledTaskService.routineFirstRunMode,
+        // so callers must cover that too; fail closed if settings cannot be read.
+        if (task.createdBy !== "agent" && Option.isSome(serverSettings)) {
+          const settings = yield* serverSettings.value.getSettings.pipe(
+            Effect.mapError(
+              () =>
+                new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: `Failed to read server settings for scheduled task ${task.id}.`,
+                }),
+            ),
+          );
+          const rules = yield* teamRulesForThread(
+            { get: (projectId) => projects.getById(projectId) },
+            { projectId: task.projectId },
+          );
+          const firstRun = ScheduledTaskService.routineFirstRunMode(task, settings, rules);
+          if (firstRun !== task.runtimeMode) {
+            modes.push({ runtimeMode: firstRun, interactionMode: task.interactionMode });
+          }
+        }
+        return modes;
+      }
       const bound = yield* threadManagement
         .getThreadShell(task.threadId)
         .pipe(Effect.mapError(threadManagementFailure));
@@ -2747,7 +2951,7 @@ const make = Effect.gen(function* () {
         return noRun("This MCP credential does not grant orchestration, which a consult needs.");
       if (callerScope.thread === undefined)
         return noRun(
-          "The advisor reviews a SpecWithCode thread's work, so only an agent running inside a thread can consult it.",
+          "The advisor reviews a Persi thread's work, so only an agent running inside a thread can consult it.",
         );
       const scope = callerScope as McpThreadInvocationScope;
       const parent = yield* loadThreadKinds(scope.thread.threadId, ["runs", "subagents"]);
@@ -2788,69 +2992,87 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const { scope, parent, project, providers } = input.context;
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        const limited = new Set<string>(simulatedUsageLimitInstances(yield* ProviderFallbackEnv));
-        for (const instanceId of yield* usageLimitHeldInstances(nowMs)) limited.add(instanceId);
-        // The child runs approval-required in the caller's checkout.
+        const {
+          heldSelections,
+          confirmedResets,
+          limitedInstanceIds: limited,
+        } = yield* advisorHolds(nowMs);
+        const work = yield* workGrantOf({ scope, caller: parent.thread });
+        if (work) {
+          yield* refuseRevoked(work);
+          for (const provider of providers)
+            if (!accountInGrant(work.grant.accounts, provider.instanceId))
+              limited.add(provider.instanceId);
+        }
+        // The child runs approval-required in the caller's checkout. An
+        // advisor is a delegate worker: the narrow mode does not thin its pick.
         const runnable = projectCompatibleProviders({
           project,
           providers,
+          worker: true,
           cwd: parent.thread.worktreePath ?? project.workspaceRoot,
           runtimePolicy: { runtimeMode: "approval-required", interactionMode: "default" },
         });
-        const resolution = resolveAdvisor({
-          providers: runnable,
-          model: effective.advisor.model,
-          lanes: effective.modelLanes,
-          sourceOrder: effective.defaultModelProviders,
-          excludedModels: effective.providerLimitExcludedModels,
-          thread: parent.thread.modelSelection,
-          nowMs,
-          limitedInstanceIds: limited,
-        });
-        const found = advisorFromResolution(resolution, label(providers));
-        if (found.kind === "refused") return found;
-        // Work another machine started here uses only the sign-ins its grant allows.
-        const work = yield* workGrantOf({ scope, caller: parent.thread });
-        const outsideGrant = yield* assertAccountInGrant(work, found.value.instanceId).pipe(
-          Effect.as(null),
-          Effect.catch((error) => Effect.succeed(error.message)),
-        );
-        if (outsideGrant !== null) return noAdvisor(outsideGrant);
-        // The entry's saved effort travels with it.
-        const target = yield* reviewerTarget({
-          parent,
-          providers,
-          selection: found.value,
-          effort: undefined,
-          deep: false,
-        }).pipe(
-          Effect.map((resolved) => ({ ok: true as const, selection: resolved.modelSelection })),
-          Effect.catch((error) => Effect.succeed({ ok: false as const, message: error.message })),
-        );
-        if (!target.ok) return noAdvisor(target.message);
-        // resolveAdvisor already skips the thread's model; resolving the
-        // target can still land on it (an alias), and a model never advises itself.
-        const providerOf = (instanceId: string) =>
-          providers.find((provider) => provider.instanceId === instanceId);
-        if (
-          isSameModel(
-            describeModel(
-              providerOf(parent.thread.modelSelection.instanceId),
-              parent.thread.modelSelection.model,
-            ),
-            describeModel(providerOf(target.selection.instanceId), target.selection.model),
-          )
-        )
-          return noAdvisor(
-            `${reviewerLabel(providers, target.selection)} is the model this thread runs on, and a model does not advise itself, so nothing was started.`,
+        let rejected: string | undefined;
+        while (true) {
+          const resolution = resolveAdvisor({
+            providers: runnable,
+            model: effective.advisor.model,
+            origin: parent.thread,
+            longWaitFallback: effective.advisor.longWaitFallback,
+            confirmedResets,
+            heldSelections,
+            lanes: effective.modelLanes,
+            sourceOrder: effective.defaultModelProviders,
+            excludedModels: effective.providerLimitExcludedModels,
+            thread: parent.thread.modelSelection,
+            nowMs,
+            limitedInstanceIds: limited,
+          });
+          const found = advisorFromResolution(resolution, label(providers));
+          if (found.kind === "refused") return rejected ? noAdvisor(rejected) : found;
+          heldSelections.add(fallbackSelectionKey(found.value));
+          // The entry's saved effort travels with it.
+          const target = yield* reviewerTarget({
+            parent,
+            providers,
+            selection: found.value,
+            effort: undefined,
+            deep: false,
+          }).pipe(
+            Effect.map((resolved) => ({ ok: true as const, selection: resolved.modelSelection })),
+            Effect.catch((error) => Effect.succeed({ ok: false as const, message: error.message })),
           );
-        return {
-          kind: "ok",
-          value: {
-            selection: target.selection,
-            label: reviewerLabel(providers, target.selection),
-          } satisfies AdvisorPick,
-        } as const;
+          if (!target.ok) {
+            rejected ??= target.message;
+            continue;
+          }
+          // Only an explicitly selected working account can take a quota brief.
+          // A different target resolving back to it via an alias still fails closed.
+          const providerOf = (instanceId: string) =>
+            providers.find((provider) => provider.instanceId === instanceId);
+          if (
+            fallbackSelectionKey(found.value) !==
+              fallbackSelectionKey(parent.thread.modelSelection) &&
+            isSameModel(
+              describeModel(
+                providerOf(parent.thread.modelSelection.instanceId),
+                parent.thread.modelSelection.model,
+              ),
+              describeModel(providerOf(target.selection.instanceId), target.selection.model),
+            )
+          ) {
+            rejected ??= `${reviewerLabel(providers, target.selection)} is the model this thread runs on, and a model does not advise itself, so nothing was started.`;
+            continue;
+          }
+          return {
+            kind: "ok",
+            value: {
+              selection: target.selection,
+              label: reviewerLabel(providers, target.selection),
+            } satisfies AdvisorPick,
+          } as const;
+        }
       });
     const buildBrief = (
       input: AdvisorCaller<Context>,
@@ -3028,12 +3250,13 @@ const make = Effect.gen(function* () {
       );
     const blocked = (childThreadId: ThreadId) =>
       threadManagement.getThreadShell(childThreadId).pipe(
-        Effect.map(
-          (shell) =>
-            shell !== null && shell.deletedAt === null && shell.pendingRuntimeRequest !== null,
+        Effect.map((shell) =>
+          shell !== null && shell.deletedAt === null && shell.pendingRuntimeRequest !== null
+            ? shell.modelSelection
+            : null,
         ),
-        Effect.catch(() => Effect.succeed(false)),
-        Effect.catchCause(() => Effect.succeed(false)),
+        Effect.catch(() => Effect.succeed(null)),
+        Effect.catchCause(() => Effect.succeed(null)),
       );
     /**
      * A child that asked for an approval or an answer nobody gives an
@@ -3142,16 +3365,17 @@ const make = Effect.gen(function* () {
           return yield* failure(
             "invalid_request",
             parent === undefined
-              ? "bindToCurrentThread needs an agent running inside a SpecWithCode thread."
+              ? "bindToCurrentThread needs an agent running inside a Persi thread."
               : "bindToCurrentThread binds to this thread, which belongs to a different project.",
           );
         }
         // Recorded for a fresh thread's first run only; unless the caller pins
         // it, runs follow the thread's next-turn model instead.
+        // An inherited model leaves Claude's credit-billed Fast behind: runs are unattended (2006).
+        const inherited =
+          parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
         const modelSelection =
-          input.modelSelection ??
-          parent?.thread.modelSelection ??
-          (yield* projectDefaultModelSelection(project));
+          input.modelSelection ?? withoutRowClaudeFast(inherited, yield* loadProviders);
         const derivedTitle = input.prompt.split("\n")[0]?.trim() ?? "";
         const title =
           input.title ?? (derivedTitle.length > 0 ? derivedTitle.slice(0, 80) : "Scheduled task");
@@ -3162,12 +3386,13 @@ const make = Effect.gen(function* () {
           schedule: input.schedule,
           projectId,
           threadId: bindToCurrentThread && parent !== undefined ? parent.thread.id : null,
-          workspaceStrategy: yield* routineWorkspaceStrategy(bindToCurrentThread, project),
+          workspaceStrategy: yield* routineWorkspaceStrategy(),
           modelSelection,
           runtimeMode: limits.runtimeMode,
           interactionMode: limits.interactionMode,
           createdBy: "agent",
           creationSource: "mcp",
+          ...(input.modelTrack === undefined ? {} : { modelTrack: input.modelTrack }),
           modelPinned: input.modelSelection !== undefined,
           ...(input.check === undefined ? {} : { check: input.check }),
           ...(input.brief === undefined ? {} : { brief: input.brief }),
@@ -3185,7 +3410,11 @@ const make = Effect.gen(function* () {
               }),
         };
         const { task } = yield* scheduledTasks
-          .upsert(upsertInput, yield* routineGrantOf(work, limits, modelSelection))
+          .upsert(upsertInput, {
+            ...(yield* routineGrantOf(work, limits, upsertInput)),
+            // An agent's or outside client's save is code (1550 AC-10).
+            savedBy: mcpCallerProvenance(parent?.thread.id, scope.client),
+          })
           .pipe(
             Effect.mapError((error) =>
               failure("orchestration_error", `Could not schedule task: ${error.message}`),
@@ -3213,8 +3442,30 @@ const make = Effect.gen(function* () {
               Effect.provideService(ProjectService.ProjectService, projects),
             ),
         );
+        // A personal assistant lists no routines of a project switched off for it (1687).
+        const callerProject =
+          parent === undefined || listed.length === 0
+            ? undefined
+            : Option.getOrUndefined(
+                yield* projects
+                  .getById(parent.thread.projectId)
+                  .pipe(Effect.orElseSucceed(() => Option.none())),
+              );
+        const visible =
+          callerProject === undefined || !isPersonalAssistantProject(callerProject)
+            ? listed
+            : yield* Effect.filter(listed, (task) =>
+                task.projectId === callerProject.id
+                  ? Effect.succeed(true)
+                  : projects.getById(task.projectId).pipe(
+                      Effect.map((found) =>
+                        Option.isSome(found) ? assistantMayReach(found.value) : false,
+                      ),
+                      Effect.orElseSucceed(() => false),
+                    ),
+              );
         return {
-          tasks: yield* Effect.forEach(listed, (task) =>
+          tasks: yield* Effect.forEach(visible, (task) =>
             summarizeScheduledTask(
               scope,
               // A legacy grant (the owner's own machines) keeps webhook URLs as before.
@@ -3235,9 +3486,11 @@ const make = Effect.gen(function* () {
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         yield* assertCheckAllowed(input.check, [limits, existing]);
         // A coordinator cannot bind a routine to itself; it keeps its own thread.
+        // Asking for a thread of its own wins over binding, as it does at create.
         const bindToCurrentThread =
           input.bindToCurrentThread === true &&
-          callerIsCoordinator(parent, yield* requireProject(existing.projectId))
+          (input.ownThread === true ||
+            callerIsCoordinator(parent, yield* requireProject(existing.projectId)))
             ? undefined
             : input.bindToCurrentThread;
         if (
@@ -3247,7 +3500,7 @@ const make = Effect.gen(function* () {
           return yield* failure(
             "invalid_request",
             parent === undefined
-              ? "bindToCurrentThread needs an agent running inside a SpecWithCode thread."
+              ? "bindToCurrentThread needs an agent running inside a Persi thread."
               : "bindToCurrentThread binds to this thread, which belongs to a different project.",
           );
         }
@@ -3259,15 +3512,20 @@ const make = Effect.gen(function* () {
               : bindToCurrentThread && parent !== undefined
                 ? parent.thread.id
                 : null;
+        // Unbinding a person's routine makes its next run launch a fresh thread at
+        // the project's saved default, so verify that mode is still within limits.
+        if (threadId === null && existing.threadId !== null) {
+          for (const modes of yield* scheduledTaskRunModes({ ...existing, threadId: null })) {
+            yield* resolveRuntimeMode(limits.runtimeMode, modes.runtimeMode);
+            yield* resolveInteractionMode(limits.interactionMode, modes.interactionMode);
+          }
+        }
         // Rebinding changes where runs execute, so the workspace strategy must
-        // follow: an unbound routine takes the project's "Use worktrees" choice.
+        // follow: a rebound routine starts in the project folder.
         const workspaceStrategy =
           bindToCurrentThread === undefined
             ? existing.workspaceStrategy
-            : yield* routineWorkspaceStrategy(
-                bindToCurrentThread,
-                yield* requireProject(existing.projectId),
-              );
+            : yield* routineWorkspaceStrategy();
         const upsertInput: ScheduledTaskUpsertInput = {
           id: existing.id,
           title: input.title ?? existing.title,
@@ -3282,22 +3540,32 @@ const make = Effect.gen(function* () {
           interactionMode: existing.interactionMode,
           createdBy: existing.createdBy,
           creationSource: existing.creationSource,
+          ...(input.modelTrack === undefined ? {} : { modelTrack: input.modelTrack }),
           ...(input.modelSelection === undefined
             ? {}
             : { modelPinned: input.modelSelection !== null }),
           ...(input.check === undefined ? {} : { check: input.check }),
           ...(input.brief === undefined ? {} : { brief: input.brief }),
-          ...(input.ownThread === undefined ? {} : { ownThread: input.ownThread }),
+          // A rebind decides whose thread runs it, as create does: a worker's
+          // thread is the worker's, an unbound routine gets a thread of its own.
+          ...(input.ownThread !== undefined
+            ? { ownThread: input.ownThread }
+            : bindToCurrentThread === undefined
+              ? {}
+              : { ownThread: !bindToCurrentThread }),
           // The definition the caller read, and only that: the read above is not
           // what the caller saw, and would pass for whatever the routine is now.
           ...(input.definitionHash === undefined
             ? {}
             : { expectedDefinition: input.definitionHash }),
         };
-        const grant = yield* routineGrantOf(work, limits, upsertInput.modelSelection);
+        const grant = yield* routineGrantOf(work, limits, { ...existing, ...upsertInput });
         // Own-machine work edits the owner's routine as the owner: it keeps whose it is.
         const { task } = yield* scheduledTasks
-          .upsert(upsertInput, work?.grant.kind === "own" ? {} : grant)
+          .upsert(upsertInput, {
+            ...(work?.grant.kind === "own" ? {} : grant),
+            savedBy: mcpCallerProvenance(parent?.thread.id, scope.client),
+          })
           .pipe(
             Effect.mapError((error) =>
               failure("orchestration_error", `Could not update scheduled task: ${error.message}`),
@@ -3543,6 +3811,19 @@ const make = Effect.gen(function* () {
                   : ("dismissed" as const),
           };
         }
+        // Checked after the retry lookup, so a card already on screen is still
+        // found. The answer to a card is the label picked: two options with one
+        // label would both tick on a press of either, and the answer could
+        // not say which was meant.
+        for (const [index, question] of input.questions.entries()) {
+          const repeated = repeatedOptionValue(question.options);
+          if (repeated !== null) {
+            return yield* failure(
+              "invalid_request",
+              `Question ${index + 1} has two options labelled "${repeated.value}" (options ${repeated.first + 1} and ${repeated.second + 1}). Give every option its own label, then ask again.`,
+            );
+          }
+        }
         yield* threadManagement
           .dispatch({
             type: "user_input_request.record",
@@ -3660,6 +3941,42 @@ const make = Effect.gen(function* () {
             : yield* Effect.promise(() =>
                 readIncrementReviewPolicy(reviewIncrement.increment!.specPath),
               );
+        // A re-review reads only the change since the last recorded round of
+        // this branch; rounds start automatically up to a ceiling that stops
+        // a loop by itself (reviewBranch.ts, reviewRounds.ts).
+        // A project with no folder has no branch to count rounds on.
+        const reviewRoot = parent.thread.worktreePath ?? project.workspaceRoot;
+        const reviewRounds =
+          reviewIncrement?.increment === undefined || reviewRoot === null
+            ? null
+            : yield* Effect.promise(() =>
+                readBranchReviewRounds({
+                  specPath: reviewIncrement.increment!.specPath,
+                  root: reviewRoot,
+                  projectRoot: project.workspaceRoot,
+                  branch: parent.thread.branch,
+                }),
+              );
+        const key = yield* requestKey(input.clientRequestId);
+        const commandId = stableCommandId({
+          scope,
+          requestKey: key,
+          operation: "delegate-task",
+        });
+        const retriedChildThreadId = deriveDelegatedTaskThread({ commandId });
+        const shipped = shippedReview(
+          reviewRounds?.headRecords ?? null,
+          selectionFamily(providers, parent.thread.modelSelection),
+          reviewPolicy,
+        );
+        if (
+          shipped !== null &&
+          !parent.subagents.some((task) => task.childThreadId === retriedChildThreadId)
+        )
+          return yield* failure(
+            "invalid_request",
+            `Another model family already approved the current commits. Use the recorded review at ${shipped.reportPath} and verify the remaining checks before closing.`,
+          );
         const reviewPick =
           reviewTask && !targetPinsModel(input.target)
             ? yield* reviewDelegationFor({
@@ -3668,6 +3985,31 @@ const make = Effect.gen(function* () {
                 providers,
                 policy: reviewPolicy,
                 named: null,
+                // A round the gate below will refuse reads no usage. A run
+                // its lead unlocked may be let through, so it reads usage
+                // like any round that runs.
+                refreshUsage:
+                  reviewRounds === null ||
+                  parent.messages?.some(
+                    (message) =>
+                      message.id === parentRun.userMessageId &&
+                      (messageFromPerson(message) ||
+                        messageFromCoordinator(message, (id) =>
+                          isProjectCoordinatorThreadId(id, project),
+                        )),
+                  ) === true ||
+                  reviewRoundRefusal({
+                    rounds: reviewRounds,
+                    tier: reviewRounds.tier,
+                    headReviewed: reviewRounds.headReviewed,
+                    unlocked: false,
+                    lead: isProjectCoordinatorThreadId(parent.thread.id, project),
+                    reviewsThisRun: reviewsStartedInRun(
+                      parent.subagents,
+                      parentRun.id,
+                      input.title,
+                    ),
+                  }) === null,
               })
             : null;
         if (reviewPick?.kind === "none")
@@ -3685,6 +4027,7 @@ const make = Effect.gen(function* () {
           parent.thread,
           providers,
           hostDefault,
+          reviewTask,
         );
         const delegationTarget = projectDelegationTarget(
           workerProject,
@@ -3702,6 +4045,7 @@ const make = Effect.gen(function* () {
                   selection: reviewPick.selection,
                   effort: input.target?.effort,
                   deep: reviewPolicy?.depth === "deep",
+                  requested: input.target?.options,
                 }),
                 routing: null,
               }
@@ -3709,6 +4053,8 @@ const make = Effect.gen(function* () {
                 project,
                 parent,
                 requested: input.target,
+                appPicked: delegationTarget !== input.target,
+                review: reviewTask,
                 taskClass: input.taskClass,
                 taskLane: input.taskLane,
                 task: { text: input.task, title: input.title },
@@ -3724,7 +4070,12 @@ const make = Effect.gen(function* () {
                   target: delegationTarget,
                   providers,
                   taskLane: input.taskLane,
-                  modelTiers: yield* projectModelTiers(project),
+                  ...(yield* projectLaunchOptions(
+                    project,
+                    input.target,
+                    providers,
+                    projectModelOptions(workerProject, input.target, delegationTarget, options),
+                  )),
                 }),
               });
         const target = withStartEffort(chosenTarget, providers, reviewTask);
@@ -3763,12 +4114,6 @@ const make = Effect.gen(function* () {
           parent.thread.interactionMode,
           input.interactionMode,
         );
-        const key = yield* requestKey(input.clientRequestId);
-        const commandId = stableCommandId({
-          scope,
-          requestKey: key,
-          operation: "delegate-task",
-        });
         if (project.workspaceSettings?.paused || project.workspaceSettings?.archived) {
           return yield* failure(
             "invalid_request",
@@ -3777,7 +4122,6 @@ const make = Effect.gen(function* () {
         }
         // Harness limits on fan-out and nesting. A retry of a round that
         // already created its child is not a new delegation.
-        const retriedChildThreadId = deriveDelegatedTaskThread({ commandId });
         if (!parent.subagents.some((task) => task.childThreadId === retriedChildThreadId)) {
           // Subagent levels above the parent, bounded by a seen-set and
           // MAX_LINEAGE_WALK; a parent that cannot be loaded ends the walk.
@@ -3809,17 +4153,25 @@ const make = Effect.gen(function* () {
           (yield* launchIncrementFor(project, parent.thread, { ref: input.increment }, stateDir));
         // "new" without SpecWeave: a card for the user instead of a worker (1396).
         const setupTarget =
-          stateDir === undefined ? null : setupTargetOf(project, parent.thread, stateDir);
+          stateDir === undefined || project.workspaceRoot === null
+            ? null
+            : setupTargetOf(
+                { ...project, workspaceRoot: project.workspaceRoot },
+                parent.thread,
+                stateDir,
+              );
         if (increment.needsSpecweave === true)
           return yield* Effect.promise(() => specweaveNeededLaunch(setupTarget));
         if (increment.raiseSetupCard === true && setupTarget !== null)
           yield* Effect.promise(() => raiseSetupCardBeside(setupTarget));
-        if (increment.increment !== undefined) {
-          const seeded = increment.increment;
-          yield* Effect.promise(() =>
-            writeLaunchBinding(deriveDelegatedTaskThread({ commandId }), seeded),
-          );
-        }
+        // The child's increment binding, written only once the child will be
+        // created (after the review round gate) and before it starts.
+        const seedBinding =
+          increment.increment === undefined
+            ? Effect.void
+            : Effect.promise(() =>
+                writeLaunchBinding(deriveDelegatedTaskThread({ commandId }), increment.increment!),
+              );
         const incrementFields = {
           ...launchIncrementFields(increment),
           ...(review === null || review.kind === "none"
@@ -3835,9 +4187,91 @@ const make = Effect.gen(function* () {
                 decision: review,
                 authorLabel: reviewerLabel(providers, parent.thread.modelSelection),
                 policy: reviewPolicy,
+                earlierRounds:
+                  reviewRounds === null
+                    ? undefined
+                    : reviewDeltaLines(reviewRounds, reviewRounds.tier),
               }),
+          // The worker runs in the parent's checkout (reviewRoot).
+          reviewTask
+            ? yield* reviewSkillHintWith(reviewSkillFs, {
+                workerCwd: reviewRoot,
+                projectRoot: project.workspaceRoot,
+                home: yield* Effect.try(() => NodeOS.homedir() || null).pipe(
+                  Effect.orElseSucceed(() => null),
+                ),
+              })
+            : undefined,
         );
-        const result = yield* threadManagement
+        // Rounds start automatically; only an already-reviewed commit and the
+        // loop ceiling stop one, never by asking a person (reviewRounds.ts).
+        // Checked under the thread's lock right before the child is created, on the
+        // thread's current tasks, so parallel calls cannot share one slot; a
+        // retry of a round that already created its child is not a new round.
+        const reviewRoundGate = Effect.gen(function* () {
+          if (!reviewTask) return;
+          // The thread's current tasks or nothing: a stale snapshot could let
+          // two calls share the last automatic round.
+          const subagents = yield* threadManagement
+            .getThreadRecords(parent.thread.id, ["subagents"])
+            .pipe(
+              Effect.map((records) => records.subagents),
+              Effect.mapError(() =>
+                failure(
+                  "orchestration_error",
+                  "Could not read this thread's earlier reviews to count rounds. Nothing was started; try again.",
+                ),
+              ),
+            );
+          if (subagents.some((task) => task.childThreadId === retriedChildThreadId)) return;
+          if (increment.increment) {
+            const peers = yield* threadManagement
+              .listProjectThreads({ projectId: parent.thread.projectId, includeSubagents: true })
+              .pipe(
+                Effect.mapError(() =>
+                  failure(
+                    "orchestration_error",
+                    "Could not check for an active review. Try again.",
+                  ),
+                ),
+              );
+            if (hasRunningReview(peers, increment.increment.incrementId))
+              return yield* failure(
+                "invalid_request",
+                "A review is already running for this increment. Wait for its verdict.",
+              );
+          }
+          const startMessage = parent.messages?.find(
+            (message) => message.id === parentRun.userMessageId,
+          );
+          // The lead's word covers one round past a stop: the project
+          // coordinator's message, or a person's own. An answer to an ask_user
+          // card arrives as the person's message even when an agent answered
+          // it; the card records who did.
+          const unlocked =
+            startMessage !== undefined &&
+            (messageFromCoordinator(startMessage, (id) =>
+              isProjectCoordinatorThreadId(id, project),
+            ) ||
+              (parentRun.workStartedAt === undefined &&
+                messageFromPerson(startMessage) &&
+                (yield* answeredCardByPerson(cardAnswers, startMessage))));
+          const refusal = reviewRoundRefusal({
+            rounds: effectiveReviewRounds(
+              reviewRounds,
+              priorReviewRoundsByTitle(subagents, input.title),
+            ),
+            tier: reviewRounds?.tier,
+            headReviewed: reviewRounds?.headReviewed,
+            unlocked,
+            // The coordinator is the lead a worker's stop reports to: its own
+            // delegation is the lead's word, whoever woke it.
+            lead: isProjectCoordinatorThreadId(parent.thread.id, project),
+            reviewsThisRun: reviewsStartedInRun(subagents, parentRun.id, input.title),
+          });
+          if (refusal !== null) return yield* failure("invalid_request", refusal);
+        });
+        const dispatchChild = threadManagement
           .dispatch({
             type: "delegated_task.request",
             createdBy: "agent",
@@ -3851,6 +4285,16 @@ const make = Effect.gen(function* () {
             modelSelection: target.modelSelection,
             ...(threadRouting === null ? {} : { routing: threadRouting }),
             ...(launchFallbackFrom === null ? {} : { launchFallbackFrom }),
+            // A review is the second opinion; it does not also consult the advisor.
+            ...(reviewTask ? { advisorMode: "off" as const } : {}),
+            ...(reviewTask && increment.increment
+              ? {
+                  reviewOf: {
+                    threadId: parent.thread.id,
+                    incrementId: increment.increment.incrementId,
+                  },
+                }
+              : {}),
             runtimeMode,
             interactionMode,
             // Async delegations wake the parent on every child terminal; wait
@@ -3866,6 +4310,30 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        const result = reviewTask
+          ? yield* withReviewStartLock(
+              parent.thread.id,
+              withIncrementReviewLock(
+                parent.thread.projectId,
+                increment.increment?.incrementId,
+                reviewRoundGate.pipe(Effect.andThen(seedBinding), Effect.andThen(dispatchChild)),
+              ),
+            )
+          : yield* guardTopicLaunch(
+              {
+                threads: threadManagement,
+                parent: parent.thread,
+                title: subagentThreadTitle({
+                  parentTitle: parent.thread.title,
+                  title: input.title ?? null,
+                  prompt: promptWithRoutingNote(prompt, routing),
+                  ordinal: parent.subagents.length + 1,
+                }),
+                coordinator: isProjectCoordinatorThreadId(parent.thread.id, project),
+                threadId: retriedChildThreadId,
+              },
+              seedBinding.pipe(Effect.andThen(dispatchChild)),
+            );
         const taskEvent = result.storedEvents.find(
           (stored) =>
             stored.event.type === "subagent.updated" && stored.event.payload.origin === "app_owned",
@@ -4052,7 +4520,12 @@ const make = Effect.gen(function* () {
             );
           // A retry with the same clientRequestId repeats only the stops that failed.
           yield* threadManagement
-            .stopDelegatedTasks({ threadId: current.childThreadId, commandId, reason })
+            .stopDelegatedTasks({
+              threadId: current.childThreadId,
+              commandId,
+              reason,
+              cause: "delegated_cancel",
+            })
             .pipe(
               Effect.mapError((error) =>
                 failure(
@@ -4143,12 +4616,25 @@ const make = Effect.gen(function* () {
         if (increments.some((entry) => entry.needsSpecweave === true))
           return yield* Effect.promise(() =>
             specweaveNeededLaunch(
-              stateDir === undefined ? null : setupTargetOf(project, parent.thread, stateDir),
+              stateDir === undefined || project.workspaceRoot === null
+                ? null
+                : setupTargetOf(
+                    { ...project, workspaceRoot: project.workspaceRoot },
+                    parent.thread,
+                    stateDir,
+                  ),
             ),
           );
-        if (stateDir !== undefined && increments.some((entry) => entry.raiseSetupCard === true))
+        const setupRoot = project.workspaceRoot;
+        if (
+          stateDir !== undefined &&
+          setupRoot !== null &&
+          increments.some((entry) => entry.raiseSetupCard === true)
+        )
           yield* Effect.promise(() =>
-            raiseSetupCardBeside(setupTargetOf(project, parent.thread, stateDir)),
+            raiseSetupCardBeside(
+              setupTargetOf({ ...project, workspaceRoot: setupRoot }, parent.thread, stateDir),
+            ),
           );
         const created = yield* Effect.forEach(
           input.threads,
@@ -4179,6 +4665,7 @@ const make = Effect.gen(function* () {
                 parent.thread,
                 providers,
                 hostDefault,
+                request.taskClass === "review",
               );
               const delegationTarget = projectDelegationTarget(
                 workerProject,
@@ -4187,14 +4674,22 @@ const make = Effect.gen(function* () {
                 hostDefault,
                 launch?.selection,
               );
+              // Threads this path creates are top-level conversations, not
+              // delegate_task workers: in a narrow project routing stays on
+              // providers that enforce the no-shell mode (1687 AC-05).
+              const narrowConversations = projectKeepsConversationsNarrow(latest);
+              const routingProviders = narrowConversations
+                ? providers.filter((provider) => providerEnforcesNoShell(provider.driver))
+                : providers;
               const { target: chosenTarget, routing } = yield* routeResolvedTarget({
                 project: latest,
                 parent,
                 requested: request.target,
+                appPicked: delegationTarget !== request.target,
                 taskClass: request.taskClass,
                 taskLane: request.taskLane,
                 task: { text: request.prompt ?? "", title: request.title },
-                providers,
+                providers: routingProviders,
                 options: projectModelOptions(
                   workerProject,
                   request.target,
@@ -4204,9 +4699,14 @@ const make = Effect.gen(function* () {
                 baseline: yield* resolveTargetRechecking({
                   parent,
                   target: delegationTarget,
-                  providers,
+                  providers: routingProviders,
                   taskLane: request.taskLane,
-                  modelTiers: yield* projectModelTiers(latest),
+                  ...(yield* projectLaunchOptions(
+                    latest,
+                    request.target,
+                    routingProviders,
+                    projectModelOptions(workerProject, request.target, delegationTarget, options),
+                  )),
                 }),
               });
               const target = withStartEffort(
@@ -4214,6 +4714,17 @@ const make = Effect.gen(function* () {
                 providers,
                 request.taskClass === "review",
               );
+              // Routing keeps a requested or preferred provider even when it
+              // is not in the list, so the final pick is held here too.
+              if (
+                narrowConversations &&
+                !providerEnforcesNoShell(
+                  providers.find(
+                    (provider) => provider.instanceId === target.modelSelection.instanceId,
+                  )?.driver,
+                )
+              )
+                return yield* failure("invalid_request", NARROW_CONVERSATION_PROVIDER_MESSAGE);
               const launchFallbackFrom = workerLaunchFallbackFrom(
                 launch,
                 delegationTarget !== request.target,
@@ -4240,49 +4751,62 @@ const make = Effect.gen(function* () {
                 title: request.title,
                 index,
               });
-              // The thread shares the parent's checkout, where the increment resolved.
-              if (increment.increment !== undefined) {
-                const seeded = increment.increment;
-                yield* Effect.promise(() => writeLaunchBinding(threadId, seeded));
-              }
-              // The new thread is top-level, so its own record must carry the
-              // grant's origin before it can run: otherwise it, and everything
-              // it starts, would be this machine's own work and revoking the
-              // grant would never interrupt it.
-              yield* recordLaunchOrigin(work, threadId);
               // Only another machine's work stamps it: the parent is this machine's thread.
               const origin = launchOriginOf({ scope, caller: parent.thread }, work);
-              yield* threadManagement
-                .dispatch({
-                  type: "thread.create",
-                  createdBy: "agent",
-                  creationSource: "mcp",
-                  commandId: stableCommandId({
-                    scope,
-                    requestKey: key,
-                    operation: "create-thread",
-                    index,
-                  }),
-                  threadId,
-                  projectId: parent.thread.projectId,
+              yield* guardTopicLaunch(
+                {
+                  threads: threadManagement,
+                  parent: parent.thread,
                   title,
-                  modelSelection: target.modelSelection,
-                  ...(routing === null ? {} : { routing }),
-                  ...(launchFallbackFrom === null ? {} : { launchFallbackFrom }),
-                  ...(origin === undefined ? {} : { origin }),
-                  runtimeMode,
-                  interactionMode,
-                  branch: parent.thread.branch,
-                  worktreePath: parent.thread.worktreePath,
-                })
-                .pipe(
-                  Effect.mapError((error) =>
-                    failure(
-                      "orchestration_error",
-                      `Unable to create thread ${index + 1}: ${errorMessage(error)}`,
-                    ),
-                  ),
-                );
+                  coordinator:
+                    request.taskClass !== "review" &&
+                    isProjectCoordinatorThreadId(parent.thread.id, project),
+                  threadId,
+                },
+                Effect.gen(function* () {
+                  // The thread shares the parent's checkout, where the increment resolved.
+                  if (increment.increment !== undefined) {
+                    const seeded = increment.increment;
+                    yield* Effect.promise(() => writeLaunchBinding(threadId, seeded));
+                  }
+                  // The new thread is top-level, so its own record must carry the
+                  // grant's origin before it can run: otherwise it, and everything
+                  // it starts, would be this machine's own work and revoking the
+                  // grant would never interrupt it.
+                  yield* recordLaunchOrigin(work, threadId);
+                  return yield* threadManagement
+                    .dispatch({
+                      type: "thread.create",
+                      createdBy: "agent",
+                      creationSource: "mcp",
+                      commandId: stableCommandId({
+                        scope,
+                        requestKey: key,
+                        operation: "create-thread",
+                        index,
+                      }),
+                      threadId,
+                      projectId: parent.thread.projectId,
+                      title,
+                      modelSelection: target.modelSelection,
+                      ...(routing === null ? {} : { routing }),
+                      ...(launchFallbackFrom === null ? {} : { launchFallbackFrom }),
+                      ...(origin === undefined ? {} : { origin }),
+                      runtimeMode,
+                      interactionMode,
+                      branch: parent.thread.branch,
+                      worktreePath: parent.thread.worktreePath,
+                    })
+                    .pipe(
+                      Effect.mapError((error) =>
+                        failure(
+                          "orchestration_error",
+                          `Unable to create thread ${index + 1}: ${errorMessage(error)}`,
+                        ),
+                      ),
+                    );
+                }),
+              );
               if (request.prompt !== undefined) {
                 yield* threadManagement
                   .dispatch({
@@ -4599,7 +5123,7 @@ const make = Effect.gen(function* () {
         const key = yield* requestKey(
           forwardMessageId === undefined
             ? input.clientRequestId
-            : `forward:${forwardMessageId}:${input.threadId}`,
+            : forwardedRequestKey(forwardMessageId, input.threadId),
         );
         const messageId = stableOperationMessageId({
           scope,
@@ -4661,6 +5185,7 @@ const make = Effect.gen(function* () {
               }),
               threadId: input.threadId,
               requestId,
+              answeredBy: mcpCallerProvenance(parent?.thread.id, scope.client),
             })
             .pipe(
               Effect.as(true),
@@ -4677,6 +5202,18 @@ const make = Effect.gen(function* () {
           notOpen.length > 0
             ? `Not open in this thread, so nothing was closed for: ${notOpen.join(", ")}.`
             : undefined;
+        // A decision the target's report asked the user for is not answered by a
+        // message: it stays open until the target's report says otherwise or the
+        // user dismisses it. The sender is told, so it does not report the
+        // target as unblocked.
+        const waitingOnUser =
+          parent !== undefined && target.thread.id !== parent.thread.id
+            ? openDecisionOf(
+                yield* threadManagement
+                  .getThreadShell(input.threadId)
+                  .pipe(Effect.orElseSucceed(() => null)),
+              )
+            : null;
         const heldReport = threadSendHeldQueueReport({
           run: result.run,
           runs: result.projection.runs,
@@ -4691,6 +5228,7 @@ const make = Effect.gen(function* () {
           status: result.run.status,
           delivery: result.delivery,
           ...(openQuestions.length > 0 ? { openQuestions } : {}),
+          ...(waitingOnUser === null ? {} : { waitingOnUser }),
           ...heldReport,
           ...(notice === "" ? {} : { notice }),
         } satisfies OrchestratorMcpThreadSendResult;

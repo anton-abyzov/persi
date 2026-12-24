@@ -1,7 +1,9 @@
 import {
+  type CardAnswerProvenance,
   ScheduledTask,
   ScheduledTaskBrief,
   ScheduledTaskCheck,
+  ScheduledTaskModelTrack,
   ScheduledTaskId,
   ScheduledTaskError,
   ScheduledTaskGrantedBy,
@@ -13,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { firstLineOf } from "./dispatchFailureReason.ts";
 import { nextScheduledRunAt } from "./Schedule.ts";
 
 export const WEBHOOK_ROUTE_PREFIX = "/api/hooks";
@@ -73,7 +76,9 @@ export interface WebhookDeliveryRow {
 
 export function taskError(message: string, input?: { taskId?: ScheduledTaskId; cause?: unknown }) {
   return new ScheduledTaskError({
-    message,
+    // A refusal is one line, like every reason a routine shows: a hold or grant note can name
+    // another machine by its label, and labels can span lines.
+    message: firstLineOf(message),
     ...(input?.taskId === undefined ? {} : { taskId: input.taskId }),
     ...(input?.cause === undefined ? {} : { cause: input.cause }),
   });
@@ -157,6 +162,7 @@ function webhookEndpoint(
 // older hosts ignore keys they do not know.
 const ScheduledTaskRunPolicy = Schema.Struct({
   modelPinned: Schema.optional(Schema.Boolean),
+  modelTrack: Schema.optional(ScheduledTaskModelTrack),
   check: Schema.optional(Schema.NullOr(ScheduledTaskCheck)),
   brief: Schema.optional(Schema.NullOr(ScheduledTaskBrief)),
   ownThread: Schema.optional(Schema.Boolean),
@@ -178,35 +184,46 @@ const ScheduledTaskRunPolicy = Schema.Struct({
   grantedBy: Schema.optional(ScheduledTaskGrantedBy),
 });
 const decodeRunPolicy = Schema.decodeUnknownEffect(Schema.fromJsonString(ScheduledTaskRunPolicy));
-const decodeRunPolicyJson = (json: string | null) =>
+export const decodeRunPolicyJson = (json: string | null) =>
   json === null ? Effect.succeed({} as typeof ScheduledTaskRunPolicy.Type) : decodeRunPolicy(json);
 
 /** The run policy column: null when the task sets none of it. */
 export const encodeRunPolicyJson = (
   task: {
     readonly modelPinned?: boolean | undefined;
+    readonly modelTrack?: ScheduledTaskModelTrack | undefined;
     readonly check?: ScheduledTaskCheck | null | undefined;
     readonly brief?: ScheduledTaskBrief | null | undefined;
     readonly ownThread?: boolean | undefined;
     /** Kept with the rest, so a save never drops the grant a routine runs under. */
     readonly grantedBy?: ScheduledTaskGrantedBy | null | undefined;
+    /**
+     * Who saved this definition and its mode (1550 AC-10), written in the same
+     * statement as the definition, so a run never pairs one save's mode with
+     * another save's saver. Read back by `routineSaverOf`.
+     */
+    readonly modeSetBy?: CardAnswerProvenance | undefined;
   },
   onceGeneration = 0,
 ): string | null =>
   task.modelPinned === undefined &&
+  task.modelTrack === undefined &&
   !task.check &&
   !task.brief &&
   !task.ownThread &&
   !task.grantedBy &&
+  task.modeSetBy === undefined &&
   onceGeneration === 0
     ? null
     : JSON.stringify({
+        ...(task.modelTrack === undefined ? {} : { modelTrack: task.modelTrack }),
         ...(task.modelPinned === undefined ? {} : { modelPinned: task.modelPinned }),
         ...(task.check ? { check: task.check } : {}),
         ...(task.brief ? { brief: task.brief } : {}),
         ...(task.ownThread ? { ownThread: true } : {}),
         ...(onceGeneration === 0 ? {} : { onceGeneration }),
         ...(task.grantedBy ? { grantedBy: task.grantedBy } : {}),
+        ...(task.modeSetBy === undefined ? {} : { modeSetBy: task.modeSetBy }),
       });
 
 /** The grant recorded on a routine's run policy column, if any (see ScheduledTaskGrantGate). */
@@ -260,9 +277,11 @@ export const decodeRow = (
       nextRunAt: row.next_run_at,
       lastRunAt: row.last_run_at,
       lastRunStatus: row.last_run_status,
-      lastRunError: row.last_run_error,
+      // Whichever writer stored it, and rows from before the one-line rule, read as one line.
+      lastRunError: row.last_run_error === null ? null : firstLineOf(row.last_run_error),
       runCount: row.run_count,
       ...(webhook === undefined ? {} : { webhook }),
+      ...(policy.modelTrack === undefined ? {} : { modelTrack: policy.modelTrack }),
       ...(policy.modelPinned === undefined ? {} : { modelPinned: policy.modelPinned }),
       ...(policy.check ? { check: policy.check } : {}),
       ...(policy.brief ? { brief: policy.brief } : {}),

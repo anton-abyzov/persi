@@ -6,7 +6,7 @@ import SWCSync
 @Suite("Launch options")
 struct LaunchOptionsTests {
   @Test func noArgumentsMeansLive() {
-    #expect(LaunchOptions.parse(["SpecWithCode"]) == LaunchOptions())
+    #expect(LaunchOptions.parse(["Persi"]) == LaunchOptions())
   }
 
   @Test func fixtureWithoutScenarioIsDefault() {
@@ -55,6 +55,11 @@ struct DeepLinkTests {
     #expect(DeepLink(url: try #require(URL(string: "specwithcode://pair"))) == .pair(link: nil))
     #expect(DeepLink(url: try #require(URL(string: "specwithcode://pair?link="))) == .pair(link: nil))
     #expect(DeepLink(url: try #require(URL(string: "specwithcode://pair?pairingUrl=https%3A%2F%2Fm4.ts.net%2Fpair%23token%3Dx"))) == .pair(link: "https://m4.ts.net/pair#token=x"))
+  }
+
+  @Test func talkLinkStartsAVoiceTurn() throws {
+    #expect(DeepLink(url: try #require(URL(string: "specwithcode://talk"))) == .talk)
+    #expect(DeepLink(url: try #require(URL(string: "SpecWithCode://TALK"))) == .talk)
   }
 
   @Test func threadLink() throws {
@@ -114,10 +119,15 @@ struct LogicTests {
       thread("idle-new", .idle, minutesAgo: 5),
       thread("done", .idle, minutesAgo: 3, resolved: true),
     ])
-    #expect(groups.needsYou.map(\.ref.threadId) == ["needs", "failed"])
-    #expect(groups.working.map(\.ref.threadId) == ["working"])
-    #expect(groups.idle.map(\.ref.threadId) == ["idle-pinned", "idle-new", "idle-old"])
-    #expect(groups.resolved.map(\.ref.threadId) == ["done"])
+    #expect(groups.needsYou.map(\.ref.threadId) == ["needs"])
+    #expect(groups.threads(in: .working).map(\.ref.threadId) == ["working"])
+    #expect(groups.threads(in: .failed).map(\.ref.threadId) == ["failed"])
+    // Pinned first, then the latest activity.
+    #expect(groups.threads(in: .planned).map(\.ref.threadId) == ["idle-pinned", "idle-new", "idle-old"])
+    #expect(groups.threads(in: .resolved).map(\.ref.threadId) == ["done"])
+    // The shared order, empty groups left out.
+    let present: Set<CanonicalThreadGroup> = [.needsYou, .working, .failed, .planned, .resolved]
+    #expect(groups.groups.map(\.group) == CanonicalThreadGroup.ordered.map(\.group).filter(present.contains))
     #expect(!groups.isEmpty)
     #expect(ThreadGroups([]).isEmpty)
   }
@@ -129,8 +139,8 @@ struct LogicTests {
       thread("c", .idle, minutesAgo: 1, title: "Other"),
     ]
     let groups = ThreadGroups(threads, query: "  release ")
-    #expect(groups.idle.map(\.ref.threadId) == ["a"])
-    #expect(groups.working.map(\.ref.threadId) == ["b"])
+    #expect(groups.threads(in: .planned).map(\.ref.threadId) == ["a"])
+    #expect(groups.threads(in: .working).map(\.ref.threadId) == ["b"])
   }
 
   @Test func searchMatchesProjectsAndThreads() {
@@ -156,7 +166,7 @@ struct LogicTests {
       ThreadSummary(ref: ThreadRef(environmentId: env, threadId: "t-\(projectId)-\(minutesAgo)"), projectRef: ProjectRef(environmentId: env, projectId: projectId), title: "Work", activity: .idle, updatedAt: now.addingTimeInterval(-minutesAgo * 60), machineLabel: "Office Mac", machineOnline: true)
     }
     let projects = [
-      project("aide", "Percy", kind: .personal),
+      project("aide", "Persi", kind: .personal),
       project("old", "Recipe app"),
       project("new", "Spec site"),
       project("pinA", "Pinned A", pinned: true),
@@ -175,7 +185,7 @@ struct LogicTests {
     ]
 
     let opened = SearchResults(query: " \n", projects: projects, threads: threads)
-    #expect(opened.projects.map(\.title) == ["Percy", "Pinned A", "Pinned B", "Linked repo", "Spec site", "Recipe app", "Quiet notes"])
+    #expect(opened.projects.map(\.title) == ["Persi", "Pinned A", "Pinned B", "Linked repo", "Spec site", "Recipe app", "Quiet notes"])
     #expect(opened.threads.isEmpty)
     #expect(!opened.isEmpty)
 

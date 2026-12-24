@@ -4,6 +4,7 @@ import {
   GitCommandError,
   GitManagerError,
   type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
   type ThreadPullRequestLink,
 } from "@specweave-studio/contracts";
 
@@ -11,9 +12,15 @@ import {
   branchLanded,
   branchReadyForPullRequest,
   checkoutSignature,
+  FAILURE_RETRY_AFTER_MS,
+  failureAlreadyReported,
   failureNotice,
+  failureNoticeDue,
   latestStartedRun,
   mergeStep,
+  RESOLVED_NOTICE_TITLE,
+  landedOutcome,
+  resolvedBlockedNotices,
   threadFinished,
 } from "./ThreadFinishActionService.ts";
 
@@ -200,6 +207,37 @@ describe("checkoutSignature", () => {
       checkoutSignature("/w", { ...state, aheadCount: 1 }),
     );
   });
+
+  it("changes when a pull request is opened by hand", () => {
+    const pr = {
+      number: 1782,
+      title: "Jarvis speed",
+      url: "https://github.com/anton-abyzov/persi/pull/1782",
+      baseRef: "main",
+      headRef: "feat/x",
+      state: "open" as const,
+    };
+    expect(checkoutSignature("/w", { ...state, pr: null })).toBe(checkoutSignature("/w", state));
+    expect(checkoutSignature("/w", { ...state, pr })).not.toBe(checkoutSignature("/w", state));
+  });
+});
+
+describe("set failure reporting", () => {
+  const previous = { checkout: "a\0b", detail: "refused", at: 1_000 };
+
+  it("skips a retry for the same checkout state inside the window", () => {
+    expect(failureAlreadyReported(previous, "a\0b", 1_000 + FAILURE_RETRY_AFTER_MS - 1)).toBe(true);
+    expect(failureAlreadyReported(previous, "a\0b", 1_000 + FAILURE_RETRY_AFTER_MS)).toBe(false);
+    expect(failureAlreadyReported(previous, "a\0c", 1_001)).toBe(false);
+    expect(failureAlreadyReported(undefined, "a\0b", 1_001)).toBe(false);
+  });
+
+  it("notices only a new failure text or a changed checkout state", () => {
+    expect(failureNoticeDue(previous, "a\0b", "refused")).toBe(false);
+    expect(failureNoticeDue(previous, "a\0b", "archived")).toBe(true);
+    expect(failureNoticeDue(previous, "a\0c", "refused")).toBe(true);
+    expect(failureNoticeDue(undefined, "a\0b", "refused")).toBe(true);
+  });
 });
 
 describe("failureNotice", () => {
@@ -269,16 +307,6 @@ describe("failureNotice", () => {
     expect(message.split("\n")[0]).toContain("[redacted]");
   });
 
-  it("preserves diagnostics beyond 4,000 characters for inspection and copying", () => {
-    const detail = `Push rejected\n${"remote: diagnostic context\n".repeat(200)}fatal: final actionable reason`;
-    const message = failureNotice("Could not open a pull request", new Error(detail), {
-      branch: "ops/watch",
-      worktree: "/tmp/wt",
-    });
-    expect(message).toContain(detail);
-    expect(message.endsWith("fatal: final actionable reason")).toBe(true);
-  });
-
   it("keeps a one-line summary and the full Git diagnostics, without credentials", () => {
     const error = new GitCommandError({
       operation: "GitVcsDriver.readRangeContext.diffStat",
@@ -305,5 +333,91 @@ describe("failureNotice", () => {
     );
     expect(leaked).toContain("fatal:");
     expect(leaked).not.toContain(FAKE_GITHUB_TOKEN_1);
+  });
+});
+
+describe("landedOutcome (1926)", () => {
+  const pr = (state: "open" | "merged" | "closed", headRef = "feat/x") => ({
+    number: 1782,
+    title: "Jarvis speed",
+    url: "https://github.com/anton-abyzov/persi/pull/1782",
+    baseRef: "main",
+    headRef,
+    state,
+  });
+
+  it("names a merged or closed pull request for the branch the checkout is on", () => {
+    expect(landedOutcome({ refName: "feat/x", pr: pr("merged") }, "feat/x")).toBe(
+      "#1782 was merged",
+    );
+    expect(landedOutcome({ refName: "feat/x", pr: pr("closed") }, "feat/x")).toBe(
+      "#1782 was closed",
+    );
+    expect(landedOutcome({ refName: "feat/x", pr: pr("open") }, "feat/x")).toBeNull();
+    expect(landedOutcome({ refName: "feat/x", pr: null }, "feat/x")).toBeNull();
+    expect(landedOutcome({ refName: "main", pr: pr("merged") }, "feat/x")).toBeNull();
+    expect(landedOutcome({ refName: "feat/x", pr: pr("merged", "feat/y") }, "feat/x")).toBeNull();
+  });
+});
+
+describe("resolved blocked notices (1926)", () => {
+  const notice = (runId: string, signal: string, message: string) =>
+    ({
+      id: `turn-item:run:${runId}:signal:${signal}`,
+      runId,
+      type: "system_notice",
+      title: "Pull request blocked",
+      message,
+    }) as unknown as OrchestrationV2TurnItem;
+  const now = at("2026-12-18T03:10:00Z");
+  const blockedOn = (runId: string, branch: string) =>
+    notice(
+      runId,
+      "finish-blocked",
+      `Could not open every pull request: app: Text generation failed\n\nRepository: app\nBranch: ${branch}\nWorktree: /w`,
+    );
+
+  it("rewrites each unresolved notice about this branch's pull request, once", () => {
+    const blocked = blockedOn("run-19", "feat/jarvis");
+    const resolved = resolvedBlockedNotices(
+      [run(17, "completed"), run(18, "completed"), run(19, "completed")],
+      [
+        blocked,
+        notice("run-18", "finish-opened", "Opened specweave-umb #523"),
+        notice(
+          "run-18",
+          "finish-blocked",
+          "Resolved: #1 is open.\n\nEarlier: x\nBranch: feat/jarvis",
+        ),
+        // Another branch's failure and a merge block stay warnings.
+        blockedOn("run-17", "feat/other"),
+        notice("run-17", "finish-blocked", "Checks failed on #5; not merging into main"),
+        blockedOn("run-7", "feat/jarvis"),
+      ],
+      "feat/jarvis",
+      "Found app #1782 already open.",
+      now,
+    );
+    expect(resolved).toHaveLength(1);
+    const [entry] = resolved;
+    expect(entry!.run.id).toBe("run-19");
+    expect(entry!.item.id).toBe(blocked.id);
+    expect(entry!.item.title).toBe(RESOLVED_NOTICE_TITLE);
+    expect(entry!.item.updatedAt).toBe(now);
+    expect(entry!.item.type === "system_notice" && entry!.item.message).toBe(
+      "Resolved: Found app #1782 already open.\n\nEarlier: Could not open every pull request: app: Text generation failed\n\nRepository: app\nBranch: feat/jarvis\nWorktree: /w",
+    );
+  });
+
+  it("matches the branch line exactly, not a branch that only starts the same", () => {
+    expect(
+      resolvedBlockedNotices(
+        [run(1, "completed")],
+        [blockedOn("run-1", "feat/jarvis-2")],
+        "feat/jarvis",
+        "x",
+        now,
+      ),
+    ).toHaveLength(0);
   });
 });

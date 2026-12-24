@@ -25,7 +25,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { type FakeToolHandler, fakeStudioMcp } from "./fakeStudioMcp.testkit.ts";
-import type { FleetTarget } from "../studioFleet.ts";
+import type { FleetConfig, FleetTarget } from "../studioFleet.ts";
 import { fakeMachine, ORIGIN, target } from "./fleetMachine.testkit.ts";
 import * as FleetTargets from "./FleetTargets.ts";
 import * as FleetWorkerGrants from "./FleetWorkerGrants.ts";
@@ -193,6 +193,7 @@ export const setup = (
   fleet: {
     /** More rows in this machine's fleet file, after M1. */
     readonly extraTargets?: ReadonlyArray<typeof target>;
+    readonly singleHopWorkers?: boolean;
     /** What this machine lets other machines do here ("Who can run work here"). */
     readonly workGrants?: Partial<WorkGrants.WorkGrantsShape>;
     /** Machines named by role instead of the shared names. */
@@ -205,6 +206,10 @@ export const setup = (
     readonly changed?: Signal;
     /** This machine's own threads, which outlive one server life. */
     readonly here?: ReleasedPeer;
+    /** Dynamic predicate controlling whether the primary target is still present in studio-fleet.json. */
+    readonly isConfigured?: () => boolean;
+    /** Optional override for targets.load (e.g., null missing file or invalidEntries). */
+    readonly fleetConfig?: () => FleetConfig | null | undefined;
   } = {},
 ) => {
   const self = fleet.roles?.self ?? "env-m4";
@@ -262,6 +267,7 @@ export const setup = (
     origin,
     environmentId: first.environmentId,
     tokens,
+    singleHopWorkers: fleet.singleHopWorkers === true,
     tools: live(() => world.tools),
   });
   const others = (fleet.roles?.more ?? []).map((other) => ({
@@ -306,7 +312,8 @@ export const setup = (
     // A continuation exists here only once a takeover created it.
     getThreadShell: (id) =>
       Effect.sync(
-        () => (id.startsWith("handoff:") && !world.here.threads.has(id) ? null : shell(id)) as never,
+        () =>
+          (id.startsWith("handoff:") && !world.here.threads.has(id) ? null : shell(id)) as never,
       ),
     getThreadRecords: ((id: string) =>
       Effect.map(hereThread(id), (thread) => ({
@@ -324,8 +331,16 @@ export const setup = (
                   executionMachineId: thread.movedTo.environmentId,
                   epoch: thread.movedTo.epoch,
                   history: [
-                    { machine: self, to: "2026-10-20T13:00:00.000Z", epoch: thread.movedTo.epoch - 1 },
-                    { machine: thread.movedTo.environmentId, to: null, epoch: thread.movedTo.epoch },
+                    {
+                      machine: self,
+                      to: "2026-10-20T13:00:00.000Z",
+                      epoch: thread.movedTo.epoch - 1,
+                    },
+                    {
+                      machine: thread.movedTo.environmentId,
+                      to: null,
+                      epoch: thread.movedTo.epoch,
+                    },
                   ],
                 },
               },
@@ -337,6 +352,7 @@ export const setup = (
           completedAt: at(run.completedAt),
         })),
         runtimeRequests: [],
+        turnItems: [],
         messages: thread.runs.map((run) => ({
           id: run.message.id,
           runId: run.id,
@@ -363,7 +379,11 @@ export const setup = (
         if (!ended(find()?.status)) yield* Effect.sleep(Math.min(input.timeoutMs, 10));
         const run = find();
         world.changed.fire();
-        return { threadId: input.threadId, run: run ?? null, timedOut: !ended(run?.status) && run !== undefined };
+        return {
+          threadId: input.threadId,
+          run: run ?? null,
+          timedOut: !ended(run?.status) && run !== undefined,
+        };
       })) as never,
     sendToThread: (input) =>
       Effect.sync(() => {
@@ -411,6 +431,7 @@ export const setup = (
   });
   const timings = Layer.succeed(RemoteWorkerFollower.RemoteWorkerFollowerTimings, {
     waitMs: 50,
+    confirmWaitingMs: 5,
     backoffStartMs: 5,
     backoffMaxMs: 20,
     lostContactMs: 60_000,
@@ -459,19 +480,24 @@ export const setup = (
     Layer.provideMerge(Layer.merge(FleetWorkerGrants.layer, store)),
     Layer.provideMerge(
       Layer.succeed(FleetTargets.FleetTargets, {
-        load: Effect.suspend(() =>
-          world.fleetReadFails()
-            ? Effect.fail(
+        load: Effect.suspend(
+          (): Effect.Effect<FleetConfig | null, FleetTargets.FleetConfigReadError> => {
+            if (world.fleetReadFails()) {
+              return Effect.fail(
                 new FleetTargets.FleetConfigReadError({ cause: "The test's file is unreadable." }),
-              )
-            : Effect.succeed({
-                version: 1 as const,
-                machines: [
-                  first,
-                  ...(fleet.roles?.more ?? []).map((other) => other.target),
-                  ...(fleet.extraTargets ?? []),
-                ],
-              }),
+              );
+            }
+            const custom = fleet.fleetConfig?.();
+            if (custom !== undefined) return Effect.succeed(custom);
+            return Effect.succeed({
+              version: 1 as const,
+              machines: [
+                ...(fleet.isConfigured === undefined || fleet.isConfigured() ? [first] : []),
+                ...(fleet.roles?.more ?? []).map((other) => other.target),
+                ...(fleet.extraTargets ?? []),
+              ],
+            });
+          },
         ),
         fetch: fetcher,
       }),
@@ -485,10 +511,7 @@ export const setup = (
     ),
     Layer.provideMerge(ServerSecretStore.layer),
     Layer.provideMerge(
-      ServerConfig.layerTest(
-        process.cwd(),
-        fleet.baseDir ?? { prefix: "studio-remote-workers-" },
-      ),
+      ServerConfig.layerTest(process.cwd(), fleet.baseDir ?? { prefix: "studio-remote-workers-" }),
     ),
     Layer.provideMerge(NodeServices.layer),
   );
@@ -542,7 +565,7 @@ export const allow = (access: "auto" | "full-access" = "auto", machineId = "m1")
  */
 export const quiet = (world: Pick<World, "inFlight">) =>
   Effect.promise(async () => {
-    for (let calm = 0; calm < 50; ) {
+    for (let calm = 0; calm < 50;) {
       await new Promise<void>((resolve) => setImmediate(resolve));
       calm = world.inFlight === 0 ? calm + 1 : 0;
     }

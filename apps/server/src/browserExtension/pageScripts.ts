@@ -26,7 +26,7 @@ const ROLE_SELECTOR = [
   "[onclick]",
 ].join(",");
 
-const NAME_OF = `(el) => (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('title') || el.getAttribute('placeholder') || el.innerText || (el.tagName !== 'INPUT' ? '' : el.value) || el.getAttribute('alt') || el.getAttribute('name') || '').replace(/\\s+/g, ' ').trim().slice(0, 120)`;
+export const NAME_OF = `(el) => (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('title') || el.getAttribute('placeholder') || el.innerText || (el.tagName !== 'INPUT' ? '' : el.value) || el.getAttribute('alt') || el.getAttribute('name') || '').replace(/\\s+/g, ' ').trim().slice(0, 120)`;
 
 export const MAX_SNAPSHOT_ELEMENTS = 300;
 
@@ -69,6 +69,125 @@ export function snapshotScript(maxTextChars: number): string {
 })()`;
 }
 
+/**
+ * Whether an element is a sign-in secret field: a password input, one a site
+ * marks for a password or one-time code, or an input whose name, id, label or
+ * placeholder identifies a password, passcode or OTP (including revealed "Show
+ * password" inputs). Only the owner types there (2011), through
+ * chrome_sign_in_needed.
+ */
+const IS_SECRET_FIELD = `(function (el) {
+  if (!el || !el.tagName) return false;
+  const type = el.tagName === 'INPUT' ? String(el.type || '').toLowerCase() : '';
+  if (type === 'password') return true;
+  const ac = String((el.getAttribute && el.getAttribute('autocomplete')) || '').toLowerCase();
+  if (/(^|\\s)(current-password|new-password|one-time-code)(\\s|$)/.test(ac)) return true;
+  if (el.tagName === 'INPUT' && (type === '' || type === 'text' || type === 'tel' || type === 'number')) {
+    const role = String((el.getAttribute && el.getAttribute('role')) || '').toLowerCase();
+    if (role === 'searchbox') return false;
+    const wordsOf = (s) =>
+      String(s || '')
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/([A-Za-z])([0-9])/g, '$1 $2')
+        .replace(/([0-9])([A-Za-z])/g, '$1 $2')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+    const isNonSecret = (w) =>
+      /\\b(?:search|help|articles?|docs|query|filter|email|e mail|username|user name|length|count|policy|hint|strength|question)\\b/.test(w);
+    const hasSecretWord = (w) => {
+      if (!w || isNonSecret(w)) return false;
+      if (/\\b(?:passw(?:or)?d|pwd|passcode|otp|one time code|verification code|security code|auth(?:entication|orization)? code|2\\s*fa|mfa|totp)\\b/.test(w)) return true;
+      return /^(?:(?:your|enter|confirm|new|current|old|security|login|sign in|unlock)\\s+)?pin(?:\\s+(?:code|number|\\d+))?$/.test(w);
+    };
+    const idName = wordsOf([
+      (el.getAttribute && el.getAttribute('name')) || '',
+      (el.getAttribute && el.getAttribute('id')) || '',
+    ].join(' '));
+    if (hasSecretWord(idName)) return true;
+    const labelParts = [
+      (el.getAttribute && el.getAttribute('aria-label')) || '',
+      (el.getAttribute && el.getAttribute('placeholder')) || '',
+    ];
+    if (el.labels && el.labels.length) {
+      for (let i = 0; i < el.labels.length && i < 4; i++) {
+        labelParts.push((el.labels[i] && el.labels[i].textContent) || '');
+      }
+    }
+    const labelText = wordsOf(labelParts.join(' '));
+    if (hasSecretWord(labelText)) return true;
+  }
+  return false;
+})`;
+
+/**
+ * Whether an element accepts text insertion via CDP Input.insertText.
+ * Requiring an editable deepest active element prevents chrome_type from
+ * leaving the caret in a previously focused password field (for example when
+ * targeting a button, checkbox, iframe, or closed shadow host).
+ */
+const IS_EDITABLE = `(function (el) {
+  if (!el || !el.tagName) return false;
+  if (el.tagName === 'TEXTAREA') return true;
+  if (el.tagName === 'INPUT') {
+    const type = String(el.type || '').toLowerCase();
+    return type === '' || type === 'text' || type === 'search' || type === 'email' || type === 'url' || type === 'tel' || type === 'number' || type === 'date' || type === 'time' || type === 'datetime-local' || type === 'month' || type === 'week';
+  }
+  if (el.isContentEditable === true) return true;
+  const ce = String((el.getAttribute && el.getAttribute('contenteditable')) || '').toLowerCase();
+  return ce === '' ? Boolean(el.hasAttribute && el.hasAttribute('contenteditable')) : (ce === 'true' || ce === 'plaintext-only');
+})`;
+
+/**
+ * Resolves the deepest active element through open shadow roots and
+ * same-origin iframes and reports whether it is a sign-in secret field or an
+ * unreadable cross-origin frame.
+ */
+const ACTIVE_SECRET_STATE = `(function () {
+  const isSecret = ${IS_SECRET_FIELD};
+  let el = document.activeElement;
+  for (let depth = 0; el && depth < 32; depth++) {
+    if (el.shadowRoot && el.shadowRoot.activeElement) {
+      el = el.shadowRoot.activeElement;
+      continue;
+    }
+    if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+      let inner = null;
+      try {
+        inner = el.contentDocument && el.contentDocument.activeElement;
+      } catch (error) {
+        return { state: 'cross_origin_frame', el: null };
+      }
+      if (!inner) return { state: 'cross_origin_frame', el: null };
+      el = inner;
+      continue;
+    }
+    break;
+  }
+  return { state: isSecret(el) ? 'secret_field' : null, el };
+})`;
+
+export const SECRET_FOCUS_MARK = "swc-secret-focus";
+
+/**
+ * Whether the focused element is a sign-in secret field (`"secret_field"`),
+ * inside an unreadable cross-origin frame (`"cross_origin_frame"`), or safe
+ * (`false`).
+ */
+export const SECRET_FOCUS_SCRIPT = `(() => {
+  /* ${SECRET_FOCUS_MARK} */
+  return ${ACTIVE_SECRET_STATE}().state || false;
+})()`;
+
+export const SECRET_FIELD_REFUSAL =
+  "This is a password or sign-in code field. Only the owner types there: call chrome_sign_in_needed so they sign in themselves, and never type, press, paste or script a password or code.";
+
+export const CROSS_ORIGIN_FRAME_REFUSAL =
+  "Focus is inside a cross-origin frame that cannot be inspected for password or sign-in fields. Focus an ordinary field outside the frame, or call chrome_sign_in_needed if the user needs to sign in.";
+
+export const NOT_EDITABLE_REFUSAL =
+  "Target element is not an editable text field (or hides its input inside a closed shadow root). Pass an editable input, textarea or contenteditable element to chrome_type.";
+
 export interface ElementTarget {
   readonly ref?: string | undefined;
   readonly selector?: string | undefined;
@@ -77,16 +196,21 @@ export interface ElementTarget {
 /**
  * Finds the target, scrolls it into view and reports its center. With
  * `focus`, also focuses it and, with `clear`, selects its current value so
- * typed text replaces it.
+ * typed text replaces it. With `refuseSecret`, checks the target element, the
+ * previously focused element, and the deepest active element after focusing
+ * (refusing secret fields, unreadable cross-origin frames, and non-editable
+ * targets whose focus cannot safely move the caret out of a password field).
  */
 export function locateScript(
   target: ElementTarget,
-  options: { focus?: boolean; clear?: boolean } = {},
+  options: { focus?: boolean; clear?: boolean; refuseSecret?: boolean } = {},
 ): string {
   return `(() => {
   const ref = ${JSON.stringify(target.ref ?? null)};
   const selector = ${JSON.stringify(target.selector ?? null)};
   const nameOf = ${NAME_OF};
+  const activeState = ${ACTIVE_SECRET_STATE};
+  const isEditable = ${IS_EDITABLE};
   let el = null;
   try {
     el = ref ? document.querySelector('[data-swc-ref="' + CSS.escape(ref) + '"]') : document.querySelector(selector);
@@ -94,10 +218,25 @@ export function locateScript(
     return { found: false, error: String(error && error.message || error) };
   }
   if (!el) return { found: false };
+  if (${JSON.stringify(options.refuseSecret === true)} && ${IS_SECRET_FIELD}(el)) return { found: true, secret: 'secret_field' };
   el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   const rect = el.getBoundingClientRect();
   if (${JSON.stringify(options.focus === true)}) {
+    const refuseSecret = ${JSON.stringify(options.refuseSecret === true)};
+    const prior = refuseSecret ? activeState() : { state: null, el: null };
+    if (refuseSecret && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) {
+      if (prior.state) return { found: true, secret: prior.state };
+      return { found: true, notEditable: true };
+    }
     el.focus();
+    if (refuseSecret) {
+      const after = activeState();
+      if (after.state) return { found: true, secret: after.state };
+      if (!isEditable(after.el)) {
+        if (prior.state) return { found: true, secret: prior.state };
+        return { found: true, notEditable: true };
+      }
+    }
     if (${JSON.stringify(options.clear === true)}) {
       if (typeof el.select === 'function' && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) el.select();
       else if (el.isContentEditable) document.execCommand('selectAll');
@@ -112,6 +251,104 @@ export function locateScript(
     tag: el.tagName.toLowerCase(),
     name: nameOf(el).slice(0, 80),
   };
+})()`;
+}
+
+export const DESCRIBE_TARGET_MARK = "swc-describe-target";
+export const DESCRIBE_FOCUSED_MARK = "swc-describe-focused";
+
+/** What the cloud-console guard treats as one control a click presses. */
+export const CONTROL_SELECTOR =
+  "button,a[href],[role=button],[role=menuitem],[role=link],input[type=submit],input[type=button]";
+
+/**
+ * `(control) => ({ label, context })`: the control's name and the text of the
+ * dialog that holds it. Needs `nameOf` in scope.
+ */
+export const DESCRIBE_CONTROL = `(control) => {
+  const dialog = control.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true],mat-dialog-container,.cdk-overlay-pane');
+  const context = dialog ? (dialog.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 600) : '';
+  return { label: nameOf(control), context };
+}`;
+
+/**
+ * What a click would press: the control's name, the text of the dialog that
+ * holds it and the page address, for the cloud-console guard (1679).
+ */
+export function describeTargetScript(target: ElementTarget): string {
+  return `(() => {
+  /* ${DESCRIBE_TARGET_MARK} */
+  const ref = ${JSON.stringify(target.ref ?? null)};
+  const selector = ${JSON.stringify(target.selector ?? null)};
+  const nameOf = ${NAME_OF};
+  const describe = ${DESCRIBE_CONTROL};
+  let el = null;
+  try {
+    el = ref ? document.querySelector('[data-swc-ref="' + CSS.escape(ref) + '"]') : document.querySelector(selector);
+  } catch (error) {
+    return null;
+  }
+  if (!el) return null;
+  const control = el.closest(${JSON.stringify(CONTROL_SELECTOR)}) || el;
+  const { label, context } = describe(control);
+  return { label, context, url: location.href };
+})()`;
+}
+
+/**
+ * What a key press on the focused element would press, for the same guard:
+ * the focused control, found through open shadow roots and same-origin
+ * frames, and with `enter`, the default button of the form a focused field
+ * submits. Each item is `{ label, context }`; a focus on no control gives none.
+ */
+export function describeFocusedScript(enter: boolean): string {
+  return `(() => {
+  /* ${DESCRIBE_FOCUSED_MARK} */
+  const nameOf = ${NAME_OF};
+  const describe = ${DESCRIBE_CONTROL};
+  let el = document.activeElement;
+  for (let depth = 0; el && depth < 32; depth++) {
+    if (el.shadowRoot && el.shadowRoot.activeElement) {
+      el = el.shadowRoot.activeElement;
+      continue;
+    }
+    if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+      let inner = null;
+      try {
+        inner = el.contentDocument && el.contentDocument.activeElement;
+      } catch (error) {
+        inner = null;
+      }
+      if (inner) {
+        el = inner;
+        continue;
+      }
+    }
+    break;
+  }
+  const items = [];
+  if (el && typeof el.closest === 'function') {
+    const control = el.closest(${JSON.stringify(CONTROL_SELECTOR)});
+    if (control) items.push(describe(control));
+    if (${JSON.stringify(enter)} && el.tagName === 'INPUT' && !/^(?:button|submit|reset|image)$/i.test(el.type || '')) {
+      const submit = el.form
+        ? [...el.form.elements].find((item) => item.matches('button:not([type]),button[type=submit],input[type=submit],input[type=image]'))
+        : null;
+      if (submit) {
+        items.push(describe(submit));
+      } else {
+        const dialog = el.closest('[role="dialog"],dialog');
+        if (dialog) {
+          const buttons = dialog.querySelectorAll('button,[role="button"],input[type="submit"],input[type="button"]');
+          for (let i = 0; i < buttons.length && i < 16; i++) {
+            const btn = buttons[i];
+            if (btn && btn !== control) items.push(describe(btn));
+          }
+        }
+      }
+    }
+  }
+  return { url: location.href, items };
 })()`;
 }
 
@@ -154,6 +391,14 @@ const NAMED_KEYS: Record<string, KeyDefinition> = {
   end: { key: "End", code: "End", keyCode: 35 },
   space: { key: " ", code: "Space", keyCode: 32, text: " " },
 };
+
+/** Whether the key presses the focused button or link: Enter, or Space and the like. */
+export const keyActivates = (key: KeyDefinition): boolean =>
+  keySubmits(key) || key.key === " " || key.text === " ";
+
+/** Whether the key is Enter, which also submits the form of a focused field. */
+export const keySubmits = (key: KeyDefinition): boolean =>
+  key.key === "Enter" || key.text === "\r" || key.text === "\n";
 
 /** The CDP key description for a named key or a single character; null when unknown. */
 export function keyDefinition(name: string): KeyDefinition | null {
@@ -238,6 +483,8 @@ export function setFilesScript(
   delete ${uploadBuffer(id)};
   if (missing || error) return { missing, error };
   if (location.href !== ${JSON.stringify(href)}) return { error: 'The page navigated during the upload. The files were not attached.' };
+  if (!input.multiple && ${JSON.stringify(files.length)} > 1)
+    return { error: 'The file input changed to one that takes one file during the upload. The files were not attached.' };
   const transfer = new DataTransfer();
   for (const [index, file] of ${JSON.stringify(files)}.entries()) {
     const built = new File(parts[index] ?? [], file.name, { type: file.type });

@@ -18,11 +18,19 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import {
+  projectBoardLeaseKey,
+  withWorkspaceLease,
+  withWorkspaceLeases,
+} from "../workspace/workspaceLease.ts";
+import { canonicalRootPath } from "./ProjectBoard.ts";
+import { SpecweaveSetup } from "./SpecweaveSetup.ts";
 import type { ThreadIncrementSource } from "./ThreadIncrementProgress.ts";
 import * as ThreadIncrementProgressService from "./ThreadIncrementProgressService.ts";
 
@@ -66,6 +74,7 @@ const addThread = Effect.fn("addThread")(function* (
     readonly deleted?: boolean;
     readonly providerChild?: boolean;
     readonly parent?: string;
+    readonly worktreePath?: string | null;
   } = {},
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -82,7 +91,7 @@ const addThread = Effect.fn("addThread")(function* (
     runtimeMode: "full-access" as const,
     interactionMode: "default" as const,
     branch: `inc/${id}`,
-    worktreePath: `/work/${id}`,
+    worktreePath: options.worktreePath !== undefined ? options.worktreePath : `/work/${id}`,
     activeProviderThreadId: null,
     lineage: options.providerChild
       ? {
@@ -471,14 +480,93 @@ it.layer(layerTest)("ThreadIncrementProgressService", (it) => {
         const thread = yield* addThread("reports");
         yield* addRun(thread, { changed: false });
         unbound.add(thread);
+        const sparse = yield* addThread("rare-edit");
+        yield* addRun(sparse);
+        unbound.add(sparse);
         const sql = yield* SqlClient.SqlClient;
         yield* sql`INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json) VALUES ('reports:data', ${thread}, ${`${thread}:run:1`}, 1, 'file_change', 'completed', '2026-10-22T10:00:00Z', ${JSON.stringify({ fileName: "/work/reports/data.json" })})`;
-        for (let ordinal = 2; ordinal <= 60; ordinal++) {
-          yield* sql`INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json) VALUES (${`reports:doc:${ordinal}`}, ${thread}, ${`${thread}:run:1`}, ${ordinal}, 'file_change', 'completed', '2026-10-22T10:00:00Z', ${JSON.stringify({ fileName: `/work/reports/docs/${ordinal}.md` })})`;
+        // Both query plans must find the oldest code change past pages of
+        // documentation with the same ordinal. Bury the longer history in
+        // unrelated tool output, beyond the two-page threshold.
+        for (const [id, count] of [
+          [thread, 59],
+          [sparse, 29],
+        ] as const) {
+          yield* sql`WITH RECURSIVE docs(n) AS (
+            VALUES(1) UNION ALL SELECT n + 1 FROM docs WHERE n < ${count}
+          )
+          INSERT INTO orchestration_v2_projection_turn_items
+            (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+          SELECT ${id} || ':z:' || n, ${id}, ${`${id}:run:1`}, 1, 'file_change', 'completed',
+            '2026-10-22T10:00:00Z', '{"fileName":"docs/guide.md"}' FROM docs`;
         }
+        yield* sql`WITH RECURSIVE tools(n) AS (
+          VALUES(1) UNION ALL SELECT n + 1 FROM tools WHERE n < 5000
+        )
+        INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+        SELECT 'reports:tool:' || n, ${thread}, NULL, n + 1, 'command_execution', 'completed',
+          '2026-10-22T10:00:00Z', '{}' FROM tools`;
         const { service } = yield* makeService(root);
-        const snapshot = yield* service.read({ projectId: PROJECT, threadIds: [thread] });
-        assert.deepStrictEqual(snapshot.unplanned, [thread]);
+        const statements: string[] = [];
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            const end = span.end.bind(span);
+            span.end = (time, exit) => {
+              end(time, exit);
+              const text = span.attributes.get("db.query.text");
+              if (
+                typeof text === "string" &&
+                (text.includes('item.turn_item_id AS "itemId"') ||
+                  text.includes("GROUP BY item.thread_id"))
+              )
+                statements.push(text);
+            };
+            return span;
+          },
+        });
+        const snapshot = yield* service
+          .read({ projectId: PROJECT, threadIds: [thread, sparse] })
+          .pipe(Effect.withTracer(tracer));
+        assert.deepStrictEqual(snapshot.unplanned, [sparse, thread]);
+        // A long history must not rebuild the full set of edits for every page.
+        assert.lengthOf(
+          statements.filter((text) => text.includes("item.rowid IN")),
+          1,
+        );
+        assert.equal(new Set(statements).size, 4);
+        for (const statistics of [false, true]) {
+          if (statistics) {
+            yield* sql`ANALYZE orchestration_v2_projection_turn_items`;
+            yield* sql`ANALYZE orchestration_v2_projection_runs`;
+          }
+          for (const statement of new Set(statements)) {
+            const count = statement.includes("GROUP BY");
+            const filtered = statement.includes("item.rowid IN");
+            const ordered = statement.includes("thread_ordinal_idx");
+            const plan = yield* sql.unsafe<{ readonly detail: string }>(
+              `EXPLAIN QUERY PLAN ${statement}`,
+              count
+                ? [thread, sparse]
+                : [thread, ...(filtered ? [thread] : []), 1, "reports:z:9", 25],
+            );
+            const details = plan.map((row) => row.detail).join("\n");
+            if (ordered) assert.include(details, "(thread_id=? AND (ordinal,turn_item_id)<(?,?))");
+            if (!ordered || filtered)
+              assert.include(details, "(thread_id=? AND type=? AND status=?)");
+            if (count || filtered)
+              assert.include(details, "COVERING INDEX project_context_compaction_lookup");
+            if (count) assert.notInclude(details, "TEMP B-TREE");
+          }
+        }
+        // Leave the documents in place but undo the code edit on the last page.
+        yield* addRun(thread, { ordinal: 2, status: "rolled_back", changed: false });
+        yield* sql`UPDATE orchestration_v2_projection_turn_items SET run_id = ${`${thread}:run:2`} WHERE turn_item_id = 'reports:data'`;
+        const fresh = yield* makeService(root);
+        const remaining = yield* fresh.service.read({ projectId: PROJECT, threadIds: [thread] });
+        assert.deepStrictEqual(remaining.unplanned, []);
+        assert.deepStrictEqual(remaining.documentation, [thread]);
       } finally {
         NodeFS.rmSync(root, { recursive: true, force: true });
       }
@@ -847,4 +935,253 @@ it.layer(layerTest)("ThreadIncrementProgressService", (it) => {
     assert.isFalse(inside("/etc/hosts", ["/"]));
     assert.isFalse(inside("C:/Windows/system.ini", ["C:/"]));
   });
+
+  it.effect(
+    "blocks board card moves when a running thread shares the project root (worktreePath null)",
+    () =>
+      Effect.gen(function* () {
+        const root = specweaveRoot();
+        try {
+          const incDir = NodePath.join(root, ".specweave", "increments", "0001-shared-root");
+          NodeFS.mkdirSync(incDir, { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(incDir, "metadata.json"),
+            JSON.stringify({
+              id: "0001-shared-root",
+              status: "planned",
+              created: "2026-12-01T00:00:00Z",
+            }),
+          );
+          NodeFS.writeFileSync(
+            NodePath.join(incDir, "spec.md"),
+            "# 0001-shared-root\n\n## Tasks\n\n### T-001: One\n",
+          );
+
+          const sharedRootThread = yield* addThread("thread:shared-root-running", {
+            worktreePath: null,
+          });
+          yield* addRun(sharedRootThread, { status: "running", changed: false });
+          const { service } = yield* makeService(root);
+
+          const failure = yield* Effect.flip(
+            service.boardMove({
+              projectId: PROJECT,
+              incrementId: "0001-shared-root",
+              target: "active",
+            }),
+          );
+
+          assert.strictEqual(failure.code, "invalid");
+          assert.match(failure.detail ?? "", /active thread/i);
+        } finally {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            UPDATE orchestration_v2_projection_runs
+            SET status = 'completed'
+            WHERE thread_id = 'thread:shared-root-running'
+          `;
+          NodeFS.rmSync(root, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "blocks board moves across projects sharing a canonical root and routes CLI via SpecweaveSetup.runCli",
+    () =>
+      Effect.gen(function* () {
+        const root = specweaveRoot();
+        const alias = `${root}-symlink`;
+        NodeFS.symlinkSync(root, alias);
+        const sql = yield* SqlClient.SqlClient;
+        try {
+          const incDir = NodePath.join(root, ".specweave", "increments", "0002-cross-proj");
+          NodeFS.mkdirSync(incDir, { recursive: true });
+          const metaPath = NodePath.join(incDir, "metadata.json");
+          NodeFS.writeFileSync(
+            metaPath,
+            JSON.stringify({
+              id: "0002-cross-proj",
+              status: "planned",
+              created: "2026-12-01T00:00:00Z",
+            }),
+          );
+          NodeFS.writeFileSync(
+            NodePath.join(incDir, "spec.md"),
+            "# 0002-cross-proj\n\n## Tasks\n\n### T-001: One\n",
+          );
+
+          // Register OTHER_PROJECT pointing at the symlink alias of the same checkout.
+          yield* sql`
+            INSERT OR REPLACE INTO projection_projects
+              (project_id, title, workspace_root, default_model_selection_json, scripts_json, created_at, updated_at, deleted_at)
+            VALUES
+              (${OTHER_PROJECT}, 'Other', ${alias}, NULL, '[]', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', NULL)
+          `;
+          const otherThread = yield* addThread("thread:other-project-running", {
+            projectId: OTHER_PROJECT,
+            worktreePath: null,
+          });
+          yield* addRun(otherThread, { status: "running", changed: false });
+
+          const cliCalls: Array<{ cwd: string; args: ReadonlyArray<string> }> = [];
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          const service = yield* ThreadIncrementProgressService.make.pipe(
+            Effect.provideService(ProjectionStore.ProjectionStoreV2, store),
+            Effect.provideService(
+              ProjectStore.ProjectStoreV2,
+              ProjectStore.ProjectStoreV2.of({
+                get: () => Effect.succeedSome({ workspaceRoot: root }),
+              } as never),
+            ),
+            Effect.provideService(
+              SpecweaveSetup,
+              SpecweaveSetup.of({
+                setUp: () => Effect.die("unused"),
+                runCli: (cwd, args) =>
+                  Effect.sync(() => {
+                    cliCalls.push({ cwd, args });
+                    const meta = JSON.parse(NodeFS.readFileSync(metaPath, "utf8")) as Record<
+                      string,
+                      unknown
+                    >;
+                    meta.status = "active";
+                    NodeFS.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
+                    return { exitCode: 0, stdout: "ok\n", stderr: "" };
+                  }),
+              }),
+            ),
+          );
+
+          // Blocked while OTHER_PROJECT's thread is running on the same canonical root.
+          const blocked = yield* Effect.flip(
+            service.boardMove({
+              projectId: PROJECT,
+              incrementId: "0002-cross-proj",
+              target: "active",
+            }),
+          );
+          assert.strictEqual(blocked.code, "invalid");
+          assert.strictEqual(cliCalls.length, 0);
+
+          // Once OTHER_PROJECT's run completes, boardMove succeeds via SpecweaveSetup.runCli.
+          yield* sql`
+            UPDATE orchestration_v2_projection_runs
+            SET status = 'completed'
+            WHERE thread_id = ${otherThread}
+          `;
+          const moved = yield* service.boardMove({
+            projectId: PROJECT,
+            incrementId: "0002-cross-proj",
+            target: "active",
+          });
+          assert.strictEqual(moved.status, "active");
+          assert.strictEqual(moved.column, "active");
+          assert.strictEqual(cliCalls.length, 1);
+          assert.deepStrictEqual(cliCalls[0]?.args, ["start", "0002-cross-proj"]);
+        } finally {
+          NodeFS.rmSync(alias, { force: true });
+          NodeFS.rmSync(root, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "boardMove serializes with provider turn start via shared project-board and checkout leases",
+    () =>
+      Effect.gen(function* () {
+        const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "swc-board-lease-"));
+        const incDir = NodePath.join(root, ".specweave", "increments", "0003-lease");
+        const metaPath = NodePath.join(incDir, "metadata.json");
+        try {
+          NodeFS.mkdirSync(incDir, { recursive: true });
+          NodeFS.writeFileSync(
+            metaPath,
+            JSON.stringify({ id: "0003-lease", status: "planned" }, null, 2),
+          );
+          NodeFS.writeFileSync(
+            NodePath.join(incDir, "spec.md"),
+            "# 0003\n\n## Tasks\n\n### T-01 Work\n- AC: AC-01\n",
+          );
+
+          const events: string[] = [];
+          let releaseCli!: () => void;
+          let cliStarted!: () => void;
+          const cliEntered = new Promise<void>((resolve) => {
+            cliStarted = resolve;
+          });
+          const cliGate = new Promise<void>((resolve) => {
+            releaseCli = resolve;
+          });
+
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          const service = yield* ThreadIncrementProgressService.make.pipe(
+            Effect.provideService(ProjectionStore.ProjectionStoreV2, store),
+            Effect.provideService(
+              ProjectStore.ProjectStoreV2,
+              ProjectStore.ProjectStoreV2.of({
+                get: () => Effect.succeedSome({ workspaceRoot: root }),
+              } as never),
+            ),
+            Effect.provideService(
+              SpecweaveSetup,
+              SpecweaveSetup.of({
+                setUp: () => Effect.die("unused"),
+                runCli: () =>
+                  Effect.promise(async () => {
+                    events.push("cli:start");
+                    cliStarted();
+                    await cliGate;
+                    const meta = JSON.parse(NodeFS.readFileSync(metaPath, "utf8")) as Record<
+                      string,
+                      unknown
+                    >;
+                    meta.status = "active";
+                    NodeFS.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
+                    events.push("cli:end");
+                    return { exitCode: 0, stdout: "ok\n", stderr: "" };
+                  }),
+              }),
+            ),
+          );
+
+          // Start a boardMove whose CLI stays in-flight.
+          const moveFiber = yield* Effect.forkChild(
+            service.boardMove({
+              projectId: PROJECT,
+              incrementId: "0003-lease",
+              target: "active",
+            }),
+          );
+          yield* Effect.promise(() => cliEntered);
+
+          // A concurrent provider turn start barrier on the same project/checkout
+          // MUST block until boardMove finishes `specweave` and releases the lease.
+          const turnBarrierFiber = yield* Effect.forkChild(
+            withWorkspaceLease(
+              projectBoardLeaseKey(PROJECT),
+              withWorkspaceLeases(
+                [NodePath.resolve(root), canonicalRootPath(root)],
+                Effect.sync(() => {
+                  events.push("turn:entered");
+                }),
+              ),
+            ),
+          );
+
+          // Give the turn barrier fiber multiple scheduler turns; it must still be blocked.
+          for (let i = 0; i < 5; i += 1) {
+            yield* Effect.yieldNow;
+          }
+          assert.deepStrictEqual(events, ["cli:start"]);
+
+          releaseCli();
+          const moved = yield* Fiber.join(moveFiber);
+          yield* Fiber.join(turnBarrierFiber);
+          assert.strictEqual(moved.status, "active");
+          assert.deepStrictEqual(events, ["cli:start", "cli:end", "turn:entered"]);
+        } finally {
+          NodeFS.rmSync(root, { recursive: true, force: true });
+        }
+      }),
+  );
 });

@@ -1,5 +1,6 @@
 import Foundation
 import os
+import SWCWire
 
 /// Keeps one machine connected: picks a route, gets a ticket, opens the
 /// socket, and reconnects with backoff when it drops.
@@ -73,7 +74,7 @@ public actor MachineConnection {
 
     public init(
       probeStagger: Duration = .milliseconds(300),
-      backoff: Backoff = Backoff(),
+      backoff: Backoff = Backoff(maximum: .seconds(300)),
       approvalRetry: Duration = .seconds(4),
       stableConnection: Duration = .seconds(10),
       socket: RpcSocket.Configuration = RpcSocket.Configuration(),
@@ -287,10 +288,26 @@ public actor MachineConnection {
     return .needsRepair
   }
 
-  /// Posts bytes to a signed URL this machine issued, on the route in use.
-  public func uploadSigned(_ body: Data, contentType: String, relativeURL: String) async throws {
+  /// Use the connected route, just as for the stream that issued this cursor.
+  public func threadHistory(threadId: String, cursor: String) async throws -> ThreadHistoryPage {
     guard status.state == .connected, let route = status.route else { throw TransportError.unreachable("Offline") }
-    try await http.uploadSigned(body, contentType: contentType, relativeURL: relativeURL, at: route.httpBase)
+    let auth: ConnectDevicesCredential
+    if route.issuer == ConnectAuthorizer.issuer {
+      guard let authorizer else { throw TransportError.needsRepair }
+      let (credential, key) = try await authorizer.credential(for: environmentId, at: route, refresh: false)
+      auth = .dpop(token: credential.token, key: key)
+    } else {
+      guard let credential = try credentials.credential(for: route, of: environmentId) else { throw TransportError.needsRepair }
+      auth = .bearer(credential.token)
+    }
+    return try await http.threadHistory(threadId: threadId, cursor: cursor, credential: auth, at: route.httpBase)
+  }
+
+  /// Posts bytes to a signed URL this machine issued, on the route in use.
+  @discardableResult
+  public func uploadSigned(_ body: Data, contentType: String, relativeURL: String) async throws -> Data {
+    guard status.state == .connected, let route = status.route else { throw TransportError.unreachable("Offline") }
+    return try await http.uploadSigned(body, contentType: contentType, relativeURL: relativeURL, at: route.httpBase)
   }
 
   /// A fresh ticket for the device hub, bought on the route in use with that
@@ -481,7 +498,7 @@ public actor MachineConnection {
     return .unreachable(error.redactedDescription)
   }
 
-  /// SpecWithCode Connect is primary. Independently paired direct routes
+  /// Persi Connect is primary. Independently paired direct routes
   /// remain a fallback when Connect cannot reach the machine.
   private func establish(_ gen: Int) async throws -> (RpcSocket, MachineRoute, EnvironmentDescriptorLite, MachineCredential) {
     guard let authorizer, let connectRoute = record.connectRoute else {
@@ -521,6 +538,10 @@ public actor MachineConnection {
     progress.descriptor = descriptor
     setStatus(progress)
 
+    if authorizer.upgradesWithDpop {
+      return try await establishWithDpop(gen, route: route, descriptor: descriptor, authorizer: authorizer)
+    }
+
     // A cached token the machine no longer accepts gets one fresh credential.
     var refresh = false
     while true {
@@ -549,6 +570,43 @@ public actor MachineConnection {
       await socket.start()
       return (socket, route, descriptor, credential)
     }
+  }
+
+  /// Opens `/ws` with `Authorization: DPoP <token>` and a proof for `GET`
+  /// and the socket URL's HTTP form, without a ticket. A refused upgrade
+  /// drops the credential (the authorizer's refresh) and needs repair.
+  private func establishWithDpop(_ gen: Int, route: MachineRoute, descriptor: EnvironmentDescriptorLite, authorizer: any ConnectAuthorizing) async throws -> (RpcSocket, MachineRoute, EnvironmentDescriptorLite, MachineCredential) {
+    let (credential, key) = try await authorizer.credential(for: environmentId, at: route, refresh: false)
+    try check(gen)
+    guard let url = Self.socketURL(wsBase: route.wsBase, ticket: nil, parameters: Self.relayParameters(configuration.clientParameters)),
+          let target = Self.proofTarget(of: url) else {
+      throw TransportError.invalidAddress(route.wsBase.absoluteString)
+    }
+    let proof = try DpopProof.make(key: key, method: "GET", url: target, accessToken: credential.token, now: configuration.now())
+    let connection: any WebSocketConnection
+    do {
+      connection = try await connector.connect(to: url, headers: ["Authorization": "DPoP \(credential.token)", "DPoP": proof])
+    } catch TransportError.upgradeFailed(status: let status?) where status == 401 || status == 403 {
+      try check(gen)
+      _ = try? await authorizer.credential(for: environmentId, at: route, refresh: true)
+      throw TransportError.needsRepair
+    }
+    guard gen == generation else {
+      connection.close()
+      throw CancellationError()
+    }
+    let socket = RpcSocket(connection: connection, configuration: configuration.socket)
+    await socket.start()
+    return (socket, route, descriptor, credential)
+  }
+
+  /// `https://<host>/ws` for `wss://<host>/ws?...`: what a DPoP proof for the upgrade names.
+  static func proofTarget(of socketURL: URL) -> URL? {
+    guard var components = URLComponents(url: socketURL, resolvingAgainstBaseURL: false) else { return nil }
+    components.scheme = components.scheme == "ws" ? "http" : "https"
+    components.query = nil
+    components.fragment = nil
+    return components.url
   }
 
   /// The client parameters with `connectionMethod=relay`.
@@ -687,12 +745,12 @@ public actor MachineConnection {
   }
 
   /// `ws(s)://host/ws?wsTicket=…&orchestrationProtocol=2&…`
-  public static func socketURL(wsBase: URL, ticket: String, parameters: [(String, String)] = defaultClientParameters) -> URL? {
+  public static func socketURL(wsBase: URL, ticket: String?, parameters: [(String, String)] = defaultClientParameters) -> URL? {
     guard var components = URLComponents(url: wsBase, resolvingAgainstBaseURL: false) else { return nil }
     components.path = "/ws"
     components.fragment = nil
     components.percentEncodedQuery = FormQuery.encode(
-      [("wsTicket", ticket), ("orchestrationProtocol", String(EnvironmentDescriptorLite.supportedProtocolVersion))] + parameters
+      (ticket.map { [("wsTicket", $0)] } ?? []) + [("orchestrationProtocol", String(EnvironmentDescriptorLite.supportedProtocolVersion))] + parameters
     )
     return components.url
   }

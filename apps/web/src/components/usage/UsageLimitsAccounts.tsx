@@ -1,3 +1,4 @@
+import { maskedAccountText } from "@specweave-studio/shared/accountIdentity";
 import type { RecentLimitAccount } from "@specweave-studio/shared/usageLimitForecast";
 import {
   formatDuration,
@@ -14,6 +15,7 @@ import { cn } from "../../lib/utils";
 import { AccountHeader } from "./AccountHeader";
 import { usageTone, usageToneTextClass } from "../../studio/usageIndicatorModel";
 import { instanceLabel, limitAccountLabel } from "./usageAccountLabel";
+import { ringGroups } from "./usageRingGroups";
 
 /** `someone@example.com` → `SE`: enough to tell accounts apart, too little to identify one. */
 export function accountInitials(email: string): string {
@@ -56,11 +58,6 @@ export function AccountChip({
 
 const WINDOW_ORDER: Record<string, number> = { session: 0, weekly: 1, monthly: 2, other: 3 };
 
-/** "Session", "Weekly", "Fable": the scoped weekly is named by its model alone. */
-function ringLabel(window: Pick<ServerProviderUsageWindow, "label" | "modelScope">): string {
-  return window.modelScope ?? window.label;
-}
-
 /**
  * One window of one account as a radial meter: the arc is what is left, the
  * track the same hue lighter, so the whole ring reads as one quota. The
@@ -72,6 +69,7 @@ function LimitRing({
   leftPercent,
   color,
   label,
+  spoken = label,
   caption,
   size = 64,
   muted = false,
@@ -79,6 +77,8 @@ function LimitRing({
   readonly leftPercent: number;
   readonly color: string;
   readonly label: string;
+  /** The label with its group, for a reader that cannot see the heading above. */
+  readonly spoken?: string;
   readonly caption: string | null;
   readonly size?: number;
   readonly muted?: boolean;
@@ -104,11 +104,12 @@ function LimitRing({
     <div
       className="flex min-w-0 flex-col items-center gap-1"
       role="img"
-      aria-label={`${label}: ${leftPercent}% left${caption ? `, ${caption}` : ""}`}
+      aria-label={`${spoken}: ${leftPercent}% left${caption ? `, ${caption}` : ""}`}
       data-limit-ring=""
     >
-      <div className="relative" style={{ width: size, height: size }}>
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden>
+      {/* Sized in rem so the percent inside still fits when the text is made larger. */}
+      <div className="relative" style={{ width: `${size / 16}rem`, height: `${size / 16}rem` }}>
+        <svg width="100%" height="100%" viewBox={`0 0 ${size} ${size}`} aria-hidden>
           <circle
             cx={size / 2}
             cy={size / 2}
@@ -143,10 +144,16 @@ function LimitRing({
           {leftPercent}%
         </span>
       </div>
-      <span aria-hidden className="max-w-full truncate text-2xs font-medium text-foreground">
+      <span
+        aria-hidden
+        className="max-w-full text-center text-2xs font-medium text-foreground [overflow-wrap:anywhere]"
+      >
         {label}
       </span>
-      <span aria-hidden className="max-w-full truncate text-2xs text-muted-foreground tabular-nums">
+      <span
+        aria-hidden
+        className="max-w-full text-center text-2xs text-muted-foreground tabular-nums [overflow-wrap:anywhere]"
+      >
         {caption ?? " "}
       </span>
     </div>
@@ -186,7 +193,7 @@ function MachineChips({ account, now }: { readonly account: LimitAccount; readon
       {machines.map((machine) => (
         <span
           key={machine}
-          className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 text-2xs text-foreground"
+          className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 text-2xs text-foreground"
         >
           <span
             aria-hidden
@@ -195,7 +202,7 @@ function MachineChips({ account, now }: { readonly account: LimitAccount; readon
               account.offline ? "bg-muted-foreground/50" : "bg-success",
             )}
           />
-          <span className="truncate">{machine}</span>
+          <span className="min-w-0 [overflow-wrap:break-word]">{machine}</span>
           {account.offline ? (
             <span className="shrink-0 text-muted-foreground">
               offline
@@ -207,6 +214,10 @@ function MachineChips({ account, now }: { readonly account: LimitAccount; readon
     </div>
   );
 }
+
+/** Under a card whose provider does not say which account is signed in. */
+export const UNNAMED_ACCOUNT_NOTE =
+  "The provider does not say which account this is, so it is shown for this machine alone.";
 
 /**
  * One subscription: who it is, where it is signed in, and a ring per window
@@ -234,13 +245,17 @@ function AccountCard({
       className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/70 bg-card p-4 shadow-xs/5 motion-safe:animate-[usage-card-in_420ms_ease-out_both]"
       style={{ animationDelay: `${Math.min(index, 6) * 50}ms` } as CSSProperties}
     >
-      <header className="flex min-w-0 items-center gap-2.5">
-        <div className="min-w-0 flex-1 select-text">
+      <header className="flex min-w-0 flex-wrap items-start gap-2.5">
+        <div className="min-w-0 flex-[1_1_12rem] select-text">
           <AccountHeader
+            layout="stack"
             driver={account.driver}
-            label={instanceLabel(account)}
+            openModelPreset={account.openModelPreset ?? null}
+            label={account.displayName ?? instanceLabel(account)}
+            maskNumber={account.maskNumber}
             plan={account.plan}
-            email={account.email}
+            // A provider with no email may still name the account (a GitHub login).
+            email={account.email ?? account.login}
             subscription={account.plan !== undefined || account.email !== undefined}
             size="md"
           />
@@ -256,25 +271,49 @@ function AccountCard({
         ) : null}
       </header>
       <MachineChips account={account} now={now} />
-      <div
-        className="grid gap-2"
-        style={{ gridTemplateColumns: `repeat(${Math.max(1, windows.length)}, minmax(0, 1fr))` }}
-      >
-        {windows.map((window) => {
-          const at = resetAt(window);
-          const passed = at !== null && at <= now;
-          return (
-            <LimitRing
-              key={`${window.kind}:${window.id}`}
-              leftPercent={passed ? 100 : remainingPercent(window)}
-              color={color}
-              label={ringLabel(window)}
-              caption={resetCaption(at, now)}
-              muted={account.offline && !passed}
-            />
-          );
-        })}
-      </div>
+      {account.unidentified ? (
+        <p className="text-2xs text-muted-foreground" data-limit-account-unnamed="">
+          {UNNAMED_ACCOUNT_NOTE}
+        </p>
+      ) : null}
+      {ringGroups(windows).map((group) => (
+        <div
+          key={group.scope ?? ""}
+          className="flex min-w-0 flex-col gap-1.5"
+          role={group.scope ? "group" : undefined}
+          aria-label={group.scope ?? undefined}
+          data-limit-ring-group={group.scope ?? ""}
+        >
+          {group.scope ? (
+            <span className="text-2xs font-medium text-muted-foreground [overflow-wrap:anywhere]">
+              {group.scope}
+            </span>
+          ) : null}
+          <div
+            className="grid gap-2"
+            style={{
+              gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr))`,
+            }}
+          >
+            {group.rings.map(({ window, label: ring }) => {
+              const at = resetAt(window);
+              const passed = at !== null && at <= now;
+              return (
+                <LimitRing
+                  key={`${window.kind}:${window.id}`}
+                  leftPercent={passed ? 100 : remainingPercent(window)}
+                  color={color}
+                  label={ring}
+                  // Read aloud with its group: "Gemini Models, Weekly: 40% left".
+                  spoken={group.scope ? `${group.scope}, ${ring}` : ring}
+                  caption={resetCaption(at, now)}
+                  muted={account.offline && !passed}
+                />
+              );
+            })}
+          </div>
+        </div>
+      ))}
     </article>
   );
 }
@@ -306,14 +345,14 @@ function UnreportedCard({ entry }: { readonly entry: UnreportedLimitAccount }) {
           <Icon className="size-3.5" aria-hidden />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate text-sm font-medium text-foreground">{copy.title}</span>
-          <span className="truncate text-xs text-muted-foreground">
-            {[entry.email, entry.plan].filter(Boolean).join(" · ")}
+          <span className="text-sm font-medium text-foreground">{copy.title}</span>
+          <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {[maskedAccountText(entry.email), entry.plan].filter(Boolean).join(" · ")}
           </span>
         </div>
       </header>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 text-2xs text-foreground">
+        <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 rounded-xl border border-border/70 bg-muted/40 px-2 py-0.5 text-2xs text-foreground">
           <span
             aria-hidden
             className={cn(
@@ -321,7 +360,7 @@ function UnreportedCard({ entry }: { readonly entry: UnreportedLimitAccount }) {
               entry.offline ? "bg-muted-foreground/50" : "bg-warning",
             )}
           />
-          <span className="truncate">{entry.environmentLabel}</span>
+          <span className="min-w-0 [overflow-wrap:break-word]">{entry.environmentLabel}</span>
           {entry.offline ? <span className="text-muted-foreground">offline</span> : null}
         </span>
       </div>
@@ -340,15 +379,15 @@ function RecentCard({ entry, now }: { readonly entry: RecentLimitAccount; readon
   );
   return (
     <article
-      aria-label={`${entry.email}: not reported now`}
+      aria-label={`${maskedAccountText(entry.email) ?? "An account"}: not reported now`}
       data-limit-recent=""
       className="flex min-w-0 flex-col gap-3 rounded-xl border border-dashed border-border p-4 opacity-90 motion-safe:animate-[usage-card-in_420ms_ease-out_both]"
     >
       <header className="flex min-w-0 items-start gap-2.5">
         <AccountChip email={entry.email} className="mt-0.5 size-6 text-2xs opacity-70" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate text-sm font-medium text-foreground select-text">
-            {entry.email}
+          <span className="text-sm font-medium text-foreground select-text [overflow-wrap:anywhere]">
+            {maskedAccountText(entry.email)}
           </span>
           <span className="inline-flex min-w-0 items-start gap-1 text-xs text-muted-foreground">
             <HistoryIcon className="mt-0.5 size-3 shrink-0" aria-hidden />
@@ -359,7 +398,7 @@ function RecentCard({ entry, now }: { readonly entry: RecentLimitAccount; readon
       {windows.length > 0 ? (
         <div
           className="grid gap-2"
-          style={{ gridTemplateColumns: `repeat(${windows.length}, minmax(0, 1fr))` }}
+          style={{ gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr))` }}
         >
           {windows.map((window) => {
             const passed = window.resetsAt !== null && window.resetsAt <= now;
@@ -407,7 +446,10 @@ export function AccountCards({
   const accounts = pool?.accounts ?? [];
   if (accounts.length + unreported.length + recent.length === 0) return null;
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3" data-limit-accounts="">
+    <div
+      className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3"
+      data-limit-accounts=""
+    >
       {accounts.map((account, index) => (
         <AccountCard key={account.key} account={account} color={color} now={now} index={index} />
       ))}
@@ -421,20 +463,35 @@ export function AccountCards({
   );
 }
 
-/** "3 accounts on 2 machines", the census a provider heading carries. */
+/**
+ * "3 accounts pooled · 2 machines", the census a provider heading carries. A
+ * sign-in whose provider names no account is not counted as one: five machines
+ * on one such provider may be one account or five, and the heading says so.
+ */
 export function accountCensus(
   pool: LimitPool | null,
   unreported: readonly UnreportedLimitAccount[],
 ): string | null {
-  const accounts = pool?.accounts.length ?? 0;
+  const all = pool?.accounts ?? [];
+  const unnamed = all.filter((account) => account.unidentified).length;
+  const accounts = all.length - unnamed;
   const machines = new Set([
-    ...(pool?.accounts ?? []).flatMap((account) =>
-      account.environments.map((environment) => environment.label),
-    ),
+    ...all.flatMap((account) => account.environments.map((environment) => environment.label)),
     ...unreported.map((entry) => entry.environmentLabel),
   ]);
-  if (accounts === 0 && unreported.length === 0) return null;
-  const counted = `${accounts} ${accounts === 1 ? "account" : "accounts"} pooled`;
+  if (all.length === 0 && unreported.length === 0) return null;
+  const counted = [
+    accounts === 1
+      ? "1 account"
+      : accounts > 1 || unnamed === 0
+        ? `${accounts} accounts pooled`
+        : null,
+    unnamed === 0
+      ? null
+      : `${unnamed} ${unnamed === 1 ? "sign-in" : "sign-ins"} with no account named`,
+  ]
+    .filter((part) => part !== null)
+    .join(", ");
   return machines.size > 0
     ? `${counted} · ${machines.size} ${machines.size === 1 ? "machine" : "machines"}`
     : counted;

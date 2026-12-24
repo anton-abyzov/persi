@@ -2,10 +2,10 @@
  * What one machine's measured usage delivered (1456): API-equivalent cost per
  * SpecWeave increment, with the tasks done, merges and closures in the range,
  * and the cost that belongs to no increment (coordinators, other threads and
- * sessions run outside SpecWithCode).
+ * sessions run outside Persi).
  *
  * Costs use the Cost tab's basis: transcript records mapped from native session
- * to thread, plus the turns SpecWithCode recorded for drivers without
+ * to thread, plus the turns Persi recorded for drivers without
  * transcripts, priced with the same table and overrides. The parts add up to
  * `measured`. A thread counts toward one increment, resolved as of now.
  *
@@ -65,6 +65,13 @@ export const UsageDeliveredModelCost = Schema.Struct({
   /** Set when the records came from a transcript provider. */
   provider: Schema.NullOr(UsageProviderKind),
   model: TrimmedNonEmptyString,
+  /**
+   * For an ACP Registry turn, the instance's name and registry icon, so a
+   * client counts it under the agent it is (GitHub Copilot, Gemini CLI)
+   * rather than one "ACP Registry" (1571). Absent from older machines.
+   */
+  instanceName: Schema.optionalKey(TrimmedNonEmptyString),
+  instanceIconUrl: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type UsageDeliveredModelCost = typeof UsageDeliveredModelCost.Type;
 
@@ -110,6 +117,8 @@ export const UsageDeliveredIncrement = Schema.Struct({
   /** Largest first, at most {@link USAGE_DELIVERED_THREADS_PER_INCREMENT}. */
   threads: Schema.Array(UsageDeliveredThread),
   threadCount: NonNegativeInt,
+  /** One set of byModel indexes per thread beyond the named detail cap. Older servers omit it. */
+  omittedThreadModels: Schema.optionalKey(Schema.Array(Schema.Array(NonNegativeInt))),
 });
 export type UsageDeliveredIncrement = typeof UsageDeliveredIncrement.Type;
 

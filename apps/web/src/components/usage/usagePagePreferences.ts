@@ -5,7 +5,7 @@ import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalSt
 const STORAGE_KEY = "studio:usage-page-preferences:v1";
 const UsageDaySchema = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u));
 const UsagePagePreferencesSchema = Schema.Struct({
-  metric: Schema.Literals(["cost", "tokens", "limits", "machines", "delivered"]),
+  metric: Schema.Literals(["cost", "tokens", "limits", "accounts", "machines", "delivered"]),
   /** The preset, and the fallback when a saved custom range no longer applies. */
   windowDays: Schema.Literals([1, 7, 30, 90]),
   /** A custom range (1456); absent for presets and from older saves. */

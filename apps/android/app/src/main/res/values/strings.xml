@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">SpecWithCode</string>
+    <string name="app_name">Persi</string>
+    <!-- Launcher shortcuts, the Android side of the iPhone's App Shortcuts. -->
+    <string name="shortcut_talk_short">Talk to Persi</string>
+    <string name="shortcut_talk_long">Talk to Persi and hear the answer</string>
+    <string name="shortcut_needs_short">What needs me</string>
+    <string name="shortcut_needs_long">Ask Persi what needs you</string>
+    <string name="shortcut_disabled">Open Persi once, then try again</string>
 </resources>

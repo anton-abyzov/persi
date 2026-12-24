@@ -31,16 +31,19 @@ struct OverviewSpeechTests {
     #expect(ProjectOverviewView.spoken(row, now: now) == "Working, for 2 minutes, 3 of 5 tasks done, Office Mac online")
   }
 
-  @Test func idleRowKeepsItsPreviewInTheLabel() {
+  /// A row on an unreachable machine says Unknown, as its group does.
+  @Test func quietRowKeepsItsPreviewInTheLabel() {
     let row = thread("Docs", activity: .idle, preview: "Merged the docs PR", unread: true, machine: "Travel laptop", online: false)
     #expect(ProjectOverviewView.spokenLabel(row) == "Docs, Merged the docs PR")
-    #expect(ProjectOverviewView.spoken(row, now: now) == "Idle, Unread, Travel laptop offline")
+    #expect(ProjectOverviewView.spoken(row, now: now) == "Unknown, Unread, Travel laptop offline")
   }
 
   @Test func rowWithoutPreviewSaysWhenItChanged() {
-    let row = thread("Dedupe", activity: .idle, updated: 3 * 3_600, pinned: true)
+    var row = thread("Dedupe", activity: .idle, updated: 3 * 3_600, pinned: true)
     #expect(ProjectOverviewView.spokenLabel(row) == "Dedupe")
-    #expect(ProjectOverviewView.spoken(row, now: now) == "Idle, updated 3 hours ago, Pinned, Office Mac online")
+    #expect(ProjectOverviewView.spoken(row, now: now) == "Planned, updated 3 hours ago, Pinned, Office Mac online")
+    row.isDone = true
+    #expect(ProjectOverviewView.spoken(row, now: now) == "Finished, updated 3 hours ago, Pinned, Office Mac online")
   }
 
   @Test func noLabelUsesAbbreviations() {
@@ -101,7 +104,7 @@ struct ScreenModelRuleTests {
     let (model, engine) = make()
     engine.removeMachine(id: "env-studio-mac")
     #expect(model.aide == nil)
-    // The travel laptop is offline and may hold Percy.
+    // The travel laptop is offline and may hold Persi.
     #expect(!model.allMachinesLoaded)
     await #expect(throws: (any Error).self) { try await engine.setupAide() }
     #expect(model.aide == nil)

@@ -1,3 +1,4 @@
+import { maskedAccountText } from "@specweave-studio/shared/accountIdentity";
 /**
  * Subscription usage beyond the model picker's own band: every machine with what
  * is signed in there, the coordinator's account in full, and the pooled summary
@@ -72,7 +73,7 @@ function WindowRow({ window, now }: { window: UsageIndicatorWindow; now: number 
 
 function accountName(account: LimitAccount): string {
   return (
-    account.displayName ??
+    maskedAccountText(account.displayName) ??
     account.environments[0]?.label ??
     account.sourceLabel ??
     driverLabel(account.driver)
@@ -94,6 +95,7 @@ function ProviderSection({
     <section className="sws-usage-provider" aria-label={`${label} usage`}>
       <header>
         <ProviderInstanceIcon
+          openModelPreset={null}
           driverKind={provider.driver}
           displayName={label}
           showBadge={false}

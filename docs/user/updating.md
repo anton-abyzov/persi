@@ -1,4 +1,4 @@
-# Updating SpecWithCode
+# Updating Persi
 
 The app you use and the server running your agents can be on different machines.
 When a server is behind your web or desktop app, an update notice appears in the
@@ -10,7 +10,7 @@ notice.
 Server updates restart the connection and can interrupt active agents and
 terminal commands. Saved threads, settings, and project files remain.
 
-**Settings → General → Continue threads after restarts** is on by default.
+**Settings → Machines → Updates → Continue threads after restarts** is on by default.
 It resumes supported active threads after an update, crash, or machine
 restart. A thread that had ended its turn while a background command, subagent
 or Workflow was still running is continued too: that work stops with the
@@ -22,7 +22,7 @@ A thread you stopped, settled or archived, a paused project and a loss older
 than 24 hours are left alone. Changes are saved to connected environments that support this setting;
 update older servers first. If a supported environment was offline or has a
 different value, use **Apply to all** in Settings after it connects.
-SpecWithCode must start again on that machine;
+Persi must start again on that machine;
 the setting does not enable automatic startup. Terminal commands may still be
 interrupted, and threads without saved provider resume state need a new message.
 If you previously enabled continuation for updates, enable this setting once
@@ -45,9 +45,9 @@ Nothing asks you about it.
 An open question or approval does not hold an update back, with the setting on or off. It
 is closed after about 2 minutes and asked again after the restart.
 
-Turn the setting on per machine, on that machine's update card in **Settings → General**
+Turn the setting on per machine, on that machine's update card in **Settings → Machines → Updates**
 (this machine) or **Settings → Machines** (any machine you are connected to). Each machine
-keeps its own value. A machine on a SpecWithCode version older than the setting shows the
+keeps its own value. A machine on a Persi version older than the setting shows the
 switch locked and asks you to update that machine first; until then its updates pause
 running work after their wait, as they did before. With it on:
 
@@ -65,8 +65,42 @@ either way. A fleet update that asks a machine to stop its work for the update i
 by a machine that has the setting off, and that machine is reported as left for later.
 
 Updates from the previous orchestration system preserve conversation transcripts but cannot carry
-every kind of runtime history forward. Read [Threads from older SpecWithCode versions](./thread-migration.md)
+every kind of runtime history forward. Read [Threads from older Persi versions](./thread-migration.md)
 before continuing an important older thread.
+
+## Get pre-releases early
+
+Each new Persi version is published first as a pre-release. Once its Mac files are checked,
+usually within a few minutes, it becomes the regular release that everyone gets. Windows and Linux
+get it when their own files are added, usually 20 to 60 minutes after that. By default your
+machines wait for the regular release.
+
+To get new versions as soon as they are published, turn on **Include pre-releases** on a
+machine's card in **Settings → Machines → Updates**. Search Settings for "pre-release" or "beta"
+to find it. Each machine keeps its own value in its Persi settings, and the app follows the switch
+of the Persi service it is connected to on the same computer. You can set it for another machine
+you are connected to if you may change its settings. A machine on an older Persi version shows the
+switch locked until you update it.
+
+What to expect with it on:
+
+- Pre-releases arrive earlier and may be unstable or incomplete on some platforms.
+- A Mac, and `specweave-studio update` on a Mac or Linux, can get a new version right away,
+  usually only a few minutes before it becomes the regular release. Windows and Linux apps
+  rarely gain anything: their files arrive after the version is already the regular release.
+- A version held back because of a problem is never installed, with the switch on or off. The
+  next regular release replaces any pre-release.
+- The card says when the machine runs a pre-release, and when the update it found is one.
+- On a Linux or Windows service, nothing updates by itself. The setting changes what
+  `specweave-studio update` and **Update server** from another machine will install.
+
+To go back, turn the switch off. Nothing installs an older version: a pre-release you already
+installed stays until a newer regular release comes out, and a pre-release the app downloaded but
+did not install is dropped. One exception: on a Mac, a pre-release the app had already prepared
+to install when you quit cannot be taken back, so it still installs the next time you quit Persi.
+Its card says it is a pre-release, and your next update after it is the first regular release
+above it. A machine with the switch off also refuses an **Update server** to a pre-release sent
+from another machine.
 
 ## When versions don't match
 
@@ -74,7 +108,7 @@ A client and server must speak the same orchestration protocol. If they do not, 
 refused rather than running half-upgraded:
 
 - An app newer than the server is blocked before connecting, with a notice telling you to update
-  SpecWithCode on the machine named in the notice.
+  Persi on the machine named in the notice.
 - A server newer than your app refuses the connection with an update message.
 
 Update the side the notice names, then reconnect.
@@ -89,13 +123,13 @@ The offered action depends on how the server runs:
 | **Update the desktop app** | Update the desktop app on the machine running the server, then reopen it if needed.                                                                                                             |
 | **Copy update steps**      | The server cannot update itself. Follow the copied steps on the named host, then start the server again with your usual options.                                                                |
 
-If the server was installed from npm (`npm i -g specwithcode`), update it with
-`npm i -g specwithcode@<version>` and then `specwithcode service install`, which
-re-pins the service to the new package. The CLI's own `specwithcode update` is off
+If the server was installed from npm (`npm i -g persi`), update it with
+`npm i -g persi@<version>` and then `persi service install`, which
+re-pins the service to the new package. The CLI's own `persi update` is off
 unless `STUDIO_ENABLE_SELF_UPDATE=true` is set. For other installs, on the named host, use the path that matches how
 the server was installed:
 
-- **Desktop app on that machine:** open **Settings → About**. The **SpecWithCode service**
+- **Desktop app on that machine:** open **Settings → Machines → Updates**. The **Persi service**
   row offers **Check now** or **Install now**.
 - **Service installed without the desktop app:** its update agent, when installed, applies
   reviewed releases on its own. [Updates](../studio/updates.md) covers the agent and
@@ -122,7 +156,7 @@ offer a manual update command are not included.
 
 ## Mobile updates
 
-To update an environment from your phone, open **Settings → Environments** and
+To update an environment from your phone, open the mobile app's **Settings → Environments** and
 select it. **Check for updates** finds the latest release on that environment's
 current release channel. Keep the app open while the environment updates and
 reconnects. Hosts that cannot update remotely show instructions for updating on
@@ -131,7 +165,7 @@ the machine instead.
 The same page lets you refresh provider status and update supported providers.
 These controls require a connected environment and permission to operate it.
 Provider update checks and restart continuation preferences are in
-**Settings → Maintenance**. If provider update checks are disabled, enable them
+**Settings → Maintenance** in the mobile app. If provider update checks are disabled, enable them
 there before refreshing to find newer versions.
 
 The phone app updates through the App Store and Google Play. A build you make

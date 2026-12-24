@@ -1,8 +1,24 @@
 import {
+  copilotHome,
+  isCopilotStart,
+  readCopilotFailures,
+  readCopilotSessionSignInFailures,
+  updateCopilotFailures,
+  withDisabledMcpServers,
+} from "../../provider/acp/CopilotMcpSignInGuard.ts";
+import {
   normalizeDevinSessionUpdate,
   normalizeDevinToolCall,
   extractDevinSubagentUpdate,
+  devinAnswerablePermissionOptions,
 } from "./DevinAcp.ts";
+import {
+  geminiInvalidKeyMessage,
+  isGeminiInvalidKeyMessage,
+  readGeminiAuthSource,
+} from "../../provider/acp/GeminiAuthSource.ts";
+import { geminiWorkspaceTrust } from "../../provider/acp/GeminiWorkspaceTrust.ts";
+import { ensureGeminiMultimodalToolUseForSpawn } from "../../provider/acp/GeminiMultimodalToolUse.ts";
 import {
   AcpRegistrySettings,
   defaultInstanceIdForDriver,
@@ -13,8 +29,9 @@ import {
 import { HostProcessEnvironment } from "@specweave-studio/shared/hostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@specweave-studio/shared/nodeRuntime";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous error mapper checks whether a spawn ENOENT came from a missing cwd.
-import { existsSync } from "node:fs";
+import * as NodeFS from "node:fs";
 
+import * as Clock from "effect/Clock";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -44,7 +61,26 @@ import { makeAcpNativeLoggerFactory } from "../../provider/acp/AcpNativeLogging.
 import * as ProviderEventLoggers from "../../provider/ProviderEventLoggers.ts";
 import { isCommandMissingCause } from "../../provider/providerSnapshot.ts";
 import { mergeProviderInstanceEnvironment } from "../../provider/ProviderInstanceEnvironment.ts";
+import { withCopilotPersonalSkillDirsFor } from "../../provider/acp/CopilotPersonalSkillDirs.ts";
+import { isSignedOut, signedOutMessage } from "../../provider/acp/AcpSignedOutRecord.ts";
+import {
+  COPILOT_USAGE_AGENT_ID,
+  readCopilotConfigUser,
+  resolveCopilotHome,
+} from "../../provider/copilotUsageLimits.ts";
+import {
+  COPILOT_TOKEN_VARIABLE,
+  copilotAccountSpawnEnvironment,
+} from "../../provider/acp/CopilotAccountPin.ts";
 import * as IdAllocator from "../IdAllocator.ts";
+import {
+  providerAccountRefusal,
+  providerAccountRefusalMessage,
+} from "../../provider/providerAccountRefusal.ts";
+import {
+  ProviderAdapterOpenSessionError,
+  type ProviderAdapterV2Shape,
+} from "../ProviderAdapter.ts";
 import { makeProviderFailure } from "../ProviderFailure.ts";
 import {
   ProviderAdapterDriverCreateError,
@@ -135,12 +171,24 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterV2ExtensionC
 }
 // ─── End per-agent exceptions (Devin's gates are marked in makeAcpRegistryAdapterV2) ───
 
-export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
+export function acpRegistryPromptFailure(
+  agentId: string,
+  cause: unknown,
+  environment?: Readonly<Record<string, string | undefined>>,
+) {
+  const refusal = providerAccountRefusal(cause, agentId);
+  if (refusal) return makeProviderFailure({ cause, refusal, class: "provider_error" });
   return makeProviderFailure({
     cause,
     ...(isAcpRequestError(cause)
       ? {
-          message: cause.errorMessage,
+          // Gemini's bare "API key not valid" names neither the key nor the fix.
+          message:
+            agentId === "gemini" &&
+            environment !== undefined &&
+            isGeminiInvalidKeyMessage(cause.errorMessage)
+              ? geminiInvalidKeyMessage(readGeminiAuthSource(environment))
+              : cause.errorMessage,
           code: String(cause.code),
           class:
             // Per-agent exception: see the note above registerMistralVibeAcpExtensions.
@@ -211,7 +259,7 @@ function acpRegistryMissingCommand(
   cwd: string | undefined,
 ): EffectAcpErrors.AcpError {
   if (!isAcpSpawnError(error) || !isCommandMissingCause(error.cause)) return error;
-  if (cwd !== undefined && !existsSync(cwd)) return error;
+  if (cwd !== undefined && !NodeFS.existsSync(cwd)) return error;
   return new EffectAcpErrors.AcpSpawnError({
     ...(error.command === undefined ? {} : { command: error.command }),
     cause: new ProviderSetupError({
@@ -227,6 +275,73 @@ function acpRegistryMissingCommand(
   });
 }
 
+/**
+ * The spawn with the pinned GitHub account's token for a Copilot CLI that has
+ * no sign-in of its own (see CopilotAccountPin). The session environment
+ * inherits the server's when the spawn asks for that, so both are read.
+ */
+const pinCopilotAccount = (
+  options: AcpRegistryAdapterV2Options,
+  spawn: AcpSessionRuntime.AcpSpawnInput,
+): Effect.Effect<AcpSessionRuntime.AcpSpawnInput, EffectAcpErrors.AcpSpawnError> =>
+  Effect.gen(function* () {
+    const environment: NodeJS.ProcessEnv = {
+      ...(spawn.extendEnv === false ? {} : options.environment),
+      ...spawn.env,
+    };
+    const usageInput = { instanceEnvironment: {}, processEnvironment: environment };
+    const copilotHome = resolveCopilotHome(usageInput, yield* Path.Path);
+    const configLogin = (yield* readCopilotConfigUser(usageInput))?.login;
+    const pinned = yield* copilotAccountSpawnEnvironment({
+      key: { stateDir: options.serverConfig.stateDir, instanceId: options.instanceId, copilotHome },
+      environment,
+      configLogin,
+    });
+    const token = pinned[COPILOT_TOKEN_VARIABLE];
+    return token === undefined || token === environment[COPILOT_TOKEN_VARIABLE]
+      ? spawn
+      : { ...spawn, env: { ...spawn.env, [COPILOT_TOKEN_VARIABLE]: token } };
+  }).pipe(
+    Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+    Effect.provide(Path.layer),
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, options.childProcessSpawner),
+    // Only the person can fix a missing account, so the run settles at once.
+    Effect.mapError(
+      (cause) =>
+        new EffectAcpErrors.AcpSpawnError({
+          command: spawn.command,
+          cause: new ProviderSetupError({
+            instanceId: options.instanceId,
+            operation: "session",
+            detail: cause.message,
+            unavailable: { reason: "signed_out" },
+          }),
+        }),
+    ),
+  );
+
+export function trackCopilotSessions<
+  T extends Pick<
+    AcpSessionRuntime.AcpSessionRuntime["Service"],
+    "start" | "loadSession" | "resumeSession" | "forkSession"
+  >,
+>(runtime: T, ids: Set<string>) {
+  const remember = (activation: ReturnType<typeof runtime.start>) =>
+    Effect.tap(activation, (result) =>
+      Effect.sync(() => {
+        ids.add(result.sessionId);
+      }),
+    );
+  type Activation = Parameters<typeof runtime.loadSession>;
+  return {
+    ...runtime,
+    start: () => runtime.start().pipe(remember),
+    loadSession: (...args: Activation) => runtime.loadSession(...args).pipe(remember),
+    resumeSession: (...args: Activation) => runtime.resumeSession(...args).pipe(remember),
+    forkSession: (...args: Activation) => runtime.forkSession(...args).pipe(remember),
+  };
+}
+
 function makeAcpRegistryRuntime(options: AcpRegistryAdapterV2Options) {
   return (
     input: AcpAdapterV2RuntimeInput,
@@ -237,6 +352,24 @@ function makeAcpRegistryRuntime(options: AcpRegistryAdapterV2Options) {
   > =>
     Effect.gen(function* () {
       const { processEnvironment, agentEnvironment, modelSelection, ...runtimeInput } = input;
+      // A sign-out in the app holds even while shared credentials still work.
+      const signedOut = yield* isSignedOut({
+        cacheDir: options.serverConfig.providerStatusCacheDir,
+        instanceId: options.instanceId,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+        Effect.provide(Path.layer),
+      );
+      if (signedOut)
+        return yield* new EffectAcpErrors.AcpSpawnError({
+          command: options.settings.agentId || ACP_REGISTRY_PROVIDER,
+          cause: new ProviderSetupError({
+            instanceId: options.instanceId,
+            operation: "session",
+            detail: signedOutMessage("this machine"),
+            unavailable: { reason: "signed_out" },
+          }),
+        });
       const resolved = yield* options.resolver
         .resolve(options.settings, input.cwd, options.environment)
         .pipe(
@@ -255,24 +388,92 @@ function makeAcpRegistryRuntime(options: AcpRegistryAdapterV2Options) {
         ...(input.resumeSessionId === undefined ? {} : { resumeSessionId: input.resumeSessionId }),
         spawner: options.childProcessSpawner,
       });
-      const spawn = startupModel?.spawn ?? resolved.spawn;
+      const resolvedSpawn = startupModel?.spawn ?? resolved.spawn;
+      const sessionSpawn =
+        processEnvironment === undefined && agentEnvironment === undefined
+          ? resolvedSpawn
+          : {
+              ...resolvedSpawn,
+              env: { ...resolvedSpawn.env, ...processEnvironment, ...agentEnvironment },
+            };
+      // Per-agent exception, next to the startup model above: a Copilot CLI
+      // without its own sign-in keeps the account it was pinned to. The pin is
+      // read before the app's GitHub token is added, which is for git and gh.
+      const pinnedSpawn =
+        options.settings.agentId === COPILOT_USAGE_AGENT_ID
+          ? yield* pinCopilotAccount(options, sessionSpawn)
+          : sessionSpawn;
+      // Per-agent exception: Gemini CLI reads its settings once at startup,
+      // and without a model definition it sends an image a tool read in a
+      // form Vertex AI rejects for the Gemini 4 models (see
+      // GeminiMultimodalToolUse). Never fails the spawn.
+      // A local install is Gemini CLI when its command is named gemini.
+      const agentId =
+        options.settings.source === "local"
+          ? /^gemini(?:\.(?:exe|cmd|bat))?$/iu.test(
+              options.settings.commandPath.split(/[\\/]/u).pop() ?? "",
+            )
+            ? "gemini"
+            : undefined
+          : options.settings.agentId;
+      yield* ensureGeminiMultimodalToolUseForSpawn({
+        agentId,
+        spawn: pinnedSpawn,
+        environment: options.environment,
+        model: modelSelection?.model,
+        authMethodId: options.settings.authMethodId,
+        fileSystem: options.fileSystem,
+      });
+      // GitHub access is resolved per spawn, so a copy or removal reaches the next session.
+      // Copilot also reads GH_TOKEN for model sign-in. Its checkout login belongs
+      // only in terminal/create, never in the agent's authentication environment.
+      const guarded = isCopilotStart(options.settings, resolved);
+      const repositoryToken = guarded ? undefined : input.runtimePolicy.repositoryGitHub?.token;
+      let spawn =
+        pinnedSpawn === resolvedSpawn && !hasGitHubSpawnToken() && !repositoryToken
+          ? resolvedSpawn
+          : {
+              ...pinnedSpawn,
+              env: withGitHubSpawnEnvironment({ ...pinnedSpawn.env }, repositoryToken),
+            };
+      // Gemini skips MCP discovery in untrusted folders. Only the chat
+      // process in the owner's actual project root gets implicit trust.
+      if (
+        agentId === "gemini" &&
+        input.runtimePolicy.userProjectRoot === input.cwd &&
+        (spawn.cwd ?? input.cwd) === input.cwd &&
+        (yield* geminiWorkspaceTrust(options.fileSystem, input.cwd, {
+          ...options.environment,
+          ...spawn.env,
+        })) === "unset"
+      ) {
+        spawn = { ...spawn, env: { ...spawn.env, GEMINI_CLI_TRUST_WORKSPACE: "true" } };
+      }
+      const sessionIds = new Set<string>();
+      if (guarded) {
+        const home = copilotHome({ ...options.environment, ...spawn.env }, spawn.cwd ?? input.cwd);
+        const stateDir = options.serverConfig.stateDir;
+        const failures = yield* Effect.tryPromise({
+          try: () => readCopilotFailures(stateDir, home),
+          catch: (cause) => new EffectAcpErrors.AcpSpawnError({ command: spawn.command, cause }),
+        });
+        spawn = withDisabledMcpServers(spawn, Object.keys(failures));
+        const since = yield* Clock.currentTimeMillis;
+        // Registered before the child scope so its process has closed and flushed the log.
+        yield* Effect.addFinalizer(() =>
+          Effect.promise(async () => {
+            if (!sessionIds.size) return;
+            const rows = await readCopilotSessionSignInFailures(home, [...sessionIds], since);
+            for (const [name, row] of Object.entries(rows))
+              rows[name] = { ...row, instanceId: options.instanceId };
+            if (Object.keys(rows).length) await updateCopilotFailures(stateDir, home, rows);
+          }).pipe(Effect.catchCause(Effect.logWarning)),
+        );
+      }
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
-          // GitHub access is resolved per spawn, so a copy or removal reaches the next session.
-          spawn:
-            processEnvironment === undefined &&
-            agentEnvironment === undefined &&
-            !hasGitHubSpawnToken()
-              ? spawn
-              : {
-                  ...spawn,
-                  env: withGitHubSpawnEnvironment({
-                    ...spawn.env,
-                    ...processEnvironment,
-                    ...agentEnvironment,
-                  }),
-                },
+          spawn,
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
         }).pipe(
           Layer.provide(
@@ -287,7 +488,8 @@ function makeAcpRegistryRuntime(options: AcpRegistryAdapterV2Options) {
       const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(context),
       );
-      return startupModel?.acknowledge(runtime) ?? runtime;
+      const tracked = guarded ? trackCopilotSessions(runtime, sessionIds) : runtime;
+      return startupModel?.acknowledge(tracked) ?? tracked;
     });
 }
 
@@ -309,19 +511,23 @@ export function specweaveToolForAcpAgent(registryAgentId: string): string {
     : "";
 }
 
-export function makeAcpRegistryAdapterV2(options: AcpRegistryAdapterV2Options) {
+export function makeAcpRegistryAdapterV2(
+  options: AcpRegistryAdapterV2Options,
+): ProviderAdapterV2Shape {
   const runtimeCoordinator = options.runtimeCoordinator;
   const registryAgentId = options.settings.source === "local" ? "" : options.settings.agentId;
   const startupKey =
     options.settings.source === "local" ? `local:${options.instanceId}` : registryAgentId;
-  const isDevin = registryAgentId === "devin";
-  // Local installs launch the `copilot` binary directly with no registry id.
-  const isCopilot =
-    registryAgentId === GITHUB_COPILOT_AGENT_ID ||
-    (options.settings.source === "local" &&
-      /^copilot(?:\.(?:exe|cmd|bat))?$/iu.test(
-        options.settings.commandPath.split(/[\\/]/u).pop() ?? "",
-      ));
+  // Local installs launch the agent's binary directly with no registry id.
+  const localCommandName =
+    options.settings.source === "local"
+      ? (options.settings.commandPath.split(/[\\/]/u).pop() ?? "")
+      : undefined;
+  const isLocalCommand = (name: string) =>
+    localCommandName !== undefined &&
+    new RegExp(`^${name}(?:\\.(?:exe|cmd|bat))?$`, "iu").test(localCommandName);
+  const isDevin = registryAgentId === "devin" || isLocalCommand("devin");
+  const isCopilot = registryAgentId === GITHUB_COPILOT_AGENT_ID || isLocalCommand("copilot");
   const flavor: AcpAdapterV2Flavor = {
     driver: ACP_REGISTRY_PROVIDER,
     specweaveTool: specweaveToolForAcpAgent(registryAgentId),
@@ -334,7 +540,7 @@ export function makeAcpRegistryAdapterV2(options: AcpRegistryAdapterV2Options) {
           turns: { ...AcpProviderCapabilitiesV2.turns, supportsSteeringByInterruptRestart: false },
         }
       : AcpProviderCapabilitiesV2,
-    promptFailure: (cause) => acpRegistryPromptFailure(registryAgentId, cause),
+    promptFailure: (cause) => acpRegistryPromptFailure(registryAgentId, cause, options.environment),
     // Per-agent exceptions (Mistral Vibe, Devin): see the note above
     // registerMistralVibeAcpExtensions before adding any more.
     ...(registryAgentId === "mistral-vibe"
@@ -349,6 +555,7 @@ export function makeAcpRegistryAdapterV2(options: AcpRegistryAdapterV2Options) {
           normalizeSessionUpdate: normalizeDevinSessionUpdate,
           normalizeToolCall: normalizeDevinToolCall,
           extractSubagentUpdate: extractDevinSubagentUpdate,
+          answerablePermissionOptions: devinAnswerablePermissionOptions,
         }
       : {}),
     makeRuntime: options.makeRuntime ?? makeAcpRegistryRuntime(options),
@@ -394,7 +601,7 @@ export function makeAcpRegistryAdapterV2(options: AcpRegistryAdapterV2Options) {
         }),
     ...(options.assertComplete === undefined ? {} : { assertComplete: options.assertComplete }),
   };
-  return makeAcpAdapterV2({
+  const adapter = makeAcpAdapterV2({
     instanceId: options.instanceId,
     flavor,
     crypto: options.crypto,
@@ -416,6 +623,28 @@ export function makeAcpRegistryAdapterV2(options: AcpRegistryAdapterV2Options) {
       : {}),
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
   });
+  return {
+    ...adapter,
+    openSession: (input) =>
+      adapter.openSession(input).pipe(
+        Effect.mapError((error) => {
+          if (error._tag !== "ProviderAdapterOpenSessionError") return error;
+          const refusal = providerAccountRefusal(error.cause, registryAgentId);
+          if (!refusal) return error;
+          return new ProviderAdapterOpenSessionError({
+            driver: error.driver,
+            providerSessionId: error.providerSessionId,
+            cause: new ProviderSetupError({
+              instanceId: options.instanceId,
+              operation: "start",
+              refusal,
+              detail: providerAccountRefusalMessage(refusal, error.cause),
+              cause: error.cause,
+            }),
+          });
+        }),
+      ),
+  };
 }
 
 export type AcpRegistryAdapterV2DriverEnv =
@@ -453,7 +682,10 @@ export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
       return makeAcpRegistryAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
-        environment: mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        environment: withCopilotPersonalSkillDirsFor(
+          input.config,
+          mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        ),
         childProcessSpawner,
         crypto,
         fileSystem,

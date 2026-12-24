@@ -22,6 +22,11 @@
  * A copy with a `spec.md` is taken before any copy without one. One whole
  * copy is shown; files are never mixed across copies.
  *
+ * A folder that only worktrees hold is left off when the project folder or
+ * the remote branch holds the same increment under another folder name
+ * (`renumberedTo`): the increment was renumbered there and the worktree was
+ * cut before that.
+ *
  * Nothing here fetches, switches, writes or locks a checkout. Git runs only
  * when the remote branch's commit changes: one `ls-tree` and one `cat-file
  * --batch` per commit, and one `cat-file --batch` for a remote copy that is
@@ -32,9 +37,11 @@
  * commit, one stat per worktree, and two stats per worktree copy of an
  * increment that is still open. An increment closed in the project folder or
  * on the remote branch is settled between those two and is not looked up in
- * worktrees.
+ * worktrees. The board list (`reuseQuiet`) also skips those two stats for up
+ * to a minute when neither file changed in the last ten (`heldCopy`).
  */
 import * as NodeChildProcess from "node:child_process";
+import { isParkedIncrementStatus } from "@specweave-studio/shared/specweaveIncrement";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
@@ -49,6 +56,8 @@ const PAUSED_REASON_CHARS = 300;
 const CACHE_ENTRIES = 20_000;
 const READ_BATCH = 64;
 const INCREMENT_FOLDER = /^\d{4,}[A-Z]?-[a-z0-9]+(?:-[a-z0-9]+)*$/i;
+/** A `metadata.json` `uuid`: long enough that two increments do not share one by chance. */
+const UUID = /^[0-9a-f][0-9a-f-]{15,63}$/iu;
 const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 /** A ref name Git accepts (`git check-ref-format`), within what this reader opens. */
 const REF_NAME =
@@ -91,6 +100,8 @@ const STATUS_MEANINGS: Readonly<Record<string, BoardStatus>> = {
   "ready-for-review": "review",
   "in-review": "review",
   review: "review",
+  "ready-to-post": "review",
+  "ready-for-post": "review",
   completed: "completed",
   complete: "completed",
   done: "completed",
@@ -120,6 +131,30 @@ export interface CopyMeta {
   readonly pausedReason: string | null;
   /** How many times `specweave reopen` reopened it. */
   readonly reopened: number;
+  /** `pauseKind`, such as `fix-first`; null when it gives none. */
+  readonly pauseKind: string | null;
+  /** The increment's own id, which a renumbered folder keeps; null when it has none. */
+  readonly uuid: string | null;
+  /** Optional explicit kind/category/type/tags for Board workstream classification. */
+  readonly kind: string | null;
+  readonly category: string | null;
+  readonly type: string | null;
+  readonly tags: ReadonlyArray<string>;
+  /** Optional explicit execution authorization, wait-state, schedule, and publish metadata. */
+  readonly authorized: boolean | null;
+  readonly origin: string | null;
+  readonly executionMode: string | null;
+  readonly planOnly: boolean;
+  readonly proposal: boolean;
+  readonly proposalReason: string | null;
+  readonly stopped: boolean | null;
+  readonly stopReason: string | null;
+  readonly scheduledFor: string | null;
+  readonly approvalRequired: boolean;
+  readonly approvalReason: string | null;
+  readonly publishState: string | null;
+  readonly blockedBy: ReadonlyArray<string>;
+  readonly waitReason: string | null;
 }
 
 const isoOrNull = (value: unknown): string | null => {
@@ -145,6 +180,72 @@ export function copyMetaOf(metadata: Record<string, unknown>): CopyMeta {
         ? metadata.pausedReason.trim().slice(0, PAUSED_REASON_CHARS)
         : null,
     reopened: Array.isArray(metadata.reopened) ? metadata.reopened.length : 0,
+    pauseKind:
+      typeof metadata.pauseKind === "string" && metadata.pauseKind.trim()
+        ? metadata.pauseKind.trim().slice(0, 40)
+        : null,
+    uuid:
+      typeof metadata.uuid === "string" && UUID.test(metadata.uuid.trim())
+        ? metadata.uuid.trim().toLowerCase()
+        : null,
+    kind:
+      typeof metadata.kind === "string" && metadata.kind.trim()
+        ? metadata.kind.trim().slice(0, 40)
+        : null,
+    category:
+      typeof metadata.category === "string" && metadata.category.trim()
+        ? metadata.category.trim().slice(0, 40)
+        : null,
+    type:
+      typeof metadata.type === "string" && metadata.type.trim()
+        ? metadata.type.trim().slice(0, 40)
+        : null,
+    tags: Array.isArray(metadata.tags)
+      ? metadata.tags
+          .filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
+          .slice(0, 20)
+          .map((entry) => entry.trim().slice(0, 40))
+      : [],
+    authorized: typeof metadata.authorized === "boolean" ? metadata.authorized : null,
+    origin:
+      typeof metadata.origin === "string" && metadata.origin.trim()
+        ? metadata.origin.trim().slice(0, 40)
+        : null,
+    executionMode:
+      typeof metadata.executionMode === "string" && metadata.executionMode.trim()
+        ? metadata.executionMode.trim().slice(0, 40)
+        : null,
+    planOnly: metadata.planOnly === true,
+    proposal: metadata.proposal === true,
+    proposalReason:
+      typeof metadata.proposalReason === "string" && metadata.proposalReason.trim()
+        ? metadata.proposalReason.trim().slice(0, PAUSED_REASON_CHARS)
+        : null,
+    stopped: typeof metadata.stopped === "boolean" ? metadata.stopped : null,
+    stopReason:
+      typeof metadata.stopReason === "string" && metadata.stopReason.trim()
+        ? metadata.stopReason.trim().slice(0, PAUSED_REASON_CHARS)
+        : null,
+    scheduledFor: isoOrNull(metadata.scheduledFor) ?? isoOrNull(metadata.notBefore),
+    approvalRequired: metadata.approvalRequired === true,
+    approvalReason:
+      typeof metadata.approvalReason === "string" && metadata.approvalReason.trim()
+        ? metadata.approvalReason.trim().slice(0, PAUSED_REASON_CHARS)
+        : null,
+    publishState:
+      typeof metadata.publishState === "string" && metadata.publishState.trim()
+        ? metadata.publishState.trim().slice(0, 40)
+        : null,
+    blockedBy: Array.isArray(metadata.blockedBy)
+      ? metadata.blockedBy
+          .filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
+          .slice(0, 20)
+          .map((entry) => entry.trim().slice(0, 80))
+      : [],
+    waitReason:
+      typeof metadata.waitReason === "string" && metadata.waitReason.trim()
+        ? metadata.waitReason.trim().slice(0, PAUSED_REASON_CHARS)
+        : null,
   };
 }
 
@@ -161,7 +262,12 @@ function remember<K, V>(cache: Map<K, V>, key: K, value: V, entries = CACHE_ENTR
 const metaCache = new Map<string, { signature: string; value: CopyMeta }>();
 
 /** One folder copy's metadata; a folder without the file reads as `unknown`. */
-export async function readCopyMeta(root: string, folder: string): Promise<CopyMeta> {
+export async function readCopyMeta(
+  root: string,
+  folder: string,
+  /** `root` with its links resolved, when the caller has it. */
+  realRoot?: string,
+): Promise<CopyMeta> {
   const file = NodePath.join(folder, "metadata.json");
   const stat = await NodeFSP.stat(file).catch(() => null);
   const signature = stat === null ? "-" : `${stat.mtimeMs}:${stat.size}`;
@@ -170,7 +276,7 @@ export async function readCopyMeta(root: string, folder: string): Promise<CopyMe
   const value =
     stat === null
       ? NO_METADATA
-      : copyMetaOf(parseIncrementMetadata(await readBounded(root, file, SMALL_BYTES)));
+      : copyMetaOf(parseIncrementMetadata(await readBounded(root, file, SMALL_BYTES, realRoot)));
   remember(metaCache, file, { signature, value });
   return value;
 }
@@ -359,7 +465,7 @@ async function remoteDefault(
 }
 
 /** The commit checked out in the checkout whose top is `top`. */
-async function checkedOutCommit(top: string, common: string): Promise<string | null> {
+export async function checkedOutCommit(top: string, common: string): Promise<string | null> {
   const dotGit = NodePath.join(top, ".git");
   const stat = await NodeFSP.lstat(dotGit).catch(() => null);
   if (stat === null) return null;
@@ -836,11 +942,102 @@ async function remoteCopyRoot(copies: BoardCopies, id: string): Promise<string |
 // ── Worktrees ───────────────────────────────────────────────────────────────
 
 export interface WorktreeCopies {
-  /** The worktree's top, which holds `.specweave/increments`. */
+  /** The worktree's top, links resolved, which holds `.specweave/increments`. */
   readonly root: string;
   /** Its folder name, as the card says it. */
   readonly name: string;
   readonly ids: ReadonlySet<string>;
+  /** What was last read of its open increments, by folder name. */
+  readonly held: Map<string, HeldCopy>;
+}
+
+/** One worktree copy as last read. */
+interface HeldCopy {
+  readonly signature: string;
+  readonly meta: CopyMeta;
+  readonly ledgerBytes: number;
+  /** Until when the board list takes this copy without looking at its files; 0 for a busy copy. */
+  readonly quietUntil: number;
+}
+
+/** A copy whose files have not changed for this long is quiet: nobody is working in it. */
+const QUIET_AFTER_MS = 10 * 60_000;
+/** A quiet copy is looked at again at the latest after this long. */
+const QUIET_CHECK_MS = 60_000;
+/** Checks are spread over the second half of QUIET_CHECK_MS, so they do not all fall on one read. */
+let quietSpread = 0;
+
+/**
+ * Held copies by project folder, then worktree. A project with a hundred
+ * worktrees holds tens of thousands, so they are kept for as long as Git
+ * lists the worktree and not under one shared limit: past a limit every read
+ * would drop what the next one needs.
+ */
+const heldCopies = new Map<string, Map<string, Map<string, HeldCopy>>>();
+/** Counts `lookAgain` calls, so a look that began before one cannot call its copy quiet. */
+let looksAgain = 0;
+
+/**
+ * Has every copy of one increment looked at on the next read, for a caller
+ * that just changed its files. A read still running may keep what it saw,
+ * but only as a copy the next read checks.
+ */
+export function lookAgain(id: string): void {
+  looksAgain += 1;
+  for (const worktrees of heldCopies.values()) {
+    for (const held of worktrees.values()) held.delete(id);
+  }
+}
+
+/**
+ * A worktree copy's metadata and ledger size. `reuseQuiet` answers for a
+ * quiet copy without a stat, at most QUIET_CHECK_MS old. The inode change
+ * time counts too, so a file put in place with an old time is not quiet.
+ */
+async function heldCopy(
+  worktree: WorktreeCopies,
+  id: string,
+  reuseQuiet: boolean,
+): Promise<HeldCopy> {
+  const cached = worktree.held.get(id);
+  if (reuseQuiet && cached !== undefined && Date.now() < cached.quietUntil) return cached;
+  const began = looksAgain;
+  const folder = folderOf(worktree.root, id);
+  const file = NodePath.join(folder, "metadata.json");
+  const [stat, ledger] = await Promise.all([
+    NodeFSP.stat(file).catch(() => null),
+    NodeFSP.stat(NodePath.join(folder, "ledger.jsonl")).catch(() => null),
+  ]);
+  const signature = stat === null ? "-" : `${stat.mtimeMs}:${stat.size}`;
+  const meta =
+    cached?.signature === signature
+      ? cached.meta
+      : stat === null
+        ? NO_METADATA
+        : copyMetaOf(
+            parseIncrementMetadata(
+              await readBounded(worktree.root, file, SMALL_BYTES, worktree.root),
+            ),
+          );
+  const now = Date.now();
+  const changedAt = Math.max(
+    stat?.mtimeMs ?? 0,
+    stat?.ctimeMs ?? 0,
+    ledger?.mtimeMs ?? 0,
+    ledger?.ctimeMs ?? 0,
+  );
+  quietSpread = (quietSpread + 7_919) % (QUIET_CHECK_MS / 2);
+  const value: HeldCopy = {
+    signature,
+    meta,
+    ledgerBytes: ledger?.isFile() === true ? ledger.size : 0,
+    quietUntil:
+      stat !== null && began === looksAgain && now - changedAt > QUIET_AFTER_MS
+        ? now + QUIET_CHECK_MS - quietSpread
+        : 0,
+  };
+  worktree.held.set(id, value);
+  return value;
 }
 
 /** A worktree's increment folder names, valid while its increments folder is unchanged. */
@@ -850,6 +1047,10 @@ async function worktreesOf(root: string): Promise<WorktreeCopies[]> {
   const real = await NodeFSP.realpath(root).catch(() => null);
   if (real === null) return [];
   const tops = (await registeredCheckouts([real])).filter((top) => top !== real);
+  const held = heldCopies.get(real) ?? new Map<string, Map<string, HeldCopy>>();
+  remember(heldCopies, real, held, 64);
+  const listed = new Set(tops);
+  for (const top of held.keys()) if (!listed.has(top)) held.delete(top);
   const read = await inBatches(tops, async (top): Promise<WorktreeCopies | null> => {
     const stat = await NodeFSP.stat(NodePath.join(top, INCREMENTS_DIR)).catch(() => null);
     if (stat === null || !stat.isDirectory()) return null;
@@ -863,7 +1064,10 @@ async function worktreesOf(root: string): Promise<WorktreeCopies[]> {
         512,
       );
     }
-    return { root: top, name: NodePath.basename(top), ids: listing.ids };
+    let own = held.get(top);
+    if (own === undefined) held.set(top, (own = new Map()));
+    for (const id of own.keys()) if (!listing.ids.has(id)) own.delete(id);
+    return { root: top, name: NodePath.basename(top), ids: listing.ids, held: own };
   });
   return read.filter((entry): entry is WorktreeCopies => entry !== null);
 }
@@ -886,6 +1090,8 @@ export interface BoardCopies {
   readonly fetchedAt: string | null;
   readonly cacheDir: string | null;
   readonly git: BoardGitRun;
+  /** Whether a quiet worktree copy may be up to QUIET_CHECK_MS old. */
+  readonly reuseQuiet: boolean;
 }
 
 export interface BoardCopyOptions {
@@ -893,6 +1099,8 @@ export interface BoardCopyOptions {
   readonly cacheDir?: string | undefined;
   /** Tests replace Git. */
   readonly git?: BoardGitRun | undefined;
+  /** For the board list only: a read of one increment always looks at its files. */
+  readonly reuseQuiet?: boolean | undefined;
 }
 
 /** Every copy of the project's increments that can be read now. Never fails. */
@@ -911,6 +1119,7 @@ export async function openBoardCopies(
     fetchedAt: null,
     cacheDir: options.cacheDir ?? null,
     git,
+    reuseQuiet: options.reuseQuiet === true,
   };
   try {
     // Only a checkout's top: the remote paths and the worktree list are its own.
@@ -945,6 +1154,8 @@ export interface IncrementCopy {
   readonly meta: CopyMeta;
   /** The root holding its folder; null for a remote copy until `copyRoot` writes it. */
   readonly root: string | null;
+  /** Its ledger's size, when reading the copy already told. */
+  readonly ledgerBytes?: number;
 }
 
 const isClosed = (meta: CopyMeta) => {
@@ -969,6 +1180,7 @@ const remoteCopy = (branch: RemoteBranch, increment: RemoteIncrement): Increment
 });
 
 async function ledgerBytes(copies: BoardCopies, id: string, copy: IncrementCopy): Promise<number> {
+  if (copy.ledgerBytes !== undefined) return copy.ledgerBytes;
   if (copy.root === null)
     return copies.remote?.increments.get(id)?.files.get("ledger.jsonl")?.size ?? 0;
   const stat = await NodeFSP.stat(NodePath.join(folderOf(copy.root, id), "ledger.jsonl")).catch(
@@ -1022,6 +1234,35 @@ export function rankCopies(left: CopyRank, right: CopyRank): number {
   );
 }
 
+/** Pick a real copy with a newer explicit parking or restart status. */
+async function latestParkingCopy(
+  copies: BoardCopies,
+  id: string,
+  order: ReadonlyArray<IncrementCopy>,
+  first: IncrementCopy,
+): Promise<IncrementCopy> {
+  if (isClosed(first.meta) || !order.some((copy) => isParkedIncrementStatus(copy.meta.status))) {
+    return first;
+  }
+  const peers = order.filter((copy) => {
+    if (
+      copy.meta.reopened !== first.meta.reopened ||
+      (copy.meta.updatedAt ?? "") <= (first.meta.updatedAt ?? "")
+    )
+      return false;
+    const status = boardStatus(copy.meta.status);
+    return isParkedIncrementStatus(copy.meta.status) || status === "active" || status === "review";
+  });
+  peers.sort((left, right) =>
+    (right.meta.updatedAt ?? "").localeCompare(left.meta.updatedAt ?? ""),
+  );
+  const latest = await firstWithSpec(copies, id, peers);
+  return latest !== null &&
+    (isParkedIncrementStatus(first.meta.status) || isParkedIncrementStatus(latest.meta.status))
+    ? latest
+    : first;
+}
+
 const isDropped = (copy: IncrementCopy) => boardStatus(copy.meta.status) === "dropped";
 
 /** The first copy with a `spec.md`, in the order given; null when none has one. */
@@ -1037,17 +1278,98 @@ async function firstWithSpec(
 async function worktreeCopiesOf(copies: BoardCopies, id: string): Promise<IncrementCopy[]> {
   const holding = copies.worktrees.filter((worktree) => worktree.ids.has(id));
   return Promise.all(
-    holding.map(async (worktree): Promise<IncrementCopy> => ({
-      kind: "worktree",
-      name: worktree.name,
-      meta: await readCopyMeta(worktree.root, folderOf(worktree.root, id)),
-      root: worktree.root,
-    })),
+    holding.map(async (worktree): Promise<IncrementCopy> => {
+      const held = await heldCopy(worktree, id, copies.reuseQuiet);
+      return {
+        kind: "worktree",
+        name: worktree.name,
+        meta: held.meta,
+        root: worktree.root,
+        ledgerBytes: held.ledgerBytes,
+      };
+    }),
   );
 }
 
+// ── Renumbered folders ──────────────────────────────────────────────────────
+
+/** What the project folder and the remote branch hold, to tell a renumbered folder by. */
+interface SettledIndex {
+  /** Folder names by the increment's `uuid`. */
+  readonly byUuid: ReadonlyMap<string, ReadonlyArray<string>>;
+  /** Folder names by the name after the number. */
+  readonly byName: ReadonlyMap<string, ReadonlyArray<string>>;
+}
+
+const folderNumber = (id: string) => Number(/^\d+/u.exec(id)?.[0] ?? Number.NaN);
+const folderName = (id: string) => id.replace(/^\d+[A-Za-z]?-/u, "").toLowerCase();
+
 /**
- * The newest copy of one increment, or null when no copy exists. `projectMeta`
+ * The folder a worktree-only copy was renumbered to, or null. Proof is the
+ * same `uuid` under another folder name whose number is not lower: the id
+ * survives a renumber, and a renumber only moves up. A copy with no `uuid`
+ * is matched by its name under a higher number. Sharing a number proves
+ * nothing: two increments that do both stay.
+ */
+export function renumberedTo(id: string, uuid: string | null, index: SettledIndex): string | null {
+  const number = folderNumber(id);
+  if (Number.isNaN(number)) return null;
+  if (uuid !== null) {
+    return (
+      index.byUuid.get(uuid)?.find((other) => other !== id && folderNumber(other) >= number) ?? null
+    );
+  }
+  const name = folderName(id);
+  if (name === "") return null;
+  return index.byName.get(name)?.find((other) => folderNumber(other) > number) ?? null;
+}
+
+export function settledIndexOf(
+  entries: ReadonlyArray<{ readonly id: string; readonly uuid: string | null }>,
+): SettledIndex {
+  const byUuid = new Map<string, string[]>();
+  const byName = new Map<string, string[]>();
+  const add = (map: Map<string, string[]>, key: string, id: string) => {
+    const held = map.get(key);
+    if (held === undefined) map.set(key, [id]);
+    else if (!held.includes(id)) held.push(id);
+  };
+  for (const entry of entries) {
+    if (entry.uuid !== null) add(byUuid, entry.uuid, entry.id);
+    const name = folderName(entry.id);
+    if (name !== "") add(byName, name, entry.id);
+  }
+  return { byUuid, byName };
+}
+
+/** Built once per set of copies, and only when a worktree-only folder asks. */
+const settledIndexes = new WeakMap<BoardCopies, Promise<SettledIndex>>();
+
+function settledIndex(copies: BoardCopies): Promise<SettledIndex> {
+  let index = settledIndexes.get(copies);
+  if (index === undefined) {
+    index = (async () => {
+      const ids = [...copies.projectIds];
+      // The board read these already: each is one stat while its file holds.
+      const metas = await inBatches(ids, (id) =>
+        readCopyMeta(copies.root, folderOf(copies.root, id)),
+      );
+      return settledIndexOf([
+        ...ids.map((id, at) => ({ id, uuid: metas[at]!.uuid })),
+        ...[...(copies.remote?.increments ?? [])].map(([id, held]) => ({
+          id,
+          uuid: held.meta.uuid,
+        })),
+      ]);
+    })();
+    settledIndexes.set(copies, index);
+  }
+  return index;
+}
+
+/**
+ * The newest copy of one increment, or null when no copy exists, or when only
+ * worktrees hold it and it was renumbered since (`renumberedTo`). `projectMeta`
  * is the project folder's metadata when the caller already read it. The copy
  * returned is final: the board counts, searches and builds its card from it.
  * A dropped copy among those read is returned as it is, so the increment
@@ -1091,7 +1413,12 @@ export async function chooseCopy(
   }
   // Remote before worktrees: a worktree that merely holds what the remote
   // branch holds does not stand in for it (the rule's last step).
-  const candidates = [...settled, ...(await worktreeCopiesOf(copies, id))];
+  let inWorktrees = await worktreeCopiesOf(copies, id);
+  if (settled.length === 0 && inWorktrees.length > 0) {
+    const index = await settledIndex(copies);
+    inWorktrees = inWorktrees.filter((copy) => renumberedTo(id, copy.meta.uuid, index) === null);
+  }
+  const candidates = [...settled, ...inWorktrees];
   const dropped = candidates.find(isDropped);
   if (dropped !== undefined) return dropped;
   if (candidates.length <= 1) return candidates[0] ?? null;
@@ -1109,8 +1436,9 @@ export async function chooseCopy(
   );
   ranked.sort((left, right) => rankCopies(left.rank, right.rank) || left.index - right.index);
   const order = ranked.map((entry) => entry.copy);
-  // A stub never hides a copy that has a spec.
-  return (await firstWithSpec(copies, id, order)) ?? order[0]!;
+  // A stub never hides a copy that has a spec or supplies its parking status.
+  const first = await firstWithSpec(copies, id, order);
+  return first === null ? order[0]! : latestParkingCopy(copies, id, order, first);
 }
 
 /** The root holding a copy's folder; a remote copy is written to the cache first. Null when it cannot be. */

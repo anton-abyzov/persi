@@ -7,6 +7,16 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
 class TranscriptFoldingTest {
+    @Test fun conciseSeparatesWorkAroundFindingsAndIgnoresBlankReceipts() {
+        val blank = TranscriptRow("empty", Kind.Assistant("  ", streaming = false))
+        val work = (1..6).map { command("c$it") }
+        val rows = work + listOf(blank, reply("finding"), command("next"), command("failure", ToolStatus.Failed), edit("edit"))
+        val shown = TranscriptFolding.rows(rows, TimelineDetail.Concise, isRunning = false)
+        assertEquals(listOf("fold:c1", "finding", "fold:next", "failure", "edit"), shown.map { it.id })
+        val opened = TranscriptFolding.rows(rows, TimelineDetail.Concise, isRunning = false, expandedFolds = setOf("fold:c1"))
+        assertEquals(work, opened.drop(1).take(6))
+    }
+
     private fun user(id: String) = TranscriptRow(id, Kind.User("Do it"))
     private fun reply(id: String) = TranscriptRow(id, Kind.Assistant("Reply $id", streaming = false))
     private fun thought(id: String) = TranscriptRow(id, Kind.Reasoning("Thinking", streaming = false, seconds = 3))
@@ -43,8 +53,8 @@ class TranscriptFoldingTest {
         assertEquals(listOf("u1", "fold:u1", "t1", "note", "c1", "c2", "e1", "final"), opened.map { it.id })
         assertEquals(true, fold(opened, "fold:u1").expanded)
         // Results only never shows thinking, opened or not.
-        val concise = TranscriptFolding.rows(settled, TimelineDetail.Concise, isRunning = false, expandedFolds = setOf("fold:u1"))
-        assertEquals(listOf("u1", "fold:u1", "note", "c1", "c2", "e1", "final"), concise.map { it.id })
+        val concise = TranscriptFolding.rows(settled, TimelineDetail.Concise, isRunning = false, expandedFolds = setOf("fold:c1"))
+        assertEquals(listOf("u1", "note", "fold:c1", "c1", "c2", "e1", "final"), concise.map { it.id })
         val closed = TranscriptFolding.rows(settled, TimelineDetail.Normal, isRunning = false, expandedFolds = emptySet())
         assertEquals(listOf("u1", "fold:u1", "final"), closed.map { it.id })
     }
@@ -52,15 +62,15 @@ class TranscriptFoldingTest {
     @Test fun aFoldOpenedWhileRunningIsClosedOnceTheTurnSettles() {
         val running = listOf(user("u1"), thought("t1"), reply("note"), command("c1"), reply("latest"), command("c2", ToolStatus.Running))
         val live = TranscriptFolding.rows(running, TimelineDetail.Concise, isRunning = true)
-        assertEquals(listOf("u1", "latest", "live:u1"), live.map { it.id })
+        assertEquals(listOf("u1", "note", "live:c1", "latest", "live:c2"), live.map { it.id })
         val liveId = live.last().id
         val opened = TranscriptFolding.rows(running, TimelineDetail.Concise, isRunning = true, expandedFolds = setOf(liveId))
-        assertEquals(listOf("u1", "latest", "live:u1", "c1", "c2"), opened.map { it.id })
+        assertEquals(listOf("u1", "note", "live:c1", "latest", "live:c2", "c2"), opened.map { it.id })
         // The turn settles with the same rows; the fold the person opened was the running one.
         val done = running.dropLast(1) + command("c2") + reply("final")
         val settledRows = TranscriptFolding.rows(done, TimelineDetail.Concise, isRunning = false, expandedFolds = setOf(liveId))
-        assertEquals(listOf("u1", "fold:u1", "final"), settledRows.map { it.id })
-        assertEquals(false, fold(settledRows, "fold:u1").expanded)
+        assertEquals(listOf("u1", "note", "fold:c1", "latest", "fold:c2", "final"), settledRows.map { it.id })
+        assertEquals(false, fold(settledRows, "fold:c2").expanded)
         assertNotEquals(TranscriptFolding.foldId(running.first()), TranscriptFolding.liveFoldId(running.first()))
     }
 
@@ -73,10 +83,19 @@ class TranscriptFoldingTest {
         assertEquals(listOf("u1", "fold:u1", "final"), settledRows.map { it.id })
     }
 
+    @Test fun conciseKeepsWorkerOutcomesAndStreamingBoundaries() {
+        val rows = listOf(
+            agent("done", running = false),
+            TranscriptRow("send", Kind.Tool("Send", "Tool: studio_thread_send", "wrench.and.screwdriver", ToolStatus.Completed)),
+            TranscriptRow("stream", Kind.Assistant("", streaming = true)),
+        )
+        assertEquals(rows, TranscriptFolding.rows(rows, TimelineDetail.Concise, isRunning = true))
+    }
+
     @Test fun aSubagentAtWorkIsNeverHiddenInAFold() {
         val running = listOf(user("u1"), command("c1"), agent("a1", running = true), command("c2"), command("c3", ToolStatus.Running))
         assertEquals(listOf("u1", "c1", "a1", "live:c2"), TranscriptFolding.rows(running, TimelineDetail.Normal, isRunning = true).map { it.id })
-        assertEquals(listOf("u1", "a1", "live:u1"), TranscriptFolding.rows(running, TimelineDetail.Concise, isRunning = true).map { it.id })
+        assertEquals(listOf("u1", "live:u1", "a1", "live:c2"), TranscriptFolding.rows(running, TimelineDetail.Concise, isRunning = true).map { it.id })
         // The turn ended while the agent still works: the agent stays next to the settled fold.
         val settledRows = listOf(user("u1"), command("c1"), agent("a1", running = true), agent("a2", running = false), reply("final"))
         val shown = TranscriptFolding.rows(settledRows, TimelineDetail.Normal, isRunning = false)
@@ -98,7 +117,7 @@ class TranscriptFoldingTest {
         assertEquals(waiting, TranscriptFolding.rows(waiting, TimelineDetail.Normal, isRunning = false))
         val twoSteps = listOf(user("u1"), command("c1"), edit("e1"), approval)
         assertEquals(listOf("u1", "live:c1", "a1"), TranscriptFolding.rows(twoSteps, TimelineDetail.Normal, isRunning = false).map { it.id })
-        assertEquals(listOf("u1", "a1", "live:u1"), TranscriptFolding.rows(waiting, TimelineDetail.Concise, isRunning = false).map { it.id })
+        assertEquals(listOf("u1", "live:u1", "a1"), TranscriptFolding.rows(waiting, TimelineDetail.Concise, isRunning = false).map { it.id })
     }
 
     @Test fun turnsWithoutStepsNeverFold() {
@@ -119,5 +138,79 @@ class TranscriptFoldingTest {
         assertEquals(TimelineDetail.Concise, TimelineDetail.fromRaw("concise"))
         assertNull(TimelineDetail.fromRaw("huge"))
         assertEquals(listOf("Results only", "Folded steps", "Everything"), TimelineDetail.entries.map { it.label })
+    }
+
+    @Test fun emptyAndMetadataOnlyTurnsDoNotSpendTheConversationWindow() {
+        val turns = (1..40).flatMap {
+            listOf(
+                TranscriptRow("empty$it", Kind.Assistant("  ", true)),
+                TranscriptRow("status$it", Kind.Assistant("View activity", false)),
+                TranscriptRow("note$it", Kind.Notice("From m4's coordinator: Error? Please check.")),
+            )
+        }
+        val source = listOf(reply("first")) + turns + reply("final")
+        assertEquals(listOf("first", "final"), TranscriptFolding.conversation(source, TimelineDetail.Concise, true).map { it.id })
+        assertEquals(source, TranscriptFolding.conversation(source, TimelineDetail.Verbose, false))
+    }
+
+    @Test fun coordinatorCountsOnlyConversationAndDecisions() {
+        val source = listOf(
+            user("human"), edit("edit"), agent("wait", true).copy(agentAttention = "Waiting"),
+            TranscriptRow("plan", Kind.Plan(emptyList())),
+            TranscriptRow("patch", Kind.Tool("Patch", "Tool: apply_patch", "tool", ToolStatus.Running)),
+            TranscriptRow("echo", Kind.Tool("Ask", "Tool: request_user_input", "tool", ToolStatus.Completed)),
+            TranscriptRow("ask", Kind.Question("q", "Proceed?", false)),
+            TranscriptRow("approve", Kind.Approval("a", "Allow?", false)),
+            command("attempt", ToolStatus.Failed), TranscriptRow("failure", Kind.Error("Sign in.")), reply("answer"),
+        )
+        val expected = listOf("human", "ask", "approve", "failure", "answer")
+        val project = ProjectRef("test", "p")
+        val targets = listOf(ChatTarget.Project(project), ChatTarget.Aide(project), ChatTarget.Thread(ThreadRef("test", "project-coordinator:p")))
+        for (target in targets) {
+            for (count in 1..source.size) {
+                val page = source.take(count)
+                val shown = TranscriptFolding.conversation(page, TimelineDetail.Concise, count < source.size, target = target)
+                assertEquals(page.map { it.id }.filter { it in expected }, shown.map { it.id })
+            }
+            assertEquals(source, TranscriptFolding.conversation(source, TimelineDetail.Verbose, false, target = target))
+        }
+        val thread = ChatTarget.Thread(ThreadRef("test", "regular"))
+        assertEquals(true, edit("edit") in TranscriptFolding.conversation(source, TimelineDetail.Concise, false, target = thread))
+    }
+
+    @Test fun conversationLabelsFailedAndStoppedReceiptsAndKeepsWaitingAgents() {
+        val back = Kind.Notice("Worker reported back.")
+        val rows = listOf(
+            TranscriptRow("failed", back, receiptFailure = "failed"),
+            TranscriptRow("cancelled", back, receiptFailure = "stopped"),
+            TranscriptRow("done", Kind.Subagent("Explorer", null)),
+            TranscriptRow("wait", Kind.Subagent("Reviewer", null), agentAttention = "Waiting"),
+        )
+        val kept = TranscriptFolding.conversation(rows, TimelineDetail.Concise, true)
+        assertEquals(listOf(Kind.Notice("Worker failed."), Kind.Notice("Worker stopped."), Kind.Subagent("Waiting: Reviewer", null)), kept.map { it.kind })
+        assertEquals(rows, TranscriptFolding.conversation(rows, TimelineDetail.Verbose, false))
+    }
+
+    @Test fun conversationOmitsInternalsWithoutLosingUserRequestsOrRealFailures() {
+        val cancellation = "The request was cancelled by the client."
+        val link = "[Thread](studio://thread/test/mcp%3Atest)"
+        val noise = (1..1200).map { TranscriptRow("cancel$it", Kind.Error(cancellation)) }
+        val source = listOf(TranscriptRow("human", Kind.User(cancellation))) + noise + listOf(
+            TranscriptRow("wake", Kind.Notice("$link on m1 reported back.")),
+            TranscriptRow("ci", Kind.Notice("CI checks queued")),
+            TranscriptRow("queue", Kind.Notice("CI queue: pending")),
+            TranscriptRow("release", Kind.Notice("Release update: queued.")),
+            TranscriptRow("checks", Kind.Notice("#123: checks passed.")),
+            TranscriptRow("copy", Kind.User("#123: checks passed.")),
+            TranscriptRow("blocked", Kind.Notice("CI queue: blocked, waiting")),
+            TranscriptRow("routine", Kind.User("Internal"), receipt = "Delegated task node:one completed. Use task_status with taskId one"),
+            agent("review", true), command("a", ToolStatus.Failed), command("b"), command("running", ToolStatus.Running),
+            reply("progress"), edit("changed"), command("failed", ToolStatus.Failed),
+            TranscriptRow("decision", Kind.Question("q", "Proceed?", false)),
+            TranscriptRow("failure", Kind.Error("Sign in to continue.")),
+        )
+        val visible = TranscriptFolding.conversation(source, TimelineDetail.Concise, true)
+        assertEquals(listOf("human", "copy", "blocked", "progress", "changed", "failed", "decision", "failure"), visible.map { it.id })
+        assertEquals(source, TranscriptFolding.conversation(source, TimelineDetail.Verbose, false))
     }
 }

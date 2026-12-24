@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
@@ -17,6 +18,11 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as RelayProcessOwnership from "./RelayProcessOwnership.ts";
+import {
+  EDGE_LOSS_RESTART_AFTER_MS,
+  EdgeConnections,
+  edgeConnectionEvent,
+} from "./edgeConnections.ts";
 
 export type CloudManagedEndpointRuntimeStatus =
   | {
@@ -63,8 +69,13 @@ interface ActiveConnector {
   readonly config: RelayManagedEndpointRuntimeConfig;
   readonly startedAtMillis: number;
   readonly connected: Ref.Ref<boolean>;
+  /** Live edge connections by cloudflared's `connIndex`, from its output. */
+  readonly edge: EdgeConnections;
   readonly ownershipGeneration: string | null;
 }
+
+/** How often a running connector's edge connections are checked. */
+const EDGE_LOSS_CHECK_INTERVAL = Duration.seconds(15);
 
 // A connector that exits before running this long is treated as part of a
 // crash loop; one that stays up at least this long earns an immediate restart
@@ -78,9 +89,16 @@ const RELAY_RESTART_BACKOFF_MAX_MS = 60_000;
 const TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY = 4;
 // A connector that never registers a connection may hold a token for a tunnel
 // that no longer exists, rejected in wording the output check does not know.
-// Ask for recovery after this long, and again at this interval while it stays
-// unconnected; the relay hands back the same tunnel when it is still live.
+// Ask for recovery after this long. The relay hands back the same tunnel when
+// it is still live, so a connector that cannot reach the edge would ask
+// forever: each further request waits twice as long as the one before, up to
+// the cap, shortened by up to the jitter share so a fleet does not ask in step.
 const CONNECTOR_REGISTRATION_TIMEOUT = Duration.minutes(3);
+const CONNECTOR_REGISTRATION_RETRY_MAX = Duration.minutes(60);
+const CONNECTOR_REGISTRATION_RETRY_JITTER = 0.25;
+// The wait is measured on the wall clock and checked this often, so a Mac that
+// slept past the due time asks within one check of waking.
+const CONNECTOR_REGISTRATION_CHECK_INTERVAL = Duration.seconds(15);
 // On SIGTERM cloudflared waits for open requests to finish before it exits,
 // 30 seconds unless told otherwise. A machine in use always has some: every
 // phone and other machine holds a WebSocket through the tunnel. Every stop here
@@ -117,6 +135,16 @@ export function relayClientInstallRetryDelayMillis(
       ? Duration.toMillis(RELAY_CLIENT_INSTALL_RETRY_PERSISTENT_FLOOR)
       : baseMillis;
   return Math.min(maxMillis, Math.max(floorMillis, exponentialMillis));
+}
+
+/** The wait after the `promptsSent`th registration recovery request; `unit` is a random draw in [0, 1). */
+export function connectorRegistrationRetryDelayMillis(promptsSent: number, unit: number): number {
+  const baseMillis = Duration.toMillis(CONNECTOR_REGISTRATION_TIMEOUT);
+  const ceilingMillis = Math.min(
+    Duration.toMillis(CONNECTOR_REGISTRATION_RETRY_MAX),
+    baseMillis * 2 ** promptsSent,
+  );
+  return Math.round(ceilingMillis * (1 - CONNECTOR_REGISTRATION_RETRY_JITTER * (1 - unit)));
 }
 
 export function classifyRelayClientOutput(line: string): "connected" | "warning" | "debug" {
@@ -189,6 +217,13 @@ export const make = Effect.gen(function* () {
   const tunnelConnections = yield* Queue.sliding<void>(1);
   const reconcileSemaphore = yield* Semaphore.make(1);
   const restartDelayRef = yield* Ref.make(0);
+  // The registration recovery schedule outlives one connector: a crash restart
+  // or a recovered config with a new token continues it instead of asking
+  // again 3 minutes later.
+  const registrationRecoveryRef = yield* Ref.make<{
+    readonly promptsSent: number;
+    readonly nextAtMillis: number;
+  } | null>(null);
   const linkStateSemaphore = yield* Semaphore.make(1);
   const installBackoffRef = yield* Ref.make<{
     readonly consecutiveFailures: number;
@@ -276,26 +311,141 @@ export const make = Effect.gen(function* () {
       Effect.catchCause((cause) => Effect.logWarning("Relay client supervisor failed", { cause })),
     );
 
-  // Requests recovery while the connector has not registered a connection,
-  // once per timeout, until it connects or is replaced.
-  const watchConnectorRegistration = (connector: ActiveConnector) =>
+  // One check of an unregistered connector: ask for recovery when the
+  // service's schedule says it is due, otherwise wait one check interval.
+  // Returns true once the connector has connected.
+  const checkConnectorRegistration = (connector: ActiveConnector) =>
     Effect.gen(function* () {
-      yield* Effect.sleep(CONNECTOR_REGISTRATION_TIMEOUT);
       if (yield* Ref.get(connector.connected)) return true;
+      const now = yield* Clock.currentTimeMillis;
+      const state = yield* Ref.get(registrationRecoveryRef);
+      if (state !== null && now < state.nextAtMillis) {
+        // A due time further out than the longest wait means the wall clock
+        // moved back. Clamp in one update so a registration that cleared the
+        // schedule meanwhile stays cleared.
+        const maxMillis = Duration.toMillis(CONNECTOR_REGISTRATION_RETRY_MAX);
+        yield* Ref.update(registrationRecoveryRef, (current) =>
+          current !== null && current.nextAtMillis - now > maxMillis
+            ? { ...current, nextAtMillis: now + maxMillis }
+            : current,
+        );
+        yield* Effect.sleep(CONNECTOR_REGISTRATION_CHECK_INTERVAL);
+        return false;
+      }
+      const promptsSent = (state?.promptsSent ?? 0) + 1;
+      const nextRecoveryInMillis = connectorRegistrationRetryDelayMillis(
+        promptsSent,
+        yield* Random.next,
+      );
+      yield* Ref.set(registrationRecoveryRef, {
+        promptsSent,
+        nextAtMillis: now + nextRecoveryInMillis,
+      });
+      // A registration that landed since the check above has cleared the
+      // schedule; keep it cleared and ask for nothing.
+      if (yield* Ref.get(connector.connected)) {
+        yield* Ref.set(registrationRecoveryRef, null);
+        return true;
+      }
       yield* Effect.logWarning(
         "Relay client has not registered a tunnel connection; requesting recovery",
         {
           pid: Number(connector.child.pid),
           tunnelId: connector.config.tunnelId,
           tunnelName: connector.config.tunnelName,
+          promptsSent,
+          nextRecoveryInMillis,
         },
       );
       yield* Queue.offer(recoveryRequests, connector.config);
+      yield* Effect.sleep(CONNECTOR_REGISTRATION_CHECK_INTERVAL);
       return false;
-    }).pipe(Effect.repeat({ until: (connected) => connected }));
+    });
+
+  // Requests recovery while the connector has not registered a connection: a
+  // timeout after it starts, then on the service's schedule, until it connects
+  // or is replaced. A new connector inside a longer wait asks when it ends.
+  const watchConnectorRegistration = (connector: ActiveConnector) =>
+    Effect.sleep(CONNECTOR_REGISTRATION_TIMEOUT).pipe(
+      Effect.andThen(
+        checkConnectorRegistration(connector).pipe(
+          Effect.repeat({ until: (connected) => connected }),
+        ),
+      ),
+    );
+
+  // A connector that registered and then lost every edge connection is left
+  // alone by cloudflared's own retries only while they work: after
+  // EDGE_LOSS_RESTART_AFTER_MS with none, stop it so the supervisor starts a
+  // fresh one, and ask the relay to confirm the tunnel (1517).
+  const watchEdgeLoss = (connector: ActiveConnector) =>
+    Effect.gen(function* () {
+      yield* Effect.sleep(EDGE_LOSS_CHECK_INTERVAL);
+      const now = yield* Clock.currentTimeMillis;
+      if (!connector.edge.lostFor(now)) return false;
+      yield* Effect.logWarning(
+        "Relay client lost every edge connection; restarting it and requesting recovery",
+        {
+          pid: Number(connector.child.pid),
+          lostForMillis: EDGE_LOSS_RESTART_AFTER_MS,
+          tunnelId: connector.config.tunnelId,
+          tunnelName: connector.config.tunnelName,
+        },
+      );
+      yield* Queue.offer(recoveryRequests, connector.config);
+      // A failed stop leaves the connector running without an edge: keep
+      // watching, and try again one restart window later rather than give up.
+      return yield* connector.child.kill().pipe(
+        Effect.as(true),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not stop the relay client after edge loss", { cause }).pipe(
+            Effect.andThen(Effect.sleep(Duration.millis(EDGE_LOSS_RESTART_AFTER_MS))),
+            Effect.as(false),
+          ),
+        ),
+      );
+    }).pipe(Effect.repeat({ until: (restarted) => restarted }));
 
   const observeConnectorOutput = (connector: ActiveConnector) => {
     let rejectedRegistrations = 0;
+
+    const classifyAndLog = (line: string, output: string) => {
+      const attributes = {
+        pid: Number(connector.child.pid),
+        tunnelId: connector.config.tunnelId,
+        tunnelName: connector.config.tunnelName,
+        output,
+      };
+      switch (classifyRelayClientOutput(line)) {
+        case "connected":
+          rejectedRegistrations = 0;
+          // Set connected before clearing the schedule, so a watchdog that
+          // armed it in between sees the connection and clears it again.
+          return Ref.set(connector.connected, true).pipe(
+            Effect.andThen(Ref.set(registrationRecoveryRef, null)),
+            Effect.andThen(Effect.logInfo("Relay client tunnel connection registered", attributes)),
+            Effect.andThen(Queue.offer(tunnelConnections, undefined)),
+            Effect.asVoid,
+          );
+        case "warning":
+          if (isRejectedRelayClientTunnelOutput(line)) {
+            rejectedRegistrations += 1;
+            if (rejectedRegistrations >= TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY) {
+              rejectedRegistrations = 0;
+              return Effect.logWarning(
+                "Relay client tunnel was rejected; requesting recovery",
+                attributes,
+              ).pipe(
+                Effect.andThen(Queue.offer(recoveryRequests, connector.config)),
+                Effect.asVoid,
+              );
+            }
+          }
+          return Effect.logWarning("Relay client reported a transport warning", attributes);
+        case "debug":
+          return Effect.logDebug("Relay client output", attributes);
+      }
+    };
 
     return connector.child.all.pipe(
       Stream.decodeText(),
@@ -304,40 +454,14 @@ export const make = Effect.gen(function* () {
       Stream.filter((line) => line.length > 0),
       Stream.runForEach((line) => {
         const output = line.replaceAll(connector.config.connectorToken, "<redacted>");
-        const attributes = {
-          pid: Number(connector.child.pid),
-          tunnelId: connector.config.tunnelId,
-          tunnelName: connector.config.tunnelName,
-          output,
-        };
-        switch (classifyRelayClientOutput(line)) {
-          case "connected":
-            rejectedRegistrations = 0;
-            return Ref.set(connector.connected, true).pipe(
-              Effect.andThen(
-                Effect.logInfo("Relay client tunnel connection registered", attributes),
-              ),
-              Effect.andThen(Queue.offer(tunnelConnections, undefined)),
+        const edgeEvent = edgeConnectionEvent(line);
+        const countEdge = edgeEvent
+          ? Clock.currentTimeMillis.pipe(
+              Effect.map((now) => connector.edge.apply(edgeEvent, now)),
               Effect.asVoid,
-            );
-          case "warning":
-            if (isRejectedRelayClientTunnelOutput(line)) {
-              rejectedRegistrations += 1;
-              if (rejectedRegistrations >= TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY) {
-                rejectedRegistrations = 0;
-                return Effect.logWarning(
-                  "Relay client tunnel was rejected; requesting recovery",
-                  attributes,
-                ).pipe(
-                  Effect.andThen(Queue.offer(recoveryRequests, connector.config)),
-                  Effect.asVoid,
-                );
-              }
-            }
-            return Effect.logWarning("Relay client reported a transport warning", attributes);
-          case "debug":
-            return Effect.logDebug("Relay client output", attributes);
-        }
+            )
+          : Effect.void;
+        return countEdge.pipe(Effect.andThen(classifyAndLog(line, output)));
       }),
       Effect.catchCause((cause) =>
         Effect.logWarning("Relay client output observer failed", {
@@ -508,12 +632,14 @@ export const make = Effect.gen(function* () {
         config,
         startedAtMillis: yield* Clock.currentTimeMillis,
         connected: yield* Ref.make(false),
+        edge: new EdgeConnections(),
         ownershipGeneration: yield* ownership.publish(Number(child.pid), executable.executablePath),
       } satisfies ActiveConnector;
       yield* Ref.set(activeRef, connector);
       yield* Effect.forkIn(observeConnectorOutput(connector), connectorScope);
       yield* Effect.forkIn(superviseConnector(connector), connectorScope);
       yield* Effect.forkIn(watchConnectorRegistration(connector), connectorScope);
+      yield* Effect.forkIn(watchEdgeLoss(connector), connectorScope);
       return {
         status: "running",
         providerKind: "cloudflare_tunnel",
@@ -552,7 +678,16 @@ export const make = Effect.gen(function* () {
             yield* Ref.set(restartDelayRef, 0);
           }
           yield* Ref.set(desiredConfigRef, config);
-          return yield* reconcileConfig(config);
+          const status = yield* reconcileConfig(config);
+          // Relink, unlink, Team rules off and shutdown all pass null, so the
+          // next connector asks for recovery 3 minutes after it starts again.
+          // A non-null change keeps the schedule: recovery and a reaped
+          // tunnel's new token must not bring the short wait back. The reset
+          // runs after the connector stopped, so its watchdog cannot re-arm it.
+          if (config === null) {
+            yield* Ref.set(registrationRecoveryRef, null);
+          }
+          return status;
         }),
       ),
   );

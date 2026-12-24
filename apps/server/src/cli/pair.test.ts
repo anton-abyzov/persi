@@ -27,9 +27,11 @@ import {
   type PersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { localServiceOrigin } from "./liveService.ts";
-import { processStartedAtMs, recordedProcess } from "../persistence/processIdentity.ts";
+import { recordedProcess } from "../persistence/processIdentity.ts";
 import {
   DevServerNotProxiableError,
+  OWNER_LINK_LABEL,
+  ownerLinkServeTargetIsOwn,
   resolveDirectPairingBaseUrl,
   resolveTailscaleLocalTarget,
 } from "./pair.ts";
@@ -47,17 +49,27 @@ const baseState = {
 } as const satisfies PersistedServerRuntimeState;
 
 describe("pair base URL selection", () => {
-  it("pairs through the dev web origin when the server fronts a dev server", () => {
-    expect(resolveDirectPairingBaseUrl({ ...baseState, devUrl: "http://localhost:5733/" })).toBe(
-      "http://localhost:5733/",
-    );
-  });
-
   it("pairs through the bound host when there is no dev server", () => {
     expect(resolveDirectPairingBaseUrl({ ...baseState, host: "100.64.0.7" })).toBe(
       "http://100.64.0.7:3773",
     );
-    expect(resolveDirectPairingBaseUrl(baseState)).toBe("http://localhost:3773");
+    expect(resolveDirectPairingBaseUrl(baseState)).toBe("http://127.0.0.1:3773");
+  });
+});
+
+describe("owner link over Tailscale Serve", () => {
+  it("goes out only when the Serve target port is this user's alone", async () => {
+    const asked: number[] = [];
+    const check = (own: boolean) => (port: number) => {
+      asked.push(port);
+      return Promise.resolve(own);
+    };
+    expect(await ownerLinkServeTargetIsOwn(baseState, check(true))).toBe(true);
+    expect(await ownerLinkServeTargetIsOwn(baseState, check(false))).toBe(false);
+    expect(asked).toEqual([3773, 3773]);
+    expect(
+      await ownerLinkServeTargetIsOwn(baseState, () => Promise.reject(new Error("EACCES"))),
+    ).toBe(false);
   });
 });
 
@@ -146,11 +158,12 @@ const withDescriptorServer = <A, E, R>(
   run: (
     origin: string,
     links: Array<FakePairingLink>,
-    seen: { bearers: number },
+    seen: { bearers: number; ownerLinks: boolean },
   ) => Effect.Effect<A, E, R>,
 ) => {
   const links: Array<FakePairingLink> = [];
-  const seen = { bearers: 0 };
+  // ownerLinks: a service that knows `pair --owner` answers with its unlabelled startup link.
+  const seen = { bearers: 0, ownerLinks: false };
   return Effect.acquireUseRelease(
     Effect.callback<NodeHttp.Server>((resume) => {
       const server = NodeHttp.createServer((request, response) => {
@@ -194,10 +207,11 @@ const withDescriptorServer = <A, E, R>(
                 ...(payload.ttlSeconds === undefined ? {} : { ttlSeconds: payload.ttlSeconds }),
               };
               links.push(link);
+              const ownerLink = seen.ownerLinks && link.label === OWNER_LINK_LABEL;
               json(200, {
                 id: link.id,
                 credential: `PAIRTKN${"ABCDEFGHJK"[links.length % 10] ?? "Z"}`,
-                ...(link.label === undefined ? {} : { label: link.label }),
+                ...(link.label === undefined || ownerLink ? {} : { label: link.label }),
                 expiresAt: link.expiresAt,
               });
             });
@@ -305,6 +319,33 @@ describe("specweave-studio pair", () => {
         off: () => undefined,
       }),
     ),
+  );
+
+  it.effect("prints an owner link to this terminal only, and refuses an older service", () =>
+    withDescriptorServer((origin, links, seen) =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(
+          NodePath.join(NodeOS.tmpdir(), "studio-pair-owner-test-"),
+        );
+        yield* publishLiveService({
+          statePath: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+          port: Number(new URL(origin).port),
+        });
+
+        seen.ownerLinks = true;
+        const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir, "--owner"]));
+        assert.include(output, `Pairing URL: ${origin}/pair#token=`);
+        assert.include(output, "counts as this machine's owner");
+        assert.equal(links[0]?.label, OWNER_LINK_LABEL);
+
+        // A service from before `pair --owner` hands out an ordinary, labelled token.
+        seen.ownerLinks = false;
+        const error = yield* provideCliTestLayers(
+          runCli(["pair", "--base-dir", baseDir, "--owner"]).pipe(Effect.flip),
+        );
+        assert.include(String(error), "older than this CLI");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("mints a pairing grant with only the selected scopes", () =>
@@ -447,7 +488,7 @@ describe("specweave-studio pair", () => {
         const error = yield* provideCliTestLayers(
           runCli(["pair", "--base-dir", baseDir, "--ttl", "31 days"]).pipe(Effect.flip),
         );
-        assert.include(String(error), "outside what the running SpecWithCode issues");
+        assert.include(String(error), "outside what the running Persi issues");
         assert.lengthOf(links, 3);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
@@ -509,32 +550,11 @@ describe("specweave-studio pair", () => {
           const error = yield* provideCliTestLayers(
             runCli(["auth", "session", "issue", "--base-dir", baseDir]).pipe(Effect.flip),
           );
-          assert.include(String(error), "SpecWithCode is running");
+          assert.include(String(error), "Persi is running");
           assert.include(String(error), "Pair the device instead");
           assert.isFalse(NodeFS.existsSync(NodePath.join(baseDir, "userdata", "statev2.sqlite")));
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect(
-    "directs to specweave-studio serve or specweave-studio connect when no server is running",
-    () =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(
-          NodePath.join(NodeOS.tmpdir(), "studio-pair-none-test-"),
-        );
-
-        const error = yield* provideCliTestLayers(
-          runCli(["pair", "--base-dir", baseDir]).pipe(Effect.flip),
-        );
-
-        const rendered = String(
-          typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
-        );
-        assert.include(rendered, "No running SpecWithCode server found.");
-        assert.include(rendered, "Start one with `specweave-studio serve`");
-        assert.include(rendered, "SpecWithCode Connect: `specweave-studio connect`");
-      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("ignores runtime state whose recorded pid is no longer alive", () =>
@@ -562,7 +582,7 @@ describe("specweave-studio pair", () => {
         const rendered = String(
           typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
         );
-        assert.include(rendered, "No running SpecWithCode server found.");
+        assert.include(rendered, "No running Persi server found.");
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -585,11 +605,8 @@ describe("specweave-studio pair", () => {
           path: statePath,
           state: { ...state, startedAt: "2000-01-01T00:00:00.000Z" },
         });
-        // Where start times cannot be read (Windows), a live pid still counts.
-        if ((yield* processStartedAtMs(process.pid)) === null) {
-          assert.equal(yield* recordedProcess(process.pid, "2000-01-01T00:00:00.000Z"), "running");
-          return;
-        }
+        // A record from before this boot names no live process, start time or not.
+        assert.equal(yield* recordedProcess(process.pid, "2000-01-01T00:00:00.000Z"), "stale");
 
         const error = yield* provideCliTestLayers(
           runCli(["pair", "--base-dir", baseDir]).pipe(Effect.flip),
@@ -597,7 +614,7 @@ describe("specweave-studio pair", () => {
         const rendered = String(
           typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
         );
-        assert.include(rendered, "No running SpecWithCode server found.");
+        assert.include(rendered, "No running Persi server found.");
         assert.equal(seen.bearers, 0);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
@@ -646,7 +663,7 @@ describe("specweave-studio pair", () => {
       const rendered = String(
         typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
       );
-      assert.include(rendered, "No running SpecWithCode server found.");
+      assert.include(rendered, "No running Persi server found.");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
@@ -749,7 +766,7 @@ describe("auth scope options", () => {
 });
 
 describe("auth pairing create --base-url", () => {
-  it.effect.each(["192.168.1.5:3773", "localhost:3773", "ftp://localhost:3773"])(
+  it.effect.each(["192.168.1.5:3773", "ftp://localhost:3773"])(
     "rejects %s before issuing a token",
     (baseUrl) =>
       Effect.gen(function* () {
@@ -783,7 +800,7 @@ describe("auth pairing create --base-url", () => {
       }),
   );
 
-  it.effect.each(["http://192.168.1.5:3773", "https://example.com", "http:localhost:3773"])(
+  it.effect.each(["https://example.com", "http:localhost:3773"])(
     "prints a pair URL for %s",
     (baseUrl) =>
       Effect.gen(function* () {

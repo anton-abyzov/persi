@@ -996,7 +996,7 @@ export const makeAwayRunner = (deps: AwayRunnerDeps) => {
       if (deps.forceLocal === undefined)
         return yield* new AwayError({
           code: "failed",
-          message: "This machine cannot lift the hold now. Restart SpecWithCode and try again.",
+          message: "This machine cannot lift the hold now. Restart Persi and try again.",
         });
       const refused = yield* deps.forceLocal;
       if (refused !== null) return yield* new AwayError({ code: "failed", message: refused });
@@ -1165,12 +1165,14 @@ export const make = Effect.gen(function* () {
           interactionMode: task.interactionMode,
           createdBy: task.createdBy,
           creationSource: task.creationSource,
+          modelTrack: task.modelTrack,
           modelPinned: task.modelPinned ?? false,
           check: task.check ?? null,
           brief: task.brief ?? null,
           ...(task.ownThread === undefined ? {} : { ownThread: task.ownThread }),
         });
-        yield* scheduled.upsert(input);
+        // The app's own rebind: the routine's mode is unchanged, and no one is named (1550).
+        yield* scheduled.upsert(input, { appOwnSave: true });
       }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Away could not point a routine at its returned thread", { cause }),
@@ -1205,7 +1207,7 @@ export const make = Effect.gen(function* () {
             Effect.flatMap((handlers) =>
               handlers === null
                 ? Effect.succeed<string | null>(
-                    "This machine cannot lift the hold now. Restart SpecWithCode and try again.",
+                    "This machine cannot lift the hold now. Restart Persi and try again.",
                   )
                 : handlers.forceLocal.pipe(
                     Effect.map((result) => (result.ok ? null : result.message)),

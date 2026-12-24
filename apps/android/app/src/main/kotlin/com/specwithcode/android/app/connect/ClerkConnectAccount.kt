@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
 class ConnectSignInException(message: String) : Exception(message)
 
 /**
- * SpecWithCode Connect sign-in through the hosted account service's frontend API, the way its
+ * Persi sign-in through the hosted account service's frontend API, the way its
  * native SDKs talk to it: a client token kept on the phone, OAuth in a Custom Tab that
  * redirects to `clerk://<applicationId>.callback`, then short-lived session tokens from the
  * relay's JWT template. The client token and session id are sealed with a Keystore key.
@@ -49,8 +49,11 @@ class ClerkConnectAccount(
 
     override fun accountLabel(): String? = values.get(LABEL)
 
-    override suspend fun signIn() {
-        val provider = config.oauthProviders.firstOrNull() ?: "google"
+    override fun displayName(): String? = values.get(NAME)
+
+    override suspend fun signIn() = signIn(config.oauthProviders.firstOrNull() ?: "google")
+
+    override suspend fun signIn(provider: String) {
         val start = request(
             "POST", "client/sign_ins",
             form = mapOf("strategy" to "oauth_$provider", "redirect_url" to redirectUrl, "action_complete_redirect_url" to redirectUrl),
@@ -66,7 +69,7 @@ class ClerkConnectAccount(
         val result = finished.obj("response")
         var sessionId = result?.string("created_session_id")
         var client = finished.obj("client")
-        // A Google account with no SpecWithCode account yet: finish by creating one.
+        // A Google account with no Persi account yet: finish by creating one.
         if (sessionId == null && result?.obj("first_factor_verification")?.string("status") == "transferable") {
             val signUp = request("POST", "client/sign_ups", form = mapOf("transfer" to "true"))
             sessionId = signUp.obj("response")?.string("created_session_id")
@@ -74,11 +77,14 @@ class ClerkConnectAccount(
         }
         sessionId = sessionId ?: client?.string("last_active_session_id")
             ?: throw ConnectSignInException("Sign-in didn't finish. Try again.")
-        val label = client?.let { accountEmail(it, sessionId) }
+        val user = client?.let { sessionUser(it, sessionId) }
+        val label = user?.let(::accountEmail)
+        val name = user?.let(::accountName)
         // Sealing touches the Keystore and DataStore: never on the main thread.
         withContext(Dispatchers.IO) {
             values.put(SESSION, sessionId)
             values.put(LABEL, label)
+            values.put(NAME, name)
         }
         cachedToken = null
     }
@@ -88,8 +94,32 @@ class ClerkConnectAccount(
         if (sessionId != null) runCatching { request("POST", "client/sessions/$sessionId/remove") }
         values.put(SESSION, null)
         values.put(LABEL, null)
+        values.put(NAME, null)
         values.put(CLIENT, null)
         cachedToken = null
+    }
+
+    /**
+     * The relay refused the session: read the client from the account service and see whether it
+     * still holds it. Only a clear answer that it does not ends it here; a failure keeps it.
+     */
+    override suspend fun confirmSessionEnded(): Boolean = withContext(Dispatchers.IO) {
+        val sessionId = values.get(SESSION) ?: return@withContext true
+        val client = try {
+            request("GET", "client")
+        } catch (e: HttpFailure) {
+            if (e.status != 401 && e.status != 404) return@withContext false
+            null
+        } catch (e: ConnectSignInException) {
+            return@withContext false
+        }
+        val response = client?.obj("response")
+        val sessions = (response?.get("sessions") as? kotlinx.serialization.json.JsonArray)?.mapNotNull { it as? JsonObject }
+        val held = sessions?.any { it.string("id") == sessionId && (it.string("status") ?: "active") == "active" } == true
+        if (held) return@withContext false
+        values.put(SESSION, null)
+        cachedToken = null
+        true
     }
 
     override suspend fun sessionToken(refresh: Boolean): String? = withContext(Dispatchers.IO) { readSessionToken(refresh) }
@@ -135,7 +165,7 @@ class ClerkConnectAccount(
         val response = try {
             http.newCall(builder.build()).execute()
         } catch (e: IOException) {
-            throw ConnectSignInException("SpecWithCode Connect could not be reached. Check your connection.")
+            throw ConnectSignInException("Persi could not be reached. Check your connection.")
         }
         response.use {
             // The service hands the native client its token in this header and rotates it.
@@ -151,10 +181,18 @@ class ClerkConnectAccount(
         }
     }
 
-    private fun accountEmail(client: JsonObject, sessionId: String): String? {
+    private fun sessionUser(client: JsonObject, sessionId: String): JsonObject? {
         val sessions = client["sessions"] as? kotlinx.serialization.json.JsonArray ?: return null
         val session = sessions.mapNotNull { it as? JsonObject }.firstOrNull { it.string("id") == sessionId } ?: return null
-        val user = session.obj("user") ?: return null
+        return session.obj("user")
+    }
+
+    /** "First Last", or whichever part the account has; null without a name. */
+    private fun accountName(user: JsonObject): String? =
+        listOfNotNull(user.string("first_name"), user.string("last_name")).map { it.trim() }.filter { it.isNotEmpty() }
+            .joinToString(" ").ifEmpty { null }
+
+    private fun accountEmail(user: JsonObject): String? {
         val primary = user.string("primary_email_address_id")
         val emails = (user["email_addresses"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
         return (emails.firstOrNull { it.string("id") == primary } ?: emails.firstOrNull())?.string("email_address")
@@ -174,6 +212,7 @@ class ClerkConnectAccount(
         private const val CLIENT = "connect:client"
         private const val SESSION = "connect:session"
         private const val LABEL = "connect:label"
+        private const val NAME = "connect:name"
         private const val GENERIC = "Sign-in failed. Try again."
 
         /** One query parameter of the `clerk://` redirect, which OkHttp's URL parser refuses. */

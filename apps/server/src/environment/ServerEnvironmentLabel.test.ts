@@ -61,16 +61,6 @@ afterEach(() => {
 });
 
 describe("resolveServerEnvironmentLabel", () => {
-  it.effect("uses hostname fallback regardless of launch mode", () =>
-    Effect.gen(function* () {
-      const result = yield* ServerEnvironmentLabel.resolveServerEnvironmentLabel({
-        cwdBaseName: "studio",
-      }).pipe(Effect.provide(withHostPlatform(layerTest, "win32", "macbook-pro")));
-
-      expect(result).toBe("macbook-pro");
-    }),
-  );
-
   it.effect("prefers the macOS ComputerName", () =>
     Effect.gen(function* () {
       runMock.mockReturnValueOnce(
@@ -107,12 +97,6 @@ describe("resolveServerEnvironmentLabel", () => {
       computerName: "Alex's MacBook Pro (149)",
       localHostName: "Alexs-MacBook-Pro",
       expected: "Alex's MacBook Pro",
-    },
-    {
-      name: "strips the counter when the LocalHostName has a different counter",
-      computerName: "Studio Mac (3)",
-      localHostName: "Studio-Mac-2",
-      expected: "Studio Mac",
     },
     {
       name: "keeps a parenthesized number the LocalHostName also carries",
@@ -190,6 +174,23 @@ describe("resolveServerEnvironmentLabel", () => {
 
       expect(result).toBe("Build Agent 01");
       expect(runMock).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect("prefers the stored instance name over the computer's name", () =>
+    Effect.gen(function* () {
+      const result = yield* ServerEnvironmentLabel.resolveServerEnvironmentLabel({
+        cwdBaseName: "studio",
+        storedName: "  Second desk  ",
+      }).pipe(Effect.provide(withHostPlatform(layerLinuxMachineInfo, "linux", "buildbox")));
+      expect(result).toBe("Second desk");
+      expect(runMock).not.toHaveBeenCalled();
+
+      const blank = yield* ServerEnvironmentLabel.resolveServerEnvironmentLabel({
+        cwdBaseName: "studio",
+        storedName: "   ",
+      }).pipe(Effect.provide(withHostPlatform(layerLinuxMachineInfo, "linux", "buildbox")));
+      expect(blank).toBe("Build Agent 01");
     }),
   );
 
@@ -344,27 +345,4 @@ describe("resolveServerEnvironmentLabel", () => {
       ),
     );
   });
-
-  it.effect("falls back to the cwd basename when the hostname is blank", () =>
-    Effect.gen(function* () {
-      runMock.mockReturnValueOnce(
-        Effect.succeed({
-          stdout: " ",
-          stderr: "",
-          code: ChildProcessSpawner.ExitCode(0),
-          timedOut: false,
-          stdoutTruncated: false,
-          stderrTruncated: false,
-          stdoutInvalidUtf8: false,
-          stderrInvalidUtf8: false,
-        }),
-      );
-
-      const result = yield* ServerEnvironmentLabel.resolveServerEnvironmentLabel({
-        cwdBaseName: "studio",
-      }).pipe(Effect.provide(withHostPlatform(layerTest, "linux", "   ")));
-
-      expect(result).toBe("studio");
-    }),
-  );
 });

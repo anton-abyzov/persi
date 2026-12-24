@@ -1,0 +1,55 @@
+/* Usage > Accounts (2007). Layout only: colours, corners and sizes are tokens. */
+.usage-account-tiles {
+  display: grid;
+  gap: 0.5rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10.5rem), 1fr));
+}
+.usage-account-list {
+  min-width: 0;
+  container-type: inline-size;
+}
+.usage-account-row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.25fr) minmax(0, 1.25fr);
+  gap: 0.625rem 1.5rem;
+  padding: 0.75rem;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+.usage-account-row + .usage-account-row {
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+/* A limit takes two lines here: its words, then the bar at full width. */
+.usage-account-row [data-subscription-window] {
+  grid-template-columns: auto minmax(0, 1fr);
+  row-gap: 0.25rem;
+}
+.usage-account-row [data-subscription-window] > [role="img"] {
+  grid-column: 1 / -1;
+  order: 1;
+}
+.usage-account-row [data-subscription-window] > :last-child {
+  text-align: end;
+}
+.usage-account-machine {
+  display: grid;
+  grid-template-columns: 0.625rem minmax(0, 1fr) auto;
+  gap: 0 0.5rem;
+  align-items: baseline;
+}
+.usage-account-machine-detail {
+  grid-column: 2 / -1;
+}
+@container (max-width: 52rem) {
+  .usage-account-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .usage-account-row > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+@container (max-width: 34rem) {
+  .usage-account-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -1,4 +1,7 @@
 import type { UserInputQuestion } from "@specweave-studio/contracts";
+import { openingSelectedOptionValues } from "@specweave-studio/shared/questionRecommendation";
+
+export { openingSelectedOptionValues };
 
 export interface PendingUserInputDraftAnswer {
   selectedOptionValues?: string[];
@@ -39,10 +42,44 @@ function normalizeSelectedOptionValues(value: string[] | undefined): string[] {
   return Array.from(new Set(value.filter((entry) => typeof entry === "string")));
 }
 
-export function resolvePendingUserInputAnswer(
+/**
+ * A draft the person has not answered through: no option picked or unpicked,
+ * nothing typed and no file attached. Hosts wrap a stored draft with
+ * attachment state before showing it, so an absent draft and a wrapper that
+ * holds nothing must read the same here. A toggle always writes
+ * `customAnswer`, so a touched draft never reads as untouched again.
+ */
+export function isUntouchedPendingUserInputDraft(
+  draft: PendingUserInputDraftAnswer | undefined,
+): boolean {
+  return (
+    draft === undefined ||
+    (draft.selectedOptionValues === undefined &&
+      draft.customAnswer === undefined &&
+      !((draft.attachmentCount ?? 0) > 0))
+  );
+}
+
+/**
+ * The draft every reader works from: what the card shows ticked, what a
+ * toggle changes and what Submit sends. An untouched draft takes the opening
+ * ticks; any touch yields a draft that keeps its own selection, so unticking
+ * everything does not bring the opening ticks back.
+ */
+export function effectivePendingUserInputDraft(
   question: UserInputQuestion,
   draft: PendingUserInputDraftAnswer | undefined,
+): PendingUserInputDraftAnswer | undefined {
+  if (!isUntouchedPendingUserInputDraft(draft)) return draft;
+  const opening = openingSelectedOptionValues(question);
+  return opening.length > 0 ? { ...draft, selectedOptionValues: opening } : draft;
+}
+
+export function resolvePendingUserInputAnswer(
+  question: UserInputQuestion,
+  rawDraft: PendingUserInputDraftAnswer | undefined,
 ): string | string[] | null {
+  const draft = effectivePendingUserInputDraft(question, rawDraft);
   if (draft?.attachmentsBlocked) return null;
   const customAnswer =
     question.allowCustomAnswer === false ? null : normalizeDraftAnswer(draft?.customAnswer);
@@ -54,6 +91,8 @@ export function resolvePendingUserInputAnswer(
     (value) => question.options.some((option) => (option.value ?? option.label) === value),
   );
   if (question.multiSelect) {
+    // An optional multi-select is answered even with nothing ticked.
+    if (selectedOptionValues.length === 0 && question.required === false) return [];
     return selectedOptionValues.length > 0
       ? selectedOptionValues
       : question.allowCustomAnswer !== false && (draft?.attachmentCount ?? 0) > 0
@@ -106,9 +145,10 @@ export function carryDisplacedCustomAnswerIntoPrompt(
 
 export function togglePendingUserInputOptionSelection(
   question: UserInputQuestion,
-  draft: PendingUserInputDraftAnswer | undefined,
+  rawDraft: PendingUserInputDraftAnswer | undefined,
   optionValue: string,
 ): PendingUserInputDraftAnswer {
+  const draft = effectivePendingUserInputDraft(question, rawDraft);
   if (question.multiSelect) {
     const selectedOptionValues = normalizeSelectedOptionValues(draft?.selectedOptionValues);
     const nextSelectedOptionValues = selectedOptionValues.includes(optionValue)
@@ -176,7 +216,9 @@ export function derivePendingUserInputProgress(
   const normalizedQuestionIndex =
     questions.length === 0 ? 0 : Math.max(0, Math.min(questionIndex, questions.length - 1));
   const activeQuestion = questions[normalizedQuestionIndex] ?? null;
-  const activeDraft = activeQuestion ? draftAnswers[activeQuestion.id] : undefined;
+  const activeDraft = activeQuestion
+    ? effectivePendingUserInputDraft(activeQuestion, draftAnswers[activeQuestion.id])
+    : undefined;
   const resolvedAnswer = activeQuestion
     ? resolvePendingUserInputAnswer(activeQuestion, activeDraft)
     : null;

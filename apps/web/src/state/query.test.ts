@@ -1,3 +1,4 @@
+import { INTERRUPTED_REQUEST_MESSAGE } from "@specweave-studio/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { RpcClientError } from "effect/rpc";
@@ -6,7 +7,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { formatEnvironmentQueryError, useEnvironmentQuery } from "./query";
+import {
+  formatEnvironmentQueryError,
+  UNEXPLAINED_FAILURE,
+  UNREADABLE_ANSWER,
+  useEnvironmentQuery,
+} from "./query";
 
 const socketReadError = new RpcClientError.RpcClientError({
   reason: new Socket.SocketReadError({ cause: new Error("ping timeout") }),
@@ -26,24 +32,27 @@ describe("formatEnvironmentQueryError", () => {
     ).toBeNull();
   });
 
-  it("keeps the reason for a machine that is not connected or offline", () => {
-    expect(
-      formatEnvironmentQueryError(Cause.fail(new Error("Anton's MacBook is not connected."))),
-    ).toBe("Anton's MacBook is not connected.");
-    expect(
-      formatEnvironmentQueryError(Cause.fail(new Error("Environment remote-1 is offline."))),
-    ).toBe("Environment remote-1 is offline.");
-    expect(
-      formatEnvironmentQueryError(Cause.fail(new Error("Build box stopped responding."))),
-    ).toBe("Build box stopped responding.");
+  it("says in plain words when an answer could not be decoded", () => {
+    // m1, December 4, 2026: provider.auth.subscribe failed on an undefined refusal.
+    const decode = new Error('Expected JSON value\n  at [0]["refusal"]');
+    expect(formatEnvironmentQueryError(Cause.die(decode))).toBe(UNREADABLE_ANSWER);
+    expect(formatEnvironmentQueryError(Cause.fail(decode))).toBe(UNREADABLE_ANSWER);
+    expect(formatEnvironmentQueryError(Cause.fail(new Error("Expected a GitHub login.")))).toBe(
+      "Expected a GitHub login.",
+    );
+  });
+
+  it("never shows the runtime's own words for an interrupted request", () => {
+    expect(formatEnvironmentQueryError(Cause.interrupt(1))).toBe(INTERRUPTED_REQUEST_MESSAGE);
   });
 
   it("keeps genuine failures visible", () => {
     expect(formatEnvironmentQueryError(Cause.fail(new Error("Repository not found.")))).toBe(
       "Repository not found.",
     );
-    expect(formatEnvironmentQueryError(Cause.fail(new Error("  ")))).toBe(
-      "The environment request failed.",
+    expect(formatEnvironmentQueryError(Cause.fail(new Error("  ")))).toBe(UNEXPLAINED_FAILURE);
+    expect(formatEnvironmentQueryError(Cause.fail({ _tag: "X", detail: "Agent missing." }))).toBe(
+      "Agent missing.",
     );
     expect(
       formatEnvironmentQueryError(

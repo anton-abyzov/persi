@@ -6,7 +6,10 @@ import com.specwithcode.sync.AppEngine
 import com.specwithcode.sync.AppModel
 import com.specwithcode.sync.AppearancePreference
 import com.specwithcode.sync.FixtureEngine
+import com.specwithcode.sync.FixtureLinkedState
 import com.specwithcode.sync.FixtureScenario
+import com.specwithcode.sync.MemoryPhonePreferences
+import com.specwithcode.sync.PhonePreferences
 import com.specwithcode.sync.TimelineDetail
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +32,21 @@ interface SettingsStore {
 
     /** Chats with their own Show level, oldest first. [TimelineDetailPrefs] caps the list. */
     var threadTimelineDetails: List<Pair<String, TimelineDetail>>
+
+    /** Models picked on this phone, newest first, as `instanceId/slug`. */
+    var recentModelIds: List<String>
+
+    /** The name computers list this phone by; empty uses the phone's model. Read when the app starts. */
+    var deviceName: String
+
+    /** The language the composer's mic hears, as a BCP 47 tag; empty follows the phone's language. */
+    var dictationLanguage: String
+
+    /** Handoffs sent and not confirmed, by [com.specwithcode.sync.HandoffJournal.key]. */
+    val handoffNotes: Map<String, String>
+
+    /** Saves the handoff notes and waits until they are on disk; false when the write failed. */
+    fun saveHandoffNotes(notes: Map<String, String>): Boolean
 }
 
 class InMemorySettingsStore(
@@ -37,7 +55,16 @@ class InMemorySettingsStore(
     override var sampleScenario: String? = null,
     override var timelineDetail: TimelineDetail = TimelineDetail.Default,
     override var threadTimelineDetails: List<Pair<String, TimelineDetail>> = emptyList(),
-) : SettingsStore
+    override var recentModelIds: List<String> = emptyList(),
+    override var handoffNotes: Map<String, String> = emptyMap(),
+    override var deviceName: String = "",
+    override var dictationLanguage: String = "",
+) : SettingsStore {
+    override fun saveHandoffNotes(notes: Map<String, String>): Boolean {
+        handoffNotes = notes
+        return true
+    }
+}
 
 class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -61,12 +88,33 @@ class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
     override var threadTimelineDetails: List<Pair<String, TimelineDetail>>
         get() = TimelineDetailPrefs.decode(prefs.getString("thread_timeline_details", null))
         set(value) = prefs.edit { putString("thread_timeline_details", TimelineDetailPrefs.encode(value)) }
+
+    override var recentModelIds: List<String>
+        get() = prefs.getString("recent_models", null).orEmpty().lines().filter { it.isNotBlank() }
+        set(value) = prefs.edit { putString("recent_models", value.joinToString("\n")) }
+
+    override var deviceName: String
+        get() = prefs.getString("device_name", null).orEmpty()
+        set(value) = prefs.edit { putString("device_name", value) }
+
+    override var dictationLanguage: String
+        get() = prefs.getString("dictation_language", null).orEmpty()
+        set(value) = prefs.edit { putString("dictation_language", value) }
+
+    override val handoffNotes: Map<String, String>
+        get() = SettingsHandoffJournal.decode(prefs.getString("handoff_notes", null))
+
+    // Committed, not applied: a handoff is sent only once its note is on disk.
+    override fun saveHandoffNotes(notes: Map<String, String>): Boolean =
+        SettingsHandoffJournal.saveOrRestore(prefs.getString("handoff_notes", null), SettingsHandoffJournal.encode(notes)) {
+            prefs.edit().putString("handoff_notes", it).commit()
+        }
 }
 
 /** Which engine fills the app. */
 sealed interface EngineMode {
     /** Sample data; nothing leaves the phone. */
-    data class Sample(val scenario: FixtureScenario) : EngineMode
+    data class Sample(val scenario: FixtureScenario, val linked: FixtureLinkedState = FixtureLinkedState.Live) : EngineMode
 
     /** The person's own machines. */
     data object Live : EngineMode
@@ -75,6 +123,13 @@ sealed interface EngineMode {
 /** The model screens read, and how it is filled. */
 class AppSession(val model: AppModel, val mode: EngineMode, internal val scope: CoroutineScope) {
     val isSample: Boolean get() = mode is EngineMode.Sample
+
+    /**
+     * Sample data's phone choices (coordinator defaults, Persi's machine), kept in memory for as
+     * long as the session: the app's view model holds the session, so they outlive a rotation,
+     * and leaving sample data forgets them.
+     */
+    val samplePreferences: PhonePreferences by lazy { MemoryPhonePreferences() }
 }
 
 /**
@@ -101,7 +156,7 @@ class AppSessionHolder(
     private fun build(mode: EngineMode): AppSession {
         val scope = scopeFactory()
         val engine = when (mode) {
-            is EngineMode.Sample -> FixtureEngine(mode.scenario, aideEnabled = true, scope = scope).also {
+            is EngineMode.Sample -> FixtureEngine(mode.scenario, aideEnabled = true, scope = scope, linkedState = mode.linked).also {
                 if (!fixtureDelays) {
                     it.latencyMs = 0
                     it.streamDelayMs = 0

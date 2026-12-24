@@ -7,6 +7,7 @@ import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/
 import { repositoryGroupingKeyOf, type EnvironmentId } from "@specweave-studio/contracts";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
+import type { ComposerDraftProject } from "../../state/use-composer-drafts";
 import type { HomeProjectScope } from "../home/homeThreadList";
 
 /** An explicit machine remains draft context even after its last project disappears. */
@@ -29,7 +30,7 @@ export function newTaskDestinationProjects(
   selected: EnvironmentProject | null,
   scratchRootFor: ScratchRootLookup,
 ): EnvironmentProject[] {
-  // Mobile has no Percy entry of its own, so it stays a destination here.
+  // Mobile has no Persi entry of its own, so it stays a destination here.
   return projectPickerMembers(projects, scratchRootFor, "any").filter(
     (project) => resolveEnvironmentProjectMatch([project], selected) !== null,
   );
@@ -50,6 +51,27 @@ export function newTaskProjectUnavailableReason(
   return reason === "archived"
     ? "This project is archived. Choose an active project to start this task."
     : "This project is automated. Choose an active project to start this task.";
+}
+
+/** A cold draft has only its stamp. Never invent a checkout while the shell is absent. */
+export function restoreDraftProjectContext(
+  stamp: ComposerDraftProject,
+  retained: EnvironmentProject | null,
+): EnvironmentProject {
+  const key = scopedProjectKey(stamp.environmentId, stamp.projectId);
+  return (
+    retainNewTaskProjectContext(key, undefined, retained) ?? {
+      environmentId: stamp.environmentId,
+      id: stamp.projectId,
+      title: stamp.projectId,
+      workspaceRoot: null,
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: stamp.createdAt,
+      updatedAt: stamp.createdAt,
+    }
+  );
 }
 
 /** Last live metadata is display context only; its identity must match the explicit key. */
@@ -94,7 +116,7 @@ export function filterProjectScopes(
       scope.projects.some(
         (project) =>
           project.title.toLowerCase().includes(query) ||
-          project.workspaceRoot.toLowerCase().includes(query),
+          (project.workspaceRoot?.toLowerCase().includes(query) ?? false),
       ),
   );
 }
@@ -122,7 +144,8 @@ export function resolveEnvironmentProjectMatch(
     : null;
   // `|| null` (not `??`): a pending-task placeholder project can have an empty
   // workspaceRoot, and an "" basename would match nothing meaningful.
-  const workspaceBasename = selectedProject?.workspaceRoot.split("/").at(-1) || null;
+  // A project without a folder has no basename to match on.
+  const workspaceBasename = selectedProject?.workspaceRoot?.split("/").at(-1) || null;
   // The weaker signals only apply where identity is unknown on at least one
   // side; two known, different repositories never match on a shared basename
   // or title (mirrors the environment list filter in the new-task flow).
@@ -145,7 +168,7 @@ export function resolveEnvironmentProjectMatch(
       ? projectsOnTarget.find(
           (project) =>
             !isKnownMismatch(project) &&
-            project.workspaceRoot.split("/").at(-1) === workspaceBasename,
+            project.workspaceRoot?.split("/").at(-1) === workspaceBasename,
         )
       : undefined) ??
     (selectedProject !== null

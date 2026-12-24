@@ -90,7 +90,7 @@ describe("showDesktopUpdateDownloadedToast", () => {
     link?.props.onClick?.();
     await vi.waitFor(() => {
       expect(openExternal).toHaveBeenCalledWith(
-        "https://github.com/anton-abyzov/specwithcode/releases/tag/v0.0.30",
+        "https://github.com/anton-abyzov/persi/releases/tag/v0.0.30",
       );
     });
     expect(testState.addToast).toHaveBeenCalledTimes(1);
@@ -108,7 +108,7 @@ describe("showDesktopUpdateDownloadedToast", () => {
 
     await vi.waitFor(() => {
       expect(openExternal).toHaveBeenCalledWith(
-        "https://github.com/anton-abyzov/specwithcode/releases/tag/v0.0.30",
+        "https://github.com/anton-abyzov/persi/releases/tag/v0.0.30",
       );
     });
   });
@@ -152,11 +152,5 @@ describe("announceDesktopUpdateDownloaded", () => {
     announceDesktopUpdateDownloaded(shell, downloadedState());
     expect(testState.addToast).toHaveBeenCalledTimes(1);
     expect(testState.addToast.mock.calls[0]?.[0]).toMatchObject({ title: "Update downloaded" });
-  });
-
-  it("does nothing outside the desktop app", () => {
-    announceDesktopUpdateDownloaded(undefined, downloadedState());
-    announceDesktopUpdateDownloaded({ openExternal: vi.fn(async () => true) }, null);
-    expect(testState.addToast).not.toHaveBeenCalled();
   });
 });

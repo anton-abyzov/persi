@@ -9,6 +9,7 @@ import {
   isActiveHistoryRequestCursor,
   mergeOlderHistoryIntoProjection,
   mergeOlderMessagesIntoProjection,
+  replaceHistoryMeta,
   shouldShowLoadEarlierControl,
   withWindowTurnStart,
 } from "./threadHistoryMerge.ts";
@@ -183,6 +184,33 @@ describe("threadHistoryMerge", () => {
     ]);
   });
 
+  it("shows a retained open question card when its history page arrives", () => {
+    const recent = [row(2), row(3)];
+    const page = row(1);
+    // Held outside the window, as a bounded snapshot and the live reducer keep it.
+    const card = {
+      ...page.item,
+      type: "user_input_request",
+      status: "waiting",
+      requestId: "request-1",
+      questions: [],
+    } as never as OrchestrationV2ProjectedTurnItem["item"];
+    const projection = {
+      ...v2Projection,
+      turnItems: [card, ...recent.map((entry) => entry.item)],
+      visibleTurnItems: recent.map((entry, position) => ({ ...entry, position })),
+    };
+    const merged = mergeOlderHistoryIntoProjection(projection, [row(0), page]);
+    expect(merged.visibleTurnItems.map((entry) => entry.sourceItemId)).toEqual([
+      "item-0",
+      "item-1",
+      "item-2",
+      "item-3",
+    ]);
+    // The held copy wins over the page's.
+    expect(merged.visibleTurnItems[1]?.item).toBe(card);
+  });
+
   it("puts an older page's messages ahead of the held ones without duplicates", () => {
     const message = (id: string) =>
       ({
@@ -216,23 +244,6 @@ describe("threadHistoryMerge", () => {
     expect(reordered.messages[0]?.text).toBe("edited");
   });
 
-  it("retains live rows that arrived after the older page was fetched", () => {
-    const live = [row(5), row(6)];
-    const projection = {
-      ...v2Projection,
-      turnItems: live.map((entry) => entry.item),
-      visibleTurnItems: live.map((entry, position) => ({ ...entry, position })),
-    };
-    const older = [row(3), row(4)];
-    const merged = mergeOlderHistoryIntoProjection(projection, older);
-    expect(merged.visibleTurnItems.map((entry) => entry.sourceItemId)).toEqual([
-      "item-3",
-      "item-4",
-      "item-5",
-      "item-6",
-    ]);
-  });
-
   it("does not resurrect a local item hidden while an older page was in flight", () => {
     const stalePageRow = row(1);
     const currentItem = {
@@ -251,6 +262,21 @@ describe("threadHistoryMerge", () => {
     expect(merged).toBe(projection);
     expect(merged.turnItems).toEqual([currentItem]);
     expect(merged.visibleTurnItems).toEqual([]);
+  });
+
+  it("rejects stale responses and interrupts when a snapshot reuses the same cursor", () => {
+    const snapshot = { ...EMPTY_META, historyCursor: "c1", hasMoreHistory: true };
+    const first = replaceHistoryMeta(EMPTY_META, snapshot);
+    const next = { ...replaceHistoryMeta(first, snapshot), loading: true };
+    expect(first.generation).toBe(1);
+    expect(next.generation).toBe(2);
+    expect(isActiveHistoryRequestCursor("c1", next, first.generation)).toBe(false);
+    expect(clearActiveHistoryLoading("c1", next, first.generation)).toBe(next);
+    expect(isActiveHistoryRequestCursor("c1", next, next.generation)).toBe(true);
+    expect(clearActiveHistoryLoading("c1", next, next.generation).loading).toBe(false);
+    expect(applyHistoryPageMeta(next, { nextCursor: "c2", hasMoreHistory: true }).generation).toBe(
+      2,
+    );
   });
 
   it("marks history expanded after a successful page", () => {

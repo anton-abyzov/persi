@@ -1,8 +1,10 @@
 import { EnvironmentId } from "@specweave-studio/contracts";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -14,6 +16,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
+  type BearerConnectionRegistration,
   type ConnectionCatalogEntry,
   type ConnectionCredential,
   type ConnectionProfile,
@@ -24,14 +27,6 @@ import {
   SshConnectionProfile,
   connectionRegistrationCatalogEntry,
 } from "./catalog.ts";
-import {
-  accountOwnersChanged,
-  cancelPendingSave,
-  finishPendingSave,
-  planAccountOwners,
-  settlePendingSaves,
-} from "./accountOwners.ts";
-import { makeOwnerMemory, makeOwnerSaves, savedFingerprints } from "./registryOwnerSaves.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
 import * as Connectivity from "./connectivity.ts";
@@ -113,24 +108,8 @@ export class EnvironmentRegistry extends Context.Service<
      */
     readonly register: (
       registration: ConnectionRegistration,
-      options?: {
-        readonly knownAddressOnly?: boolean;
-        /**
-         * The Connect account the save was started for (null: signed out).
-         * Checked under the lease: once the account has changed, nothing is
-         * saved, so a late answer for the account that left is never kept.
-         */
-        readonly forAccount?: string | null;
-      },
+      options?: { readonly knownAddressOnly?: boolean },
     ) => Effect.Effect<void, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
-    /** The settled Connect account (null: signed out; undefined: not known yet). */
-    readonly accountScope: SubscriptionRef.SubscriptionRef<string | null | undefined>;
-    /**
-     * Records the settled Connect account (1434, D-01). Machines saved under
-     * the account that left are forgotten on this client only, each under its
-     * lease after checking the account again; nothing on the machines changes.
-     */
-    readonly setAccount: (account: string | null) => Effect.Effect<void>;
     /**
      * Fails when the route would add a new address to a saved user environment. Pairing that does
      * not target an environment checks this, because the server reports its own environment id.
@@ -246,6 +225,26 @@ interface EnvironmentServiceScope {
   readonly scope: Scope.Closeable;
 }
 
+const PLATFORM_RECONCILE_RETRY_DELAY = Duration.seconds(3);
+
+function isBlockedOnAuthentication(state: SupervisorConnectionState): boolean {
+  return (
+    state.phase === "blocked" &&
+    state.lastFailure?._tag === "ConnectionBlockedError" &&
+    state.lastFailure.reason === "authentication"
+  );
+}
+
+function platformRegistrationsEqual(
+  left: ReadonlyArray<PlatformConnectionRegistration>,
+  right: ReadonlyArray<PlatformConnectionRegistration>,
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((registration, index) => Equal.equals(registration, right[index]))
+  );
+}
+
 /** @public Service construction is part of the canonical Effect module API. */
 export const make = Effect.gen(function* () {
   const registryScope = yield* Scope.Scope;
@@ -256,7 +255,7 @@ export const make = Effect.gen(function* () {
   const profiles = yield* ConnectionProfileStore.ConnectionProfileStore;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const githubRoutingPermissions = yield* GitHubRoutingPermissions;
-  const accountOwners = yield* Persistence.AccountOwnersStore;
+  const lastConnected = yield* Persistence.LastConnectedStore;
   const connectivity = yield* Connectivity.Connectivity;
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
@@ -317,20 +316,20 @@ export const make = Effect.gen(function* () {
     ReadonlyMap<EnvironmentId, EnvironmentServiceScope>
   >(new Map());
   const platformEnvironmentIds = yield* Ref.make<ReadonlySet<EnvironmentId>>(new Set());
+  const platformBearerRegistrations = yield* Ref.make<
+    ReadonlyMap<EnvironmentId, BearerConnectionRegistration>
+  >(new Map());
+  const desiredPlatformRegistrations =
+    yield* Ref.make<ReadonlyArray<PlatformConnectionRegistration> | null>(null);
+  const platformReconcileRetryFiber = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
+  const platformReconcileGeneration = yield* Ref.make(0);
+  const platformReconcileSemaphore = Semaphore.makeUnsafe(1);
+  const lastReconciledPlatformRegistrations =
+    yield* Ref.make<ReadonlyArray<PlatformConnectionRegistration> | null>(null);
   // Bumped by every removal of the Connect routes (a sign-out or an account
   // switch). A Connect route save that started before the bump is undone when
   // it finishes, so a late answer for the account that left is never kept.
   const relayRouteEpoch = yield* Ref.make(0);
-  // Account ownership (1434). Owners are written only under `accountLock`. A
-  // save or a removal takes its lease first and then this lock, and checks the
-  // account there; `setAccount` never waits on a lease while holding it.
-  const accountScope = yield* SubscriptionRef.make<string | null | undefined>(undefined);
-  const accountLock = yield* Semaphore.make(1);
-  // Removals that failed for `account` in this session; tried again on the next start.
-  const failedRemovals = yield* Ref.make<{
-    readonly account: string | null | undefined;
-    readonly ids: ReadonlySet<string>;
-  }>({ account: undefined, ids: new Set() });
   const persistedEnvironmentIds = yield* Ref.make<ReadonlySet<EnvironmentId>>(
     new Set(persistedRoutesByEnvironment.keys()),
   );
@@ -415,6 +414,107 @@ export const make = Effect.gen(function* () {
     yield* Scope.close(lease.scope, Exit.void);
   });
 
+  const schedulePlatformReconcileRetryLocked = (generation: number): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      const retryFiber = yield* Effect.sleep(PLATFORM_RECONCILE_RETRY_DELAY).pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            const currentGen = yield* Ref.get(platformReconcileGeneration);
+            if (currentGen !== generation) return;
+            yield* Ref.set(platformReconcileRetryFiber, null);
+            const latest = yield* Ref.get(desiredPlatformRegistrations);
+            if (latest !== null) {
+              yield* reconcilePlatform(latest);
+            }
+          }),
+        ),
+        Effect.forkIn(registryScope),
+      );
+      yield* Ref.set(platformReconcileRetryFiber, retryFiber);
+    });
+
+  const schedulePlatformReconcileRetry = Effect.fn(
+    "EnvironmentRegistry.schedulePlatformReconcileRetry",
+  )(function* () {
+    yield* platformReconcileSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const latest = yield* Ref.get(desiredPlatformRegistrations);
+        if (latest === null) return;
+        yield* Ref.set(lastReconciledPlatformRegistrations, null);
+        const pendingRetry = yield* Ref.get(platformReconcileRetryFiber);
+        if (pendingRetry !== null) return;
+        const generation = yield* Ref.updateAndGet(platformReconcileGeneration, (n) => n + 1);
+        yield* schedulePlatformReconcileRetryLocked(generation);
+      }),
+    );
+  });
+
+  const restoreMissingPlatformBearer = Effect.fn(
+    "EnvironmentRegistry.restoreMissingPlatformBearer",
+  )(function* (
+    environmentId: EnvironmentId,
+    options?: {
+      readonly includeDesired?: boolean;
+      readonly triggerRetry?: boolean;
+    },
+  ) {
+    const putFailed = yield* withLeaseLock(
+      environmentId,
+      Effect.gen(function* () {
+        let registration = (yield* Ref.get(platformBearerRegistrations)).get(environmentId);
+        if (registration === undefined && options?.includeDesired === true) {
+          const desired = yield* Ref.get(desiredPlatformRegistrations);
+          registration = desired?.find(
+            (candidate): candidate is BearerConnectionRegistration =>
+              candidate._tag === "BearerConnectionRegistration" &&
+              candidate.target.environmentId === environmentId,
+          );
+        }
+        if (registration === undefined) return false;
+        const stored = yield* credentials
+          .get(registration.target.connectionId)
+          .pipe(Effect.orElseSucceed(() => Option.none<ConnectionCredential>()));
+        // If the stored credential already matches the desired platform bearer,
+        // the auth failure came from the server rather than a missing catalog
+        // row — do not rewrite or loop retries.
+        if (Option.isSome(stored) && Equal.equals(stored.value, registration.credential)) {
+          return false;
+        }
+        const putSucceeded = yield* credentials
+          .put(registration.target.connectionId, registration.credential)
+          .pipe(
+            Effect.as(true),
+            Effect.catch((error) =>
+              Effect.logWarning("Could not restore the platform bearer credential.", {
+                environmentId,
+                error,
+              }).pipe(Effect.as(false)),
+            ),
+          );
+        if (!putSucceeded) return true;
+        const restoredRegistration = registration;
+        yield* Ref.update(platformBearerRegistrations, (current) => {
+          const next = new Map(current);
+          next.set(environmentId, restoredRegistration);
+          return next;
+        });
+        if (options?.triggerRetry !== false) {
+          const scope = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+          if (scope !== undefined) {
+            const state = yield* SubscriptionRef.get(scope.supervisor.state);
+            if (isBlockedOnAuthentication(state)) {
+              yield* scope.supervisor.retryNow;
+            }
+          }
+        }
+        return false;
+      }),
+    );
+    if (putFailed) {
+      yield* schedulePlatformReconcileRetry();
+    }
+  });
+
   const createServiceScope = Effect.fn("EnvironmentRegistry.createServiceScope")(
     (entry: ConnectionCatalogEntry) =>
       Effect.uninterruptible(
@@ -429,6 +529,7 @@ export const make = Effect.gen(function* () {
             // policy to the loopback route only.
             thisMachine: entry.target._tag === "PrimaryConnectionTarget",
             learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
+            lastConnected: Persistence.lastConnectedFor(lastConnected, environmentId),
           }).pipe(
             Effect.provideService(Connectivity.Connectivity, connectivity),
             Effect.provideService(ConnectionDriver.ConnectionDriver, driver),
@@ -445,18 +546,25 @@ export const make = Effect.gen(function* () {
             return next;
           });
           yield* SubscriptionRef.changes(supervisor.state).pipe(
-            Stream.runForEach((state) =>
-              state.phase === "blocked" && state.lastFailure?.reason === "unsupported"
-                ? setCompatibility(environmentId, state.lastFailure).pipe(
-                    Effect.catch((error) =>
-                      Effect.logWarning("Could not disable an unsupported environment.", {
-                        environmentId,
-                        error,
-                      }),
-                    ),
-                  )
-                : Effect.void,
-            ),
+            Stream.runForEach((state) => {
+              if (state.phase === "blocked" && state.lastFailure?.reason === "unsupported") {
+                return setCompatibility(environmentId, state.lastFailure).pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning("Could not disable an unsupported environment.", {
+                      environmentId,
+                      error,
+                    }),
+                  ),
+                );
+              }
+              if (
+                entry.target._tag === "BearerConnectionTarget" &&
+                isBlockedOnAuthentication(state)
+              ) {
+                return restoreMissingPlatformBearer(environmentId);
+              }
+              return Effect.void;
+            }),
             Effect.forkIn(scope),
           );
           return supervisor;
@@ -634,16 +742,15 @@ export const make = Effect.gen(function* () {
 
   const register = Effect.fn("EnvironmentRegistry.register")(function* (
     registration: ConnectionRegistration,
-    options?: { readonly knownAddressOnly?: boolean; readonly forAccount?: string | null },
+    options?: { readonly knownAddressOnly?: boolean },
   ) {
     const registered = connectionRegistrationCatalogEntry(registration);
     const environmentId = registered.target.environmentId;
     const route: ConnectionRoute = { target: registered.target, profile: registered.profile };
     const isRelay = registration.target._tag === "RelayConnectionTarget";
     const startedInEpoch = yield* Ref.get(relayRouteEpoch);
-    const lockedForAccount = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      withLeaseLock(environmentId, accountLock.withPermits(1)(effect));
-    yield* lockedForAccount(
+    yield* withLeaseLock(
+      environmentId,
       Effect.gen(function* () {
         if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
           return;
@@ -651,244 +758,77 @@ export const make = Effect.gen(function* () {
         if (isRelay && (yield* Ref.get(relayRouteEpoch)) !== startedInEpoch) {
           return;
         }
-        const scope = yield* SubscriptionRef.get(accountScope);
-        if (options?.forAccount !== undefined && scope !== options.forAccount) {
-          yield* Effect.logInfo("Not saving a machine paired for a Connect account that left.", {
-            environmentId,
-          });
-          return;
-        }
         if (options?.knownAddressOnly === true) {
           yield* assertKnownAddress(route);
         }
-        // From here the save runs to its end: an interruption between the
-        // catalog write and the owner record would leave a landed save that a
-        // later switch in this session could give to the wrong account.
-        yield* Effect.uninterruptible(
-          Effect.gen(function* () {
-            // A machine this account's switch still owes a removal (another
-            // account's, whose removal failed or has not run yet) is removed first,
-            // as the switch would: its cached projects, chats and drafts and its
-            // saved entry go, and this save adds it as a new machine. A save never
-            // takes over another account's entry, so recovery never has to tell an
-            // unwritten save from a landed one over the same routes.
-            if (
-              (yield* SubscriptionRef.get(entries)).has(environmentId) &&
-              (yield* takesMachineLocked(environmentId, scope))
-            ) {
-              // Recorded first, as the switch does, so automatic pairing leaves it
-              // even if this save then fails.
-              yield* accountOwners.forgotten(environmentId);
-              yield* dropMachineLocked(environmentId).pipe(
-                Effect.mapError((error) =>
-                  error._tag === "ConnectionPersistenceError"
-                    ? error
-                    : new Persistence.ConnectionPersistenceError({
-                        operation: "remove-connection",
-                        message: `Could not first remove the machine another account saved: ${error._tag}`,
-                      }),
-                ),
-              );
-            }
-            // A new route joins the environment's saved routes. Registering one it
-            // already has (the same id, or a pairing to the same address) replaces
-            // it in place. Editing keeps the disabled state.
-            const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
-            let entry = registered;
-            if (previous !== undefined) {
-              const existing = connectionRoutes(previous);
-              const sameAddress = findRouteToSameAddress(existing, route);
-              const routes = existing.filter(
-                (existing) =>
-                  existing !== sameAddress ||
-                  connectionRouteId(existing.target) === connectionRouteId(route.target),
-              );
-              const next = withRoutes(previous, upsertRoute(routes, route));
-              if (next.addressesChanged) {
-                yield* forgetRoutingTrust(environmentId, "register-connection");
-              }
-              entry = next.entry;
-            }
-            // The save is noted before the catalog write and its owner recorded
-            // after it, so a save that fails or is cut short changes nobody's
-            // machine, and one that lands is never left without its owner.
-            const begun = yield* beginOwnerSaveLocked(environmentId, scope, persistedRoutes(entry));
+        // A new route joins the environment's saved routes. Registering one it
+        // already has (the same id, or a pairing to the same address) replaces
+        // it in place. Editing keeps the disabled state.
+        const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        let entry = registered;
+        if (previous !== undefined) {
+          const existing = connectionRoutes(previous);
+          const sameAddress = findRouteToSameAddress(existing, route);
+          const routes = existing.filter(
+            (existing) =>
+              existing !== sameAddress ||
+              connectionRouteId(existing.target) === connectionRouteId(route.target),
+          );
+          const next = withRoutes(previous, upsertRoute(routes, route));
+          if (next.addressesChanged) {
+            yield* forgetRoutingTrust(environmentId, "register-connection");
+          }
+          entry = next.entry;
+        }
+        yield* registrations.register(registration, persistedRoutes(entry));
+        // The Connect routes were removed while this save was being written:
+        // put the saved routes back as they were, still under the lock, so a
+        // later save for the new account is never undone by this one.
+        if (isRelay && (yield* Ref.get(relayRouteEpoch)) !== startedInEpoch) {
+          const restored = yield* (
+            previous === undefined
+              ? registrations.remove(environmentId)
+              : registrations.setRoutes(environmentId, persistedRoutes(previous))
+          ).pipe(
+            Effect.as(true),
+            Effect.catch((error) =>
+              Effect.logWarning("Could not undo a Connect route saved after a sign-out.", {
+                environmentId,
+                error,
+              }).pipe(Effect.as(false)),
+            ),
+          );
+          if (restored) return;
+          // The saved route could not be put back. Install what was written and
+          // remove the Connect route now, still under this lock, so no later
+          // save for this machine can be caught by it.
+          yield* Ref.update(persistedEnvironmentIds, (current) =>
+            new Set(current).add(environmentId),
+          );
+          const remaining = routesAfterRemoving(connectionRoutes(entry), RELAY_ROUTE_ID);
+          const logRemoveFailure = (error: unknown) =>
+            Effect.logWarning("Could not remove a Connect route saved after a sign-out.", {
+              environmentId,
+              error,
+            });
+          if (remaining.length > 0) {
+            const kept = withRoutes(entry, remaining).entry;
             yield* registrations
-              .register(registration, persistedRoutes(entry))
-              .pipe(
-                Effect.tapError(() => endOwnerSaveLocked(environmentId, begun, cancelPendingSave)),
-              );
-            // The Connect routes were removed while this save was being written:
-            // put the saved routes back as they were, still under the lock, so a
-            // later save for the new account is never undone by this one.
-            if (isRelay && (yield* Ref.get(relayRouteEpoch)) !== startedInEpoch) {
-              const restored = yield* (
-                previous === undefined
-                  ? registrations.remove(environmentId)
-                  : registrations.setRoutes(environmentId, persistedRoutes(previous))
-              ).pipe(
-                Effect.as(true),
-                Effect.catch((error) =>
-                  Effect.logWarning("Could not undo a Connect route saved after a sign-out.", {
-                    environmentId,
-                    error,
-                  }).pipe(Effect.as(false)),
-                ),
-              );
-              // Either way the machine keeps the owner it had.
-              yield* endOwnerSaveLocked(environmentId, begun, cancelPendingSave);
-              if (restored) return;
-              // The saved route could not be put back. Install what was written and
-              // remove the Connect route now, still under this lock, so no later
-              // save for this machine can be caught by it.
-              yield* Ref.update(persistedEnvironmentIds, (current) =>
-                new Set(current).add(environmentId),
-              );
-              const remaining = routesAfterRemoving(connectionRoutes(entry), RELAY_ROUTE_ID);
-              const logRemoveFailure = (error: unknown) =>
-                Effect.logWarning("Could not remove a Connect route saved after a sign-out.", {
-                  environmentId,
-                  error,
-                });
-              if (remaining.length > 0) {
-                const kept = withRoutes(entry, remaining).entry;
-                yield* registrations
-                  .setRoutes(environmentId, persistedRoutes(kept))
-                  .pipe(Effect.catch(logRemoveFailure));
-                yield* installEntryLocked(kept);
-              } else {
-                yield* installEntryLocked(entry);
-                yield* removeLocked(environmentId, { keepRemote: true }).pipe(
-                  Effect.catch(logRemoveFailure),
-                );
-              }
-              return;
-            }
-            yield* Ref.update(persistedEnvironmentIds, (current) =>
-              new Set(current).add(environmentId),
-            );
+              .setRoutes(environmentId, persistedRoutes(kept))
+              .pipe(Effect.catch(logRemoveFailure));
+            yield* installEntryLocked(kept);
+          } else {
             yield* installEntryLocked(entry);
-            yield* endOwnerSaveLocked(environmentId, begun, finishPendingSave);
-          }),
+            yield* removeLocked(environmentId, { keepRemote: true }).pipe(
+              Effect.catch(logRemoveFailure),
+            );
+          }
+          return;
+        }
+        yield* Ref.update(persistedEnvironmentIds, (current) =>
+          new Set(current).add(environmentId),
         );
-      }),
-    );
-  });
-
-  /**
-   * Removes a machine another account saved. Cached projects and chats go
-   * before the saved entry: if the app stops in between, the machine is still
-   * saved and still owed, so the next start removes it again. A failed clear
-   * stops the removal. Callers hold the machine's lease and `accountLock`.
-   */
-  const dropMachineLocked = (environmentId: EnvironmentId) =>
-    closeServiceScope(environmentId).pipe(
-      Effect.andThen(cache.clear(environmentId)),
-      Effect.andThen(ownedDataCleanup.clear(environmentId)),
-      Effect.andThen(removeLocked(environmentId, { keepRemote: true })),
-    );
-
-  const owners = makeOwnerMemory(accountOwners);
-  const { beginOwnerSaveLocked, endOwnerSaveLocked, takesMachineLocked } = makeOwnerSaves(owners);
-
-  /** Machines this client saved, never platform-managed ones. */
-  const savedMachineIds = Effect.gen(function* () {
-    const platform = yield* Ref.get(platformEnvironmentIds);
-    return [...(yield* Ref.get(persistedEnvironmentIds))]
-      .filter((environmentId) => !platform.has(environmentId))
-      .sort();
-  });
-
-  let settledSaves = false;
-
-  /** Plans owners for `account`, writes them, and returns the machines to forget. */
-  const planOwnersLocked = Effect.fn("EnvironmentRegistry.planOwnersLocked")(function* (
-    account: string | null,
-  ) {
-    const read = yield* owners.read;
-    const saved = yield* savedMachineIds;
-    // Saves cut short are settled once, by the first plan: only then do the
-    // loaded entries match the catalog. A note left later in this session waits
-    // for the next start, or is replaced by the next save of that machine.
-    const settle = read !== null && !settledSaves;
-    settledSaves = true;
-    const stored = settle
-      ? settlePendingSaves(read, savedFingerprints(yield* SubscriptionRef.get(entries), saved))
-      : read;
-    const failed = yield* Ref.get(failedRemovals);
-    const plan = planAccountOwners({
-      stored,
-      account,
-      savedMachines: saved,
-      pending: failed.account === account ? failed.ids : new Set<string>(),
-    });
-    if (owners.stale() || accountOwnersChanged(read, plan.next)) yield* owners.write(plan.next);
-    return plan.drop as ReadonlyArray<EnvironmentId>;
-  });
-
-  /** Whether a machine still leaves for `account` now. Callers hold `accountLock`. */
-  const stillLeavesLocked = Effect.fn("EnvironmentRegistry.stillLeavesLocked")(function* (
-    environmentId: EnvironmentId,
-    account: string | null,
-  ) {
-    const saved = yield* savedMachineIds;
-    if (!saved.includes(environmentId)) return false;
-    const plan = planAccountOwners({
-      stored: yield* owners.read,
-      account,
-      savedMachines: [environmentId],
-    });
-    return plan.drop.includes(environmentId);
-  });
-
-  const setAccount = Effect.fn("EnvironmentRegistry.setAccount")(function* (
-    account: string | null,
-  ) {
-    // Set at once, not behind the lock: a removal still running for an earlier
-    // account sees the change before its next machine and stops.
-    yield* SubscriptionRef.set(accountScope, account);
-    const drop = yield* accountLock.withPermits(1)(
-      Effect.gen(function* () {
-        if ((yield* SubscriptionRef.get(accountScope)) !== account) return [];
-        yield* Ref.update(failedRemovals, (current) =>
-          current.account === account ? current : { account, ids: new Set<string>() },
-        );
-        return yield* planOwnersLocked(account);
-      }),
-    );
-    if (drop.length === 0) return;
-    for (const environmentId of drop) {
-      const exit = yield* withLeaseLock(
-        environmentId,
-        accountLock.withPermits(1)(
-          Effect.gen(function* () {
-            // Checked under the lease: a removal planned for an account that
-            // has since left never runs.
-            if ((yield* SubscriptionRef.get(accountScope)) !== account) return;
-            // Planned again here: the new account may have saved it since.
-            if (!(yield* stillLeavesLocked(environmentId, account))) return;
-            yield* accountOwners.forgotten(environmentId);
-            yield* dropMachineLocked(environmentId);
-          }),
-        ),
-      ).pipe(Effect.exit);
-      if (Exit.isSuccess(exit)) continue;
-      yield* Effect.logWarning("Could not forget a machine saved under another Connect account.", {
-        environmentId,
-        cause: exit.cause,
-      });
-      yield* Ref.update(failedRemovals, (current) =>
-        current.account === account
-          ? { account, ids: new Set(current.ids).add(environmentId) }
-          : current,
-      );
-    }
-    // Owners again: the account that left stays recorded while any removal is
-    // owed, so the next start finishes the switch.
-    yield* accountLock.withPermits(1)(
-      Effect.gen(function* () {
-        if ((yield* SubscriptionRef.get(accountScope)) !== account) return;
-        yield* planOwnersLocked(account);
+        yield* installEntryLocked(entry);
       }),
     );
   });
@@ -920,7 +860,7 @@ export const make = Effect.gen(function* () {
     function* (registration: PlatformConnectionRegistration) {
       const registered = connectionRegistrationCatalogEntry(registration);
       const target = registered.target;
-      yield* withLeaseLock(
+      return yield* withLeaseLock(
         target.environmentId,
         Effect.gen(function* () {
           const previous = (yield* SubscriptionRef.get(entries)).get(target.environmentId);
@@ -947,7 +887,7 @@ export const make = Effect.gen(function* () {
               ),
               Effect.exit,
             );
-            if (Exit.isFailure(revoked)) return;
+            if (Exit.isFailure(revoked)) return false;
           }
           yield* Ref.update(platformEnvironmentIds, (current) => {
             const next = new Set(current);
@@ -960,27 +900,47 @@ export const make = Effect.gen(function* () {
           // token instead of the primary's same-origin cookie. Stash it where
           // the resolver's bearer broker looks it up.
           let bearerReplaced = false;
+          let bearerRestored = false;
+          let bearerWriteFailed = false;
           if (registration._tag === "BearerConnectionRegistration") {
             const stored = yield* credentials
               .get(registration.target.connectionId)
               .pipe(Effect.orElseSucceed(() => Option.none<ConnectionCredential>()));
+            const missing = Option.isNone(stored);
             const changed =
               Option.isSome(stored) && !Equal.equals(stored.value, registration.credential);
             // Only a bearer that was actually stored can be retried with; a
             // failed write leaves the rejected one in place.
-            bearerReplaced = yield* credentials
+            const putSucceeded = yield* credentials
               .put(registration.target.connectionId, registration.credential)
               .pipe(
-                Effect.as(changed),
+                Effect.as(true),
                 Effect.catch((error) =>
                   Effect.logWarning("Could not store the platform bearer credential.", {
                     environmentId: target.environmentId,
                     error,
-                  }).pipe(Effect.as(false)),
+                  }).pipe(
+                    Effect.tap(() =>
+                      Effect.sync(() => {
+                        bearerWriteFailed = true;
+                      }),
+                    ),
+                    Effect.as(false),
+                  ),
                 ),
               );
+            if (putSucceeded) {
+              yield* Ref.update(platformBearerRegistrations, (current) => {
+                const next = new Map(current);
+                next.set(target.environmentId, registration);
+                return next;
+              });
+            }
+            bearerReplaced = putSucceeded && changed;
+            bearerRestored = putSucceeded && missing;
           }
 
+          let persistedRemoveFailed = false;
           if (persisted) {
             yield* registrations.remove(target.environmentId).pipe(
               Effect.tap(() =>
@@ -997,6 +957,12 @@ export const make = Effect.gen(function* () {
                     environmentId: target.environmentId,
                     error,
                   },
+                ).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      persistedRemoveFailed = true;
+                    }),
+                  ),
                 ),
               ),
             );
@@ -1008,24 +974,25 @@ export const make = Effect.gen(function* () {
           // the equivalent runtime. Anything not yet connected may be using the
           // old bearer: an attempt in flight would fail with it and then wait
           // blocked for a manual retry. Retry with the new one instead. A
+          // first-install retry or lost-bearer restore that writes a previously
+          // missing token also wakes an authentication-blocked supervisor. A
           // connected session does not keep its socket: when the rotation
           // revokes the old session, the server closes that socket with 4401
           // and the client reconnects with the new bearer.
-          if (bearerReplaced) {
+          if (bearerReplaced || bearerRestored) {
             const scope = (yield* SubscriptionRef.get(serviceScopes)).get(target.environmentId);
             if (scope !== undefined) {
               const state = yield* SubscriptionRef.get(scope.supervisor.state);
               if (
-                state.phase === "connecting" ||
-                state.phase === "backoff" ||
-                (state.phase === "blocked" &&
-                  state.lastFailure?._tag === "ConnectionBlockedError" &&
-                  state.lastFailure.reason === "authentication")
+                isBlockedOnAuthentication(state) ||
+                (bearerReplaced && (state.phase === "connecting" || state.phase === "backoff"))
               ) {
                 yield* scope.supervisor.retryNow;
               }
             }
           }
+
+          return !bearerWriteFailed && !persistedRemoveFailed;
         }),
       );
     },
@@ -1037,7 +1004,7 @@ export const make = Effect.gen(function* () {
   // bootstrap rather than removed by hand.
   const removePlatformEnvironment = Effect.fn("EnvironmentRegistry.removePlatformEnvironment")(
     function* (environmentId: EnvironmentId) {
-      yield* withLeaseLock(
+      return yield* withLeaseLock(
         environmentId,
         Effect.gen(function* () {
           const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
@@ -1053,9 +1020,15 @@ export const make = Effect.gen(function* () {
             ),
             Effect.exit,
           );
-          if (Exit.isFailure(revoked)) return;
+          if (Exit.isFailure(revoked)) return false;
           yield* Ref.update(platformEnvironmentIds, (current) => {
             const next = new Set(current);
+            next.delete(environmentId);
+            return next;
+          });
+          yield* Ref.update(platformBearerRegistrations, (current) => {
+            if (!current.has(environmentId)) return current;
+            const next = new Map(current);
             next.delete(environmentId);
             return next;
           });
@@ -1089,6 +1062,7 @@ export const make = Effect.gen(function* () {
             ],
             { concurrency: "unbounded", discard: true },
           );
+          return true;
         }),
       );
     },
@@ -1097,29 +1071,91 @@ export const make = Effect.gen(function* () {
   const registerPlatform = Effect.fn("EnvironmentRegistry.registerPlatform")(function* (
     registration: PrimaryConnectionRegistration,
   ) {
-    yield* installPlatformRegistration(registration);
+    yield* platformReconcileSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        yield* Ref.set(lastReconciledPlatformRegistrations, null);
+        yield* installPlatformRegistration(registration);
+      }),
+    );
   });
+
+  const hasMissingPlatformBearer = Effect.fn("EnvironmentRegistry.hasMissingPlatformBearer")(
+    function* (platformRegistrations: ReadonlyArray<PlatformConnectionRegistration>) {
+      for (const registration of platformRegistrations) {
+        if (registration._tag !== "BearerConnectionRegistration") continue;
+        const stored = yield* credentials
+          .get(registration.target.connectionId)
+          .pipe(Effect.orElseSucceed(() => Option.none<ConnectionCredential>()));
+        if (Option.isNone(stored) || !Equal.equals(stored.value, registration.credential)) {
+          return true;
+        }
+      }
+      return false;
+    },
+  );
 
   // Reconcile the full set of platform-managed environments against what the
   // host currently reports: add/refresh the desired ones and tear down any
   // platform environment that disappeared (WSL toggled off, distro switched).
-  const reconcilePlatform = Effect.fn("EnvironmentRegistry.reconcilePlatform")(function* (
+  // Skip redundant passes once the exact same registration set has already been
+  // reconciled cleanly and its bearer credentials are still present; any
+  // partial/transient failure clears the marker and schedules a retry so
+  // deduplicated platform streams still recover cleanly.
+  const reconcilePlatform: (
+    platformRegistrations: ReadonlyArray<PlatformConnectionRegistration>,
+  ) => Effect.Effect<void> = Effect.fn("EnvironmentRegistry.reconcilePlatform")(function* (
     platformRegistrations: ReadonlyArray<PlatformConnectionRegistration>,
   ) {
-    const desiredIds = new Set(
-      platformRegistrations.map((registration) => registration.target.environmentId),
+    yield* platformReconcileSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        yield* Ref.set(desiredPlatformRegistrations, platformRegistrations);
+        const generation = yield* Ref.updateAndGet(platformReconcileGeneration, (n) => n + 1);
+        const pendingRetry = yield* Ref.getAndSet(platformReconcileRetryFiber, null);
+        if (pendingRetry !== null) {
+          yield* Fiber.interrupt(pendingRetry).pipe(Effect.forkIn(registryScope));
+        }
+
+        const previous = yield* Ref.get(lastReconciledPlatformRegistrations);
+        if (
+          previous !== null &&
+          platformRegistrationsEqual(previous, platformRegistrations) &&
+          !(yield* hasMissingPlatformBearer(platformRegistrations))
+        ) {
+          return;
+        }
+        const desiredIds = new Set(
+          platformRegistrations.map((registration) => registration.target.environmentId),
+        );
+        const currentPlatformIds = yield* Ref.get(platformEnvironmentIds);
+        let allSucceeded = true;
+        for (const environmentId of currentPlatformIds) {
+          if (!desiredIds.has(environmentId)) {
+            const removed = yield* removePlatformEnvironment(environmentId);
+            if (!removed) allSucceeded = false;
+          }
+        }
+        for (const registration of platformRegistrations) {
+          const installed = yield* installPlatformRegistration(registration);
+          if (!installed) allSucceeded = false;
+        }
+        yield* Ref.set(
+          lastReconciledPlatformRegistrations,
+          allSucceeded ? platformRegistrations : null,
+        );
+        if (!allSucceeded) {
+          yield* schedulePlatformReconcileRetryLocked(generation);
+        }
+      }),
     );
-    const currentPlatformIds = yield* Ref.get(platformEnvironmentIds);
-    yield* Effect.forEach(
-      currentPlatformIds,
-      (environmentId) =>
-        desiredIds.has(environmentId) ? Effect.void : removePlatformEnvironment(environmentId),
-      { discard: true },
-    );
-    yield* Effect.forEach(platformRegistrations, installPlatformRegistration, { discard: true });
   });
 
-  /** Forgets a user-saved environment. Callers hold its lease lock. */
+  /**
+   * Forgets a user-saved environment. Callers hold its lease lock. Cached
+   * projects and chats go before the saved entry: when clearing them fails, or
+   * the app stops in between, the machine is still saved, so nothing cached is
+   * left that no saved machine points to (1434 finding 1). They are cleared
+   * again once the connection is closed, for anything it wrote meanwhile.
+   */
   const removeLocked = Effect.fn("EnvironmentRegistry.removeLocked")(function* (
     environmentId: EnvironmentId,
     options?: { readonly keepRemote?: boolean },
@@ -1131,6 +1167,7 @@ export const make = Effect.gen(function* () {
     }
     const entry = yield* getEntry(environmentId);
 
+    yield* cache.clear(environmentId);
     yield* githubRoutingPermissions.forget(environmentId);
     yield* registrations.remove(environmentId);
     yield* Ref.update(persistedEnvironmentIds, (current) => {
@@ -1324,7 +1361,11 @@ export const make = Effect.gen(function* () {
   );
 
   const retryNow = (environmentId: EnvironmentId) =>
-    acquireSupervisor(environmentId).pipe(
+    restoreMissingPlatformBearer(environmentId, {
+      includeDesired: true,
+      triggerRetry: false,
+    }).pipe(
+      Effect.andThen(acquireSupervisor(environmentId)),
       Effect.flatMap((supervisor) => supervisor.retryNow),
       Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
       Effect.withSpan("EnvironmentRegistry.retryNow"),
@@ -1469,8 +1510,6 @@ export const make = Effect.gen(function* () {
     networkStatus,
     start,
     register,
-    accountScope,
-    setAccount,
     assertKnownAddress,
     registerPlatform,
     reconcilePlatform,

@@ -1,5 +1,5 @@
 {
-  "about": "One project's thread list as the desktop and the iPhone must both show it. Web: apps/web/src/studio/threadListCases.test.ts. iPhone: apps/ios/SWCKit/Tests/SWCFeaturesTests/ThreadListCasesTests.swift. The project is a new install's first project after its Claude Code and Codex sessions were imported and the coordinator started one thread.",
+  "about": "One project's thread list as the desktop, the iPhone and Android must all show it, in the desktop's canonical groups (packages/shared/src/threadStatusGroups.json). Web: apps/web/src/studio/threadListCases.test.ts. iPhone: apps/ios/SWCKit/Tests/SWCFeaturesTests/ThreadListCasesTests.swift. The project is a new install's first project after its Claude Code and Codex sessions were imported and the coordinator started one thread.",
   "environmentId": "env_air",
   "projectId": "proj_fresh",
   "providers": [
@@ -20,6 +20,52 @@
       "driver": "claudeAgent",
       "displayName": "Claude Max",
       "models": [{ "slug": "claude-haiku-5-5", "name": "Claude Haiku 5.5" }]
+    }
+  ],
+  "attention": [
+    {
+      "name": "provider failure",
+      "status": "failed",
+      "error": "provider_error",
+      "group": "Failed"
+    },
+    { "name": "interrupted with an empty queue", "status": "interrupted", "group": "Stopped" },
+    { "name": "follow-up queued after interruption", "status": "queued", "group": "Working" },
+    { "name": "held after Stop", "status": "interrupted", "held": 1, "group": "Stopped" },
+    {
+      "name": "decision survives a failure",
+      "status": "failed",
+      "error": "provider_error",
+      "blocker": "Which file should I keep?",
+      "group": "Needs you"
+    },
+    {
+      "name": "plan with held work",
+      "status": "interrupted",
+      "held": 1,
+      "plan": true,
+      "group": "Needs you"
+    },
+    {
+      "name": "plan on a resolved thread",
+      "status": "completed",
+      "plan": true,
+      "resolved": true,
+      "group": "Resolved"
+    },
+    { "name": "usage stop", "status": "failed", "error": "usage_limit", "group": "Needs you" },
+    {
+      "name": "continued after a limit",
+      "status": "running",
+      "error": "usage_limit",
+      "group": "Working"
+    },
+    {
+      "name": "handed off after a limit",
+      "status": "failed",
+      "error": "usage_limit",
+      "fenced": true,
+      "group": "Failed"
     }
   ],
   "threads": [
@@ -58,7 +104,7 @@
       "provider": "claudeAgent",
       "model": "claude-opus-5-5",
       "listed": true,
-      "group": "Idle",
+      "group": "Planned",
       "label": "Claude Code · Opus 5.5"
     },
     {
@@ -88,7 +134,7 @@
       "provider": "codex",
       "model": "gpt-5.5",
       "listed": true,
-      "group": "Idle",
+      "group": "Planned",
       "label": "Codex · GPT-5.5"
     },
     {
@@ -99,7 +145,7 @@
       "provider": "claudeAgent",
       "model": "claude-sonnet-5-5",
       "listed": true,
-      "group": "Idle",
+      "group": "Planned",
       "label": "Claude Code · Sonnet 5.5"
     },
     {
@@ -110,7 +156,7 @@
       "provider": "claudeAgent",
       "model": "claude-opus-5-5[1m]",
       "listed": true,
-      "group": "Idle",
+      "group": "Planned",
       "label": "Claude Code · Opus 5.5"
     },
     {
@@ -121,7 +167,7 @@
       "provider": "claudeAgent",
       "model": "claude-sonnet-4-5-20250929",
       "listed": true,
-      "group": "Idle",
+      "group": "Planned",
       "label": "Claude Code · Sonnet 4.5"
     },
     {
@@ -132,7 +178,7 @@
       "provider": "claude_max",
       "model": "claude-opus-5-5",
       "listed": true,
-      "group": "Idle",
+      "group": "Planned",
       "label": "Claude Code · Opus 5.5"
     },
     {
@@ -143,7 +189,7 @@
       "provider": "codex",
       "model": "gpt-6.1-sol",
       "listed": true,
-      "group": "Idle",
+      "group": "Planned",
       "label": "Codex · GPT-6.1 Sol"
     },
     {
@@ -191,6 +237,25 @@
     { "title": "<Button> does not render in Safari", "markup": false },
     { "title": "Fix <div> overflow in the header", "markup": false },
     { "title": "<3 this layout", "markup": false },
-    { "title": "Plan this week of workouts", "markup": false }
+    { "title": "Plan this week of workouts", "markup": false },
+    {
+      "title": "Project context (mcp:9f2c) — current snapshot. These sections replace earlier values",
+      "markup": true
+    },
+    { "title": "Project context (mcp:9f2c) — changed sections. These", "markup": true },
+    { "title": "Project context (inventory)", "markup": true },
+    {
+      "title": "[Persi: the agent in thread \"thr_inventory\" sent this message, not the person",
+      "markup": true
+    },
+    { "title": "[Persi: this thread still shows the user a decision your earlier", "markup": true },
+    {
+      "title": "[Persi owner check, from project names, not the user's words: \"inventory\" is the",
+      "markup": true
+    },
+    { "title": "Project context (draft) is wrong", "markup": false },
+    { "title": "Project context for the parser", "markup": false },
+    { "title": "[Persi] notes on the chip", "markup": false },
+    { "title": "[Persi: my own note] keep this", "markup": false }
   ]
 }

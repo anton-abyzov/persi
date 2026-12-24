@@ -21,6 +21,9 @@ import {
   unlinkPrimaryEnvironment as unlinkPrimaryEnvironmentAtom,
   updatePrimaryEnvironmentPreferences as updatePrimaryEnvironmentPreferencesAtom,
 } from "./linkEnvironmentAtoms";
+import { isLinkedToAnotherAccount, LINKED_TO_ANOTHER_ACCOUNT_MESSAGE } from "./cloudLinkAccount";
+import { isClaimedConnectAccount, useClaimedConnectAccount } from "./connectAccountClaim";
+import { CONNECT_ACCOUNT_AUTH } from "./connectOnboarding";
 import type { RelayClientInstallConsent } from "./linkEnvironment";
 import { readCachedPrimaryCloudLinkState, usePrimaryCloudLinkState } from "./primaryCloudLinkState";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
@@ -47,7 +50,12 @@ export interface CloudLinkDesiredState {
  * changes, so flipping publish alone is cheap.
  */
 export function useCloudLinkController() {
-  const { getToken, isSignedIn } = useAuth();
+  // A pending sign-in still names its account: read as signed out, it would
+  // pass the other-account check below.
+  const { getToken, isSignedIn: clerkSignedIn, userId } = useAuth(CONNECT_ACCOUNT_AUTH);
+  // Signed in here only once this window accepted the account (2005, AC-05).
+  const claimed = useClaimedConnectAccount();
+  const isSignedIn = clerkSignedIn === true && userId != null && claimed === userId;
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
@@ -65,14 +73,13 @@ export function useCloudLinkController() {
   const [operationError, setOperationError] = useState<string | null>(null);
 
   const reportUpdateFailure = (cause: unknown) => {
-    const message =
-      cause instanceof Error ? cause.message : "Could not update SpecWithCode Connect access.";
+    const message = cause instanceof Error ? cause.message : "Could not update Persi access.";
     const traceId = findErrorTraceId(cause);
     console.error("[studio-connect] Could not update Studio Connect", { message, traceId, cause });
     setOperationError(traceId ? `${message} Trace ID: ${traceId}` : message);
     toastManager.add({
       type: "error",
-      title: "Could not update SpecWithCode Connect",
+      title: "Could not update Persi",
       description: message,
       data: traceId
         ? {
@@ -107,9 +114,7 @@ export function useCloudLinkController() {
         !readEnvironmentScope(environmentId, AuthRelayWriteScope)
       ) {
         reportUpdateFailure(
-          new Error(
-            "This connection needs permission to view and manage SpecWithCode Connect settings.",
-          ),
+          new Error("This connection needs permission to view and manage Persi settings."),
         );
         return false;
       }
@@ -118,17 +123,37 @@ export function useCloudLinkController() {
     const readLinkState = () => {
       const state = readCachedPrimaryCloudLinkState(target);
       if (state === null) {
-        reportUpdateFailure(
-          new Error("Wait until the current SpecWithCode Connect settings can be read."),
-        );
+        reportUpdateFailure(new Error("Wait until the current Persi settings can be read."));
       }
       return state;
     };
     if (!canManageLink()) return false;
     const wantsLink = desired.managedTunnel || desired.publish;
     if (wantsLink && readLinkState() === null) return false;
+    // A machine linked to another account is neither relinked nor unlinked from
+    // this window: either would take it from that account's phones (1652).
+    const linkedToAnotherAccount = () => {
+      const state = readCachedPrimaryCloudLinkState(target);
+      // A signed-in window that cannot read whose link this is does not change
+      // it: the link may be another account's. Signed out, it unlinks as before.
+      if (state === null && userId) {
+        reportUpdateFailure(new Error("Wait until the current Persi settings can be read."));
+        return true;
+      }
+      if (!isLinkedToAnotherAccount(state, userId)) return false;
+      reportUpdateFailure(new Error(LINKED_TO_ANOTHER_ACCOUNT_MESSAGE));
+      return true;
+    };
+    if (linkedToAnotherAccount()) return false;
+    // A signed-in account this window has not accepted never reaches the link.
+    if (userId && !isClaimedConnectAccount(userId)) {
+      reportUpdateFailure(new Error("Wait until this window has finished signing in."));
+      return false;
+    }
     const tokenResult = await settlePromise(() => getToken(resolveRelayClerkTokenOptions()));
     if (!canManageLink()) return false;
+    // The link may have been read again while the token was fetched.
+    if (linkedToAnotherAccount()) return false;
 
     // A failure after this point may follow a partially applied mutation (e.g.
     // the link succeeded but the preference update did not), so every exit —
@@ -157,7 +182,7 @@ export function useCloudLinkController() {
       }
       const clerkToken = tokenResult.value;
       if (!clerkToken) {
-        reportUpdateFailure(new Error("Sign in to SpecWithCode Connect before enabling this."));
+        reportUpdateFailure(new Error("Sign in to Persi before enabling this."));
         return false;
       }
       const currentManagedTunnel = currentLinkState.managedTunnelActive ?? currentLinkState.linked;
@@ -209,6 +234,11 @@ export function useCloudLinkController() {
     isSignedIn,
     linkState: primaryCloudLinkState,
     linked,
+    /**
+     * The machine is linked to an account other than this window's: its switches
+     * cannot work here (1652, 1736). A signed-out window still unlinks, as before.
+     */
+    linkedToAnotherAccount: isLinkedToAnotherAccount(primaryCloudLinkState.data, userId),
     managedTunnelActive,
     publishAgentActivity,
     holdWebhooksWhileOffline,

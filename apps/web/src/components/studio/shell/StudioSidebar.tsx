@@ -7,6 +7,7 @@ import {
 } from "../../../studio/useProjectAttention";
 import { usePublishRemoteWorkerLaunchers } from "../../../studio/remoteWorkerLaunchers";
 import { useAttentionRaise } from "../../../studio/attentionRaise";
+import { firstNeedsYouTarget } from "../../../studio/firstNeedsYouTarget";
 /**
  * The default sidebar: the personal assistant under Overview, then projects, then a
  * separate Chats section. A project
@@ -18,13 +19,12 @@ import {
   assistantGroupHint,
   assistantGroupsOf,
   assistantMembersOf,
+  assistantRowLabel,
+  ownSeatOfLinkedAssistant,
   sortAssistantGroups,
+  unlinkedAssistantMembers,
 } from "../assistantEntries";
-import {
-  machineNeedsAssistantSetup,
-  PERSONAL_ASSISTANT_PER_MACHINE_LINE,
-  threadsVisibleWithAide,
-} from "../../../studio/personalAssistant";
+import { threadsVisibleWithAide } from "../../../studio/personalAssistant";
 import { useAtomValue } from "@effect/atom-react";
 import { threadRuntimeCanArchive } from "@specweave-studio/client-runtime/state/models";
 import {
@@ -37,19 +37,18 @@ import { scopedThreadKey, scopeThreadRef } from "@specweave-studio/client-runtim
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  type ThreadId,
   type ProjectOrigin,
   type SidebarProjectOrder,
-  PERSONAL_ASSISTANT_DESCRIPTION,
   PERSONAL_ASSISTANT_LABEL,
 } from "@specweave-studio/contracts";
 import { Link, useLocation, useParams, useSearch } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import {
   ChevronRightIcon,
-  ConciergeBellIcon,
   LaptopIcon,
+  CpuIcon,
   LayoutGridIcon,
-  PaletteIcon,
   PlusIcon,
   SearchIcon,
   SquarePenIcon,
@@ -58,12 +57,13 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { isCommandPaletteOpen, openCommandPalette } from "../../../commandPaletteBus";
+import { AssistantOfferRow } from "./AssistantOfferRow";
 import { isElectron } from "../../../env";
 import { useComposerDraftStore } from "../../../composerDraftStore";
 import { useScratchProject } from "../../../hooks/useScratchProject";
 import { requestChatSettings } from "../../../studio/chatSettingsRequest";
 import { useLocalStorage } from "../../../hooks/useLocalStorage";
-import { useNowMinute } from "../../../hooks/useNowMinute";
+import { useLifecycleNow } from "../../../hooks/useLifecycleNow";
 import { useOpenChat } from "../../../hooks/useOpenChat";
 import { useAideEnabled, useClientSettings } from "../../../hooks/useSettings";
 import { useThreadActions } from "../../../hooks/useThreadActions";
@@ -84,6 +84,8 @@ import {
 } from "../../../sidebarProjectGrouping";
 import {
   useAllEnvironmentProjectSnapshotsReady,
+  useEnvironmentShellLive,
+  useProjects,
   useServerConfigs,
   useThreadShells,
 } from "../../../state/entities";
@@ -121,7 +123,12 @@ import {
   projectShowsWaitingCount,
   type ProjectNotificationLevel,
 } from "@specweave-studio/shared/projectNotifications";
-import { chooseCoordinatorView } from "../../../studio/projectCoordinatorMachine";
+import {
+  checkoutAnsweredMissing,
+  checkoutKeyEnvironmentId,
+  chooseCoordinatorView,
+  coordinatorMachineKey,
+} from "../../../studio/projectCoordinatorMachine";
 import { useMachineNicknames } from "../../../studio/machineNickname";
 import { useMachineIdentities } from "../../../studio/machineIdentity";
 import {
@@ -143,7 +150,7 @@ import { checkProjectName, renameTargets, type NamedProject } from "../../../stu
 import { useUnreachableHosts } from "../../../studio/unreachableHosts";
 import {
   asStandaloneChat,
-  requesterProject,
+  chatRequester,
   standaloneChatKeys,
 } from "../../../studio/standaloneChats";
 import { requestThreadMove } from "../../ThreadMoveDialog";
@@ -160,7 +167,6 @@ import {
   compactAge,
   DEFAULT_CHAT_LIST_OPTIONS,
   modelLabel,
-  nowFromMinute,
   parseChatListOptions,
   runFailureReason,
   THREAD_TONE_LABELS,
@@ -182,6 +188,7 @@ import { canRenameChat, checkChatTitle } from "../../../studio/threadTitles";
 import { ModelBadgeMark, useProviderEntriesByEnvironment } from "./ModelBadge";
 import { fallbackReason } from "../../chat/ModelStateTag";
 import { QuotaAlerts } from "../../usage/alerts/QuotaAlertBanner";
+import { TracksMigrationPrompt } from "../../settings/TracksMigrationPrompt";
 import { SidebarChatRow } from "./SidebarChatRow";
 import {
   designsProjectId,
@@ -212,7 +219,7 @@ export default function StudioSidebar() {
   const tx = useTx();
   const allProjectGroups = useSettingsProjectGroups();
   const allThreads = useThreadShells();
-  // While the personal assistant is off (Settings → General), it and its chats are
+  // While the personal assistant is off (Settings → Persi), it and its chats are
   // left out of every list here. Nothing is deleted; turning it back on shows them.
   const aideEnabled = useAideEnabled();
   const projectGroups = useMemo(
@@ -246,13 +253,12 @@ export default function StudioSidebar() {
   const providerEntries = useProviderEntriesByEnvironment();
   const { isMobile, setOpenMobile } = useSidebar();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { scratchEnvironmentId, startScratchThread, reportNoChatMachine } = useScratchProject();
+  const { startNewChat } = useScratchProject();
   const actions = useThreadActions();
-  const now = nowFromMinute(useNowMinute());
+  const now = useLifecycleNow(allThreads);
   const onOverview = useLocation({ select: (location) => location.pathname === "/" });
-  const onDesign = useLocation({
-    select: (location) =>
-      location.pathname === "/design" || location.pathname.startsWith("/design/"),
+  const onLiveProcesses = useLocation({
+    select: (location) => location.pathname === "/processes",
   });
   const activeProjectKey = useParams({
     strict: false,
@@ -276,8 +282,9 @@ export default function StudioSidebar() {
     ChatOptionsSchema,
   );
   const options = useMemo(() => parseChatListOptions(storedOptions), [storedOptions]);
-  const [savedProjectOrder, saveOrder] = useSidebarProjectOrder();
-  // Saved keys follow projects whose folder moved; saves remember pinned members.
+  // Saved keys follow linked projects (in the hook) and projects whose folder moved
+  // (below); saves remember pinned members.
+  const [savedProjectOrder, saveOrder] = useSidebarProjectOrder(projectGroups);
   const projectOrder = useMemo(
     () => resolveProjectOrder(savedProjectOrder, projectGroups),
     [projectGroups, savedProjectOrder],
@@ -342,14 +349,30 @@ export default function StudioSidebar() {
       }),
     [machineLabels, nickname, unreachable],
   );
-  // The checkout each project page shows, as the page itself picks it.
+  // The checkout each project page shows, as the page itself picks it: a route checkout
+  // its machine answers it does not have is dropped there too.
+  const allProjects = useProjects();
+  const checkoutProjectsLive = useEnvironmentShellLive(
+    checkoutKey ? checkoutKeyEnvironmentId(checkoutKey) : null,
+  );
+  const routeCheckout = checkoutAnsweredMissing({
+    key: checkoutKey,
+    projects: allProjects,
+    environments,
+    unreachable,
+    projectsLive: checkoutProjectsLive,
+  })
+    ? null
+    : checkoutKey;
   const displayedCheckouts = useMemo(() => {
     const map = new Map<string, SidebarProjectGroupMember>();
     for (const group of projectGroups) {
+      // As the page picks it: a linked Persi opens on this window's own seat (1448 AC-20).
+      const ownSeat = ownSeatOfLinkedAssistant(group.memberProjects, primaryEnvironmentId);
       const { member } = chooseCoordinatorView({
         members: group.memberProjects,
-        checkoutKey: group.projectKey === activeProjectKey ? checkoutKey : null,
-        lastViewed: savedMachines[group.projectKey],
+        checkoutKey: group.projectKey === activeProjectKey ? routeCheckout : null,
+        lastViewed: ownSeat ? coordinatorMachineKey(ownSeat) : savedMachines[group.projectKey],
         primaryEnvironmentId,
         unreachable,
       });
@@ -358,7 +381,7 @@ export default function StudioSidebar() {
     return map;
   }, [
     activeProjectKey,
-    checkoutKey,
+    routeCheckout,
     primaryEnvironmentId,
     projectGroups,
     savedMachines,
@@ -430,6 +453,29 @@ export default function StudioSidebar() {
     () => new Map([...attentionByProject].map(([key, attention]) => [key, attention.count])),
     [attentionByProject],
   );
+  // A row's needs-you count opens the worker that asks, not the project page: an ask
+  // counts only on the thread that holds it. Absent when only the coordinator asks,
+  // or the asking thread is not loaded here, so the count opens the project as before.
+  const openNeedsYouByProject = useMemo(
+    () =>
+      new Map(
+        [...attentionByProject].flatMap(([key, attention]) => {
+          const target = firstNeedsYouTarget(attention.roots, attention.remoteAsks);
+          if (!target) return [];
+          const thread = threadByKey.get(`${target.environmentId}:${target.threadId}`);
+          // A worker on another machine may not be loaded here: it opens by its ids.
+          const open = thread
+            ? () => navigateToChat(thread)
+            : () =>
+                void openChatTarget({
+                  environmentId: target.environmentId as EnvironmentId,
+                  threadId: target.threadId as ThreadId,
+                });
+          return [[key, open] as const];
+        }),
+      ),
+    [attentionByProject, threadByKey, navigateToChat, openChatTarget],
+  );
   // The machines' "No project" folders are not projects. Archived projects are listed
   // only under Archived, even while open, and never carry a waiting count: the
   // person archived them, so nothing in them asks for attention here.
@@ -450,33 +496,37 @@ export default function StudioSidebar() {
     const automated = automatedProjects.find((group) => group.projectKey === activeProjectKey);
     return automated ? { group: automated, archived: false } : null;
   })();
-  // A chat another machine's project thread asked for groups with that project.
+  // A chat another machine's project thread asked for groups with that project, or
+  // under "From <project> on <machine>" while that thread is not loaded here.
   const requestedBy = useCallback(
     (thread: EnvironmentThreadShell) =>
-      isStandaloneChat(thread)
-        ? requesterProject(thread, {
-            thread: (key) => threadByKey.get(key),
-            project: (requester) =>
-              isStandaloneChat(requester)
-                ? undefined
-                : projectByMember.get(`${requester.environmentId}:${requester.projectId}`),
-          })
-        : undefined,
-    [isStandaloneChat, projectByMember, threadByKey],
+      chatRequester(thread, {
+        isChat: isStandaloneChat,
+        thread: (key) => threadByKey.get(key),
+        project: (t) => projectByMember.get(`${t.environmentId}:${t.projectId}`),
+        words: {
+          projectOnMachine: (project, machine) =>
+            tx("From {project} on {machine}", { project, machine }),
+          project: (project) => tx("From {project}", { project }),
+          machine: (machine) => tx("From {machine}", { machine }),
+        },
+      }),
+    [isStandaloneChat, projectByMember, threadByKey, tx],
   );
   const chatGroupInput = useMemo(
     () => ({
       now,
       projectLabel: (thread: EnvironmentThreadShell) =>
-        (requestedBy(thread) ?? projectByMember.get(`${thread.environmentId}:${thread.projectId}`))
-          ?.displayName ?? "No project",
+        requestedBy(thread)?.label ??
+        projectByMember.get(`${thread.environmentId}:${thread.projectId}`)?.displayName ??
+        "No project",
       machine: (thread: EnvironmentThreadShell) => {
         const location = locateChat(thread);
         return { id: location.executionMachineId, label: location.label.split(" → ").at(-1)! };
       },
       // Threads a project started open from its project row, not from the chat list.
       isProjectThread: (thread: EnvironmentThreadShell) => {
-        if (requestedBy(thread) !== undefined) return true;
+        if (requestedBy(thread)?.group !== undefined) return true;
         const group = projectByMember.get(`${thread.environmentId}:${thread.projectId}`);
         return isProjectOwnedChat(thread, group, {
           displayedCheckout: group ? displayedCheckouts.get(group.projectKey) : undefined,
@@ -698,11 +748,7 @@ export default function StudioSidebar() {
         : routeTarget?.kind === "draft"
           ? useComposerDraftStore.getState().getDraftSession(routeTarget.draftId)?.environmentId
           : selectedProject?.environmentId;
-    const environmentId = scratchEnvironmentId(
-      (currentEnvironment ?? primaryEnvironmentId) as EnvironmentId | null,
-    );
-    if (environmentId === null) reportNoChatMachine();
-    else void startScratchThread(environmentId);
+    void startNewChat((currentEnvironment ?? primaryEnvironmentId) as EnvironmentId | null);
   };
   const openChat = (thread: EnvironmentThreadShell) => {
     closeMobile();
@@ -725,7 +771,7 @@ export default function StudioSidebar() {
           stackedThreadToast({
             type: "error",
             title: tx(archived ? "Could not archive {name}" : "Could not restore {name}", {
-              name: displayedCheckouts.get(group.projectKey)?.title ?? group.displayName,
+              name: displayNameOf(group, displayedCheckouts.get(group.projectKey)),
             }),
             description: cause instanceof Error ? cause.message : tx("Try again in a moment."),
           }),
@@ -747,7 +793,7 @@ export default function StudioSidebar() {
           stackedThreadToast({
             type: "error",
             title: tx("Could not move {name}", {
-              name: displayedCheckouts.get(group.projectKey)?.title ?? group.displayName,
+              name: displayNameOf(group, displayedCheckouts.get(group.projectKey)),
             }),
             description: cause instanceof Error ? cause.message : tx("Try again in a moment."),
           }),
@@ -775,7 +821,7 @@ export default function StudioSidebar() {
           stackedThreadToast({
             type: "error",
             title: tx("Could not change notifications for {name}", {
-              name: displayedCheckouts.get(group.projectKey)?.title ?? group.displayName,
+              name: displayNameOf(group, displayedCheckouts.get(group.projectKey)),
             }),
             description: cause instanceof Error ? cause.message : tx("Try again in a moment."),
           }),
@@ -868,21 +914,27 @@ export default function StudioSidebar() {
         };
   // A personal assistant is not a code project: it sits under Overview, ahead of every
   // project and outside the project paging, so it is always one click away.
-  // Each machine has its own: this machine's leads, and with more than one
-  // machine each row names its machine. A duplicate from before that rule is marked extra.
+  // Linked seats are one row with no machine name; one that is not joined keeps its
+  // own row and says so. A duplicate from before one seat per machine is marked extra.
   // Archived and automated ones are listed here too, never under Automated or Archived.
   const assistantGroups = assistantGroupsOf(partition);
   const assistantMembers = assistantMembersOf(assistantGroups);
   const assistants = sortAssistantGroups(assistantGroups, assistantMembers, primaryEnvironmentId);
   // Only while every machine answers, so each window works from the same list.
-  useDistinctAssistantIcons(assistantMembers, environments.length > 0 && unreachable.size === 0);
-  const assistantHint = (group: SidebarProjectSnapshot) =>
-    assistantGroupHint(
-      group,
-      assistantMembers,
-      (environmentId) => machineLabels.get(environmentId as EnvironmentId),
-      environments.length,
-    );
+  // Linked seats share one icon; unlinked assistants keep distinct icons.
+  useDistinctAssistantIcons(
+    unlinkedAssistantMembers(assistantMembers),
+    environments.length > 0 && unreachable.size === 0,
+  );
+  const assistantMachine = (id: string) => machineLabels.get(id as EnvironmentId);
+  const assistantHint = (group: SidebarProjectSnapshot) => {
+    const hint = assistantGroupHint(group, assistantMembers, assistantMachine, environments.length);
+    return hint === undefined ? undefined : tx(hint);
+  };
+  const assistantLabel = (group: SidebarProjectSnapshot) => {
+    const label = assistantRowLabel(group, assistantMembers, assistantMachine);
+    return label === undefined ? undefined : tx(label.text, label.values);
+  };
   // Pinned projects lead, then the rest, both in the person's order. Among the rest, the
   // ones this device can run come first; projects only on other machines follow, labelled.
   const ordered = arrangeProjects(
@@ -895,9 +947,13 @@ export default function StudioSidebar() {
   const boostProjects = codeProjects.map((group) => ({
     name: displayNameOf(group, displayedCheckouts.get(group.projectKey)),
     ids: [...new Set([group.id, ...(group.memberProjectRefs ?? []).map((ref) => ref.projectId)])],
+    modelSelection: group.defaultModelSelection ?? null,
   }));
-  const nameHints = sameNameHints(codeProjects, (group) =>
-    displayNameOf(group, displayedCheckouts.get(group.projectKey)),
+  // A row with no copy here names its machine in a colored chip; its hint does not repeat it.
+  const nameHints = sameNameHints(
+    codeProjects,
+    (group) => displayNameOf(group, displayedCheckouts.get(group.projectKey)),
+    hasNoCopyHere,
   );
   const linkSuggestions = useProjectLinkSuggestions(codeProjects, scratchRootFor);
   const listedKeys = {
@@ -935,16 +991,8 @@ export default function StudioSidebar() {
   };
   const moveProjectTo = (projectKey: string, target: ProjectDropTarget) =>
     saveRevealing(projectKey, moveProject(projectOrder, listedKeys, projectKey, target));
-  // Another machine's assistant never stands in for this machine's own.
-  const offerOwnAssistant =
-    aideEnabled &&
-    machineNeedsAssistantSetup({
-      assistants: projectGroups
-        .filter(isPersonalGroup)
-        .flatMap((group) => group.memberProjects)
-        .filter((member) => member.workspaceSettings?.kind === "personal"),
-      ownEnvironmentId: primaryEnvironmentId,
-    });
+  // With the switch off here: "Use my Persi on <machine>" opens it (1448 AC-11).
+  const personalSeats = projectGroups.filter(isPersonalGroup).flatMap((g) => g.memberProjects);
   // Set-aside projects the sidebar still lists: the open one, and any project checks
   // made that waits on the person (a folder-name guess may be real work), so its count
   // is never hidden. Archived ones never ask for anything here.
@@ -995,26 +1043,23 @@ export default function StudioSidebar() {
               <LayoutGridIcon aria-hidden />
               <span className="sws-side-row-label">{tx("Overview")}</span>
             </Link>
-            {offerOwnAssistant ? (
-              <Tip
-                side="right"
-                label={`${tx(PERSONAL_ASSISTANT_DESCRIPTION)} ${tx(PERSONAL_ASSISTANT_PER_MACHINE_LINE)}`}
-              >
-                <button
-                  type="button"
-                  className="sws-side-row sws-side-row-quiet"
-                  onClick={() => {
-                    closeMobile();
-                    openCommandPalette({ open: "new-assistant" });
-                  }}
-                >
-                  <ConciergeBellIcon aria-hidden />
-                  <span className="sws-side-row-label">{tx(PERSONAL_ASSISTANT_LABEL)}</span>
-                  <span className="sws-side-row-hint">
-                    {environments.length > 1 ? tx("Set up here") : tx("Set up")}
-                  </span>
-                </button>
-              </Tip>
+            <Link
+              to="/processes"
+              className="sws-side-row"
+              aria-current={onLiveProcesses ? "page" : undefined}
+              onClick={closeMobile}
+            >
+              <CpuIcon aria-hidden />
+              <span className="sws-side-row-label">{tx("Live Processes")}</span>
+            </Link>
+            {aideEnabled ? (
+              <AssistantOfferRow
+                assistants={personalSeats}
+                ownEnvironmentId={primaryEnvironmentId}
+                ownMachineLabel={assistantMachine(primaryEnvironmentId ?? "") ?? null}
+                machineCount={environments.length}
+                onOpen={closeMobile}
+              />
             ) : null}
             {assistants.length > 0 ? (
               <ul className="sws-side-list" aria-label={tx(PERSONAL_ASSISTANT_LABEL)}>
@@ -1032,8 +1077,10 @@ export default function StudioSidebar() {
                     }
                     attentionLabel={attentionByProject.get(group.projectKey)?.label}
                     attentionComplete={attentionByProject.get(group.projectKey)?.complete}
+                    onOpenNeedsYou={openNeedsYouByProject.get(group.projectKey)}
                     current={group.projectKey === activeProjectKey}
                     hint={assistantHint(group)}
+                    label={assistantLabel(group)}
                     onOpen={closeMobile}
                     onArchive={(archived) => void setGroupArchived(group, archived)}
                     notifications={notificationsFor(group)}
@@ -1044,18 +1091,10 @@ export default function StudioSidebar() {
                 ))}
               </ul>
             ) : null}
-            <Link
-              to="/design"
-              className="sws-side-row"
-              aria-current={onDesign ? "page" : undefined}
-              onClick={closeMobile}
-            >
-              <PaletteIcon aria-hidden />
-              <span className="sws-side-row-label">{tx("Design")}</span>
-            </Link>
           </div>
 
           <QuotaAlerts onOpen={closeMobile} projects={boostProjects} />
+          <TracksMigrationPrompt projects={boostProjects} />
 
           <div className="sws-side-section" role="group" aria-labelledby="sws-side-projects">
             <div className="sws-side-heading">
@@ -1083,7 +1122,7 @@ export default function StudioSidebar() {
                     data-set-aside-link=""
                     render={<Link to="/settings/archived" onClick={closeMobile} />}
                   >
-                    {tx("Your projects are archived. Open them in Settings > Archive.")}
+                    {tx("Your projects are archived. Open them in Settings > Projects > Archive.")}
                   </InlineButton>
                 ) : (
                   tx("No projects yet. Create one or open a folder.")
@@ -1102,6 +1141,7 @@ export default function StudioSidebar() {
                   waiting: waitingByProject.get(group.projectKey) ?? 0,
                   attentionLabel: attentionByProject.get(group.projectKey)?.label,
                   attentionComplete: attentionByProject.get(group.projectKey)?.complete,
+                  onOpenNeedsYou: openNeedsYouByProject.get(group.projectKey),
                   current: group.projectKey === activeProjectKey,
                   hint: nameHints.get(group.projectKey),
                   linkSuggestion: linkSuggestions.suggestionFor(group),
@@ -1146,7 +1186,7 @@ export default function StudioSidebar() {
                   : tx("Show {count} more", { count: hiddenProjects })}
               </button>
             ) : null}
-            {/* Archived and automated projects live in Settings > Archive. The one open
+            {/* Archived and automated projects live in Settings > Projects > Archive. The one open
                 now stays here, so the page's project is never missing from the list. */}
             {setAsideRows.length > 0 ? (
               <ul className="sws-side-list" aria-label={tx("Open or waiting projects")}>
@@ -1163,6 +1203,9 @@ export default function StudioSidebar() {
                     }
                     attentionComplete={
                       archived ? undefined : attentionByProject.get(group.projectKey)?.complete
+                    }
+                    onOpenNeedsYou={
+                      archived ? undefined : openNeedsYouByProject.get(group.projectKey)
                     }
                     current={group.projectKey === activeProjectKey}
                     onOpen={closeMobile}

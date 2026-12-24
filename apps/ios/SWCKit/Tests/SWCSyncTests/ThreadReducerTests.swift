@@ -153,6 +153,38 @@ import SWCWire
     #expect(state.projection?.visibleTurnItems.map(\.sourceItemId) == ["ti_1", "ti_new"])
   }
 
+  @Test func boundedSnapshotKeepsAnOpenCardOfAnEarlierTurn() throws {
+    guard case let .snapshot(snapshot) = try TestData.threadSnapshot() else { throw FixtureError("Expected a snapshot") }
+    var bounded = snapshot
+    bounded.hasMoreHistory = true
+    bounded.latestLocalTurnOrdinal = 0
+    var state = ThreadState()
+    state.apply(.snapshot(bounded))
+
+    // A card an update closed is asked again on the turn that asked, older than the window.
+    var (sequence, event) = try TestData.event(5)
+    var card = try TestData.turnItem("ti_input")
+    card.threadId = "thr_1"
+    card.runId = "run_1"
+    card.ordinal = -5
+    #expect(card.status.rawValue == "waiting")
+    event.payload = .turnItem(card)
+    let kept = state.apply(.event(sequence: sequence, event: event))
+    #expect(kept)
+    #expect(state.projection?.turnItems.map(\.id).contains("ti_input") == true)
+    // The window still shows only its own turns.
+    #expect(state.projection?.visibleTurnItems.map(\.sourceItemId) == ["ti_1"])
+
+    // A settled card of an earlier turn is history like any other item.
+    var settled = card
+    settled.id = "ti_input_settled"
+    settled.status = TurnItemStatus(rawValue: "completed")
+    event.payload = .turnItem(settled)
+    let dropped = state.apply(.event(sequence: sequence + 1, event: event))
+    #expect(!dropped)
+    #expect(state.projection?.turnItems.count == 2)
+  }
+
   @Test func completeBoundedSnapshotAppliesItemsBelowItsWatermark() throws {
     guard case let .snapshot(snapshot) = try TestData.threadSnapshot() else { throw FixtureError("Expected a snapshot") }
     // The server sends these keys on every bounded snapshot, also when nothing older remains.
@@ -211,4 +243,38 @@ import SWCWire
     #expect(await sync.begin(threadId: "thr_1") == 99)
     #expect(await sync.begin(threadId: "thr_2") == nil)
   }
+
+  @Test func olderPagesCrossPinnedTurnWithoutDuplicatesAndReconnectRejectsStaleCursor() throws {
+    var state = try TestData.threadState()
+    let base = try #require(state.projection)
+    func row(_ id: String, _ ordinal: Int) -> ProjectedTurnItem {
+      let item = TurnItem(id: id, threadId: base.thread.id, ordinal: ordinal, status: .completed, updatedAt: Date(),
+                          content: .assistantMessage(.init(messageId: id, text: id)))
+      return ProjectedTurnItem(position: 0, sourceThreadId: base.thread.id, sourceItemId: id, item: item)
+    }
+    let pinned = row("pin", 2)
+    var snapshot = ThreadSnapshot(snapshotSequence: 99, projection: base, historyCursor: "first", hasMoreHistory: true)
+    snapshot.windowTurnStart = pinned
+    state.apply(.snapshot(snapshot))
+    let stale = state.history
+    state.beginSubscription()
+    state.apply(.snapshot(snapshot))
+    let applied0 = state.prepend(.init(items: [row("stale", 0)]), for: stale)
+    #expect(!applied0)
+    let first = state.history
+    let applied1 = state.prepend(.init(items: [row("d", 4)], nextCursor: "second", hasMoreHistory: true), for: first)
+    #expect(applied1)
+    let applied2 = state.prepend(.init(items: [row("late", 0)]), for: first)
+    #expect(!applied2)
+    #expect(state.projection?.visibleTurnItems.map(\.sourceItemId) == ["pin", "d", "ti_1"])
+    let final = ThreadHistoryPage(items: [row("a", 1), pinned, row("c", 3), row("d", 4)])
+    let applied3 = state.prepend(final, for: state.history)
+    #expect(applied3)
+    #expect(state.projection?.visibleTurnItems.map(\.sourceItemId) == ["a", "pin", "c", "d", "ti_1"])
+    #expect(state.projection?.visibleTurnItems.map(\.position) == [0, 1, 2, 3, 4])
+    #expect(state.history.cursor == nil)
+    #expect(!state.partialTimeline)
+    #expect(state.sequence == 99)
+  }
+
 }

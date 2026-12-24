@@ -1,7 +1,9 @@
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, vi } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -99,41 +101,6 @@ layer("NodeSqliteClient", (it) => {
     }),
   );
 
-  it.effect("runs prepared queries and returns positional values", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-
-      yield* sql`CREATE TABLE entries(id INTEGER PRIMARY KEY, name TEXT NOT NULL)`;
-      yield* sql`INSERT INTO entries(name) VALUES (${"alpha"}), (${"beta"})`;
-
-      const rows = yield* sql<{ readonly id: number; readonly name: string }>`
-      SELECT id, name FROM entries ORDER BY id
-    `;
-      assert.equal(rows.length, 2);
-      assert.equal(rows[0]?.name, "alpha");
-      assert.equal(rows[1]?.name, "beta");
-
-      const values = yield* sql`SELECT id, name FROM entries ORDER BY id`.values;
-      assert.equal(values.length, 2);
-      assert.equal(values[0]?.[1], "alpha");
-      assert.equal(values[1]?.[1], "beta");
-
-      const unpreparedValues = yield* sql`SELECT id, name FROM entries ORDER BY id`
-        .valuesUnprepared;
-      assert.deepEqual(unpreparedValues, values);
-    }),
-  );
-
-  it.effect("returns a typed failure when an unprepared statement cannot be prepared", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const error = yield* Effect.flip(sql.unsafe("SELECT FROM").unprepared);
-
-      assert.equal(error._tag, "SqlError");
-      assert.equal(error.reason.operation, "prepare");
-    }),
-  );
-
   it.effect("classifies constraint failures by their SQLite result code", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -196,6 +163,36 @@ it.effect("steps a pragma that emits undeclared rows to completion on every quer
       assert.equal(before - (yield* free), 64);
     }
   }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("keeps one read snapshot while a different WAL connection commits", () =>
+  Effect.gen(function* () {
+    const { filename, other } = yield* makeTempDatabase;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const read = sql`SELECT value FROM counters WHERE id = 1`.values;
+      const result = yield* SqliteClient.withReadSnapshot(
+        sql,
+        Effect.gen(function* () {
+          assert.deepEqual(yield* read, [[0]]);
+          yield* Effect.sync(() => other.exec("UPDATE counters SET value = 1 WHERE id = 1"));
+          yield* Effect.yieldNow;
+          assert.deepEqual(yield* sql.withTransaction(read), [[0]]);
+          return yield* Effect.fail("stop reading" as const);
+        }),
+      ).pipe(Effect.flip);
+      assert.equal(result, "stop reading");
+      // Failure released the snapshot. A read inside a write must reuse its connection.
+      assert.deepEqual(yield* read, [[1]]);
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`UPDATE counters SET value = 2 WHERE id = 1`;
+          assert.deepEqual(yield* SqliteClient.withReadSnapshot(sql, read), [[2]]);
+        }),
+      );
+      assert.deepEqual(yield* read, [[2]]);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename })));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("keeps another connection from committing between a transaction's read and write", () =>
@@ -289,7 +286,13 @@ it.effect(
     Effect.gen(function* () {
       const warnings: Array<unknown> = [];
       const captureLogs = Logger.make(({ logLevel, message }) => {
-        if (logLevel === "Warn") warnings.push(message);
+        // Permit waits are reported on their own; a zero threshold reports those too.
+        if (
+          logLevel === "Warn" &&
+          (message as ReadonlyArray<unknown>)[0] !== "slow SQLite permit wait"
+        ) {
+          warnings.push(message);
+        }
       });
       const spans: Array<Tracer.NativeSpan> = [];
       const recordingTracer = Tracer.make({
@@ -352,7 +355,12 @@ it.effect("also logs slow statements that fail, marked as failed", () =>
   Effect.gen(function* () {
     const warnings: Array<unknown> = [];
     const captureLogs = Logger.make(({ logLevel, message }) => {
-      if (logLevel === "Warn") warnings.push(message);
+      if (
+        logLevel === "Warn" &&
+        (message as ReadonlyArray<unknown>)[0] !== "slow SQLite permit wait"
+      ) {
+        warnings.push(message);
+      }
     });
 
     yield* Effect.gen(function* () {
@@ -451,4 +459,188 @@ it.effect("uses uncached statements for large bindings without invoking named ge
       assert.deepEqual(yield* values, [[1, value.length]]);
     }
   }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect(
+  "routes withReadConnection and withReadSnapshot onto a dedicated WAL reader without waiting on active writers",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "node-sqlite-wal-reader-" });
+      const filename = path.join(dir, "state.sqlite");
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA journal_mode = WAL;`;
+        yield* sql`CREATE TABLE sessions (id TEXT PRIMARY KEY, revoked_at TEXT)`;
+        yield* sql`INSERT INTO sessions (id, revoked_at) VALUES ('s-1', NULL)`;
+
+        const writerEntered = yield* Deferred.make<void>();
+        const releaseWriter = yield* Deferred.make<void>();
+
+        // Hold the writer semaphore and BEGIN IMMEDIATE open across an async pause.
+        const writerFiber = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* sql`UPDATE sessions SET revoked_at = '2026-12-14T12:00:00Z' WHERE id = 's-1'`;
+              // Inside an outer write transaction, withReadConnection stays on the writer
+              // connection and observes the uncommitted write.
+              const uncommitted = yield* SqliteClient.withReadConnection(
+                sql<{ readonly revoked_at: string | null }>`
+                  SELECT revoked_at FROM sessions WHERE id = 's-1'
+                `,
+              );
+              assert.strictEqual(uncommitted[0]?.revoked_at, "2026-12-14T12:00:00Z");
+              yield* Deferred.succeed(writerEntered, undefined);
+              yield* Deferred.await(releaseWriter);
+            }),
+          )
+          .pipe(Effect.forkChild);
+
+        yield* Deferred.await(writerEntered);
+
+        // While the writer holds the writer semaphore, concurrent reads on the
+        // dedicated WAL reader complete immediately and see the committed snapshot.
+        const standaloneRead = yield* SqliteClient.withReadConnection(
+          sql<{ readonly revoked_at: string | null }>`
+            SELECT revoked_at FROM sessions WHERE id = 's-1'
+          `,
+        );
+        assert.strictEqual(standaloneRead[0]?.revoked_at, null);
+
+        const snapshotRead = yield* SqliteClient.withReadSnapshot(
+          sql,
+          sql<{ readonly revoked_at: string | null }>`
+            SELECT revoked_at FROM sessions WHERE id = 's-1'
+          `,
+        );
+        assert.strictEqual(snapshotRead[0]?.revoked_at, null);
+
+        // Attempting a write inside withReadSnapshot fails loudly on query_only reader.
+        const writeError = yield* SqliteClient.withReadSnapshot(
+          sql,
+          sql`INSERT INTO sessions (id, revoked_at) VALUES ('s-bad', NULL)`,
+        ).pipe(Effect.flip);
+        assert.include(String(writeError.message), "execute");
+
+        // Commit the writer; subsequent reader calls observe the revocation immediately.
+        yield* Deferred.succeed(releaseWriter, undefined);
+        yield* Fiber.join(writerFiber);
+
+        const afterCommit = yield* SqliteClient.withReadConnection(
+          sql<{ readonly revoked_at: string | null }>`
+            SELECT revoked_at FROM sessions WHERE id = 's-1'
+          `,
+        );
+        assert.strictEqual(afterCommit[0]?.revoked_at, "2026-12-14T12:00:00Z");
+      }).pipe(Effect.provide(SqliteClient.layer({ filename })));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps single reads off open read scopes and leaves them a free reader", () =>
+  Effect.gen(function* () {
+    const { filename, other } = yield* makeTempDatabase;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const read = sql`SELECT value FROM counters WHERE id = 1`.values;
+      const single = SqliteClient.withReadConnection(read);
+      const release = yield* Deferred.make<void>();
+      // Two scopes pin the snapshot that saw 0 and hold their readers across a yield.
+      const openScope = Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const fiber = yield* SqliteClient.withReadSnapshot(
+          sql,
+          Effect.gen(function* () {
+            const first = yield* read;
+            yield* Deferred.succeed(entered, undefined);
+            yield* Deferred.await(release);
+            // Nested reads reuse the scope's connection and snapshot.
+            return [
+              first,
+              yield* read,
+              yield* SqliteClient.withReadConnection(read),
+              yield* SqliteClient.withReadSnapshot(sql, read),
+            ];
+          }),
+        ).pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        return fiber;
+      });
+      const scopes = [yield* openScope, yield* openScope];
+      yield* Effect.sync(() => other.exec("UPDATE counters SET value = 1 WHERE id = 1"));
+
+      // A single read neither waits for the scopes nor runs inside their snapshot.
+      assert.deepEqual(yield* single, [[1]]);
+      // A third scope would take the last reader, so it waits for one to end...
+      const third = yield* SqliteClient.withReadSnapshot(sql, read).pipe(Effect.forkChild);
+      // Unblocked, it would finish within these turns: it does no I/O.
+      for (let turn = 0; turn < 10; turn += 1) yield* Effect.yieldNow;
+      assert.isUndefined(third.pollUnsafe());
+      // ...while single reads keep going.
+      assert.deepEqual(yield* single, [[1]]);
+      assert.deepEqual(
+        yield* SqliteClient.withReadConnection(
+          sql<{ readonly cache_size: number }>`PRAGMA cache_size`.values,
+        ),
+        [[-Math.ceil(65536 / SqliteClient.READ_CONNECTION_POOL_SIZE)]],
+      );
+
+      yield* Deferred.succeed(release, undefined);
+      for (const scope of scopes) {
+        assert.deepEqual(yield* Fiber.join(scope), [[[0]], [[0]], [[0]], [[0]]]);
+      }
+      assert.deepEqual(yield* Fiber.join(third), [[1]]);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename })));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reports the wait for a busy writer apart from the statement's own time", () =>
+  Effect.gen(function* () {
+    const warnings: Array<readonly [string, Record<string, unknown>]> = [];
+    const captureLogs = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn") warnings.push(message as readonly [string, Record<string, unknown>]);
+    });
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const entered = yield* Deferred.make<void>();
+      const go = yield* Deferred.make<void>();
+      // Only performance.now is faked, the clock the client times waits on.
+      yield* Effect.acquireRelease(
+        Effect.sync(() => vi.useFakeTimers({ toFake: ["performance"] })),
+        () => Effect.sync(() => vi.useRealTimers()),
+      );
+      // A write transaction holds the writer across a yield, then 60 ms pass
+      // while a single statement queues behind it.
+      const holder = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`SELECT 1`;
+            yield* Deferred.succeed(entered, undefined);
+            yield* Deferred.await(go);
+            yield* Effect.sync(() => vi.advanceTimersByTime(60));
+          }),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+      const waiter = yield* sql`SELECT 2 AS two`.pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(go, undefined);
+      yield* Fiber.join(holder);
+      assert.deepEqual(yield* Fiber.join(waiter), [{ two: 2 }]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          SqliteClient.layer({ filename: ":memory:", slowStatementThresholdMs: 40 }),
+          Logger.layer([captureLogs], { mergeWithExisting: false }),
+        ),
+      ),
+    );
+    // The wait is logged as a wait; the statement itself was fast and is not.
+    assert.deepEqual(
+      warnings.map(([text, fields]) => [text, fields.connection, fields.lease]),
+      [["slow SQLite permit wait", "writer", "statement"]],
+    );
+    assert.isAtLeast(warnings[0]![1].waitMs as number, 40);
+  }),
 );

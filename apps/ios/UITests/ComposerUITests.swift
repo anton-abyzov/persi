@@ -26,6 +26,34 @@ final class ComposerUITests: SWCUITestCase {
     XCTAssertEqual(field.value as? String, "Hello")
   }
 
+  /// Read first: New chat on a Persi with history shows it with the keyboard
+  /// down and the mic as the main control; in a conversation with nothing in
+  /// it yet, the same tap is ready to type.
+  func testNewChatRaisesTheKeyboardOnlyInAnEmptyConversation() {
+    launch()
+    waitForHome()
+    openDrawer()
+    tap(hittableButton("New chat"))
+    waitForGone(button("Close menu"))
+    // Longer than the wait for the drawer and for the history to load.
+    settle(1.5)
+    XCTAssertFalse(app.keyboards.firstMatch.exists, "New chat raised the keyboard over Persi's history")
+    let mic = app.buttons["composer.mic"]
+    XCTAssertTrue(mic.exists, "No mic with an empty draft")
+    XCTAssertGreaterThanOrEqual(min(mic.frame.width, mic.frame.height), 44, "The main mic is smaller than 44 pt")
+    XCTAssertFalse(button("Send").exists, "Send shows with nothing to send")
+    attachScreenshot("New chat on history")
+    tap(composer)
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: timeout), "A tap on the composer did not raise the keyboard")
+
+    launch(extra: ["-SWCNewPersi"])
+    waitForHome()
+    openDrawer()
+    tap(hittableButton("New chat"))
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: timeout), "New chat in an empty conversation should be ready to type")
+    attachScreenshot("New chat, empty conversation")
+  }
+
   /// Attach opens its choices without the keyboard, and a tap on the
   /// conversation puts a raised keyboard away.
   func testAttachLeavesTheKeyboardDownAndATapOnTheChatHidesIt() {

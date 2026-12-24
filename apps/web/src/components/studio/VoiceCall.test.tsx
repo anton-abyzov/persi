@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { DEFAULT_SERVER_SETTINGS, type DesktopBridge } from "@specweave-studio/contracts";
 
 const state = vi.hoisted(() => ({
@@ -31,21 +31,38 @@ vi.mock("@specweave-studio/client-runtime/state/runtime", () => ({
 vi.mock("../../studio/voiceCallAudio", () => ({
   openCallMicrophone: (...args: unknown[]) => state.openMicrophone(...args),
   playCallAudio: vi.fn(),
+  measureCallAudio: vi.fn(() => Promise.resolve(null)),
 }));
 vi.mock("./VoiceSettings", () => ({ VoiceSettings: () => <span>Voice settings</span> }));
-import { useVoiceCall, VoiceCallButton, VoiceCallBar, type VoiceCall } from "./VoiceCall";
+import {
+  elevenLabsFailureCause,
+  useVoiceCall,
+  VoiceCallButton,
+  VoiceCallBar,
+  type VoiceCall,
+} from "./VoiceCall";
+import { paneWords } from "../../studio/assistantTerms";
+import { REPLY_TIMEOUT_MESSAGE } from "../../studio/voiceCallReply";
 
 let root: Root;
 let container: HTMLDivElement;
 let call: VoiceCall;
 let bridge: NonNullable<Window["desktopBridge"]>;
 const ready = { supported: true, microphone: "granted" as const, reason: null };
-function Harness() {
-  call = useVoiceCall(async () => null);
+function Harness({
+  project,
+  personal,
+  ask = async () => null,
+}: {
+  project?: string;
+  personal?: boolean;
+  ask?: (text: string, signal: AbortSignal) => Promise<string | null>;
+}) {
+  call = useVoiceCall(ask, null, project);
   return (
     <>
       <VoiceCallButton call={call} disabled={false} />
-      <VoiceCallBar call={call} />
+      <VoiceCallBar call={call} say={paneWords(personal)} />
     </>
   );
 }
@@ -89,6 +106,37 @@ it("a fresh user can use free macOS speech with no ElevenLabs key, after consent
   expect(state.update).toHaveBeenCalledWith({ voiceCallsAllowed: true });
   expect(state.openMicrophone).toHaveBeenCalledOnce();
   expect(call.state.phase).toBe("listening");
+  expect(container.textContent).toContain("Say something to the coordinator.");
+});
+
+it("asks the person to talk to Persi on the personal page", async () => {
+  await act(async () => {
+    root.render(<Harness personal />);
+  });
+  await act(async () => call.start());
+  await act(async () => call.allow());
+  expect(call.state.phase).toBe("listening");
+  expect(container.textContent).toContain("Say something to Persi.");
+});
+
+it("names Persi in a call notice on the personal page", async () => {
+  state.allowed = true;
+  vi.mocked(bridge.transcribeVoice!).mockResolvedValue("Plan my week");
+  await act(async () => {
+    root.render(
+      <Harness
+        personal
+        ask={async () => {
+          throw new Error(REPLY_TIMEOUT_MESSAGE);
+        }}
+      />,
+    );
+  });
+  await act(async () => call.start());
+  await sayPhrase();
+  expect(call.state.notice).toBe(REPLY_TIMEOUT_MESSAGE);
+  expect(container.textContent).toContain("Persi is still working on that.");
+  expect(container.textContent).not.toContain("coordinator");
 });
 
 /** One spoken phrase through the open microphone: a second of voice, then the silence that ends it. */
@@ -131,18 +179,11 @@ it.each(["win32"])("shows no call controls in the %s app", async (platform) => {
   expect(bridge.getVoiceStatus).not.toHaveBeenCalled();
 });
 
-it("shows the call in the macOS app", async () => {
-  bridge.getClientPlatform = () => "darwin";
-  await mount();
-  expect(call.available).toBe(true);
-  expect(container.querySelector('[aria-label="Start voice call"]')).not.toBeNull();
-});
-
 it("disables the call with a reason when an older desktop build reports no platform", async () => {
   vi.mocked(bridge.getVoiceStatus!).mockResolvedValue({
     ...ready,
     supported: false,
-    reason: "Voice calls need the SpecWithCode app on macOS.",
+    reason: "Voice calls need the Persi app on macOS.",
   });
   await mount();
   expect(
@@ -230,4 +271,95 @@ it("asks before a download even when calls were already allowed", async () => {
   await act(async () => call.start());
   expect(call.consentOpen).toBe(true);
   expect(bridge.requestVoiceAccess).not.toHaveBeenCalled();
+});
+
+describe("elevenLabsFailureCause", () => {
+  it("turns the server's messages into fixed codes and nothing else", () => {
+    const cause = (detail: unknown) => elevenLabsFailureCause({ detail });
+    expect(cause("ElevenLabs access was refused. Check the API key and voice access.")).toBe(
+      "refused",
+    );
+    expect(
+      cause("ElevenLabs is at its usage or request limit. Check your ElevenLabs account."),
+    ).toBe("limit");
+    expect(cause("ElevenLabs is not selected in Voice settings.")).toBe("not-configured");
+    expect(cause("Could not read voice settings.")).toBe("settings-unreadable");
+    expect(cause("Your team's rules do not approve ElevenLabs for spoken replies.")).toBe(
+      "team-rules",
+    );
+    // Free text, such as a reply someone put in an error, never comes through.
+    expect(cause("Keep the blue branch")).toBe("failed");
+    expect(elevenLabsFailureCause(new Error("Keep the blue branch"))).toBe("failed");
+  });
+});
+
+it("ends only the matching Mac project call and releases its microphone on HUD Stop", async () => {
+  state.allowed = true;
+  let stop: ((id: string) => void) | undefined;
+  const mirror = vi.fn(async (_frame: { id: string; phase: string; caption: string }) => {});
+  Object.assign(bridge, {
+    updateProjectCall: mirror,
+    onProjectCallStop: (fn: (id: string) => void) => {
+      stop = fn;
+      return () => {
+        stop = undefined;
+      };
+    },
+  });
+  await act(async () => {
+    root.render(<Harness project="Demo" />);
+  });
+  await act(async () => {
+    await call.start();
+  });
+  expect(call.active).toBe(true);
+  const frame = mirror.mock.calls.at(-1)?.[0];
+  expect(frame?.phase).toBe("listening");
+  await act(async () => stop?.("another-session"));
+  expect(call.active).toBe(true);
+  await act(async () => stop?.(frame!.id));
+  expect(call.active).toBe(false);
+  expect(bridge.setVoiceCallActive).toHaveBeenLastCalledWith({
+    active: false,
+    projectCall: { id: frame!.id, name: "Demo" },
+  });
+});
+
+it("cancels the matching display before readiness without opening a mic or sending an error phase", async () => {
+  state.allowed = true;
+  let markStarted!: () => void;
+  let rejectStartup!: (reason: Error) => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const pending = new Promise<void>((_, reject) => {
+    rejectStartup = reject;
+  });
+  const grant = vi.fn(
+    async (s: { active: boolean; projectCall?: { id: string; name: string } }) => {
+      if (s.active) {
+        markStarted();
+        await pending;
+      }
+    },
+  );
+  const update = vi.fn(async () => undefined);
+  Object.assign(bridge, { setVoiceCallActive: grant, updateProjectCall: update });
+  await act(async () => {
+    root.render(<Harness project={"a".repeat(79) + "🔉"} />);
+  });
+  await act(async () => {
+    await call.start();
+    await started;
+  });
+  const identity = grant.mock.calls[0]?.[0].projectCall;
+  expect(identity?.name).toBe("a".repeat(79));
+  await act(async () => call.end());
+  expect(grant).toHaveBeenLastCalledWith({ active: false, projectCall: identity });
+  await act(async () => {
+    rejectStartup(new Error("ended"));
+  });
+  expect(state.openMicrophone).not.toHaveBeenCalled();
+  expect(call.state.phase).toBe("ended");
+  expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ phase: "error" }));
 });

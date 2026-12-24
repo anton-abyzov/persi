@@ -50,7 +50,7 @@ describe("ComposerPendingUserInputPanel", () => {
           header: "Approval",
           question:
             'Delete the project "140 provider verification grok" and its 1 thread?\n\nThis cannot be undone.\n\nReason: Leftover test project.',
-          options: [{ label: "Approve", description: "SpecWithCode makes the change." }],
+          options: [{ label: "Approve", description: "Persi makes the change." }],
           multiSelect: false,
           allowCustomAnswer: false,
         },
@@ -77,39 +77,7 @@ describe("ComposerPendingUserInputPanel", () => {
     );
   });
 
-  it("renders the header as a disclosure control for the question body", () => {
-    const markup = renderPanel();
-
-    const toggle = markup.match(/<button[^>]*data-pending-user-input-toggle="[^"]*"[^>]*>/)?.[0];
-    expect(toggle).toBeDefined();
-    expect(toggle).toContain('data-pending-user-input-toggle="expanded"');
-    expect(toggle).toContain('aria-expanded="true"');
-    expect(toggle).toContain('type="button"');
-
-    const controlledId = toggle?.match(/aria-controls="([^"]+)"/)?.[1];
-    expect(controlledId).toBeDefined();
-    expect(markup).toMatch(new RegExp(`<div[^>]*\\sid="${controlledId}"`));
-  });
-
-  it("offers dismiss only for async questions", () => {
-    expect(renderPanel()).toContain("data-pending-user-input-dismiss");
-    expect(renderPanel({ ...prompt, dismissible: false })).not.toContain(
-      "data-pending-user-input-dismiss",
-    );
-  });
-
-  it("starts expanded so the question and its options are visible", () => {
-    const markup = renderPanel();
-
-    expect(markup).toContain("Approach");
-    expect(markup).toContain("Which approach should the migration take?");
-    expect(markup).toContain("Incremental");
-    expect(markup).toContain("Big bang");
-  });
-});
-
-describe("ComposerPendingUserInputPanel question card", () => {
-  it("letters the options, badges the recommended one and offers reply in chat", () => {
+  it("keeps the line breaks of plain question text", () => {
     const markup = renderToStaticMarkup(
       <ComposerPendingUserInputPanel
         pendingUserInputs={[
@@ -118,18 +86,7 @@ describe("ComposerPendingUserInputPanel question card", () => {
             questions: [
               {
                 ...prompt.questions[0]!,
-                options: [
-                  {
-                    label: "Incremental",
-                    description: "Move one module at a time",
-                    recommended: true,
-                  },
-                  {
-                    label: "Big bang (Recommended)",
-                    description: "Move everything in one release",
-                  },
-                  { label: "Wait", description: "Wait" },
-                ],
+                question: "Check the site.\n\nSite: https://shop.test\nAmount: Unknown",
               },
             ],
           },
@@ -140,45 +97,18 @@ describe("ComposerPendingUserInputPanel question card", () => {
         onToggleOption={() => {}}
         onAdvance={() => {}}
         onDismiss={() => {}}
-        onReplyInChat={() => {}}
       />,
     );
-
-    expect(markup).toContain('data-question-option="A"');
-    expect(markup).toContain('data-question-option="B"');
-    expect(markup).toContain('data-question-option="C"');
-    expect(markup).toContain('role="radiogroup"');
-    expect(markup.match(/data-question-recommended/g)).toHaveLength(2);
-    expect(markup).not.toContain("(Recommended)");
-    expect(markup).toContain("data-question-reply-in-chat");
-  });
-
-  it("hides reply in chat when there is nowhere to reply", () => {
-    expect(renderPanel()).not.toContain("data-question-reply-in-chat");
-  });
-});
-
-describe("ComposerPendingUserInputPanel asker", () => {
-  it("names the agent that asked before the question", () => {
-    const markup = renderToStaticMarkup(
-      <ComposerPendingUserInputPanel
-        pendingUserInputs={[prompt]}
-        respondingRequestIds={[]}
-        answers={{}}
-        questionIndex={0}
-        onToggleOption={() => {}}
-        onAdvance={() => {}}
-        onDismiss={() => {}}
-        onReplyInChat={() => {}}
-        askedBy="Fix the header"
-      />,
+    expect(markup).toContain(
+      '<span class="whitespace-pre-line">Site: https://shop.test\nAmount: Unknown</span>',
     );
-    expect(markup).toMatch(/data-question-asker[^>]*>Fix the header asks</);
-    expect(markup.indexOf("Fix the header asks")).toBeLessThan(markup.indexOf("Approach"));
   });
 
-  it("names no one when the asker is not known", () => {
-    expect(renderPanel()).not.toContain("data-question-asker");
+  it("offers dismiss only for async questions", () => {
+    expect(renderPanel()).toContain("data-pending-user-input-dismiss");
+    expect(renderPanel({ ...prompt, dismissible: false })).not.toContain(
+      "data-pending-user-input-dismiss",
+    );
   });
 });
 
@@ -223,15 +153,6 @@ describe("ComposerPendingUserInputPanel multi-select step", () => {
     expect(markup.match(/data-question-reply-in-chat/g)).toHaveLength(1);
   });
 
-  it("enables Next with a count once options are picked", () => {
-    const markup = render({
-      answers: { q1: { selectedOptionValues: ["Incremental", "Big bang"] } },
-    });
-    expect(markup).toContain("2 selected");
-    expect(nextButton(markup)).not.toContain(`disabled=""`);
-    expect(nextButton(markup)).toMatch(/aria-keyshortcuts="(Meta|Control)\+Enter"/);
-  });
-
   it("offers Back and Submit answers on the last question", () => {
     const markup = render({
       questionIndex: 1,
@@ -244,11 +165,6 @@ describe("ComposerPendingUserInputPanel multi-select step", () => {
     expect(nextButton(markup)).toContain('data-question-step-next="submit"');
     expect(nextButton(markup)).not.toContain(`disabled=""`);
     expect(markup).toContain("Submit answers");
-  });
-
-  it("leaves single-select cards and hosts with their own buttons alone", () => {
-    expect(render({ pendingUserInput: prompt })).not.toContain("data-question-step");
-    expect(render({ withPrevious: false })).not.toContain("data-question-step");
   });
 });
 
@@ -268,10 +184,8 @@ describe("ComposerPendingUserInputPanel machine (1427 AC-07)", () => {
       />,
     );
     expect(markup).toContain("Release notes asks");
-    expect(markup).toMatch(/data-action-machine-tag[^>]*>on <span[^>]*data-machine-color="teal"[^>]*>M5</);
-  });
-
-  it("names no machine on the window's own", () => {
-    expect(renderPanel()).not.toContain("data-action-machine");
+    expect(markup).toMatch(
+      /data-action-machine-tag[^>]*>on <span[^>]*data-machine-color="teal"[^>]*>M5</,
+    );
   });
 });

@@ -11,7 +11,7 @@
  *
  * @module usage/usageAccountSpans
  */
-import type { UsageAccountIdentityRule } from "@specweave-studio/contracts";
+import type { ServerProvider, UsageAccountIdentityRule } from "@specweave-studio/contracts";
 
 const HOUR = 60 * 60_000;
 
@@ -80,6 +80,41 @@ export function pruneSpans(state: AccountSpanState, now: number): boolean {
 export interface ResolvedAccount {
   readonly accountKey: string;
   readonly rule: UsageAccountIdentityRule;
+  /**
+   * A sign-in seen at that very time or a limit reading within
+   * {@link MAX_READING_DISTANCE_MS}: evidence strong enough to teach which
+   * account a Claude session owner is.
+   */
+  readonly strong?: true;
+}
+
+/** Names the account of a record written at a time. */
+export type AccountResolver = (atMs: number) => ResolvedAccount;
+
+/**
+ * What this home knows about its accounts at one moment, for one report or scan.
+ * Declared here, not beside its service: UsageService takes it too, and an import
+ * cycle between the two services exceeds the type depth limit in ws.ts.
+ */
+export interface AccountResolution {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  /** The account a signed-in instance is on now; null when it is signed out. */
+  readonly signedInKey: (provider: ServerProvider | undefined) => string | null;
+  /**
+   * The resolver for a transcript folder of `driver` that these instances use
+   * as their home; a folder no instance owns belongs to all of the driver's.
+   */
+  readonly forFolder: (
+    driver: string,
+    instanceIds: readonly string[],
+    unknownAccountKey?: string,
+  ) => AccountResolver;
+  /** The resolver for turns Persi recorded on one instance; the same one each call. */
+  readonly forInstance: (driver: string, instanceId: string) => AccountResolver;
+  /** Every account key a span, a limit reading or a sign-in here names. */
+  readonly knownKeys: ReadonlySet<string>;
+  /** The provider account (email or login) a key names, memoised; null when none. */
+  readonly providerAccount: (accountKey: string) => string | null;
 }
 
 /**
@@ -177,7 +212,11 @@ export function makeAccountResolver(input: AccountResolverInput): (at: number) =
     }
     if (holding.length === 1) {
       const span = holding[0]!;
-      const value: ResolvedAccount = { accountKey: span.accountKey, rule: "recorded" };
+      const value: ResolvedAccount = {
+        accountKey: span.accountKey,
+        rule: "recorded",
+        strong: true,
+      };
       memo = { from: span.from, to: span.to, value };
       return value;
     }
@@ -203,7 +242,10 @@ export function makeAccountResolver(input: AccountResolverInput): (at: number) =
     if (reading !== null) {
       // A reading names the time around it. Further away, it still does when
       // the driver only ever read one account; otherwise nothing is known.
-      if (Math.abs(at - reading.at) <= MAX_READING_DISTANCE_MS || oneAccount(input.readings!)) {
+      if (Math.abs(at - reading.at) <= MAX_READING_DISTANCE_MS) {
+        return { accountKey: reading.accountKey, rule: "history", strong: true };
+      }
+      if (oneAccount(input.readings!)) {
         return { accountKey: reading.accountKey, rule: "history" };
       }
       return { accountKey: input.unknownAccountKey, rule: "unknown" };
@@ -215,10 +257,52 @@ export function makeAccountResolver(input: AccountResolverInput): (at: number) =
   };
 }
 
+/** Limit readings kept per driver, so a session they name keeps its account after the history prunes. */
+export type ReadingState = Map<string, AccountReading[]>;
+
+/**
+ * Adds `fresh` readings to the kept ones of `driver`: one per account per hour
+ * is enough against a 12-hour bound, and readings older than the span
+ * retention go. Returns whether anything changed.
+ */
+export function keepReadings(
+  state: ReadingState,
+  driver: string,
+  fresh: readonly AccountReading[],
+  now: number,
+): boolean {
+  const cutoff = now - SPAN_RETENTION_MS;
+  const kept = state.get(driver) ?? [];
+  const byBucket = new Map<string, AccountReading>();
+  for (const reading of [...kept, ...fresh]) {
+    if (reading.at < cutoff || !Number.isFinite(reading.at)) continue;
+    const bucket = `${Math.floor(reading.at / HOUR)}\u0000${reading.accountKey}`;
+    const known = byBucket.get(bucket);
+    if (known === undefined || reading.at < known.at) byBucket.set(bucket, reading);
+  }
+  const next = [...byBucket.values()].sort((a, b) => a.at - b.at);
+  const changed =
+    next.length !== kept.length ||
+    next.some((reading, index) => {
+      const old = kept[index]!;
+      return reading.at !== old.at || reading.accountKey !== old.accountKey;
+    });
+  if (!changed) return false;
+  if (next.length === 0) state.delete(driver);
+  else state.set(driver, next);
+  return true;
+}
+
 const FILE_VERSION = 1;
 
-/** Compact on disk: each span is `[accountKey, from, to]`. */
-export function encodeSpansFile(state: AccountSpanState): string {
+/**
+ * Compact on disk: each span is `[accountKey, from, to]`, each kept reading
+ * `[accountKey, at]`. A server from before readings were kept ignores them.
+ */
+export function encodeSpansFile(
+  state: AccountSpanState,
+  readings: ReadingState = new Map(),
+): string {
   return `${JSON.stringify({
     version: FILE_VERSION,
     instances: Object.fromEntries(
@@ -227,7 +311,47 @@ export function encodeSpansFile(state: AccountSpanState): string {
         spans.map((span) => [span.accountKey, span.from, span.to]),
       ]),
     ),
+    ...(readings.size === 0
+      ? {}
+      : {
+          readings: Object.fromEntries(
+            [...readings].map(([driver, list]) => [
+              driver,
+              list.map((reading) => [reading.accountKey, reading.at]),
+            ]),
+          ),
+        }),
   })}\n`;
+}
+
+/** The kept readings of a spans file; a missing, damaged or newer file has none. */
+export function decodeReadingsFile(raw: string): ReadingState {
+  const state: ReadingState = new Map();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return state;
+  }
+  if (typeof parsed !== "object" || parsed === null) return state;
+  const file = parsed as { readonly version?: unknown; readonly readings?: unknown };
+  if (file.version !== FILE_VERSION || typeof file.readings !== "object" || !file.readings) {
+    return state;
+  }
+  for (const [driver, entries] of Object.entries(file.readings)) {
+    if (!Array.isArray(entries)) continue;
+    const list: AccountReading[] = [];
+    for (const entry of entries) {
+      if (!Array.isArray(entry)) continue;
+      const [accountKey, at] = entry as readonly unknown[];
+      if (typeof accountKey !== "string" || accountKey.trim() === "") continue;
+      if (typeof at !== "number" || !Number.isFinite(at)) continue;
+      list.push({ accountKey, at });
+    }
+    list.sort((a, b) => a.at - b.at);
+    if (list.length > 0) state.set(driver, list);
+  }
+  return state;
 }
 
 /** A missing, damaged or newer file reads as no spans: they are rebuilt by use. */

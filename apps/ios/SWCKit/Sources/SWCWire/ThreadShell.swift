@@ -87,6 +87,24 @@ public struct ThreadShell: Codable, Hashable, Sendable, Identifiable {
   public var movedTo: ThreadMoveLink?
   /// "advisor" on a child that exists only to advise its parent. Kept raw.
   public var purpose: String?
+  /// The running turn's latest provider activity; absent from older servers.
+  /// Messages queued behind the turn do not move it, unlike `updatedAt`.
+  public var activeRunActivityAt: Date?
+  /// Background work the latest run lost to a restart, with no run since.
+  public var lostBackgroundWork: [String]?
+  /// The parent's latest record of a provider-native child: `running`,
+  /// `completed` and the like. Kept raw so a newer status never fails the thread.
+  public var nativeSubagentStatus: String?
+  public var nativeSubagentCompletedAt: Date?
+  /// The latest delivery receipt's summary; nil from older servers.
+  public var lifecycleSummary: ThreadLifecycleSummary?
+  /// Whether the machine sent `activeWork` at all. Absent means a server that
+  /// cannot say what a turn waits on, which the stall rule reads differently
+  /// from "nothing in flight".
+  public var reportsActiveWork = false
+  /// Whether the machine sent `latestRunCompletedAt`. Older servers leave it
+  /// out, and an ended run then counts as finished at `updatedAt`.
+  public var reportsLatestRunCompletedAt = false
 
   enum CodingKeys: String, CodingKey {
     case createdBy, creationSource, id, projectId, title, providerInstanceId, modelSelection, modelIdentity, runtimeMode, interactionMode
@@ -100,6 +118,7 @@ public struct ThreadShell: Codable, Hashable, Sendable, Identifiable {
     case lastVisitedAt, titleRegeneration, deletedAt
     case ownerMachineId, executionMachineId, executionMachineLabel, executionState, executionLastSeenAt, movedTo
     case purpose
+    case activeRunActivityAt, lostBackgroundWork, nativeSubagentStatus, nativeSubagentCompletedAt, lifecycleSummary
   }
 
   public init(from decoder: Decoder) throws {
@@ -173,6 +192,13 @@ public struct ThreadShell: Codable, Hashable, Sendable, Identifiable {
     executionLastSeenAt = (try? c.decodeIfPresent(Date.self, forKey: .executionLastSeenAt)) ?? nil
     movedTo = (try? c.decodeIfPresent(ThreadMoveLink.self, forKey: .movedTo)) ?? nil
     purpose = (try? c.decodeIfPresent(String.self, forKey: .purpose)) ?? nil
+    activeRunActivityAt = (try? c.decodeIfPresent(Date.self, forKey: .activeRunActivityAt)) ?? nil
+    lostBackgroundWork = (try? c.decodeLossyArray(String.self, forKey: .lostBackgroundWork)).flatMap { c.contains(.lostBackgroundWork) ? $0 : nil }
+    nativeSubagentStatus = (try? c.decodeIfPresent(String.self, forKey: .nativeSubagentStatus)) ?? nil
+    nativeSubagentCompletedAt = (try? c.decodeIfPresent(Date.self, forKey: .nativeSubagentCompletedAt)) ?? nil
+    lifecycleSummary = (try? c.decodeIfPresent(ThreadLifecycleSummary.self, forKey: .lifecycleSummary)) ?? nil
+    reportsActiveWork = c.contains(.activeWork)
+    reportsLatestRunCompletedAt = c.contains(.latestRunCompletedAt)
   }
 
   public var isPinned: Bool { pinnedAt != nil }
@@ -366,25 +392,36 @@ public struct PendingRuntimeRequestSummary: Codable, Hashable, Sendable, Identif
   public var id: String
   public var kind: RuntimeRequestKind
   public var createdAt: Date
+  /// A request restored after an update keeps the original question's date.
+  public var reopenedFromAskedAt: Date?
   /// What an access request card asks for. Older servers leave it out.
   public var access: PendingAccessSummary?
+  /// True when a payment-probe card only reports an unreadable page (no Allow once option).
+  public var unreadablePage: Bool?
+  /// True when this summary stands in for a pending secret_request turn item.
+  public var secretRequest: Bool?
 
-  public init(id: String, kind: RuntimeRequestKind, createdAt: Date, access: PendingAccessSummary? = nil) {
+  public init(id: String, kind: RuntimeRequestKind, createdAt: Date, access: PendingAccessSummary? = nil, unreadablePage: Bool? = nil, secretRequest: Bool? = nil) {
     self.id = id
     self.kind = kind
     self.createdAt = createdAt
     self.access = access
+    self.unreadablePage = unreadablePage
+    self.secretRequest = secretRequest
   }
 
-  enum CodingKeys: String, CodingKey { case id, kind, createdAt, access }
+  enum CodingKeys: String, CodingKey { case id, kind, createdAt, reopenedFromAskedAt, access, unreadablePage, secretRequest }
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     id = try c.decode(String.self, forKey: .id)
     kind = try c.decode(RuntimeRequestKind.self, forKey: .kind)
     createdAt = try c.decode(Date.self, forKey: .createdAt)
+    reopenedFromAskedAt = try? c.decode(Date.self, forKey: .reopenedFromAskedAt)
     // A summary this build cannot read leaves the generic wording, never fails the thread.
     access = (try? c.decodeIfPresent(PendingAccessSummary.self, forKey: .access)) ?? nil
+    unreadablePage = (try? c.decodeIfPresent(Bool.self, forKey: .unreadablePage)) ?? nil
+    secretRequest = (try? c.decodeIfPresent(Bool.self, forKey: .secretRequest)) ?? nil
   }
 
   /// The pending request is an access request card waiting for an answer.
@@ -427,11 +464,44 @@ public struct ActiveWork: Codable, Hashable, Sendable {
   public var startedAt: Date
   /// The thread a wait is on.
   public var waitThreadId: String?
+  /// What the step is; nil from a machine that does not send it, or for a kind
+  /// this build does not know.
+  public var kind: Kind?
 
-  public init(label: String, startedAt: Date, waitThreadId: String? = nil) {
+  public enum Kind: String, Codable, Hashable, Sendable {
+    case command, tool, subagent, thread, task
+  }
+
+  public init(label: String, startedAt: Date, waitThreadId: String? = nil, kind: Kind? = nil) {
     self.label = label
     self.startedAt = startedAt
     self.waitThreadId = waitThreadId
+    self.kind = kind
+  }
+
+  enum CodingKeys: String, CodingKey { case label, startedAt, waitThreadId, kind }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    label = try c.decode(String.self, forKey: .label)
+    startedAt = try c.decode(Date.self, forKey: .startedAt)
+    waitThreadId = try c.decodeIfPresent(String.self, forKey: .waitThreadId)
+    kind = try? c.decodeIfPresent(Kind.self, forKey: .kind)
+  }
+
+  /// The step in plain words: "Running a command". The label is a command line
+  /// or a prompt, never shown on a row. Mirrors the shared `activeWorkPhrase`:
+  /// an older machine's fixed labels still name their kind.
+  public var phrase: String {
+    let fixed: [String: Kind] = ["another thread": .thread, "a delegated task": .task, "a subagent": .subagent, "a tool": .tool]
+    return switch kind ?? fixed[label] {
+    case .command: "Running a command"
+    case .tool: "Using a tool"
+    case .subagent: "Waiting on a subagent"
+    case .thread: "Waiting on another thread"
+    case .task: "Waiting on a delegated task"
+    case nil: "Using a tool"
+    }
   }
 }
 

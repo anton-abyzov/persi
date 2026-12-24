@@ -18,6 +18,7 @@ import {
 } from "./storageCleanupSettings.ts";
 export * from "./storageCleanupSettings.ts";
 import { MaxBootedDevices, SshDeviceHostConfigs } from "./device.ts";
+import { SkillInstallScope } from "./projectSkillRepos.ts";
 import { ExternalBrowserTarget } from "./externalBrowser.ts";
 import {
   DEFAULT_KEEP_AWAKE_BATTERY_FLOOR_PERCENT,
@@ -28,6 +29,8 @@ import {
 import {
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
+  AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
   type AuthEnvironmentScope,
 } from "./auth.ts";
 import * as Effect from "effect/Effect";
@@ -65,6 +68,13 @@ import {
   ProviderModelTiers,
 } from "./adversarialReview.ts";
 import { AdvisorSettings, AdvisorSettingsPatch } from "./advisor.ts";
+import { WritingStyleSettings, WritingStyleSettingsPatch } from "./writingStyle.ts";
+import {
+  DEFAULT_SHARED_MODEL_SETUP,
+  MachineSetupSnapshot,
+  SharedModelSetup,
+  SharedModelSetupPatch,
+} from "./sharedModelSetup.ts";
 import { ProjectScript } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { TeamRulesRefusal } from "./teamRules.ts";
@@ -148,6 +158,7 @@ export const SidebarAutoSettleAfterDays = Schema.Number.check(
 );
 export type SidebarAutoSettleAfterDays = typeof SidebarAutoSettleAfterDays.Type;
 const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 3;
+export const AmbientGlow = Schema.Literals(["off", "subtle", "rich"]);
 export const MIN_GLASS_OPACITY = 40;
 export const MAX_GLASS_OPACITY = 100;
 export const GlassOpacity = Schema.Int.check(
@@ -276,6 +287,27 @@ export function snapShotModifierPairLabel(modifier: SnapShotModifier, apple: boo
 const DEFAULT_SNAP_SHOT_SHORTCUT: SnapShotShortcut = {
   kind: "both-shift-keys",
 };
+
+/** Quick ask: the pop-up a global shortcut opens over any app (1678). */
+export const DEFAULT_QUICK_ASK_SHORTCUT: SnapShotKeyChord = {
+  // A key is stored trimmed, so Space is spelled out.
+  key: "space",
+  metaKey: false,
+  ctrlKey: false,
+  shiftKey: true,
+  altKey: true,
+  modKey: false,
+};
+/** Where a pop-up message goes: the personal assistant, or a chat with no memory. */
+export const QuickAskTarget = Schema.Literals(["assistant", "chat"]);
+export type QuickAskTarget = typeof QuickAskTarget.Type;
+export const QuickAskPosition = Schema.Literals(["upper-third", "center", "last"]);
+export type QuickAskPosition = typeof QuickAskPosition.Type;
+export const QuickAskSize = Schema.Literals(["compact", "regular", "large"]);
+export type QuickAskSize = typeof QuickAskSize.Type;
+/** The pop-up's top-left corner where it was last dragged, in screen points. */
+export const QuickAskPoint = Schema.Struct({ x: Schema.Int, y: Schema.Int });
+export type QuickAskPoint = typeof QuickAskPoint.Type;
 
 export const NotificationMode = Schema.Literals([
   "off",
@@ -522,6 +554,25 @@ export const DictationLanguage = Schema.String.check(
 export const DictationMode = Schema.Literals(["auto", "toggle", "hold"]);
 export type DictationMode = typeof DictationMode.Type;
 
+/**
+ * A "Replace a model" request still waiting for machines that were offline,
+ * or not writable from this window, when it was applied (1564). Kept on the
+ * device that asked; the plan is recomputed against each machine's own
+ * settings when it next connects, so only the intent is stored.
+ */
+export const PendingModelReplacement = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  from: Schema.Struct({ slug: TrimmedNonEmptyString, name: Schema.optionalKey(Schema.String) }),
+  to: Schema.Struct({ slug: TrimmedNonEmptyString, name: Schema.optionalKey(Schema.String) }),
+  /** Machines still waiting, with the label shown when the request was made. */
+  waiting: Schema.Array(
+    Schema.Struct({ environmentId: TrimmedNonEmptyString, label: Schema.String }),
+  ),
+  /** ISO time the request was made; waiting requests older than 30 days are dropped. */
+  createdAt: TrimmedNonEmptyString,
+});
+export type PendingModelReplacement = typeof PendingModelReplacement.Type;
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
@@ -562,7 +613,7 @@ export const ClientSettingsSchema = Schema.Struct({
   dictationMode: DictationMode.pipe(Schema.withDecodingDefault(Effect.succeed("auto" as const))),
   /** Pair this browser with reachable private machines from the server's fleet list on load. */
   autoConnectPrivateMachines: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /** Overview's "What you can do" checklist was dismissed. Settings > General brings it back. */
+  /** Overview's "What you can do" checklist was dismissed. Settings > App > General brings it back. */
   whatYouCanDoDismissed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /**
    * The answer to the one-time Full access recommendation (first-run Access
@@ -573,7 +624,7 @@ export const ClientSettingsSchema = Schema.Struct({
   fullAccessRecommendation: Schema.NullOr(FullAccessRecommendationAnswer).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
-  /** The first-run screen's "Star on GitHub" link was dismissed. Settings > About keeps its own. */
+  /** The first-run screen's "Star on GitHub" link was dismissed. Settings > App > General keeps its own. */
   starOnGitHubDismissed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /**
    * Settings > Machines: machines whose "Add your phone" step was put off with
@@ -600,6 +651,7 @@ export const ClientSettingsSchema = Schema.Struct({
   projectCoordinatorMachines: ProjectCoordinatorMachines.pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  ambientGlow: AmbientGlow.pipe(Schema.withDecodingDefault(Effect.succeed("subtle" as const))),
   appearanceContrast: AppearanceContrast.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_APPEARANCE_CONTRAST)),
   ),
@@ -671,6 +723,12 @@ export const ClientSettingsSchema = Schema.Struct({
   confirmThreadDelete: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   confirmThreadUnpin: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   dismissedProviderUpdateNotificationKeys: Schema.Array(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  pendingModelReplacements: Schema.Array(PendingModelReplacement).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  machineSetupSnapshots: Schema.Array(MachineSetupSnapshot).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   diffFilesCollapsed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
@@ -824,6 +882,23 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   snapShotFlash: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   snapShotAnimations: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  quickAskEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  quickAskShortcut: SnapShotKeyChord.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_QUICK_ASK_SHORTCUT)),
+  ),
+  quickAskTarget: QuickAskTarget.pipe(Schema.withDecodingDefault(Effect.succeed("assistant"))),
+  /** The environment id of the machine a pop-up conversation starts on; null is this machine. */
+  quickAskMachine: Schema.NullOr(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  quickAskPosition: QuickAskPosition.pipe(
+    Schema.withDecodingDefault(Effect.succeed("upper-third")),
+  ),
+  quickAskLastPosition: Schema.NullOr(QuickAskPoint).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  quickAskSize: QuickAskSize.pipe(Schema.withDecodingDefault(Effect.succeed("regular"))),
+  quickAskGlass: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   wordWrap: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
@@ -988,10 +1063,11 @@ export type CodexSettings = typeof CodexSettings.Type;
 const CLAUDE_AUTO_COMPACT_WINDOW_PATTERN = /^(?:|auto|[1-9]\d{5}|1000000)$/;
 
 /**
- * Where Claude sessions compact when the setting is left empty. Claude Code
- * compacts at the smaller of this and the model's context window, so it only
- * changes 1M-context models, which would otherwise carry close to 1M cached
- * tokens on every turn before compacting.
+ * Where Claude sessions compact when the setting is left empty. The app
+ * passes the smaller of this and the selected context window, so it only
+ * changes sessions with 1M selected. Claude Code 2.1.334 made near 400K its
+ * own default on most current 1M models (rolling out); passing the number
+ * keeps it the same on every version and account, and the meter can show it.
  */
 export const DEFAULT_CLAUDE_AUTO_COMPACT_WINDOW = 400_000;
 
@@ -1046,7 +1122,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Auto-compact after",
         description:
-          "Compact after 100,000 to 1,000,000 tokens. Empty means 400,000, which keeps 1M-context models from resending close to 1M tokens every turn. Enter auto for Claude Code's own setting. Applies to Claude sessions started after the change; a running thread keeps its value.",
+          "Compact after 100,000 to 1,000,000 tokens, never past the context window chosen for the model. Empty means 400,000. Enter 1000000 to keep the full 1M window; /autocompact 1m does not change it here, because this setting outranks the command. Only CLAUDE_CODE_AUTO_COMPACT_WINDOW outranks the setting. Enter auto to leave Claude Code's own settings in charge: a window from its settings files or your /autocompact choice, else its default (near 400,000 on most current 1M models from Claude Code 2.1.334, about 967,000 before). Applies to Claude sessions started after the change; a running thread keeps its value.",
         providerSettingsForm: {
           placeholder: "400000",
           clearWhenEmpty: "omit",
@@ -1153,6 +1229,15 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed(false)),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
+    loadUserMcpServers: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(true)),
+      Schema.annotateKey({
+        title: "Load my Antigravity MCP servers",
+        description:
+          "Use the MCP servers configured for Antigravity on this machine in new sessions.",
+        providerSettingsForm: { control: "switch" },
+      }),
+    ),
     authMethod: AntigravityAuthMethod.pipe(
       Schema.withDecodingDefault(Effect.succeed("oauth-personal" as const)),
       Schema.annotateKey({
@@ -1199,7 +1284,8 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Binary path",
-        description: "Custom ACP executable. Leave empty to select automatically.",
+        description:
+          "ACP executable, or agy for the Antigravity CLI. Leave empty to select automatically.",
         providerSettingsForm: { placeholder: "Automatic", clearWhenEmpty: "persist" },
       }),
     ),
@@ -1208,7 +1294,16 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
-  { order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"] },
+  {
+    order: [
+      "authMethod",
+      "apiKey",
+      "gcpProject",
+      "gcpLocation",
+      "binaryPath",
+      "loadUserMcpServers",
+    ],
+  },
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 
@@ -1334,7 +1429,7 @@ export const OpenCodeSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Server URL",
-        description: "Leave blank to let SpecWithCode spawn the server when needed.",
+        description: "Leave blank to let Persi spawn the server when needed.",
         providerSettingsForm: {
           placeholder: "http://127.0.0.1:4096",
           clearWhenEmpty: "omit",
@@ -1467,7 +1562,13 @@ export const GitHubHost = TrimmedNonEmptyString.pipe(
   Schema.decodeTo(Schema.String, SchemaTransformation.toLowerCase()),
 );
 
+/** A repository or owner-wide selection. Only the login is stored, never a token. */
+const GitHubAccountTarget = TrimmedNonEmptyString.check(
+  Schema.isPattern(/^[a-zA-Z0-9_-]+\/(?:[a-zA-Z0-9_.-]+|\*)$/),
+).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.toLowerCase()));
+
 export const GitHubHostSettings = Schema.Struct({
+  repositoryAccounts: Schema.optionalKey(Schema.Record(GitHubAccountTarget, TrimmedNonEmptyString)),
   account: Schema.optionalKey(TrimmedNonEmptyString),
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
@@ -1723,7 +1824,8 @@ export type ProviderLimitTargetOrder = typeof ProviderLimitTargetOrder.Type;
 /**
  * What a project's new threads start on when no model is named: the first
  * available entry of the track for the task ("tracks"), or the one model the
- * project saved ("model"). Absent means "model", as projects ran before tracks.
+ * project saved ("model"). Absent means "tracks", the recommended mode; the
+ * 1653 migration wrote an explicit value to every project from before it.
  */
 export const ThreadModelMode = Schema.Literals(["tracks", "model"]);
 export type ThreadModelMode = typeof ThreadModelMode.Type;
@@ -1743,6 +1845,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "newWorktreesStartFromOrigin",
   "worktreeSubmodules",
   "defaultAutoPull",
+  "keepCheckoutsCurrent",
   "defaultProjectScripts",
   "enableAgentBrowserAccess",
   "agentBrowserProfileId",
@@ -1781,6 +1884,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "advisor",
   "learnedModelPreferences",
   "keepActiveThreadsPerProject",
+  "skillInstallScope",
 ] as const;
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
@@ -1804,6 +1908,7 @@ export const ProjectSettingsOverrides = Schema.Struct({
   newWorktreesStartFromOrigin: Schema.optionalKey(Schema.Boolean),
   worktreeSubmodules: ForwardCompatibleOptional(WorktreeSubmodules),
   defaultAutoPull: Schema.optionalKey(Schema.Boolean),
+  keepCheckoutsCurrent: Schema.optionalKey(Schema.Boolean),
   defaultProjectScripts: Schema.optionalKey(Schema.Array(ProjectScript)),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   /** The incognito profile ID keeps a project's agents isolated when the environment shares logins. */
@@ -1837,6 +1942,8 @@ export const ProjectSettingsOverrides = Schema.Struct({
   providerLimitTargetOrder: Schema.optionalKey(ProviderLimitTargetOrder),
   providerLimitUnknownUsageEligible: Schema.optionalKey(Schema.Boolean),
   taskRouting: Schema.optionalKey(TaskRoutingSettings),
+  // Field by field: `complexEmpty` goes with the project's own `complex`;
+  // `complexFallsBackToDaily` overrides the machine's switch when set.
   modelLanes: Schema.optionalKey(ModelLanesOverride),
   modelTiers: Schema.optionalKey(ProviderModelTiers),
   // Only the fields the project changed: the rest follow the machine. An
@@ -1846,6 +1953,7 @@ export const ProjectSettingsOverrides = Schema.Struct({
   advisor: Schema.optionalKey(AdvisorSettingsPatch),
   learnedModelPreferences: Schema.optionalKey(LearnedModelPreferences),
   keepActiveThreadsPerProject: Schema.optionalKey(KeepActiveThreadsPerProject),
+  skillInstallScope: Schema.optionalKey(SkillInstallScope),
 } satisfies Record<ProjectScopedServerSettingKey, unknown>);
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
@@ -1889,7 +1997,35 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
 export const PromptSuggestionsMode = Schema.Literals(["all", "native", "off"]);
 export type PromptSuggestionsMode = typeof PromptSuggestionsMode.Type;
 
+/** The most machines one machine's owner can confirm for the shared Persi. */
+export const PERSONAL_ASSISTANT_SHARED_MAX_MACHINES = 32;
+
+/**
+ * This machine's switch for the Connect account's one personal assistant
+ * (1448 D-12): whether it joins, the other machines its owner confirmed here,
+ * and, on the machine the link starts from, that choice and the link's name
+ * (D-15), and when the switch was last turned on. The machine's own id is
+ * never listed.
+ */
+export const PersonalAssistantShared = Schema.Struct({
+  enabled: Schema.Boolean,
+  machines: Schema.Array(EnvironmentId).check(
+    Schema.isMaxLength(PERSONAL_ASSISTANT_SHARED_MAX_MACHINES),
+  ),
+  start: Schema.optionalKey(Schema.Boolean),
+  name: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
+  /** When the owner last turned the switch on here: it clears an older removal of this machine. */
+  enabledAt: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(40))),
+});
+export type PersonalAssistantShared = typeof PersonalAssistantShared.Type;
+
+const DEFAULT_PERSONAL_ASSISTANT_SHARED: PersonalAssistantShared = {
+  enabled: false,
+  machines: [],
+};
+
 export const ServerSettings = Schema.Struct({
+  shareWebLinks: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   agentInstructions: AgentInstructions.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_AGENT_INSTRUCTIONS)),
   ),
@@ -1899,7 +2035,7 @@ export const ServerSettings = Schema.Struct({
   /** Concise by default: agents lead with the result and keep reports short. */
   responseStyle: ResponseStyle.pipe(Schema.withDecodingDefault(Effect.succeed("concise" as const))),
   /**
-   * Automatic crash and error reports to the SpecWithCode relay. On by default;
+   * Automatic crash and error reports to the Persi relay. On by default;
    * `STUDIO_CRASH_REPORTS=false` turns them off regardless of this setting.
    */
   crashReportsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
@@ -1927,6 +2063,14 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_KEEP_ACTIVE_THREADS_PER_PROJECT)),
   ),
   /**
+   * Where a skill installed from a project view goes on this machine by
+   * default (1440 D-06: the project). A project's own override wins, and the
+   * personal assistant's project installs for the user unless it has one.
+   */
+  skillInstallScope: SkillInstallScope.pipe(
+    Schema.withDecodingDefault(Effect.succeed("project" as const)),
+  ),
+  /**
    * Custom locations used before the current one. Server-maintained so
    * worktrees left there stay eligible for cleanup and review diffs.
    */
@@ -1949,6 +2093,15 @@ export const ServerSettings = Schema.Struct({
    * Update now is never gated. Per machine, never copied to another.
    */
   pauseWorkForUpdates: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
+   * "Include pre-releases": this machine's app and service also take a build
+   * that is published but not promoted to Latest yet, once the files for this
+   * machine are attached (docs/studio/release-train.md). Off by default, so a
+   * machine stays on promoted releases. Turning it off never installs an older
+   * build. Per machine, never copied to another. The desktop app and the
+   * service agent read this key from the settings file themselves.
+   */
+  includePrereleases: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /**
    * "Use these commands in Terminal": keep claude, codex, specweave and the tools the app
    * installs on a new Terminal's PATH through one marked block in the login shell's startup
@@ -1984,6 +2137,13 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
   defaultAutoPull: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
+   * Every 15 minutes, fetch each project's repositories and move a checkout
+   * forward when it sits on origin's default branch with no changes or commits
+   * of its own and no thread running in it. On unless the user turns it off
+   * for the machine or for a project.
+   */
+  keepCheckoutsCurrent: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   defaultProjectScripts: Schema.Array(ProjectScript).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -1996,9 +2156,22 @@ export const ServerSettings = Schema.Struct({
   defaultModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
-  /** See `ThreadModelMode`. A project sets it; "model" keeps how threads started before tracks. */
+  /** See `ThreadModelMode`. Tracks is the default and the recommendation (1653). */
   threadModelMode: ThreadModelMode.pipe(
-    Schema.withDecodingDefault(Effect.succeed("model" as const)),
+    Schema.withDecodingDefault(Effect.succeed("tracks" as const)),
+  ),
+  /**
+   * The one-time 1653 migration ran: every project that existed then holds an
+   * explicit `threadModelMode` override, so flipping the default above could
+   * not silently change how their threads start.
+   */
+  threadModelModeMigrated: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
+   * Projects the 1653 migration kept on their pinned model, waiting on the
+   * one-time "Move to Tracks (Recommended)" card. Either answer empties it.
+   */
+  threadModelModePrompt: Schema.Array(ProjectId).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
   ),
   /**
    * Other providers that serve the default model, in the order a thread
@@ -2048,13 +2221,13 @@ export const ServerSettings = Schema.Struct({
   enableAgentComputerAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /**
    * While a Chrome profile is paired with this machine through the
-   * SpecWithCode Browser extension, Claude threads start without Claude
+   * Persi browser extension, Claude threads start without Claude
    * Code's built-in Claude in Chrome, so agents use the named profile instead
    * of asking the user to pick an unnamed browser. Off keeps Claude in Chrome.
    */
   preferSpecWithCodeBrowser: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /**
-   * Developer switch: the Chrome relay also admits a copy of the SpecWithCode
+   * Developer switch: the Chrome relay also admits a copy of the Persi
    * Browser extension loaded by hand (any extension id). Off, only the Chrome
    * Web Store copy may connect. The pairing token is still required either way.
    */
@@ -2072,11 +2245,19 @@ export const ServerSettings = Schema.Struct({
    */
   enableDeviceSupport: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /**
-   * Whether the personal assistant (Percy) is shown. On by default. Off hides
+   * Whether the personal assistant (Persi) is shown. On by default. Off hides
    * every way into it on the desktop, web and iPhone, and stops new assistants
    * from being created. Existing assistants and their threads are kept.
    */
   aideEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /**
+   * "Use my Persi on this machine" (1448 D-12). Off by default and never
+   * turned on by an update. Deliberately absent from `ServerSettingsPatch`:
+   * only `personalLink.setShared` and the local command line change it.
+   */
+  personalAssistantShared: PersonalAssistantShared.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PERSONAL_ASSISTANT_SHARED)),
+  ),
   /**
    * Suggested next prompts after each reply: `all` takes the provider's own
    * (Claude) and writes one with the text-generation model for the rest,
@@ -2085,8 +2266,10 @@ export const ServerSettings = Schema.Struct({
   promptSuggestions: PromptSuggestionsMode.pipe(Schema.withDecodingDefault(Effect.succeed("all"))),
   /** Whether the server-local Device panel setup flow has been completed. */
   deviceOnboardingCompleted: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** The Android SDK folder chosen for this machine in device setup; empty when none was chosen. */
+  androidSdkPath: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /**
-   * Most simulators and emulators SpecWithCode keeps booted at once on each
+   * Most simulators and emulators Persi keeps booted at once on each
    * device host, so a small Mac does not run out of memory; `null` is no limit.
    */
   maxBootedDevices: Schema.NullOr(MaxBootedDevices).pipe(
@@ -2180,7 +2363,10 @@ export const ServerSettings = Schema.Struct({
   /**
    * Ordered models for complex/creative work and for routine work. A worker
    * whose model nobody named starts on the first entry of its lane that can
-   * run now (see `@specweave-studio/shared/modelLanes`). Empty lists change nothing.
+   * run now (see `@specweave-studio/shared/modelLanes`). An empty list is the
+   * built-in order, unless `complexEmpty` marks Complex as empty by choice.
+   * `complexFallsBackToDaily: false` keeps complex work off Daily models. Only
+   * those two non-default flags are stored.
    */
   modelLanes: ModelLanes.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /**
@@ -2198,6 +2384,13 @@ export const ServerSettings = Schema.Struct({
    * `@specweave-studio/shared/advisor`). Off by default.
    */
   advisor: AdvisorSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /**
+   * The model setup shared with every paired machine (1711; see
+   * `@specweave-studio/shared/sharedModelSetup`). Off until a person turns it on.
+   */
+  sharedModelSetup: SharedModelSetup.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SHARED_MODEL_SETUP)),
+  ),
   /** What a project learned from its user about which model suits which work. */
   learnedModelPreferences: LearnedModelPreferences.pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -2259,6 +2452,8 @@ export const ServerSettings = Schema.Struct({
   quotaAlertDismissals: QuotaAlertDismissals.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Read the public feed of reset announcements; off stops every request to it. */
   resetAnnouncementsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Whole-machine CPU and memory by owner (top-bar meter and Overview leaderboard); off stops the machine sampling. */
+  machineResourcesEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Running "use it until it resets" overrides; see `QuotaBoost`. */
   quotaBoosts: QuotaBoosts.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /**
@@ -2372,6 +2567,8 @@ export const ServerSettings = Schema.Struct({
   observability: ObservabilitySettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   bitbucket: BitbucketSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   voice: VoiceSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** Reference my writing style (1903): per machine, never shared or project-scoped. */
+  writingStyle: WritingStyleSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   decisionModel: DecisionModelSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   github: GitHubSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   // Keyed by a user-chosen id so a source keeps its rows across edits. Entries
@@ -2468,6 +2665,8 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
     environmentVariable: Schema.optional(Schema.String),
     /** Set when Team rules refused the write; its message is what the person reads. */
     teamRulesRefusal: Schema.optional(TeamRulesRefusal),
+    /** Set when this machine refused the write for who sent it (1550); what the person reads. */
+    refusal: Schema.optional(Schema.String),
     // Validation failures (e.g. a create colliding with an existing
     // instance) originate without an upstream defect.
     cause: Schema.optional(Schema.Defect()),
@@ -2475,6 +2674,7 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
 ) {
   override get message(): string {
     if (this.teamRulesRefusal !== undefined) return this.teamRulesRefusal.message;
+    if (this.refusal !== undefined) return this.refusal;
     const provider =
       this.providerInstanceId === undefined ? "" : ` for provider ${this.providerInstanceId}`;
     const variable =
@@ -2536,6 +2736,7 @@ const GrokSettingsPatch = Schema.Struct({
 });
 
 const AntigravitySettingsPatch = Schema.Struct({
+  loadUserMcpServers: Schema.optionalKey(Schema.Boolean),
   enabled: Schema.optionalKey(Schema.Boolean),
   authMethod: Schema.optionalKey(AntigravityAuthMethod),
   apiKey: Schema.optionalKey(TrimmedString),
@@ -2562,6 +2763,7 @@ const OpenCodeSettingsPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  shareWebLinks: Schema.optionalKey(Schema.Boolean),
   agentInstructions: Schema.optionalKey(AgentInstructions),
   crashReportsEnabled: Schema.optionalKey(Schema.Boolean),
   folderCopyOverLan: Schema.optionalKey(Schema.Boolean),
@@ -2588,11 +2790,13 @@ export const ServerSettingsPatch = Schema.Struct({
   worktreeLocationMode: Schema.optionalKey(WorktreeLocationMode),
   archiveInactiveThreadsAfterDays: Schema.optionalKey(ArchiveInactiveThreadsAfterDays),
   keepActiveThreadsPerProject: Schema.optionalKey(KeepActiveThreadsPerProject),
+  skillInstallScope: Schema.optionalKey(SkillInstallScope),
   // Server settings
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   pauseWorkForUpdates: Schema.optionalKey(Schema.Boolean),
+  includePrereleases: Schema.optionalKey(Schema.Boolean),
   terminalCommands: Schema.optionalKey(Schema.Boolean),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   agentBrowserProfileId: Schema.optionalKey(Schema.NullOr(BrowserProfileId)),
@@ -2600,6 +2804,7 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),
   ),
   defaultAutoPull: Schema.optionalKey(Schema.Boolean),
+  keepCheckoutsCurrent: Schema.optionalKey(Schema.Boolean),
   defaultProjectScripts: Schema.optionalKey(Schema.Array(ProjectScript)),
   projectScriptOverrides: Schema.optionalKey(
     Schema.Record(ProjectId, Schema.NullOr(Schema.Array(ProjectScript))),
@@ -2609,6 +2814,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   threadModelMode: Schema.optionalKey(ThreadModelMode),
+  threadModelModePrompt: Schema.optionalKey(Schema.Array(ProjectId)),
   defaultModelProviders: Schema.optionalKey(DefaultModelProviders),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   /**
@@ -2638,6 +2844,7 @@ export const ServerSettingsPatch = Schema.Struct({
   aideEnabled: Schema.optionalKey(Schema.Boolean),
   promptSuggestions: Schema.optionalKey(PromptSuggestionsMode),
   deviceOnboardingCompleted: Schema.optionalKey(Schema.Boolean),
+  androidSdkPath: Schema.optionalKey(Schema.String),
   maxBootedDevices: Schema.optionalKey(Schema.NullOr(MaxBootedDevices)),
   deviceHosts: Schema.optionalKey(SshDeviceHostConfigs),
   sidebarAutoSettleAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
@@ -2660,7 +2867,11 @@ export const ServerSettingsPatch = Schema.Struct({
   providerLimitUnknownUsageEligible: Schema.optionalKey(Schema.Boolean),
   /** Replaces the whole policy; the panel always sends every field. */
   taskRouting: Schema.optionalKey(TaskRoutingSettings),
-  /** Replaces both lists. */
+  /**
+   * Replaces both lists. A flag the patch leaves out (`complexEmpty`,
+   * `complexFallsBackToDaily`) keeps its saved value, so an older client's
+   * write does not clear it; adding a Complex model clears `complexEmpty`.
+   */
   modelLanes: Schema.optionalKey(ModelLanes),
   /** Replaces every provider's tier models. */
   modelTiers: Schema.optionalKey(ProviderModelTiers),
@@ -2668,6 +2879,8 @@ export const ServerSettingsPatch = Schema.Struct({
   adversarialReview: Schema.optionalKey(AdversarialReviewSettingsPatch),
   /** Changes only the fields it names. */
   advisor: Schema.optionalKey(AdvisorSettingsPatch),
+  // Merged per section by stamp (see `applySharedModelSetupPatch`).
+  sharedModelSetup: Schema.optionalKey(SharedModelSetupPatch),
   /** Replaces the whole list. */
   learnedModelPreferences: Schema.optionalKey(LearnedModelPreferences),
   backgroundActivity: Schema.optionalKey(
@@ -2693,6 +2906,7 @@ export const ServerSettingsPatch = Schema.Struct({
   /** Merged by alert key. */
   quotaAlertDismissals: Schema.optionalKey(QuotaAlertDismissals),
   resetAnnouncementsEnabled: Schema.optionalKey(Schema.Boolean),
+  machineResourcesEnabled: Schema.optionalKey(Schema.Boolean),
   /** Merged by account key; null ends one. */
   quotaBoosts: Schema.optionalKey(QuotaBoosts),
   defaultThreadEnvMode: Schema.optionalKey(Schema.NullOr(ThreadEnvMode)),
@@ -2724,6 +2938,7 @@ export const ServerSettingsPatch = Schema.Struct({
       otlpLogsUrl: Schema.optionalKey(TrimmedString),
     }),
   ),
+  writingStyle: Schema.optionalKey(WritingStyleSettingsPatch),
   /** An empty key clears it; an omitted one or the redaction marker keeps what the server has. */
   voice: Schema.optionalKey(
     Schema.Struct({
@@ -2817,10 +3032,26 @@ export function requiredScopesForServerSettingsPatch(
   return [
     ...(changesSettings || !changesProviders ? [AuthSettingsWriteScope] : []),
     ...(changesProviders ? [AuthProvidersManageScope] : []),
+    // The host runs saved scripts when a worktree is created: saving one operates the machine.
+    ...(setsProjectScripts(patch) ? [AuthOrchestrationOperateScope] : []),
+    // The device helpers run tools from this folder: choosing it operates the machine.
+    ...(patch.androidSdkPath !== undefined ? [AuthTerminalOperateScope] : []),
   ];
 }
 
+const setsProjectScripts = (patch: ServerSettingsPatch): boolean =>
+  patch.defaultProjectScripts !== undefined ||
+  Object.values(patch.projectScriptOverrides ?? {}).some((scripts) => scripts !== null) ||
+  Object.values(patch.projectSettingsOverrides ?? {}).some(
+    (entry) => entry?.defaultProjectScripts !== undefined,
+  ) ||
+  Object.values(patch.projectSettingsOverrideChanges ?? {}).some(
+    (change) => change.set?.defaultProjectScripts !== undefined,
+  );
+
 export const ClientSettingsPatch = Schema.Struct({
+  pendingModelReplacements: Schema.optionalKey(Schema.Array(PendingModelReplacement)),
+  machineSetupSnapshots: Schema.optionalKey(Schema.Array(MachineSetupSnapshot)),
   notificationMode: Schema.optionalKey(NotificationMode),
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   inputNeededAlertsEnabled: Schema.optionalKey(Schema.Boolean),
@@ -2842,6 +3073,7 @@ export const ClientSettingsPatch = Schema.Struct({
   loadBalancingEnabled: Schema.optionalKey(Schema.Boolean),
   loadBalancingWeights: Schema.optionalKey(LoadBalancingWeights),
   projectCoordinatorMachines: Schema.optionalKey(ProjectCoordinatorMachines),
+  ambientGlow: Schema.optionalKey(AmbientGlow),
   appearanceContrast: Schema.optionalKey(AppearanceContrast),
   panelAnimationDurationMs: Schema.optionalKey(PanelAnimationDurationMs),
   browserDefaultViewport: Schema.optionalKey(PreviewViewportSetting),
@@ -2928,6 +3160,14 @@ export const ClientSettingsPatch = Schema.Struct({
   snapShotSound: Schema.optionalKey(SnapShotSound),
   snapShotFlash: Schema.optionalKey(Schema.Boolean),
   snapShotAnimations: Schema.optionalKey(Schema.Boolean),
+  quickAskEnabled: Schema.optionalKey(Schema.Boolean),
+  quickAskShortcut: Schema.optionalKey(SnapShotKeyChord),
+  quickAskTarget: Schema.optionalKey(QuickAskTarget),
+  quickAskMachine: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  quickAskPosition: Schema.optionalKey(QuickAskPosition),
+  quickAskLastPosition: Schema.optionalKey(Schema.NullOr(QuickAskPoint)),
+  quickAskSize: Schema.optionalKey(QuickAskSize),
+  quickAskGlass: Schema.optionalKey(Schema.Boolean),
   wordWrap: Schema.optionalKey(Schema.Boolean),
 });
 export type ClientSettingsPatch = typeof ClientSettingsPatch.Type;

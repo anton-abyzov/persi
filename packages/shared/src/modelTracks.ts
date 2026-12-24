@@ -8,6 +8,7 @@
  *
  * @module modelTracks
  */
+import { fitModelSpeed, withTrackEntrySpeed } from "./codexSpeed.ts";
 import {
   findEffortDescriptor,
   isEffortSelection,
@@ -16,7 +17,9 @@ import {
   withEffortSelection,
 } from "./effortLevel.ts";
 import {
+  complexFallsBackToDaily,
   DEFAULT_MODEL_TRACKS,
+  isComplexTrackEmpty,
   isPaidModelBilling,
   type ModelLane,
   type ModelLanes,
@@ -28,6 +31,7 @@ import {
 } from "@specweave-studio/contracts";
 import { isSameModel, sameModelOn } from "./modelIdentity.ts";
 import { newestOfFamily } from "./modelTiers.ts";
+import { isOpenModelRoute } from "./openModelPresets.ts";
 import {
   isGeminiSpendProvider,
   isPerTokenProvider,
@@ -162,8 +166,13 @@ export function providersForModel<P extends TrackProvider>(input: {
     .map((entry) => entry.choice);
 }
 
-/** A source the app never starts work on by itself: billed per token, or billing unknown. */
+/**
+ * A source the app never starts work on by itself: billed per token, billing
+ * unknown, or an open-model route (1513), which runs only where the person
+ * put it, whatever it bills. Callers keep a source the person named first.
+ */
 export function isHeldSource(provider: ServerProvider, slug?: string | undefined): boolean {
+  if (isOpenModelRoute(provider)) return true;
   // The model's own billing counts too: a plan source can list one model it bills per use.
   const billing = providerModelBilling(provider, slug);
   if (billing === "unknown" || isPaidModelBilling(billing)) return true;
@@ -176,7 +185,7 @@ export function isHeldSource(provider: ServerProvider, slug?: string | undefined
   );
 }
 
-/** Whether `model` is a built-in free entry: it closes Daily and never serves Complex or Review. */
+/** Whether `model` is a built-in free entry: it closes Daily and never serves Review. */
 export function isFreeTrackModel(model: ModelNames): boolean {
   return DEFAULT_MODEL_TRACKS.daily.some(
     (entry) => entry.free === true && isSameModel({ slug: entry.model }, model),
@@ -421,10 +430,68 @@ export function withTrackEntryUltracode<S extends ModelSelection>(
   entry: Pick<ModelSelection, "options">,
   providers: ReadonlyArray<Pick<TrackProvider, "instanceId" | "models">>,
 ): S {
-  if (!trackEntryUltracode(entry)) return selection;
+  // A resolved routing decision can carry an explicit off, even though a
+  // saved row represents off by omitting the option.
+  const option = entry.options?.find((item) => item.id === ULTRACODE_OPTION);
+  if (typeof option?.value !== "boolean") return selection;
   if (selection.options?.some((option) => option.id === ULTRACODE_OPTION)) return selection;
   if (!trackEntryOffersUltracode(selection, providers)) return selection;
-  return withTrackUltracode(selection, true);
+  return { ...selection, options: [...(selection.options ?? []), option] };
+}
+
+/** A fallback model chosen by the app is a routing seed, not a caller preference. */
+export function trackLaunchBaseline(selection: ModelSelection, appPicked: boolean): ModelSelection {
+  return appPicked ? withTrackUltracode(selection, false) : selection;
+}
+
+/** A model move takes the destination row's options except for a launch's own switch. */
+export function movedTrackUltracode(
+  destination: ModelSelection,
+  baseline: ModelSelection,
+  providers: ReadonlyArray<Pick<TrackProvider, "instanceId" | "models">>,
+): ModelSelection {
+  if (!trackEntryOffersUltracode(destination, providers))
+    return withTrackUltracode(destination, false);
+  const choice = baseline.options?.find((item) => item.id === ULTRACODE_OPTION);
+  if (typeof choice?.value !== "boolean") return destination;
+  const others = (destination.options ?? []).filter((item) => item.id !== ULTRACODE_OPTION);
+  return { ...destination, options: [...others, choice] };
+}
+
+/**
+ * A selection that matches a Daily or Complex row, with that row's Ultracode:
+ * a launch that named its model, or a thread moving onto a row, runs as the
+ * row says unless it names `ultracode` itself. `lanes` are the tracks as a
+ * launch reads them (`launchTrackLanes`), so the same model on another
+ * account of its source counts too. Returns the same object otherwise.
+ */
+export function withMatchingTrackRowUltracode<S extends ModelSelection>(
+  selection: S,
+  lanes: Pick<ModelLanes, "routine" | "complex">,
+  providers: ReadonlyArray<Pick<TrackProvider, "instanceId" | "models">>,
+): S {
+  const row = [...lanes.routine, ...lanes.complex].find(
+    (entry) =>
+      entry.instanceId === selection.instanceId &&
+      entry.model === selection.model &&
+      trackEntryUltracode(entry),
+  );
+  return row === undefined ? selection : withTrackEntryUltracode(selection, row, providers);
+}
+
+/** Options from the matching saved row, fitted as a launch reads them. */
+export function withTrackRowOptions<S extends ModelSelection>(
+  selection: S,
+  lanes: ModelLanes | null | undefined,
+  providers: ReadonlyArray<ServerProvider>,
+  order?: ReadonlyArray<ProviderInstanceId> | null,
+): S {
+  const fitted = launchTrackLanes(lanes, providers, order);
+  const withUltracode = withMatchingTrackRowUltracode(selection, fitted, providers);
+  const row = [...fitted.routine, ...fitted.complex].find(
+    (entry) => entry.instanceId === selection.instanceId && entry.model === selection.model,
+  );
+  return row === undefined ? withUltracode : withTrackEntrySpeed(withUltracode, row, providers);
 }
 
 /**
@@ -442,6 +509,20 @@ export function withRunnableTrackUltracode<S extends ModelSelection>(
 }
 
 /**
+ * A selection as it runs on its own model and account: Ultracode and Codex
+ * speed stay only where that model offers them. A reviewer picked from the
+ * Review order, a review continued after a limit, and a fallback onto another
+ * account of the same harness all carry options chosen for another account
+ * (1807); the other options are left as they are.
+ */
+export function withRunnableTrackOptions<S extends ModelSelection>(
+  selection: S,
+  providers: ReadonlyArray<ServerProvider>,
+): S {
+  return withRunnableTrackUltracode(fitModelSpeed(selection, providers), providers);
+}
+
+/**
  * A launch selection without an Ultracode it took from a track row: an entry's
  * option on a model that cannot run it, or a launch the rows do not apply to
  * (a routine's own thread). An explicit `false` is kept.
@@ -450,9 +531,26 @@ export function withoutTrackUltracode<S extends ModelSelection>(selection: S): S
   return trackEntryUltracode(selection) ? withTrackUltracode(selection, false) : selection;
 }
 
+/**
+ * The empty-track state and Daily fallback switch of `lanes`, only when they
+ * differ from the defaults, to spread into lanes rebuilt from it.
+ */
+export function complexTrackFlags(
+  lanes: ModelLanes | null | undefined,
+): Pick<ModelLanes, "complexEmpty" | "complexFallsBackToDaily"> {
+  return {
+    ...(isComplexTrackEmpty(lanes) ? { complexEmpty: true } : {}),
+    ...(complexFallsBackToDaily(lanes) ? {} : { complexFallsBackToDaily: false }),
+  };
+}
+
 export interface EffectiveModelLanes {
+  /** The fitted lists, with the flags of the saved lanes (`complexTrackFlags`). */
   readonly lanes: ModelLanes;
-  /** Lanes whose order is the built-in one: the person saved nothing for them. */
+  /**
+   * Lanes whose order is the built-in one: the person saved nothing for them.
+   * A Complex track emptied by choice is not built-in: it fits to no models.
+   */
   readonly builtIn: Readonly<Record<ModelLane, boolean>>;
   /** Per entry of `lanes`: whether it runs on any release of its family (built-in, or saved from a built-in row). */
   readonly family: Readonly<Record<ModelLane, ReadonlyArray<boolean>>>;
@@ -481,7 +579,7 @@ export function effectiveModelLanes(
     }));
   const builtIn = {
     routine: (lanes?.routine ?? []).length === 0,
-    complex: (lanes?.complex ?? []).length === 0,
+    complex: (lanes?.complex ?? []).length === 0 && !isComplexTrackEmpty(lanes),
   };
   const fit = (lane: ModelLane) => {
     if (builtIn[lane]) {
@@ -494,7 +592,7 @@ export function effectiveModelLanes(
   const routine = fit("routine");
   const complex = fit("complex");
   return {
-    lanes: { routine: routine.entries, complex: complex.entries },
+    lanes: { routine: routine.entries, complex: complex.entries, ...complexTrackFlags(lanes) },
     builtIn,
     family: { routine: routine.family, complex: complex.family },
   };
@@ -545,7 +643,7 @@ export function launchTrackLanes(
       out.push(selection);
     };
     for (const [at, entry] of entries.entries()) {
-      push(entry);
+      push(fitModelSpeed(entry, providers));
       for (const { provider, slug } of providersForModel({
         providers,
         model: { slug: entry.model },
@@ -561,7 +659,12 @@ export function launchTrackLanes(
       })) {
         if (provider.instanceId === entry.instanceId) continue;
         if (isHeldSource(provider as ServerProvider, slug)) continue;
-        push(trackAlternate(entry, { instanceId: provider.instanceId, model: slug }, providers));
+        push(
+          fitModelSpeed(
+            trackAlternate(entry, { instanceId: provider.instanceId, model: slug }, providers),
+            providers,
+          ),
+        );
       }
     }
     return out;
@@ -569,6 +672,7 @@ export function launchTrackLanes(
   return {
     routine: expand(fitted.routine, follows.routine),
     complex: expand(fitted.complex, follows.complex),
+    ...complexTrackFlags(fitted),
   };
 }
 
@@ -591,13 +695,12 @@ export function firstDailyTrackEntry(
         provider.instanceId === entry.instanceId &&
         provider.models.some((model) => model.slug === entry.model),
     );
-  return (
-    effectiveModelLanes(
-      settings.modelLanes,
-      providers,
-      settings.defaultModelProviders,
-    ).lanes.routine.find(listed) ?? null
-  );
+  const entry = effectiveModelLanes(
+    settings.modelLanes,
+    providers,
+    settings.defaultModelProviders,
+  ).lanes.routine.find(listed);
+  return entry === undefined ? null : fitModelSpeed(entry, providers);
 }
 
 /**

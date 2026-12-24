@@ -10,6 +10,7 @@ import {
   STUDIO_MCP_URL_ENV,
   STUDIO_PI_ADVISOR_GUIDANCE_ENV,
   STUDIO_PI_COORDINATOR_ENV,
+  STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV,
   STUDIO_PI_RESPONSE_STYLE_ENV,
   STUDIO_PI_RUNTIME_MODE_ENV,
 } from "./piStudioMcpExtensionSource.ts";
@@ -136,6 +137,19 @@ describe("pi Studio MCP injection", () => {
     assert.equal(launch("detailed"), "detailed");
   });
 
+  it("names the session's own style command and never an inherited one", () => {
+    const launch = (responseStyleCommand?: string) =>
+      buildPiRpcLaunch({
+        launchArgs: [],
+        environment: { [STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV]: "another-session" },
+        mcpSession: undefined,
+        extensionPath: "/tmp/cache/pi-studio-mcp-extension.ts",
+        ...(responseStyleCommand === undefined ? {} : { responseStyleCommand }),
+      }).env[STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV];
+    assert.isUndefined(launch());
+    assert.equal(launch("this-session"), "this-session");
+  });
+
   it("passes the advisor guidance only with the studio-code server and never an inherited one", () => {
     const launch = (input: { advisorGuidance?: string; withMcp: boolean }) =>
       buildPiRpcLaunch({
@@ -184,8 +198,7 @@ describe("pi Studio MCP injection", () => {
     assert.isFalse(launch.hasStudioMcp);
     assert.deepInclude(resolvePiLaunchArgs("--mode text"), {
       ok: false,
-      message:
-        "Pi launch argument '--mode' is controlled by SpecWithCode and cannot be overridden.",
+      message: "Pi launch argument '--mode' is controlled by Persi and cannot be overridden.",
     });
     assert.deepInclude(resolvePiLaunchArgs("--session old.jsonl"), { ok: false });
     assert.deepInclude(resolvePiLaunchArgs("prompt pi immediately"), { ok: false });
@@ -202,6 +215,41 @@ describe("pi Studio MCP injection", () => {
     assert.isTrue(resolvePiLaunchArgs("--provider openrouter --model=deepseek/v4").ok);
     assert.isTrue(resolvePiLaunchArgs("--model deepseek/v4").ok);
   });
+
+  it.effect("keeps the command across Pi reloads without giving it to shell tools", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cache = yield* fs.makeTempDirectoryScoped();
+      const path = yield* materializePiStudioMcpExtension(cache);
+      const source = yield* fs.readFileString(path);
+      const code = process
+        .getBuiltinModule("node:module")
+        .stripTypeScriptTypes(
+          source
+            .replace('import { Type } from "typebox";', "")
+            .replace('import * as NodeCrypto from "node:crypto";', "")
+            .replace("export default async function", "async function"),
+        );
+      const child = { env: { [STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV]: "session-command" } };
+      const registered: string[] = [];
+      const load = () =>
+        Effect.promise(
+          () =>
+            process.getBuiltinModule("node:vm").runInNewContext(code + "\nstudioMcpExtension(pi)", {
+              process: child,
+              pi: {
+                on: () => {},
+                registerCommand: (name: string) => registered.push(name),
+              },
+            }) as Promise<void>,
+        );
+      yield* load();
+      assert.notProperty(child.env, STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV);
+      yield* load();
+      assert.deepEqual(registered, ["session-command", "session-command"]);
+      assert.notInclude(source, "session-command");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 
   it.effect("materializes the MCP bridge with namespaced tool registration", () =>
     Effect.gen(function* () {

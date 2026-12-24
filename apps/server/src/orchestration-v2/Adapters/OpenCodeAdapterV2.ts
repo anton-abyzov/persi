@@ -43,6 +43,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { CurrentProviderProcessOwner } from "../../process/ProviderProcessSupervisor.ts";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -69,6 +70,7 @@ import { studioOrchestrationSystemPrompt } from "../../provider/StudioOrchestrat
 import { isLocalModelSlug } from "../../provider/localModelServer.ts";
 import {
   buildRuntimeInstructions,
+  responseStyleInstructions,
   withSpecweaveAgentEnvironment,
 } from "../../provider/RuntimeInstructions.ts";
 import { withManualWorktreeGuard } from "../../provider/ManualWorktreeGuard.ts";
@@ -346,7 +348,7 @@ export function advanceOpenCodePromptAdmission(
   return "release";
 }
 
-export function cancelOpenCodePromptAdmission(
+function cancelOpenCodePromptAdmission(
   admission: Pick<ActiveOpenCodeTurn, "admissionGeneration" | "admissionPending">,
   nextGeneration: number,
 ): void {
@@ -668,6 +670,10 @@ export function openCodePermissionRules(
     sandboxType === undefined && runtimePolicy.runtimeMode === "full-access";
 
   if (!requiresApproval && (externallySandboxed || dangerFullAccess || implicitFullAccess)) {
+    // No external_directory allow by name: a Task child copies the parent's
+    // external_directory rules, which would beat its own agent's deny. A Full
+    // access child's prompts are answered by its parent's mode instead
+    // (FullAccessApprovals).
     return [{ permission: "*", pattern: "*", action: "allow" }];
   }
 
@@ -767,8 +773,12 @@ export function openCodeChildPermissionRules(
   const inheritedRules = parentRules.filter(
     (rule) => rule.permission === "external_directory" || rule.action === "deny",
   );
+  // An external_directory allow comes only from the current parent rules: a
+  // child session copies its parent's, which may be from an earlier, wider
+  // mode. The child's own asks and denies are kept.
   const childSpecificRules = nativeChildRules.filter(
     (childRule) =>
+      (childRule.permission !== "external_directory" || childRule.action !== "allow") &&
       !inheritedRules.some((inheritedRule) => permissionRuleEquals(childRule, inheritedRule)),
   );
   return [...parentRules, ...childSpecificRules];
@@ -986,21 +996,27 @@ export function makeOpenCodeAdapterV2(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const scope = yield* Effect.scope;
         const cwd = input.runtimePolicy.cwd ?? serverConfig.cwd;
-        const connection = yield* runtime.connectToOpenCodeServer({
-          binaryPath: options.settings.binaryPath,
-          directory: cwd,
-          serverUrl: options.settings.serverUrl,
-          ...(options.settings.serverPassword
-            ? { serverPassword: options.settings.serverPassword }
-            : {}),
-          environment: withManualWorktreeGuard(
-            withSpecweaveAgentEnvironment(options.environment, {
-              threadId: input.threadId,
-              tool: "opencode",
-            }),
-            input.runtimePolicy.manualWorktreesBlocked,
-          ),
-        });
+        const connection = yield* runtime
+          .connectToOpenCodeServer({
+            binaryPath: options.settings.binaryPath,
+            directory: cwd,
+            serverUrl: options.settings.serverUrl,
+            ...(options.settings.serverPassword
+              ? { serverPassword: options.settings.serverPassword }
+              : {}),
+            environment: withManualWorktreeGuard(
+              withSpecweaveAgentEnvironment(
+                options.environment,
+                {
+                  threadId: input.threadId,
+                  tool: "opencode",
+                },
+                input.runtimePolicy.repositoryGitHub?.token,
+              ),
+              input.runtimePolicy.manualWorktreesBlocked,
+            ),
+          })
+          .pipe(Effect.provideService(CurrentProviderProcessOwner, { threadId: input.threadId }));
         // The connection carries the password it resolved: the settings value, or
         // OPENCODE_SERVER_PASSWORD for a server this adapter started.
         const client = runtime.createOpenCodeSdkClient({
@@ -2998,10 +3014,13 @@ export function makeOpenCodeAdapterV2(
             .trim();
           const match = text?.match(/^\/([^\s/]+)(?:\s+([\s\S]*))?$/);
           const command = match
-            ? (yield* OpenCodeRuntime.loadOpenCodeCommands(client).pipe(
+            ? yield* OpenCodeRuntime.runOpenCodeSdk("command.list", async (signal) => {
+                const { data } = await client.command.list(undefined, { signal });
+                return data?.find((entry) => entry.name === match[1]);
+              }).pipe(
                 Effect.timeout("10 seconds"),
-                Effect.orElseSucceed(() => []),
-              )).find((entry) => entry.name === match[1])
+                Effect.orElseSucceed(() => undefined),
+              )
             : undefined;
           if (!command) {
             return yield* sdkCall("session.promptAsync", payload, (signal) =>
@@ -3009,6 +3028,31 @@ export function makeOpenCodeAdapterV2(
                 signal: AbortSignal.any([signal, abortController.signal]),
               }),
             ).pipe(Effect.asVoid);
+          }
+          const style = responseStyleInstructions(turn.runtimePolicy.responseStyle);
+          // A subtask replaces the command's file parts. Give the parent that
+          // summarizes it a synthetic instruction first. Let OpenCode assign
+          // its own id so this message cannot admit the actual command.
+          const mayDelegate = command.subtask ?? Boolean(command.agent);
+          if (mayDelegate) {
+            const instruction = {
+              sessionID: payload.sessionID,
+              ...(payload.model ? { model: payload.model } : {}),
+              noReply: true,
+              parts: [{ type: "text" as const, synthetic: true, text: style }],
+            };
+            yield* sdkCall("session.prompt", instruction, (signal) =>
+              client.session.prompt(instruction, {
+                signal: AbortSignal.any([signal, abortController.signal]),
+                throwOnError: true,
+              }),
+            );
+            if (
+              abortController.signal.aborted ||
+              turn.finalized ||
+              turn.admissionMessageId !== payload.messageID
+            )
+              return;
           }
           const receipt = Deferred.makeUnsafe<void>();
           commandReceipts.set(payload.messageID, receipt);
@@ -3027,7 +3071,21 @@ export function makeOpenCodeAdapterV2(
               : {}),
             ...(payload.agent ? { agent: payload.agent } : {}),
             ...(payload.variant ? { variant: payload.variant } : {}),
-            parts: payload.parts?.filter((part) => part.type === "file") ?? [],
+            // session.command discards system and text parts. A text file carries
+            // the style without modifying positional arguments or shell templates.
+            parts: [
+              ...(payload.parts?.filter((part) => part.type === "file") ?? []),
+              ...(mayDelegate
+                ? []
+                : [
+                    {
+                      type: "file" as const,
+                      mime: "text/plain",
+                      filename: "reply-style.txt",
+                      url: "data:text/plain;base64," + Buffer.from(style).toString("base64"),
+                    },
+                  ]),
+            ],
           };
           const request = yield* sdkCall("session.command", commandPayload, (signal) =>
             client.session.command(commandPayload, {

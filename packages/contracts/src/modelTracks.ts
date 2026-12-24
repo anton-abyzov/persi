@@ -26,7 +26,7 @@ export interface DefaultTrackModel {
   readonly name: string;
   /**
    * Runs on a free account. Free entries close the Daily track and are never
-   * used for Complex or Review work.
+   * used for Review work.
    */
   readonly free?: true;
   /** The reasoning effort the entry starts at, matched to the nearest level the model offers. */
@@ -49,7 +49,7 @@ export const DEFAULT_MODEL_TRACKS: Readonly<Record<ModelTrack, ReadonlyArray<Def
     ],
     complex: [
       { model: "claude-fable-5-2", name: "Claude Fable 5.2" },
-      { model: "gpt-6.2-astra", name: "GPT-6.2 Astra" },
+      { model: "gpt-6.3-astra", name: "GPT-6.3 Astra" },
     ],
     review: [
       { model: "gemini-4-neon", name: "Gemini 4 Neon", effort: "high" },

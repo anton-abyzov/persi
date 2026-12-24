@@ -1,6 +1,8 @@
 package com.specwithcode.android.app
 
+import com.specwithcode.transport.PairingLink
 import com.specwithcode.transport.RouteKind
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 import java.net.URLDecoder
 
@@ -73,36 +75,70 @@ object PairingInput {
         return "$origin/pair#token=${normalizeCode(code)}"
     }
 
-    /** True when the link (after unwrapping) would send the sign-in over plain http. */
-    fun isCleartext(link: String): Boolean = unwrap(link).lowercase().startsWith("http://")
-
-    /** The host the link pairs with (after unwrapping), or null when it has none. */
-    fun host(link: String): String? = try {
-        URI(unwrap(link)).host?.takeIf { it.isNotEmpty() }
+    /**
+     * The address pairing will send the code to, read exactly the way Connect reads the link:
+     * the pairing screen unwraps it once ([unwrap], its `effectiveLink`) and the pairing parser
+     * unwraps and reads what is left, so a wrapper around a wrapper and a hosted link's
+     * `?host=` are judged by the machine at the bottom. Null when pairing would refuse the
+     * link, in which case no code is sent.
+     */
+    private fun target(link: String): String? = try {
+        PairingLink.parse(unwrap(link)).httpBase
     } catch (_: Exception) {
         null
     }
 
+    /** True when the link would send the sign-in over plain http. */
+    fun isCleartext(link: String): Boolean =
+        (target(link) ?: unwrap(link)).lowercase().startsWith("http://")
+
     /**
-     * True when the link would send the sign-in over plain http to a host outside this
-     * device, the local network and the tailnet. Links opened from other apps must not do that.
+     * The host the link pairs with, read by the same URL parser pairing uses (OkHttp), or
+     * null when it has none. `java.net.URI` reads no host for some names OkHttp accepts,
+     * such as a label with a leading underscore.
+     */
+    fun host(link: String): String? =
+        (target(link) ?: unwrap(link)).toHttpUrlOrNull()?.host?.takeIf { it.isNotEmpty() }
+
+    /**
+     * True when a link from another app must not be used: it would send the sign-in over
+     * plain http to a host outside this device, the local network and the tailnet, or to a
+     * name without a dot, or no machine address can be read from it at all.
+     *
+     * A name without a dot is finished by the phone's DNS search domain, so the network the
+     * phone is on, not the link, picks the machine that gets the code.
      */
     fun isPublicCleartext(link: String): Boolean {
-        if (!isCleartext(link)) return false
         val host = host(link) ?: return true
-        return RouteKind.classify(host) == RouteKind.PUBLIC
+        if (!isCleartext(link)) return false
+        return when (RouteKind.classify(host)) {
+            RouteKind.PUBLIC -> true
+            RouteKind.LAN -> host.trimEnd('.').let { '.' !in it && ':' !in it }
+            else -> false
+        }
     }
 }
 
 /** A link the app was opened with. */
 sealed interface DeepLink {
-    data class Pair(val link: String) : DeepLink
+    /** Opens pairing, filled in with [link], or empty when the link named none. */
+    data class Pair(val link: String?) : DeepLink
     data class Thread(val environmentId: String, val threadId: String) : DeepLink
+    data object Home : DeepLink
+
+    /** Starts a Talk turn with Persi, as the Talk button does. */
+    data object Talk : DeepLink
+
+    /** Asks Persi what needs you and reads the answer: the "What needs me" shortcut. */
+    data object WhatNeedsMe : DeepLink
 
     companion object {
         /**
-         * `specwithcode://thread/<env>/<id>` opens a thread; any `studio://`, `studio-dev://` or
-         * `specwithcode://pair` link with a pairing URL opens pairing.
+         * `specwithcode://thread/<env>/<id>` opens a thread and `specwithcode://home` the home
+         * screen. `specwithcode://pair` opens pairing, filled in from its `link=` or
+         * `pairingUrl=` and empty without one; any `studio://` or `studio-dev://` link with a
+         * pairing URL opens it filled in. `specwithcode://talk` starts Talk, as on iPhone, and
+         * `specwithcode://talk/what-needs-me` asks what needs you. Scheme and host match in any case.
          */
         fun parse(raw: String?): DeepLink? {
             val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -110,9 +146,51 @@ sealed interface DeepLink {
             if (scheme !in setOf("studio", "studio-dev", "specwithcode")) return null
             val rest = value.substringAfter("://", "").substringBefore('?').substringBefore('#')
             val parts = rest.split('/').filter { it.isNotEmpty() }
-            if (parts.size == 3 && parts[0] == "thread") return Thread(parts[1], parts[2])
-            val link = PairingInput.unwrap(value)
-            return if (link != value) Pair(link) else null
+            val host = parts.firstOrNull()?.lowercase()
+            if (scheme == "specwithcode" && host == "home" && parts.size == 1) return Home
+            if (scheme == "specwithcode" && host == "talk") {
+                return when (parts.drop(1).map { it.lowercase() }) {
+                    emptyList<String>() -> Talk
+                    listOf(WHAT_NEEDS_ME) -> WhatNeedsMe
+                    else -> null
+                }
+            }
+            if (parts.size == 3 && host == "thread") {
+                // Notifications percent-encode the ids; links from the desktop app do not need to.
+                val env = decodePart(parts[1]) ?: return null
+                val id = decodePart(parts[2]) ?: return null
+                return Thread(env, id)
+            }
+            val link = PairingInput.unwrap(value).takeIf { it != value }
+            if (scheme == "specwithcode") {
+                // Only the pair host pairs; a missing or blank link opens the empty pairing screen.
+                return if (host == "pair") Pair(link?.takeIf { it.isNotBlank() }) else null
+            }
+            return link?.let { Pair(it) }
         }
+
+        /**
+         * Whether a link may run where it came from. Talk and "What needs me" use the microphone or
+         * read aloud without a tap in the app, so:
+         * - reopened from Recents with the old link ([fromHistory]), neither runs again;
+         * - "What needs me" runs only from the app's own launcher shortcut ([fromShortcut]);
+         * - Talk runs from the shortcut or another app, never from a web page ([fromBrowser]), which
+         *   on the iPhone Safari asks about first.
+         * Every other link runs from anywhere.
+         */
+        fun allowed(link: DeepLink, fromShortcut: Boolean, fromBrowser: Boolean, fromHistory: Boolean): Boolean = when (link) {
+            Talk -> !fromHistory && (fromShortcut || !fromBrowser)
+            WhatNeedsMe -> !fromHistory && fromShortcut
+            else -> true
+        }
+
+        /** The launcher shortcuts' entry, an alias of the main activity that no other app can start. */
+        const val SHORTCUT_ACTIVITY = "com.specwithcode.android.TalkShortcut"
+
+        /** The path after `talk/` that asks what needs you. */
+        const val WHAT_NEEDS_ME = "what-needs-me"
+
+        private fun decodePart(part: String): String? =
+            runCatching { URLDecoder.decode(part.replace("+", "%2B"), "UTF-8") }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 }

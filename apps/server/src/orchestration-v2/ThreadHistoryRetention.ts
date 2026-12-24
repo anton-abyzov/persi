@@ -1,5 +1,5 @@
 /**
- * Retention of old thread history, on by default (Settings > Storage:
+ * Retention of old thread history, on by default (Settings > Machines > Storage:
  * deleted chats 7 days, archived chats 2 days, every other chat's raw event
  * log 7 days). A policy entry of null turns that part off.
  *
@@ -71,6 +71,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import { HTML_RENDER_TOOL_NAME, HTML_VISUAL_TOOL_NAME } from "@specweave-studio/shared/htmlRender";
 
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 
 export interface ThreadHistoryRetentionPolicy {
   /** Purge a deleted thread this many days after its deletion; null never. */
@@ -179,6 +180,7 @@ export const PURGED_THREAD_TABLES = [
   "orchestration_v2_projection_turn_items",
   "orchestration_v2_projection_nodes",
   "orchestration_v2_projection_messages",
+  "orchestration_v2_projection_blocker_verdicts",
   "orchestration_v2_projection_provider_turns",
   "orchestration_v2_projection_runtime_requests",
   "orchestration_v2_projection_run_attempts",
@@ -229,6 +231,9 @@ export const runThreadHistoryRetention = (
 ): Effect.Effect<ThreadHistoryRetentionResult, SqlError, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    // A purge deletes projection rows with no event; the server's shell
+    // sweeps must not keep showing them (absent outside the server).
+    const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
     const dryRun = options.dryRun === true;
     const batchSize = Math.max(1, options.batchSize ?? RETENTION_BATCH_SIZE);
     const maxThreads = options.maxThreads ?? Number.POSITIVE_INFINITY;
@@ -287,7 +292,7 @@ export const runThreadHistoryRetention = (
     if (!hasMarkers && !dryRun) {
       return yield* Effect.die(
         new Error(
-          `${MARKER_TABLE} is missing: start the updated SpecWithCode once so it migrates the database.`,
+          `${MARKER_TABLE} is missing: start the updated Persi once so it migrates the database.`,
         ),
       );
     }
@@ -729,7 +734,7 @@ export const runThreadHistoryRetention = (
      */
     const hasStaleUnfolded = (threadId: string, foldedThrough: number) =>
       Effect.gen(function* () {
-        if (historyStaleSequence === null) return false;
+        if (historyStaleSequence === null || historyStaleCutoff === null) return false;
         const rows = yield* sql<{ readonly sequence: number }>`
           SELECT sequence
           FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
@@ -738,6 +743,7 @@ export const runThreadHistoryRetention = (
             AND stream_id = ${threadId}
             AND sequence > ${foldedThrough}
             AND sequence <= ${historyStaleSequence}
+            AND occurred_at < ${historyStaleCutoff}
             AND event_type <> 'thread.created'
           LIMIT 1
         `;
@@ -920,6 +926,9 @@ export const runThreadHistoryRetention = (
         for (const table of PURGED_THREAD_TABLES) {
           if (interrupted) break;
           yield* deleteRows(table, candidate.thread_id);
+        }
+        if (Option.isSome(projections)) {
+          yield* projections.value.invalidateShellSnapshots ?? Effect.void;
         }
       }
       if (interrupted) break;

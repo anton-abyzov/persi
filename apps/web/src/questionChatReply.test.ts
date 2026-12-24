@@ -3,7 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ComposerImageAttachment, ComposerThreadDraftState } from "./composerDraftStore";
 import { imageContextReference } from "./lib/composerContextRecords";
 import { formatInlineContextReference } from "./lib/composerContextReferences";
-import { planQuestionChatReply } from "./questionChatReply";
+import {
+  NO_SINGLE_RECOMMENDED_OPTION,
+  planQuestionChatReply,
+  RESOLVE_WITH_OPEN_QUESTION,
+} from "./questionChatReply";
 
 const image: ComposerImageAttachment = {
   type: "image",
@@ -35,7 +39,12 @@ function draft(overrides: Partial<ComposerThreadDraftState>): ComposerThreadDraf
 }
 
 const plan = (value: ComposerThreadDraftState | null, allowCustomAnswer?: boolean) =>
-  planQuestionChatReply({ draft: value, allowCustomAnswer, supportsQuestionAttachments: true });
+  planQuestionChatReply({
+    draft: value,
+    allowCustomAnswer,
+    supportsQuestionAttachments: true,
+    question: null,
+  });
 
 describe("planQuestionChatReply", () => {
   it("lets the picked option answer when the composer is empty", () => {
@@ -67,6 +76,7 @@ describe("planQuestionChatReply", () => {
         draft: draft({ images: [image] }),
         allowCustomAnswer: true,
         supportsQuestionAttachments: false,
+        question: null,
       }),
     ).toMatchObject({ kind: "blocked", reason: expect.stringContaining("Update this server") });
     expect(
@@ -77,5 +87,77 @@ describe("planQuestionChatReply", () => {
         }),
       ),
     ).toMatchObject({ kind: "blocked", reason: expect.stringContaining("dismiss the question") });
+  });
+});
+
+describe("planQuestionChatReply commands", () => {
+  const single = {
+    options: [{ label: "Tall" }, { label: "Wide", value: "wide", recommended: true }],
+  };
+  const ask = (
+    prompt: string,
+    question: Parameters<typeof planQuestionChatReply>[0]["question"],
+    allowCustomAnswer?: boolean,
+  ) =>
+    planQuestionChatReply({
+      draft: draft({ prompt }),
+      allowCustomAnswer,
+      supportsQuestionAttachments: true,
+      question,
+    });
+
+  it("answers /recommended with the option marked recommended", () => {
+    expect(ask("/recommended", single)).toEqual({ kind: "recommended", optionValue: "wide" });
+  });
+
+  it("reads a (Recommended) label suffix, the $ form and any case", () => {
+    const suffixed = { options: [{ label: "Tall (Recommended)" }, { label: "Wide" }] };
+    expect(ask("  $Recommended ", suffixed)).toEqual({
+      kind: "recommended",
+      optionValue: "Tall (Recommended)",
+    });
+    expect(ask("/RECOMMENDED", suffixed)).toMatchObject({ kind: "recommended" });
+  });
+
+  it("answers /recommended even when typed answers are off", () => {
+    expect(ask("/recommended", single, false)).toMatchObject({ kind: "recommended" });
+  });
+
+  it("blocks /recommended without exactly one recommended single-select option", () => {
+    const blocked = { kind: "blocked", reason: NO_SINGLE_RECOMMENDED_OPTION };
+    expect(ask("/recommended", { options: [{ label: "Tall" }, { label: "Wide" }] })).toEqual(
+      blocked,
+    );
+    expect(
+      ask("/recommended", {
+        options: [{ label: "Tall", recommended: true }, { label: "Wide (Recommended)" }],
+      }),
+    ).toEqual(blocked);
+    expect(ask("/recommended", { ...single, multiSelect: true })).toEqual(blocked);
+    expect(ask("/recommended", null)).toEqual(blocked);
+  });
+
+  it("makes every caller name the active question", () => {
+    // @ts-expect-error A caller that leaves out the question would block `/recommended` forever.
+    planQuestionChatReply({
+      draft: null,
+      allowCustomAnswer: true,
+      supportsQuestionAttachments: true,
+    });
+  });
+
+  it("blocks /resolve while the card is open", () => {
+    const blocked = { kind: "blocked", reason: RESOLVE_WITH_OPEN_QUESTION };
+    expect(ask("/resolve", single)).toEqual(blocked);
+    expect(ask("$Resolve", single, false)).toEqual(blocked);
+  });
+
+  it("leaves other text as an ordinary answer", () => {
+    expect(ask("Wide please", single)).toMatchObject({ kind: "reply", text: "Wide please" });
+    expect(ask("/recommended now", single)).toMatchObject({
+      kind: "reply",
+      text: "/recommended now",
+    });
+    expect(ask("/resolve later", single)).toMatchObject({ kind: "reply" });
   });
 });

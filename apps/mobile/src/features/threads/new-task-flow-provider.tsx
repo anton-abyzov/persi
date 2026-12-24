@@ -126,6 +126,7 @@ import {
   newTaskProjectUnavailableReason,
   resolveNewTaskEnvironment,
   resolveEnvironmentProjectMatch,
+  restoreDraftProjectContext,
   retainNewTaskProjectContext,
 } from "./new-task-project-selection";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
@@ -501,7 +502,7 @@ export function NewTaskFlowProvider(props: React.PropsWithChildren) {
   // uses for new draft threads: per-project setting, then the repo's
   // checked-in specweave-studio.json, then the server's configured default.
   const fileAccessSession = useEnvironmentQuery(
-    selectedProject !== null && selectedProject.workspaceRoot !== ""
+    selectedProject !== null && selectedProject.workspaceRoot
       ? environmentSession.sessionStateAtom(selectedProject.environmentId)
       : null,
   );
@@ -514,9 +515,9 @@ export function NewTaskFlowProvider(props: React.PropsWithChildren) {
   });
   const { canReadFiles } = fileAccess;
   const fileAccessPending =
-    selectedProject !== null && selectedProject.workspaceRoot !== "" && fileAccess.isPending;
+    selectedProject !== null && Boolean(selectedProject.workspaceRoot) && fileAccess.isPending;
   const studioProjectFileQuery = useEnvironmentQuery(
-    canReadFiles && selectedProject !== null && selectedProject.workspaceRoot !== ""
+    canReadFiles && selectedProject !== null && selectedProject.workspaceRoot
       ? projectEnvironment.readFile({
           environmentId: selectedProject.environmentId,
           input: { cwd: selectedProject.workspaceRoot, relativePath: STUDIO_PROJECT_FILE_NAME },
@@ -810,30 +811,18 @@ export function NewTaskFlowProvider(props: React.PropsWithChildren) {
     [carryDraftContentTo],
   );
 
-  const openDraft = useCallback(
-    (draftKey: string): boolean => {
-      const draft = appAtomRegistry.get(composerDraftsAtom)[draftKey];
-      const stamp = draft?.project;
-      if (!isNewTaskDraftKey(draftKey) || !stamp) {
-        return false;
-      }
-      // The stamped project must be loaded: selectedProject falls back to
-      // the environment's first project otherwise, and the draft would be
-      // sent somewhere the user never chose.
-      const projectLoaded = projects.some(
-        (project) =>
-          project.environmentId === stamp.environmentId && project.id === stamp.projectId,
-      );
-      if (!projectLoaded) {
-        return false;
-      }
-      setActiveDraftKey(draftKey);
-      setSelectedEnvironmentId(stamp.environmentId);
-      setSelectedProjectKey(scopedProjectKey(stamp.environmentId, stamp.projectId));
-      return true;
-    },
-    [projects],
-  );
+  const openDraft = useCallback((draftKey: string): boolean => {
+    const stamp = appAtomRegistry.get(composerDraftsAtom)[draftKey]?.project;
+    if (!isNewTaskDraftKey(draftKey) || !stamp) {
+      return false;
+    }
+    // Bind the saved identity immediately. Only a live match can enable Start.
+    setRetainedSelectedProject((previous) => restoreDraftProjectContext(stamp, previous));
+    setActiveDraftKey(draftKey);
+    setSelectedEnvironmentId(stamp.environmentId);
+    setSelectedProjectKey(scopedProjectKey(stamp.environmentId, stamp.projectId));
+    return true;
+  }, []);
 
   const selectEnvironment = useCallback(
     (environmentId: EnvironmentId) => {
@@ -1141,7 +1130,7 @@ export function NewTaskFlowProvider(props: React.PropsWithChildren) {
         : selectedProject.title;
       const projectCwd = usingPendingSnapshot
         ? editingPendingTask?.creation?.projectCwd
-        : selectedProject.workspaceRoot;
+        : (selectedProject.workspaceRoot ?? undefined);
       return {
         environmentId: selectedProject.environmentId,
         threadId: ThreadId.make(metadata.threadId),

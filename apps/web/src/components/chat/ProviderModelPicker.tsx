@@ -7,7 +7,8 @@ import {
   type ProviderDriverKind,
   type ResolvedKeybindingsConfig,
 } from "@specweave-studio/contracts";
-import { memo, type ReactNode, use, useEffect, useId, useMemo, useState } from "react";
+import { ArrowRightIcon } from "lucide-react";
+import { memo, type ReactNode, use, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "../ui/badge";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -22,7 +23,11 @@ import {
   getTriggerDisplayModelLabel,
   getTriggerDisplayModelName,
 } from "./providerIconUtils";
-import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
+import {
+  providerInstanceAccountLabel,
+  shouldShowInstanceBadge,
+  type ProviderInstanceEntry,
+} from "../../providerInstances";
 import { accountEmailLine, isAvailabilityBlocking } from "../../studio/modelAvailability";
 import { ComposerControl, type ComposerControlSize } from "./ComposerControl";
 import type { ModelPickerEffort } from "./ModelPickerEffortStrip";
@@ -55,6 +60,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
    * icon, label and the default-highlighted combobox row.
    */
   activeInstanceId: ProviderInstanceId;
+  /** Recovery should show other providers even when the active one has only one model. */
+  openOnAll?: boolean;
   model: string;
   selectedModels?: ReadonlyArray<{ instanceId: ProviderInstanceId; model: string }>;
   onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
@@ -100,6 +107,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   quickSetup?: ProviderQuickSetup;
   /** Open the provider list even when every configured model is ready. */
   onManageProviders?: () => void;
+  /** Open the Add open model dialog; pass only when this device may manage providers. */
+  onAddOpenModel?: () => void;
   /** Open the settings where the models a limited thread continues on are set. */
   onEditFallbackOrder?: () => void;
   getModelDisabledReason?: (instanceId: ProviderInstanceId, model: string) => string | null;
@@ -177,6 +186,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const showInstanceBadge =
     triggerEntry !== null && shouldShowInstanceBadge(triggerEntry, props.instanceEntries);
   const [isUsageOpen, setIsUsageOpen] = useState(false);
+  const usagePopupRef = useRef<HTMLDivElement>(null);
   const [showingAllLimits, setShowingAllLimits] = useState(false);
   const usage = useModelPickerUsage(
     props.usage,
@@ -204,9 +214,13 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       ? accountEmailLine(triggerEntry.displayName, triggerEntry.snapshot)
       : null;
   const usageDescription = [selectedUsageText, accountLine].filter(Boolean).join(" ");
-  // What a spent limit means for the next turn, as the meter says it.
+  // What a spent limit means for the next turn, as the meter says it. A limit read
+  // on another machine is news the host's fallback hasn't seen, so it names no next model.
   const nextOnLimit =
-    selectedUsage && isAvailabilityBlocking(selectedUsage) && usage?.nextOnLimit
+    selectedUsage &&
+    isAvailabilityBlocking(selectedUsage) &&
+    !("readOn" in selectedUsage && selectedUsage.readOn) &&
+    usage?.nextOnLimit
       ? usage.nextOnLimit
       : null;
   const selectedUsageLabel = selectedUsageCopy
@@ -342,11 +356,22 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     parts && triggerEntry
       ? chipAccountTag(props.instanceEntries, triggerEntry.instanceId as ProviderInstanceId)
       : null;
+  // The corner badge's initials alone say nothing; its host names the harness and account (1798).
+  const badgeAccountLabel =
+    triggerEntry && showInstanceBadge && !accountTag
+      ? providerInstanceAccountLabel(triggerEntry)
+      : null;
+  // The label already names the harness, so the chip's provider part is left out.
+  const labelWithAccount = badgeAccountLabel
+    ? `${parts ? parts.model : currentLabel} · ${badgeAccountLabel}`
+    : currentLabel;
   const tooltipName = parts
     ? accountTag
       ? `${currentLabel} · ${accountTag}`
-      : currentLabel
-    : triggerName;
+      : labelWithAccount
+    : badgeAccountLabel
+      ? `${triggerName} · ${badgeAccountLabel}`
+      : triggerName;
   const triggerTooltipContent = shortcutLabel ? `${tooltipName} · ${shortcutLabel}` : tooltipName;
   // A chip follows its host's fit; on its own it measures the room its host gives it.
   const hostFit = use(ModelChipFitContext);
@@ -360,11 +385,15 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   // The name stays short (model, what is left, the window); the description has the rest.
   const chipAriaLabel =
     parts || stateCopy
-      ? `Model: ${currentLabel}${accountTag ? `, ${accountTag} account` : ""}${stateAria ?? ""}${selectedUsageLabel ? `, ${selectedUsageLabel}` : ""}. Change model`
+      ? `Model: ${badgeAccountLabel ? `${parts ? parts.model : currentLabel}, ${badgeAccountLabel}` : currentLabel}${accountTag ? `, ${accountTag} account` : ""}${stateAria ?? ""}${selectedUsageLabel ? `, ${selectedUsageLabel}` : ""}. Change model`
       : undefined;
+  // A host's own name gains the usage and, when the badge shows, the harness and account.
+  const hostExtras = [selectedUsageLabel, badgeAccountLabel].filter(Boolean).join(", ");
   const hostAriaLabel =
-    props.triggerAriaLabel && selectedUsageLabel
-      ? props.triggerAriaLabel.replace(/\.? Change model$/, `, ${selectedUsageLabel}. Change model`)
+    props.triggerAriaLabel && hostExtras
+      ? /\.? Change model$/.test(props.triggerAriaLabel)
+        ? props.triggerAriaLabel.replace(/\.? Change model$/, `, ${hostExtras}. Change model`)
+        : `${props.triggerAriaLabel}, ${hostExtras}`
       : props.triggerAriaLabel;
 
   // The chip's tooltip and the usage ring's both say whose account it is.
@@ -375,7 +404,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   ) : null;
   const tooltip = state ? (
     <ModelStateTip
-      current={currentLabel}
+      current={labelWithAccount}
       currentNote={selectedUsageText ? ` · ${selectedUsageText}` : null}
       account={accountLine}
       state={state}
@@ -407,7 +436,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     hostAriaLabel ??
     chipAriaLabel ??
     allModelNames ??
-    (selectedUsageLabel ? `${triggerName}, ${selectedUsageLabel}` : undefined);
+    (selectedUsageLabel || badgeAccountLabel
+      ? [triggerName, badgeAccountLabel, selectedUsageLabel].filter(Boolean).join(", ")
+      : undefined);
   const chipWidthClass = cn(
     props.compact
       ? "max-w-42 shrink-0"
@@ -437,6 +468,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                     accentColor={selection.entry.accentColor}
                     acpRegistryAgentId={selection.entry.acpRegistryAgentId}
                     acpRegistryIconUrl={selection.entry.acpRegistryIconUrl}
+                    openModelPreset={selection.entry.openModelPreset}
                     className="size-4 rounded-full bg-(--chat-composer-glass-surface,var(--background)) ring-2 ring-(--chat-composer-glass-surface,var(--background))"
                     iconClassName="size-4"
                   />
@@ -461,6 +493,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               accentColor={triggerEntry.accentColor}
               acpRegistryAgentId={triggerEntry.acpRegistryAgentId}
               acpRegistryIconUrl={triggerEntry.acpRegistryIconUrl}
+              openModelPreset={triggerEntry.openModelPreset}
               showBadge={showInstanceBadge && !accountTag}
               className="size-4"
               iconClassName={cn("size-4", props.activeProviderIconClassName)}
@@ -646,41 +679,43 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             </Tooltip>
             <PopoverPopup
               {...(props.isComposerOwned ? composerFloatingLayerProps : {})}
+              ref={usagePopupRef}
+              initialFocus={usagePopupRef}
               side="top"
               align="end"
               collisionAvoidance={PICKER_COLLISION_AVOIDANCE}
-              className="max-h-(--available-height) before:hidden"
+              className="max-h-(--available-height) overflow-hidden before:hidden"
               padding="none"
+              singleTrigger
               data-model-usage-popup=""
             >
-              {isUsageOpen ? (
-                showingAllLimits && props.secondaryView ? (
-                  <div className="w-screen max-w-[min(26rem,100%)] p-3" data-sws-picker="">
-                    {props.secondaryView.render({
-                      back: () => {
-                        setIsUsageOpen(false);
-                        setShowingPicker(true);
-                        setIsMenuOpen(true);
-                      },
-                      close: () => setIsUsageOpen(false),
-                    })}
-                  </div>
-                ) : usage && triggerEntry ? (
-                  // This session's account first: its windows and when each resets.
-                  <div className="w-screen max-w-[min(22rem,100%)]" data-sws-picker="">
-                    <ModelPickerUsageBand entry={triggerEntry} usage={usage} />
-                    {props.secondaryView ? (
-                      <button
-                        type="button"
-                        className="w-full px-3 py-2 text-start text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:outline-none"
-                        data-model-usage-all=""
-                        onClick={() => setShowingAllLimits(true)}
-                      >
-                        {props.secondaryView.label} →
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null
+              {showingAllLimits && props.secondaryView ? (
+                <div className="w-[26rem] max-w-full p-3" data-sws-picker="">
+                  {props.secondaryView.render({
+                    back: () => {
+                      setIsUsageOpen(false);
+                      setShowingPicker(true);
+                      setIsMenuOpen(true);
+                    },
+                    close: () => setIsUsageOpen(false),
+                  })}
+                </div>
+              ) : usage && triggerEntry ? (
+                // This session's account first: its windows and when each resets.
+                <div className="w-[22rem] max-w-full" data-sws-picker="">
+                  <ModelPickerUsageBand entry={triggerEntry} usage={usage} />
+                  {props.secondaryView ? (
+                    <button
+                      type="button"
+                      className="flex w-full items-center justify-between gap-2 px-3 py-2 text-start text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:outline-none pointer-coarse:min-h-10"
+                      data-model-usage-all=""
+                      onClick={() => setShowingAllLimits(true)}
+                    >
+                      {props.secondaryView.label}
+                      <ArrowRightIcon className="size-3.5 shrink-0" aria-hidden />
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
             </PopoverPopup>
           </Popover>
@@ -722,6 +757,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         collisionAvoidance={PICKER_COLLISION_AVOIDANCE}
         className="max-h-(--available-height) before:hidden"
         padding="none"
+        singleTrigger
         data-model-picker-popup=""
       >
         {props.frontView && !showingPicker && !showingSecondary ? (
@@ -731,7 +767,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           })
         ) : showingSecondary && props.secondaryView ? (
           <div
-            className="w-screen max-w-[min(26rem,100%)] p-3"
+            className="w-[26rem] max-w-full p-3"
             data-model-picker-secondary=""
             data-sws-picker=""
           >
@@ -748,6 +784,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             {...(props.titleContext ? { titleContext: props.titleContext } : {})}
             {...(props.frontView ? { onBack: () => setShowingPicker(false) } : {})}
             activeInstanceId={activeInstanceId}
+            openOnAll={props.openOnAll === true}
             model={props.model}
             {...(props.selectedModels !== undefined
               ? { selectedModels: props.selectedModels }
@@ -781,6 +818,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                     else props.onOpenProviderSetup?.(activeInstanceId);
                   },
                 }
+              : {})}
+            {...(props.onAddOpenModel && !props.disabled
+              ? { onAddOpenModel: props.onAddOpenModel }
               : {})}
             {...(props.onEditFallbackOrder
               ? { onEditFallbackOrder: props.onEditFallbackOrder }

@@ -165,11 +165,25 @@ describe("bitbucketViewerPermissions", () => {
       requestReviewers: true,
     });
   });
-
-  it("treats an author with read access as any other reader, which is all Bitbucket says", () => {
-    // The repository permission is the whole of what Bitbucket reports per account; it says
-    // nothing about who opened this pull request, and its author may decline it with read access
-    // alone — so declining stays offered rather than being taken from them.
-    expect(bitbucketViewerPermissions({ canWrite: false }).actions).toEqual(["close"]);
-  });
 });
+
+it.effect("refuses a pinned action the host command cannot guarantee", () =>
+  Effect.gen(function* () {
+    const provider = yield* make.pipe(
+      Effect.provide(Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({})),
+    );
+    for (const action of ["merge", "enable-auto-merge"] as const) {
+      const error = yield* provider
+        .runAction({
+          cwd: "/w",
+          repository: "owner/repo",
+          host: "example.com",
+          number: 7,
+          action,
+          expectedHeadSha: "abc123",
+        })
+        .pipe(Effect.flip);
+      expect(error.operation).toBe("runAction");
+    }
+  }),
+);

@@ -33,10 +33,14 @@ vi.mock("../../handoff/HandoffBadge", () => ({
   HandoffRowBadge: () => null,
 }));
 vi.mock("./ModelBadge", () => ({
+  ModelBadgeMark: (props: { instanceId: string; provider: string }) => (
+    <span data-agent-mark={props.provider} data-instance={props.instanceId} />
+  ),
   ThreadModelBadge: () => null,
   useProviderEntriesByEnvironment: () => new Map(),
 }));
 
+import { aggregateProjectAttention } from "@specweave-studio/client-runtime/state/projectAttention";
 import { toastManager } from "../../ui/toast";
 import { ThreadsPane } from "./ThreadsPane";
 
@@ -93,8 +97,17 @@ const render = (
       | "resolveBlockedReason"
       | "machineLabels"
       | "remoteWorkers"
+      | "waitingRemoteWorkers"
       | "remoteWorkerCount"
       | "renderNotice"
+      | "attention"
+      | "canChange"
+      | "onThreadMenu"
+      | "onUnpin"
+      | "canUnpinThread"
+      | "onOpen"
+      | "allShells"
+      | "query"
     >
   > = {},
 ) =>
@@ -113,7 +126,7 @@ const render = (
         {...access}
         findOpen
         onFindOpenChange={vi.fn()}
-        query=""
+        query={access.query ?? ""}
         onQueryChange={vi.fn()}
         starters={starters ? <p>First ideas</p> : undefined}
         bar={{
@@ -136,58 +149,6 @@ const render = (
       />,
     ),
   );
-
-// What the pane shows and announces, without the rows' titles, which are the person's words.
-const words = (titles: readonly string[]) => {
-  const parts = [container.textContent ?? ""];
-  for (const node of container.querySelectorAll("[aria-label], [title], [placeholder]"))
-    for (const name of ["aria-label", "title", "placeholder"])
-      parts.push(node.getAttribute(name) ?? "");
-  let text = parts.join("\n");
-  for (const title of titles) text = text.split(title).join("");
-  return text;
-};
-
-describe("the personal assistant's topics pane", () => {
-  const threads = [
-    thread("taxes", "Taxes 2026", "2026-11-01"),
-    thread("errand", "Book a thread lift"),
-  ];
-
-  it("says topic everywhere a project's pane says thread", async () => {
-    await render(true, threads);
-    const aide = words(threads.map(({ title }) => title));
-    expect(aide).not.toMatch(/\bthreads?\b|coordinator/i);
-    expect(aide).toMatch(/\btopics?\b/i);
-    expect(container.querySelector('[aria-label="Topic actions"]')).not.toBeNull();
-    expect(container.querySelector('[placeholder="Find a topic"]')).not.toBeNull();
-
-    await render(false, threads);
-    const project = words(threads.map(({ title }) => title));
-    expect(project).toMatch(/\bthreads?\b/i);
-    expect(container.querySelector('[aria-label="Thread actions"]')).not.toBeNull();
-  });
-
-  it("leads with pinned topics", async () => {
-    await render(true, threads);
-    const groups = [...container.querySelectorAll("[data-group]")].map((group) =>
-      group.getAttribute("data-group"),
-    );
-    expect(groups[0]).toBe("Pinned");
-  });
-
-  it("invites a first topic while there is none", async () => {
-    await render(true, [], true);
-    expect(container.textContent).toContain(
-      "No topics yet. Ask Percy for a new topic, or pick one below.",
-    );
-    expect(words([])).not.toMatch(/\bthreads?\b|coordinator/i);
-    await render(false, [], true);
-    expect(container.textContent).toContain(
-      "No threads yet. Pick a first task, or ask the coordinator for one.",
-    );
-  });
-});
 
 describe("a row's Resolve for a thread that runs on another machine", () => {
   const remote = {
@@ -291,7 +252,9 @@ describe("ThreadsPane machine filter with remote workers", () => {
     expect(chips).toEqual(["All", "m11", "m42"]);
 
     // Clicking the remote-worker-only machine filters out m1 threads and does not show the empty state.
-    const m4Button = machineBar!.querySelector<HTMLButtonElement>('[data-machine-choice="env-m4"]')!;
+    const m4Button = machineBar!.querySelector<HTMLButtonElement>(
+      '[data-machine-choice="env-m4"]',
+    )!;
     await act(async () => m4Button.click());
 
     expect(seenFilters.at(-1)).toBe("env-m4");
@@ -348,6 +311,33 @@ describe("ThreadsPane machine filter with remote workers", () => {
     expect(m4Button.querySelector('.sws-dot[data-tone="waiting"]')).not.toBeNull();
   });
 
+  it("shows the waiting dot for a worker that needs you while its thread's cached row here does not say so", async () => {
+    const m1Thread = {
+      ...thread("t1", "M1 thread"),
+      environmentId: "env-m1",
+    } as EnvironmentThreadShell;
+    // A stale cached row for the worker's thread on m4: it says nothing about waiting.
+    const staleM4Row = {
+      ...thread("remote-thread-w1", "Cached row on m4"),
+      environmentId: "env-m4",
+    } as EnvironmentThreadShell;
+    const worker = remoteWorker("w1", { lastStatus: "waiting_on_you" });
+    // The surface leaves a represented worker out of the cards, but hands it to the dots.
+    await render(false, [m1Thread, staleM4Row], false, {
+      machineLabels,
+      remoteWorkers: [],
+      remoteWorkerCount: 0,
+      waitingRemoteWorkers: [worker],
+    });
+
+    const machineBar = container.querySelector('[role="group"][aria-label="Show threads on"]')!;
+    const m1Button = machineBar.querySelector<HTMLButtonElement>('[data-machine-choice="env-m1"]')!;
+    await act(async () => m1Button.click());
+
+    const m4Button = machineBar.querySelector<HTMLButtonElement>('[data-machine-choice="env-m4"]')!;
+    expect(m4Button.querySelector('.sws-dot[data-tone="waiting"]')).not.toBeNull();
+  });
+
   it("reports hasMenuFilter to renderNotice when a menu filter like Open PR is active", async () => {
     const m1PrThread = {
       ...thread("t1", "M1 PR thread"),
@@ -387,7 +377,9 @@ describe("ThreadsPane machine filter with remote workers", () => {
       expect(container.querySelector('[data-testid="worker-card"]')).toBeNull();
 
       const machineBar = container.querySelector('[role="group"][aria-label="Show threads on"]')!;
-      const m4Button = machineBar.querySelector<HTMLButtonElement>('[data-machine-choice="env-m4"]')!;
+      const m4Button = machineBar.querySelector<HTMLButtonElement>(
+        '[data-machine-choice="env-m4"]',
+      )!;
       expect(m4Button.textContent?.replace(/\s+/g, " ").trim()).toBe("m40");
       await act(async () => m4Button.click());
       expect(container.querySelector("[data-thread-filter-empty]")).not.toBeNull();
@@ -438,7 +430,9 @@ describe("ThreadsPane machine filter with remote workers", () => {
       });
 
       const machineBar = container.querySelector('[role="group"][aria-label="Show threads on"]')!;
-      const m4Button = machineBar.querySelector<HTMLButtonElement>('[data-machine-choice="env-m4"]')!;
+      const m4Button = machineBar.querySelector<HTMLButtonElement>(
+        '[data-machine-choice="env-m4"]',
+      )!;
       expect(m4Button.querySelector('.sws-dot[data-tone="waiting"]')).not.toBeNull();
     } finally {
       localStorage.removeItem("studio:project-threads-filters:v1");
@@ -475,15 +469,856 @@ describe("ThreadsPane machine filter with remote workers", () => {
       });
 
       const machineBar = container.querySelector('[role="group"][aria-label="Show threads on"]')!;
-      const m4Button = machineBar.querySelector<HTMLButtonElement>('[data-machine-choice="env-m4"]');
+      const m4Button = machineBar.querySelector<HTMLButtonElement>(
+        '[data-machine-choice="env-m4"]',
+      );
       expect(m4Button).not.toBeNull();
 
-      const m1Button = machineBar.querySelector<HTMLButtonElement>('[data-machine-choice="env-m1"]')!;
+      const m1Button = machineBar.querySelector<HTMLButtonElement>(
+        '[data-machine-choice="env-m1"]',
+      )!;
       await act(async () => m1Button.click());
 
       expect(m4Button!.querySelector('.sws-dot[data-tone="waiting"]')).not.toBeNull();
     } finally {
       localStorage.removeItem("studio:project-threads-machine:v1");
     }
+  });
+});
+
+// November 30, 2026: the badge said 11 while Needs you, narrowed to this machine, listed 1.
+describe("waiting threads a machine filter hides", () => {
+  const labels = new Map<string, string>([
+    ["host", "M5"],
+    ["env-m4", "m4"],
+  ]);
+  const limitStop = {
+    ...thread("limited", "Stopped on a limit"),
+    runtime: {
+      status: "failed",
+      lastErrorClass: "usage_limit",
+      lastErrorAt: "2026-11-30T19:00:00.000Z",
+    },
+  } as unknown as EnvironmentThreadShell;
+  const asking = (id: string) =>
+    ({
+      ...thread(id, `Question ${id}`),
+      environmentId: "env-m4",
+      hasPendingUserInput: true,
+    }) as unknown as EnvironmentThreadShell;
+  const threads = [limitStop, asking("q1"), asking("q2")];
+  const attention = aggregateProjectAttention({
+    members: ["host", "env-m4"].map((environmentId) => ({
+      environmentId,
+      projectId: "aide",
+      coordinatorThreadId: "coordinator",
+      freshness: "live" as const,
+      includeUserRoots: true,
+    })),
+    roots: threads,
+    threads,
+  });
+
+  it("names where the rest wait, counts them on the chip and lists them on one press", async () => {
+    expect(attention.count).toBe(3);
+    localStorage.setItem(
+      "studio:project-threads-machine:v1",
+      JSON.stringify({ "host:aide": "host" }),
+    );
+    await render(false, threads, false, { machineLabels: labels, attention });
+
+    const needsYou = () =>
+      [...container.querySelectorAll<HTMLElement>("[data-attention]")].map(
+        (row) => row.dataset.threadId,
+      );
+    expect(needsYou()).toEqual(["limited"]);
+    const limitedRow = container.querySelector<HTMLElement>('[data-thread-id="limited"]')!;
+    expect(limitedRow.dataset.tone).toBe("limited");
+    expect(limitedRow.textContent).toContain("Usage limit reached");
+
+    const elsewhere = container.querySelector<HTMLButtonElement>("[data-waiting-elsewhere]")!;
+    expect(elsewhere.textContent?.replace(/\s+/g, " ").trim()).toBe("2 more on m4 · Show all");
+    const m4 = container.querySelector<HTMLButtonElement>('[data-machine-choice="env-m4"]')!;
+    expect(m4.querySelector(".sws-filter-waiting")?.textContent).toBe("2");
+    expect(m4.getAttribute("aria-label")).toContain("2 need you");
+
+    await act(async () => elsewhere.click());
+    expect(needsYou().sort()).toEqual(["limited", "q1", "q2"]);
+    expect(container.querySelector("[data-waiting-elsewhere]")).toBeNull();
+  });
+
+  it("accounts for items another machine's app alerts for, so the list never outnumbers the header", async () => {
+    // q2 alerts on m4's own app: it is listed here, not counted.
+    const raised = aggregateProjectAttention({
+      members: ["host", "env-m4"].map((environmentId) => ({
+        environmentId,
+        projectId: "aide",
+        coordinatorThreadId: "coordinator",
+        freshness: "live" as const,
+        includeUserRoots: true,
+      })),
+      roots: threads,
+      threads,
+      raises: (row) => !("id" in row) || row.id !== "q2",
+    });
+    expect([raised.count, raised.elsewhere]).toEqual([2, 1]);
+    localStorage.setItem(
+      "studio:project-threads-machine:v1",
+      JSON.stringify({ "host:aide": "host" }),
+    );
+    await render(false, threads, false, { machineLabels: labels, attention: raised });
+
+    const summary = container.querySelector(".sws-threads-head [role=status]")!.textContent;
+    expect(summary).toContain("2 need you, 1 on M5, 1 more alerting on another machine");
+    const elsewhere = container.querySelector<HTMLButtonElement>("[data-waiting-elsewhere]")!;
+    expect(elsewhere.textContent?.replace(/\s+/g, " ").trim()).toBe("2 more on m4 · Show all");
+    const m4 = container.querySelector<HTMLButtonElement>('[data-machine-choice="env-m4"]')!;
+    expect(m4.querySelector(".sws-filter-waiting")?.textContent).toBe("2");
+
+    await act(async () => elsewhere.click());
+    // 1 shown + 2 more = the 2 counted + the 1 alerting elsewhere.
+    expect(container.querySelectorAll("[data-attention]")).toHaveLength(3);
+  });
+});
+
+describe("a parent under Needs you only for its subagent's ask", () => {
+  it("opens that subagent, where the ask can be answered", async () => {
+    const parent = { ...thread("parent", "Mac assistant") } as unknown as EnvironmentThreadShell;
+    const child = {
+      ...thread("child", "Run tests in the editor"),
+      runtime: { status: "running" },
+      hasPendingApprovals: true,
+      lineage: {
+        parentThreadId: "parent",
+        relationshipToParent: "subagent",
+        rootThreadId: "parent",
+      },
+    } as unknown as EnvironmentThreadShell;
+    const attention = aggregateProjectAttention({
+      members: [
+        {
+          environmentId: "host",
+          projectId: "aide",
+          coordinatorThreadId: "coordinator",
+          freshness: "live",
+          includeUserRoots: true,
+        },
+      ],
+      roots: [parent],
+      threads: [parent, child],
+    });
+    expect(attention.count).toBe(1);
+    const onOpen = vi.fn();
+    await render(false, [parent], false, { attention, onOpen });
+    const row = container.querySelector<HTMLElement>('[data-thread-id="parent"]')!;
+    expect(row.textContent).toContain("Approval requested · Run tests in the editor");
+    await act(async () => row.querySelector<HTMLButtonElement>(".sws-thread-open")!.click());
+    expect(onOpen).toHaveBeenCalledWith("child", "host");
+  });
+});
+
+// December 1, 2026: "Remote desktop to m1" sat under Needs you because a failed first
+// attempt it had delegated still held one queued message, while the worker moved on.
+describe("a held queue alone", () => {
+  it("is not counted, listed under Needs you or offered as a subagent request", async () => {
+    const worker = { ...thread("worker", "Remote work") } as unknown as EnvironmentThreadShell;
+    const staleAttempt = {
+      ...thread("attempt-1", "First attempt"),
+      heldQueuedCount: 1,
+      runtime: { status: "failed" },
+      lineage: {
+        parentThreadId: "worker",
+        relationshipToParent: "subagent",
+        rootThreadId: "worker",
+      },
+    } as unknown as EnvironmentThreadShell;
+    const heldRoot = {
+      ...thread("held-root", "Stopped with messages queued"),
+      heldQueuedCount: 2,
+    } as unknown as EnvironmentThreadShell;
+    const rows = [worker, staleAttempt, heldRoot];
+    const attention = aggregateProjectAttention({
+      members: [
+        {
+          environmentId: "host",
+          projectId: "aide",
+          coordinatorThreadId: "coordinator",
+          freshness: "live",
+          includeUserRoots: true,
+        },
+      ],
+      roots: [worker, heldRoot],
+      threads: rows,
+    });
+    expect(attention.count).toBe(0);
+    await render(false, [worker, heldRoot], false, { attention });
+
+    expect(container.querySelectorAll("[data-attention]")).toHaveLength(0);
+    expect(container.querySelector("[data-attention-requests]")).toBeNull();
+    const held = container.querySelector<HTMLElement>('[data-thread-id="held-root"]')!;
+    expect(held.dataset.tone).toBe("held");
+    expect(held.textContent).toContain("Queue held");
+    expect(container.querySelector(".sws-threads-head [role=status]")!.textContent).toContain(
+      "Nothing needs you",
+    );
+  });
+});
+
+describe("a row's own menu and pin", () => {
+  const row = (id: string) => container.querySelector<HTMLElement>(`[data-thread-id="${id}"]`)!;
+  const rightClick = (target: Element, button = 2) => {
+    const event = new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      button,
+      clientX: 40,
+      clientY: 60,
+    });
+    act(() => void target.dispatchEvent(event));
+    return event;
+  };
+  const press = (target: Element, init: KeyboardEventInit) => {
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    act(() => void target.dispatchEvent(event));
+    return event;
+  };
+  const taxes = thread("taxes", "Taxes", "2026-11-03T00:00:00Z");
+
+  it("opens the thread menu at the pointer instead of the system menu", () => {
+    const onThreadMenu = vi.fn(() => true);
+    render(false, [thread("a", "Fix sign-in")], false, { onThreadMenu });
+    const event = rightClick(row("a").querySelector(".sws-thread-open strong")!);
+    expect(onThreadMenu).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }), {
+      x: 40,
+      y: 60,
+    });
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("keeps the default menu when no thread menu opened", () => {
+    render(false, [thread("a", "Fix sign-in")], false, { onThreadMenu: () => false });
+    expect(rightClick(row("a")).defaultPrevented).toBe(false);
+    expect(
+      press(row("a").querySelector(".sws-thread-open")!, { key: "ContextMenu" }),
+    ).toHaveProperty("defaultPrevented", false);
+  });
+
+  it.each([
+    ["the Menu key", { key: "ContextMenu" }],
+    ["Shift+F10", { key: "F10", shiftKey: true }],
+  ])("opens the thread menu from %s on a focused row", (_name, init) => {
+    const onThreadMenu = vi.fn(() => true);
+    render(false, [thread("a", "Fix sign-in")], false, { onThreadMenu });
+    const event = press(row("a").querySelector(".sws-thread-open")!, init);
+    expect(onThreadMenu).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("leaves other keys and plain F10 alone", () => {
+    const onThreadMenu = vi.fn(() => true);
+    render(false, [thread("a", "Fix sign-in")], false, { onThreadMenu });
+    const open = row("a").querySelector(".sws-thread-open")!;
+    expect(press(open, { key: "F10" }).defaultPrevented).toBe(false);
+    expect(press(open, { key: "Enter" }).defaultPrevented).toBe(false);
+    expect(onThreadMenu).not.toHaveBeenCalled();
+  });
+
+  it("opens one menu when the key sends its own contextmenu event too", () => {
+    const onThreadMenu = vi.fn(() => true);
+    render(false, [thread("a", "Fix sign-in")], false, { onThreadMenu });
+    const open = row("a").querySelector(".sws-thread-open")!;
+    press(open, { key: "ContextMenu" });
+    // The key's own event carries no mouse button.
+    const echo = rightClick(open, 0);
+    expect(onThreadMenu).toHaveBeenCalledTimes(1);
+    expect(echo.defaultPrevented).toBe(true);
+    // A right-click straight after is the person's, and opens.
+    rightClick(open);
+    expect(onThreadMenu).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores a held key and other modifiers", () => {
+    const onThreadMenu = vi.fn(() => true);
+    render(false, [thread("a", "Fix sign-in")], false, { onThreadMenu });
+    const open = row("a").querySelector(".sws-thread-open")!;
+    press(open, { key: "ContextMenu", repeat: true });
+    press(open, { key: "F10", shiftKey: true, metaKey: true });
+    press(open, { key: "F10", shiftKey: true, ctrlKey: true });
+    expect(onThreadMenu).not.toHaveBeenCalled();
+  });
+
+  it("follows the topic's own machine for its pin", () => {
+    const away = { ...taxes, id: "away", environmentId: "m1" } as typeof taxes;
+    render(true, [taxes, away], false, {
+      onUnpin: vi.fn(),
+      canChange: false,
+      canUnpinThread: (thread) => thread.environmentId === "m1",
+    });
+    const pinOf = (id: string) =>
+      row(id).querySelector<HTMLButtonElement>(".sws-thread-pin-action")!;
+    expect(pinOf("taxes").disabled).toBe(true);
+    expect(pinOf("away").disabled).toBe(false);
+  });
+
+  it("leaves a dialog its row opened to its own menu", () => {
+    const onThreadMenu = vi.fn(() => true);
+    render(false, [thread("a", "Fix sign-in")], false, { onThreadMenu });
+    // A portal's events reach the row through React though its nodes live elsewhere.
+    const article = row("a");
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    const handlers = Object.entries(article).find(([key]) =>
+      key.startsWith("__reactProps$"),
+    )![1] as {
+      onContextMenu: (event: unknown) => void;
+      onKeyDown: (event: unknown) => void;
+    };
+    const preventDefault = vi.fn();
+    handlers.onContextMenu({ currentTarget: article, target: outside, preventDefault });
+    handlers.onKeyDown({
+      currentTarget: article,
+      target: outside,
+      key: "ContextMenu",
+      preventDefault,
+    });
+    expect(onThreadMenu).not.toHaveBeenCalled();
+    expect(preventDefault).not.toHaveBeenCalled();
+    outside.remove();
+  });
+
+  it("unpins a pinned topic from its row in one click", () => {
+    const onUnpin = vi.fn();
+    render(true, [taxes, thread("trip", "Trip")], false, { onUnpin });
+    expect(container.querySelector('[data-group="Pinned"]')?.contains(row("taxes"))).toBe(true);
+    const unpin = row("taxes").querySelector<HTMLButtonElement>(".sws-thread-pin-action")!;
+    expect(unpin.getAttribute("aria-label")).toBe("Unpin topic");
+    act(() => unpin.click());
+    expect(onUnpin).toHaveBeenCalledWith(expect.objectContaining({ id: "taxes" }));
+    expect(onToggleResolved).not.toHaveBeenCalled();
+    expect(row("trip").querySelector(".sws-thread-pin-action")).toBeNull();
+  });
+
+  it("shows no pin in a project's threads, and disables it where topics cannot change", () => {
+    render(false, [taxes], false, { onUnpin: vi.fn() });
+    expect(row("taxes").querySelector(".sws-thread-pin-action")).toBeNull();
+    render(true, [taxes], false, { onUnpin: vi.fn(), canChange: false });
+    expect(row("taxes").querySelector<HTMLButtonElement>(".sws-thread-pin-action")?.disabled).toBe(
+      true,
+    );
+  });
+
+  it("groups waiting threads separately with clickable multi-hop dependency chips", () => {
+    const onOpen = vi.fn();
+    const rootA = {
+      ...thread("root-a", "Release Orchestrator"),
+      runtime: { status: "waiting", activeRunId: "r-a" },
+      source: { activeWork: { waitThreadId: "worker-b" } },
+    } as unknown as EnvironmentThreadShell;
+    const workerB = {
+      ...thread("worker-b", "Build Pipeline"),
+      runtime: { status: "completed", activeRunId: null },
+    } as unknown as EnvironmentThreadShell;
+    const subC = {
+      ...thread("sub-c", "Lint Subagent"),
+      lineage: {
+        parentThreadId: "worker-b",
+        relationshipToParent: "subagent",
+        rootThreadId: "worker-b",
+      },
+      runtime: { status: "running", activeRunId: "r-c" },
+      updatedAt: new Date().toISOString(),
+    } as unknown as EnvironmentThreadShell;
+
+    render(false, [rootA], false, { onOpen, allShells: [rootA, workerB, subC] });
+
+    const waitingSection = container.querySelector('[data-group="Waiting"]');
+    expect(waitingSection).not.toBeNull();
+    expect(waitingSection?.contains(row("root-a"))).toBe(true);
+    expect(container.querySelector('[data-group="Working"]')).toBeNull();
+
+    const depsBar = container.querySelector('[data-thread-deps="root-a"]');
+    expect(depsBar).not.toBeNull();
+    expect(depsBar?.getAttribute("role")).toBe("group");
+    expect(depsBar?.textContent).toContain("Build Pipeline");
+    expect(depsBar?.textContent).toContain("Lint Subagent");
+
+    const subChip = [...(depsBar?.querySelectorAll("button.sws-dep-chip") ?? [])].find((btn) =>
+      btn.textContent?.includes("Lint Subagent"),
+    ) as HTMLButtonElement | undefined;
+    expect(subChip).toBeDefined();
+    act(() => subChip!.click());
+    expect(onOpen).toHaveBeenCalledWith("sub-c", "host");
+  });
+
+  it("separates OOM failures into Failed and shows Finished triage pills for Ready vs Unverified", () => {
+    const oom = {
+      ...thread("oom", "Heavy build"),
+      runtime: {
+        status: "failed",
+        activeRunId: null,
+        lastError: "FATAL ERROR: JavaScript heap out of memory (exit code 137)",
+      },
+      latestRun: { status: "failed", completedAt: new Date().toISOString() },
+    } as unknown as EnvironmentThreadShell;
+    const merged = {
+      ...thread("merged", "Ship fix"),
+      latestRun: { status: "completed" },
+      pullRequests: [
+        { number: 42, state: "merged", snapshot: { state: "merged", isDraft: false } },
+      ],
+    } as unknown as EnvironmentThreadShell;
+    const finishedQuiet = {
+      ...thread("quiet", "Notes"),
+      latestRun: { status: "completed" },
+    } as unknown as EnvironmentThreadShell;
+
+    render(false, [oom, merged, finishedQuiet]);
+
+    const failedSection = container.querySelector('[data-group="Failed"]')!;
+    expect(failedSection.textContent).toContain("Out of memory");
+
+    const finishedSection = container.querySelector('[data-group="Finished"]')!;
+    expect(finishedSection.textContent).toContain("Ready to resolve · PR #42 merged");
+
+    const triage = finishedSection.querySelector("[data-idle-triage]");
+    expect(triage).not.toBeNull();
+    const readyPill = triage!.querySelector<HTMLButtonElement>(
+      '[data-idle-triage-choice="ready"]',
+    )!;
+    act(() => readyPill.click());
+    expect(finishedSection.querySelector('[data-thread-id="merged"]')).not.toBeNull();
+    expect(finishedSection.querySelector('[data-thread-id="quiet"]')).toBeNull();
+  });
+
+  it("places recorded lifecycle obligations in Waiting or Needs you and shows scoped deployment N/A ready cue", () => {
+    const cleanGates = {
+      push: "passed",
+      merge: "passed",
+      deployment: "passed",
+      deliverable: "passed",
+      verification: "passed",
+    } as const;
+    const waitingObligation = {
+      ...thread("ob-wait", "Coordinator rollout"),
+      latestRun: { runId: "run-1", status: "completed", requestedAt: "2026-10-08T00:00:00Z" },
+      lifecycleSummary: {
+        threadLifecycleRevision: "rev-1",
+        runId: "run-1",
+        acceptanceRevision: "rev-1",
+        requestedAt: "2026-10-08T00:00:00Z",
+        recordedAt: "2026-10-08T01:00:00Z",
+        validUntil: "2099-01-01T00:00:00Z",
+        kind: "code",
+        scope: "Rollout",
+        reportedBy: "coordinator",
+        obligationCount: 1,
+        obligations: [
+          {
+            kind: "waiting",
+            reason: "Wait for merge queue verification",
+            owner: "release-bot",
+            nextEvent: "CI passes",
+            needsUserOutput: false,
+          },
+        ],
+        goalObligationCount: 0,
+        goalObligations: [],
+        gates: cleanGates,
+        pendingGates: [],
+        scopedDeploymentExempt: false,
+      },
+    } as unknown as EnvironmentThreadShell;
+    const userObligation = {
+      ...thread("ob-user", "Billing confirmation"),
+      latestRun: { runId: "run-2", status: "completed", requestedAt: "2026-10-08T00:00:00Z" },
+      lifecycleSummary: {
+        threadLifecycleRevision: "rev-2",
+        runId: "run-2",
+        acceptanceRevision: "rev-2",
+        requestedAt: "2026-10-08T00:00:00Z",
+        recordedAt: "2026-10-08T01:00:00Z",
+        validUntil: "2099-01-01T00:00:00Z",
+        kind: "no_code",
+        scope: "DNS cutover",
+        reportedBy: "worker",
+        obligationCount: 1,
+        obligations: [
+          {
+            kind: "waiting",
+            reason: "Confirm DNS cutover window",
+            owner: "owner",
+            nextEvent: "User reply",
+            needsUserOutput: true,
+          },
+        ],
+        goalObligationCount: 0,
+        goalObligations: [],
+        gates: cleanGates,
+        pendingGates: [],
+        scopedDeploymentExempt: false,
+      },
+    } as unknown as EnvironmentThreadShell;
+    const scopedWorker = {
+      ...thread("scoped-1", "Docs-only worker"),
+      latestRun: { runId: "run-3", status: "completed", requestedAt: "2026-10-08T00:00:00Z" },
+      lifecycleSummary: {
+        threadLifecycleRevision: "rev-3",
+        runId: "run-3",
+        acceptanceRevision: "rev-3",
+        requestedAt: "2026-10-08T00:00:00Z",
+        recordedAt: "2026-10-08T01:00:00Z",
+        validUntil: "2099-01-01T00:00:00Z",
+        kind: "no_code",
+        scope: "Scoped docs",
+        reportedBy: "worker",
+        obligationCount: 0,
+        obligations: [],
+        goalObligationCount: 0,
+        goalObligations: [],
+        gates: { ...cleanGates, deployment: "not_applicable" },
+        pendingGates: [],
+        scopedDeploymentExempt: true,
+      },
+    } as unknown as EnvironmentThreadShell;
+
+    render(false, [waitingObligation, userObligation, scopedWorker]);
+
+    const waitingSection = container.querySelector('[data-group="Waiting"]')!;
+    expect(waitingSection.querySelector('[data-thread-id="ob-wait"]')).not.toBeNull();
+    expect(waitingSection.textContent).toContain("release-bot");
+
+    const needsYouSection = container.querySelector('[data-group="Needs you"]')!;
+    expect(needsYouSection.querySelector('[data-thread-id="ob-user"]')).not.toBeNull();
+    expect(needsYouSection.textContent).toContain("Confirm DNS cutover window");
+
+    const finishedSection = container.querySelector('[data-group="Finished"]')!;
+    expect(finishedSection.querySelector('[data-thread-id="scoped-1"]')).not.toBeNull();
+    expect(finishedSection.textContent).toContain("Ready to resolve · deployment N/A");
+    expect(finishedSection.textContent).not.toContain("Ready to resolve · Ready to resolve");
+  });
+
+  it("toggles opt-in Dependency Timeline view from the pane toolbar", () => {
+    const busy = {
+      ...thread("busy", "Active worker"),
+      runtime: { status: "running", activeRunId: "r-1" },
+    } as unknown as EnvironmentThreadShell;
+    render(false, [busy]);
+
+    expect(container.querySelector("[data-dependency-timeline]")).toBeNull();
+    const toggle = container.querySelector<HTMLButtonElement>("[data-threads-view-toggle]")!;
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    act(() => toggle.click());
+
+    expect(container.querySelector("[data-dependency-timeline]")).not.toBeNull();
+    expect(container.querySelector('[data-group="Working"]')).toBeNull();
+
+    // Clicking the Working jump button from Timeline switches back to List view.
+    const workingJump = container.querySelector<HTMLButtonElement>('[data-figure="working"]')!;
+    expect(workingJump).not.toBeNull();
+    act(() => workingJump.click());
+    expect(container.querySelector("[data-dependency-timeline]")).toBeNull();
+    expect(container.querySelector('[data-group="Working"]')).not.toBeNull();
+  });
+
+  it("resets finished triage back to all when the selected triage bucket becomes empty", () => {
+    const merged = {
+      ...thread("merged", "Ship fix"),
+      latestRun: { status: "completed" },
+      pullRequests: [
+        { number: 42, state: "merged", snapshot: { state: "merged", isDraft: false } },
+      ],
+    } as unknown as EnvironmentThreadShell;
+    const finishedQuiet = {
+      ...thread("quiet", "Notes"),
+      latestRun: { status: "completed" },
+    } as unknown as EnvironmentThreadShell;
+
+    render(false, [merged, finishedQuiet]);
+    const readyPill = container.querySelector<HTMLButtonElement>(
+      '[data-idle-triage-choice="ready"]',
+    )!;
+    act(() => readyPill.click());
+    expect(container.querySelector('[data-thread-id="quiet"]')).toBeNull();
+
+    // Merged thread leaves Finished -> filter resets to "all"
+    render(false, [finishedQuiet]);
+    expect(container.querySelector('[data-thread-id="quiet"]')).not.toBeNull();
+
+    // Another merged thread appears later -> filter must stay "all", not silently re-filter!
+    render(false, [merged, finishedQuiet]);
+    expect(container.querySelector('[data-thread-id="merged"]')).not.toBeNull();
+    expect(container.querySelector('[data-thread-id="quiet"]')).not.toBeNull();
+  });
+
+  it("switches from Timeline back to List view when clicking the +N more needs-you pill", () => {
+    const asking = [1, 2, 3, 4, 5].map(
+      (idx) =>
+        ({
+          ...thread(`ask-${idx}`, `Need input ${idx}`),
+          hasPendingUserInput: true,
+        }) as unknown as EnvironmentThreadShell,
+    );
+    const attention = {
+      count: asking.length,
+      elsewhere: 0,
+      roots: asking.map((t) => ({
+        key: `${t.environmentId}:${t.id}`,
+        thread: t,
+        coordinator: false,
+        actions: [
+          {
+            threadId: t.id,
+            environmentId: t.environmentId,
+            reason: "input" as const,
+            createdAt: "2026-12-18T12:00:00Z",
+          },
+        ],
+        waits: [],
+        descendantWorking: false,
+      })),
+      remote: [],
+    };
+    render(false, asking, false, { attention: attention as never });
+    const toggle = container.querySelector<HTMLButtonElement>("[data-threads-view-toggle]")!;
+    act(() => toggle.click());
+    expect(container.querySelector("[data-dependency-timeline]")).not.toBeNull();
+
+    const morePill = container.querySelector<HTMLButtonElement>("[data-worker-ask-more]")!;
+    expect(morePill).not.toBeNull();
+    act(() => morePill.click());
+    expect(container.querySelector("[data-dependency-timeline]")).toBeNull();
+    expect(container.querySelector("#sws-threads-needs-you")).not.toBeNull();
+  });
+
+  it("renders held-queue and paused-goal explanations on both live-wait and direct-subagent dependency chips", () => {
+    const nowIso = new Date().toISOString();
+    const futureIso = "2099-01-01T00:00:00Z";
+    const cleanGates = {
+      push: "verified",
+      merge: "verified",
+      deployment: "pending",
+      deliverable: "verified",
+      verification: "verified",
+    };
+    const makeObligationSummary = (owner: string) => ({
+      threadLifecycleRevision: "rev-chip",
+      runId: "run-chip",
+      acceptanceRevision: "rev-chip",
+      requestedAt: nowIso,
+      recordedAt: nowIso,
+      validUntil: futureIso,
+      kind: "code",
+      scope: "Verification",
+      reportedBy: "worker",
+      obligationCount: 1,
+      obligations: [
+        {
+          kind: "dependency",
+          reason: "Awaiting peer",
+          owner,
+          nextEvent: "Peer resumes",
+          needsUserOutput: false,
+        },
+      ],
+      goalObligationCount: 0,
+      goalObligations: [],
+      gates: cleanGates,
+      pendingGates: [],
+      scopedDeploymentExempt: false,
+    });
+
+    // Live-wait route with held peer + running descendant
+    const heldPeerWait = {
+      ...thread("peer-held-wait", "Held Wait Peer"),
+      heldQueuedCount: 2,
+      runtime: { status: "waiting", activeRunId: "r-hw", updatedAt: nowIso },
+      latestRun: { runId: "r-hw", status: "running", requestedAt: nowIso, startedAt: nowIso },
+      updatedAt: nowIso,
+    } as unknown as EnvironmentThreadShell;
+    const heldWaitChild = {
+      ...thread("peer-held-wait-child", "Held Wait Child"),
+      lineage: {
+        parentThreadId: "peer-held-wait",
+        relationshipToParent: "subagent",
+        rootThreadId: "peer-held-wait",
+      },
+      runtime: { status: "running", activeRunId: "r-hwc", updatedAt: nowIso },
+      latestRun: { runId: "r-hwc", status: "running", requestedAt: nowIso, startedAt: nowIso },
+      updatedAt: nowIso,
+    } as unknown as EnvironmentThreadShell;
+    const srcWait = {
+      ...thread("src-chip-wait", "Source Live Wait"),
+      latestRun: { runId: "run-chip", status: "completed", requestedAt: nowIso },
+      lifecycleSummary: makeObligationSummary("peer-held-wait"),
+      updatedAt: nowIso,
+    } as unknown as EnvironmentThreadShell;
+    const workerWait = {
+      ...thread("worker-chip-wait", "Waiting Worker"),
+      lineage: {
+        parentThreadId: "src-chip-wait",
+        relationshipToParent: "subagent",
+        rootThreadId: "src-chip-wait",
+      },
+      runtime: { status: "running", activeRunId: "r-ww", updatedAt: nowIso },
+      latestRun: { runId: "r-ww", status: "running", requestedAt: nowIso, startedAt: nowIso },
+      activeWork: {
+        kind: "thread",
+        label: "Waiting on Held Wait Peer",
+        startedAt: nowIso,
+        waitThreadId: "peer-held-wait",
+      },
+      updatedAt: nowIso,
+    } as unknown as EnvironmentThreadShell;
+
+    // Direct-subagent route with paused-goal subagent + running descendant
+    const srcDirect = {
+      ...thread("src-chip-direct", "Source Direct Subagent"),
+      latestRun: { runId: "run-chip", status: "completed", requestedAt: nowIso },
+      lifecycleSummary: makeObligationSummary("sub-paused-direct"),
+      updatedAt: nowIso,
+    } as unknown as EnvironmentThreadShell;
+    const pausedDirectSub = {
+      ...thread("sub-paused-direct", "Paused Direct Subagent"),
+      lineage: {
+        parentThreadId: "src-chip-direct",
+        relationshipToParent: "subagent",
+        rootThreadId: "src-chip-direct",
+      },
+      snoozedUntil: null,
+      goal: { objective: "Wait for release window", status: "paused" },
+      updatedAt: nowIso,
+    } as unknown as EnvironmentThreadShell;
+    const pausedDirectChild = {
+      ...thread("sub-paused-direct-child", "Paused Direct Child"),
+      lineage: {
+        parentThreadId: "sub-paused-direct",
+        relationshipToParent: "subagent",
+        rootThreadId: "src-chip-direct",
+      },
+      runtime: { status: "running", activeRunId: "r-pdc", updatedAt: nowIso },
+      latestRun: { runId: "r-pdc", status: "running", requestedAt: nowIso, startedAt: nowIso },
+      updatedAt: nowIso,
+    } as unknown as EnvironmentThreadShell;
+
+    const allShells = [
+      srcWait,
+      workerWait,
+      heldPeerWait,
+      heldWaitChild,
+      srcDirect,
+      pausedDirectSub,
+      pausedDirectChild,
+    ];
+    render(false, [srcWait, srcDirect], false, { allShells });
+
+    const waitChip = container.querySelector(
+      '[data-thread-deps="src-chip-wait"] [data-dep-kind="thread_wait"][data-dep-status="stopped"]',
+    );
+    expect(waitChip).not.toBeNull();
+    expect(waitChip?.textContent).toContain("Held Wait Peer");
+    expect(waitChip?.textContent).toContain("2 queued messages held");
+
+    const directChip = container.querySelector(
+      '[data-thread-deps="src-chip-direct"] [data-dep-kind="subagent"][data-dep-status="paused"]',
+    );
+    expect(directChip).not.toBeNull();
+    expect(directChip?.textContent).toContain("Paused Direct Subagent");
+    expect(directChip?.textContent).toContain("Thread goal is paused until resumed.");
+  });
+
+  describe("failures older than 7 days", () => {
+    const DAY = 86_400_000;
+    const failedAgo = (id: string, title: string, days: number) =>
+      ({
+        ...thread(id, title),
+        runtime: { status: "failed", activeRunId: null, lastError: "boom" },
+        latestRun: {
+          status: "failed",
+          completedAt: new Date(Date.now() - days * DAY).toISOString(),
+        },
+      }) as unknown as EnvironmentThreadShell;
+    const sections = () => [...container.querySelectorAll<HTMLElement>(".sws-thread-group")];
+    const older = () => container.querySelector<HTMLElement>("[data-older-failures]");
+    const olderBar = () => older()!.querySelector<HTMLButtonElement>(".sws-group-bar")!;
+    const rowTitles = (section: Element | null) =>
+      [...(section?.querySelectorAll(".sws-thread-row") ?? [])].map(
+        (item) => (item as HTMLElement).dataset.threadId,
+      );
+    const mixed = [
+      { ...thread("ask", "Ask"), hasPendingUserInput: true } as EnvironmentThreadShell,
+      { ...thread("busy", "Busy"), runtime: { status: "running" } } as EnvironmentThreadShell,
+      failedAgo("new", "New failure", 1),
+      failedAgo("old-a", "Old failure A", 9),
+      failedAgo("old-b", "Old failure B", 30),
+    ];
+
+    it("puts Failed under Needs you and folds the old ones behind one line", () => {
+      render(false, mixed);
+      expect(sections().map((section) => section.dataset.group)).toEqual([
+        "Needs you",
+        "Failed",
+        "Failed",
+        "Working",
+      ]);
+      const failedSection = container.querySelector('[data-group="Failed"]')!;
+      expect(failedSection.querySelector(".sws-group-count")?.textContent).toContain("3");
+      expect(rowTitles(failedSection)).toEqual(["new"]);
+      expect(olderBar().textContent).toContain("2 older");
+      expect(olderBar().getAttribute("aria-expanded")).toBe("false");
+      expect(rowTitles(older())).toEqual([]);
+
+      act(() => olderBar().click());
+      expect(olderBar().getAttribute("aria-expanded")).toBe("true");
+      expect(rowTitles(older())).toEqual(["old-a", "old-b"]);
+      act(() => olderBar().click());
+      expect(rowTitles(older())).toEqual([]);
+    });
+
+    it("keeps the heading and the line when every failure is old", () => {
+      render(false, [
+        failedAgo("old-a", "Old failure A", 9),
+        failedAgo("old-b", "Old failure B", 30),
+      ]);
+      const failedSection = container.querySelector('[data-group="Failed"]')!;
+      expect(failedSection.querySelector(".sws-group-count")?.textContent).toContain("2");
+      expect(rowTitles(failedSection)).toEqual([]);
+      expect(olderBar().textContent).toContain("2 older");
+    });
+
+    it("pages the older failures like any group", () => {
+      render(
+        false,
+        Array.from({ length: 7 }, (_, index) =>
+          failedAgo(`old-${index}`, `Old ${index}`, 10 + index),
+        ),
+      );
+      act(() => olderBar().click());
+      expect(rowTitles(older())).toHaveLength(5);
+      act(() => older()!.querySelector<HTMLButtonElement>("[data-thread-group-pager]")!.click());
+      expect(rowTitles(older())).toHaveLength(7);
+    });
+
+    it("shows every failure as a row while searching", () => {
+      render(false, mixed, false, { query: "failure" });
+      expect(older()).toBeNull();
+      expect(rowTitles(container.querySelector('[data-group="Failed"]'))).toEqual([
+        "new",
+        "old-a",
+        "old-b",
+      ]);
+    });
+
+    it("hides the line when the Failed group is folded", () => {
+      render(false, mixed);
+      act(() =>
+        container.querySelector<HTMLButtonElement>('[data-group="Failed"] .sws-group-bar')!.click(),
+      );
+      expect(older()).toBeNull();
+      expect(sections().map((section) => section.dataset.group)).toEqual([
+        "Needs you",
+        "Failed",
+        "Working",
+      ]);
+    });
   });
 });

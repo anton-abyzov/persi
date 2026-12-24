@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -40,15 +41,25 @@ import androidx.compose.ui.res.painterResource
 import com.specwithcode.android.R
 import com.specwithcode.android.app.SignInState
 import com.specwithcode.android.ui.components.Banner
+import com.specwithcode.android.ui.connect.ConnectSignInButtons
+import com.specwithcode.transport.ConnectError
 import com.specwithcode.android.ui.components.Tone
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveRadius
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
 
+/** The iPhone's signed-out welcome line, with "computers" and "phone" for Macs and iPhone. */
+/** What the app is for, as the iPhone's pairing welcome says it. */
+const val WELCOME_TALK_LINE = "Talk to Persi, follow your projects and answer approvals while you're away from your desk."
+
+const val WELCOME_SIGN_IN_TEXT =
+    "Sign in with the same Persi account as on your computer. Your computers appear here, wherever you are. " +
+        "Every phone you sign in on gets the same computers."
+
 /** First launch: sign in with Connect, pair with a code, or look around with sample data. */
 @Composable
-fun WelcomeScreen(signIn: SignInState, onSignIn: () -> Unit, onPair: () -> Unit, onSampleData: () -> Unit) {
+fun WelcomeScreen(signIn: SignInState, onSignIn: (String) -> Unit, onPair: () -> Unit, onSampleData: () -> Unit) {
     val colors = Weave.colors
     Box(Modifier.fillMaxSize().background(colors.canvas).statusBarsPadding().navigationBarsPadding(), contentAlignment = Alignment.Center) {
         Column(
@@ -61,45 +72,48 @@ fun WelcomeScreen(signIn: SignInState, onSignIn: () -> Unit, onPair: () -> Unit,
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s4),
         ) {
-            // The launcher icon: the brand gradient tile, and the foreground layer whose central
+            // The launcher icon: the Persi tile, top left to bottom right, and the foreground layer whose central
             // 72dp of 108dp holds the mark.
             Box(
                 Modifier
                     .size(72.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(Brush.verticalGradient(listOf(colorResource(R.color.brand_tile_top), colorResource(R.color.brand_tile_bottom))))
+                    .background(Brush.linearGradient(listOf(colorResource(R.color.brand_tile_top), colorResource(R.color.brand_tile_center), colorResource(R.color.brand_tile_bottom))))
                     .clearAndSetSemantics {},
                 contentAlignment = Alignment.Center,
             ) { Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = null, modifier = Modifier.requiredSize(108.dp)) }
-            Text(
-                "SpecWithCode",
-                style = MaterialTheme.typography.headlineMedium,
-                color = colors.ink,
-                modifier = Modifier.semantics { heading() },
+            // The per/si wordmark, in the colours for the app's own appearance setting.
+            Image(
+                painterResource(if (colors.isDark) R.drawable.persi_wordmark_dark else R.drawable.persi_wordmark),
+                contentDescription = "Persi",
+                modifier = Modifier.height(32.dp).semantics { heading() },
             )
+            Text("One SI for all your work.", style = MaterialTheme.typography.bodySmall, color = colors.muted)
             Text(
-                "Follow your projects, answer approvals and keep work moving on your computers, from your phone.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = colors.muted,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.heightIn(min = WeaveSpacing.s4))
-            Button(
-                onClick = onSignIn,
-                enabled = !signIn.busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = WeaveSize.minTap).testTag("welcome.signIn"),
-                shape = RoundedCornerShape(WeaveRadius.lg),
-            ) {
-                if (signIn.busy) CircularProgressIndicator(Modifier.size(18.dp).padding(end = 4.dp), strokeWidth = 2.dp, color = colors.onIris)
-                Text(if (signIn.busy) "Signing in…" else "Sign in with SpecWithCode Connect")
-            }
-            Text(
-                "Use the same account as on your computer. Works from anywhere.",
+                "SI is short for super intelligence: the models you already use, working as one.",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.muted,
                 textAlign = TextAlign.Center,
             )
+            // The iPhone's welcome line, now that Talk is on this phone too.
+            Text(
+                WELCOME_TALK_LINE,
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.muted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("welcome.talkLine"),
+            )
+            Spacer(Modifier.heightIn(min = WeaveSpacing.s4))
+            Text(
+                if (signIn.wasRemoved) ConnectError.DEVICE_REMOVED_MESSAGE else WELCOME_SIGN_IN_TEXT,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.muted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("welcome.signInText"),
+            )
+            Box(Modifier.testTag("welcome.signIn")) { ConnectSignInButtons(signIn, onSignIn, tagPrefix = "welcome.signIn") }
             signIn.error?.let { Banner(it, Tone.Fail, Modifier.testTag("welcome.error")) }
+            signIn.notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.muted, textAlign = TextAlign.Center) }
             OutlinedButton(
                 onClick = onPair,
                 modifier = Modifier.fillMaxWidth().heightIn(min = WeaveSize.minTap).testTag("welcome.pair"),

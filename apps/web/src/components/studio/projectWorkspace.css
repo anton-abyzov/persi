@@ -93,11 +93,6 @@
     gap: 6px;
   }
   @media (max-width: 760px) {
-    & button span {
-      display: none;
-    }
-  }
-  @media (max-width: 760px) {
     & select {
       display: none;
     }
@@ -311,7 +306,8 @@
     padding: 12px;
     color: var(--desk-ink);
   }
-  & > div {
+  /* A flex item would size the question panel to its longest one-line option. */
+  & > div:where(:not([data-coordinator-question])) {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -662,6 +658,17 @@
     border: 1px solid var(--desk-line);
     color: var(--desk-muted);
     font-size: var(--text-2xs);
+  }
+  /* Detach sits in this machine's row; its question and any refusal wrap below (1700). */
+  flex-wrap: wrap;
+  & > [data-slot="project-folder-detach"] {
+    display: contents;
+  }
+  & > [data-slot="project-folder-detach"] > .project-actions {
+    margin: 0;
+  }
+  & > [data-slot="project-folder-detach"] > :not(.project-actions) {
+    flex-basis: 100%;
   }
 }
 

@@ -4,7 +4,7 @@
  * offline hosts show what they last reported and when. Opening it never asks
  * a provider for anything: it reads the snapshots each host already holds.
  */
-import { maskEmail } from "@specweave-studio/shared/maskEmail";
+import { maskedAccountText } from "@specweave-studio/shared/accountIdentity";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@specweave-studio/contracts";
 import { formatDuration } from "@specweave-studio/shared/usageLimits";
@@ -39,7 +39,6 @@ import { useHostDownNotes } from "../../../studio/unreachableHosts";
 import { ProviderInstanceIcon } from "../../chat/ProviderInstanceIcon";
 import { AccountHeader, shortDuration } from "../../usage/AccountHeader";
 import { RunOutNotice } from "../../usage/RunOutNotice";
-import { getDriverOption } from "../../settings/providerDriverMeta";
 import { Button } from "../../ui/button";
 import {
   Select,
@@ -50,11 +49,29 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../../ui/select";
+import { keepsProviderSource } from "../../usage/usageProviderFilter";
+import {
+  providerDisplayLabel,
+  UNNAMED_REGISTRY_AGENT,
+} from "../../usage/subscriptions/providerGroups";
 import { Tip } from "./Tip";
 import "./host-limits.css";
 
-const driverLabel = (driver: HostProviderRow["driver"]) =>
-  getDriverOption(driver)?.label ?? String(driver);
+// A registry agent reads as itself (GitHub Copilot, Gemini CLI), never "ACP Registry" (1571).
+const driverLabel = (
+  driver: HostProviderRow["driver"],
+  provider?: {
+    readonly displayName?: string | undefined;
+    readonly iconUrl?: string | undefined;
+    readonly openModelPreset?: string | undefined;
+  },
+) =>
+  providerDisplayLabel({
+    driver,
+    displayName: provider?.displayName ?? null,
+    iconUrl: provider?.iconUrl ?? null,
+    openModelPreset: provider?.openModelPreset ?? null,
+  });
 
 /**
  * Every connected host's blocks as of `now`, or only the hosts in `only`;
@@ -102,6 +119,7 @@ function ProviderIcon({ row, size }: { row: HostProviderRow; size: "sm" | "md" }
       driverKind={row.driver}
       displayName={row.label}
       acpRegistryIconUrl={row.iconUrl}
+      openModelPreset={row.openModelPreset ?? null}
       showBadge={false}
       className={cls}
       iconClassName={`${cls} text-foreground/80`}
@@ -111,23 +129,26 @@ function ProviderIcon({ row, size }: { row: HostProviderRow; size: "sm" | "md" }
 
 function ProviderRow({ row, now, dim }: { row: HostProviderRow; now: number; dim: boolean }) {
   const binding = bindingWindowId(row.windows);
+  const identity = maskedAccountText(row.identity, row.maskNumber);
   return (
     <li className="sws-hl-provider" data-dim={dim || undefined}>
       <div className="sws-hl-provider-name">
         <ProviderIcon row={row} size="md" />
         <div>
-          <strong>{row.label}</strong>
-          <span className="sws-hl-identity">
-            {[maskEmail(row.identity) ?? row.identity, row.plan].filter(Boolean).join(" · ") ||
-              null}
-          </span>
+          <strong>{maskedAccountText(row.label)}</strong>
+          {identity || row.plan ? (
+            <span className="sws-hl-identity">
+              {identity ? <span>{identity}</span> : null}
+              {row.plan ? <span>{row.plan}</span> : null}
+            </span>
+          ) : null}
           {row.sharedWith.length > 0 ? (
             <span
               className="sws-hl-shared"
               title="The same account is signed in on these hosts; they share one quota."
             >
               <LinkIcon aria-hidden />
-              <span className="truncate">Same account on {row.sharedWith.join(", ")}</span>
+              <span>Same account on {row.sharedWith.join(", ")}</span>
             </span>
           ) : null}
         </div>
@@ -274,8 +295,12 @@ export function HostLimits({
             if (value !== null) setView(value as View);
           }}
         >
-          <SelectTrigger size="xs" className="w-52" aria-label="Show limits for">
-            <SelectValue />
+          <SelectTrigger
+            size="xs"
+            className="h-auto min-h-7 w-52 max-w-full sm:h-auto"
+            aria-label="Show limits for"
+          >
+            <SelectValue className="whitespace-normal wrap-anywhere" />
           </SelectTrigger>
           <SelectPopup align="start" alignItemWithTrigger={false}>
             <SelectGroup>
@@ -297,9 +322,16 @@ export function HostLimits({
             ) : null}
           </SelectPopup>
         </Select>
-        <Button variant="outline" size="xs" onClick={() => setNow(Date.now())}>
-          Update reset countdowns
-        </Button>
+        {view !== "pooled" ? (
+          <Button
+            variant="outline"
+            size="sm-multiline"
+            className="max-w-full"
+            onClick={() => setNow(Date.now())}
+          >
+            Update reset countdowns
+          </Button>
+        ) : null}
       </div>
       {view === "pooled" ? (
         pooled
@@ -324,7 +356,7 @@ export function MachineLimitBlocks({
 }: {
   only: ReadonlySet<EnvironmentId> | null;
   now: number;
-  /** Driver kinds to keep (Usage page provider filter); empty or absent keeps all. */
+  /** Provider keys to keep (Usage page provider filter); empty or absent keeps all. */
   drivers?: ReadonlySet<string>;
 }) {
   const blocks = useHostLimitBlocks(null, now, only);
@@ -333,7 +365,19 @@ export function MachineLimitBlocks({
       ? blocks
       : blocks.map((block) => ({
           ...block,
-          providers: block.providers.filter((row) => drivers.has(String(row.driver))),
+          providers: block.providers.filter((row) =>
+            keepsProviderSource(drivers, {
+              driver: row.driver,
+              openModelPreset: row.openModelPreset ?? null,
+              displayName:
+                row.displayName === undefined
+                  ? row.label === UNNAMED_REGISTRY_AGENT
+                    ? null
+                    : row.label
+                  : row.displayName,
+              iconUrl: row.iconUrl ?? null,
+            }),
+          ),
         }));
   return <MachineLimitBlocksView blocks={kept} now={now} />;
 }
@@ -486,10 +530,12 @@ function CompactProviderEntry({
       <div className="sws-hl-compact-row">
         <AccountHeader
           driver={row.driver}
+          openModelPreset={row.openModelPreset ?? null}
           label={row.label}
           iconUrl={row.iconUrl}
           plan={row.plan}
           email={row.identity}
+          maskNumber={row.maskNumber}
           // Only a plan or reported windows mean a subscription with a usage page.
           subscription={row.plan !== null || row.windows.length > 0}
           rank={rank}

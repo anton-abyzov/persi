@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  ORCHESTRATION_V2_WORKSPACE_BRANCH_MISSING_FAILURE_CODE,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -16,10 +17,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as EventSink from "./EventSink.ts";
+import * as IdAllocator from "./IdAllocator.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import type { ProviderAdapterV2Shape } from "./ProviderAdapter.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { makeProviderFailure } from "./ProviderFailure.ts";
+import { makeSettleRunBeforeStart } from "./settleRunBeforeStart.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -32,7 +37,7 @@ const adapter = {
   openSession: () => Effect.die("This deterministic fixture never opens a native process"),
 } as ProviderAdapterV2Shape;
 const databaseLayer = fixtureProjectDatabase(
-  ["prepared", "nonempty", "empty", "unqualified", "pinned"].map((name) =>
+  ["prepared", "nonempty", "empty", "unqualified", "pinned", "branch-missing"].map((name) =>
     ProjectId.make(`project:${name}`),
   ),
 );
@@ -262,4 +267,69 @@ it.effect("keeps the agent of a thread pinned to the folder it already runs in",
     assert.equal(after.providerSessions.length, 1);
     assert.deepEqual(yield* outbox, []);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("moves a thread whose branch was not found to the project folder", () =>
+  Effect.gen(function* () {
+    const worktreePath = "/repo/worktrees/repo/specweave-studio-0a1b2c3d";
+    const threadId = yield* setup("branch-missing", worktreePath);
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("launch:branch-missing"),
+      threadId,
+      messageId: MessageId.make("message:branch-missing"),
+      text: "Fixture only",
+      attachments: [],
+      modelSelection,
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    // The turn start settles the run the way it does when no repository has the branch.
+    const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+    const context = yield* projections.getTurnStartContext(threadId, run.id);
+    const settle = makeSettleRunBeforeStart({
+      eventSink: yield* EventSink.EventSinkV2,
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+    })({
+      projection: context,
+      run,
+      rootNode: context.nodes.find((node) => node.id === run.rootNodeId)!,
+      attempt: context.attempts.find((attempt) => attempt.id === run.activeAttemptId)!,
+    });
+    const now = yield* DateTime.now;
+    const settled = yield* settle({
+      signal: "workspace-branch-missing",
+      status: "failed",
+      now,
+      providerInstanceId: run.providerInstanceId,
+      itemProviderThreadId: run.providerThreadId!,
+      item: {
+        type: "error",
+        title: "Thread folder was deleted",
+        failure: makeProviderFailure({
+          class: "validation_error",
+          code: ORCHESTRATION_V2_WORKSPACE_BRANCH_MISSING_FAILURE_CODE,
+          retryable: false,
+          message: "Persi could not find the branch.",
+        }),
+      },
+    });
+    assert.isTrue(settled);
+    assert.equal((yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!.status, "failed");
+
+    // "Use the project folder": a compare-and-set on the folder the failure named.
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("use-project-folder:branch-missing"),
+      threadId,
+      worktreePath: null,
+      expectedWorktreePath: worktreePath,
+    });
+    const after = yield* orchestrator.getThreadProjection(threadId);
+    assert.isNull(after.thread.worktreePath);
+    assert.equal(after.thread.branch, "prepared");
+  }).pipe(Effect.provide(Layer.merge(layerTest, IdAllocator.layer))),
 );

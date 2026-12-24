@@ -1,6 +1,6 @@
 import { act, type ReactNode } from "react";
 import { create, type ReactTestInstance } from "react-test-renderer";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -41,9 +41,13 @@ vi.mock("../ui/menu", () => {
     Menu: Pass,
     MenuGroup: Pass,
     MenuGroupLabel: Pass,
+    MenuHint: Pass,
     MenuPopup: Pass,
     MenuSeparator: () => null,
     MenuShortcut: Pass,
+    MenuSub: Pass,
+    MenuSubPopup: Pass,
+    MenuSubTrigger: Pass,
     MenuTrigger: () => null,
     MenuItem: ({ children, onClick }: { children?: ReactNode; onClick?: () => void }) => (
       <button type="button" onClick={onClick}>
@@ -62,7 +66,9 @@ vi.mock("../ui/tooltip", () => {
   return { Tooltip: Pass, TooltipPopup: () => null, TooltipTrigger: Pass };
 });
 
+import type { AccountSwitcherState } from "../../cloud/accountSwitcher";
 import { AccountMenu, AccountMenuView } from "./AccountMenu";
+import type { AccountMenuSwitcher } from "./AccountSwitcherMenu";
 
 function textOf(node: ReactTestInstance | string): string {
   return typeof node === "string" ? node : node.children.map(textOf).join("");
@@ -74,11 +80,13 @@ async function mount(element: React.ReactElement) {
   });
   return renderer!;
 }
-const items = (renderer: ReturnType<typeof create>) =>
-  renderer.root.findAllByType("button").map((button) => textOf(button));
 const item = (renderer: ReturnType<typeof create>, label: string) =>
   renderer.root.findAllByType("button").find((button) => textOf(button) === label)!;
 
+// The add dialog loads on first open; loaded once here, it opens within the click's act().
+beforeAll(async () => {
+  await import("../settings/AddDeviceDialog");
+});
 beforeEach(() => {
   state.navigate.mockReset();
   state.setOpenMobile.mockReset();
@@ -86,31 +94,11 @@ beforeEach(() => {
 });
 
 describe("the account menu's way to add a device or a machine", () => {
-  it("has one entry, named for both, and no code dialog of its own", async () => {
-    const onAddDevice = vi.fn();
-    const renderer = await mount(
-      <AccountMenuView
-        compact={false}
-        machine="M4"
-        connect={null}
-        usageShortcut={null}
-        pullRequestsSupported={false}
-        onNavigate={vi.fn()}
-        onOpenPullRequests={vi.fn()}
-        onAddDevice={onAddDevice}
-      />,
-    );
-    expect(items(renderer)).toContain("Add a device or machine");
-    expect(items(renderer)).not.toContain("Add a device with a code");
-    expect(items(renderer)).toContain("Machines and connections");
-    await act(async () => item(renderer, "Add a device or machine").props.onClick());
-    expect(onAddDevice).toHaveBeenCalledOnce();
-  });
-
   it("opens the add dialog in place instead of jumping to Settings > Machines", async () => {
     const renderer = await mount(<AccountMenu compact={false} connect={null} />);
     const dialog = () => renderer.root.find((node) => node.props["data-add-device"] === true);
-    expect(dialog().props.open).toBe(false);
+    // Its code loads on the first open, so nothing is mounted before it.
+    expect(renderer.root.findAll((node) => node.props["data-add-device"] === true)).toHaveLength(0);
     await act(async () => item(renderer, "Add a device or machine").props.onClick());
     expect(dialog().props.open).toBe(true);
     expect(dialog().props["data-environment"]).toBe("env-here");
@@ -120,6 +108,7 @@ describe("the account menu's way to add a device or a machine", () => {
 
   it("sends a fallback to its place in Settings > Machines", async () => {
     const renderer = await mount(<AccountMenu compact={false} connect={null} />);
+    await act(async () => item(renderer, "Add a device or machine").props.onClick());
     const dialog = renderer.root.find((node) => node.props["data-add-device"] === true);
     await act(async () => dialog.props.onClose());
     expect(state.navigate).toHaveBeenCalledExactlyOnceWith({
@@ -127,12 +116,114 @@ describe("the account menu's way to add a device or a machine", () => {
       hash: "phone-connect",
     });
   });
+});
 
-  it("closes the phone sidebar before it opens the dialog", async () => {
-    state.isMobile = true;
-    const renderer = await mount(<AccountMenu compact={false} connect={null} />);
-    await act(async () => item(renderer, "Add a device or machine").props.onClick());
-    expect(state.setOpenMobile).toHaveBeenCalledExactlyOnceWith(false);
-    expect(state.navigate).not.toHaveBeenCalled();
+describe("the account rows on top of the menu (2005)", () => {
+  const accounts: AccountSwitcherState["accounts"] = [
+    {
+      id: "main",
+      name: "Work",
+      email: "work@example.com",
+      imageUrl: null,
+      signedIn: true,
+      current: true,
+    },
+    {
+      id: "a1",
+      name: "Personal",
+      email: "me@example.com",
+      imageUrl: null,
+      signedIn: false,
+      current: false,
+    },
+    {
+      id: "a2",
+      name: null,
+      email: "side@example.com",
+      imageUrl: null,
+      signedIn: true,
+      current: false,
+    },
+  ];
+  function switcher(state: Partial<AccountSwitcherState> = {}): AccountMenuSwitcher {
+    return {
+      state: {
+        accounts,
+        canAdd: true,
+        adding: false,
+        returnTo: null,
+        switchSignsIn: false,
+        ...state,
+      },
+      shortcuts: ["⌥⌘1", "⌥⌘2", "⌥⌘3"],
+      onSwitch: vi.fn(),
+      onAdd: vi.fn(),
+      onRemove: vi.fn(),
+      onSignOutAll: vi.fn(),
+    };
+  }
+  const view = (menuSwitcher: AccountMenuSwitcher, signedIn = true) => (
+    <AccountMenuView
+      compact={false}
+      machine="M4"
+      connect={{
+        account: signedIn
+          ? { status: "signedIn", name: "Work", email: "work@example.com" }
+          : { status: "signedOut", linked: false },
+        onSignIn: () => {},
+        onManage: null,
+        onSignOut: () => {},
+      }}
+      usageShortcut={null}
+      pullRequestsSupported={false}
+      onNavigate={() => {}}
+      onOpenPullRequests={() => {}}
+      onAddDevice={() => {}}
+      switcher={menuSwitcher}
+    />
+  );
+  const row = (renderer: ReturnType<typeof create>, id: string) =>
+    renderer.root.find((node) => node.props["data-account-row"] === id);
+
+  it("lists each account with its state and switches with one click", async () => {
+    const menu = switcher();
+    const renderer = await mount(view(menu));
+    expect(textOf(row(renderer, "main"))).toContain("Work");
+    expect(row(renderer, "main").props["aria-current"]).toBe("true");
+    expect(textOf(row(renderer, "a1"))).toContain("Needs sign-in");
+    expect(textOf(row(renderer, "a2"))).toContain("side@example.com");
+    expect(textOf(row(renderer, "a2"))).not.toContain("Needs sign-in");
+    expect(textOf(row(renderer, "a2"))).toContain("⌥⌘3");
+
+    await act(async () => row(renderer, "a2").props.onClick());
+    expect(menu.onSwitch).toHaveBeenCalledExactlyOnceWith("a2");
+    expect(row(renderer, "main").props.onClick).toBeUndefined();
+    await act(async () => item(renderer, "Add account").props.onClick());
+    expect(menu.onAdd).toHaveBeenCalledOnce();
+    await act(async () => item(renderer, "Sign out of all accounts").props.onClick());
+    expect(menu.onSignOutAll).toHaveBeenCalledOnce();
+  });
+
+  it("still offers Remove an account and Sign out of all accounts when this one is signed out", async () => {
+    const menu = switcher({ canAdd: false, switchSignsIn: true });
+    const renderer = await mount(view(menu, false));
+    expect(textOf(renderer.root)).toContain("Up to five accounts. Remove one to add another.");
+    expect(textOf(renderer.root)).toContain("Remove an account");
+    // The last "Personal" button is the one in the Remove an account list.
+    const remove = renderer.root
+      .findAllByType("button")
+      .filter((button) => textOf(button).endsWith("Personal"))
+      .at(-1)!;
+    await act(async () => remove.props.onClick());
+    expect(menu.onRemove).toHaveBeenCalledWith(expect.objectContaining({ id: "a1" }));
+    await act(async () => item(renderer, "Sign out of all accounts").props.onClick());
+    expect(menu.onSignOutAll).toHaveBeenCalledOnce();
+  });
+
+  it("says why Add account is gone at five, and a browser never says Needs sign-in", async () => {
+    const renderer = await mount(view(switcher({ canAdd: false, switchSignsIn: true })));
+    expect(textOf(renderer.root)).toContain("Up to five accounts. Remove one to add another.");
+    expect(textOf(renderer.root)).not.toContain("Add account");
+    expect(textOf(renderer.root)).not.toContain("Needs sign-in");
   });
 });

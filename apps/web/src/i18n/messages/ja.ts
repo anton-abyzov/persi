@@ -2,13 +2,89 @@ import type { Messages } from "./en";
 
 /** Japanese. "スレッド" for thread, "プロバイダー" for provider, "フォールバック" for fallback. */
 export const ja: Messages = {
+  "Check that Persi opens at sign-in.": "サインイン時に Persi が開くことを確認してください。",
+  "Keep the lid open if this Mac has one.": "ノート型 Mac の場合は蓋を開けたままにしてください。",
+  "Check whether macOS logs you out after inactivity.":
+    "操作しない状態が続くと macOS からログアウトされるか確認してください。",
+  "Caps Lock is on at {machine}.": "{machine} で Caps Lock がオンになっています。",
+  "Someone at {machine} must unlock it and allow this device to view the screen.":
+    "{machine} の前にいる人がロックを解除し、このデバイスからの画面の表示を許可する必要があります。",
+  "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
+    "このデバイスからの {machine} の操作期限が切れました。{machine} でロックを解除し、ここから操作をリクエストして、現地で「ロック解除を許可」にチェックを入れ「常に許可」を選んでください。",
+  "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":
+    "現地で {machine} のロックを解除し、画面共有の設定でこのデバイスの「ロック解除を許可」をオンにしてください。",
+  "Someone at {machine} must unlock it and verify this device’s link.":
+    "現地で {machine} のロックを解除し、このデバイスとのリンクを確認してください。",
+  "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.":
+    "Persi デスクトップアプリを使用してください。現地で {machine} のロックを解除し、このデバイスを承認する必要があります。",
+  "Someone at {machine} must unlock it and check this device in Settings > Machines > Screen sharing.":
+    "現地で {machine} のロックを解除し、「設定 > マシン > 画面共有」でこのデバイスを確認してください。",
+  "Someone at {machine} must unlock it and approve control.":
+    "現地で {machine} のロックを解除し、操作を承認してください。",
+  "Someone must unlock this screen at {machine}.":
+    "この画面は {machine} で直接ロックを解除する必要があります。",
+  "Wait for {machine} to lock again, then retry.":
+    "{machine} が再びロックされてからもう一度お試しください。",
+  "Someone at {machine} must check the control helper.":
+    "現地で {machine} の操作用ヘルパーを確認してください。",
+  "Control of {machine} is busy. Try again shortly.":
+    "{machine} の操作機能は使用中です。しばらくしてからもう一度お試しください。",
+  "Someone at {machine} must restore write access to the screen sharing file.":
+    "現地で {machine} の画面共有ファイルへの書き込み権限を復元してください。",
+  "Reconnect in the Persi desktop app to request lock-screen access to {machine}.":
+    "Persi デスクトップアプリで再接続し、{machine} のロック画面へのアクセスをリクエストしてください。",
+  "Remote unlock of {machine} works until {date}":
+    "{machine} のリモートロック解除は {date} まで可能です",
+  "Less than 7 days left.": "残り 7 日未満です。",
+  "Keep screen sharing on and Persi connected.":
+    "画面共有をオンにし、Persi の接続を維持してください。",
+  "Check that sharing settings can be read and saved.":
+    "共有設定の読み込みと保存ができるか確認してください。",
+  "Allow Screen Recording for Persi.": "Persi に画面収録を許可してください。",
+  "Allow Persi in {permission}.": "「{permission}」で Persi を許可してください。",
+  "Check lock screen support in the installed app.":
+    "インストール済みアプリがロック画面に対応しているか確認してください。",
+  "Verify the link to {device}.": "{device} とのリンクを確認してください。",
+  "Always allow viewing from {device}.": "{device} からの表示を常に許可してください。",
+  "Always allow control from {device}.": "{device} からの操作を常に許可してください。",
+  "Turn on Can unlock for {device}.": "{device} の「ロック解除を許可」をオンにしてください。",
+  "Lock this Mac and test unlocking from {device}.":
+    "この Mac をロックし、{device} からロック解除できるか試してください。",
+  "Check for Persi app updates.": "Persi アプリの更新を確認してください。",
+  "Check for Persi service updates.": "Persi サービスの更新を確認してください。",
+  "Keep this Mac plugged in.": "この Mac を電源に接続したままにしてください。",
+  "Prevent automatic sleep on AC power.": "電源接続時の自動スリープを防いでください。",
+  "Plan for local sign-in after a FileVault restart.":
+    "FileVault 有効時の再起動後は現地でログインする準備をしてください。",
+  "Check when macOS updates can restart this Mac.":
+    "macOS の更新でこの Mac が再起動するタイミングを確認してください。",
+  "Require a password immediately after locking.": "ロック直後にパスワードを要求してください。",
+  "Up to date": "最新",
+  Held: "保留中",
+  Failed: "失敗",
+  "Waiting for quiet": "アイドル状態を待機中",
+  Unknown: "不明",
+  Pass: "正常",
+  Review: "要確認",
+  "Ready while away": "外出前の確認",
+  "Remote unlock from {device} works until {date}":
+    "{device} からのリモートロック解除の期限は {date} です",
+  "On this Mac: {step}": "この Mac で：{step}",
+  "Since {date}": "{date} から",
+  "Last unlocked {date}": "最終ロック解除：{date}",
+  "Until {date}": "{date} まで",
+  "Allowing control with this box unchecked removes any previous permission to unlock this Mac.":
+    "この項目をオフにして操作を許可すると、このMacのロック解除に関する以前の許可が取り消されます。",
+  "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
+    "Persiはロック解除の許可を保存できませんでした。画面共有の設定でこのデバイスを確認してください。",
+  "Last checked {date}": "最終確認 {date}",
   "common.sentenceSpace": "",
   "settings.language.title": "言語",
   "settings.language.description":
-    "このデバイスでの SpecWithCode の表示言語です。一部の画面はまだ英語です。",
+    "このデバイスでの Persi の表示言語です。一部の画面はまだ英語です。",
   "settings.language.system": "システム（{language}）",
 
-  "wizard.title": "SpecWithCode をセットアップ",
+  "wizard.title": "Persi をセットアップ",
   "wizard.stage.connect": "コンピューター",
   "wizard.stage.agents": "エージェント",
   "wizard.stage.access": "アクセス",
@@ -34,7 +110,7 @@ export const ja: Messages = {
   "wizard.connection.connecting": "接続中…",
   "wizard.connection.addComputer": "コンピューターを追加",
   "wizard.connection.telemetry":
-    "利用状況のテレメトリーは既定でオフです。サーバーの環境でオンにしない限り、SpecWithCode は製品の利用データを送信しません。",
+    "利用状況のテレメトリーは既定でオフです。サーバーの環境でオンにしない限り、Persi は製品の利用データを送信しません。",
   "wizard.connect.loadingSignIn": "サインインを読み込み中…",
   "wizard.connect.signIn": "サインイン",
   "wizard.connect.loadingComputers": "コンピューターを読み込み中…",
@@ -42,7 +118,7 @@ export const ja: Messages = {
   "wizard.connect.runThis":
     "接続したい各コンピューターでこれを実行してください。Tailscale やポート転送なしで、ほかのデバイスからそのコンピューターに届くようになります。",
   "wizard.connect.keepRunning":
-    "SpecWithCode を起動したままにして、上でセットアップするコンピューターを選んでください。",
+    "Persi を起動したままにして、上でセットアップするコンピューターを選んでください。",
 
   "wizard.pairing.failed": "ペアリングに失敗しました。",
   "wizard.pairing.label": "ペアリングリンク",
@@ -51,7 +127,7 @@ export const ja: Messages = {
   "wizard.pairing.pair": "ペアリング",
   "wizard.pairing.runThis": "コードがあるコンピューターでこれを実行してください。",
   "wizard.pairing.startFirst":
-    "先に SpecWithCode を起動するか、{serve} を実行してください。tailnet を使うには {tailscale} を付けます。",
+    "先に Persi を起動するか、{serve} を実行してください。tailnet を使うには {tailscale} を付けます。",
 
   "wizard.agents.title": "エージェントを接続",
   "wizard.agents.description":
@@ -115,7 +191,7 @@ export const ja: Messages = {
   "wizard.access.keepSupervised": "監督付きのままにする",
   "wizard.access.keepCurrent": "現在のアクセスのままにする",
   "wizard.access.saving": "保存中…",
-  "wizard.access.askedOnce": "一度だけ確認します。設定 > 一般 で変更できます。",
+  "wizard.access.askedOnce": "一度だけ確認します。設定 > プロジェクト > スレッド で変更できます。",
   "wizard.access.saveFailed":
     "フルアクセスを保存できませんでした。接続を確認して、もう一度お試しください。",
   "wizard.access.calloutTitle": "おすすめ：フルアクセス",
@@ -129,17 +205,18 @@ export const ja: Messages = {
   "wizard.access.close": "閉じる",
   "wizard.access.onTitle": "フルアクセスがオンです",
   "wizard.access.onDescription":
-    "このチャットと新しいチャットに適用されます。メッセージ欄または 設定 > 一般 で変更できます。",
+    "このチャットと新しいチャットに適用されます。メッセージ欄または 設定 > プロジェクト > スレッド で変更できます。",
   "wizard.access.undo": "元に戻す",
-  "wizard.access.undoFailed": "元に戻せませんでした。設定 > 一般 で変更してください。",
+  "wizard.access.undoFailed":
+    "元に戻せませんでした。設定 > プロジェクト > スレッド で変更してください。",
 
   "update.downloadFailed": "アップデートをダウンロードできませんでした",
   "update.startFailed": "アップデートのダウンロードを開始できませんでした",
   "update.unexpected": "予期しないエラーが発生しました。",
   "update.downloaded": "アップデートをダウンロードしました",
-  "update.quitReopen": "SpecWithCode を終了して開き直すとインストールされます。",
-  "update.productVersion": "SpecWithCode {version}",
-  "update.productNewer": "新しい SpecWithCode",
+  "update.quitReopen": "Persi を終了して開き直すとインストールされます。",
+  "update.productVersion": "Persi {version}",
+  "update.productNewer": "新しい Persi",
   "update.available": "{product} が利用できます。セットアップの前に更新してください。",
   "update.downloading": "アップデートをダウンロード中…",
   "update.downloadingPercent": "アップデートをダウンロード中（{percent}%）…",
@@ -169,12 +246,14 @@ export const ja: Messages = {
   "limit.sentenceJoin": "。",
   "limit.reset.unavailable": "リセット時刻は不明です",
   "limit.reset.in": "{duration}後にリセット（{clock}）",
+  "limit.reset.monthlyEstimate": "月間上限のリセット予定日時は{clock}です",
   "limit.reset.at": "{clock} にリセット",
   "limit.next.waiting": "リセットが近いため、このスレッドは切り替えずに待機し、ここで再開します。",
   "limit.next.resumingNow": "上限がリセットされたので、ここで再開します。",
-  "limit.next.continuesAtReset": "このスレッドはリセット時に自動で続行します。",
+  "limit.next.continuesAtReset":
+    "このスレッドはリセット時に自動で続行します。制限が早く解除されれば、その時点で続行します。",
   "limit.next.continuingNow": "上限がリセットされたので続行します。",
-  "limit.next.byRule": "プロジェクトのルールにより {label} で続行します。",
+  "limit.next.byRule": "利用可能な場合は、プロジェクトで {label} を試します。",
   "limit.title.credits": "API クレジットを使い切りました",
   "limit.title.included": "プランに含まれる使用量の上限に達しました",
   "limit.title.usage": "使用量の上限に達しました",
@@ -185,7 +264,7 @@ export const ja: Messages = {
   "limit.error.recovery": "上限からの復帰設定を変更できませんでした。",
   "limit.error.project": "プロジェクトの設定を変更できませんでした。",
   "limit.auto.savedHint":
-    "このスレッドに保存しました。再起動後も、SpecWithCode が止まったターンを自動で続行します。",
+    "このスレッドに保存しました。再起動後も、Persi が止まったターンを自動で続行します。",
   "limit.auto.whenUsage": "使用量が戻ったら自動で続行",
   "limit.auto.whenReset": "上限がリセットされたら自動で続行",
   "limit.saving": "保存中...",
@@ -193,9 +272,9 @@ export const ja: Messages = {
   "limit.project.hint": "すでに上限で待機しているこのプロジェクトのスレッドも続行します。",
   "limit.project.label": "上限のリセット時にこのプロジェクトのスレッドを自動で続行",
   "limit.noReset.withHandoffs":
-    "プロバイダーがこの上限のリセット時刻を示していないため、スレッドは自動で続行できません。今すぐ別のモデルかマシンに切り替えるか、リセット後にメッセージを送ってください。",
+    "プロバイダーがこの上限のリセット時刻を示していません。自動続行がオンなら、スレッドは自動で数回再試行し、アカウントに再度サインインするとすぐに再試行します。今すぐ別のモデルかマシンに切り替えるか、リセット後にメッセージを送ってください。",
   "limit.noReset":
-    "プロバイダーがこの上限のリセット時刻を示していないため、スレッドは自動で続行できません。リセット後にメッセージを送ってください。",
+    "プロバイダーがこの上限のリセット時刻を示していません。自動続行がオンなら、スレッドは自動で数回再試行し、アカウントに再度サインインするとすぐに再試行します。リセット後にメッセージを送ってください。",
   "limit.orElsewhere": "または今すぐ別のモデルかマシンに切り替え：",
   "limit.insteadOfWaiting": "待たずに別のモデルかマシンに切り替え：",
   "limit.fallback.hint":
@@ -204,6 +283,7 @@ export const ja: Messages = {
   "limit.otherModelsAria": "ほかのフォールバックモデル",
   "limit.otherModels": "ほかのモデル",
   "limit.chooseModel": "モデルを選択",
+  "limit.chooseAnyModel": "任意のモデルを選択…",
   "limit.device.hint":
     "この会話の要約を添えて {label}（{model}）でスレッドを開始します。このデバイスからプッシュしていない変更は引き継がれません。",
   "limit.device.fresh": "{label} で新しく始める（要約のみ）",
@@ -223,7 +303,7 @@ export const ja: Messages = {
     "通常の使用が許可されているか確認できませんでした。スレッドは停止したままです。",
   "limit.approaching.title": "{provider} の使用量は残り {percent}% です",
   "limit.approaching.question":
-    "上限でターンが止まる前に、このスレッドを {label} に切り替えますか？",
+    "{provider} が拒否するまでターンはそのまま続きます。その後はリセット後に同じモデルで続けるか、今 {label} に切り替えられます。",
   "limit.approaching.switch": "{label} に切り替える",
   "limit.approaching.notNow": "今はしない",
   "limit.preswitch.blocked":
@@ -280,7 +360,7 @@ export const ja: Messages = {
   "fallback.showOlder": { other: "古いバージョンを {count} 件表示" },
   "fallback.noProviders": "このマシンにはまだプロバイダーがありません。",
   "fallback.footnote":
-    "除外したモデルは、どのプロバイダーでも自動切り替えの対象になりません。自分で選ぶことはできます。新しいモデルは除外するまで許可されます。ここに表示されるアクセスは SpecWithCode から見える範囲だけです。GitHub Actions の利用時間、X のサブスクリプション、スタートアップ向けクレジットは、これらのプロバイダーにそれでサインインしていない限りモデルへのアクセスにはなりません。",
+    "除外したモデルは、どのプロバイダーでも自動切り替えの対象になりません。自分で選ぶことはできます。新しいモデルは除外するまで許可されます。ここに表示されるアクセスは Persi から見える範囲だけです。GitHub Actions の利用時間、X のサブスクリプション、スタートアップ向けクレジットは、これらのプロバイダーにそれでサインインしていない限りモデルへのアクセスにはなりません。",
   "fallback.summary.models": { other: "{count} 個のモデル" },
   "fallback.summary.ready": "{count} 個が利用可能",
   "fallback.summary.excluded": "{count} 個を除外",
@@ -308,7 +388,7 @@ export const ja: Messages = {
     "空にすると代わりにモデルのティアに従います。ここにリストがあると、上限時にはティアより優先されます。",
   "limitSettings.order.descriptionWaits": "どれにも余裕がないとき、スレッドは待機します。",
   "limitSettings.order.descriptionAny":
-    "これらの後、SpecWithCode は準備のできたほかのプロバイダーを試します。",
+    "これらの後、Persi は準備のできたほかのプロバイダーを試します。",
   "limitSettings.order.statusTiers": "モデルのティアを使用",
   "limitSettings.order.statusAny": "準備のできた任意のプロバイダー",
   "limitSettings.order.addModel": "モデルを追加",
@@ -343,7 +423,7 @@ export const ja: Messages = {
     "ターンが上限で止まり、最新の使用量の取得でアカウントが上限にあると確認できた場合、アカウントに蓄積されたリセット（Claude と Codex が付与）を 1 つ使い、フォールバックの前に同じプロバイダーで続行します。上限ウィンドウごとに最大 1 回で、上限をシミュレートしている間は使いません。",
   "limitSettings.spend.title": "まず Codex クレジットを使う",
   "limitSettings.spend.description":
-    "Codex のターンがプランの上限で止まり、アカウントに有料クレジットがある場合、フォールバックの前にそのターンをクレジットで続行します。SpecWithCode がクレジットを購入したり、自動チャージを変更したりすることはありません。",
+    "Codex のターンがプランの上限で止まり、アカウントに有料クレジットがある場合、フォールバックの前にそのターンをクレジットで続行します。Persi がクレジットを購入したり、自動チャージを変更したりすることはありません。",
   "limitSettings.api.title": "まず API クレジットを使う",
   "limitSettings.api.description":
     "Claude サブスクリプションのターンが上限で止まり、新しい使用量の取得でそれが確認された場合、フォールバックの前に、Anthropic API クレジットで課金される Claude インスタンス（独自の API キーまたは Claude Console のサインイン）で同じモデルのままそのターンを続行します。API アカウントが複数ある場合、クレジット不足で拒否されたターンは次のアカウントに移ります。上限がリセットされるか、この設定をオフにすると、スレッドはすぐにサブスクリプションに戻ります。上限をシミュレートしている間は使いません。これがオフでも、上限バナーには各アカウントがボタンとして表示されます。",
@@ -367,9 +447,9 @@ export const ja: Messages = {
   "limitSettings.spend.confirm": "クレジットを使う",
   "limitSettings.api.confirmTitle": "Claude API クレジットを自動で使いますか？",
   "limitSettings.api.confirmProject":
-    "このプロジェクトで、確認された Claude サブスクリプションの上限で止まったターンは、確認なしで Claude API キーのインスタンスで続行します。クレジットがなくなった場合は次の API アカウントに移り、スレッドは上限がリセットされるまでそこに留まります。そこで実行するすべてのターンと、そこから始めるスレッドは、キーの API 組織に API 料金で課金されます。SpecWithCode はその残高を読み取ったり上限を設けたりできません。Claude Console で支出上限を設定してください。",
+    "このプロジェクトで、確認された Claude サブスクリプションの上限で止まったターンは、確認なしで Claude API キーのインスタンスで続行します。クレジットがなくなった場合は次の API アカウントに移り、スレッドは上限がリセットされるまでそこに留まります。そこで実行するすべてのターンと、そこから始めるスレッドは、キーの API 組織に API 料金で課金されます。Persi はその残高を読み取ったり上限を設けたりできません。Claude Console で支出上限を設定してください。",
   "limitSettings.api.confirmGlobal":
-    "これを上書きしていないすべてのプロジェクトで、確認された Claude サブスクリプションの上限で止まったターンは、確認なしで Claude API キーのインスタンスで続行します。クレジットがなくなった場合は次の API アカウントに移り、スレッドは上限がリセットされるまでそこに留まります。そこで実行するすべてのターンと、そこから始めるスレッドは、キーの API 組織に API 料金で課金されます。SpecWithCode はその残高を読み取ったり上限を設けたりできません。Claude Console で支出上限を設定してください。",
+    "これを上書きしていないすべてのプロジェクトで、確認された Claude サブスクリプションの上限で止まったターンは、確認なしで Claude API キーのインスタンスで続行します。クレジットがなくなった場合は次の API アカウントに移り、スレッドは上限がリセットされるまでそこに留まります。そこで実行するすべてのターンと、そこから始めるスレッドは、キーの API 組織に API 料金で課金されます。Persi はその残高を読み取ったり上限を設けたりできません。Claude Console で支出上限を設定してください。",
   "limitSettings.api.confirm": "API クレジットを使う",
   "providerModels.count": { other: "{count} 個のモデル" },
   "providerModels.favorites": { other: "お気に入り {count} 個" },

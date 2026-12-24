@@ -15,8 +15,12 @@ export interface ModelPickerEffort {
   /** Why the effort can't change here, as when the prompt asks for ultrathink. */
   readonly locked: string | null;
   readonly select: (id: string) => void;
-  /** The model's Fast mode, when it has one. */
-  readonly fast: { readonly on: boolean; readonly toggle: () => void } | null;
+  /** The model's Fast mode, when it has one; `description` names its cost. */
+  readonly fast: {
+    readonly on: boolean;
+    readonly toggle: () => void;
+    readonly description?: string;
+  } | null;
 }
 
 /** The effort next to `value` in the strip's order, or null at an end. */
@@ -48,7 +52,7 @@ export const ModelPickerEffortStrip = memo(function ModelPickerEffortStrip(props
   if (effort.options.length === 0 && !effort.fast) return null;
   return (
     <div
-      className="flex shrink-0 items-center gap-2 border-t border-border/70 px-2 py-1.5"
+      className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/70 px-2 py-1.5"
       data-model-picker-effort=""
     >
       {effort.options.length > 0 ? (
@@ -101,6 +105,7 @@ export const ModelPickerEffortStrip = memo(function ModelPickerEffortStrip(props
           role="switch"
           aria-checked={effort.fast.on}
           data-model-picker-fast=""
+          aria-description={effort.fast.description}
           onMouseDown={(event) => event.preventDefault()}
           onClick={effort.fast.toggle}
           className="sws-picker-segment inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 text-xs"
@@ -108,6 +113,14 @@ export const ModelPickerEffortStrip = memo(function ModelPickerEffortStrip(props
           <ZapIcon className={cn("size-3.5", effort.fast.on && "fill-current")} aria-hidden />
           {tx("Fast")}
         </button>
+      ) : null}
+      {effort.fast?.description ? (
+        <p
+          className="basis-full text-2xs leading-snug text-muted-foreground"
+          data-model-picker-fast-cost=""
+        >
+          {tx("Fast")}: {effort.fast.description}
+        </p>
       ) : null}
     </div>
   );

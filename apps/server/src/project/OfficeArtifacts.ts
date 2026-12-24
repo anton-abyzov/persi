@@ -22,6 +22,7 @@ import {
   mergeSheetInput,
   parseSheetDocument,
   serializeSheetDocument,
+  NEW_FILE_REVISION,
   sheetContentRevision,
   sheetSlug,
   validateSheetDocument,
@@ -203,9 +204,10 @@ function resolveWindowsPowerShellCandidates(): readonly string[] {
 let cachedWindowsLockDir: string | null = null;
 
 /**
- * Return the single host-wide lock directory shared by all writers on this
- * machine, independent of `TMPDIR`, `HOME`, `ProgramData`, `PATH`, and OS user
- * profile. On Windows, resolves `FOLDERID_ProgramData` (`CommonApplicationData`)
+ * Return the lock directory shared by every writer of this OS user, independent
+ * of `TMPDIR`, `HOME`, `ProgramData` and `PATH`. On POSIX it is keyed by uid, so
+ * two people's instances on one computer never share or reach each other's
+ * locks. On Windows, resolves `FOLDERID_ProgramData` (`CommonApplicationData`)
  * from the OS shell API once per process and fails explicitly if unavailable.
  */
 function sheetLockDirectory(): string {
@@ -243,23 +245,58 @@ function sheetLockDirectory(): string {
       `Unable to resolve Windows shared lock directory: ${lastError === null ? "No verified Windows PowerShell executable was found." : lastError instanceof Error ? lastError.message : String(lastError)}`,
     );
   }
-  return "/tmp/specwithcode-sheet-locks";
+  return posixSheetLockDirectory(currentUid());
 }
 
 /**
- * Resolve the single host-wide SQLite lock database path for a normalized
- * sheet lock identity. Independent of `TMPDIR`, `HOME`, and OS user profile.
+ * The POSIX lock directory of one OS user. On Linux it lives in the user's
+ * runtime folder (`/run/user/<uid>`, which only that user can write) when it
+ * exists, found by path rather than `XDG_RUNTIME_DIR` so every process of the
+ * user agrees. Elsewhere it is a fixed name in the shared `/tmp`, where
+ * another user who creates it first is refused (and blocks sheet writes until
+ * an administrator removes it), which is why the runtime folder comes first.
+ */
+export function posixSheetLockDirectory(uid: number, runtimeRoot = "/run/user"): string {
+  if (uid >= 0) {
+    const runtimeDir = NodePath.join(runtimeRoot, String(uid));
+    try {
+      const stat = NodeFS.lstatSync(runtimeDir);
+      if (stat.isDirectory() && stat.uid === uid) {
+        return NodePath.join(runtimeDir, "specwithcode-sheet-locks");
+      }
+    } catch {
+      // No runtime folder: macOS, or Linux without a user manager.
+    }
+  }
+  return `/tmp/specwithcode-sheet-locks-${uid}`;
+}
+
+function currentUid(): number {
+  return typeof process.getuid === "function" ? process.getuid() : -1;
+}
+
+/**
+ * Resolve the SQLite lock database path for a normalized sheet lock identity.
+ * Independent of `TMPDIR` and `HOME`; per OS user on POSIX.
  */
 export function resolveSheetLockDbPath(lockIdentity: string): string {
   const lockHash = NodeCrypto.createHash("sha256").update(lockIdentity).digest("hex").slice(0, 32);
   return NodePath.join(sheetLockDirectory(), `${lockHash}.sqlite`);
 }
 
+function requireOwnedByCurrentUser(stat: NodeFS.Stats, what: string, path: string): void {
+  const uid = currentUid();
+  if (uid >= 0 && stat.uid !== uid) {
+    throw invalid(
+      `${what} ${path} belongs to another user (uid ${stat.uid}) and is not used. Remove it as that user or an administrator.`,
+    );
+  }
+}
+
 /**
- * Publish the host-wide lock directory with its final sticky `0o1777` mode
- * before it becomes visible at `lockDir` so even a first-writer crash under a
- * restrictive umask (`0077`) never strands an owner-only `0700` directory.
- * Existing POSIX directories are verified and repaired via a no-follow file
+ * Create the per-user lock directory at mode `0o700` in the shared `/tmp`. A
+ * directory at that path that another user made first is refused rather than
+ * used, and an existing one of this user's is tightened through a no-follow file
  * descriptor so pathname swaps cannot redirect `chmod`.
  */
 async function ensureLockDirectory(lockDir: string): Promise<void> {
@@ -273,93 +310,54 @@ async function ensureLockDirectory(lockDir: string): Promise<void> {
   }
 
   try {
-    const existingHandle = await NodeFSP.open(
+    await NodeFSP.mkdir(lockDir, { mode: 0o700 });
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") {
+      throw error;
+    }
+  }
+
+  let handle: NodeFSP.FileHandle;
+  try {
+    handle = await NodeFSP.open(
       lockDir,
       NodeFS.constants.O_RDONLY |
         NodeFS.constants.O_DIRECTORY |
         NodeFS.constants.O_NOFOLLOW |
         NodeFS.constants.O_NONBLOCK,
     );
-    try {
-      const existing = await existingHandle.stat();
-      if (!existing.isDirectory()) {
-        throw invalid(`Sheet lock directory ${lockDir} is not a real directory.`);
-      }
-      if ((existing.mode & 0o1777) !== 0o1777) {
-        try {
-          await existingHandle.chmod(0o1777);
-        } catch (chmodError: unknown) {
-          const refreshed = await existingHandle.stat();
-          if ((refreshed.mode & 0o1777) !== 0o1777) {
-            try {
-              await NodeFSP.access(
-                lockDir,
-                NodeFS.constants.R_OK | NodeFS.constants.W_OK | NodeFS.constants.X_OK,
-              );
-            } catch {
-              throw invalid(
-                `Sheet lock directory ${lockDir} has restrictive permissions (${(refreshed.mode & 0o7777).toString(8)}) and must be repaired by its owner: ${chmodError instanceof Error ? chmodError.message : String(chmodError)}`,
-              );
-            }
-          }
-        }
-      }
-      return;
-    } finally {
-      await existingHandle.close();
-    }
   } catch (error: unknown) {
     const code = (error as NodeJS.ErrnoException)?.code;
     if (code === "ENOTDIR" || code === "ELOOP") {
       throw invalid(`Sheet lock directory ${lockDir} is not a real directory.`);
     }
     if (code === "EACCES" || code === "EPERM") {
-      try {
-        await NodeFSP.access(
-          lockDir,
-          NodeFS.constants.R_OK | NodeFS.constants.W_OK | NodeFS.constants.X_OK,
-        );
-        return;
-      } catch {
-        throw invalid(
-          `Sheet lock directory ${lockDir} has restrictive permissions and must be repaired by its owner: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
+      throw invalid(
+        `Sheet lock directory ${lockDir} cannot be opened and is not used: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
-    if (code !== "ENOENT") {
-      throw error;
-    }
+    throw error;
   }
-
-  const stagingDir = NodePath.join(
-    NodePath.dirname(lockDir),
-    `.${NodePath.basename(lockDir)}.init.${process.pid}.${NodeCrypto.randomBytes(6).toString("hex")}`,
-  );
-  await NodeFSP.mkdir(stagingDir, { mode: 0o1777 });
   try {
-    await NodeFSP.chmod(stagingDir, 0o1777);
-    await NodeFSP.rename(stagingDir, lockDir);
-  } catch (error: unknown) {
-    await NodeFSP.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
-    const code = (error as NodeJS.ErrnoException)?.code;
-    if (code !== "EEXIST" && code !== "ENOTEMPTY" && code !== "EISDIR" && code !== "EACCES") {
-      throw error;
+    const existing = await handle.stat();
+    if (!existing.isDirectory()) {
+      throw invalid(`Sheet lock directory ${lockDir} is not a real directory.`);
     }
-  }
-
-  const published = await NodeFSP.lstat(lockDir);
-  if (published.isSymbolicLink() || !published.isDirectory()) {
-    throw invalid(`Sheet lock directory ${lockDir} is not a real directory.`);
+    requireOwnedByCurrentUser(existing, "Sheet lock directory", lockDir);
+    if ((existing.mode & 0o7777) !== 0o700) {
+      await handle.chmod(0o700);
+    }
+  } finally {
+    await handle.close();
   }
 }
 
 /**
- * Publish the SQLite lock DB with mode `0o666` before linking it at
+ * Publish the SQLite lock DB with mode `0o600` before linking it at
  * `lockDbPath` via POSIX `link()` (which fails with `EEXIST` rather than
- * replacing an existing lock inode). Under a restrictive umask (`0077`) and
- * first-writer crash, the canonical lock file is never visible with `0600`.
- * Existing POSIX files are verified and repaired via a no-follow file
- * descriptor so pathname swaps cannot redirect `chmod`.
+ * replacing an existing lock inode). Existing POSIX files are verified and
+ * tightened via a no-follow file descriptor so pathname swaps cannot redirect
+ * `chmod`.
  */
 async function ensureLockDbFile(lockDir: string, lockDbPath: string): Promise<void> {
   if (isWindowsHost()) {
@@ -386,21 +384,9 @@ async function ensureLockDbFile(lockDir: string, lockDbPath: string): Promise<vo
       if (!existing.isFile()) {
         throw invalid(`Sheet lock file ${lockDbPath} is not a regular file.`);
       }
-      if ((existing.mode & 0o666) !== 0o666) {
-        try {
-          await existingHandle.chmod(0o666);
-        } catch (chmodError: unknown) {
-          const refreshed = await existingHandle.stat();
-          if ((refreshed.mode & 0o666) !== 0o666) {
-            try {
-              await NodeFSP.access(lockDbPath, NodeFS.constants.R_OK | NodeFS.constants.W_OK);
-            } catch {
-              throw invalid(
-                `Sheet lock file ${lockDbPath} has restrictive permissions (${(refreshed.mode & 0o777).toString(8)}) and must be repaired by its owner: ${chmodError instanceof Error ? chmodError.message : String(chmodError)}`,
-              );
-            }
-          }
-        }
+      requireOwnedByCurrentUser(existing, "Sheet lock file", lockDbPath);
+      if ((existing.mode & 0o777) !== 0o600) {
+        await existingHandle.chmod(0o600);
       }
       return;
     } finally {
@@ -413,7 +399,7 @@ async function ensureLockDbFile(lockDir: string, lockDbPath: string): Promise<vo
     }
     if (code === "EACCES" || code === "EPERM") {
       throw invalid(
-        `Sheet lock file ${lockDbPath} has restrictive permissions and must be repaired by its owner: ${error instanceof Error ? error.message : String(error)}`,
+        `Sheet lock file ${lockDbPath} cannot be opened and is not used: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
     if (code !== "ENOENT") {
@@ -425,9 +411,9 @@ async function ensureLockDbFile(lockDir: string, lockDbPath: string): Promise<vo
     lockDir,
     `.init.${process.pid}.${NodeCrypto.randomBytes(6).toString("hex")}.sqlite`,
   );
-  const handle = await NodeFSP.open(stagingDb, "wx", 0o666);
+  const handle = await NodeFSP.open(stagingDb, "wx", 0o600);
   try {
-    await handle.chmod(0o666);
+    await handle.chmod(0o600);
     await handle.close();
     try {
       await NodeFSP.link(stagingDb, lockDbPath);
@@ -449,8 +435,8 @@ async function ensureLockDbFile(lockDir: string, lockDbPath: string): Promise<vo
 
 /**
  * Open an already-published POSIX lock database with SQLite URI `mode=rw`
- * (without `O_CREAT`) so Linux `fs.protected_regular` does not reject another
- * account opening a world-writable lock inside the sticky `/tmp` directory.
+ * (without `O_CREAT`), so SQLite never creates a file the checks above have not
+ * seen.
  */
 function toSqliteLockOpenTarget(lockDbPath: string): string {
   if (isWindowsHost()) {
@@ -465,9 +451,8 @@ function toSqliteLockOpenTarget(lockDbPath: string): string {
 
 /**
  * Acquire a crash-released kernel file lock (SQLite `BEGIN EXCLUSIVE`, backed
- * by POSIX `fcntl` / Windows `LockFileEx`) in a single host-wide lock
- * directory shared by every writer of the resolved sheet regardless of
- * `TMPDIR`, `HOME`, or OS user profile. Dead processes release locks
+ * by POSIX `fcntl` / Windows `LockFileEx`) in the lock directory shared by
+ * every writer of this OS user regardless of `TMPDIR` or `HOME`. Dead processes release locks
  * immediately without stale-file unlink races or workspace clutter.
  */
 async function withKernelSheetLock<T>(
@@ -572,12 +557,26 @@ export async function writeSheetArtifact(
   const lockIdentity = await resolveSheetLockIdentity(target);
   return oneWriteAtATime(lockIdentity, () =>
     withKernelSheetLock(lockIdentity, stem, async () => {
-      const before = await readFrom(realRoot, stem).catch((error: unknown) => {
-        // A broken file of that name is replaced by a plain write, never merged into.
-        if (options.merge === true || options.expectedRevision !== undefined) throw error;
-        return null;
-      });
-      if (options.expectedRevision !== undefined) {
+      const createOnly = options.expectedRevision === NEW_FILE_REVISION;
+      // A create-only write asks only whether the name is taken; a broken file there is
+      // taken too, and is never parsed or replaced.
+      if (
+        createOnly &&
+        (await NodeFSP.lstat(target).then(
+          () => true,
+          () => false,
+        ))
+      ) {
+        throw invalid(`Conflict: sheet ${stem} already exists. Re-read the sheet and retry.`);
+      }
+      const before = createOnly
+        ? null
+        : await readFrom(realRoot, stem).catch((error: unknown) => {
+            // A broken file of that name is replaced by a plain write, never merged into.
+            if (options.merge === true || options.expectedRevision !== undefined) throw error;
+            return null;
+          });
+      if (options.expectedRevision !== undefined && !createOnly) {
         if (before === null) {
           throw invalid(
             `Conflict: expected revision ${options.expectedRevision}, but sheet ${stem} does not exist yet.`,
@@ -623,11 +622,15 @@ export async function writeSheetArtifact(
         throw error;
       }
       await writer.close();
-      try {
-        await NodeFSP.rename(temporaryPath, target);
-      } catch (error) {
-        await NodeFSP.unlink(temporaryPath).catch(() => undefined);
-        throw error;
+      if (createOnly) {
+        await renameIfFree(temporaryPath, target, `sheet ${stem}`);
+      } else {
+        try {
+          await NodeFSP.rename(temporaryPath, target);
+        } catch (error) {
+          await NodeFSP.unlink(temporaryPath).catch(() => undefined);
+          throw error;
+        }
       }
       return {
         name: stem,
@@ -647,6 +650,32 @@ export async function writeSheetArtifact(
  * is provided by `WorkspaceFileSystem`, writes to that exact authorized path
  * instead of re-splitting `relativePath`.
  */
+/**
+ * Moves a fully written staging file onto `target` only while that name is free.
+ * Called under the Sheet writer lock, which every app writer of a Sheet takes, so
+ * no app write lands between the check and the rename; the file keeps one name,
+ * is never seen half written, and a refusal removes only the staging file.
+ */
+async function renameIfFree(stagingPath: string, target: string, label: string): Promise<void> {
+  // A name taken by anything, a dangling link included, is not free.
+  const present = await NodeFSP.lstat(target).then(
+    () => true,
+    async (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return false;
+      await NodeFSP.unlink(stagingPath).catch(() => undefined);
+      throw error;
+    },
+  );
+  if (present) {
+    await NodeFSP.unlink(stagingPath).catch(() => undefined);
+    throw invalid(`Conflict: ${label} already exists. Re-read it and retry.`);
+  }
+  await NodeFSP.rename(stagingPath, target).catch(async (error) => {
+    await NodeFSP.unlink(stagingPath).catch(() => undefined);
+    throw error;
+  });
+}
+
 export async function writeSheetFileCompareAndSet(
   workspaceRoot: string,
   relativePath: string,
@@ -657,12 +686,33 @@ export async function writeSheetFileCompareAndSet(
 ): Promise<void> {
   const realRoot = await NodeFSP.realpath(workspaceRoot);
   const normalizedRel = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+  const createOnly = expectedRevision === NEW_FILE_REVISION;
+  // A new file is placed by the name asked for, read the way this platform reads
+  // paths (a backslash is a separator only on Windows), never through a link that
+  // name may already be: the routing, the lock, the staging copy and the
+  // destination all come from this one path, checked to be inside the project.
+  const requested = createOnly ? NodePath.resolve(realRoot, relativePath) : null;
+  const requestedRel =
+    requested === null
+      ? null
+      : NodePath.relative(realRoot, requested).split(NodePath.sep).join("/");
+  if (
+    requestedRel !== null &&
+    (requestedRel.length === 0 ||
+      requestedRel === ".." ||
+      requestedRel.startsWith("../") ||
+      NodePath.isAbsolute(requestedRel))
+  ) {
+    throw invalid(`${normalizedRel} leads outside the project.`);
+  }
   const target =
-    checkedAbsolutePath !== undefined
-      ? checkedAbsolutePath
-      : NodePath.resolve(realRoot, ...normalizedRel.split("/"));
+    requested !== null
+      ? requested
+      : checkedAbsolutePath !== undefined
+        ? checkedAbsolutePath
+        : NodePath.resolve(realRoot, ...normalizedRel.split("/"));
 
-  if (checkedAbsolutePath === undefined) {
+  if (checkedAbsolutePath === undefined && requested === null) {
     const relCheck = NodePath.relative(realRoot, target);
     if (relCheck.startsWith("..") || NodePath.isAbsolute(relCheck)) {
       throw invalid(`${normalizedRel} leads outside the project.`);
@@ -704,11 +754,24 @@ export async function writeSheetFileCompareAndSet(
       // The new contents go to disk first and the revision is checked last, just
       // before the rename, so a write from outside the app has the shortest
       // possible window to land unseen.
-      const tempPath = `${target}.${NodeCrypto.randomUUID()}.tmp`;
-      const handle = await NodeFSP.open(
-        tempPath,
-        NodeFS.constants.O_CREAT | NodeFS.constants.O_EXCL | NodeFS.constants.O_WRONLY,
-      );
+      // A new file's staging copy is opened through the checked folder, so its
+      // contents never land outside the project if a folder is swapped meanwhile,
+      // and the file goes beside it under the name asked for.
+      const stagingRel = `${requestedRel ?? normalizedRel}.${NodeCrypto.randomUUID()}.tmp`;
+      const destination = target;
+      const tempPath = createOnly
+        ? NodePath.join(realRoot, ...stagingRel.split("/"))
+        : `${target}.${NodeCrypto.randomUUID()}.tmp`;
+      const handle = createOnly
+        ? await openInside(
+            realRoot,
+            stagingRel,
+            NodeFS.constants.O_CREAT | NodeFS.constants.O_EXCL | NodeFS.constants.O_WRONLY,
+          )
+        : await NodeFSP.open(
+            tempPath,
+            NodeFS.constants.O_CREAT | NodeFS.constants.O_EXCL | NodeFS.constants.O_WRONLY,
+          );
       try {
         await handle.writeFile(contents, "utf8");
         await handle.sync();
@@ -718,6 +781,10 @@ export async function writeSheetFileCompareAndSet(
         throw error;
       }
       await handle.close();
+      if (createOnly) {
+        await renameIfFree(tempPath, destination, normalizedRel);
+        return;
+      }
       if (requiredRevision !== undefined) {
         const currentContents = await NodeFSP.readFile(target, "utf8").catch(() => null);
         const conflict =
@@ -737,4 +804,102 @@ export async function writeSheetFileCompareAndSet(
       });
     }),
   );
+}
+
+/** The checks a loose-file save runs inside the lock: before staging, and again just before the rename. */
+export type ReplaceCheck = () => Promise<void>;
+
+/**
+ * Replaces an existing board outside every project (1728 D-14): under the same
+ * per-file lock project boards take, the new bytes go to a temporary file beside
+ * it (created exclusively, never through a link), are synced, and are renamed
+ * over it once `check` passes again and the revision on disk is still
+ * `expectedRevision`. A rename never writes through a link, and a crash or a
+ * full disk mid-save leaves the old board whole. `target` is a real path.
+ */
+export async function replaceFileCompareAndSet(input: {
+  readonly target: string;
+  readonly contents: string;
+  readonly expectedRevision: string;
+  readonly check: ReplaceCheck;
+  /** The largest file on disk this save compares itself with; a larger one is a conflict. */
+  readonly maxBytes?: number;
+}): Promise<void> {
+  const { target, contents, expectedRevision, check } = input;
+  if (expectedRevision === NEW_FILE_REVISION)
+    throw invalid("Conflict: this save may only replace a file that is there.");
+  const label = NodePath.basename(target);
+  // First, so a file or folder that is gone is reported by the caller's own rule.
+  await check();
+  // The same identity the project writer uses, without creating any folder.
+  const lockIdentity = NodePath.join(
+    await NodeFSP.realpath(NodePath.dirname(target)),
+    label,
+  ).toLowerCase();
+  await oneWriteAtATime(lockIdentity, () =>
+    withKernelSheetLock(lockIdentity, label, async () => {
+      await check();
+      // The saved file keeps the permissions the board had; until then only its owner reads it.
+      const mode = (await NodeFSP.lstat(target)).mode & 0o777;
+      const tempPath = `${target}.${NodeCrypto.randomUUID()}.tmp`;
+      const noFollow = NodeFS.constants.O_NOFOLLOW ?? 0;
+      const handle = await NodeFSP.open(
+        tempPath,
+        NodeFS.constants.O_CREAT | NodeFS.constants.O_EXCL | NodeFS.constants.O_WRONLY | noFollow,
+        0o600,
+      );
+      // Any failure before the rename, a late one from close included, removes the temp file.
+      try {
+        try {
+          await handle.writeFile(contents, "utf8");
+          await handle.chmod(mode);
+          await handle.sync();
+        } catch (error) {
+          await handle.close().catch(() => undefined);
+          throw error;
+        }
+        await handle.close();
+        await check();
+        const current = await readNoFollow(target, input.maxBytes);
+        if (current === null)
+          throw invalid(`Conflict: expected revision ${expectedRevision}, but ${label} is gone.`);
+        const revision = sheetContentRevision(current);
+        if (revision !== expectedRevision)
+          throw invalid(
+            `Conflict: ${label} changed on disk (expected ${expectedRevision}, current ${revision}).`,
+          );
+        await NodeFSP.rename(tempPath, target);
+      } catch (error) {
+        await NodeFSP.unlink(tempPath).catch(() => undefined);
+        throw error;
+      }
+    }),
+  );
+}
+
+/**
+ * A file's text read without following a link at its end; null when it is not there.
+ * Where the platform cannot refuse a link on open (Windows), the opened file must be the
+ * regular file `lstat` saw. A file over `maxBytes` is a conflict: nothing that large was read.
+ */
+async function readNoFollow(target: string, maxBytes?: number): Promise<string | null> {
+  const noFollow = NodeFS.constants.O_NOFOLLOW ?? 0;
+  const missing = (error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  };
+  const before = await NodeFSP.lstat(target).catch(missing);
+  if (before === null) return null;
+  const changed = () => invalid(`Conflict: ${NodePath.basename(target)} changed on disk.`);
+  if (!before.isFile()) throw changed();
+  const handle = await NodeFSP.open(target, NodeFS.constants.O_RDONLY | noFollow).catch(missing);
+  if (handle === null) return null;
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.ino !== before.ino || opened.dev !== before.dev) throw changed();
+    if (maxBytes !== undefined && opened.size > maxBytes) throw changed();
+    return await handle.readFile("utf8");
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
 }

@@ -157,6 +157,51 @@ describe("AgentProtectedPaths", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
+  it.effect("guards the other Persi accounts' homes, also one added later", () =>
+    Effect.gen(function* () {
+      const { fileSystem, path, config, paths } = yield* homeLayout;
+      const mainGuard = makeAgentPathGuard(fileSystem, path, paths);
+      const accountConfig = (id: string) => {
+        const baseDir = path.join(config.baseDir, "accounts", id);
+        const stateDir = path.join(baseDir, "userdata");
+        return { baseDir, stateDir, secretsDir: path.join(stateDir, "secrets") };
+      };
+      const b2 = accountConfig("b2");
+      const extraGuard = makeAgentPathGuard(
+        fileSystem,
+        path,
+        agentProtectedPathsForConfig(b2, path),
+      );
+      const c3 = accountConfig("c3");
+      yield* fileSystem.makeDirectory(c3.secretsDir, { recursive: true });
+      yield* fileSystem.makeDirectory(path.join(c3.stateDir, "logs"), { recursive: true });
+      const c3Secret = path.join(c3.secretsDir, "signing-key.bin");
+      const c3Cookies = path.join(c3.baseDir, "electron", "Cookies");
+      const c3Log = path.join(c3.stateDir, "logs", "server.log");
+      for (const guard of [mainGuard, extraGuard]) {
+        assert.isTrue(yield* guard.isProtected(c3Secret));
+        assert.isTrue(yield* guard.isProtected(c3Cookies));
+        assert.isFalse(yield* guard.isProtected(c3Log));
+      }
+      assert.isTrue(
+        yield* extraGuard.isProtected(path.join(config.secretsDir, "anthropic-api-key.bin")),
+      );
+      assert.isTrue(yield* extraGuard.isProtected(path.join(config.baseDir, "studio-fleet.json")));
+      assert.isFalse(
+        yield* extraGuard.isProtected(path.join(config.stateDir, "logs", "server.log")),
+      );
+      // Claude Code gets a rule for any account id, so a later home is refused too.
+      const deny = yield* claudeAgentSecretDenyForConfig({
+        fileSystem,
+        path,
+        config,
+        homeDir: undefined,
+      });
+      const anyAccount = path.join(config.baseDir, "accounts", "*", "userdata", "secrets");
+      assert.include(deny.rules, `Read(${claudeRulePath(anyAccount)}/**)`);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
   it.effect("builds Claude deny rules from the configured paths", () =>
     Effect.gen(function* () {
       const { fileSystem, path, config } = yield* homeLayout;

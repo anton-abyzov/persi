@@ -3,10 +3,17 @@ import {
   AuthRelayWriteScope,
   resolveEnvironmentMachineKind,
   type EnvironmentId,
+  type OrchestratorMcpMachineHardware,
+  type OrchestratorMcpMachineLoad,
 } from "@specweave-studio/contracts";
 import { CheckIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
+import {
+  LINKED_TO_ANOTHER_ACCOUNT_LEAD,
+  SHARE_A_COMPUTER_GUIDE_LABEL,
+  type LinkedToAnotherAccountChoice,
+} from "../../cloud/cloudLinkAccount";
 import { useManagedRelayPhones } from "../../cloud/managedRelayState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { useCloudLinkController } from "../../cloud/useCloudLinkController";
@@ -14,6 +21,7 @@ import { useRememberConnectChoice } from "../../cloud/useRememberConnectChoice";
 import { useClientSettings, useUpdateClientSettings } from "../../hooks/useSettings";
 import { useTx } from "../../i18n";
 import { cn } from "../../lib/utils";
+import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { useEnvironment } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
 import { suggestMachineNickname } from "@specweave-studio/shared/machineNicknames";
@@ -30,9 +38,13 @@ import { useTeamRules } from "../../teamRules/useTeamRules";
 import { resolveServerConfigVersionMismatch } from "../../versionSkew";
 import { useStudioConnectAuthPrompt } from "../clerk/useStudioConnectAuthPrompt";
 import { ENVIRONMENT_MACHINE_KIND_LABELS, EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { Badge } from "../ui/badge";
+import { AnotherAccountActions } from "../account/AnotherAccountActions";
 import { Button } from "../ui/button";
+import { formatMachineHardware, formatMachineLoad } from "./machinesSettings.logic";
 import {
   isPhoneStepDismissed,
+  machineAnotherAccountChoices,
   machineConnect,
   machineDeregisteredNote,
   machineFacts,
@@ -55,8 +67,10 @@ import { AddDeviceDialog, showMachinesTarget } from "./AddDeviceDialog";
 /** This machine's setup, read once for the page: its link, its phones and the one next step. */
 export interface MachineSetup {
   readonly connect: MachineConnect;
+  /** The account the machine is linked to, when its link state says (2005). */
+  readonly linkedUserId?: string | null;
   readonly connectLocked: boolean;
-  /** The rule that keeps phones off this machine, or it off SpecWithCode Connect. */
+  /** The rule that keeps phones off this machine, or it off Persi. */
   readonly lock: TeamRulesLock | null;
   readonly phones: MachinePhones;
   readonly step: MachineNextStep;
@@ -80,7 +94,7 @@ const nothing = () => {};
 /**
  * Reads this machine's setup and hands it to the page, so the summary, the
  * phone card and the page's order all draw from one answer. A build without
- * SpecWithCode Connect has no steps to offer.
+ * Persi has no steps to offer.
  */
 export function MachineSetupState({
   environmentId,
@@ -118,7 +132,7 @@ function ConfiguredMachineSetupState({
   readonly children: (setup: MachineSetup) => ReactNode;
 }) {
   // A pending sign-in must not read as signed out, or the step would ask to sign in again.
-  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const { isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
   const { user } = useUser();
   const { linkState, linked, publishAgentActivity, operationError, reconcileCloudState } =
     useCloudLinkController();
@@ -136,6 +150,7 @@ function ConfiguredMachineSetupState({
     authLoaded: isLoaded,
     signedIn: isSignedIn === true,
     account: user?.primaryEmailAddress?.emailAddress ?? null,
+    userId: userId ?? null,
     link: linkState.data,
     linkPending: linkState.isPending,
   });
@@ -186,6 +201,7 @@ function ConfiguredMachineSetupState({
 
   return children({
     connect,
+    linkedUserId: linkState.data?.cloudUserId ?? null,
     connectLocked: connectLock !== null,
     // A phone reaches the machine over Connect, so either rule stops the phone card.
     lock: phonesLock ?? connectLock,
@@ -205,6 +221,44 @@ function ConfiguredMachineSetupState({
 }
 
 /**
+ * Compact hardware summary and live load / busy badge shown in Settings > Machines.
+ * Renders nothing when neither hardware nor load is available (older or unprobed peers).
+ */
+export function MachineHardwareLoadLine({
+  hardware,
+  load,
+  className,
+}: {
+  readonly hardware?: OrchestratorMcpMachineHardware | undefined;
+  readonly load?: OrchestratorMcpMachineLoad | undefined;
+  readonly className?: string;
+}) {
+  const tx = useTx();
+  const hardwareText = formatMachineHardware(hardware, tx);
+  const loadSummary = formatMachineLoad(load, tx);
+  if (hardwareText === null && loadSummary === null) return null;
+  return (
+    <div className={cn("mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1", className)}>
+      {hardwareText !== null ? (
+        <span className="truncate text-xs text-muted-foreground" data-machine-hardware>
+          {hardwareText}
+        </span>
+      ) : null}
+      {loadSummary !== null ? (
+        <Badge
+          variant={loadSummary.busy ? "warning" : "outline"}
+          size="sm"
+          data-machine-load
+          data-busy={loadSummary.busy}
+        >
+          {loadSummary.text}
+        </Badge>
+      ) : null}
+    </div>
+  );
+}
+
+/**
  * The top of Settings > Machines: this machine's name, kind, role and version,
  * then three facts, the only place the page states them. It holds no primary
  * button; the next step does. "Add a device or machine" opens the add dialog.
@@ -213,11 +267,15 @@ export function MachineSummary({
   environmentId,
   rows,
   setup,
+  hardware,
+  load,
 }: {
   readonly environmentId: EnvironmentId;
   /** The page's machine rows; the role and the count of other machines come from them. */
   readonly rows: ReadonlyArray<MachineRoleRow>;
   readonly setup: MachineSetup;
+  readonly hardware?: OrchestratorMcpMachineHardware | undefined;
+  readonly load?: OrchestratorMcpMachineLoad | undefined;
 }) {
   const tx = useTx();
   const environment = useEnvironment(environmentId);
@@ -239,12 +297,18 @@ export function MachineSummary({
   const [renaming, setRenaming] = useState(false);
   const [adding, setAdding] = useState(false);
   const serverConfig = environment?.serverConfig ?? null;
+  const desktopUpdate = useDesktopUpdateState();
   const kind = serverConfig ? resolveEnvironmentMachineKind(serverConfig) : "desktop";
   const role = machineRoleLabel(machineRole({ rows, chosen }));
   const version = machineVersionLabel(
     machineVersionState({
       serverVersion: serverConfig?.environment.serverVersion ?? null,
-      mismatch: resolveServerConfigVersionMismatch(serverConfig),
+      mismatch: resolveServerConfigVersionMismatch(
+        serverConfig,
+        null,
+        desktopUpdate?.prereleaseVersions ?? null,
+        desktopUpdate?.latestPromotedVersion ?? null,
+      ),
     }),
   );
   const facts = machineFacts({
@@ -253,6 +317,7 @@ export function MachineSummary({
     phones: setup.phones,
     otherMachines: rows.filter((row) => row.seen.state !== "this-machine").length,
   });
+  const anotherAccountChoices = machineAnotherAccountChoices(setup.connect);
   const about = [
     tx(ENVIRONMENT_MACHINE_KIND_LABELS[kind]),
     // Named here: the computer's own name stays in view, since it no longer heads the card.
@@ -293,6 +358,7 @@ export function MachineSummary({
             {about.join(" · ")}
           </span>
         </div>
+        <MachineHardwareLoadLine hardware={hardware} load={load} />
         <ul className="mt-2 flex flex-wrap gap-1.5">
           {facts.map((fact) => (
             <li
@@ -311,6 +377,12 @@ export function MachineSummary({
             </li>
           ))}
         </ul>
+        {anotherAccountChoices ? (
+          <AnotherAccountChoices
+            choices={anotherAccountChoices}
+            linkedUserId={setup.linkedUserId ?? null}
+          />
+        ) : null}
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center">
         <Button type="button" variant="outline" size="xs" onClick={() => setAdding(true)}>
@@ -359,6 +431,49 @@ export function MachineSummary({
   );
 }
 
+/**
+ * Under "Connect: linked to another account": what the person can do instead,
+ * since no switch on this page can change that link (1736).
+ */
+function AnotherAccountChoices({
+  choices,
+  linkedUserId,
+}: {
+  readonly choices: ReadonlyArray<LinkedToAnotherAccountChoice>;
+  readonly linkedUserId: string | null;
+}) {
+  const tx = useTx();
+  return (
+    <div className="mt-2 space-y-1.5 text-xs" data-machine-another-account>
+      <p className="text-muted-foreground">{tx(LINKED_TO_ANOTHER_ACCOUNT_LEAD)}</p>
+      <ul className="space-y-1.5">
+        {choices.map((choice) => (
+          <li key={choice.key} data-machine-another-account-choice={choice.key}>
+            <p className="font-medium text-foreground">{tx(choice.title)}</p>
+            <p className="text-muted-foreground">
+              {tx(choice.description)}
+              {choice.href ? (
+                <>
+                  {" "}
+                  <a
+                    className="underline underline-offset-2"
+                    href={choice.href}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {tx(SHARE_A_COMPUTER_GUIDE_LABEL)}
+                  </a>
+                </>
+              ) : null}
+            </p>
+          </li>
+        ))}
+      </ul>
+      <AnotherAccountActions linkedUserId={linkedUserId} />
+    </div>
+  );
+}
+
 /** Whether a step is one the person still has to take, as opposed to read or done. */
 export function isPendingMachineStep(step: MachineNextStep): boolean {
   return step.kind === "sign-in" || step.kind === "turn-on" || step.kind === "add-phone";
@@ -403,7 +518,7 @@ export function MachineNextStepHead({
         </>
       ) : cannotAct ? (
         <span className="text-xs text-muted-foreground" data-machine-next-step-where>
-          {tx("Open SpecWithCode on {machine} to do this.", { machine: machineName })}
+          {tx("Open Persi on {machine} to do this.", { machine: machineName })}
         </span>
       ) : (
         <Button

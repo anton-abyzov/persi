@@ -11,6 +11,7 @@ import { CheckIcon } from "lucide-react";
 import type { RelayClientInstallProgressStage } from "@specweave-studio/contracts";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { useClaimedConnectAccount } from "../../cloud/connectAccountClaim";
 import {
   CONNECT_ACCOUNT_AUTH,
   CONNECT_TURNED_OFF_STORAGE_KEY,
@@ -54,7 +55,7 @@ type RowState = "next" | "busy" | "done" | "later" | "problem";
 
 /**
  * The first step of setup in the desktop app: sign in, and the rest follows on
- * this one screen. The sign-in links this machine to the SpecWithCode Connect
+ * this one screen. The sign-in links this machine to the Persi
  * account by itself; the account's other machines are then listed, and one
  * Allow lets the chosen one start work here. Nothing is copied between
  * machines and nothing is set in Settings. Each row shows where it stands as
@@ -86,7 +87,10 @@ export function SignInFirstStep({
   const { isLoaded, isSignedIn, userId } = useAuth(CONNECT_ACCOUNT_AUTH);
   const { user } = useUser();
   const { openSetupAuthPrompt } = useStudioConnectAuthPrompt();
-  const account = isLoaded && isSignedIn && userId ? userId : null;
+  const signedIn = isLoaded && isSignedIn && userId ? userId : null;
+  // The link uses the token, so it waits until this window accepts the account (2005, AC-05).
+  const claimed = useClaimedConnectAccount();
+  const account = signedIn !== null && signedIn === claimed ? signedIn : null;
   const email = user?.primaryEmailAddress?.emailAddress ?? null;
   const signInStalled = useHeldFor(!isLoaded, SIGN_IN_TIMEOUT_MS);
 
@@ -181,7 +185,7 @@ export function SignInFirstStep({
   const choosing = linked && toAllow > 0 && !justAllowed;
 
   const signInRow: { state: RowState; title: string; detail: string | null } =
-    account !== null
+    signedIn !== null
       ? {
           state: "done",
           title: email ? tx("Signed in as {account}", { account: email }) : tx("Signed in"),
@@ -198,7 +202,9 @@ export function SignInFirstStep({
         : {
             state: "next",
             title: tx("Sign in"),
-            detail: tx("One account for all your machines and your phone."),
+            detail: tx(
+              "New here? This also creates your account, one for all your machines and your phone.",
+            ),
           };
   const install = useSyncExternalStore(
     subscribeRelayClientInstallDialog,
@@ -253,7 +259,7 @@ export function SignInFirstStep({
   return (
     <>
       <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-        {tx("Sign in to SpecWithCode Connect")}
+        {tx("Sign in to Persi")}
       </h1>
       <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">
         {tx(
@@ -263,7 +269,7 @@ export function SignInFirstStep({
       </p>
       <ol className="mt-5 space-y-2" aria-live="polite" data-testid="sign-in-first-rows">
         <StepRow index={1} {...signInRow} part="sign-in">
-          {account === null && isLoaded ? (
+          {signedIn === null && isLoaded ? (
             <Button size="sm" onClick={openSetupAuthPrompt}>
               {tx("Sign in")}
             </Button>
@@ -276,13 +282,13 @@ export function SignInFirstStep({
         <StepRow index={2} {...linkRow} part="link">
           {canTurnOnFromSignInFirst(link) ? (
             <Button size="sm" onClick={() => void turnOn(true)}>
-              {link.kind === "failed" ? tx("Try again") : tx("Turn on SpecWithCode Connect")}
+              {link.kind === "failed" ? tx("Try again") : tx("Turn on Persi remote access")}
             </Button>
           ) : null}
         </StepRow>
         <StepRow index={3} {...machinesRow} part="machines" />
       </ol>
-      {account === null ? (
+      {signedIn === null ? (
         // Small and beside the main path: Enter never presses it.
         <Button
           variant="link"
@@ -308,7 +314,7 @@ export function SignInFirstStep({
       {linked && email ? (
         <p className="mt-3 text-sm text-muted-foreground" data-testid="sign-in-first-phone">
           {tx(
-            "Your phone: get SpecWithCode at specwithcode.com/get and sign in as {account}. This {machine} shows up there by itself.",
+            "Your phone: get Persi at specwithcode.com/get and sign in as {account}. This {machine} shows up there by itself.",
             { account: email, machine },
           )}
         </p>
@@ -323,7 +329,7 @@ export function SignInFirstStep({
           </Button>
         }
         skip={
-          !choosing && mainActionPending && account !== null
+          !choosing && mainActionPending && signedIn !== null
             ? // While this machine links, going on is not the walker's to press.
               { label: tx("Continue"), onClick: onContinue, neutral: !linkBusy }
             : undefined
@@ -406,29 +412,26 @@ function linkRowText(
         title: tx("This {machine} could not be linked", { machine }),
         detail:
           link.message ??
-          tx(
-            "SpecWithCode Connect could not be read on this {machine}. Check its internet connection.",
-            {
-              machine,
-            },
-          ),
+          tx("Persi could not be read on this {machine}. Check its internet connection.", {
+            machine,
+          }),
       };
     case "off":
       return {
         state: "next",
-        title: tx("SpecWithCode Connect is off on this {machine}", { machine }),
+        title: tx("Persi remote access is off on this {machine}", { machine }),
         detail: tx("Turn it on and your other machines can reach this one."),
       };
     case "locked":
       return {
         state: "problem",
-        title: tx("SpecWithCode Connect is off on this {machine}", { machine }),
+        title: tx("Persi remote access is off on this {machine}", { machine }),
         detail: tx("Team rules keep it off here, so your other machines cannot reach this one."),
       };
     case "no-permission":
       return {
         state: "problem",
-        title: tx("SpecWithCode Connect is off on this {machine}", { machine }),
+        title: tx("Persi remote access is off on this {machine}", { machine }),
         detail: tx("This window is not allowed to turn it on."),
       };
   }

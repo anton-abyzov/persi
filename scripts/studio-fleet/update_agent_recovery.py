@@ -10,6 +10,7 @@ import datetime
 import json
 import os
 import pathlib
+import re
 import stat
 import sys
 import urllib.parse
@@ -56,6 +57,11 @@ def _metadata(agent, release):
             'checkedAt': agent.state['checkedAt']}
     if release.get(CHANNEL_KEY):
         meta['channel'] = release[CHANNEL_KEY]
+    # Whether GitHub still marked it unpromoted, and the release train held it, when it was found:
+    # load_release passes by a cached record of a 1.1+ build that was (or that predates these keys)
+    # unless "Include pre-releases" takes it or a request names it.
+    meta['prerelease'] = bool(release.get('prerelease'))
+    meta['held'] = held(release.get('body'))
     directory = ua.ensure_dir(agent.release_dir(version), agent.home)
     if ua.PLAN_ASSET not in assets:
         meta['manual'] = 'SpecWithCode %s needs a manual upgrade: the release has no update plan.' % version
@@ -116,20 +122,53 @@ def github_releases(agent):
 
 
 TRAIN_SINCE = (1, 1, 0)
+SETTING_KEY = 'includePrereleases'
+# scripts/release/release_train.py HOLD_RE: `hold` writes this line at the top of a pre-release's notes.
+HOLD_MARKER = re.compile(r'^<!-- release-train: hold: .*-->', re.MULTILINE)
 
 
-def insiders_only(agent, release, version):
-    """True when the stable channel must pass this release by: from 1.1.0 on, GitHub's prerelease
-    flag marks an Insiders build that the daily train has not promoted yet
-    (docs/studio/release-train.md). The `preview` channel takes it, and so does an install request
-    bound to its exact version (a fleet rollout names it). Before 1.1.0 the version alone decides:
-    the 0.2.x alphas were published as prereleases and still count as stable."""
+def includes_prereleases(agent):
+    """This machine's "Include pre-releases", read from the service's own server settings each time,
+    so the app and the agent never disagree (a second copy in config.json could). Only a literal
+    true turns it on: a missing, unreadable, foreign, oversized or malformed file is Stable only."""
     ua = _ua(agent)
-    if not release.get('prerelease') or ua.version_tuple(version) < TRAIN_SINCE:
+    try:
+        value = ua.read_json(agent.own / 'userdata' / 'settings.json', agent.home)
+    except (ua.AgentError, OSError):
         return False
-    if agent.config.get('channel') == 'preview':
-        return False
-    return requested_version(agent) != version
+    return isinstance(value, dict) and value.get(SETTING_KEY) is True
+
+
+def held(body):
+    """True when the release train holds the build: its notes carry the hold marker."""
+    return isinstance(body, str) and HOLD_MARKER.search(body) is not None
+
+
+def may_take(agent, version, prerelease, on_hold, include):
+    """The agent's half of packages/shared/src/releasePromotion.ts mayTakeRelease, for a plain
+    version. From 1.1.0 on, GitHub's prerelease flag marks a build the release train has not
+    promoted to Latest yet (docs/studio/release-train.md). Such a build is taken only with "Include
+    pre-releases" on (`include`) and while it is not held, or by an install request bound to this
+    exact version (a fleet rollout names it). There is one channel: a config that still says
+    `preview` (the retired Insiders track) is read as `stable`. Before 1.1.0 the version alone
+    decides: the 0.2.x alphas were published as prereleases and still count."""
+    ua = _ua(agent)
+    if not prerelease or ua.version_tuple(version) < TRAIN_SINCE:
+        return True
+    return requested_version(agent) == version or (include and not on_hold)
+
+
+def unpromoted(agent, release, version, include):
+    """True when check() must pass this release by (may_take)."""
+    return not may_take(agent, version, bool(release.get('prerelease')), held(release.get('body')), include)
+
+
+def admitted_by_setting(agent, meta):
+    """True for a cached 1.1+ build GitHub had not promoted that no install request names: only
+    "Include pre-releases" lets the agent take it, so a hold placed since must still stop it."""
+    version = meta.get('version')
+    return meta.get('prerelease') is not False and (_ua(agent).version_tuple(version) or ()) >= TRAIN_SINCE \
+        and requested_version(agent) != version
 
 
 def check(agent):
@@ -139,13 +178,14 @@ def check(agent):
     seen = set()
     installed = ua.version_tuple(agent.inst['version'])
     current_present = False
+    include = includes_prereleases(agent)
     for release in releases:
         if not isinstance(release, dict) or release.get('draft'):
             continue
         version = ua.tag_version(release.get('tag_name'))
         if version is None or ua.version_tuple(version) < installed:
             continue
-        if ua.version_tuple(version) > installed and insiders_only(agent, release, version):
+        if ua.version_tuple(version) > installed and unpromoted(agent, release, version, include):
             continue
         ua._refuse_if(version in seen, 'The release feed contains ambiguous duplicate versions')
         seen.add(version)
@@ -196,6 +236,11 @@ def load_release(agent, version):
             return None
         if meta.get('channel') == 'candidate' and requested_version(agent) != version:
             return None  # A candidate is only ever installed for the request that named it.
+        # Unpromoted when found, or cached by the retired Insiders track or before the hold key: unless
+        # the setting is on now and the build was not held, check again.
+        if not may_take(agent, version, meta.get('prerelease') is not False, meta.get('held') is not False,
+                        includes_prereleases(agent)):
+            return None
         if meta.get('plan') is not None:
             ua.validate_plan(meta['plan'], version)
             data = ua.read_owned(agent.release_dir(version) / ua.PLAN_ASSET, agent.home, ua.LIMITS[ua.PLAN_ASSET])
@@ -492,13 +537,16 @@ def newer_release_after_rollback(agent, verified):
     and no rollback error, and the installation is the one that attempt started from. Or after
     a refusal that changed nothing (refused_unchanged): on M4, November 18, 2026, a routine that
     rewrote its row during the 1.0.344 snapshot refused it in preflight, its bounded retry was
-    voided by a cancel two minutes later, and 1.0.345 to 1.0.356 were all held for a day."""
+    voided by a cancel two minutes later, and 1.0.345 to 1.0.356 were all held for a day.
+    Or after an install that landed but whose helper died before its checks (landed_unproven)."""
     ua = _ua(agent)
     last = agent.state.get('lastInstall') or {}
     try:
         failed, offered = ua.version_tuple(last.get('version')), ua.version_tuple(verified['version'])
+        landed = (last.get('version') == agent.inst['version']
+                  and last.get('sourceCommit') == agent.inst['sourceCommit'])
         if (last.get('result') != 'failed' or failed is None or offered is None or offered <= failed
-                or last.get('previousSourceCommit') != agent.inst['sourceCommit']
+                or (last.get('previousSourceCommit') != agent.inst['sourceCommit'] and not landed)
                 or verified['binding']['installedSourceCommit'] != agent.inst['sourceCommit']):
             return False
         path = ua.owned(pathlib.Path(last['receipt']), agent.home)
@@ -512,10 +560,48 @@ def newer_release_after_rollback(agent, verified):
         rolled_back = (value.get('identity') == agent.identity and value.get('result') == 'update-failed'
                        and value.get('pointers') == 'previous-release' and value.get('rollback') in CLEAN_ROLLBACKS
                        and 'rollbackError' not in value)
-        return ((rolled_back or refused_unchanged(ua, value, agent.identity))
-                and installation_fingerprint(agent) is not None)
+        proven = landed_unproven(agent, value, last) if landed else \
+            (rolled_back or refused_unchanged(ua, value, agent.identity))
+        return proven and installation_fingerprint(agent) is not None
     except (ua.AgentError, OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
+
+
+def landed_unproven(agent, value, last):
+    """The helper restarted the service into the attempted release and died before its checks
+    ran: the receipt stops at restart-requested with no result, error, pointers or rollback,
+    names the installed archive and the commit the attempt started from, and its helper is gone.
+    On M4, November 30, 2026, a power-button reset during the readiness check of 1.1.4 left
+    this receipt; 1.1.4 ran after the boot, but the agent held 1.1.9 as a failure of 1.1.4.
+    The newer release's own snapshot and preflight still check the running service before it
+    installs. A helper that may still run (a timed-out pass leaves it) keeps the hold; a pass's
+    leftover marker is settled before this runs (settle_interrupted), and the pass's own marker
+    exists while it rechecks before the apply (automatic_withdrawn)."""
+    ua = _ua(agent)
+    installed = ua.read_json(agent.own / 'installation.json', agent.home)
+    before, pid, archive = value.get('before'), value.get('helperPid'), value.get('newArchiveSha256')
+    return (value.get('identity') == agent.identity and value.get('phase') == 'restart-requested'
+            and not any(key in value for key in ('result', 'error', 'pointers', 'rollback', 'rollbackError'))
+            and isinstance(archive, str) and ua.HEX64.fullmatch(archive) is not None
+            and archive == installed.get('archiveSha256')
+            and installed.get('sourceCommit') == agent.inst['sourceCommit']
+            and isinstance(before, dict) and before.get('identity') == agent.identity
+            and before.get('artifactSourceCommit') == last.get('previousSourceCommit')
+            and before.get('artifactSourceCommit') != agent.inst['sourceCommit']
+            and type(pid) is int and helper_gone(pid))
+
+
+def helper_gone(pid):
+    """True only when no process has this pid; one that exists, even another user's, may be it."""
+    if pid <= 1:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def automatic_retry(agent, verified):

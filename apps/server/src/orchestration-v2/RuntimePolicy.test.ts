@@ -1,9 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import {
+  DEFAULT_PROJECT_WORKSPACE_SETTINGS,
   LIVE_DATABASE_INSTRUCTIONS,
   type ModelSelection,
   type OrchestrationV2AppThread,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
@@ -19,6 +21,7 @@ import type { ProviderInstance } from "../provider/ProviderDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { TeamRules, teamRulesOf } from "../teamRules/TeamRules.ts";
 import {
@@ -28,6 +31,14 @@ import {
 } from "@specweave-studio/shared/teamRules";
 
 const projectId = ProjectId.make("project:runtime-policy");
+const temporaryProjectId = ProjectId.make("project:temporary");
+const automatedProjectId = ProjectId.make("project:automated");
+const scratchProjectId = ProjectId.make("project:scratch");
+const fixtureProjectId = ProjectId.make("project:fixture");
+const registryInstanceId = ProviderInstanceId.make("acpRegistry");
+const personalProjectId = ProjectId.make("project:runtime-policy-personal");
+const unreadableProjectId = ProjectId.make("project:runtime-policy-unreadable");
+const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
 const providerInstanceId = ProviderInstanceId.make("codex");
 const modelSelection = {
   instanceId: providerInstanceId,
@@ -38,13 +49,16 @@ function makeThread(input: {
   readonly now: DateTime.Utc;
   readonly worktreePath: string | null;
   readonly runtimeMode?: RuntimeMode;
+  readonly projectId?: ProjectId;
+  readonly creationSource?: OrchestrationV2AppThread["creationSource"];
+  readonly relationshipToParent?: OrchestrationV2AppThread["lineage"]["relationshipToParent"];
 }): OrchestrationV2AppThread {
   const threadId = ThreadId.make("thread:runtime-policy");
   return {
     createdBy: "user",
-    creationSource: "web",
+    creationSource: input.creationSource ?? "web",
     id: threadId,
-    projectId,
+    projectId: input.projectId ?? projectId,
     title: "Runtime policy",
     providerInstanceId,
     modelSelection,
@@ -55,7 +69,7 @@ function makeThread(input: {
     activeProviderThreadId: null,
     lineage: {
       parentThreadId: null,
-      relationshipToParent: null,
+      relationshipToParent: input.relationshipToParent ?? null,
       rootThreadId: threadId,
     },
     forkedFrom: null,
@@ -77,6 +91,7 @@ const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArra
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
+    driverKind: ProviderDriverKind.make(instanceId),
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
@@ -85,6 +100,11 @@ const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   }) as ProviderInstance;
 
 const layerTest = RuntimePolicy.layerFromProjectStore.pipe(
+  Layer.provide(
+    Layer.succeed(ServerConfig.ServerConfig, {
+      baseDir: "/persi-data",
+    } as ServerConfig.ServerConfig["Service"]),
+  ),
   Layer.provideMerge(
     ServerSettings.layerTest({
       agentInstructions: "Environment rule",
@@ -105,23 +125,57 @@ const layerTest = RuntimePolicy.layerFromProjectStore.pipe(
   ),
   Layer.provide(
     Layer.mock(ProjectStore.ProjectStoreV2)({
-      get: () =>
-        Effect.succeed(
-          Option.some({
-            projectId,
-            title: "Project",
-            workspaceRoot: "/project-root",
-            defaultModelSelection: null,
-            defaultThreadEnvMode: null,
-            autoPull: false,
-            faviconPath: null,
-            projectIcon: null,
-            scripts: [],
-            createdAt: "2026-06-21T00:00:00.000Z",
-            updatedAt: "2026-06-21T00:00:00.000Z",
-            deletedAt: null,
-          }),
-        ),
+      get: (id) =>
+        id === unreadableProjectId
+          ? Effect.fail(
+              new ProjectStore.ProjectStoreV2Error({ operation: "get", cause: "offline" }),
+            )
+          : Effect.succeed(
+              Option.some({
+                projectId: id,
+                title: "Project",
+                workspaceRoot:
+                  id === scratchProjectId
+                    ? "/persi-data/scratch"
+                    : id === fixtureProjectId
+                      ? "/tmp/check"
+                      : "/project-root",
+                defaultModelSelection: null,
+                defaultThreadEnvMode: null,
+                autoPull: false,
+                faviconPath: null,
+                projectIcon: null,
+                scripts: [],
+                ...(id === temporaryProjectId
+                  ? {
+                      workspaceSettings: {
+                        ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+                        temporarySessionId: "test",
+                      },
+                    }
+                  : id === scratchProjectId || id === automatedProjectId
+                    ? {
+                        workspaceSettings: {
+                          ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+                          origin:
+                            id === scratchProjectId ? ("user" as const) : ("automated" as const),
+                        },
+                      }
+                    : {}),
+                ...(id === personalProjectId
+                  ? {
+                      workspaceSettings: {
+                        ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+                        kind: "personal" as const,
+                        narrowConversations: true,
+                      },
+                    }
+                  : {}),
+                createdAt: "2026-06-21T00:00:00.000Z",
+                updatedAt: "2026-06-21T00:00:00.000Z",
+                deletedAt: null,
+              }),
+            ),
     }),
   ),
 );
@@ -239,6 +293,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         modelSelection,
       });
       assert.equal(resolved.cwd, "/project-root");
+      assert.isUndefined(resolved.userProjectRoot);
       assert.isTrue(resolved.manualWorktreesBlocked);
       assert.equal(
         resolved.agentInstructions,
@@ -304,19 +359,6 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
     }),
   );
 
-  it.effect("carries the SpecWithCode Browser preference, on by default", () =>
-    Effect.gen(function* () {
-      const policy = yield* RuntimePolicy.RuntimePolicyV2;
-      const settings = yield* ServerSettings.ServerSettingsService;
-      const now = yield* DateTime.now;
-      const thread = makeThread({ now, worktreePath: null });
-      assert.isTrue((yield* policy.resolve({ thread, modelSelection })).preferSpecWithCodeBrowser);
-      yield* settings.updateSettings({ preferSpecWithCodeBrowser: false });
-      assert.isFalse((yield* policy.resolve({ thread, modelSelection })).preferSpecWithCodeBrowser);
-      yield* settings.updateSettings({ preferSpecWithCodeBrowser: true });
-    }),
-  );
-
   it.effect("prefers a provisioned worktree over the project root", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -326,9 +368,101 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         modelSelection,
       });
       assert.equal(resolved.cwd, "/project-worktree");
+      assert.isUndefined(resolved.userProjectRoot);
       // No worktree guard; its git refuses commits in the project folder's clones instead.
       assert.equal(resolved.manualWorktreesBlocked, "/project-root");
       assert.match(resolved.agentInstructions ?? "", /Environment rule[\s\S]*Project rule/);
+    }),
+  );
+
+  it.effect(
+    "only offers workspace trust to ACP in a user project, outside restricted conversations",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* RuntimePolicy.RuntimePolicyV2;
+        const now = yield* DateTime.now;
+        const trust = (id: ProjectId, advisor = false, worktreePath: string | null = null) =>
+          policy
+            .resolve({
+              thread: {
+                ...makeThread({ now, projectId: id, worktreePath }),
+                ...(advisor ? { purpose: "advisor" as const } : {}),
+              },
+              modelSelection: { instanceId: registryInstanceId, model: "gemini-test" },
+            })
+            .pipe(Effect.map((resolved) => resolved.userProjectRoot));
+        assert.equal(yield* trust(projectId), "/project-root");
+        for (const id of [
+          scratchProjectId,
+          automatedProjectId,
+          temporaryProjectId,
+          fixtureProjectId,
+          personalProjectId,
+        ]) {
+          assert.isUndefined(yield* trust(id), id);
+        }
+        assert.isUndefined(yield* trust(projectId, true));
+        assert.isUndefined(yield* trust(projectId, false, "/different"));
+        assert.isUndefined(yield* trust(unreadableProjectId, false, "/project-root"));
+      }),
+  );
+
+  it.effect("narrows a personal-assistant conversation on Claude to no shell", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const resolve = (thread: OrchestrationV2AppThread, instanceId = claudeInstanceId) =>
+        policy.resolve({ thread, modelSelection: { instanceId, model: "claude-test" } });
+
+      const conversation = makeThread({ now, worktreePath: null, projectId: personalProjectId });
+      assert.deepEqual((yield* resolve(conversation)).noShell, { writableRoot: "/project-root" });
+
+      // A conversation bound to another checkout still writes only in the
+      // assistant's own folder; the checkout cannot widen the boundary.
+      const bound = makeThread({
+        now,
+        worktreePath: "/elsewhere/checkout",
+        projectId: personalProjectId,
+      });
+      const resolvedBound = yield* resolve(bound);
+      assert.equal(resolvedBound.cwd, "/elsewhere/checkout");
+      assert.deepEqual(resolvedBound.noShell, { writableRoot: "/project-root" });
+
+      // A delegated worker keeps its shell and files.
+      const worker = makeThread({
+        now,
+        worktreePath: null,
+        projectId: personalProjectId,
+        creationSource: "mcp",
+        relationshipToParent: "subagent",
+      });
+      assert.isUndefined((yield* resolve(worker)).noShell);
+
+      // A provider that cannot enforce the mode stays open; the setting says so.
+      assert.isUndefined((yield* resolve(conversation, providerInstanceId)).noShell);
+
+      // An ordinary code project is never narrowed.
+      const codeThread = makeThread({ now, worktreePath: null });
+      assert.isUndefined((yield* resolve(codeThread)).noShell);
+    }),
+  );
+
+  it.effect("fails closed to no shell when a conversation's project cannot be read", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread({
+        now,
+        worktreePath: "/own/worktree",
+        projectId: unreadableProjectId,
+      });
+      const resolved = yield* policy.resolve({
+        thread,
+        modelSelection: { instanceId: claudeInstanceId, model: "claude-test" },
+      });
+      // No project folder to fall back on, so the boundary is the thread's own folder.
+      assert.deepEqual(resolved.noShell, { writableRoot: "/own/worktree" });
+      assert.isFalse(resolved.manualWorktreesBlocked);
     }),
   );
 

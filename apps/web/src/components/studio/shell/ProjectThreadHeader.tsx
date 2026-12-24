@@ -11,7 +11,9 @@
  * another machine too; the coordinator still finds it by id. When the thread's own
  * machine cannot take the change, the double-click says why.
  */
+import type { ResolveNotice } from "../../../studio/projectThreadResolution";
 import { ThreadArtifactsMenu } from "../../chat/ThreadArtifacts";
+import { SkillsUsedMenu } from "../../chat/SkillsUsedMenu";
 import { TimelineDetailMenu } from "../../chat/TimelineDetailMenu";
 import { scopedThreadKey, scopeThreadRef } from "@specweave-studio/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
@@ -40,6 +42,7 @@ import {
   type ThreadMenuOverflowItem,
 } from "../../../hooks/useThreadActionMenu";
 import { cn } from "../../../lib/utils";
+import { useThreadProjection } from "../../../state/entities";
 import { threadEnvironment } from "../../../state/threads";
 import { useOrchestrationCommand } from "../../../state/use-orchestration-command";
 import { PULL_REQUEST_STATE_PRESENTATION } from "../../pullRequest/pullRequestIcons";
@@ -49,6 +52,7 @@ import { ModelBadge, ThreadModelBadge, useProviderEntries } from "./ModelBadge";
 import { RoutingDecisionChip } from "./RoutingDecisionChip";
 import { ThreadOriginBadge } from "../../chat/ThreadOriginBadge";
 import { SubagentsChip } from "./SubagentsChip";
+import { foldedHeaderPopovers, subagentsNoun, useHeaderFold } from "./headerFold";
 import { Tip } from "./Tip";
 import { HandoffThreadHeaderBadge } from "../../handoff/HandoffBadge";
 import { paneWords } from "../../../studio/assistantTerms";
@@ -101,7 +105,7 @@ export function ProjectThreadHeader(props: {
   /** Opens a subagent's read-only transcript over this thread. */
   onPeekSubagent: (threadId: ThreadId) => void;
   providerEntry: Parameters<typeof ModelBadge>[0]["entry"];
-  projectCwd: string;
+  projectCwd: string | null;
   /** Whether this thread's handoff can be acted on from here; that runs on this machine. */
   canChange: boolean;
   /** Why this thread cannot be renamed from here, or null when it can. */
@@ -111,12 +115,15 @@ export function ProjectThreadHeader(props: {
    * resolves on the machine that runs it, which need not be the viewed project's.
    */
   resolveBlockedReason: string | null;
+  resolveNotice?: ResolveNotice | undefined;
   expanded: boolean;
   onBack: () => void;
   onToggleResolved: () => void;
   onToggleExpanded: () => void;
   onClose: () => void;
   onOpenPullRequest: (url: string) => void;
+  /** Opens the project's Artifacts tab from the end of this thread's artifact list. */
+  onShowProjectArtifacts?: () => void;
   /** Receives the slot where the embedded chat portals its terminal and details toggles. */
   toolsSlotRef?: (node: HTMLSpanElement | null) => void;
 }) {
@@ -126,6 +133,7 @@ export function ProjectThreadHeader(props: {
     () => scopeThreadRef(thread.environmentId, thread.id),
     [thread.environmentId, thread.id],
   );
+  const threadProjection = useThreadProjection(threadRef);
   const headerProject = useMemo(
     () =>
       thread.projectId
@@ -173,6 +181,8 @@ export function ProjectThreadHeader(props: {
     onStartRename: startRename,
   });
   const menuButton = useRef<HTMLButtonElement>(null);
+  const [headerRow, setHeaderRow] = useState<HTMLDivElement | null>(null);
+  useHeaderFold(headerRow);
   const localEnvironmentId = usePrimaryEnvironmentId();
   const { openThread } = useOpenThread();
   const settled = thread.settledOverride === "settled";
@@ -180,7 +190,17 @@ export function ProjectThreadHeader(props: {
   const resolveLabel = archived || settled ? "Reopen" : "Resolve";
   const { resolveBlockedReason, onToggleResolved } = props;
   // Blocked stays focusable and says why on hover and on click: a disabled button does neither.
+  const [blockedClick, setBlockedClick] = useState<string | null>(null);
+  const key = scopedThreadKey(threadRef);
+  const notice =
+    resolveBlockedReason !== null
+      ? blockedClick === key
+        ? { pending: false, message: say(resolveBlockedReason) }
+        : undefined
+      : props.resolveNotice;
   const toggleResolved = () => {
+    if (notice?.pending) return;
+    setBlockedClick(resolveBlockedReason === null ? null : key);
     if (resolveBlockedReason === null) {
       onToggleResolved();
       return;
@@ -225,8 +245,11 @@ export function ProjectThreadHeader(props: {
     });
   };
 
-  return (
-    <div className={cn("sws-pane-head sws-thread-head", isElectron && "drag-region")}>
+  const header = (
+    <div
+      ref={setHeaderRow}
+      className={cn("sws-pane-head sws-thread-head", isElectron && "drag-region")}
+    >
       <Tip label={say("Back to threads (Esc)")}>
         <button
           type="button"
@@ -273,7 +296,7 @@ export function ProjectThreadHeader(props: {
           />
           <ThreadOriginBadge origin={thread.source?.origin} variant="chip" />
           <RoutingDecisionChip
-            routing={thread.routing}
+            routing={threadProjection?.projection.thread.routing ?? thread.routing}
             entries={providerEntries}
             projectId={thread.projectId}
             environmentId={thread.environmentId}
@@ -291,35 +314,75 @@ export function ProjectThreadHeader(props: {
             </button>
           ) : null}
         </span>
-        <HandoffThreadHeaderBadge
-          environmentId={thread.environmentId}
-          threadId={thread.id}
-          localEnvironmentId={localEnvironmentId}
-          canOperate={props.canChange}
-          onOpenThread={(threadId, environmentId) =>
-            void openThread(scopeThreadRef(environmentId, threadId))
-          }
-        />
-        {/* Outside the chip row, which clips as the panel narrows: subagents stay reachable. */}
-        <SubagentsChip
-          key={`${thread.environmentId}:${thread.id}`}
-          environmentId={thread.environmentId}
-          entries={props.subagents}
-          onPeek={props.onPeekSubagent}
-        />
+        {/* Folded, the menu lists the badge's own buttons by name. */}
+        <span className="sws-thread-head-fold" data-fold-tier="3">
+          <HandoffThreadHeaderBadge
+            environmentId={thread.environmentId}
+            threadId={thread.id}
+            localEnvironmentId={localEnvironmentId}
+            canOperate={props.canChange}
+            onOpenThread={(threadId, environmentId) =>
+              void openThread(scopeThreadRef(environmentId, threadId))
+            }
+          />
+        </span>
+        {/* Outside the chip row, which clips as the panel narrows: subagents stay reachable,
+            folding into the action menu only at the last level. */}
+        {props.subagents.length > 0 ? (
+          <span
+            className="sws-thread-head-fold"
+            data-fold-tier="4"
+            data-fold-icon="bot"
+            data-fold-label={subagentsNoun(props.subagents)}
+          >
+            <SubagentsChip
+              key={`${thread.environmentId}:${thread.id}`}
+              environmentId={thread.environmentId}
+              entries={props.subagents}
+              onPeek={props.onPeekSubagent}
+            />
+          </span>
+        ) : null}
       </div>
       {settled || archived ? (
-        <span className="sws-chip" role="status">
+        <span className="sws-chip sws-thread-head-resolved" role="status">
           Resolved
         </span>
       ) : null}
-      <ThreadArtifactsMenu threadRef={threadRef} cwd={thread.worktreePath ?? props.projectCwd} />
-      <TimelineDetailMenu
-        appearance="project"
-        threadKey={scopedThreadKey(threadRef)}
-        project={headerProject}
-      />
+      <span
+        className="sws-thread-head-fold"
+        data-fold-tier="1"
+        data-fold-label={say("Models, reviews and skills")}
+        data-fold-icon="sparkles"
+      >
+        <SkillsUsedMenu key={`${thread.environmentId}:${thread.id}`} threadRef={threadRef} />
+      </span>
+      <span
+        className="sws-thread-head-fold"
+        data-fold-tier="1"
+        data-fold-label={say("Artifacts in this thread")}
+        data-fold-icon="files"
+      >
+        <ThreadArtifactsMenu
+          threadRef={threadRef}
+          cwd={thread.worktreePath ?? props.projectCwd ?? undefined}
+          onShowProjectArtifacts={props.onShowProjectArtifacts}
+        />
+      </span>
+      <span
+        className="sws-thread-head-fold"
+        data-fold-tier="2"
+        data-fold-label={say("Agent replies")}
+        data-fold-icon="message-square-text"
+      >
+        <TimelineDetailMenu
+          appearance="project"
+          threadKey={scopedThreadKey(threadRef)}
+          project={headerProject}
+        />
+      </span>
       <span ref={setToolsSlot} className="sws-thread-head-tools" />
+      {/* Folding at level 2 only hides it: the action menu already has Resolve and Reopen. */}
       <Tip
         label={
           resolveBlockedReason === null ? say(`${resolveLabel} thread`) : say(resolveBlockedReason)
@@ -331,7 +394,8 @@ export function ProjectThreadHeader(props: {
           style={{ width: "auto", paddingInline: 8, gap: 5, flexShrink: 0 }}
           data-state={settled || archived ? "resolved" : "open"}
           aria-label={say(`${resolveLabel} thread`)}
-          aria-disabled={resolveBlockedReason !== null || undefined}
+          aria-busy={notice?.pending || undefined}
+          aria-disabled={resolveBlockedReason !== null || notice?.pending || undefined}
           onClick={toggleResolved}
         >
           {settled || archived ? <RotateCcwIcon aria-hidden /> : <CheckCircle2Icon aria-hidden />}
@@ -349,6 +413,7 @@ export function ProjectThreadHeader(props: {
             const rect = menuButton.current?.getBoundingClientRect();
             if (rect) {
               openMenu({ x: rect.left, y: rect.bottom + 4 }, [
+                ...foldedHeaderPopovers(headerRow, menuButton.current),
                 ...foldedHeaderControls(toolsSlot.current),
                 ...foldedHeaderControls(expandSlot.current),
               ]);
@@ -381,5 +446,15 @@ export function ProjectThreadHeader(props: {
         </button>
       </Tip>
     </div>
+  );
+  return (
+    <>
+      {header}
+      {notice && (
+        <p className="sws-resolve-note" role={notice.pending ? "status" : "alert"}>
+          {notice.message}
+        </p>
+      )}
+    </>
   );
 }

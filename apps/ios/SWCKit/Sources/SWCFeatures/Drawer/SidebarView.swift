@@ -15,7 +15,7 @@ extension EnvironmentValues {
 }
 
 /// The expanded layout's navigation column, a native sidebar list on two
-/// levels: all projects with Percy, recent threads and machines, or one
+/// levels: all projects with Persi, recent threads and machines, or one
 /// project's coordinator and threads. Going into a project brings its
 /// coordinator up beside the list unless one of its chats is already there, so
 /// both columns are about the same project. Every thread row leads with its
@@ -39,7 +39,8 @@ struct SidebarView: View {
   private static let collapsedProjectCount = 8
   private static let recentCount = 12
 
-  private enum StatusFilter { case all, needsYou, working, offline }
+  /// All threads, or one of the desktop's groups.
+  private enum StatusFilter: Equatable { case all, group(CanonicalThreadGroup) }
 
   var body: some View {
     @Bindable var router = router
@@ -139,33 +140,8 @@ struct SidebarView: View {
   }
 
   private var machineMenu: some View {
-    let current = router.activeSidebarMachine(in: model).flatMap { model.machine($0) }
-    return Menu {
-      Picker("Machine", selection: Binding(get: { router.activeSidebarMachine(in: model) }, set: { id in withAnimation(.snappy) { router.sidebarMachine = id } })) {
-        Text("All machines").tag(String?.none)
-        ForEach(model.machines) { machine in
-          Text("\(machine.displayName) · \(machine.statusLabel)").tag(String?.some(machine.id))
-        }
-      }
-    } label: {
-      HStack(spacing: WeaveSpacing.s1) {
-        if let current { MachineBadge(status: current.displayStatus, size: 15) }
-        Text(current?.displayName ?? "All machines")
-          .font(.weave(.callout, weight: .medium))
-          .lineLimit(1)
-        Image(systemName: "chevron.down")
-          .font(.system(size: 11, weight: .semibold))
-          .accessibilityHidden(true)
-      }
-      .foregroundStyle(Color.weave.ink)
-      .padding(.horizontal, WeaveSpacing.s3)
-      .frame(minHeight: WeaveSize.minTap)
-      .background(Color.weave.line, in: Capsule())
-      .contentShape(Capsule())
-    }
-    .accessibilityLabel("Machine")
-    .accessibilityValue(current.map { "\($0.displayName), \($0.statusLabel)" } ?? "All machines")
-    .accessibilityIdentifier("sidebar.machine-menu")
+    SidebarMachineMenu(rows: SidebarMachineMenu.rows(model.machines), selectedId: router.activeSidebarMachine(in: model))
+      .equatable()
   }
 
   private func machineChip<Label: View>(_ machine: String?, @ViewBuilder label: () -> Label) -> some View {
@@ -204,9 +180,7 @@ struct SidebarView: View {
     let groups = ThreadGroups(scopedThreads)
     return switch statusFilter {
     case .all: false
-    case .needsYou: groups.needsYou.isEmpty
-    case .working: groups.working.isEmpty
-    case .offline: groups.offline.isEmpty
+    case .group(let group): groups.threads(in: group).isEmpty
     }
   }
 
@@ -236,7 +210,7 @@ struct SidebarView: View {
       let badge = model.sharedProjectBadge(project)
       Section {
         SidebarRow(title: project.title, subtitle: "Coordinator") {
-          ProjectAvatar(icon: project.icon.avatarIcon, title: project.title, size: 24, style: .plain)
+          ProjectAvatar(icon: project.avatarIcon, title: project.title, size: 24, style: .plain)
         } trailing: {
           HStack(spacing: WeaveSpacing.s2) {
             if let badge { SharedProjectGlyph(badge: badge) }
@@ -254,35 +228,45 @@ struct SidebarView: View {
     let filter = statusFilterIsEmpty ? StatusFilter.all : statusFilter
     let shown: [ThreadSummary] = switch filter {
     case .all: threads
-    case .needsYou: threads.filter { groups.needsYou.map(\.ref).contains($0.ref) }
-    case .working: threads.filter { groups.working.map(\.ref).contains($0.ref) }
-    case .offline: threads.filter { groups.offline.map(\.ref).contains($0.ref) }
+    case .group(let group): groups.threads(in: group)
     }
     let machines = Set(allThreads.map(\.ref.environmentId))
+    // A linked Persi tags every chat with its machine, even while only one seat has any.
+    let tagsMachine = machines.count > 1 || (project.isLinkedAide && project.members.count > 1)
     Section {
       if threadMachines.count > 1 {
         ThreadMachineFilter(machines: threadMachines, selection: Binding(get: { activeThreadMachine(allThreads) }, set: { threadMachine = $0 }))
           .sidebarRowStyle(selected: false)
       }
-      if !groups.needsYou.isEmpty || !groups.working.isEmpty || !groups.offline.isEmpty {
+      // One chip per group that holds threads, in the desktop's order; a
+      // single group needs no filter.
+      if groups.groups.count > 1 {
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: WeaveSpacing.s1) {
             statusChip("All", count: threads.count, value: .all, current: filter)
-            if !groups.needsYou.isEmpty { statusChip("Needs you", count: groups.needsYou.count, value: .needsYou, current: filter) }
-            if !groups.working.isEmpty { statusChip("Working", count: groups.working.count, value: .working, current: filter) }
-            if !groups.offline.isEmpty { statusChip("Offline", count: groups.offline.count, value: .offline, current: filter) }
+            ForEach(groups.groups) { group in
+              statusChip(group.heading, count: group.threads.count, value: .group(group.group), current: filter)
+            }
           }
         }
         .sidebarRowStyle(selected: false)
       }
       // A thread waiting for access says what it asks for: "Asking to use apps on your computer".
-      let details: (ThreadSummary) -> (String?, String?) = { thread in (thread.accessWaitLine, machines.count > 1 ? thread.placement.owner : nil) }
+      let details: (ThreadSummary) -> (String?, String?) = { thread in (thread.accessWaitLine, tagsMachine ? thread.placement.owner : nil) }
       // All of them come grouped by what they need, as on the desktop; a
       // chip shows its group alone.
       if filter == .all, !threads.isEmpty {
         groupedRows(groups, details: details)
       } else {
         threadRows(shown, details: details)
+      }
+      // A linked seat whose machine is offline: its chats are back with it.
+      ForEach(project.aideOfflineLines, id: \.self) { line in
+        Text(line)
+          .font(.weave(.footnote))
+          .foregroundStyle(Color.weave.muted)
+          .accessibilityIdentifier("percy.offline-seat")
+          .sidebarRowStyle(selected: false)
       }
     } header: {
       if !hasModes { Text("Threads") }
@@ -297,10 +281,10 @@ struct SidebarView: View {
     }
   }
 
-  /// Needs you, Working, Offline, then Idle, each under its header and in the
-  /// list's steady order, folded to a screenful across the groups.
+  /// The desktop's groups in its order, each under its heading, pinned
+  /// threads first, folded to a screenful across the groups.
   @ViewBuilder private func groupedRows(_ groups: ThreadGroups, details: @escaping (ThreadSummary) -> (String?, String?)) -> some View {
-    let all = [("Needs you", groups.needsYou), ("Working", groups.working), ("Offline", groups.offline), ("Idle", groups.idle)]
+    let all = groups.groups.map { ($0.heading, $0.threads) }
     let total = all.reduce(0) { $0 + $1.1.count }
     ForEach(Self.fold(all, to: showAllRecents ? total : Self.recentCount), id: \.title) { group in
       SectionHeader(group.title, count: group.count)
@@ -332,11 +316,12 @@ struct SidebarView: View {
   }
 
   /// Thread rows folded to a screenful. `details` gives each row's second line and trailing machine.
-  @ViewBuilder private func threadRows(_ threads: [ThreadSummary], details: @escaping (ThreadSummary) -> (String?, String?)) -> some View {
+  /// `showsPlacement` ends that line with where the thread lives and runs.
+  @ViewBuilder private func threadRows(_ threads: [ThreadSummary], showsPlacement: Bool = false, details: @escaping (ThreadSummary) -> (String?, String?)) -> some View {
     let visible = showAllRecents ? threads : Array(threads.prefix(Self.recentCount))
     ForEach(visible) { thread in
       let (detail, machine) = details(thread)
-      ThreadLine(thread: thread, detail: detail, machine: machine)
+      ThreadLine(thread: thread, detail: detail, machine: machine, showsPlacement: showsPlacement)
         .accessibilityIdentifier("sidebar.thread")
         .sidebarItem(.chat(.thread(thread.ref)))
         .threadRowActions(thread)
@@ -352,30 +337,40 @@ struct SidebarView: View {
     }
   }
 
-  // MARK: Percy
+  // MARK: Persi
 
   @ViewBuilder private var aideSection: some View {
-    // Percy stays hidden, set-up offer included, until its switch is on.
+    // Persi stays hidden, set-up offer included, until its switch is on.
     if !model.aideEnabled {
       EmptyView()
     } else if let aide = model.aide, !aide.archived {
       Section {
-        // One row per machine's Percy, the home one first.
+        // One row for the Persi machines linked, then one per assistant that is not linked.
         ForEach(model.aideSeats.isEmpty ? [aide] : model.aideSeats, id: \.ref) { seat in
-          SidebarRow(title: "Percy", subtitle: seat.machineLabel.isEmpty ? nil : seat.machineLabel) {
-            ProjectAvatar(icon: seat.icon.avatarIcon, title: seat.title, size: 24, style: .plain)
-          } trailing: {
-            ProjectStatusGlyphs(project: seat)
+          // Its row opens the seat the phone talks to, on whichever seat the chat was.
+          let selected = router.sidebarSelection(in: model).map { item in
+            if case let .chat(.aide(shown)) = item { return seat.contains(shown) }
+            return false
+          } ?? false
+          Button { router.select(.chat(.aide(seat.ref))) } label: {
+            SidebarRow(title: seat.aideRowTitle, subtitle: seat.aideRowSubtitle) {
+              ProjectAvatar(icon: seat.avatarIcon, title: seat.title, size: 24, style: .plain)
+            } trailing: {
+              ProjectStatusGlyphs(project: seat)
+            }
           }
+          .buttonStyle(.plain)
           .accessibilityValue(ProjectStatusGlyphs.spoken(seat))
-          .sidebarItem(.chat(.aide(seat.ref)))
+          .accessibilityAddTraits(selected ? .isSelected : [])
+          .accessibilityIdentifier("sidebar.percy.\(seat.ref.environmentId)")
+          .sidebarRowStyle(selected: selected)
         }
       }
     } else if model.allMachinesLoaded {
       Section {
         Button(action: setUpAide) {
-          SidebarRow(title: "Set up Percy", subtitle: "Your personal assistant") {
-            ProjectAvatar(icon: .lucide(name: "concierge-bell", tint: "violet"), title: "Percy", size: 24, style: .plain)
+          SidebarRow(title: "Set up Persi", subtitle: "Your personal assistant") {
+            ProjectAvatar(icon: .mark(.lavender), title: "Persi", size: 24, style: .plain)
           } trailing: {
             if settingUpAide { ProgressView().controlSize(.small) }
           }
@@ -419,19 +414,19 @@ struct SidebarView: View {
       let shared = DrawerView.sharedTitles(projects + automated + archived)
       Section("Projects") {
         let visible = showAllProjects ? projects : Array(projects.prefix(Self.collapsedProjectCount))
-        ForEach(visible) { projectRow($0, shared: shared) }
+        ForEach(visible, id: \.rowKey) { projectRow($0, shared: shared) }
         if projects.count > Self.collapsedProjectCount {
           foldButton(showAllProjects ? "Show less" : "Show all \(projects.count)") { showAllProjects.toggle() }
         }
         if !automated.isEmpty {
           let open = showAutomated || automated.contains { isSelected(.project($0.ref)) }
           foldButton(open ? "Hide automated" : "Automated (\(automated.count))") { showAutomated = !open }
-          if open { ForEach(automated) { projectRow($0, shared: shared) } }
+          if open { ForEach(automated, id: \.rowKey) { projectRow($0, shared: shared) } }
         }
         if !archived.isEmpty {
           let open = showArchived || archived.contains { isSelected(.project($0.ref)) }
           foldButton(open ? "Hide archived" : "Archived (\(archived.count))") { showArchived = !open }
-          if open { ForEach(archived) { projectRow($0, shared: shared) } }
+          if open { ForEach(archived, id: \.rowKey) { projectRow($0, shared: shared) } }
         }
       }
     }
@@ -440,7 +435,7 @@ struct SidebarView: View {
   /// One project: what needs you and what is running, then the way in.
   private func projectRow(_ project: ProjectSummary, shared: Set<String>) -> some View {
     let selected = router.followedProject(in: model) == project.ref
-    let waiting = ThreadGroups(model.threads(in: project.ref).filter { !$0.isResolved }).needsYou.count
+    let waiting = model.threads(in: project.ref).filter(\.needsAttention).count
     // With more than one machine, every row says which ones it is on.
     let machines = model.machines.count > 1 ? model.machines(of: project) : []
     // A linked project says so even with one machine paired.
@@ -449,7 +444,7 @@ struct SidebarView: View {
       withAnimation(.snappy) { router.showProject(project.ref, in: model) }
     } label: {
       SidebarRow(title: project.title, subtitle: machines.isEmpty && shared.contains(project.title.lowercased()) ? project.machineLabel : nil, machines: machines) {
-        ProjectAvatar(icon: project.icon.avatarIcon, title: project.title, size: 24, style: .plain)
+        ProjectAvatar(icon: project.avatarIcon, title: project.title, size: 24, style: .plain)
       } trailing: {
         HStack(spacing: WeaveSpacing.s2) {
           if waiting > 0 {
@@ -496,8 +491,8 @@ struct SidebarView: View {
 
   @ViewBuilder private var recentsSection: some View {
     Section {
-      threadRows(router.sidebarThreads(in: model)) { thread in
-        ([thread.accessWaitLine, thread.projectTitle, thread.placement.subtitle()].compactMap(\.self).joined(separator: " · "), nil)
+      threadRows(router.sidebarThreads(in: model), showsPlacement: true) { thread in
+        ([thread.accessWaitLine, thread.projectTitle].compactMap(\.self).joined(separator: " · "), nil)
       }
     } header: {
       SidebarRecentsHeader(updating: !model.staleMachines.isEmpty)
@@ -556,7 +551,7 @@ extension View {
       .listRowSeparator(.hidden)
       .listRowBackground(
         RoundedRectangle(cornerRadius: WeaveRadius.lg, style: .continuous)
-          .fill(selected ? Color.weave.iris.opacity(0.14) : Color.clear)
+          .fill(selected ? Color.weave.goldTint : Color.clear)
           .padding(.horizontal, WeaveSpacing.s2)
       )
   }
@@ -621,6 +616,7 @@ private struct ThreadLine: View {
   let thread: ThreadSummary
   var detail: String?
   var machine: String?
+  var showsPlacement = false
 
   var body: some View {
     HStack(spacing: WeaveSpacing.s2) {
@@ -631,8 +627,8 @@ private struct ThreadLine: View {
           .foregroundStyle(Color.weave.ink)
           .lineLimit(1)
           .truncationMode(.tail)
-        if let detail, !detail.isEmpty {
-          Text(detail)
+        if let line, !line.isEmpty {
+          (showsPlacement ? MachineMark.joined([detail.flatMap { $0.isEmpty ? nil : Text($0) }, MachineMark.subtitle(thread.placement)]) : Text(line))
             .font(.weave(.footnote))
             .foregroundStyle(Color.weave.muted)
             .lineLimit(1)
@@ -651,7 +647,7 @@ private struct ThreadLine: View {
       }
       Spacer(minLength: 0)
       if let machine {
-        Text(machine)
+        MachineMark.text(machine, thread.placement.ownerColor)
           .font(.weave(.footnote))
           .foregroundStyle(Color.weave.muted)
           .lineLimit(1)
@@ -662,7 +658,12 @@ private struct ThreadLine: View {
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
     .accessibilityLabel(thread.title)
-    .accessibilityValue(([ThreadStatusMark.state(of: thread).label, detail?.isEmpty == false ? detail : model, machine, thread.isUnread ? "Unread" : nil] as [String?]).compactMap { $0 }.joined(separator: ", "))
+    .accessibilityValue(([ThreadStatusMark.state(of: thread).label, line?.isEmpty == false ? line : model, machine, thread.isUnread ? "Unread" : nil] as [String?]).compactMap { $0 }.joined(separator: ", "))
+  }
+
+  /// The second line as speech reads it.
+  private var line: String? {
+    showsPlacement ? [detail, thread.placement.subtitle()].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ") : detail
   }
 
   /// The model, or nil when the thread does not say which one runs it.

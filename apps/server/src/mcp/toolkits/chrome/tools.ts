@@ -1,5 +1,7 @@
 import {
   BrowserExtensionToolError,
+  ChromeJarvisShowInput,
+  ChromeJarvisShowResult,
   ChromeClickInput,
   ChromeCloseInput,
   ChromeCloseResult,
@@ -15,6 +17,8 @@ import {
   ChromeProfilesResult,
   ChromeScreenshotInput,
   ChromeScreenshotResult,
+  ChromeSignInNeededInput,
+  ChromeSignInNeededResult,
   ChromeSnapshotInput,
   ChromeSnapshotResult,
   ChromeTabsInput,
@@ -30,6 +34,7 @@ import * as BrowserExtension from "../../../browserExtension/BrowserExtension.ts
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as RemoteWorkers from "../../../fleet/RemoteWorkers.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 
 const dependencies = [
@@ -44,12 +49,12 @@ const dependencies = [
 const ChromeToolFailure = Schema.Union([BrowserExtensionToolError, OrchestratorMcpFailure]);
 
 /**
- * The user's own Chrome, through the SpecWithCode Browser extension. Unlike
+ * The user's own Chrome, through the Persi browser extension. Unlike
  * preview_* (a headless browser with no logins), these act in a real Chrome
  * profile with the user's sessions, so they are for tasks the user asked for.
  */
 const USER_CHROME =
-  "Acts in the user's real, signed-in Chrome profile through the SpecWithCode Browser extension; use preview_* for testing your own app.";
+  "Acts in the user's real, signed-in Chrome profile through the Persi browser extension; use preview_* for testing your own app.";
 
 const make = <
   const Name extends string,
@@ -82,7 +87,7 @@ const ACT = { readonly: false, destructive: false } as const;
 const ChromeProfilesTool = make(
   "chrome_profiles",
   "List Chrome profiles",
-  "List the Chrome profiles paired with SpecWithCode on this machine and on the other machines it is connected to. Call first when you do not know the profile names. Several threads can use one profile at the same time, each in its own tabs. These profiles are the one route to the user's signed-in Chrome, ahead of Claude in Chrome and other browser tools. When none is connected, ask the user to pair as the hint says; use another browser only when the user asks for it, pairing is not possible or the extension has a real fault.",
+  "List the Chrome profiles paired with Persi on this machine and on the other machines it is connected to. Call first when you do not know the profile names. Several threads can use one profile at the same time, each in its own tabs. These profiles are the one route to the user's signed-in Chrome, ahead of Claude in Chrome and other browser tools. When none is connected, ask the user to pair as the hint says; use another browser only when the user asks for it, pairing is not possible or the extension has a real fault.",
   ChromeProfilesInput,
   ChromeProfilesResult,
   READ,
@@ -95,10 +100,18 @@ const ChromeTabsTool = make(
   ChromeTabsResult,
   READ,
 );
+const ChromeJarvisShowTool = make(
+  "chrome_jarvis_show",
+  "Show one step with Persi Jarvis",
+  "Only after the user asks for on-screen guidance. Bring forward one verified tab and point, never click or type. Pass the exact machine id (or local), profile, tabId and guideTarget from chrome_tabs, and the exact public control label. No values, secrets or payments. If unclear, ask. Wait for the user after each step.",
+  ChromeJarvisShowInput,
+  ChromeJarvisShowResult,
+  ACT,
+);
 const ChromeOpenTool = make(
   "chrome_open",
   "Open Chrome tab",
-  "Open a URL in a new tab in the user's Chrome. The tab joins the blue SpecWithCode tab group and becomes this thread's own current tab, which other threads cannot drive.",
+  "Open a URL in a new tab in the user's Chrome. The tab joins the blue Persi tab group and becomes this thread's own current tab, which other threads cannot drive.",
   ChromeOpenInput,
   ChromePageResult,
   ACT,
@@ -122,7 +135,7 @@ const ChromeSnapshotTool = make(
 const ChromeClickTool = make(
   "chrome_click",
   "Click in Chrome",
-  "Click an element by ref from chrome_snapshot, or by CSS selector.",
+  "Click an element by ref from chrome_snapshot, or by CSS selector. Never click to delete, shut down or close a cloud project, account, billing account, organization, domain or OAuth app without the user's approval; on a known cloud console the app holds such a click and shows the user a confirm card, and you repeat the click after they allow it.",
   ChromeClickInput,
   ChromePageResult,
   ACT,
@@ -130,7 +143,7 @@ const ChromeClickTool = make(
 const ChromeTypeTool = make(
   "chrome_type",
   "Type in Chrome",
-  "Type text into an input, textarea or editable element by ref or selector. Never type passwords or payment details unless the user gave them to you for this.",
+  "Type into an editable element by ref or selector. Password/code fields are refused; use chrome_sign_in_needed. Confirm payments.",
   ChromeTypeInput,
   ChromePageResult,
   ACT,
@@ -162,7 +175,7 @@ export const ChromeScreenshotTool = make(
 const ChromeEvaluateTool = make(
   "chrome_evaluate",
   "Run JavaScript in Chrome",
-  "Evaluate a JavaScript expression in a tab and return its JSON value. Prefer chrome_snapshot for reading pages.",
+  "Run JS in a tab; return JSON. Prefer chrome_snapshot. Never read/fill password/code fields; use chrome_sign_in_needed.",
   ChromeEvaluateInput,
   ChromeEvaluateResult,
   ACT,
@@ -179,15 +192,30 @@ const ChromeCloseTool = make(
 const ChromePeerTool = make(
   "chrome_peer",
   "Chrome for another machine",
-  "Used by other SpecWithCode machines in the owner's fleet to run a chrome_* call here for one of their threads. Agents never call it; use the chrome_* tools.",
+  "Used by other Persi machines in the owner's fleet to run a chrome_* call here for one of their threads. Agents never call it; use the chrome_* tools.",
   ChromePeerInput,
   ChromePeerResult,
   ACT,
 );
 
+/** Raises a card in the caller's thread, so it also needs the orchestrator. */
+const ChromeSignInNeededTool = Tool.make("chrome_sign_in_needed", {
+  description: `Ask the user to sign in to a site themselves, in this machine's Chrome, when a page you need asks for a password, a code or a passkey. A card in this thread opens a live view of a new tab that only the user can see and type into, from any of their devices; you cannot see or use that tab, and you never get the password. The call waits up to 4 minutes and returns done, cancelled, timed_out, tab_closed, declined, expired, or signing_in (call again with the same clientRequestId to keep waiting). Never type a password yourself, read one from a file, or ask for one in chat. ${USER_CHROME}`,
+  parameters: ChromeSignInNeededInput,
+  success: ChromeSignInNeededResult,
+  failure: ChromeToolFailure,
+  dependencies: [...dependencies, OrchestratorMcpService.OrchestratorMcpService],
+})
+  .annotate(Tool.Title, "Ask the user to sign in")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
 export const ChromeStandardToolkit = Toolkit.make(
   ChromeProfilesTool,
   ChromeTabsTool,
+  ChromeJarvisShowTool,
   ChromeOpenTool,
   ChromeNavigateTool,
   ChromeSnapshotTool,
@@ -197,6 +225,7 @@ export const ChromeStandardToolkit = Toolkit.make(
   ChromeUploadTool,
   ChromeEvaluateTool,
   ChromeCloseTool,
+  ChromeSignInNeededTool,
   ChromePeerTool,
 );
 
@@ -205,6 +234,7 @@ export const ChromeScreenshotToolkit = Toolkit.make(ChromeScreenshotTool);
 export const ChromeToolkit = Toolkit.make(
   ChromeProfilesTool,
   ChromeTabsTool,
+  ChromeJarvisShowTool,
   ChromeOpenTool,
   ChromeNavigateTool,
   ChromeSnapshotTool,
@@ -215,5 +245,6 @@ export const ChromeToolkit = Toolkit.make(
   ChromeScreenshotTool,
   ChromeEvaluateTool,
   ChromeCloseTool,
+  ChromeSignInNeededTool,
   ChromePeerTool,
 );

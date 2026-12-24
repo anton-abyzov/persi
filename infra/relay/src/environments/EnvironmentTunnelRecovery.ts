@@ -56,6 +56,13 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
     verified.environmentId !== input.environmentId ||
     verified.sub !== input.environmentId ||
     verified.cloudUserId !== input.userId ||
+    !(yield* RelayConfiguration.permitsLink(
+      config.connectVerification,
+      input.userId,
+      input.environmentId,
+      input.environmentPublicKey,
+      Math.floor(now.epochMilliseconds / 1000),
+    )) ||
     verified.action !== input.action
   ) {
     return yield* new HttpApiError.Unauthorized({});

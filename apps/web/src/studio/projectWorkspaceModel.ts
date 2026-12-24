@@ -1,9 +1,15 @@
-import { classifyProjectActions } from "@specweave-studio/shared/projectAttention";
+import { isNoBlockerText } from "@specweave-studio/shared/reportDocument";
 import {
-  observeProjectThread,
   reportsToParentAgent,
   threadDependencyWait,
+  type AttentionRoot,
 } from "@specweave-studio/client-runtime/state/projectAttention";
+import type { ThreadDelegationState } from "@specweave-studio/client-runtime/state/thread-delegation";
+import {
+  CANONICAL_THREAD_GROUPS,
+  classifyCanonicalThreadStatus,
+  type ThreadDependencySummary,
+} from "@specweave-studio/client-runtime/state/thread-status-engine";
 import {
   isMachineReachDown,
   type EnvironmentConnectionPresentation,
@@ -25,13 +31,7 @@ import {
   studioThreadLinkLabel,
 } from "./studioThreadLinks";
 
-export const PROJECT_THREAD_GROUPS = [
-  "Needs you",
-  "Working",
-  "Offline",
-  "Idle",
-  "Resolved",
-] as const;
+export const PROJECT_THREAD_GROUPS = CANONICAL_THREAD_GROUPS;
 export type ProjectThreadGroup = (typeof PROJECT_THREAD_GROUPS)[number];
 
 /** Attention and lifecycle remain independent in storage; grouping is only a view. */
@@ -41,7 +41,12 @@ export type ProjectThreadGroup = (typeof PROJECT_THREAD_GROUPS)[number];
  * subagent's report goes to its parent agent, so it never blocks on the person.
  */
 export function threadBlocker(thread: EnvironmentThreadShell): string | null {
-  if (!thread.reportedBlocker || thread.archivedAt !== null) return null;
+  if (
+    !thread.reportedBlocker ||
+    isNoBlockerText(thread.reportedBlocker) ||
+    thread.archivedAt !== null
+  )
+    return null;
   if (reportsToParentAgent(thread) || threadDependencyWait(thread)) return null;
   if (thread.settledOverride === "settled" || threadRuntimeIsActive(thread.runtime)) return null;
   return thread.reportedBlocker;
@@ -76,16 +81,27 @@ export function threadAttentionNote(thread: EnvironmentThreadShell): string | nu
 export function projectThreadGroup(
   thread: EnvironmentThreadShell,
   hostOffline = false,
+  context: {
+    readonly lead?: EnvironmentThreadShell | undefined;
+    readonly coordinatorThreadId?: string | null;
+    readonly attentionRoot?: AttentionRoot | undefined;
+    readonly delegation?: ThreadDelegationState | undefined;
+    readonly runningSubagents?: number | undefined;
+    readonly dependencies?: ThreadDependencySummary | undefined;
+    readonly nowMs?: number | undefined;
+  } = {},
 ): ProjectThreadGroup {
-  if (thread.archivedAt !== null) return "Resolved";
-  if (hostOffline) return thread.settledOverride === "settled" ? "Resolved" : "Offline";
-  if (classifyProjectActions(observeProjectThread(thread)).length > 0) return "Needs you";
-  // Undelivered messages outrank a resolved mark: nothing else will start them.
-  if (threadHeldQueue(thread) !== null) return "Needs you";
-  if (thread.settledOverride === "settled") return "Resolved";
-  if (threadDependencyWait(thread)) return "Working";
-  if (threadRuntimeIsActive(thread.runtime)) return "Working";
-  return "Idle";
+  return classifyCanonicalThreadStatus({
+    thread,
+    hostOffline,
+    lead: context.lead,
+    coordinatorThreadId: context.coordinatorThreadId,
+    attentionRoot: context.attentionRoot,
+    delegation: context.delegation,
+    runningSubagents: context.runningSubagents,
+    dependencies: context.dependencies,
+    nowMs: context.nowMs,
+  }).group;
 }
 
 /**
@@ -100,6 +116,18 @@ export function threadActivityAt(
   for (const at of [thread.latestRun?.requestedAt ?? null, thread.latestUserMessageAt])
     if (at !== null && Date.parse(at) > Date.parse(latest)) latest = at;
   return latest;
+}
+
+// The shell is an immutable snapshot. A new turn replaces it, and discarding a
+// shell releases its sort key. Sharing the key across views keeps timestamp
+// parsing out of the sort's inner loop.
+const activityTimes = new WeakMap<EnvironmentThreadShell, number>();
+export function threadActivityMs(thread: EnvironmentThreadShell): number {
+  const cached = activityTimes.get(thread);
+  if (cached !== undefined) return cached;
+  const time = Date.parse(threadActivityAt(thread));
+  activityTimes.set(thread, time);
+  return time;
 }
 
 export function projectThreads(
@@ -127,9 +155,13 @@ export function projectThreads(
     )
     .sort(
       (a, b) =>
-        PROJECT_THREAD_GROUPS.indexOf(projectThreadGroup(a)) -
-          PROJECT_THREAD_GROUPS.indexOf(projectThreadGroup(b)) ||
-        Date.parse(threadActivityAt(b)) - Date.parse(threadActivityAt(a)) ||
+        PROJECT_THREAD_GROUPS.indexOf(
+          projectThreadGroup(a, false, { coordinatorThreadId: coordinatorId }),
+        ) -
+          PROJECT_THREAD_GROUPS.indexOf(
+            projectThreadGroup(b, false, { coordinatorThreadId: coordinatorId }),
+          ) ||
+        threadActivityMs(b) - threadActivityMs(a) ||
         a.id.localeCompare(b.id),
     );
 }
@@ -201,7 +233,7 @@ type HostPhase = EnvironmentConnectionPresentation["phase"] | undefined;
 type HostConnection = {
   readonly phase: string;
   readonly blockedReason?: string;
-  /** Refused because this window has no SpecWithCode Connect sign-in (1417). */
+  /** Refused because this window has no Persi sign-in (1417). */
   readonly connectSignInRequired?: boolean;
 };
 
@@ -230,8 +262,10 @@ export type HostAdmissionContext = {
   readonly accessPending?: boolean;
   /** What the machine reads as now (`machineReach`); judged by phase when omitted. */
   readonly reach?: MachineReachState;
-  /** The fleet says the machine's address now answers as a different SpecWithCode. */
+  /** The fleet says the machine's address now answers as a different Persi. */
   readonly identityMismatch?: boolean;
+  /** This window already knows a send will be refused once the machine is back. */
+  readonly sendKnownRefused?: boolean;
 };
 
 const REMOTE_PAST_GRACE: HostAdmissionContext = { isThisDevice: false, graceElapsed: true };
@@ -239,7 +273,7 @@ const REMOTE_PAST_GRACE: HostAdmissionContext = { isThisDevice: false, graceElap
 // Sends are refused while it catches up (nothing queues them), so the text
 // says when sending works again and that the draft is kept.
 export const THIS_DEVICE_BUSY_ADMISSION =
-  "SpecWithCode on this machine is busy. You can send once it catches up; your draft is kept.";
+  "Persi on this machine is busy. You can send once it catches up; your draft is kept.";
 
 /** A short status for a host that is not connected, naming why where it is known. */
 export function hostDisconnectedLabel(
@@ -305,8 +339,7 @@ const UNNAMED_HOST_HEADLINE: Record<MachineReachState, string> = {
   "not-connected": "This host is not connected",
 };
 
-const UNNAMED_IDENTITY_MISMATCH_HEADLINE =
-  "This host's address now answers as a different SpecWithCode";
+const UNNAMED_IDENTITY_MISMATCH_HEADLINE = "This host's address now answers as a different Persi";
 
 // The message box's placeholder says the draft is kept; the detail does not repeat it.
 const UNREACHABLE_DETAIL = [
@@ -338,15 +371,18 @@ export function composerHostStatus(
       return {
         ...base,
         tone: "offline",
-        headline: "SpecWithCode on this machine stopped answering",
+        headline: "Persi on this machine stopped answering",
         action: "Quit and reopen the app to continue.",
       };
     return context.graceElapsed
       ? {
           ...base,
           tone: "busy",
-          headline: "SpecWithCode on this machine is busy",
-          detail: ["You can send once it catches up. Your draft stays here."],
+          headline: "Persi on this machine is busy",
+          // Not on a project that refuses the send anyway: the promise would be untrue.
+          detail: context.sendKnownRefused
+            ? []
+            : ["You can send once it catches up. Your draft stays here."],
         }
       : { ...base, tone: "busy", headline: "Catching up…" };
   }
@@ -356,7 +392,7 @@ export function composerHostStatus(
       ...base,
       tone: "signed-out",
       headline: named ? "Sign in to reach {machine}" : "Sign in to reach this machine",
-      action: "Sign in to SpecWithCode Connect to reach it from this window.",
+      action: "Sign in to Persi to reach it from this window.",
     };
   if (connection?.blockedReason === "authentication")
     return {
@@ -413,6 +449,94 @@ export function composerHostStatus(
   };
 }
 
+/**
+ * What this window already knew before its machine went quiet and will still
+ * be told once it is back: the project is paused or archived, or this window
+ * is signed out or may only read. All of it is kept while disconnected.
+ *
+ * Two copies of the project's settings count. The shell's follows a save made
+ * in any window; the snapshot is read once and is what the admission check
+ * reads. Either one saying "paused" means the send will not go out: the server
+ * refuses it, or this composer does.
+ */
+export function coordinatorSendKnownRefused(input: {
+  readonly liveSettings:
+    | { readonly paused: boolean; readonly archived: boolean }
+    | null
+    | undefined;
+  readonly snapshotSettings:
+    | { readonly paused: boolean; readonly archived: boolean }
+    | null
+    | undefined;
+  /** The cached grant: the host's last answer, not `unknown` just for being disconnected. */
+  readonly operateAccess: "granted" | "denied" | "signed-out" | "unknown";
+}): boolean {
+  const refuses = (settings: typeof input.liveSettings) =>
+    settings?.paused === true || settings?.archived === true;
+  return (
+    refuses(input.liveSettings) ||
+    refuses(input.snapshotSettings) ||
+    input.operateAccess === "denied" ||
+    input.operateAccess === "signed-out"
+  );
+}
+
+/**
+ * Whether the coordinator's composer holds a send pressed now: the only thing
+ * in the way is this machine's own server being busy. Signed out or stopped is
+ * not busy, and a send that something else would refuse once the server is
+ * back is not held, so Send is never live for a message that cannot go out.
+ */
+export function coordinatorHoldsWhileOut(input: {
+  readonly hostIsThisDevice: boolean;
+  /** The tone of the status line above the box, or none when nothing is in the way. */
+  readonly hostTone: ComposerHostStatus["tone"] | null | undefined;
+  readonly ownershipProblem: boolean;
+  readonly modelIncompatible: boolean;
+  /** A model is chosen, or the project already has a coordinator. */
+  readonly canStart: boolean;
+  /** `coordinatorSendKnownRefused`: a hold would wait for a send that cannot go out. */
+  readonly projectBlocked: boolean;
+  readonly savingModel: boolean;
+  readonly sending: boolean;
+}): boolean {
+  return (
+    input.hostIsThisDevice &&
+    input.hostTone === "busy" &&
+    !input.projectBlocked &&
+    !input.ownershipProblem &&
+    !input.modelIncompatible &&
+    input.canStart &&
+    !input.savingModel &&
+    !input.sending
+  );
+}
+
+/**
+ * Connected, and what {@link projectAdmissionReason} waits for is still on its
+ * way: the access check or the project's settings. Both are reads from a
+ * server that may only just be back, and both clear by themselves, unlike
+ * every other reason it gives. A read that failed is not on its way, unless it
+ * is being read again.
+ */
+export function projectAdmissionLoading(input: {
+  readonly connected: boolean;
+  readonly canOperate: boolean;
+  /** The access check has no answer: not granted, not denied, not signed out. */
+  readonly accessUnknown: boolean;
+  /** The session read ended in a failure and is not being read again. */
+  readonly accessReadFailed: boolean;
+  readonly settingsLoaded: boolean;
+  /** The settings read ended in a failure. */
+  readonly settingsReadFailed: boolean;
+  /** A settings read is in flight. */
+  readonly settingsReading: boolean;
+}): boolean {
+  if (!input.connected) return false;
+  if (!input.canOperate) return input.accessUnknown && !input.accessReadFailed;
+  return !input.settingsLoaded && (!input.settingsReadFailed || input.settingsReading);
+}
+
 export function projectAdmissionReason(
   settings: { paused: boolean; archived: boolean } | null,
   connected: boolean,
@@ -425,15 +549,15 @@ export function projectAdmissionReason(
       // The desktop window loads its UI from this same server, so reloading
       // while it is stalled gives a blank page: never suggest it here.
       if (connection?.blockedReason === "authentication") {
-        return "This window is signed out of SpecWithCode on this machine. Quit and reopen the app to sign in again.";
+        return "This window is signed out of Persi on this machine. Quit and reopen the app to sign in again.";
       }
       if (connection?.phase === "error" || connection?.phase === "unsupported") {
-        return "SpecWithCode on this machine stopped answering. Quit and reopen the app to continue.";
+        return "Persi on this machine stopped answering. Quit and reopen the app to continue.";
       }
       return context.graceElapsed ? THIS_DEVICE_BUSY_ADMISSION : "Catching up…";
     }
     if (needsConnectSignIn(connection, context)) {
-      return "This window is signed out of SpecWithCode Connect. Sign in to reach this machine.";
+      return "This window is signed out of Persi. Sign in to reach this machine.";
     }
     if (connection?.blockedReason === "authentication") {
       return "This browser is signed out of this host. Reload the page to sign in again.";

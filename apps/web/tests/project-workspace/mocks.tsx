@@ -72,15 +72,25 @@ import {
   knowledgeServerConfig,
   knowledgeStatus,
 } from "./knowledge-fixture";
+import { artifactFileContents, artifactsLibrary } from "./artifacts-fixture";
+import {
+  hotThreadSummary,
+  quietSummary,
+} from "../../src/components/machineResources/machineResources.fixtures";
 let shells = recovery
   ? [
       shell("coord", "Project coordinator", {
         latestRun: { runId: recoveryFailureId, status: "failed" },
         runtime: {
+          ...(recovery === "limit" || recovery === "alone"
+            ? { lastErrorClass: "usage_limit" }
+            : {}),
           lastError:
-            recovery === "full-access"
-              ? "The previous provider session ended before answering. Retry the message."
-              : "This provider cannot enforce additional project folder access. Choose a Codex, Claude or Muse Code coordinator for this project.",
+            recovery === "limit" || recovery === "alone"
+              ? "This profile has reached its weekly usage limit."
+              : recovery === "full-access"
+                ? "The previous provider session ended before answering. Retry the message."
+                : "This provider cannot enforce additional project folder access. Choose a Codex, Claude or Muse Code coordinator for this project.",
         },
         modelSelection: settings.coordinatorModelSelection,
         runtimeMode: recovery === "full-access" ? "full-access" : "approval-required",
@@ -129,6 +139,16 @@ let shells = recovery
           shell("resolved", "Fix history pagination", { settledOverride: "settled" }),
           shell("archived", "Initial exploration", { archivedAt: "2026-10-08T00:00:00Z" }),
         ];
+// `?pinned`: one pinned thread on a host that pins, so a row's own menu and pin can unpin it.
+const pinnedFixture = new URLSearchParams(window.location.search).has("pinned");
+if (pinnedFixture)
+  shells = shells.map((s) => (s.id === "idle" ? { ...s, pinnedAt: "2026-10-08T00:00:00Z" } : s));
+function pinFixture(ref, pinnedAt) {
+  shells = shells.map((s) => (s.id === ref.threadId ? { ...s, pinnedAt } : s));
+  shellListeners.forEach((notify) => notify());
+  window.__projectCalls.push({ command: pinnedAt === null ? "unpin" : "pin", args: { ref } });
+  return { _tag: "Success", value: undefined };
+}
 const resolutionFixture = new URLSearchParams(window.location.search).has("resolution");
 if (resolutionFixture)
   shells = [
@@ -432,6 +452,7 @@ export const useThreadLinkTargets = (environmentId: string | null) => {
     [all, environmentId],
   );
 };
+const fallbackPicker = new URLSearchParams(window.location.search).get("fallback") === "picker";
 if (fallbackFixture) {
   project.workspaceSettings = {
     ...settings,
@@ -519,9 +540,10 @@ const withRequests = new WeakMap();
 export const useThreadProjection = (ref) => {
   const result = fixtureThreadProjection(ref);
   const projection = result?.projection;
-  if (!projection || projection.runtimeRequests) return result;
+  if (!projection || (projection.runtimeRequests && projection.thread)) return result;
+  // The header reads the thread's routing from its projection; older fixtures carry none.
   if (!withRequests.has(projection))
-    withRequests.set(projection, { runtimeRequests: [], ...projection });
+    withRequests.set(projection, { runtimeRequests: [], thread: {}, ...projection });
   return { ...result, projection: withRequests.get(projection) };
 };
 export const useThreadHistory = () => ({ hasMoreHistory: switchFixture, loading: false });
@@ -551,39 +573,55 @@ export const useEnvironment = (environmentId) => ({
               displayName: "Copilot",
               models: [{ slug: "claude-opus-5.5", name: "Opus 5.5", isDefault: true }],
             }),
-          ],
+          ].filter((entry) => recovery !== "alone" || entry.instanceId === "claudeAgent"),
         },
       }
-    : legacy === null || legacy === "loading"
-      ? {}
-      : {
+    : fallbackPicker
+      ? {
+          // `?fallback=picker`: the host's providers are in, so the chip opens its popover.
           serverConfig: {
+            settings: DEFAULT_SERVER_SETTINGS,
             environment: { capabilities: {} },
             providers: [
               fixtureProvider("claudeAgent", {
-                // Right after a restart the host sends its config before Claude's first check.
-                ...(legacy === "checking"
-                  ? {
-                      installed: false,
-                      version: null,
-                      status: "warning",
-                      auth: { status: "unknown" },
-                      message: "Claude provider status has not been checked in this session yet.",
-                    }
-                  : {}),
-                models: [
-                  {
-                    slug: "claude-sonnet-5-5",
-                    name: "Sonnet 5.5",
-                    isCustom: false,
-                    isDefault: true,
-                  },
-                  { slug: "claude-opus-5-5", name: "Opus 5.5", isCustom: false },
-                ],
+                models: [{ slug: "claude-opus-5-5", name: "Opus 5.5", isDefault: true }],
+              }),
+              fixtureProvider("codex", {
+                models: [{ slug: "gpt-6.1-sol", name: "GPT-6.1 Sol", isDefault: true }],
               }),
             ],
           },
-        }),
+        }
+      : legacy === null || legacy === "loading"
+        ? {}
+        : {
+            serverConfig: {
+              environment: { capabilities: {} },
+              providers: [
+                fixtureProvider("claudeAgent", {
+                  // Right after a restart the host sends its config before Claude's first check.
+                  ...(legacy === "checking"
+                    ? {
+                        installed: false,
+                        version: null,
+                        status: "warning",
+                        auth: { status: "unknown" },
+                        message: "Claude provider status has not been checked in this session yet.",
+                      }
+                    : {}),
+                  models: [
+                    {
+                      slug: "claude-sonnet-5-5",
+                      name: "Sonnet 5.5",
+                      isCustom: false,
+                      isDefault: true,
+                    },
+                    { slug: "claude-opus-5-5", name: "Opus 5.5", isCustom: false },
+                  ],
+                }),
+              ],
+            },
+          }),
   ...(knowledgeServerConfig ? { serverConfig: knowledgeServerConfig } : {}),
 });
 export const useEnvironmentScope = () => true;
@@ -798,7 +836,9 @@ export const useEnvironmentQuery = (q) => ({
                           }
                         : q?.kind === "knowledge"
                           ? knowledgeStatus()
-                          : undefined,
+                          : q?.kind === "library"
+                            ? artifactsLibrary
+                            : undefined,
   dataUpdatedAt: knowledgeLoadedAt,
   error: null,
   refresh: () => {},
@@ -986,7 +1026,10 @@ export const projectWorkspace = withFallback({
   knowledgeSearch: "knowledgeSearch",
   knowledgeReindex,
 });
+// Settings reads each member's project file; in the fixture that read never settles.
+const projectFileStillLoading = Atom.make(AsyncResult.initial(true));
 export const projectEnvironment = withFallback({
+  readFile: () => projectFileStillLoading,
   update: "update",
   delete: "delete",
   folderCheck: "folderCheck",
@@ -1017,6 +1060,8 @@ export const threadEnvironment = withFallback({
 export const useThreadActions = () => ({
   settleThread: (ref) => settleFixture(ref, "settled"),
   unsettleThread: (ref) => settleFixture(ref, "active"),
+  pinThread: (ref) => pinFixture(ref, "2026-10-09T00:00:00Z"),
+  confirmAndUnpinThread: (ref) => pinFixture(ref, null),
   unarchiveThread: (ref) => {
     const restored = historyShells.find((s) => s.id === ref.threadId);
     if (restored) {
@@ -1048,9 +1093,6 @@ export const Link = ({ children, to, params, search, className, ...rest }) => {
     </a>
   );
 };
-export const WorkspacePageHeader = ({ children, className }) => (
-  <header className={`flex items-center px-5 ${className}`}>{children}</header>
-);
 export const SidebarInset = ({ children, className }) => (
   <main className={`flex flex-col ${className}`}>{children}</main>
 );
@@ -1204,6 +1246,11 @@ export const refreshArchivedThreadsForEnvironment = (environmentId: string) => {
     args: environmentId,
   });
 };
+/** The fixture's archived shells are already presented: hand them back as they are. */
+export const presentArchivedSnapshot = <Thread,>(
+  _environmentId: string,
+  snapshot: { readonly threads: ReadonlyArray<Thread> },
+): ReadonlyArray<Thread> => snapshot.threads;
 export const useArchivedThreadSnapshots = () => {
   const history = useSyncExternalStore(subscribeShells, () => historyShells);
   return {
@@ -1387,6 +1434,7 @@ export const environmentSession = {
 };
 export const primaryServerSettingsAtom = fixtureAtom("serverSettings", DEFAULT_SERVER_SETTINGS);
 export const readEnvironmentScope = () => true;
+export const useEnvironmentCardAnswerPresence = () => null;
 export const awaitEnvironmentScope = async () => true;
 export const readPreparedConnection = () => (recovery ? { httpBaseUrl: location.origin } : null);
 export const usePreparedConnection = () => Option.none();
@@ -1462,10 +1510,10 @@ export const useEnvironments = () => ({
   environments: reachFixture
     ? REACH_ENVIRONMENTS
     : overridesFixture
-    ? OVERRIDES_ENVIRONMENTS
-    : new URLSearchParams(location.search).has("attention")
-      ? [{ environmentId: "host", label: "Fixture host", connection: { phase: "connected" } }]
-      : [],
+      ? OVERRIDES_ENVIRONMENTS
+      : new URLSearchParams(location.search).has("attention")
+        ? [{ environmentId: "host", label: "Fixture host", connection: { phase: "connected" } }]
+        : [],
   presentationById: new Map(),
 });
 export const usePrimaryEnvironmentId = () => (fallbackFixture ? "this-mac" : "host");
@@ -1479,7 +1527,10 @@ export const environmentThreadDetails = fixtureAnything("environmentThreadDetail
 export const environmentThreadShells = fixtureAnything("environmentThreadShells");
 export const projectContentSearch = fixtureAnything("projectContentSearch");
 export const readProjects = fixtureAnything("readProjects");
-export const readThreadShell = fixtureAnything("readThreadShell");
+export const readThreadShell = pinnedFixture
+  ? (ref) =>
+      shells.find((s) => s.environmentId === ref.environmentId && s.id === ref.threadId) ?? null
+  : fixtureAnything("readThreadShell");
 export const useThreadShell = (ref) =>
   useThreadShells().find(
     (shell) => shell.environmentId === ref?.environmentId && shell.id === ref?.threadId,
@@ -1487,7 +1538,9 @@ export const useThreadShell = (ref) =>
 export const readEnvironmentSupportsAutoSettleOptOut = fixtureAnything(
   "readEnvironmentSupportsAutoSettleOptOut",
 );
-export const readEnvironmentSupportsPinning = fixtureAnything("readEnvironmentSupportsPinning");
+export const readEnvironmentSupportsPinning = pinnedFixture
+  ? () => true
+  : fixtureAnything("readEnvironmentSupportsPinning");
 export const readEnvironmentSupportsSettlement = fixtureAnything(
   "readEnvironmentSupportsSettlement",
 );
@@ -1503,7 +1556,12 @@ window.__recoveryAssets = [];
 window.__recoveryReleases = [];
 window.__recoveryPendingReads = [];
 export const assetEnvironment = { createUrl: "recoveryAsset" };
-export const useAtomQueryRunner = () => async (target) => {
+export const useAtomQueryRunner = (query) => async (target) => {
+  if (query === projectEnvironment.readFile)
+    return {
+      _tag: "Success",
+      value: { contents: artifactFileContents(target.input.relativePath) },
+    };
   window.__recoveryAssets.push(target);
   if (recovery === "missing" && target.input.resource.attachmentId === "captured-notes")
     return { _tag: "Failure" };
@@ -1542,6 +1600,7 @@ export const getUploadedAttachments = ({ images }) =>
         sizeBytes: image.sizeBytes,
       }));
 export const releaseDraftAttachment = (attachment) => window.__recoveryReleases.push(attachment.id);
+export * from "./upload-queue-stubs";
 export const projectFaviconUrlAtom = () => Atom.make(null);
 export const EMPTY_SERVER_PROVIDERS = [];
 
@@ -1830,3 +1889,43 @@ export const useProviderQuickSetup = () => ({
 });
 // state/server: the update action for a host too old to connect; never run here.
 export const updateOutdatedServer = fixtureAnything("updateOutdatedServer");
+
+/** state/threads: the page reloads a thread whose pending question has no card (1676). */
+export const useReloadEnvironmentThread = () => () => {};
+export const readEnvironments = () => [];
+export const readEnvironmentSupportsServerBrowser = () => false;
+export const useEnvironmentSupportsServerBrowser = () => false;
+export const resolveAssetUrl = fixtureAnything("resolveAssetUrl");
+export const useEnvironmentSessionReadFailed = () => false;
+
+// `?resources`: the top bar's CPU and RAM pill, at a quiet reading, both full, or one busy owner.
+const RESOURCE_SUMMARIES = {
+  quiet: quietSummary,
+  full: {
+    ...quietSummary,
+    totals: {
+      ...quietSummary.totals,
+      cpuCoresBusy: quietSummary.totals.cpuCount,
+      memoryUsedBytes: quietSummary.totals.memoryTotalBytes,
+      byKind: {
+        ...quietSummary.totals.byKind,
+        thread: {
+          ...quietSummary.totals.byKind.thread,
+          cpuCores: quietSummary.totals.cpuCount,
+          memoryBytes: quietSummary.totals.memoryTotalBytes,
+        },
+      },
+    },
+  },
+  hot: hotThreadSummary,
+};
+const resourceSummary =
+  RESOURCE_SUMMARIES[new URLSearchParams(location.search).get("resources")] ?? null;
+export const useDocumentVisible = () => true;
+export const useMachineResourcesHot = () => false;
+export const useMachineResources = () => ({
+  supported: resourceSummary !== null,
+  summary: resourceSummary,
+  snapshot: null,
+  error: null,
+});

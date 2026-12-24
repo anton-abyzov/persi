@@ -26,7 +26,6 @@ import {
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionDriver from "./driver.ts";
-import type { AccountOwners } from "./accountOwners.ts";
 import type { RouteCheck } from "./driver.ts";
 import { connectionRouteId } from "./routes.ts";
 import {
@@ -143,12 +142,15 @@ export const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(func
     readonly initialDisabled?: ReadonlyArray<EnvironmentId>;
     /** The client surface the registry runs in; no presentation when omitted. */
     readonly surface?: "desktop" | "web";
-    /** Owners already recorded; omitted means this client never recorded any. */
-    readonly accountOwners?: AccountOwners | null;
-    /** Runs before each owner write; may fail it, as a full local storage does. */
-    readonly beforeOwnersWrite?: (
-      owners: AccountOwners,
+    /** Runs before each cache clear; may fail it, as a refusing browser store does. */
+    readonly beforeCacheClear?: (
+      environmentId: EnvironmentId,
     ) => Effect.Effect<void, Persistence.ConnectionPersistenceError>;
+    /** Runs before each credential put; may fail it to test transient retries. */
+    readonly beforeCredentialPut?: (
+      connectionId: string,
+      credential: ConnectionCredential,
+    ) => Effect.Effect<void, ConnectionTransientError>;
   },
 ) {
   const storedTargets = yield* Ref.make<ReadonlyArray<ConnectionTarget>>(initialTargets);
@@ -283,30 +285,27 @@ export const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(func
     removeVcsRefs: () => Effect.void,
     clearVcsRefs: () => Effect.void,
     clear: (environmentId) =>
-      Ref.update(shellCache, (current) => {
-        const next = new Map(current);
-        next.delete(environmentId);
-        return next;
-      }).pipe(
+      (options?.beforeCacheClear?.(environmentId) ?? Effect.void).pipe(
         Effect.andThen(
-          Ref.update(cacheClears, (environmentIds) => [...environmentIds, environmentId]),
+          Ref.update(shellCache, (current) => {
+            const next = new Map(current);
+            next.delete(environmentId);
+            return next;
+          }),
+        ),
+        Effect.andThen(
+          // Once per machine: a removal clears again after closing its connection.
+          Ref.update(cacheClears, (environmentIds) =>
+            environmentIds.includes(environmentId)
+              ? environmentIds
+              : [...environmentIds, environmentId],
+          ),
         ),
       ),
   });
   const ownedDataCleanup = Persistence.EnvironmentOwnedDataCleanup.of({
     clear: (environmentId) =>
       Ref.update(ownedDataClears, (environmentIds) => [...environmentIds, environmentId]),
-  });
-  const storedOwners = yield* Ref.make<AccountOwners | null>(options?.accountOwners ?? null);
-  const forgottenMachines = yield* Ref.make<ReadonlyArray<EnvironmentId>>([]);
-  const accountOwnersStore = Persistence.AccountOwnersStore.of({
-    read: Ref.get(storedOwners),
-    write: (owners) =>
-      (options?.beforeOwnersWrite?.(owners) ?? Effect.void).pipe(
-        Effect.andThen(Ref.set(storedOwners, owners)),
-      ),
-    forgotten: (environmentId) =>
-      Ref.update(forgottenMachines, (current) => [...current, environmentId]),
   });
   const networkStatus = yield* SubscriptionRef.make<"unknown" | "offline" | "online">("online");
   const connectivity = Connectivity.Connectivity.of({
@@ -332,17 +331,23 @@ export const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(func
         return next;
       }),
   });
+  const credentialPutCount = yield* Ref.make(0);
   const credentialStore = ConnectionCredentialStore.ConnectionCredentialStore.of({
     get: (connectionId) =>
       Ref.get(storedCredentials).pipe(
         Effect.map((current) => Option.fromUndefinedOr(current.get(connectionId))),
       ),
     put: (connectionId, credential) =>
-      Ref.update(storedCredentials, (current) => {
-        const next = new Map(current);
-        next.set(connectionId, credential);
-        return next;
-      }),
+      Ref.update(credentialPutCount, (count) => count + 1).pipe(
+        Effect.andThen(options?.beforeCredentialPut?.(connectionId, credential) ?? Effect.void),
+        Effect.andThen(
+          Ref.update(storedCredentials, (current) => {
+            const next = new Map(current);
+            next.set(connectionId, credential);
+            return next;
+          }),
+        ),
+      ),
     remove: (connectionId) =>
       Ref.update(storedCredentials, (current) => {
         const next = new Map(current);
@@ -454,7 +459,6 @@ export const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(func
         Layer.succeed(ConnectionDriver.ConnectionDriver, driver),
         layerCache,
         Layer.succeed(Persistence.EnvironmentOwnedDataCleanup, ownedDataCleanup),
-        Layer.succeed(Persistence.AccountOwnersStore, accountOwnersStore),
         options?.surface === undefined
           ? Layer.empty
           : Layer.succeed(
@@ -478,13 +482,12 @@ export const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(func
     storedProfiles,
     profileReadCount,
     storedCredentials,
+    credentialPutCount,
     storedRemoteTokens,
     storedDisabled,
     disconnectedSshTargets,
     networkStatus,
     connectedRoutes,
-    storedOwners,
-    forgottenMachines,
   };
 });
 

@@ -1,15 +1,13 @@
 package com.specwithcode.sync
 
 import com.specwithcode.sync.TranscriptRow.Kind
+import com.specwithcode.wire.ModelOption
+import com.specwithcode.wire.ModelSelection
 import java.time.Instant
 
 /** Sample machines, projects, threads and transcripts for [FixtureEngine]. Shared with the iOS app. */
 internal object FixtureSample {
-    val modelChoices: List<ModelChoice> = listOf(
-        ModelChoice("claudeAgent", "claude-opus-4-5", "Claude Opus 4.5"),
-        ModelChoice("claudeAgent", "claude-sonnet-4-5", "Claude Sonnet 4.5"),
-        ModelChoice("codex", "gpt-5-codex", "GPT-5 Codex"),
-    )
+    val modelChoices: List<ModelChoice> get() = FixtureModels.choices
 
     const val STUDIO = "env-studio-mac"
     const val BUILD_BOX = "env-build-box"
@@ -28,7 +26,7 @@ internal object FixtureSample {
 
     val aide = ProjectSummary(
         ref = ProjectRef(STUDIO, "aide"),
-        title = "Percy",
+        title = "Persi",
         icon = ProjectIcon.Symbol("concierge-bell", "violet"),
         kind = ProjectKind.Personal,
         machineLabel = "Office Mac",
@@ -55,8 +53,8 @@ internal object FixtureSample {
     fun threads(now: Instant): List<ThreadSummary> {
         fun ago(minutes: Double): Instant = now.minusMillis((minutes * 60_000).toLong())
         fun thread(
-            id: String, project: ProjectRef, projectTitle: String, machine: String, title: String, activity: ThreadActivity, preview: String,
-            updated: Double, started: Double? = null, pinned: Boolean = false, resolved: Boolean = false, unread: Boolean = false,
+            id: String, project: ProjectRef, projectTitle: String, machine: String, title: String, state: CanonicalState, preview: String,
+            updated: Double, started: Double? = null, pinned: Boolean = false, unread: Boolean = false,
             plan: Pair<Int, Int>? = null,
         ): ThreadSummary {
             val identity = when (id) {
@@ -64,23 +62,30 @@ internal object FixtureSample {
                 "t-ledger" -> ThreadIdentity("GitHub Copilot", "Opus 5.5", "copilot", "claude")
                 else -> claude
             }
+            val selection = when (id) {
+                "t-handoff" -> ModelSelection("codex", "gpt-6.1-sol")
+                "t-ledger" -> ModelSelection("acpRegistry_copilot", "claude-opus-5-5")
+                else -> ModelSelection("claudeAgent", "claude-opus-5-5", listOf(ModelOption("effort", ModelOption.Value.Text("high"))))
+            }
             val summary = ThreadSummary(
                 ref = ThreadRef(project.environmentId, id),
                 projectRef = project,
                 projectTitle = projectTitle,
                 title = title,
-                activity = activity,
+                state = state,
                 preview = preview,
                 updatedAt = ago(updated),
                 workStartedAt = started?.let(::ago),
                 isPinned = pinned,
-                isResolved = resolved,
                 isUnread = unread,
                 machineLabel = machine,
                 machineOnline = project.environmentId != TRAVEL,
                 planProgress = plan?.let { PlanProgress(it.first, it.second) },
                 identity = identity,
-                isDone = activity == ThreadActivity.Idle,
+                modelSelection = selection,
+                runtimeMode = RuntimeModeChoice.ApprovalRequired,
+                latestRunStartedAt = started?.let(::ago),
+                failedAt = if (state == CanonicalState.Failed) ago(updated) else null,
             )
             // Handed to the build box, so the project's threads span two machines.
             return if (id == "t-flaky") summary.copy(placement = summary.placement.copy(runsOn = "Build box")) else summary
@@ -90,20 +95,25 @@ internal object FixtureSample {
         val ra = "Recipe app"
         val ds = "Docs site"
         return listOf(
-            thread("t-release", specweave, sw, "Office Mac", "Release 3.1 checklist", ThreadActivity.NeedsYou, "Wants to run npm publish --tag next", 1.0, 9.0, unread = true, plan = 3 to 5),
-            thread("t-handoff", specweave, sw, "Office Mac", "Write handoff docs for cross-tool pickup", ThreadActivity.Working, "Editing docs/handoff.md", 0.5, 2.0, plan = 2 to 5),
-            thread("t-ledger", specweave, sw, "Office Mac", "Fix ledger merge conflicts", ThreadActivity.Working, "Running the ledger tests", 3.0, 14.0, plan = 3 to 4),
-            thread("t-flaky", specweave, sw, "Office Mac", "Investigate flaky end-to-end run", ThreadActivity.Failed, "npm test exited with code 1 in 3 files", 40.0),
-            thread("t-verify-gate", specweave, sw, "Office Mac", "Add verify gate to CI", ThreadActivity.Idle, "PR #42 open; waiting for checks", 120.0, pinned = true),
-            thread("t-changelog", specweave, sw, "Office Mac", "Draft changelog for 3.0.24", ThreadActivity.Idle, "Changelog merged in #39", 1440.0, resolved = true),
-            thread("t-ranking", verified, vs, "Office Mac", "Improve skill search ranking", ThreadActivity.Working, "Comparing ranking results", 2.0, 6.0, plan = 1 to 3),
-            thread("t-dedupe", verified, vs, "Office Mac", "Deduplicate skill imports", ThreadActivity.Idle, "Tests pass; ready to merge", 25.0, unread = true),
-            thread("t-crawler", verified, vs, "Office Mac", "Crawler retry backoff", ThreadActivity.Idle, "Shipped in 1.4.2", 4320.0, resolved = true),
-            thread("t-offline", recipes, ra, "Build box", "Offline mode for saved recipes", ThreadActivity.Working, "Writing the sync queue", 4.0, 48.0, plan = 4 to 6),
-            thread("t-onboarding", recipes, ra, "Build box", "Polish onboarding screens", ThreadActivity.Idle, "Screenshots attached for review", 300.0),
-            thread("t-images", recipes, ra, "Build box", "Shrink the image cache", ThreadActivity.Idle, "Cache now capped at 200 MB", 1500.0),
-            thread("t-search-index", docs, ds, "Travel laptop", "Rebuild the search index", ThreadActivity.Idle, "Index rebuilt; 1,284 pages", 2880.0),
-            thread("t-links", docs, ds, "Travel laptop", "Fix broken links after the move", ThreadActivity.Idle, "12 links fixed; 3 need a decision", 5760.0),
+            thread("t-release", specweave, sw, "Office Mac", "Release 3.1 checklist", CanonicalState.NeedsYou, "Wants to run npm publish --tag next", 1.0, 9.0, unread = true, plan = 3 to 5),
+            thread("t-handoff", specweave, sw, "Office Mac", "Write handoff docs for cross-tool pickup", CanonicalState.Working, "Editing docs/handoff.md", 0.5, 2.0, plan = 2 to 5),
+            thread("t-ledger", specweave, sw, "Office Mac", "Fix ledger merge conflicts", CanonicalState.Working, "Running the ledger tests", 3.0, 14.0, plan = 3 to 4),
+            thread("t-verify-gate", specweave, sw, "Office Mac", "Add verify gate to CI", CanonicalState.Waiting, "Waiting for PR #42 checks", 120.0, pinned = true),
+            // About 2 days old, inside the fold age, so it is a row under Failed.
+            thread("t-flaky", specweave, sw, "Office Mac", "Investigate flaky end-to-end run", CanonicalState.Failed, "npm test exited with code 1 in 3 files", 2_880.0),
+            // About 12 days old, past the fold age, so it sits behind the "1 older" line under Failed.
+            thread("t-old-migration", specweave, sw, "Office Mac", "Migrate the spec index", CanonicalState.Failed, "Migration stopped at step 4 of 7", 17_280.0),
+            thread("t-benchmarks", specweave, sw, "Office Mac", "Benchmark the spec parser", CanonicalState.Finished, "Benchmarks posted; ready for review", 200.0),
+            thread("t-changelog", specweave, sw, "Office Mac", "Draft changelog for 3.0.24", CanonicalState.Resolved, "Changelog merged in #39", 1440.0),
+            thread("t-ranking", verified, vs, "Office Mac", "Improve skill search ranking", CanonicalState.Working, "Comparing ranking results", 2.0, 6.0, plan = 1 to 3),
+            thread("t-dedupe", verified, vs, "Office Mac", "Deduplicate skill imports", CanonicalState.Finished, "Tests pass; ready to merge", 25.0, unread = true),
+            thread("t-crawler", verified, vs, "Office Mac", "Crawler retry backoff", CanonicalState.Resolved, "Shipped in 1.4.2", 4320.0),
+            thread("t-offline", recipes, ra, "Build box", "Offline mode for saved recipes", CanonicalState.Working, "Writing the sync queue", 4.0, 48.0, plan = 4 to 6),
+            thread("t-onboarding", recipes, ra, "Build box", "Polish onboarding screens", CanonicalState.Finished, "Screenshots attached for review", 300.0),
+            thread("t-images", recipes, ra, "Build box", "Shrink the image cache", CanonicalState.Finished, "Cache now capped at 200 MB", 1500.0),
+            // The travel laptop is offline, so its unsettled threads read Unknown, as on the desktop.
+            thread("t-search-index", docs, ds, "Travel laptop", "Rebuild the search index", CanonicalState.Unknown, "Index rebuilt; 1,284 pages", 2880.0),
+            thread("t-links", docs, ds, "Travel laptop", "Fix broken links after the move", CanonicalState.Unknown, "12 links fixed; 3 need a decision", 5760.0),
         )
     }
 
@@ -174,8 +184,56 @@ internal object FixtureSample {
         rows
     }
 
+    /** A small JPEG (a checklist card) for the sample photo on the release thread. */
+    val samplePhotoJpeg: ByteArray by lazy {
+        java.util.Base64.getDecoder().decode(
+            "/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQA" +
+            "AAABAAAAYKADAAQAAAABAAAASAAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmA" +
+            "CZjs+EJ+/8AAEQgASABgAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQE" +
+            "AAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldY" +
+            "WVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk" +
+            "5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMR" +
+            "BAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdo" +
+            "aWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz" +
+            "9PX29/j5+v/bAEMAAgICAgICBAICBAYEBAQGCAYGBgYICggICAgICgwKCgoKCgoMDAwMDAwMDA4ODg4ODhAQEBAQEhISEhISEhIS" +
+            "Ev/bAEMBAwMDBQQFCAQECBMNCw0TExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE//dAAQA" +
+            "Bv/aAAwDAQACEQMRAD8AwdvrUgX1qQJVy0srq+uo7GxieaaZwkccalmdmOFVVGSSTwAOSa/seU0ldnxUJFML2qTb616APhT8T/8A" +
+            "oXNU/wDAOf8A+IqQfCr4nD/mXNU/8A5//iK4XmWG/wCfsfvR1xjLsefhfWpAvau/Hwr+JuP+Rc1T/wAA5/8A4ipB8K/ib/0Lmqf+" +
+            "Ac3/AMRUvMsN/wA/Y/ejoipdjgNvrUgX1rvx8LPiYP8AmXdT/wDASb/4inj4W/EvH/Iu6n/4CTf/ABFQ8xw3/P2P3o6Y37HAhe1S" +
+            "bfWu9Hwu+Jf/AELup/8AgJN/8RUg+F3xKH/Mvan/AOAk3/xNQ8xw3/P2P3o6It9jggvrUgXtWlqOk6no16+m6vby2lxFjfFMjI65" +
+            "AYZVsEZBBHHQ1VC1uqiklKLumdEZH//Qoha9A+Fa4+J3hz/sKWf/AKPSuH2+td/8LFx8TfDn/YUs/wD0clf1vmMv9mq/4X+TPhaE" +
+            "vfj6n7H6tqlhoelXOtapJ5VrZxPPM+C22ONSzHCgk4AJwAT6V4j/AMNQ/Av/AKDn/ktdf/Gq9u1bS7DXNKudF1SPzbW8ieCZMld0" +
+            "cilWGVIIyCRkEH0rxH/hl74F/wDQD/8AJm6/+O1/NOU/2Tyy/tX2l+nJy2t58x9hW9tdeyt87h/w1D8C/wDoOf8Aktdf/GqP+Gof" +
+            "gX/0HP8AyWuv/jVH/DL3wL/6Af8A5M3X/wAdo/4Ze+Bf/QD/APJm6/8Ajtet/wAYx/1Ef+UzL/av7v4h/wANQ/Av/oOf+S11/wDG" +
+            "qP8AhqH4F/8AQc/8lrr/AONUf8MvfAv/AKAf/kzdf/HaP+GXvgX/ANAP/wAmbr/47R/xjH/UR/5TD/av7v4h/wANQ/Av/oOf+S11" +
+            "/wDGq9f8L+KNC8aaFB4l8NT/AGmyud3lybWTdsYo3yuFYYZSOR+leQf8MvfAv/oB/wDkzdf/AB2vX/C/hfQvBehQeGvDUH2aytt3" +
+            "lx7mfbvYu3zOWY5ZieT+leZmv9j+yX9l+15768/Ja1n/AC63vbytc0pe2v8AvbW8rn5oftHLn4z6yf8Ar3/9J4q8TC17l+0YM/GX" +
+            "Wf8At3/9J4q8UC1+85C/+E7C/wCCH/pKIcveZ//RULXf/C1f+Ll+Hf8AsJ2n/o5K4gLXffC9f+Ll+Hf+wnaf+jkr+scwf+zVf8L/" +
+            "ACZ+fYeXvx9Ufrl4s0L/AISjwtqfhrzfI/tG1mtfM27tnnIU3bcjOM5xkZ9a+Iv+GG/+po/8kv8A7or7d8Wf27/wi2p/8Iv/AMhP" +
+            "7LN9k+7/AK/YfK+/8n38fe49eK+Iv+M6P8/2ZX4XwpiMfSpVFgMbToq6upuKb03V4s+wxcaba9pBy9A/4Yb/AOpo/wDJL/7oo/4Y" +
+            "b/6mj/yS/wDuij/jOj/P9mUf8Z0f5/syvq/r+d/9DjD/APgUP/kDk9nQ/wCfMvx/zD/hhv8A6mj/AMkv/uij/hhv/qaP/JL/AO6K" +
+            "P+M6P8/2ZR/xnR/n+zKPr+d/9DjD/wDgUP8A5APZ0P8AnzL8f8w/4Yb/AOpo/wDJL/7or69+F3gb/hW3gWx8Ffavtv2Lzf32zy93" +
+            "mSvJ93c2MbsdT0zXyF/xnR/n+zK+vfhd/wAJ1/wgtj/wsv8A5Df737T/AKr/AJ6vs/1P7v8A1e37v485r5rinE5jVwsY47H0q0eZ" +
+            "e7BxbTs9dIrTdb7tHVhI01J+zpuL8z8/P2iVz8ZNYP8A17/+k8VeLha9t/aHXPxi1j/t3/8ASeOvGQtfquRv/hOw3+CH/pKIlL3n" +
+            "6n//0tELiu8+GC/8XJ8Pf9hO0/8ARyVxYWtLS9QvNG1K31fTX8u4tZUmifAO142DKcHIOCOhBFf1hioOrSnTju0196PzajU5ZKTP" +
+            "2tor8th+0X8Zj/zGf/Je3/8AjVSD9or4yn/mMf8Akvb/APxqvxX/AIhvmP8Az8h98v8A5E+tWeUH0f4f5n6i0V+Xo/aJ+Mn/AEGP" +
+            "/Je3/wDjVOH7Q/xjP/MY/wDJe3/+N0v+IcZj/wA/IffL/wCRNFnFF9H+H+Z+oFFfmGP2hvjEf+Yx/wCS9v8A/G6eP2hfjD/0GP8A" +
+            "yXt//jdL/iHOYf8APyH3y/8AkS1mlJ9H/XzP05or8yB+0J8YT/zF/wDyXt//AI3Ug/aC+L5/5i//AJL2/wD8apf8Q7zD/n5D75f/" +
+            "ACJazGm+j/r5kf7Qoz8YNX/7d/8A0njrxsLW94g1/V/FWsTa/r03n3dxt8x9qrnaoQcIABhQBwKyQtfrGXUJYbC0cNPeMYp22ukk" +
+            "cjnzSckf/9PoQtSBKSpR1r+sWz8siwC1IFpKkqGzpixQvrUgWkqQdKhs6YsULUgX1pKkqLnTFihakC0g6VJUNnTFihfWpAtJUg6V" +
+            "LZ0xZ//Z",
+        )
+    }
+
+    /** The photo on the release thread's first message; its preview stands in for the machine's copy. */
+    val samplePhoto: TranscriptAttachment
+        get() = TranscriptAttachment("sample-photo-1", "release-checklist.jpg", "image/jpeg", isImage = true, preview = samplePhotoJpeg)
+
     val releaseTranscript: List<Kind> = listOf(
-        Kind.User("Prepare the 3.1 release. Run the full checks, update the changelog and publish to the next tag when everything passes."),
+        Kind.User(
+            "Prepare the 3.1 release. Run the full checks, update the changelog and publish to the next tag when everything passes.",
+            attachments = listOf(samplePhoto),
+        ),
         Kind.Reasoning(
             "The release script lives in scripts/release. Run the checks first, then bump the version and build the changelog from merged pull requests.",
             streaming = false,
@@ -190,7 +248,7 @@ internal object FixtureSample {
                 TodoStep("r5", "Open the release pull request", TodoStep.Status.Pending),
             ),
         ),
-        Kind.Tool("Ran npm test", "1,482 passed · 0 failed · 41.2s", "terminal", ToolStatus.Completed),
+        Kind.Tool("Ran npm test", "1,482 passed · 0 failed · 41.2s", "terminal", ToolStatus.Completed, WithheldOutput("t-release", "item-npm-test")),
         Kind.Tool("Edited CHANGELOG.md", "+38 −2", "pencil", ToolStatus.Completed),
         Kind.Tool("Ran npm version 3.1.0", "--no-git-tag-version", "terminal", ToolStatus.Completed),
         Kind.Subagent("Checked the docs for old version numbers", ThreadRef(STUDIO, "t-changelog")),

@@ -26,7 +26,8 @@ const MAC_DIFFERENTIAL_BASE_FILE = "update.zip";
 
 // update-info.json holds {fileName, sha512, isAdminRightsRequired} and no
 // version: it is read from the download's name, which the build gives as
-// SpecWithCode-${version}-${arch}.${ext} (scripts/build-desktop-artifact.ts).
+// Persi-${version}-${arch}.${ext} (SpecWithCode- before the rename; any prefix (persi-rename-keep)
+// matches, scripts/desktop-naming.ts).
 const DOWNLOAD_NAME =
   /^.+?-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+?)?)-(?:arm64|x64|x86_64|universal|ia32|armv7l|aarch64|amd64)\.[0-9A-Za-z]+$/;
 
@@ -62,6 +63,12 @@ export function updaterPendingDir(input: UpdaterCacheLocation): string | null {
   return cacheDir === null ? null : input.join(cacheDir, "pending");
 }
 
+/** The release a download's file name carries (Persi-1.2.6-arm64.zip is 1.2.6), else null. */
+export function downloadVersion(fileName: string): string | null {
+  const version = DOWNLOAD_NAME.exec(fileName)?.[1];
+  return version !== undefined && parseSemver(version) !== null ? version : null;
+}
+
 /** The download update-info.json names, or null for anything electron-updater would not write. */
 export function parsePendingUpdateInfo(raw: string): PendingAppDownload | null {
   let value: unknown;
@@ -77,8 +84,8 @@ export function parsePendingUpdateInfo(raw: string): PendingAppDownload | null {
   }
   // A base name in the pending folder, never a path out of it.
   if (fileName.includes("/") || fileName.includes("\\") || fileName.startsWith(".")) return null;
-  const version = DOWNLOAD_NAME.exec(fileName)?.[1];
-  return version !== undefined && parseSemver(version) !== null ? { version, fileName } : null;
+  const version = downloadVersion(fileName);
+  return version !== null ? { version, fileName } : null;
 }
 
 /** Whether `version` is a release newer than the running app. */
@@ -88,6 +95,18 @@ export function isNewerRelease(version: string | null, runningVersion: string): 
     parseSemver(version) !== null &&
     parseSemver(runningVersion) !== null &&
     compareSemverVersions(version, runningVersion) > 0
+  );
+}
+
+/**
+ * True when a feed offers the running version or an older one. Nothing installs an older build:
+ * a machine that ran the retired Insiders track can be ahead of the Latest release.
+ */
+export function isDowngrade(version: string, runningVersion: string): boolean {
+  return (
+    parseSemver(version) !== null &&
+    parseSemver(runningVersion) !== null &&
+    compareSemverVersions(version, runningVersion) <= 0
   );
 }
 
@@ -161,4 +180,33 @@ export const removeInstalledAppDownload = (
       }).pipe(Effect.as(null)),
     ),
     Effect.withSpan("desktop.updates.removeInstalledAppDownload"),
+  );
+
+/**
+ * Removes the download in `cacheDir` when its release is one of `versions`: a pre-release this
+ * machine no longer takes ("Include pre-releases" turned off). The removed download's version,
+ * else null; a removal that fails is logged, never raised.
+ */
+export const removeAppDownloadOf = (
+  fileSystem: FileSystem.FileSystem,
+  join: (...parts: ReadonlyArray<string>) => string,
+  cacheDir: string | null,
+  versions: ReadonlyArray<string>,
+): Effect.Effect<string | null> =>
+  Effect.gen(function* () {
+    if (cacheDir === null || versions.length === 0) return null;
+    const pendingDir = join(cacheDir, "pending");
+    const download = yield* readPendingUpdateInfo(fileSystem, join, pendingDir);
+    if (download === null || !versions.includes(download.version)) return null;
+    yield* fileSystem.remove(join(cacheDir, MAC_DIFFERENTIAL_BASE_FILE), { force: true });
+    yield* fileSystem.remove(pendingDir, { recursive: true, force: true });
+    yield* logInfo("removed a pre-release download", { version: download.version });
+    return download.version;
+  }).pipe(
+    Effect.catch((error) =>
+      logWarning("Could not remove a pre-release download.", { errorTag: error._tag }).pipe(
+        Effect.as(null),
+      ),
+    ),
+    Effect.withSpan("desktop.updates.removeAppDownloadOf"),
   );

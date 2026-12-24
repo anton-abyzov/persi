@@ -28,6 +28,8 @@ final class SessionController {
   var threadId: String?
   let sync: ThreadSync
   var projection: ThreadProjection?
+  var history = HistoryPosition()
+  var revision = 0
   var isSynchronized = false
   var task: Task<Void, Never>?
   /// The socket the current or last subscription used.
@@ -65,7 +67,7 @@ final class SessionController {
 
   var environmentId: String { target.environmentId }
 
-  /// Percy or a project: the session shows a coordinator thread.
+  /// Persi or a project: the session shows a coordinator thread.
   var isCoordinator: Bool {
     if case .thread = target { return false }
     return true
@@ -112,6 +114,30 @@ extension LiveEngine {
     refreshMeta(controller)
     pump(controller)
     visitIfUnread(controller)
+  }
+
+  public func loadEarlier(_ session: ChatSession) async {
+    guard let controller = controllers[session.id], controller.session === session, !session.loadingEarlier,
+          let thread = controller.threadId, let entry = machines[controller.environmentId],
+          session.history == controller.history, let cursor = session.historyCursor else { return }
+    let requested = session.history
+    session.loadingEarlier = true
+    session.earlierError = nil
+    defer { if session.historyGeneration == requested.generation { session.loadingEarlier = false } }
+    do {
+      let page = try await entry.connection.threadHistory(threadId: thread, cursor: cursor)
+      guard !Task.isCancelled, controllers[session.id] === controller, controller.threadId == thread else { return }
+      guard !page.hasMoreHistory || (page.nextCursor?.isEmpty == false && page.nextCursor != cursor) else {
+        if session.history == requested { session.earlierError = "Earlier messages did not advance." }
+        return
+      }
+      guard let update = await controller.sync.prepend(page, for: requested, threadId: thread),
+            controllers[session.id] === controller, controller.threadId == thread else { return }
+      threadUpdated(controller, update)
+      renderRows(controller)
+    } catch {
+      if !Task.isCancelled, session.history == requested { session.earlierError = "Earlier messages did not load." }
+    }
   }
 
   public func reload(_ session: ChatSession) {
@@ -213,6 +239,10 @@ extension LiveEngine {
     if controller.threadId != threadId {
       controller.task?.cancel()
       controller.task = nil
+      controller.history = HistoryPosition()
+      controller.session.history = controller.history
+      controller.session.earlierError = nil
+      controller.session.loadingEarlier = false
       controller.threadId = threadId
       controller.projection = nil
       controller.isSynchronized = false
@@ -374,6 +404,9 @@ extension LiveEngine {
   }
 
   func threadUpdated(_ controller: SessionController, _ update: ThreadSync.Update) {
+    guard update.revision > controller.revision else { return }
+    controller.revision = update.revision
+    controller.history = update.history
     controller.projection = update.projection
     controller.isSynchronized = update.isSynchronized
     if let projection = update.projection { reconcilePending(controller, projection) }
@@ -431,13 +464,22 @@ extension LiveEngine {
       rows = TranscriptMapper.rows(for: projection, environmentId: controller.environmentId, machineLabel: machineLabelResolver())
       assign(session, \.isRunning, TranscriptMapper.isRunning(projection))
       assign(session, \.queuedCount, TranscriptMapper.queuedCount(projection))
-      assign(session, \.promptSuggestion, TranscriptMapper.promptSuggestion(projection, mode: machines[controller.environmentId]?.settings?.promptSuggestions ?? "all"))
+      let latest = projection.latestRun
+      let mode = machines[controller.environmentId]?.settings?.promptSuggestions ?? "all"
+      var suggestion = session.suggestion
+      suggestion.update(runId: latest?.id, text: TranscriptMapper.promptSuggestion(for: latest, mode: mode))
+      assign(session, \.suggestion, suggestion)
       assign(session, \.plan, TranscriptMapper.planProgress(projection))
       assign(session, \.isLoaded, true)
       assign(session, \.loadError, nil)
     }
     rows += controller.pending.map { TranscriptRow(id: $0.rowId, kind: .user(text: $0.text, state: .sending, attachments: $0.attachments)) }
     if !rows.isEmpty { assign(session, \.isLoaded, true) }
+    if session.historyGeneration != controller.history.generation {
+      session.earlierError = nil
+      session.loadingEarlier = false
+    }
+    assign(session, \.history, controller.history)
     assign(session, \.rows, rows)
     refreshMeta(controller)
   }
@@ -447,6 +489,7 @@ extension LiveEngine {
     let session = controller.session
     guard let entry = machines[controller.environmentId] else {
       assign(session, \.machineOnline, false)
+      assign(session, \.canEditCoordinatorModel, false)
       assign(session, \.machineSettling, false)
       assign(session, \.sendBlockedReason, SyncError.unknownMachine.localizedDescription)
       assign(session, \.teamRulesNotice, nil)
@@ -457,6 +500,7 @@ extension LiveEngine {
     let name = displayName(entry)
     assign(session, \.machineLabel, name)
     assign(session, \.machineOnline, online)
+    assign(session, \.machineLastSeenAt, entry.lastSeenAt)
     assign(session, \.machineSettling, entry.isSettling(at: options.now()))
     assign(session, \.isStale, controller.projection != nil && (!online || !controller.isSynchronized))
 
@@ -468,6 +512,15 @@ extension LiveEngine {
         let title = project.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { assign(session, \.title, title) }
       }
+      let displayed = project ?? controller.projectId.flatMap { id in entry.cachedSnapshot?.projects.first { $0.id == id } }
+      let selection = displayed?.workspaceSettings?.coordinatorModelSelection
+        ?? shell?.modelSelection ?? displayed.flatMap { entry.inheritedCoordinatorModel(for: $0) }
+      if let selection {
+        assign(session, \.coordinatorModel, modelName(selection, on: entry))
+      } else if project != nil {
+        assign(session, \.coordinatorModel, nil)
+      }
+      assign(session, \.canEditCoordinatorModel, online && entry.canOperate)
       assign(session, \.subtitle, "Coordinator · \(name)")
     case .thread:
       let title = (shell?.title ?? controller.projection?.thread.title)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -533,8 +586,29 @@ extension LiveEngine {
   }
 
   public func send(_ text: String, images: [OutgoingImage], modelSelection: ModelSelection?, to target: ChatTarget) async throws {
-    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty || !images.isEmpty else { throw SyncError.emptyMessage }
+    try await send(text, images: images, modelSelection: modelSelection, utterance: nil, to: target)
+  }
+
+  public func send(_ text: String, utterance id: String, to target: ChatTarget) async throws {
+    try await send(text, images: [], modelSelection: nil, utterance: id, to: target)
+  }
+
+  public func send(_ text: String, utterance id: String?, spoken: SpokenSend, to target: ChatTarget) async throws {
+    try await send(text, images: [], modelSelection: nil, utterance: id, spoken: spoken, to: target)
+  }
+
+  /// The ids a send carries to the machine. An utterance keeps its own, so a
+  /// second delivery of it is the same command there and runs once.
+  static func sendIds(utterance: String?) -> (command: String, message: String) {
+    guard let key = utterance.flatMap(UUID.init(uuidString:))?.uuidString.lowercased() else { return (newId(), newId()) }
+    return ("utterance-\(key)", key)
+  }
+
+  func send(_ text: String, images: [OutgoingImage], modelSelection: ModelSelection?, utterance: String?, spoken: SpokenSend? = nil, to target: ChatTarget) async throws {
+    let ids = Self.sendIds(utterance: utterance)
+    let again = utterance.map { !attemptedUtterances.insert($0).inserted } ?? false
+    let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !words.isEmpty || !images.isEmpty else { throw SyncError.emptyMessage }
     guard images.reduce(0, { $0 + $1.data.count }) <= PhotoAttachmentEncoder.maximumTotalBytes else {
       throw SyncError.sendBlocked("These photos are too large to send together. Send fewer at once.")
     }
@@ -543,6 +617,15 @@ extension LiveEngine {
     let controller = controllers[target]
     controller?.session.lastError = nil
     let previews = images.map(\.transcriptAttachment)
+    // Words said aloud go alone, with where they were said beside them, only
+    // to a coordinator on a machine that knows it; anything else carries the
+    // written note (1886). The pending row shows what the machine will store.
+    var origin: SpokenOrigin?
+    if case .thread = target {} else if SpokenSend.understood(by: entry.config?.environment.capabilities) { origin = spoken?.origin }
+    let text = origin == nil ? (spoken?.written(words) ?? words) : words
+    let sendId = UUID()
+    let sendingSession = controller?.session ?? model?.cachedSession(for: target)
+    sendingSession?.suggestion.begin(sendId)
 
     do {
       switch target {
@@ -550,12 +633,12 @@ extension LiveEngine {
         if controller?.projection?.thread.movedTo?.isHandoff == true { throw SyncError.sendBlocked(Self.handedOffReason) }
         if let reason = Self.handoffBlock(entry.thread(ref.threadId)) { throw SyncError.sendBlocked(reason) }
         if controller?.projection?.thread.deletedAt != nil { throw SyncError.sendBlocked(Self.deletedReason) }
-        let messageId = Self.newId()
+        let messageId = ids.message
         let running = controller?.projection.map(TranscriptMapper.isRunning) ?? (entry.thread(ref.threadId)?.activeRunId != nil)
-        addPending(controller, text: text, messageId: messageId, attachments: previews)
+        if !again { addPending(controller, text: text, messageId: messageId, attachments: previews) }
         do {
           let command = OrchestrationCommand.messageDispatch(MessageDispatchCommand(
-            commandId: Self.newId(),
+            commandId: ids.command,
             threadId: ref.threadId,
             messageId: messageId,
             text: text,
@@ -574,26 +657,48 @@ extension LiveEngine {
           if shell.isArchived { throw SyncError.sendBlocked("This project is archived.") }
           if shell.isPaused { throw SyncError.sendBlocked("This project is paused. Resume it to send messages.") }
         }
-        let rowId = addPending(controller, text: text, messageId: nil, attachments: previews)
+        let rowId = again ? nil : addPending(controller, text: text, messageId: nil, attachments: previews)
         let result: CoordinatorResult
         do {
           let attachments = try await upload(images, to: entry)
-          let input = CoordinatorSendInput(projectId: project.projectId, commandId: Self.newId(), prompt: text, attachments: attachments.isEmpty ? nil : attachments)
+          let input = CoordinatorSendInput(projectId: project.projectId, commandId: ids.command, prompt: text, attachments: attachments.isEmpty ? nil : attachments, spoken: origin)
           result = try await withRetry(project.environmentId) { socket in
             try await Self.decode(CoordinatorResult.self, from: socket.call(tag: RpcMethod.coordinatorSend.rawValue, payload: JSONValue.from(input)))
           }
         } catch {
-          controller?.pending.removeAll { $0.rowId == rowId }
-          if let controller { renderRows(controller) }
+          if let rowId {
+            controller?.pending.removeAll { $0.rowId == rowId }
+            if let controller { renderRows(controller) }
+          }
           throw error
         }
         if let controller = controllers[target] { bind(controller, to: result.threadId) }
       }
+      sendingSession?.suggestion.finish(sendId, accepted: true)
     } catch {
+      sendingSession?.suggestion.finish(sendId, accepted: false)
       let error = SyncError.wrap(error)
       controllers[target]?.session.lastError = error.localizedDescription
       throw error
     }
+  }
+
+  public func analyzeRecording(_ data: Data, mime: String, on target: ChatTarget, consent: Bool) async throws -> (answer: String, request: String) {
+    guard consent, let entry = machines[target.environmentId] else { throw TransportError.closed }
+    let video = mime.hasPrefix("video/")
+    let payload: JSONValue = .object([
+      "type": .string(video ? "video" : "audio"), "consent": .bool(consent),
+      "name": .string(video ? "memo.mov" : "memo.m4a"),
+      "mimeType": .string(mime), "sizeBytes": .number(Double(data.count)),
+    ])
+    let ticket = try await withRetry(entry.environmentId) { socket in
+      try await Self.decode(AttachmentUploadTicket.self, from: socket.call(tag: RpcMethod.attachmentsCreateUploadUrl.rawValue, payload: payload))
+    }
+    try Task.checkCancellation()
+    let response = try await entry.connection.uploadSigned(data, contentType: mime, relativeURL: ticket.relativeUrl)
+    struct MemoResult: Decodable { let answer: String; let request: String }
+    let result = try JSONDecoder().decode(MemoResult.self, from: response)
+    return (result.answer, result.request)
   }
 
   /// Stages each image on the machine. A send claims the pending IDs into its thread;
@@ -703,6 +808,13 @@ extension LiveEngine {
     guard let runId else { throw SyncError.nothingRunning }
     let command = OrchestrationCommand.runInterrupt(RunInterruptCommand(commandId: Self.newId(), threadId: threadId, runId: runId, holdQueue: true))
     try await dispatch(command, on: target.environmentId)
+  }
+
+  public func answerQuestions(_ answers: [String: UserInputAnswer], requestId: String, in target: ChatTarget) async throws {
+    guard let entry = machines[target.environmentId], let threadId = threadId(for: target, entry: entry) else { throw SyncError.requestGone }
+    guard entry.canOperate else { throw SyncError.sendBlocked(Self.readOnlyReason) }
+    let response = RuntimeRequestRespondCommand(commandId: Self.newId(), threadId: threadId, requestId: requestId, answers: answers)
+    try await dispatch(.runtimeRequestRespond(response), on: target.environmentId)
   }
 
   public func respond(to requestId: String, in target: ChatTarget, decision: ApprovalDecision) async throws {

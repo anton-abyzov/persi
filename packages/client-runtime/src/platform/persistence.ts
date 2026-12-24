@@ -11,7 +11,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { AccountOwners } from "../connection/accountOwners.ts";
 import type { ConnectionRegistration } from "../connection/catalog.ts";
 import type { ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
 
@@ -37,7 +36,6 @@ export class ConnectionPersistenceError extends Schema.TaggedError<ConnectionPer
       "remove-vcs-refs",
       "clear-vcs-refs",
       "clear-environment",
-      "save-account-owners",
     ]),
     message: Schema.String,
   },
@@ -155,19 +153,32 @@ export class EnvironmentOwnedDataCleanup extends Context.Reference<{
 }) {}
 
 /**
- * Which Connect account saved each machine on this client (1434). The default
- * keeps nothing, so a client without one never forgets a machine on a switch.
+ * When this device last had a session with each machine, kept across app
+ * restarts so a machine used this week keeps the short retry cap after a
+ * relaunch (1517). The default keeps nothing: every launch starts with none.
  */
-export class AccountOwnersStore extends Context.Reference<{
-  readonly read: Effect.Effect<AccountOwners | null>;
-  /** Fails when the record could not be stored, so a save is never left without its owner. */
-  readonly write: (owners: AccountOwners) => Effect.Effect<void, ConnectionPersistenceError>;
-  /** Runs before a machine is forgotten on a switch, so automatic pairing leaves it. */
-  readonly forgotten: (environmentId: EnvironmentId) => Effect.Effect<void>;
-}>("@specweave-studio/client-runtime/platform/persistence/AccountOwnersStore", {
-  defaultValue: () => ({
-    read: Effect.succeed(null),
-    write: () => Effect.void,
-    forgotten: () => Effect.void,
-  }),
-}) {}
+export interface LastConnectedRecords {
+  readonly read: (environmentId: EnvironmentId) => Effect.Effect<number | null>;
+  readonly write: (environmentId: EnvironmentId, at: number) => Effect.Effect<void>;
+}
+
+export class LastConnectedStore extends Context.Reference<LastConnectedRecords>(
+  "@specweave-studio/client-runtime/platform/persistence/LastConnectedStore",
+  {
+    defaultValue: () => ({
+      read: () => Effect.succeed(null),
+      write: () => Effect.void,
+    }),
+  },
+) {}
+
+/** One machine's view of a `LastConnectedStore`, as the supervisor takes it. */
+export function lastConnectedFor(
+  store: LastConnectedRecords,
+  environmentId: EnvironmentId,
+): {
+  readonly read: Effect.Effect<number | null>;
+  readonly write: (at: number) => Effect.Effect<void>;
+} {
+  return { read: store.read(environmentId), write: (at) => store.write(environmentId, at) };
+}

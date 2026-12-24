@@ -29,12 +29,16 @@ import {
   PROJECT_SYNC_MAX_REPOSITORIES,
 } from "@specweave-studio/contracts";
 import { isPersonalAssistantProject } from "@specweave-studio/shared/personalAssistant";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectAdmission from "../project/ProjectAdmission.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import {
@@ -47,10 +51,10 @@ import {
   ownerState,
 } from "./cloneStaging.ts";
 import { runGit } from "./folderTransfer/git.ts";
-import * as HandoffGit from "./handoffGit.ts";
 import { safeRelativePath } from "./handoffGitTypes.ts";
 import {
   cloneAddress,
+  gitFolders,
   readRepositoryFacts,
   readRepositoryStatus,
   unreadFacts,
@@ -68,6 +72,7 @@ import {
 } from "./projectSyncGit.ts";
 import { fastForwardRepository } from "./projectSyncMove.ts";
 import { type FetchRecord, keepFetch, keptFetch, newFetchRecord } from "./projectSyncRecord.ts";
+import { type ProjectSyncScan, scanProjectRepositories } from "./projectSyncScan.ts";
 
 export {
   readRepositoryFacts,
@@ -79,6 +84,17 @@ export type { SyncContext, SyncGit, SyncRepository } from "./projectSyncGit.ts";
 export { fastForwardRepository } from "./projectSyncMove.ts";
 
 const CLONE_MS = 30 * 60_000;
+
+/**
+ * How long Sync waits for the repository walk of a project folder (1469 D-01). A walk that
+ * takes longer ends as a scan-limited one: the root repository alone. Sync calls that hold
+ * the project's lock then hold it for at most this plus their Git work.
+ */
+export const SYNC_SCAN_BUDGET = Duration.seconds(20);
+/** A finished walk is reused for this long by the next Sync call on the same folder. */
+export const SYNC_SCAN_REUSE = Duration.seconds(5);
+
+type Scanned = ProjectSyncScan;
 const PARALLEL = 4;
 
 /** The staging folders of the clones under way in this server, by absolute path. */
@@ -148,7 +164,10 @@ export async function cloneStagingBeside(
  * The repositories Sync lists: the scan's, minus every clone staging folder
  * (and what lies in one) and every linked worktree inside the project folder. Such a folder is a thread's checkout of a repository
  * already named, so it is not listed and never moved, whether or not its
- * thread is running. The project folder itself always stays.
+ * thread is running. The project folder itself always stays. A nested folder
+ * Git does not name as the top of a checkout of its own (its `.git` is broken
+ * and Git reads the repository above it, or it names another top level) is
+ * listed as unread.
  */
 export async function syncRepositories(
   git: SyncGit,
@@ -161,6 +180,15 @@ export async function syncRepositories(
   for (const path of relativePaths) if (!(await staging.has(path))) listed.push(path);
   for (const path of listed.slice(0, PROJECT_SYNC_MAX_REPOSITORIES)) {
     const cwd = path === "." ? root : NodePath.join(root, ...path.split("/"));
+    // Read only as a checkout whose top level Git names is this very folder: anything
+    // else would read, and could move, another repository under this path. Asked first:
+    // in a folder Git reads through to the repository above, "is it a linked worktree"
+    // would be answered for that repository, and the folder dropped instead of said.
+    const own = path === "." || (await gitFolders(git, cwd).catch(() => null)) !== null;
+    if (!own) {
+      out.push({ path, cwd, unread: true });
+      continue;
+    }
     const linked = path === "." ? false : await isLinkedWorktree(git, cwd);
     if (linked === true) continue;
     // Git did not say what the folder is: it is neither dropped nor taken for a
@@ -593,10 +621,77 @@ export const stoppedWhenCancelled = <A>(
 const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const admission = yield* ProjectAdmission.ProjectAdmission;
-  const handoffGit = yield* HandoffGit.HandoffGit;
   const sql = yield* SqlClient.SqlClient;
 
   const attempt = untilGitEnds;
+
+  /**
+   * The repositories under a real project folder (2002): the folder walk of
+   * `projectSyncScan.ts`, which follows no link. A walk that does not end in its budget, or
+   * fails, lists the root alone, marked as such: today's fallback of a Git sync move. The
+   * root itself must be a repository.
+   */
+  const scan = Effect.fn("ProjectSync.scan")(function* (root: string, budget: Duration.Duration) {
+    const found = yield* Effect.promise(() =>
+      scanProjectRepositories(root).catch((): ProjectSyncScan | null => null),
+    ).pipe(Effect.timeoutOption(budget));
+    const isRepository = yield* attempt(async () => {
+      const top = await read(defaultGit, root, ["rev-parse", "--show-toplevel"]);
+      const real = top.ok ? await NodeFSP.realpath(top.text).catch(() => null) : null;
+      return real === root;
+    });
+    if (!isRepository)
+      return yield* failed("The project folder is not a Git repository.", "invalid");
+    if (Option.isSome(found) && found.value !== null) return found.value;
+    const rootOnly: Scanned = { paths: ["."], scanLimited: true, cloneStaging: [] };
+    return rootOnly;
+  });
+
+  /**
+   * One walk per real folder: Sync calls that come while one runs (status, fetch,
+   * inventory, run, from either window) wait for it, and one that finished a moment ago is
+   * reused. The walk runs on its own, so a caller that is stopped (a cancelled fetch under
+   * the project's lock) leaves at once; the walk itself ends within its budget. A failed
+   * walk is not kept, and a run forgets the folder's walk, since a clone adds a repository.
+   */
+  const scans = new Map<
+    string,
+    { readonly done: Deferred.Deferred<Scanned, ProjectSyncError>; settledAt: number | null }
+  >();
+  const sharedScan = Effect.fn("ProjectSync.sharedScan")(function* (root: string) {
+    const now = yield* Clock.currentTimeMillis;
+    const existing = scans.get(root);
+    if (
+      existing &&
+      (existing.settledAt === null || now - existing.settledAt < Duration.toMillis(SYNC_SCAN_REUSE))
+    )
+      return yield* Deferred.await(existing.done);
+    const entry = {
+      done: yield* Deferred.make<Scanned, ProjectSyncError>(),
+      settledAt: null as number | null,
+    };
+    scans.set(root, entry);
+    yield* scan(root, SYNC_SCAN_BUDGET).pipe(
+      Effect.exit,
+      Effect.flatMap((exit) =>
+        Clock.currentTimeMillis.pipe(
+          Effect.flatMap((at) => {
+            if (scans.get(root) === entry) {
+              if (Exit.isSuccess(exit)) entry.settledAt = at;
+              else scans.delete(root);
+            }
+            return Deferred.done(entry.done, exit);
+          }),
+        ),
+      ),
+      Effect.forkDetach,
+    );
+    return yield* Deferred.await(entry.done);
+  });
+  const forgetScan = (root: string) =>
+    Effect.sync(() => {
+      scans.delete(root);
+    });
 
   const repositories = Effect.fn("ProjectSync.repositories")(function* (projectId: ProjectId) {
     const snapshot = yield* projects.snapshot.pipe(
@@ -607,31 +702,18 @@ const make = Effect.gen(function* () {
       return yield* failed("This machine does not have that project.", "not_found");
     if (isPersonalAssistantProject(project))
       return yield* failed("A personal project is not synced between machines.", "personal");
-    const root = yield* attempt(() => NodeFSP.realpath(project.workspaceRoot));
-    // A tree the scan cannot finish (past its limits, a link to a folder, a nested folder
-    // whose Git data is broken) lists its root alone, marked as such: today's fallback of a
-    // Git sync move. The root itself must be a repository.
-    const scanned = yield* handoffGit.discover({ workspaceRoot: root }).pipe(
-      Effect.map((paths) => ({ paths, scanLimited: false })),
-      Effect.catchTags({
-        HandoffGitError: () =>
-          attempt(async () => {
-            const top = await read(defaultGit, root, ["rev-parse", "--show-toplevel"]);
-            const real = top.ok ? await NodeFSP.realpath(top.text).catch(() => null) : null;
-            return real === root;
-          }).pipe(
-            Effect.flatMap((isRepository) =>
-              isRepository
-                ? Effect.succeed({ paths: ["."] as ReadonlyArray<string>, scanLimited: true })
-                : Effect.fail(failed("The project folder is not a Git repository.", "invalid")),
-            ),
-          ),
-      }),
-    );
+    const workspaceRoot = project.workspaceRoot;
+    if (workspaceRoot === null)
+      return yield* failed("This project has no folder. Attach a folder first.", "invalid");
+    const root = yield* attempt(() => NodeFSP.realpath(workspaceRoot));
+    const scanned = yield* sharedScan(root);
     return {
       root,
       repositories: yield* attempt(() => syncRepositories(defaultGit, root, scanned.paths)),
-      cloneStaging: scanned.paths.filter((path) => path.split("/").some(namedLikeCloneStaging)),
+      cloneStaging: [
+        ...scanned.cloneStaging,
+        ...scanned.paths.filter((path) => path.split("/").some(namedLikeCloneStaging)),
+      ],
       scanLimited: scanned.scanLimited,
     };
   });
@@ -639,7 +721,7 @@ const make = Effect.gen(function* () {
   /** Threads with a run or a provider session going, and the folder each works in. */
   const runningThreads = sql<{
     title: string | null;
-    workspaceRoot: string;
+    workspaceRoot: string | null;
     worktreePath: string | null;
   }>`
     SELECT t.title AS "title", p.workspace_root AS "workspaceRoot",
@@ -660,7 +742,9 @@ const make = Effect.gen(function* () {
     const rows = await Effect.runPromise(runningThreads).catch(() => null);
     if (rows === null) return undefined;
     for (const row of rows) {
+      // A thread of a project with no folder, outside a worktree, works in no checkout here.
       const folder = row.worktreePath ?? row.workspaceRoot;
+      if (folder === null) continue;
       const real = await NodeFSP.realpath(folder).catch(() => NodePath.resolve(folder));
       // A thread in a folder outside the checkout and not above it cannot work in it.
       if (
@@ -734,87 +818,93 @@ const make = Effect.gen(function* () {
     run: (input) =>
       admission.withLock(
         input.projectId,
-        Effect.gen(function* () {
-          const found = yield* repositories(input.projectId);
-          const out: Array<ProjectSyncStepResult> = [];
-          // The fetch the window names, when it is this project's and still kept, looked
-          // up on every read. Nothing else is gone by: without it no checkout moves.
-          const record = () => keptFetch(input.projectId, input.fetchId);
-          // What a clone that never finished left behind goes first, under the lock: no
-          // clone of this project is under way now. A folder that stays is said so.
-          const { failed: kept, live } = yield* attempt(async () =>
-            sweepCloneLeftovers(found.root, [
-              ...found.cloneStaging,
-              ...(await cloneStagingBeside(
-                found.root,
-                input.clone.map((wanted) => wanted.path),
-              )),
-            ]),
-          ).pipe(Effect.uninterruptible);
-          for (const path of kept)
-            out.push({
-              path: path.slice(0, 1024),
-              action: "none",
-              reason: "refused",
-              branch: null,
-              otherBranch: null,
-              ahead: 0,
-              behind: 0,
-              uncommitted: 0,
-              inUseBy: null,
-              remote: null,
-              detail:
-                "A clone that was stopped left this folder behind, and it could not be removed.",
-              moved: 0,
-              downgraded: false,
-            });
-          for (const path of live)
-            out.push({
-              path: path.slice(0, 1024),
-              action: "none",
-              reason: "refused",
-              branch: null,
-              otherBranch: null,
-              ahead: 0,
-              behind: 0,
-              uncommitted: 0,
-              inUseBy: null,
-              remote: null,
-              detail:
-                "Another SpecWithCode process may still be cloning into this folder, so it was left alone.",
-              moved: 0,
-              downgraded: false,
-            });
-          // A move is never cut short once Git holds its locks. A cancelled call ends
-          // between two repositories.
-          for (const wanted of input.fastForward) {
-            out.push(
-              ...(yield* attempt(() =>
-                runSync(syncContext({ record }), found.root, found.repositories, {
-                  fastForward: [wanted],
-                  clone: [],
-                }),
-              )),
-            );
-          }
-          // A cancelled clone is stopped and its folder removed before the lock is released.
-          for (const wanted of input.clone) {
-            out.push(
-              ...(yield* stoppedWhenCancelled((signal) =>
-                runSync(syncContext({ record }, signal), found.root, found.repositories, {
-                  fastForward: [],
-                  clone: [wanted],
-                }),
-              )),
-            );
-          }
-          return { repositories: out };
-        }),
+        (() => {
+          let ranIn: string | null = null;
+          return Effect.gen(function* () {
+            const found = yield* repositories(input.projectId);
+            ranIn = found.root;
+            const out: Array<ProjectSyncStepResult> = [];
+            // The fetch the window names, when it is this project's and still kept, looked
+            // up on every read. Nothing else is gone by: without it no checkout moves.
+            const record = () => keptFetch(input.projectId, input.fetchId);
+            // What a clone that never finished left behind goes first, under the lock: no
+            // clone of this project is under way now. A folder that stays is said so.
+            const { failed: kept, live } = yield* attempt(async () =>
+              sweepCloneLeftovers(found.root, [
+                ...found.cloneStaging,
+                ...(await cloneStagingBeside(
+                  found.root,
+                  input.clone.map((wanted) => wanted.path),
+                )),
+              ]),
+            ).pipe(Effect.uninterruptible);
+            for (const path of kept)
+              out.push({
+                path: path.slice(0, 1024),
+                action: "none",
+                reason: "refused",
+                branch: null,
+                otherBranch: null,
+                ahead: 0,
+                behind: 0,
+                uncommitted: 0,
+                inUseBy: null,
+                remote: null,
+                detail:
+                  "A clone that was stopped left this folder behind, and it could not be removed.",
+                moved: 0,
+                downgraded: false,
+              });
+            for (const path of live)
+              out.push({
+                path: path.slice(0, 1024),
+                action: "none",
+                reason: "refused",
+                branch: null,
+                otherBranch: null,
+                ahead: 0,
+                behind: 0,
+                uncommitted: 0,
+                inUseBy: null,
+                remote: null,
+                detail:
+                  "Another Persi process may still be cloning into this folder, so it was left alone.",
+                moved: 0,
+                downgraded: false,
+              });
+            // A move is never cut short once Git holds its locks. A cancelled call ends
+            // between two repositories.
+            for (const wanted of input.fastForward) {
+              out.push(
+                ...(yield* attempt(() =>
+                  runSync(syncContext({ record }), found.root, found.repositories, {
+                    fastForward: [wanted],
+                    clone: [],
+                  }),
+                )),
+              );
+            }
+            // A cancelled clone is stopped and its folder removed before the lock is released.
+            for (const wanted of input.clone) {
+              out.push(
+                ...(yield* stoppedWhenCancelled((signal) =>
+                  runSync(syncContext({ record }, signal), found.root, found.repositories, {
+                    fastForward: [],
+                    clone: [wanted],
+                  }),
+                )),
+              );
+            }
+            return { repositories: out };
+          }).pipe(
+            // What a run cloned is listed by the next walk, not by one from before it.
+            Effect.ensuring(Effect.suspend(() => (ranIn ? forgetScan(ranIn) : Effect.void))),
+          );
+        })(),
       ),
   });
 });
 
-export const layer = Layer.effect(ProjectSync, make).pipe(
-  Layer.provide(ProjectAdmission.layer),
-  Layer.provide(HandoffGit.layer.pipe(Layer.provide(ProcessRunner.layer))),
-);
+/** Over services the caller gives: its project lock and the projects. */
+export const layerOnServices = Layer.effect(ProjectSync, make);
+export const layer = layerOnServices.pipe(Layer.provide(ProjectAdmission.layer));

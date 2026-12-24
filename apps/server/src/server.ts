@@ -1,5 +1,20 @@
+// Kept first: where this module is first seen decides the order the type checker resolves
+// the server's layer graph in, and further down the checker reports `ProjectService` as
+// unprovided at `runServer`, which it does not for the same graph in this order.
+import * as LooseFileGrantHttp from "./project/LooseFileGrantHttp.ts";
+import * as LiveSelectionHttp from "./decisions/LiveSelectionHttp.ts";
+import * as LiveAgentHttp from "./liveAgent/LiveAgentHttp.ts";
+// Slack (1769) for the same reason: imported further down, the checker reports
+// `ProjectActionRequests` and `ProjectService` as unprovided at `runServer`.
+import * as SlackAccountService from "./integrations/slack/SlackAccountService.ts";
+import * as SlackApi from "./integrations/slack/SlackApi.ts";
+import * as SlackOAuthRoute from "./integrations/slack/slackOAuthRoute.ts";
+import * as SlackSendApproval from "./integrations/slack/SlackSendApproval.ts";
+import * as SlackSendCards from "./mcp/toolkits/slack/sendApproval.ts";
 import * as CoordinatorMessageOutbox from "./project/CoordinatorMessageOutbox.ts";
 import * as CoordinatorMessageRpc from "./project/CoordinatorMessageRpc.ts";
+import * as AssistantReachRpc from "./project/AssistantReachRpc.ts";
+import * as SkillEvalsRpc from "./skillEvals/SkillEvalsRpc.ts";
 import { teamRulesReachOff, teamRulesReachRefusal } from "@specweave-studio/shared/teamRules";
 import { currentTeamRules, watchTeamRules } from "./teamRules/TeamRules.ts";
 import * as Scheduler from "./scheduling/Scheduler.ts";
@@ -9,8 +24,14 @@ import type { RelayManagedEndpointRuntimeConfig } from "@specweave-studio/contra
 import * as Clock from "effect/Clock";
 import * as Random from "effect/Random";
 import * as Semaphore from "effect/Semaphore";
+import * as BackupRetention from "./homeUsage/backupRetention.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as StorageCleanupRpc from "./storageCleanupRpc.ts";
+import * as CloudEnvironments from "./cloudEnvironments/CloudEnvironments.ts";
+import * as LeakedNodeSettlement from "./orchestration-v2/LeakedNodeSettlement.ts";
+import * as CloudEnvironmentsRpc from "./cloudEnvironments/rpc.ts";
+import * as CloudEnvironmentsBroker from "./cloudEnvironments/brokerRoute.ts";
+import * as VoiceLive from "./voice/live/layer.ts";
 import * as StorageMaintenance from "./persistence/StorageMaintenance.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
@@ -42,11 +63,13 @@ import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as ServerConfig from "./config.ts";
 import { withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
-import { guardHttpResponseWriteErrors } from "./httpResponseErrorGuard.ts";
+import { layerApiBodyLimit } from "./httpBodyLimit.ts";
+import { guardHttpResponseWriteErrors, holdEarlyHttpRequests } from "./httpResponseErrorGuard.ts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { fixPath } from "./os-jank.ts";
 import { noteServerPathRead } from "./serverPath.ts";
 import * as ReadinessSweep from "./machineTools/readinessSweep.ts";
+import * as ManagedWorkspaceStartup from "./project/ManagedWorkspaceStartup.ts";
 import { seedManagedToolPath } from "./machineTools/runtime.ts";
 import {
   installManualWorktreeGuard,
@@ -78,6 +101,7 @@ import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as AzureDevOpsCli from "./sourceControl/AzureDevOpsCli.ts";
 import * as BitbucketApi from "./sourceControl/BitbucketApi.ts";
 import * as GitHubCli from "./sourceControl/GitHubCli.ts";
+import * as GitHubCredentials from "./sourceControl/GitHubCredentials.ts";
 import * as GitLabCli from "./sourceControl/GitLabCli.ts";
 import * as ForgejoCli from "./sourceControl/ForgejoCli.ts";
 import * as SkillAuthoringService from "./project/SkillAuthoringService.ts";
@@ -97,6 +121,9 @@ import * as PortScanner from "./preview/PortScanner.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
 import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
+import * as ScreenShareHttp from "./screenShare/ScreenShareHttp.ts";
+import * as LooseFileGrants from "./project/LooseFileGrants.ts";
+import * as SharedProjectPathResolver from "./project/SharedProjectPathResolver.ts";
 import * as ComputerUseBroker from "./computerUse/ComputerUseBroker.ts";
 import * as BrowserExtension from "./browserExtension/BrowserExtension.ts";
 import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
@@ -106,12 +133,23 @@ import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as StudioMods from "./mods/StudioMods.ts";
 import * as ComposerDrafts from "./composerDrafts/ComposerDrafts.ts";
+import * as SnapshotViewHttp from "./artifactSnapshots/SnapshotViewHttp.ts";
+import * as SnapshotStore from "./artifactSnapshots/SnapshotStore.ts";
+import * as SnapshotService from "./artifactSnapshots/SnapshotService.ts";
+import * as ShareLinkHttp from "./shareBundles/ShareLinkHttp.ts";
+import * as BundleViewHttp from "./shareBundles/BundleViewHttp.ts";
+import * as BundleStore from "./shareBundles/BundleStore.ts";
+import * as BundleService from "./shareBundles/BundleService.ts";
+import * as HtmlRender from "./htmlRender/HtmlRender.ts";
 import * as TelegramBotApi from "./channels/TelegramBotApi.ts";
 import * as TelegramChannel from "./channels/TelegramChannel.ts";
 import * as StatusMonitor from "./statusPage/StatusMonitor.ts";
 import * as GoogleAccountService from "./integrations/google/GoogleAccountService.ts";
+import * as WritingStyleService from "./writingStyle/WritingStyleService.ts";
+import * as SpeechModelService from "./speechModel/SpeechModelService.ts";
 import * as GoogleApi from "./integrations/google/GoogleApi.ts";
 import * as GoogleOAuthRoute from "./integrations/google/googleOAuthRoute.ts";
+import * as GoogleSendApproval from "./mcp/toolkits/google/sendApproval.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
@@ -142,11 +180,13 @@ import * as UsageMachineReport from "./usage/UsageMachineReport.ts";
 import * as TeamUsageReporter from "./teamUsage/TeamUsageReporter.ts";
 import * as ResetAnnouncementMonitor from "./resetAnnouncements/ResetAnnouncementMonitor.ts";
 import * as UsageResetLedger from "./usage/UsageResetLedger.ts";
+import * as FullResetReminders from "./usage/FullResetReminders.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as StudioProjectFileLoader from "./project/StudioProjectFileLoader.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
+import * as OfficeWriteRoots from "./workspace/OfficeWriteRoots.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as WorkspaceSensitivePaths from "./workspace/WorkspaceSensitivePaths.ts";
@@ -167,6 +207,12 @@ import * as SourceControlRepositoryService from "./sourceControl/SourceControlRe
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as Observability from "./observability/Observability.ts";
 import * as HeapSnapshot from "./observability/HeapSnapshot.ts";
+import * as ProcessExitGuard from "./observability/ProcessExitGuard.ts";
+import {
+  appendServerLifecycleSync,
+  serverLifecycleErrorFields,
+} from "./observability/serverLifecycleLog.ts";
+import * as StallWatchdog from "./observability/StallWatchdog.ts";
 import * as DiskSpaceMonitor from "./observability/DiskSpaceMonitor.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
@@ -180,7 +226,11 @@ import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as FolderTransferRoute from "./fleet/folderTransferRoute.ts";
 import * as FleetTargets from "./fleet/FleetTargets.ts";
 import * as MachineDefaultName from "./fleet/MachineDefaultName.ts";
+import * as MachineIdentitySeed from "./fleet/MachineIdentitySeed.ts";
+import * as ClaudeOwnerSync from "./fleet/ClaudeOwnerSync.ts";
 import * as MachineNicknameSync from "./fleet/MachineNicknameSync.ts";
+import * as SharedModelSetupSync from "./fleet/SharedModelSetupSync.ts";
+import * as WindowVouchHttp from "./fleet/windowVouchHttp.ts";
 import * as GitHubCredentialRoute from "./sourceControl/gitHubCredentialRoute.ts";
 import * as GitHubSpawnEnvironmentSync from "./sourceControl/gitHubSpawnEnvironmentSync.ts";
 import * as RelayDeliveryProof from "./scheduledTasks/RelayDeliveryProof.ts";
@@ -227,7 +277,7 @@ import * as DesktopAppUpdate from "./desktopUpdate/DesktopAppUpdate.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as AgentMemoryLimit from "./resourceTelemetry/AgentMemoryLimit.ts";
-import * as AgentMemoryNotice from "./resourceTelemetry/AgentMemoryNotice.ts";
+import * as AgentProcessWatchers from "./resourceTelemetry/AgentProcessWatchers.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as MemoryGuard from "./resourceTelemetry/MemoryGuard.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
@@ -237,6 +287,10 @@ import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClien
 import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts";
 import * as ResourceMonitorBinary from "./resourceTelemetry/ResourceMonitorBinary.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
+import * as MachineResourceActions from "./resourceTelemetry/MachineResourceActions.ts";
+import * as MachineResources from "./resourceTelemetry/MachineResources.ts";
+import * as ProcessOwners from "./resourceTelemetry/ProcessOwners.ts";
+import * as ThreadOwnerIndex from "./resourceTelemetry/ThreadOwnerIndex.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -258,6 +312,12 @@ import * as CoordinatorSuspendRoute from "./project/CoordinatorSuspendRoute.ts";
 import * as SubagentLaunchCheckpoints from "./orchestration-v2/SubagentLaunchCheckpoints.ts";
 import * as ScheduledTaskRunReactor from "./scheduledTasks/ScheduledTaskRunReactor.ts";
 import * as AideBriefingSetup from "./project/AideBriefingSetup.ts";
+import * as MemoryDreamSetup from "./project/MemoryDreamSetup.ts";
+import * as PersonalShare from "./project/PersonalShare.ts";
+import * as PersonalContinuation from "./project/PersonalContinuation.ts";
+import * as ProjectAdmission from "./project/ProjectAdmission.ts";
+import * as CommandReceiptsV2 from "./orchestration-v2/CommandReceiptStore.ts";
+import * as EventStoreV2 from "./orchestration-v2/EventStore.ts";
 import * as LaunchedWorkerWake from "./project/LaunchedWorkerWake.ts";
 import * as ImportedThreadTitleRepair from "./project/ImportedThreadTitleRepair.ts";
 import * as HandoffBatch from "./handoff/HandoffBatch.ts";
@@ -266,9 +326,12 @@ import * as HandoffPeers from "./handoff/handoffPeers.ts";
 import * as HandoffReceiver from "./handoff/HandoffReceiver.ts";
 import * as HandoffTransferStore from "./handoff/HandoffTransferStore.ts";
 import * as ExtrasReceiver from "./handoff/ExtrasReceiver.ts";
+import * as ProjectKeepUp from "./fleet/ProjectKeepUp.ts";
 import * as ProjectSync from "./fleet/ProjectSync.ts";
 import * as ProjectSyncExtras from "./fleet/ProjectSyncExtras.ts";
 import * as ProjectSyncRpc from "./fleet/ProjectSyncRpc.ts";
+import * as DocumentSession from "./documents/DocumentSession.ts";
+import * as DocumentSessionRpc from "./documents/DocumentSessionRpc.ts";
 import * as LinkedMemoryPeers from "./project/LinkedMemoryPeers.ts";
 import * as LinkedPeerRoute from "./project/LinkedPeerRoute.ts";
 import * as CoordinatorMessageReceiver from "./project/CoordinatorMessageReceiver.ts";
@@ -305,6 +368,14 @@ import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@specweave-studio/shared/Net";
 import * as RelayClient from "@specweave-studio/shared/relayClient";
 import { disableTailscaleServe, ensureTailscaleServe } from "@specweave-studio/tailscale";
+import {
+  checkPortOwnershipAtStart,
+  forgetOwnServeMapping,
+  recordOwnServeMapping,
+  startStoredTunnelIfPortIsOwn,
+  tunnelPortIsOwn,
+  unconfirmedTunnelStartOptions,
+} from "./tailscalePublish.ts";
 import * as ServerActivation from "./serverActivation.ts";
 
 // MCP handoff thread IDs include escaped provenance and can exceed find-my-way's
@@ -321,6 +392,8 @@ const HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS = 0;
 const layerResourceAttribution = ResourceAttribution.layer;
 const layerApplicationObservability = Layer.mergeAll(
   EventLoopMonitor.layer,
+  // An exit that starts must also finish; see ProcessExitGuard.
+  ProcessExitGuard.layer,
   // A full disk stalls the event loop long before writes fail outright, so
   // clients get one storage status instead of a cascade of timeouts.
   DiskSpaceMonitor.layer,
@@ -338,6 +411,7 @@ const layerServerSettings = ServerSettings.layer.pipe(
 const layerSensitivePaths = WorkspaceSensitivePaths.layer.pipe(Layer.provide(layerServerSettings));
 
 const layerGitVcsDriver = GitVcsDriver.layer.pipe(
+  Layer.provide(GitHubCredentials.layer.pipe(Layer.provide(VcsProcess.layer))),
   Layer.provide(layerSensitivePaths),
   Layer.provide(layerServerSettings),
 );
@@ -380,6 +454,20 @@ const layerResourceDiagnostics = Layer.mergeAll(
   ProcessResourceMonitor.layer.pipe(Layer.provide(layerResourceTelemetry)),
 );
 
+// Machine resource leaderboard (1904). The thread index reads threads and project titles, so
+// it is built here, where both exist; the service also needs the preview browsers' owners,
+// which `ServerBrowser.layer` provides further down the route graph.
+const layerMachineResources = MachineResourceActions.layer.pipe(
+  Layer.provideMerge(MachineResources.layer),
+  Layer.provide(
+    ThreadOwnerIndex.layer.pipe(
+      Layer.provide(ThreadManagementService.layer),
+      Layer.provide(ProjectStore.layer),
+    ),
+  ),
+  Layer.provide(ProcessRunner.layer),
+);
+
 const layerRelayClient = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
@@ -390,7 +478,10 @@ const layerRelayClient = Layer.unwrap(
 const layerHttpServer = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
-    return NodeHttpServer.layer(() => guardHttpResponseWriteErrors(NodeHttp.createServer()), {
+    // Requests that arrive before the routes are attached are answered then, not dropped.
+    const createServer = () =>
+      holdEarlyHttpRequests(guardHttpResponseWriteErrors(NodeHttp.createServer()));
+    return NodeHttpServer.layer(createServer, {
       host: config.host ?? "127.0.0.1",
       port: config.port,
       gracefulShutdownTimeout: HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS,
@@ -482,6 +573,8 @@ const layerPullRequestService = PullRequestService.layer.pipe(
 );
 
 const layerGitManager = GitManager.layer.pipe(
+  // A refused push retries with the gh login named like the repository owner.
+  Layer.provide(GitHubCredentials.layer),
   // Per-project git settings resolve the acting thread's project.
   Layer.provide(Layer.merge(ProjectionStoreV2.layer, ProjectStore.layer)),
   Layer.provideMerge(RuntimeLayer.layerProjectSetupScriptRunner),
@@ -504,6 +597,10 @@ const layerGitWorkflow = GitWorkflowService.layer.pipe(
 const layerSourceControlRepositoryService = SourceControlRepositoryService.layer.pipe(
   Layer.provideMerge(layerGitVcsDriver),
   Layer.provideMerge(layerSourceControlProviderRegistry),
+);
+
+const layerDeclaredRepositories = RuntimeLayer.layerDeclaredRepositories.pipe(
+  Layer.provide(layerSourceControlRepositoryService),
 );
 
 const layerProjectCloneTracker = ProjectCloneTracker.layer.pipe(
@@ -555,6 +652,8 @@ const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(
 );
 
 const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(
+  // Sheets, whiteboards and forms are saved only inside project folders (1728).
+  Layer.provide(OfficeWriteRoots.layer),
   Layer.provide(WorkspacePaths.layer),
   Layer.provide(layerWorkspaceEntries),
   Layer.provide(layerSensitivePaths),
@@ -566,6 +665,8 @@ const layerWorkspace = Layer.mergeAll(
   WorkspacePaths.layer,
   layerWorkspaceEntries,
   layerWorkspaceFileSystem,
+  // The same instance the file writer holds: the WebSocket layer registers the projects in it.
+  OfficeWriteRoots.layer,
 ).pipe(Layer.provideMerge(layerSensitivePaths));
 
 const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
@@ -573,7 +674,14 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
   Layer.provide(StudioProjectFileLoader.layer),
 );
 
-const layerServerEnvironment = ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer));
+// The descriptor's `machineResources` capability (1904) reads the settings and the resource
+// monitor through `Effect.serviceOption`, which adds no requirement: without these two provided
+// here the first build (under `layerAuth`) sees neither and the capability is never offered.
+// Both are the same layer values used elsewhere, so the build shares one instance of each.
+const layerServerEnvironment = ServerEnvironment.layer.pipe(
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(Layer.merge(layerServerSettings, layerNativeTelemetry)),
+);
 
 // The local CLI reaches this service with the credential it publishes, never
 // through the database (auth/LocalCliCredential.ts).
@@ -623,7 +731,16 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
   }),
 );
 
+// Live document sessions (1480): one registry for the windows' calls and the agents' sheet tools.
+const layerDocumentSession = DocumentSession.layer.pipe(
+  Layer.provide(layerWorkspaceFileSystem),
+  Layer.provide(OfficeWriteRoots.layer),
+);
+
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(GitHubCredentials.layer.pipe(Layer.provide(VcsProcess.layer))),
+  Layer.provide(layerRepositoryIdentityResolver),
+  Layer.provide(layerDocumentSession),
   Layer.provide(layerScheduledTaskWebhookOrigin),
   Layer.provide(ProviderEventIngestor.layerAnalytics),
   Layer.provide(ProviderEventIngestor.layerFailureReports),
@@ -711,12 +828,30 @@ const layerProviderInstallationRefresh = Layer.effectDiscard(
   }),
 );
 
+// The one Persi per Connect account (1448 T-14): one engine and one set of peer
+// states for the peer route, the linked-sync loop and the owner's switch.
+const layerPersonalShareProvided = RuntimeLayer.layerPersonalShare.pipe(
+  Layer.provide(HandoffPeers.layer),
+  Layer.provide(RemoteWorkers.layerFleetWorkers),
+);
+
 // Automatic coordinator takeover, coordinator side: the lease loop and the
 // release guard ProjectLink's handlers call before a change. One value, so the
 // reactor and the handlers share one instance.
 const layerCoordinatorLease = CoordinatorLease.layer.pipe(
   Layer.provide(HandoffPeers.layer),
   Layer.provide(Layer.merge(RemoteWorkers.layerFleetWorkers, ProjectionStoreV2.layer)),
+);
+
+// One instance each: the integrations below and the writing style learner share them.
+const layerGoogleAccount = GoogleAccountService.layer.pipe(Layer.provide(GoogleApi.layer));
+const layerSlackAccount = SlackAccountService.layer.pipe(Layer.provide(SlackApi.layer));
+// Reference my writing style (1903): learns from sent Gmail and the owner's Slack messages.
+// Google and Slack are merged too; settings and projects are the same layer values as below,
+// so each is built once (layers are shared by value).
+const layerWritingStyle = WritingStyleService.layer.pipe(
+  Layer.provideMerge(Layer.merge(layerGoogleAccount, layerSlackAccount)),
+  Layer.provide(Layer.merge(layerServerSettings, ProjectStore.layer)),
 );
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
@@ -737,8 +872,17 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   WorkGrantRevokeSweeper.layer,
   // Keeps machine nicknames the same on every paired machine.
   MachineNicknameSync.layer.pipe(Layer.provide(FleetTargets.layer)),
+  // Keeps the shared model setup the same on every paired machine (1711).
+  SharedModelSetupSync.layer.pipe(Layer.provide(FleetTargets.layer)),
+  // Tells paired machines which Claude account each session owner id is (1572).
+  ClaudeOwnerSync.layer.pipe(
+    Layer.provide(FleetTargets.layer),
+    Layer.provide(ClaudeOwnerSync.storeLayer),
+  ),
   // A machine nobody named yet takes the chip in its computer name ("M5").
   MachineDefaultName.layer.pipe(Layer.provide(FleetTargets.layer)),
+  // A new account on this computer takes its name, color and icon from the one it was added from.
+  MachineIdentitySeed.layer,
   // Asks Studio Connect to deliver webhooks it held while this environment was offline.
   HeldHooksWaker.layer,
   InactiveThreadArchive.layerStart.pipe(
@@ -767,13 +911,16 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   // Suggested next prompts: Claude's own (same offers layer as the adapters') or generated.
   Layer.effectDiscard(PromptSuggestionReactor.start).pipe(Layer.provide(PromptSuggestions.layer)),
   // Reviews a finished feature on another model family, when the project turns that on.
-  Layer.effectDiscard(AdversarialReviewReactor.start),
+  Layer.effectDiscard(AdversarialReviewReactor.start).pipe(
+    Layer.provide(Layer.mergeAll(RuntimeLayer.layerEventSink, IdAllocator.layer)),
+  ),
   // Records a routine turn that fails after its message was dispatched.
   Layer.effectDiscard(ScheduledTaskRunReactor.start),
   // Wakes the thread that launched a worker on this machine when the worker's run ends.
   Layer.effectDiscard(LaunchedWorkerWake.start),
-  // Tells a thread when its command was ended for passing the agent memory limit.
-  Layer.effectDiscard(AgentMemoryNotice.start),
+  // Tells a thread when its command was ended for passing the agent memory limit,
+  // and stops programs that idle or finished threads left running.
+  Layer.effectDiscard(AgentProcessWatchers.start),
   // Starts the background checks of whether iOS Simulators and Xcode builds run here, which machines report to each other.
   Layer.effectDiscard(
     Effect.map(HostProcessPlatform, (platform) => {
@@ -795,6 +942,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(HandoffTransferStore.layer),
     Layer.provide(Layer.merge(RemoteWorkers.layerFleetWorkers, ProjectionStoreV2.layer)),
   ),
+  DocumentSessionRpc.layerRpcHandlers.pipe(Layer.provideMerge(layerDocumentSession)),
   // Project sync (1390): its handlers, and the receiver the peer route lands extras with.
   ProjectSyncRpc.layerRpcHandlers.pipe(
     Layer.provideMerge(ExtrasReceiver.layer),
@@ -802,6 +950,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(ProjectSyncExtras.layer.pipe(Layer.provideMerge(ProjectSync.layer))),
     Layer.provide(HandoffPeers.layer),
     Layer.provide(RemoteWorkers.layerFleetWorkers),
+  ),
+  // "Keep checkouts up to date" (2002): fetches and moves clean default-branch checkouts
+  // through Sync. The same ProjectSync layer value as the handlers above, so one instance
+  // and one project lock (layers are shared by value).
+  Layer.effectDiscard(ProjectKeepUp.make.pipe(Effect.flatMap((job) => job.start()))).pipe(
+    Layer.provide(ProjectSync.layer),
   ),
   // Folder copy: the source's line to a copy's destination machine, for secrets sent sealed.
   SealedSecretsPeer.layer.pipe(Layer.provide(RemoteWorkers.layerFleetWorkers)),
@@ -840,6 +994,22 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   // Linked copies kept in step between machines without an open app window:
   // the peer route's side, and the loop that drives the pairs this server owns.
   LinkedMemoryPeers.layerReceiver,
+  // Answers the personal-share path and links the one Persi; PersonalShare reads its states.
+  layerPersonalShareProvided,
+  // One permit registry shared by owner RPCs and the paired delivery route.
+  PersonalContinuation.layer.pipe(
+    Layer.provide(HandoffPeers.layer),
+    Layer.provide(
+      Layer.mergeAll(
+        RemoteWorkers.layerFleetWorkers,
+        ProjectAdmission.layer,
+        ProjectionStoreV2.layer,
+        RuntimeLayer.layerEventSink,
+        CommandReceiptsV2.layer,
+        EventStoreV2.layer,
+      ),
+    ),
+  ),
   CoordinatorMessageReceiver.layerLive.pipe(Layer.provide(ThreadManagementService.layer)),
   LinkedPeerRoute.layer.pipe(
     Layer.provide(layerCoordinatorLease),
@@ -848,6 +1018,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(Layer.merge(RemoteWorkers.layerFleetWorkers, ProjectionStoreV2.layer)),
   ),
   Layer.effectDiscard(LinkedPeerSync.start).pipe(
+    Layer.provide(layerPersonalShareProvided),
     Layer.provide(
       CoordinatorMessageOutbox.layerLive.pipe(
         Layer.provide(HandoffPeers.layer),
@@ -860,6 +1031,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       LinkedPeerSync.layer.pipe(
         // Releases a standby before a copy that was taken over from gives way.
         Layer.provide(layerCoordinatorLease),
+        // Which side drives each personal pair, from the grants each side stores.
+        Layer.provide(layerPersonalShareProvided),
         Layer.provide(HandoffPeers.layer),
         Layer.provide(Layer.merge(RemoteWorkers.layerFleetWorkers, ProjectionStoreV2.layer)),
       ),
@@ -884,16 +1057,27 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
     ),
   ),
+  // Closes nodes and items a provider left open on runs that ended.
+  Layer.effectDiscard(
+    LeakedNodeSettlement.make.pipe(Effect.flatMap((sweeper) => sweeper.start())),
+  ).pipe(Layer.provide(Layer.mergeAll(RuntimeLayer.layerEventSink, IdAllocator.layer))),
   // Deletes projects that scripts made with temporary tokens once the token ends.
   Layer.effectDiscard(
     TemporaryProjects.make.pipe(Effect.flatMap((sweeper) => sweeper.start())),
   ).pipe(Layer.provide(Layer.merge(ProjectionStoreV2.layer, AuthSessions.layer))),
-  // Settings > Storage's plan and "Clean up now" read the same cleanup service the
-  // sweeps run on, so a button press never starts a second, parallel sweeper.
+  // Settings > Machines > Storage uses the sweeps' own cleanup service: never a second sweeper.
   StorageCleanupRpc.layerRpcHandlers.pipe(
     Layer.provideMerge(StorageCleanup.layerStart),
+    Layer.provide(BackupRetention.layer.pipe(Layer.provide(ProcessRunner.layer))),
     Layer.provide(ProjectionStoreV2.layer),
   ),
+  // Cloud environments (1648): Settings > Machines, the VM broker's service, idle sleep.
+  Layer.mergeAll(CloudEnvironmentsRpc.layerRpcHandlers, CloudEnvironments.layerIdleSweep).pipe(
+    Layer.provideMerge(CloudEnvironments.layer),
+    Layer.provide(RemoteWorkers.layerFleetWorkers),
+  ),
+  // Workspaces of projects with no folder move to the visible ~/Persi/Projects (1729).
+  Layer.effectDiscard(ManagedWorkspaceStartup.start),
   // After an app update, installs missing machine tools once the machine is quiet.
   ReadinessSweep.layerStart,
   // Deletes superseded event history every six hours, never during an update.
@@ -945,15 +1129,45 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* service.start();
     }),
   ).pipe(Layer.provideMerge(TelegramChannel.layer), Layer.provide(TelegramBotApi.layer)),
+  VoiceLive.layer, // Voice for Persi from the phone, CarPlay and Siri (1690).
   // Status page checks: public provider feeds and this host's services, in the background.
   StatusMonitor.layerStart.pipe(
     Layer.provideMerge(StatusMonitor.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   ),
-  // Read-only Gmail, Calendar and Drive for the projects the person turns them on for.
-  // Gives this machine's assistant its daily briefing once it may read mail or calendar.
-  Layer.effectDiscard(AideBriefingSetup.start).pipe(
-    Layer.provideMerge(GoogleAccountService.layer.pipe(Layer.provide(GoogleApi.layer))),
+  // Read-only Gmail, Calendar and Drive for the projects the person turns them on for; the
+  // assistant's daily briefing; prompt cleanup of stale Gmail send-approval snapshots.
+  Layer.effectDiscard(
+    Effect.all(
+      [
+        AideBriefingSetup.start,
+        GoogleSendApproval.startSendApprovalCleanup,
+        // A project whose memory has grown large gets its weekly consolidation routine.
+        MemoryDreamSetup.start,
+      ],
+      { discard: true },
+    ),
+  ).pipe(
+    Layer.provideMerge(layerGoogleAccount),
+    Layer.provide(ThreadManagementService.layer),
+    Layer.provide(ProjectionStoreV2.layer),
+    Layer.provide(RuntimeLayer.layerEventSink),
   ),
+  // Slack (1769): search, read and approved sends in the person's own workspace, for the
+  // projects they turn it on for. Its RPC handlers are registered here, not in ws.ts.
+  // The frozen copies behind send cards go when their card closes or after two days.
+  Layer.merge(
+    SlackAccountService.layerRpcHandlers,
+    Layer.effectDiscard(SlackSendCards.startSendApprovalCleanup),
+  ).pipe(
+    Layer.provideMerge(SlackSendApproval.layer),
+    Layer.provideMerge(layerSlackAccount),
+    Layer.provide(ProjectionStoreV2.layer),
+    Layer.provide(RuntimeLayer.layerEventSink),
+  ),
+  // Its RPC handlers are registered here, not in ws.ts, for the same reason as Slack's.
+  WritingStyleService.layerRpcHandlers,
+  // Persi Jarvis's local speech model (1923): downloads only on the owner's click, one at a time.
+  SpeechModelService.layerRpcHandlers.pipe(Layer.provide(SpeechModelService.layer)),
   // Subscribes to `account.rate-limits.updated` so usage bars track live
   // telemetry instead of waiting for the next status probe.
   ProviderUsageLimitsIngestion.layer,
@@ -976,17 +1190,25 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   // What each subscription window had used when it reset, kept for a year.
   UsageResetLedger.layer,
+  // Phone reminders two days and one day before a banked full reset expires (1558).
+  FullResetReminders.layer,
   // Posts announcing a limits reset, read from the public feed every half hour.
   ResetAnnouncementMonitor.layerStart.pipe(Layer.provideMerge(ResetAnnouncementMonitor.layer)),
   layerProviderInstallationRefresh,
   // Looks for installed agents once at start, and turns on the signed-in ones nobody decided on.
   ProviderDiscovery.layer,
-  ReplayMarkers.layer,
+  // The assistant's "Use all my projects" button (1687) needs the same
+  // ProjectActionRequests and ProjectService instances layerOrchestrationApplication provides below.
+  Layer.merge(ReplayMarkers.layer, AssistantReachRpc.layerRpcHandlers),
+  // Skill evals (1928): one run tracker for every connection.
+  SkillEvalsRpc.layerRpcHandlers,
 ).pipe(
   // Core Services
   Layer.provideMerge(layerOrchestrationApplication),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
-  Layer.provideMerge(Layer.merge(ProjectStore.layer, ThreadSearch.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(ProjectStore.layer, ProjectionStoreV2.layer, ThreadSearch.layer),
+  ),
   Layer.provideMerge(layerServerSettings),
   // The asset route uses the registry's GitHub credential for private PR media.
   Layer.provideMerge(layerSourceControlProviderRegistry),
@@ -1056,6 +1278,11 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerWorkspace),
   Layer.provideMerge(ProjectEnrichmentService.layer),
   Layer.provideMerge(Layer.mergeAll(NativeAppIconResolver.layer, layerProjectFaviconResolver)),
+  // Finds a repository a project declares on this machine, for launches and thread adds.
+  Layer.provideMerge(layerDeclaredRepositories),
+  // Built before layerDeclaredRepositories, which builds the one shared ProjectWorkspaceService:
+  // that service looks for the writing style once, when it is built, for its project context.
+  Layer.provideMerge(layerWritingStyle),
   Layer.provideMerge(layerRepositoryIdentityResolver),
   Layer.provideMerge(layerServerEnvironment),
   // Who may run work here, from other machines: read by /mcp sign-in, the
@@ -1152,13 +1379,21 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(ConnectDevicesHttp.layer),
       Layer.provide(WebhookRoute.layer.pipe(Layer.provide(RelayDeliveryProof.layer))),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
+      // API payloads are small; the routes below that take more set their own limits.
+      Layer.provide(layerApiBodyLimit),
     ),
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerAssetRoute,
+    Layer.mergeAll(
+      ShareLinkHttp.layer,
+      BundleViewHttp.layer,
+      SnapshotViewHttp.layer.pipe(Layer.provide(SnapshotStore.layer)),
+    ),
     ServerHttp.layerAttachmentUploadRoute,
     FolderTransferRoute.layer,
     HandoffRoute.layer,
     AwayAccessRoute.layer,
+    CloudEnvironmentsBroker.routeLayer,
     AwayIntentRoute.layer,
     AwayHandoverRoute.layer,
     AwayRoutinesRoute.layer,
@@ -1166,10 +1401,25 @@ const layerMakeRoutes = Layer.mergeAll(
     AwaySleepRoute.routesLayer,
     CoordinatorSuspendRoute.layer,
     MachineNicknameSync.routeLayer,
+    SharedModelSetupSync.routeLayer,
+    VoiceLive.syncRouteLayer, // Live voice key and preferences between paired machines (1719).
+    ClaudeOwnerSync.routeLayer.pipe(Layer.provide(ClaudeOwnerSync.storeLayer)),
+    WindowVouchHttp.routeLayer,
     GitHubCredentialRoute.routeLayer,
     GoogleOAuthRoute.layer,
+    // Slack's sign-in callback beside Google's picker, as one entry (see the note below).
+    Layer.merge(GoogleOAuthRoute.pickerLayer, SlackOAuthRoute.layer),
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
+    // Routes that answer only the desktop app, as one entry: this list is at the
+    // length where one more item makes the checker lose the services it has been given.
+    Layer.mergeAll(
+      ScreenShareHttp.routeLayer,
+      LooseFileGrantHttp.routeLayer,
+      LiveSelectionHttp.routeLayer.pipe(Layer.provide(layerServerSettings)),
+      // Ask Persi (1884): config, session grant, turn stream, decide and hand-off.
+      LiveAgentHttp.layer.pipe(Layer.provide(layerServerSettings)),
+    ),
     BrowserExtension.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
     // @effect-diagnostics-next-line anyUnknownInErrorContext:off
@@ -1201,11 +1451,39 @@ const layerMakeRoutes = Layer.mergeAll(
   // Both transports consume the same service instance, so caches single-flight across clients
   // and mutations observed on WebSocket invalidate patches subsequently read over HTTP.
   Layer.provide(layerPullRequestService),
-  Layer.provide(DesignRpc.layerWsHandlers),
+  // Artifact snapshots (1747) share the step: the HTML render service under both needs the
+  // preview browser provided below.
+  // The machine resource leaderboard shares the step: it reads the preview browsers' owners
+  // from the browser provided below.
+  Layer.provide(
+    Layer.mergeAll(
+      DesignRpc.layerWsHandlers,
+      SnapshotService.layer.pipe(Layer.provide(HtmlRender.layer)),
+      // Share bundles (1930): one store and one service for every connection.
+      BundleService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ProjectStore.layer,
+            ProjectionStoreV2.layer,
+            layerSensitivePaths,
+            layerServerEnvironment,
+          ),
+        ),
+        Layer.provide(layerServerSettings),
+        Layer.provideMerge(BundleStore.layer),
+      ),
+      layerMachineResources,
+    ),
+  ),
   // Design-system proposals made over MCP are the ones Settings reviews over WebSocket.
   Layer.provide(DesignSystemProposals.layer),
   // The relay route, the Settings RPCs and the chrome_* MCP tools share one hub.
-  Layer.provide(BrowserExtension.layer),
+  // The loose-file grant route and every connection's loose-file calls share one store and
+  // one list of project folders (1728). One entry with the hub: `pipe` is typed for a fixed
+  // number of steps, and one more step here loses the services provided below it.
+  Layer.provide(
+    Layer.mergeAll(BrowserExtension.layer, LooseFileGrants.layer, SharedProjectPathResolver.layer),
+  ),
   // The stream route and the WebSocket RPCs share one browser.
   Layer.provide(ServerBrowser.layer.pipe(Layer.provide(DesktopBrowserChannel.layer))),
   // Server browser tabs and HTML render previews install and run the same headless browser.
@@ -1215,6 +1493,7 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerCommandReadiness),
   Layer.provide(ServerHttp.layerBrowserApiCors),
   Layer.provide(ServerHttp.layerHttpCompression),
+  Layer.provide(ServerHttp.layerUnloggedSignedRequests),
 );
 
 // @effect-diagnostics-next-line anyUnknownInErrorContext:off
@@ -1316,12 +1595,32 @@ const layerMakeServer = Layer.unwrap(
                   }
 
                   const localPort = address.port;
+                  // Serve must not point at a port another user also listens on (1736 AC-13).
+                  if (
+                    !(yield* tunnelPortIsOwn({
+                      port: localPort,
+                      platform: hostPlatform,
+                      uid: process.getuid?.(),
+                    }))
+                  ) {
+                    yield* Effect.logError(
+                      "Tailscale Serve was not configured: another user also listens on this port",
+                      { localPort, servePort: config.tailscaleServePort },
+                    );
+                    return null;
+                  }
                   return yield* ensureTailscaleServe({
                     localPort,
                     servePort: config.tailscaleServePort,
                     localHost: "127.0.0.1",
                   }).pipe(
                     Effect.as({ localPort, servePort: config.tailscaleServePort }),
+                    Effect.tap(() =>
+                      recordOwnServeMapping(config.baseDir, {
+                        servePort: config.tailscaleServePort,
+                        targetPort: localPort,
+                      }),
+                    ),
                     Effect.tap(() =>
                       Effect.logInfo("Tailscale Serve configured", {
                         localPort,
@@ -1341,6 +1640,9 @@ const layerMakeServer = Layer.unwrap(
                   configured
                     ? disableTailscaleServe({ servePort: configured.servePort }).pipe(
                         Effect.tap(() =>
+                          forgetOwnServeMapping(config.baseDir, configured.servePort),
+                        ),
+                        Effect.tap(() =>
                           Effect.logInfo("Tailscale Serve disabled", {
                             servePort: configured.servePort,
                           }),
@@ -1358,9 +1660,25 @@ const layerMakeServer = Layer.unwrap(
           ),
         )
       : Layer.empty;
+    // Every start on Linux: Serve mappings to this instance's ports must reach
+    // only this user's listeners (1736 AC-13).
+    const layerPortOwnershipCheck = Layer.effectDiscard(
+      ServerActivation.forkParked(
+        Effect.gen(function* () {
+          const address = (yield* HttpServer.HttpServer).address;
+          if (typeof address === "string" || !("port" in address)) return;
+          yield* checkPortOwnershipAtStart({
+            baseDir: config.baseDir,
+            listeningPort: address.port,
+            configuredPort: config.port,
+          });
+        }),
+      ),
+    );
     const layerCloudDesiredLinkReconcile = Layer.effectDiscard(
       Effect.gen(function* () {
         const cloudLink = yield* CloudLink.CloudLink;
+        const phoneRevocation = yield* ConnectPhoneRevocation.ConnectPhoneRevocation;
         const releaseManagedTunnel = cloudLink.releaseManagedTunnelOnShutdown().pipe(
           Effect.timeout("10 seconds"),
           Effect.tap((released) =>
@@ -1420,6 +1738,10 @@ const layerMakeServer = Layer.unwrap(
                       Schedule.jittered,
                     ),
                   }),
+                  // After the retries: a refused credential may mean a deregistration.
+                  Effect.tapError(
+                    ConnectPhoneRevocation.requestSyncOnRefusedRecovery(phoneRevocation),
+                  ),
                   Effect.tap((recovered) =>
                     recovered
                       ? Effect.logInfo("Studio Connect managed tunnel recovered")
@@ -1458,7 +1780,13 @@ const layerMakeServer = Layer.unwrap(
                 }
                 const mode = yield* CloudCliState.readCliDesiredLinkMode;
                 if (mode !== "publish_only") {
-                  yield* cloudLink.startManagedTunnelIfOriginConfirmed(localOrigin);
+                  // The same kernel ownership check as the start below (1736 AC-13).
+                  yield* startStoredTunnelIfPortIsOwn({
+                    port: address.port,
+                    platform: hostPlatform,
+                    uid: process.getuid?.(),
+                    start: cloudLink.startManagedTunnelIfOriginConfirmed(localOrigin),
+                  });
                 }
               }).pipe(
                 Effect.catchCause((cause) =>
@@ -1496,35 +1824,52 @@ const layerMakeServer = Layer.unwrap(
                   ),
                 )
               : null;
+            // The kernel must say this port is only this user's before the
+            // tunnel points at it, confirmed or not (1736 AC-13).
+            const startIfPortIsOwn = <E, R>(start: Effect.Effect<boolean, E, R>) =>
+              startStoredTunnelIfPortIsOwn({
+                port: address.port,
+                platform: hostPlatform,
+                uid: process.getuid?.(),
+                start,
+              });
             // A publish-only link must not expose the host, even if a managed
             // config from an earlier link is still stored.
             const startedConfirmed =
               desiredCliLinkMode === "publish_only"
                 ? false
-                : yield* cloudLink.startManagedTunnelIfOriginConfirmed(localOrigin).pipe(
+                : yield* startIfPortIsOwn(
+                    cloudLink.startManagedTunnelIfOriginConfirmed(localOrigin),
+                  ).pipe(
                     Effect.catch((cause) =>
                       Effect.logWarning("Failed to start the confirmed Studio Connect tunnel", {
                         cause,
                       }).pipe(Effect.as(false)),
                     ),
                   );
-            const startStoredManagedTunnel = cloudLink
-              .startManagedTunnelIfOriginConfirmed(localOrigin, {
-                requireConfirmedOrigin: false,
-              })
-              .pipe(
-                Effect.tap((started) =>
-                  started
-                    ? Effect.logWarning(
-                        "Studio Connect started the stored tunnel without relay confirmation",
-                      )
-                    : Effect.void,
-                ),
-                Effect.catch((cause) =>
-                  Effect.logWarning("Failed to start the stored Studio Connect tunnel", { cause }),
-                ),
-                Effect.asVoid,
-              );
+            // On Linux the fallback still needs the marker for this port: the
+            // stored ingress may point at an old port another user now holds,
+            // and the stored config does not say which port that is. So on
+            // Linux it adds nothing to the confirmed start above, and a stored
+            // tunnel without a marker waits for the relay (1736 D-14).
+            const startStoredManagedTunnel = startIfPortIsOwn(
+              cloudLink.startManagedTunnelIfOriginConfirmed(
+                localOrigin,
+                unconfirmedTunnelStartOptions(hostPlatform),
+              ),
+            ).pipe(
+              Effect.tap((started) =>
+                started && hostPlatform !== "linux"
+                  ? Effect.logWarning(
+                      "Studio Connect started the stored tunnel without relay confirmation",
+                    )
+                  : Effect.void,
+              ),
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to start the stored Studio Connect tunnel", { cause }),
+              ),
+              Effect.asVoid,
+            );
             const registerManagedTunnel = retryManagedTunnelRegistration(
               cloudLink.registerManagedTunnelRecovery(localOrigin, {
                 retryRuntimeFailures: true,
@@ -1650,19 +1995,26 @@ const layerMakeServer = Layer.unwrap(
       layerHttpListening,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
       layerTailscaleServe,
+      layerPortOwnershipCheck,
       layerCloudDesiredLinkReconcile,
-      // Ends sessions of Connect phones removed while this computer was offline.
+      // Sends the phone removals the relay has not recorded yet.
       ConnectPhoneRevocation.layerStartupSync,
-      // Forgets the link of a machine its owner deregistered from another device.
+      // Ends sessions of Connect phones removed elsewhere, and forgets the link of a
+      // machine its owner deregistered from another device.
       ConnectLinkWatch.layerWatch,
       HeapSnapshot.layer,
+      // Watches the event loop from another thread; arms once the server is active.
+      StallWatchdog.layer,
     );
 
     // @effect-diagnostics-next-line anyUnknownInErrorContext:off
     return layerServerApplication.pipe(
       // The connect routes and the startup/shutdown link work share one instance.
       Layer.provide(
-        Layer.mergeAll(CloudLink.layer, ConnectPhoneRevocation.layer).pipe(
+        // The owner's Persi switch reads the Connect account from the same instance.
+        PersonalShare.layer.pipe(
+          Layer.provide(FleetTargets.layer),
+          Layer.provideMerge(Layer.mergeAll(CloudLink.layer, ConnectPhoneRevocation.layer)),
           // Shared with the link watch, which records it on older links.
           Layer.provideMerge(MachineHardwareIdentity.layer),
         ),
@@ -1670,7 +2022,10 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(layerRuntimeServices),
       Layer.provideMerge(
         McpSessionRegistry.layer.pipe(
-          Layer.provide(ServerEnvironment.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
+          // The same layer value as the routes': a layer is built once per value, so a bare
+          // `ServerEnvironment.layer` here would be the instance everyone gets, without its
+          // settings and resource monitor (1904).
+          Layer.provide(Layer.merge(layerServerEnvironment, ServerSecretStore.layer)),
           Layer.provide(
             McpSessionRegistry.layerRetiredThreads.pipe(Layer.provide(layerPersistence)),
           ),
@@ -1683,6 +2038,10 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(FetchHttpClient.layer),
       // Provider runtimes run below the server and are reaped with their sessions.
       Layer.provide(ProviderProcessSupervisor.layer),
+      // One owner registry for the whole server (1904): agent sessions, terminals, preview
+      // browsers and HTML renders register here, and the leaderboard reads it. A spawn site
+      // that misses it records into a silent default, so it stays at the bottom of the graph.
+      Layer.provide(ProcessOwners.layer),
       // PR reads, Git operations, and WebSocket discovery share one process limiter.
       Layer.provide(VcsProcess.layer),
       Layer.provideMerge(layerPlatformServices),
@@ -1705,6 +2064,14 @@ export const runServer: Effect.Effect<
       ? Effect.void
       : Effect.gen(function* () {
           const config = yield* ServerConfig.ServerConfig;
+          // The local record first: it does not depend on the crash report
+          // switch, and a failure of the server program never reaches the
+          // process-level hook that writes it for an uncaught error.
+          appendServerLifecycleSync(config.logsDir, {
+            kind: "fatal",
+            role: "server",
+            ...serverLifecycleErrorFields(Cause.squash(cause)),
+          });
           recordFatalCrashReportSync({
             kind: "fatal",
             category: "server_program",

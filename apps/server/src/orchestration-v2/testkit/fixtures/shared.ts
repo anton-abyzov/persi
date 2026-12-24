@@ -261,6 +261,12 @@ export type OrchestratorFixtureInputStep =
       readonly type: "interrupt";
       readonly targetRunIndex: number;
       readonly waitForTurnItemType?: OrchestrationV2TurnItem["type"];
+      readonly waitForTurnItemCount?: number;
+      /**
+       * A live process reports its background roster cleared after the run reads interrupted:
+       * wait for that report before the result is read.
+       */
+      readonly awaitBackgroundWorkCleared?: true;
     }
   | {
       /** The Waiting strip's Stop: interrupts a settled run's leftover background work. */
@@ -851,6 +857,9 @@ export function materializeFixtureInput(input: {
               threadId: ids.threadId,
               runId: runIdFor(step.targetRunIndex),
               itemType: step.waitForTurnItemType,
+              ...(step.waitForTurnItemCount === undefined
+                ? {}
+                : { minCount: step.waitForTurnItemCount }),
             });
           }
           pushDispatch(
@@ -870,6 +879,9 @@ export function materializeFixtureInput(input: {
           }
           steps.push({ type: "advance_clock", duration: "1 millis" });
           steps.push({ type: "await_thread_idle", threadId: ids.threadId });
+          if (step.awaitBackgroundWorkCleared === true) {
+            steps.push({ type: "await_no_background_work", threadId: ids.threadId });
+          }
           break;
         case "stop_background_work":
           steps.push({ type: "await_thread_idle", threadId: ids.threadId });
@@ -1382,7 +1394,7 @@ export function assertConversationMessageRoles(
 }
 
 /**
- * ACP agents run their own file and shell work: SpecWithCode advertises neither
+ * ACP agents run their own file and shell work: Persi advertises neither
  * capability (the transcript pins its initialize) and the agent never asks.
  */
 export function assertNoAcpClientFileOrTerminalRequests(transcript: ProviderReplayTranscript) {
@@ -1403,7 +1415,7 @@ export function assertNoAcpClientFileOrTerminalRequests(transcript: ProviderRepl
         : [],
     ),
     [],
-    "the agent must not route file or terminal work through SpecWithCode",
+    "the agent must not route file or terminal work through Persi",
   );
 }
 

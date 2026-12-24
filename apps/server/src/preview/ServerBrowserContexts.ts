@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import type { Browser, BrowserContext } from "playwright-core";
 
 import { sandboxDisabled } from "./PreviewBrowserHost.ts";
+import { previewEgressArgs, type PreviewEgressProxy } from "./previewEgressProxy.ts";
 
 // Playwright needs its files on disk. createRequire also resolves it from a Node SEA executable.
 const requirePlaywright = NodeModule.createRequire(import.meta.url);
@@ -24,6 +25,11 @@ interface Options {
   readonly diagnose?: (executable: string, cause: unknown, sandboxOff: boolean) => Promise<unknown>;
   readonly env?: NodeJS.ProcessEnv;
   readonly onContextClose?: (context: BrowserContext) => void;
+  /**
+   * The guard every browser this pool launches connects through. A launch
+   * fails when the guard cannot start, so no browser runs without it.
+   */
+  readonly egressProxy?: PreviewEgressProxy;
   /** How long an idle close waits for the browser to exit before letting new work proceed. */
   readonly idleCloseTimeoutMs?: number;
 }
@@ -38,6 +44,8 @@ export class ServerBrowserContexts {
   /** Profile clears in progress; a context for that profile opens after its storage is gone. */
   private readonly clearing = new Map<string, Promise<void>>();
   private browser: Promise<Browser> | undefined;
+  /** The shared browser once launched, until it disconnects. */
+  private launchedBrowser: Browser | undefined;
   private closing: Promise<void> | undefined;
   /** Contexts that finished opening; a key in `contexts` and not here is still opening. */
   private readonly opened = new Map<string, BrowserContext>();
@@ -62,10 +70,15 @@ export class ServerBrowserContexts {
   private async launchOptions() {
     const executablePath = await this.options.executable();
     const env = this.options.env ?? process.env;
+    const egressPort = await this.options.egressProxy?.port();
     return {
       executablePath,
       env,
-      args: ["--disable-gpu", "--force-device-scale-factor=2"],
+      args: [
+        "--disable-gpu",
+        "--force-device-scale-factor=2",
+        ...(egressPort === undefined ? [] : previewEgressArgs(egressPort)),
+      ],
       headless: true,
       // Only an explicit operator opt-out disables sandboxing. Launch errors never do.
       chromiumSandbox: !sandboxDisabled(env),
@@ -93,7 +106,9 @@ export class ServerBrowserContexts {
         const browser = await this.launch(options, () => chromium.launch(options));
         browser.on("disconnected", () => {
           if (this.browser === launched) this.browser = undefined;
+          if (this.launchedBrowser === browser) this.launchedBrowser = undefined;
         });
+        this.launchedBrowser = browser;
         return browser;
       });
       this.browser = launched;
@@ -169,6 +184,25 @@ export class ServerBrowserContexts {
     return NodePath.join(
       this.options.profilesDir,
       profileId === "." || profileId === ".." ? encoded.replaceAll(".", "%2E") : encoded,
+    );
+  }
+
+  /**
+   * Every browser this pool launched and still holds: the shared one and each persistent
+   * profile's, with that profile's folder. Read when the resource leaderboard asks.
+   */
+  liveBrowsers(): Array<{ readonly browser: Browser; readonly userDataDir?: string }> {
+    const live = new Map<Browser, string | undefined>();
+    if (this.launchedBrowser?.isConnected()) live.set(this.launchedBrowser, undefined);
+    for (const [key, context] of this.opened) {
+      const browser = context.browser();
+      if (!browser?.isConnected() || live.has(browser)) continue;
+      const [profileId, isolationKey] = JSON.parse(key) as [string, string | null];
+      const persistent = isolationKey === null && profileId !== INCOGNITO_BROWSER_PROFILE_ID;
+      live.set(browser, persistent ? this.profileDirectory(profileId) : undefined);
+    }
+    return [...live].map(([browser, userDataDir]) =>
+      userDataDir === undefined ? { browser } : { browser, userDataDir },
     );
   }
 
@@ -314,5 +348,6 @@ export class ServerBrowserContexts {
     const browser = await this.browser?.catch(() => undefined);
     await browser?.close().catch(constVoid);
     this.contexts.clear();
+    await this.options.egressProxy?.close();
   }
 }

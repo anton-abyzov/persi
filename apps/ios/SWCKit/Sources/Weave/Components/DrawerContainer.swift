@@ -103,7 +103,7 @@ public struct DrawerContainer<Drawer: View, Content: View>: View {
             .frame(maxHeight: .infinity)
             // Above the content under Reduce Motion, so it needs its own fill.
             .background(persistent || reduceMotion ? Color.weave.sunken : Color.clear)
-            .shadow(color: .black.opacity(reduceMotion ? 0.14 * progress : 0), radius: 24, x: 4)
+            .cardShadow(opacity: reduceMotion ? 0.14 * progress : 0, x: 4, cornerRadius: 0, fill: Color.weave.sunken)
             .offset(x: persistent || reduceMotion ? 0 : (progress - 1) * width * 0.25)
             .opacity(persistent ? 1 : reduceMotion ? progress : 0.4 + 0.6 * progress)
             .allowsHitTesting(persistent || progress > 0.99)
@@ -134,7 +134,7 @@ public struct DrawerContainer<Drawer: View, Content: View>: View {
         }
           .frame(width: max(0, proxy.size.width - (persistent ? split : 0)), height: proxy.size.height)
           .clipShape(RoundedRectangle(cornerRadius: reduceMotion ? 0 : WeaveRadius.drawerContent * progress, style: .continuous))
-          .shadow(color: .black.opacity(reduceMotion ? 0 : 0.14 * progress), radius: 24, x: -4)
+          .cardShadow(opacity: reduceMotion ? 0 : 0.14 * progress, x: -4, cornerRadius: WeaveRadius.drawerContent * progress, fill: Color.weave.canvas)
           .scaleEffect(reduceMotion ? 1 : 1 - 0.06 * progress, anchor: .leading)
           .offset(x: persistent ? width : reduceMotion ? 0 : (width + 8) * progress)
           .allowsHitTesting(!columnOnly)
@@ -425,13 +425,13 @@ private struct DrawerContainerPreview: View {
   var body: some View {
     DrawerContainer(isOpen: $open) {
       VStack(alignment: .leading, spacing: 0) {
-        Text("SpecWithCode")
+        Text("Persi")
           .weaveFont(.title)
           .padding(.horizontal, WeaveSpacing.gutter)
           .padding(.vertical, WeaveSpacing.s4)
         SectionHeader("Pinned").padding(.horizontal, WeaveSpacing.gutter)
-        WeaveRow("Percy", action: { open = false }) {
-          ProjectAvatar(icon: .lucide(name: "concierge-bell", tint: "violet"), title: "Percy", size: 24, style: .plain)
+        WeaveRow("Persi", action: { open = false }) {
+          ProjectAvatar(icon: .mark(.lavender), title: "Persi", size: 24, style: .plain)
         } trailing: {
           StatusDot(.working)
         }
@@ -448,7 +448,7 @@ private struct DrawerContainerPreview: View {
         HStack {
           WeaveIconButton("line.3.horizontal", label: "Menu") { open.toggle() }
           Spacer()
-          TitleCapsule(title: "Percy")
+          TitleCapsule(title: "Persi")
           Spacer()
           WeaveIconButton("checklist", label: "Overview") {}
         }
@@ -498,5 +498,24 @@ private struct ResizeHandle: View {
     }
     .accessibilityAction(named: "Reset width", reset)
     .accessibilityIdentifier("sidebar.resize")
+  }
+}
+
+extension View {
+  /// A shadow cast by a plain shape behind the view, drawn only while it can
+  /// be seen. `.shadow` on the view itself renders the whole subtree offscreen
+  /// to find its outline, on every frame anything in it changes, even at
+  /// opacity 0. Under the drawer that subtree is a chat whose reply streams,
+  /// with glass and a soft scroll edge inside it, and on iPhone the lower part
+  /// of the screen flickered while an agent worked.
+  fileprivate func cardShadow(opacity: Double, x: CGFloat, cornerRadius: CGFloat, fill: Color) -> some View {
+    background {
+      if opacity > 0 {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+          .fill(fill)
+          .shadow(color: .black.opacity(opacity), radius: 24, x: x)
+          .allowsHitTesting(false)
+      }
+    }
   }
 }

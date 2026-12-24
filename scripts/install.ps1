@@ -1,7 +1,7 @@
-# Installs the SpecWithCode CLI from a GitHub Release archive on Windows. Needs
+# Installs the Persi CLI from a GitHub Release archive on Windows. Needs
 # only PowerShell 5.1+; no Node, npm, or compiler.
 #
-#   irm https://github.com/anton-abyzov/specwithcode/releases/latest/download/install.ps1 | iex
+#   irm https://persi.dev/download/install.ps1 | iex
 #
 # Environment:
 #   STUDIO_CHANNEL           release train to follow: stable, nightly, or preview
@@ -9,7 +9,8 @@
 #   STUDIO_VERSION           exact version to install (overrides STUDIO_CHANNEL)
 #   STUDIO_HOME              Studio home directory (default: ~\.specwithcode; an
 #                            existing real ~\.specweave-studio is kept until migrated)
-#   STUDIO_INSTALL_BIN_DIR   where specweave-studio.exe is linked (default: ~\.local\bin)
+#   STUDIO_INSTALL_BIN_DIR   where the specweave-studio.cmd and persi.cmd commands go
+#                            (default: ~\.local\bin)
 #   STUDIO_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)
 #
 # The archive is unpacked into $STUDIO_HOME\runtime\versions\<version>, the
@@ -17,7 +18,7 @@
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$repo = "anton-abyzov/specwithcode"
+$repo = "anton-abyzov/persi"
 $baseUrl = if ($env:STUDIO_RELEASE_BASE_URL) { $env:STUDIO_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/$repo/releases/download" }
 # ~\.specwithcode, unless only a real (unmigrated) legacy ~\.specweave-studio exists.
 # A migrated legacy root is a link to the branded one.
@@ -38,7 +39,7 @@ function Report-Failure([string] $message) {
   $versionName = if ($script:version) { $script:version } else { "unknown" }
   $archName = if ($script:arch) { $script:arch } else { $env:PROCESSOR_ARCHITECTURE }
   $body = "install.ps1 failed: $message`n`nVersion: $versionName`nPlatform: windows-$archName`nChannel: $channelName`nPowerShell: $($PSVersionTable.PSVersion)"
-  $link = "https://github.com/anton-abyzov/specwithcode/issues/new?title=" +
+  $link = "https://github.com/anton-abyzov/persi/issues/new?title=" +
     [Uri]::EscapeDataString("install.ps1: $message") + "&body=" + [Uri]::EscapeDataString($body)
   [Console]::Error.WriteLine("Report this failure: $link")
 }
@@ -127,7 +128,7 @@ try {
   }
   if ($interactive) {
     [Console]::Error.WriteLine()
-    [Console]::Error.WriteLine("  ${bold}SpecWithCode$reset")
+    [Console]::Error.WriteLine("  ${bold}Persi$reset")
     [Console]::Error.WriteLine("  ${muted}CLI installer$reset")
     [Console]::Error.WriteLine()
   }
@@ -162,8 +163,10 @@ try {
       param($wanted)
       ($releases | Where-Object {
           -not $_.draft -and $_.tag_name -match $tagPattern -and
-          # From 1.1.0 an Insiders build is a prerelease with a plain version; stable skips it
-          # until the daily train promotes it (docs/studio/release-train.md).
+          # From 1.1.0 a build is a prerelease with a plain version until its macOS files are
+          # complete and it is promoted to Latest, maybe before its Windows files are attached;
+          # stable skips it until then, and the zip test above waits for the Windows files
+          # (docs/studio/release-train.md).
           ($channel -ne "stable" -or -not $_.prerelease) -and
           (@($_.assets | ForEach-Object { $_.name }) -contains "studio-$($_.tag_name.Substring(1))-win32-$wanted.zip")
         } | Select-Object -First 1).tag_name
@@ -201,7 +204,7 @@ try {
     New-Item -ItemType Directory -Path $staging | Out-Null
     try {
       if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
-      [Console]::Error.WriteLine("  ${muted}Installing$reset SpecWithCode $bold$version$reset`n")
+      [Console]::Error.WriteLine("  ${muted}Installing$reset Persi $bold$version$reset`n")
       Step "Downloading..."
       # SHA256SUMS-windows-linux lists the Windows and Linux desktop assets and this archive; the
       # release's own SHA256SUMS belongs to the macOS release and lists it only in older releases.
@@ -234,7 +237,7 @@ try {
       $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $staging $archive)).Hash.ToLowerInvariant()
       if ($actual -ne $expected) { Fail "checksum mismatch for $archive" }
 
-      Step "Extracting SpecWithCode..."
+      Step "Extracting Persi..."
       # The archive module reads the global preference, not the caller's local scope.
       $savedProgress = $global:ProgressPreference
       try {
@@ -264,8 +267,25 @@ try {
   # UTF-8 without a BOM: cmd.exe reads the shim as-is, and ASCII would corrupt
   # non-ASCII characters in the user's home path.
   [System.IO.File]::WriteAllText($shim, "@echo off`r`n`"$(Join-Path $targetDir 'specweave-studio.exe')`" %*", (New-Object System.Text.UTF8Encoding $false))
+  # persi.cmd calls the shim above, which every update rewrites, so it follows updates. setlocal
+  # keeps STUDIO_CLI_NAME out of the caller's cmd session. Best effort: another program's
+  # persi.cmd stays, and nothing about it fails the install.
+  $persiShim = Join-Path $binDir "persi.cmd"
+  $persiText = "@echo off`r`nsetlocal`r`nset `"STUDIO_CLI_NAME=persi`"`r`ncall `"%~dp0specweave-studio.cmd`" %*`r`nexit /b %ERRORLEVEL%`r`n"
+  $persiNote = $null
+  try {
+    $persiItem = Get-Item -LiteralPath $persiShim -Force -ErrorAction SilentlyContinue
+    if (-not $persiItem) {
+      [System.IO.File]::WriteAllText($persiShim, $persiText, (New-Object System.Text.UTF8Encoding $false))
+    } elseif ($persiItem.LinkType -or $persiItem.PSIsContainer -or [System.IO.File]::ReadAllText($persiShim) -cne $persiText) {
+      $persiNote = "$persiShim belongs to another program and was left as it is; use specweave-studio."
+    }
+  } catch {
+    $persiNote = "Could not add ${persiShim}; use specweave-studio."
+  }
   if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
-  [Console]::Error.WriteLine("  ${green}Installed SpecWithCode $version$reset`n")
+  [Console]::Error.WriteLine("  ${green}Installed Persi $version$reset`n")
+  if ($persiNote) { [Console]::Error.WriteLine("  $persiNote`n") }
   if (($env:PATH -split ";") -notcontains $binDir) {
     Write-Host "  Add $binDir to your PATH, then run ${bold}specweave-studio$reset.`n"
   } else {

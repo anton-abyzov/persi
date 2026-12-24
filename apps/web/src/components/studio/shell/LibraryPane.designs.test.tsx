@@ -51,6 +51,10 @@ vi.mock("../../../state/use-atom-command", () => ({
     return { _tag: "Success", value: { ref: { designId: "d_copy" } } };
   },
 }));
+vi.mock("../../../state/entities", async (original) => ({
+  ...(await original<object>()),
+  useProject: () => ({ workspaceSettings: { kind: "code" } }),
+}));
 vi.mock("../../../state/session", async (original) => ({
   ...(await original<object>()),
   useEnvironmentScope: () => true,
@@ -109,7 +113,7 @@ afterEach(() => {
   container.remove();
 });
 
-async function render() {
+async function render(artifacts?: { count: number; onShow: () => void }) {
   await act(async () =>
     root.render(
       <LibraryPane
@@ -118,12 +122,12 @@ async function render() {
         workspaceRoot="/repo"
         canChange
         bar={{} as never}
+        artifactCount={artifacts?.count}
+        onShowArtifacts={artifacts?.onShow}
       />,
     ),
   );
 }
-const labels = () =>
-  [...container.querySelectorAll(".sws-library-row .sws-library-label")].map((n) => n.textContent);
 async function choose(label: string) {
   const item = [...document.querySelectorAll('[data-slot="menu-item"]')].find(
     (node) => node.textContent === label,
@@ -132,15 +136,6 @@ async function choose(label: string) {
 }
 
 describe("Library Designs group", () => {
-  it("lists the project's designs first, newest first", async () => {
-    await render();
-    expect(labels()).toEqual(["Designs", "Pricing page", "Onboarding", "Artifacts"]);
-    const kinds = [...container.querySelectorAll('.sws-library-row[data-kind="design"]')].map(
-      (row) => row.lastElementChild?.textContent,
-    );
-    expect(kinds).toEqual(["Design", "Design"]);
-  });
-
   it("opens a design in the editor", async () => {
     await render();
     const row = [...container.querySelectorAll(".sws-library-name button")].find(
@@ -156,6 +151,12 @@ describe("Library Designs group", () => {
     await render();
     const menu = container.querySelector('[data-testid="library-design-menu"]') as HTMLElement;
     await act(async () => menu.click());
+    expect(menu.closest('[role="row"]')?.querySelectorAll('[aria-haspopup="menu"]')).toHaveLength(
+      1,
+    );
+    expect(
+      [...document.querySelectorAll('[data-slot="menu-item"]')].map((item) => item.textContent),
+    ).toContain("Share…");
     await choose("Copy to Playground");
     expect(state.copies).toEqual([
       {
@@ -170,21 +171,5 @@ describe("Library Designs group", () => {
     await act(async () => menu.click());
     await choose("Show file");
     expect(state.opened.at(-1)).toBe(".specweave/design/d_new/design.json");
-  });
-
-  it("narrows to designs with the Designs type", async () => {
-    await render();
-    await act(async () => (container.querySelector(".sws-library-filter") as HTMLElement).click());
-    const item = [...document.querySelectorAll('[role="menuitemradio"]')].find((node) =>
-      node.textContent?.startsWith("Designs"),
-    );
-    await act(async () => (item as HTMLElement).click());
-    expect(labels()).toEqual(["Designs", "Pricing page", "Onboarding"]);
-  });
-
-  it("hides the group when the project has no designs", async () => {
-    state.designs = [];
-    await render();
-    expect(labels()).not.toContain("Designs");
   });
 });

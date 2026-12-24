@@ -1,0 +1,194 @@
+package com.specwithcode.android.app.voice
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import androidx.core.content.ContextCompat
+import com.specwithcode.sync.VoiceListenException
+import com.specwithcode.sync.VoiceListener
+import com.specwithcode.sync.VoicePhrase
+import com.specwithcode.sync.VoiceRecognizerError
+import com.specwithcode.sync.VoiceRecognizerOutcome
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/**
+ * Hears one Talk phrase with Android's recognizer: on the phone when it has an on-device
+ * recognizer (Android 12 and newer), partial results, the product's and the person's words as
+ * biasing strings (Android 13 and newer). The phrase ends on [VoicePhrase]'s own timers, as on
+ * the iPhone; the recognizer is stopped then and its last words are taken. Main thread only.
+ *
+ * With [capture] set and saying so at the start of a phrase (Transcribe with ElevenLabs on,
+ * Android 13 and newer), the app opens the microphone itself and feeds the recognizer through a
+ * pipe, keeping a copy of the phrase in [capture]'s recorder for Scribe.
+ */
+class AndroidVoiceListener(private val context: Context, private val capture: ScribeCapture? = null) : VoiceListener {
+    private val main = Handler(Looper.getMainLooper())
+    private var recognizer: SpeechRecognizer? = null
+    private var waiting: CancellableContinuation<String>? = null
+    private var phrase: VoicePhrase? = null
+    private var onDevice = false
+    private var tap: MicrophoneTap? = null
+
+    override suspend fun listen(locale: String, hints: List<String>): String {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw VoiceListenException(VoiceListenException.Reason.NotAllowed)
+        }
+        onDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        if (!onDevice && !SpeechRecognizer.isRecognitionAvailable(context)) {
+            throw VoiceListenException(VoiceListenException.Reason.Unavailable)
+        }
+        return suspendCancellableCoroutine { continuation ->
+            waiting = continuation
+            phrase = VoicePhrase(SystemClock.elapsedRealtime())
+            continuation.invokeOnCancellation { main.post { release() } }
+            start(locale, hints)
+        }
+    }
+
+    override fun cancel() {
+        // A cancel sends nothing: the phrase ends empty.
+        finish("")
+    }
+
+    private fun start(locale: String, hints: List<String>) {
+        recognizer?.destroy()
+        val created = if (onDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        } else {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        }
+        created.setRecognitionListener(Listener(locale, hints))
+        recognizer = created
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
+        if (Build.VERSION.SDK_INT >= 33) {
+            intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(hints))
+            intent.putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+            feedFromMicrophone(intent)
+        }
+        created.startListening(intent)
+        schedule()
+    }
+
+    /** With Scribe on, the recognizer hears the app's own capture, and the recorder keeps a copy. */
+    @androidx.annotation.RequiresApi(33)
+    private fun feedFromMicrophone(intent: Intent) {
+        tap?.stop()
+        tap = null
+        val scribe = capture ?: return
+        if (!scribe.wanted()) return
+        val started = MicrophoneTap(context) { samples, count -> scribe.recorder.append(samples, MicrophoneTap.RATE.toDouble(), count) }
+        val pipe = if (started.start()) started.pipe else null
+        // Without the app's own capture the recognizer listens as usual and Scribe is skipped.
+        if (pipe == null) return
+        tap = started
+        intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe.readSide)
+        intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+        intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+        intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, MicrophoneTap.RATE)
+    }
+
+    /** Checks the phrase's deadline again when it may have passed. */
+    private fun schedule() {
+        main.removeCallbacks(tick)
+        val current = phrase ?: return
+        main.postDelayed(tick, (current.deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+    }
+
+    private val tick = Runnable {
+        val current = phrase ?: return@Runnable
+        if (current.isOver(SystemClock.elapsedRealtime())) finish(current.heard) else schedule()
+    }
+
+    private fun finish(words: String) {
+        val continuation = waiting ?: return
+        waiting = null
+        release()
+        if (continuation.isActive) continuation.resume(words)
+    }
+
+    private fun refuse(reason: VoiceListenException.Reason) {
+        val continuation = waiting ?: return
+        waiting = null
+        release()
+        if (continuation.isActive) continuation.resumeWithException(VoiceListenException(reason))
+    }
+
+    private fun release() {
+        main.removeCallbacks(tick)
+        phrase = null
+        tap?.stop()
+        tap = null
+        recognizer?.let {
+            it.cancel()
+            it.destroy()
+        }
+        recognizer = null
+    }
+
+    private inner class Listener(private val locale: String, private val hints: List<String>) : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            val current = phrase ?: return
+            partialResults.best()?.let { current.words(it, SystemClock.elapsedRealtime()) }
+            schedule()
+        }
+
+        override fun onResults(results: Bundle?) {
+            val current = phrase ?: return
+            results.best()?.let { current.words(it, SystemClock.elapsedRealtime()) }
+            finish(current.heard)
+        }
+
+        @SuppressLint("InlinedApi")
+        override fun onError(error: Int) {
+            val current = phrase ?: return
+            val kind = when (error) {
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> VoiceRecognizerError.NotAllowed
+                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> VoiceRecognizerError.Language
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> VoiceRecognizerError.Silence
+                SpeechRecognizer.ERROR_AUDIO, SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_SERVER_DISCONNECTED, SpeechRecognizer.ERROR_TOO_MANY_REQUESTS,
+                -> VoiceRecognizerError.Lost
+                else -> VoiceRecognizerError.Other
+            }
+            when (val outcome = VoiceRecognizerOutcome.of(kind, current.heard, onDevice)) {
+                is VoiceRecognizerOutcome.Heard -> finish(outcome.words)
+                is VoiceRecognizerOutcome.Refused -> refuse(outcome.reason)
+                VoiceRecognizerOutcome.TrySystemRecognizer -> {
+                    onDevice = false
+                    if (SpeechRecognizer.isRecognitionAvailable(context)) start(locale, hints) else refuse(VoiceListenException.Reason.Unavailable)
+                }
+            }
+        }
+    }
+
+    private fun Bundle?.best(): String? =
+        this?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
+}
+
+/** Scribe's copy of a Talk phrase: [wanted] is read when each phrase starts, [recorder] keeps it. */
+class ScribeCapture(val recorder: com.specwithcode.sync.UtteranceRecorder, val wanted: () -> Boolean)

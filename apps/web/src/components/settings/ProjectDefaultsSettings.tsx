@@ -1,21 +1,15 @@
-import { useTx } from "../../i18n";
+import { mixedSwitchWords } from "./mixedSwitch.logic";
+import { useLocale, useTx } from "../../i18n";
 import { renderRich } from "../../i18n/rich";
 import {
   DEFAULT_SERVER_SETTINGS,
   INCOGNITO_BROWSER_PROFILE_ID,
   type ModelSelection,
   type ProviderInstanceId,
-  type ProviderOptionSelection,
   type WorktreeSubmodules,
 } from "@specweave-studio/contracts";
 import { createModelSelection, resolveSelectableModel } from "@specweave-studio/shared/model";
-import {
-  carryModelOptions,
-  heldModelOptions,
-  describeCarriedOptions,
-  joinLabels,
-  missingCommonOptions,
-} from "@specweave-studio/shared/modelOptionCarry";
+import { joinLabels, missingCommonOptions } from "@specweave-studio/shared/modelOptionCarry";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 
@@ -74,6 +68,11 @@ import { useFolderTeamRulesSummary } from "../../teamRules/useFolderTeamRules";
 import { TeamRulesInert } from "./TeamRulesLock";
 import { useMemo, useRef } from "react";
 import {
+  carriedProjectModelSelection,
+  type HeldProjectModelOptions,
+} from "../studio/projectModelCarry";
+import { useMixedSwitch } from "./useMixedSwitch";
+import {
   useScopedSettings,
   useScopedSettingsMixed,
   useScopedSettingSource,
@@ -93,10 +92,16 @@ function isWorktreeSubmodules(value: string | null): value is WorktreeSubmodules
 export function ProjectDefaultsSettings({
   category,
   onProjectPage = false,
+  modelRow: modelRowPlacement = "with-defaults",
 }: {
   category: ProjectSettingsCategory;
   /** Rendered on the Project page, where a picked project edits every category. */
   onProjectPage?: boolean;
+  /**
+   * The machine-wide default model lives on Settings > Models > Defaults, so the Threads
+   * page leaves it out (`elsewhere`) and Defaults shows it alone (`alone`).
+   */
+  modelRow?: "with-defaults" | "elsewhere" | "alone";
 }) {
   const tx = useTx();
   const { scope, target, targets, connectedEnvironments } = useSettingsScope();
@@ -149,10 +154,17 @@ export function ProjectDefaultsSettings({
       : capabilities?.agentBrowserProfile === true;
   });
   const mixedAutoPull = useScopedSettingsMixed(["defaultAutoPull"]);
+  const mixedKeepCurrent = useScopedSettingsMixed(["keepCheckoutsCurrent"]);
   const mixedAgentCredits = useScopedSettingsMixed(["removeAgentCreditsOnMerge"]);
   const mixedMergeMethod = useScopedSettingsMixed(["pullRequestMergeMethod"]);
   const mixedFinishAction = useScopedSettingsMixed(["threadFinishAction"]);
   const mixedStartFromOrigin = useScopedSettingsMixed(["newWorktreesStartFromOrigin"]);
+  const startFromOriginWords = useMixedSwitch((c) => c.newWorktreesStartFromOrigin);
+  const autoPullWords = useMixedSwitch((c) => c.defaultAutoPull);
+  const keepCurrentWords = useMixedSwitch((c) => c.keepCheckoutsCurrent);
+  const agentCreditsWords = useMixedSwitch((c) => c.removeAgentCreditsOnMerge);
+  const browserWords = useMixedSwitch((c) => c.enableAgentBrowserAccess);
+  const computerWords = useMixedSwitch((c) => c.enableAgentComputerAccess);
   const modelSource = useScopedSettingSource(["defaultModelSelection"]);
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const unavailable = connectedEnvironments.length === 0;
@@ -231,7 +243,7 @@ export function ProjectDefaultsSettings({
       : name;
   };
   // Options left off on the way through a model without them, until a model can run them again.
-  const heldOptions = useRef<ReadonlyArray<ProviderOptionSelection>>([]);
+  const heldOptions = useRef<HeldProjectModelOptions | null>(null);
   // A new provider or model keeps the options it can run; the rest are named, not lost.
   const changeModel = (instanceId: ProviderInstanceId, model: string) => {
     // Several machines with different defaults: no one machine's options speak for the rest.
@@ -239,20 +251,17 @@ export function ProjectDefaultsSettings({
       setModel(createModelSelection(instanceId, model));
       return;
     }
-    const previousDescriptors = descriptorsFor(selection?.instanceId, selection?.model);
-    const current = selection?.options ?? [];
-    const previous = [
-      ...current,
-      ...heldModelOptions(heldOptions.current, current, previousDescriptors),
-    ];
-    const carried = carryModelOptions({
-      previous,
-      previousDescriptors,
-      nextDescriptors: descriptorsFor(instanceId, model),
+    const carried = carriedProjectModelSelection({
+      previous: selection,
+      instanceId,
+      model,
+      entries,
+      planModeEnabled: settings.planModeEnabled,
+      held: heldOptions.current,
     });
-    if (!setModel(createModelSelection(instanceId, model, carried.options))) return;
-    heldOptions.current = previous;
-    const note = describeCarriedOptions(carried, modelLabel(instanceId, model));
+    if (!setModel(carried.selection)) return;
+    heldOptions.current = carried.held;
+    const { note } = carried;
     if (note) toastManager.add({ type: "info", title: "Default model options", description: note });
   };
   const selectionDescriptors =
@@ -302,7 +311,7 @@ export function ProjectDefaultsSettings({
               instanceEntries={entries}
               modelOptionsByInstance={modelOptions}
               triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-              {...(mixedModel ? { triggerLabel: "Mixed" } : {})}
+              {...(mixedModel ? { triggerLabel: tx("Differs") } : {})}
               getModelDisabledReason={modelDisabledReason}
               onOpenProviderSetup={(instanceId) => {
                 if (representative)
@@ -410,6 +419,7 @@ export function ProjectDefaultsSettings({
         <Switch
           aria-label={tx("Start new worktrees from origin by default")}
           mixed={mixedStartFromOrigin}
+          mixedWords={startFromOriginWords}
           checked={mixedStartFromOrigin ? false : settings.newWorktreesStartFromOrigin}
           onCheckedChange={(checked) =>
             updateSettings({ newWorktreesStartFromOrigin: Boolean(checked) })
@@ -418,6 +428,14 @@ export function ProjectDefaultsSettings({
       }
     />
   );
+
+  if (modelRowPlacement === "alone") {
+    return (
+      <SettingsSection id="default-model-section" title="Default model">
+        {modelRow}
+      </SettingsSection>
+    );
+  }
 
   return (
     <SettingsSection id={sectionId} title={sectionTitle}>
@@ -437,7 +455,7 @@ export function ProjectDefaultsSettings({
                 />
               ))
             : null}
-          {modelRow}
+          {modelRowPlacement === "elsewhere" ? null : modelRow}
           <SettingsRow
             serverScoped
             settingKeys={["defaultRuntimeMode"]}
@@ -583,10 +601,10 @@ export function ProjectDefaultsSettings({
             description={
               isProjectScope
                 ? tx(
-                    "Fetches this project's upstream refs when SpecWithCode starts. Use Pull to update the checkout.",
+                    "Fetches this project's upstream refs when Persi starts. Use Pull to update the checkout.",
                   )
                 : tx(
-                    "Fetches upstream refs when SpecWithCode starts. Use Pull to update checkouts. Projects can override it.",
+                    "Fetches upstream refs when Persi starts. Use Pull to update checkouts. Projects can override it.",
                   )
             }
             resetAction={
@@ -602,8 +620,29 @@ export function ProjectDefaultsSettings({
               <Switch
                 aria-label={tx("Refresh upstreams at startup")}
                 mixed={mixedAutoPull}
+                mixedWords={autoPullWords}
                 checked={mixedAutoPull ? false : settings.defaultAutoPull}
                 onCheckedChange={(enabled) => updateSettings({ defaultAutoPull: enabled })}
+              />
+            }
+          />
+          <SettingsRow
+            serverScoped
+            settingKeys={["keepCheckoutsCurrent"]}
+            mixed={mixedKeepCurrent}
+            {...searchableSetting("keep-checkouts-current")}
+            description={
+              isProjectScope
+                ? "Every 15 minutes Persi fetches this project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed."
+                : "Every 15 minutes Persi fetches each project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed. Projects can override it."
+            }
+            control={
+              <Switch
+                aria-label={tx("Keep checkouts up to date")}
+                mixed={mixedKeepCurrent}
+                mixedWords={keepCurrentWords}
+                checked={mixedKeepCurrent ? false : settings.keepCheckoutsCurrent}
+                onCheckedChange={(enabled) => updateSettings({ keepCheckoutsCurrent: enabled })}
               />
             }
           />
@@ -626,6 +665,7 @@ export function ProjectDefaultsSettings({
               <Switch
                 aria-label={tx("Remove agent credits when merging")}
                 mixed={mixedAgentCredits}
+                mixedWords={agentCreditsWords}
                 checked={mixedAgentCredits ? false : settings.removeAgentCreditsOnMerge}
                 onCheckedChange={(enabled) =>
                   updateSettings({ removeAgentCreditsOnMerge: enabled })
@@ -759,6 +799,7 @@ export function ProjectDefaultsSettings({
               <Switch
                 aria-label={tx("Agent browser access")}
                 mixed={mixedBrowser}
+                mixedWords={browserWords}
                 checked={mixedBrowser ? false : settings.enableAgentBrowserAccess}
                 onCheckedChange={(enabled) => updateSettings({ enableAgentBrowserAccess: enabled })}
               />
@@ -775,7 +816,7 @@ export function ProjectDefaultsSettings({
               description={
                 computerUseLock?.message ??
                 tx(
-                  "Let agents on this machine, in every project and with every provider, see and control its desktop through the SpecWithCode app, for System Settings and other native apps. Available on macOS only for now; Windows and Linux are not supported yet. macOS needs Screen Recording and Accessibility for SpecWithCode; allow them below. Applies when an agent session next starts.",
+                  "Let agents on this machine, in every project and with every provider, see and control its desktop through the Persi app, for System Settings and other native apps. Available on macOS only for now; Windows and Linux are not supported yet. macOS needs Screen Recording and Accessibility for Persi; allow them below. Applies when an agent session next starts.",
                 )
               }
               status={
@@ -803,6 +844,7 @@ export function ProjectDefaultsSettings({
                   <Switch
                     aria-label={tx("Agent computer access")}
                     mixed={mixedComputer}
+                    mixedWords={computerWords}
                     checked={
                       mixedComputer || computerUseLock ? false : settings.enableAgentComputerAccess
                     }
@@ -829,10 +871,10 @@ export function ProjectDefaultsSettings({
               description={
                 isProjectScope
                   ? tx(
-                      "The SpecWithCode browser profile this project's agents open pages in, with its saved logins. Isolated tabs keep no logins.",
+                      "The Persi browser profile this project's agents open pages in, with its saved logins. Isolated tabs keep no logins.",
                     )
                   : tx(
-                      "The SpecWithCode browser profile agents open pages in, with its saved logins. Projects can choose their own.",
+                      "The Persi browser profile agents open pages in, with its saved logins. Projects can choose their own.",
                     )
               }
               resetAction={
@@ -902,6 +944,7 @@ export function NewProjectWorktreesSetting() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const mixed = useScopedSettingsMixed(["newProjectThreadEnvMode"]);
+  const mixedWords = useMixedSwitch((c) => c.newProjectThreadEnvMode === "worktree");
   const groups = useSettingsProjectGroups();
   const { environments } = useNamedEnvironments();
   const summary = useMemo(
@@ -930,7 +973,7 @@ export function NewProjectWorktreesSetting() {
       description={
         <>
           {tx(
-            "Each project has its own Use worktrees switch, on its General tab. This sets the switch for projects added from now on; existing projects keep theirs.",
+            "Each project has its own Use worktrees switch, on its Environment tab. This sets the switch for projects added from now on; existing projects keep theirs.",
           )}
           {summaryText ? (
             <span className="mt-1 block text-foreground" data-project-worktrees-summary="">
@@ -951,6 +994,7 @@ export function NewProjectWorktreesSetting() {
           <Switch
             aria-label={tx("Use worktrees for new projects")}
             mixed={mixed}
+            mixedWords={mixedWords}
             checked={mixed ? false : settings.newProjectThreadEnvMode === "worktree"}
             onCheckedChange={(checked) =>
               updateSettings({ newProjectThreadEnvMode: checked ? "worktree" : "local" })
@@ -973,10 +1017,20 @@ export function UseWorktreesSetting({
   onOpenRepositories?: (() => void) | undefined;
 } = {}) {
   const tx = useTx();
-  const { scope, target } = useSettingsScope();
+  const { scope, target, targets } = useSettingsScope();
+  const locale = useLocale();
   const updateSettings = useUpdateScopedSettings();
-  const mixedWorkspace = useScopedSettingsMixed(["defaultThreadEnvMode"]);
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
+  // The switch shows the project's own choice, so it is mixed only when the
+  // copies' own choices differ, never because two machines' defaults do (1685).
+  const copies = targets.map((candidate) => ({
+    label: candidate.label,
+    on:
+      candidate.sources.defaultThreadEnvMode === "project" &&
+      candidate.settings.defaultThreadEnvMode === "worktree",
+  }));
+  const worktreesWords = mixedSwitchWords(copies, isProjectScope ? "project" : "machines", locale);
+  const mixedWorkspace = worktreesWords !== null;
   // What the project's folder holds, for the Use worktrees recommendation.
   const folderProject = isProjectScope
     ? (scope.members.find(
@@ -984,7 +1038,8 @@ export function UseWorktreesSetting({
           member.id === target?.projectId && member.environmentId === target.environmentId,
       ) ?? null)
     : null;
-  const folderLayout = useProjectFolderCheck(folderProject)?.layout;
+  const folderCheck = useProjectFolderCheck(folderProject);
+  const folderLayout = folderCheck?.layout;
   const worktreesRecommendation = folderLayout
     ? worktreesSettingRecommendation(folderLayout)
     : null;
@@ -1013,6 +1068,11 @@ export function UseWorktreesSetting({
                   Repositories
                 </button>
               ) : null}
+            </span>
+          ) : null}
+          {(folderCheck?.otherAccounts?.using ?? 0) > 0 ? (
+            <span className="mt-1 block text-foreground" data-shared-folder="">
+              {tx("Another Persi account on this computer uses this folder")}
             </span>
           ) : null}
           {worktreesRecommendation ? (
@@ -1049,6 +1109,7 @@ export function UseWorktreesSetting({
         <Switch
           aria-label={tx("Use worktrees")}
           mixed={mixedWorkspace}
+          mixedWords={worktreesWords}
           checked={mixedWorkspace ? false : projectUsesWorktrees}
           onCheckedChange={(checked) =>
             updateSettings({ defaultThreadEnvMode: checked ? "worktree" : "local" })

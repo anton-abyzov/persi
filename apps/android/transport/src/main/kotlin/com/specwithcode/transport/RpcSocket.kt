@@ -12,6 +12,8 @@ import com.specwithcode.wire.WireJson
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
@@ -60,10 +62,15 @@ class RpcSocket(
     data class Configuration(
         /** A unary call without an answer by then fails with [TransportException.TimedOut] and is interrupted. */
         val callTimeoutMillis: Long = 30_000,
-        val pingIntervalMillis: Long = 5_000,
+        val pingIntervalMillis: Long = 10_000,
         /** Consecutive unanswered pings before the socket is closed. */
-        val maxMissedPongs: Int = 3,
-    )
+        val maxMissedPongs: Int = 2,
+    ) {
+        // A silent peer must be detected inside the live relay's 20 s grace.
+        // Skip a tick only for recent traffic. Once probing, retry promptly.
+        val busyWindowMillis: Long get() = minOf(pingIntervalMillis, 5_000)
+        val pongWaitMillis: Long get() = minOf(pingIntervalMillis, 2_000)
+    }
 
     sealed interface CloseReason {
         data object Requested : CloseReason
@@ -84,8 +91,9 @@ class RpcSocket(
     private val lock = Any()
     private val pending = HashMap<RpcRequestId, Pending>()
     private var nextId: RpcRequestId = 0
-    private var awaitingPong = false
-    private var missedPongs = 0
+    /** When a chunk or exit last arrived; valid traffic stands in for one heartbeat. */
+    private var lastInboundMillis: Long? = null
+    private var probe: Job? = null
     private val started = AtomicBoolean(false)
     private val closed = CompletableDeferred<CloseReason>()
 
@@ -109,9 +117,12 @@ class RpcSocket(
                 finish(CloseReason.ConnectionLost(e.toString()))
             }
         }
+        val interval = configuration.pingIntervalMillis
         scope.launch {
             while (isActive) {
-                delay(configuration.pingIntervalMillis)
+                // All default connections share a monotonic phase. Explicit test and custom
+                // intervals keep their own.
+                delay(if (interval == DEFAULT_PING_MILLIS) DEFAULT_PING_MILLIS - Math.floorMod(nowMillis() - heartbeatOrigin, DEFAULT_PING_MILLIS) else interval)
                 if (!pingTick()) break
             }
         }
@@ -126,7 +137,10 @@ class RpcSocket(
         start()
         val result = CompletableDeferred<JsonElement>()
         val id = register(Pending.Call(result))
-        send(RpcClientMessage.Request(id, tag, payload))
+        if (!send(RpcClientMessage.Request(id, tag, payload))) {
+            unregister(id)
+            throw TransportException.Closed(sent = false)
+        }
         try {
             return withTimeout(configuration.callTimeoutMillis) { result.await() }
         } catch (e: TimeoutCancellationException) {
@@ -170,7 +184,7 @@ class RpcSocket(
     // Internals
 
     private fun register(entry: Pending): RpcRequestId = synchronized(lock) {
-        if (closeReason != null) throw TransportException.Closed()
+        if (closeReason != null) throw TransportException.Closed(sent = false)
         val id = nextId++
         pending[id] = entry
         id
@@ -178,25 +192,30 @@ class RpcSocket(
 
     private fun unregister(id: RpcRequestId): Pending? = synchronized(lock) { pending.remove(id) }
 
-    private fun send(message: RpcClientMessage) {
-        if (closeReason != null) return
+    /** False when the message was not handed to the connection. */
+    private fun send(message: RpcClientMessage): Boolean {
+        if (closeReason != null) return false
         val text = WireJson.encodeToString(RpcClientMessageSerializer, message)
-        if (!connection.send(text)) finish(CloseReason.ConnectionLost("Send failed"))
+        if (connection.send(text)) return true
+        finish(CloseReason.ConnectionLost("Send failed"))
+        return false
     }
 
     private fun handle(messages: List<RpcServerMessage>) {
         for (message in messages) {
             when (message) {
                 RpcServerMessage.Pong -> synchronized(lock) {
-                    awaitingPong = false
-                    missedPongs = 0
+                    probe?.cancel()
+                    probe = null
                 }
                 is RpcServerMessage.Chunk -> {
+                    synchronized(lock) { lastInboundMillis = nowMillis() }
                     val entry = synchronized(lock) { pending[message.requestId] } as? Pending.Stream ?: continue
                     val id = message.requestId
                     entry.chunks.trySend(RpcChunk(id, message.values) { send(RpcClientMessage.Ack(id)) })
                 }
                 is RpcServerMessage.Exit -> {
+                    synchronized(lock) { lastInboundMillis = nowMillis() }
                     val entry = unregister(message.requestId) ?: continue
                     when (entry) {
                         is Pending.Call -> when (val exit = message.exit) {
@@ -216,14 +235,37 @@ class RpcSocket(
         }
     }
 
+    /** Whether a heartbeat at [now] should probe: none is in flight and no traffic arrived within the busy window. */
+    internal fun shouldProbe(now: Long): Boolean = synchronized(lock) {
+        if (closeReason != null || probe != null) return false
+        val last = lastInboundMillis ?: return true
+        now - last >= configuration.busyWindowMillis
+    }
+
     private fun pingTick(): Boolean {
-        val dead = synchronized(lock) {
+        if (closeReason != null) return false
+        if (!shouldProbe(nowMillis())) return true
+        val wait = configuration.pongWaitMillis
+        val attempts = maxOf(1, configuration.maxMissedPongs)
+        synchronized(lock) {
             if (closeReason != null) return false
-            if (awaitingPong) missedPongs++ else missedPongs = 0
-            awaitingPong = true
-            missedPongs >= configuration.maxMissedPongs
+            probe = scope.launch(start = CoroutineStart.LAZY) {
+                val self = coroutineContext[Job]
+                for (number in 1..attempts) {
+                    delay(wait)
+                    if (!missedProbe(self, number, attempts)) return@launch
+                }
+            }
         }
-        if (dead) {
+        send(RpcClientMessage.Ping)
+        synchronized(lock) { probe }?.start()
+        return true
+    }
+
+    private fun missedProbe(self: Job?, number: Int, limit: Int): Boolean {
+        // A pong may have ended this probe while it waited.
+        if (synchronized(lock) { probe !== self } || closeReason != null) return false
+        if (number == limit) {
             finish(CloseReason.PingTimeout)
             return false
         }
@@ -249,6 +291,14 @@ class RpcSocket(
     }
 
     companion object {
+        private const val DEFAULT_PING_MILLIS = 10_000L
+
+        /** Monotonic milliseconds. */
+        internal fun nowMillis(): Long = System.nanoTime() / 1_000_000
+
+        /** The phase every default-interval socket pings on. */
+        private val heartbeatOrigin = nowMillis()
+
         /** Decodes one frame into server messages. Accepts one message or a batch; unreadable items are dropped. */
         fun decode(text: String): List<RpcServerMessage> {
             val element = try {

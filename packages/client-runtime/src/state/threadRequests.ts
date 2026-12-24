@@ -1,5 +1,9 @@
-import { answeredRuntimeRequestCopy } from "@specweave-studio/shared/projectAttention";
+import {
+  answeredRuntimeRequestCopy,
+  supersededMessageUserInputRequest,
+} from "@specweave-studio/shared/projectAttention";
 import type {
+  OrchestrationV2McpElicitation,
   OrchestrationV2ThreadProjection,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2UserInputQuestion,
@@ -11,6 +15,8 @@ import * as DateTime from "effect/DateTime";
 
 type RequestProjection = Pick<OrchestrationV2ThreadProjection, "runtimeRequests" | "turnItems"> & {
   readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "id">;
+  readonly runs?: OrchestrationV2ThreadProjection["runs"] | undefined;
+  readonly nodes?: OrchestrationV2ThreadProjection["nodes"] | undefined;
 };
 type TurnItem = OrchestrationV2ThreadProjection["turnItems"][number];
 type ApprovalItem = Extract<TurnItem, { type: "approval_request" }>;
@@ -27,6 +33,8 @@ export interface ThreadPendingApproval {
   readonly appName?: string;
   /** Approval choices advertised by the provider (#8058); defaults apply when absent. */
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
+  /** The form an MCP server asked the person to fill in (1481). */
+  readonly elicitation?: OrchestrationV2McpElicitation;
   readonly responseCapability: "live" | "not_resumable";
 }
 
@@ -121,12 +129,19 @@ function pendingFileChange(
 
 /** A legacy bounded cache may have kept the pending entity but lost its card. */
 export function pendingQuestionsNeedHydration(projection: RequestProjection): boolean {
-  return projection.runtimeRequests.some(
+  const runtimeRequests = projection.runtimeRequests ?? [];
+  const turnItems = projection.turnItems ?? [];
+  return runtimeRequests.some(
     (request) =>
       request.kind === "user_input" &&
       request.status === "pending" &&
-      !answeredRuntimeRequestCopy(request, projection.runtimeRequests) &&
-      !projection.turnItems.some(
+      !answeredRuntimeRequestCopy(request, runtimeRequests) &&
+      !supersededMessageUserInputRequest(request, {
+        runs: projection.runs ?? [],
+        nodes: projection.nodes ?? [],
+        runtimeRequests,
+      }) &&
+      !turnItems.some(
         (item) =>
           item.type === "user_input_request" &&
           item.threadId === projection.thread.id &&
@@ -139,16 +154,23 @@ export function pendingQuestionsNeedHydration(projection: RequestProjection): bo
 export function derivePendingThreadRequests(projection: RequestProjection): PendingThreadRequests {
   const approvals: ThreadPendingApproval[] = [];
   const userInputs: ThreadPendingUserInput[] = [];
+  const runtimeRequests = projection.runtimeRequests ?? [];
+  const turnItems = projection.turnItems ?? [];
 
-  for (const request of projection.runtimeRequests) {
+  for (const request of runtimeRequests) {
     if (
       request.status !== "pending" ||
-      answeredRuntimeRequestCopy(request, projection.runtimeRequests)
+      answeredRuntimeRequestCopy(request, runtimeRequests) ||
+      supersededMessageUserInputRequest(request, {
+        runs: projection.runs ?? [],
+        nodes: projection.nodes ?? [],
+        runtimeRequests,
+      })
     )
       continue;
     const responseCapability = request.responseCapability.type;
     if (request.kind === "user_input") {
-      const item = projection.turnItems.findLast(
+      const item = turnItems.findLast(
         (candidate) =>
           candidate.type === "user_input_request" &&
           candidate.requestId === request.id &&
@@ -172,7 +194,7 @@ export function derivePendingThreadRequests(projection: RequestProjection): Pend
     }
 
     if (request.kind === "auth_refresh" || request.kind === "dynamic_tool_call") continue;
-    const item = projection.turnItems.findLast(
+    const item = turnItems.findLast(
       (candidate) =>
         candidate.type === "approval_request" &&
         candidate.requestId === request.id &&
@@ -188,6 +210,9 @@ export function derivePendingThreadRequests(projection: RequestProjection): Pend
       ...(item?.type === "approval_request" && item.appName ? { appName: item.appName } : {}),
       ...(item?.type === "approval_request" && item.options !== undefined
         ? { options: item.options }
+        : {}),
+      ...(item?.type === "approval_request" && item.elicitation !== undefined
+        ? { elicitation: item.elicitation }
         : {}),
       responseCapability: responseCapability === "live" ? "live" : "not_resumable",
     });

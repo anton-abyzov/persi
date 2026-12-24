@@ -13,12 +13,14 @@ import com.specwithcode.android.app.InMemorySettingsStore
 import com.specwithcode.android.app.PendingLiveEngine
 import com.specwithcode.android.ui.chat.ChatViewModel
 import com.specwithcode.android.ui.home.OverviewUi
+import com.specwithcode.android.ui.newthread.NewThreadDrafts
 import com.specwithcode.android.ui.newthread.NewThreadViewModel
 import com.specwithcode.android.ui.pairing.PairingMode
 import com.specwithcode.android.ui.pairing.PairingViewModel
 import com.specwithcode.sync.AppModel
 import com.specwithcode.sync.AppearancePreference
 import com.specwithcode.sync.ApprovalDecision
+import com.specwithcode.sync.CanonicalState
 import com.specwithcode.sync.ChatTarget
 import com.specwithcode.sync.FixtureEngine
 import com.specwithcode.sync.FixtureScenario
@@ -26,14 +28,17 @@ import com.specwithcode.sync.MachineStatus
 import com.specwithcode.sync.MachineSummary
 import com.specwithcode.sync.ProjectRef
 import com.specwithcode.sync.RuntimeModeChoice
-import com.specwithcode.sync.ThreadActivity
 import com.specwithcode.sync.ThreadRef
 import com.specwithcode.sync.TranscriptRow.Kind
 import com.specwithcode.sync.UserMessageState
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -94,6 +99,27 @@ class ViewModelTest {
         assertNull(vm.ui.value.error)
     }
 
+    /**
+     * As the iPhone router's `sendsInFlight`: a send is counted by the app, not the screen, so it
+     * still holds a Persi seat while another screen covers its chat, until a moment after it went out.
+     */
+    @Test fun aSendIsCountedByTheAppUntilAMomentAfterItWentOut() = runTest(dispatcher) {
+        val model = fixtureModel()
+        val sends = com.specwithcode.android.app.SendsInFlight()
+        val target = ChatTarget.Thread(release)
+        val vm = make(ChatViewModel::class) { ChatViewModel(model, target, sendsInFlight = sends) }
+        advanceUntilIdle()
+        vm.setDraft("Ship it")
+        advanceUntilIdle()
+        vm.send()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(1, sends.state.value[target])
+        advanceTimeBy(com.specwithcode.sync.PersiRouting.SEND_SETTLE_MILLIS / 2)
+        assertEquals(1, sends.state.value[target], "the send still holds while its reply can start")
+        advanceUntilIdle()
+        assertNull(sends.state.value[target])
+    }
+
     @Test fun approvingResolvesTheCard() = runTest(dispatcher) {
         val model = fixtureModel()
         val vm = make(ChatViewModel::class) { ChatViewModel(model, ChatTarget.Thread(release)) }
@@ -113,8 +139,9 @@ class ViewModelTest {
         val vm = make(ChatViewModel::class) { ChatViewModel(model, ChatTarget.Thread(release)) }
         advanceUntilIdle()
         assertTrue(vm.ui.value.showsStop)
-        assertTrue(vm.ui.value.canStop)
         vm.setDraft("Also update the changelog")
+        advanceUntilIdle()
+        assertFalse(vm.ui.value.showsStop, "Typing turns Stop back into Send, which queues")
         vm.send()
         advanceUntilIdle()
         val queued = vm.ui.value.chat.rows.last { it.kind is Kind.User }.kind as Kind.User
@@ -134,7 +161,10 @@ class ViewModelTest {
         advanceUntilIdle()
         assertNotNull(vm.ui.value.chat.sendBlockedReason)
         assertFalse(vm.ui.value.canSend)
-        assertEquals(vm.ui.value.chat.sendBlockedReason, vm.ui.value.notice)
+        assertFalse(vm.ui.value.canAttach)
+        // Typing stays on: the draft is kept and the reason shows above the field.
+        assertEquals("hello", vm.ui.value.draft)
+        assertNotNull(vm.ui.value.composerLine)
     }
 
     @Test fun pairingBuildsTheManualLink() = runTest(dispatcher) {
@@ -224,19 +254,108 @@ class ViewModelTest {
         assertNotNull(vm.ui.value.blockedReason)
     }
 
+    @Test fun newThreadWordsOutliveTheirScreenPerProject() = runTest(dispatcher) {
+        val model = fixtureModel()
+        val drafts = NewThreadDrafts()
+        val other = ProjectRef(studio, "verified-skill")
+        val first = make(NewThreadViewModel::class) { NewThreadViewModel(model, specweave, drafts = drafts) }
+        first.setText("Draft for SpecWeave")
+        // Another project's screen starts empty and keeps its own words.
+        val second = NewThreadViewModel(model, other, drafts = drafts)
+        assertEquals("", second.ui.value.text)
+        second.setText("Draft for the other one")
+        // The first project's screen, opened again, has its words back.
+        assertEquals("Draft for SpecWeave", NewThreadViewModel(model, specweave, drafts = drafts).ui.value.text)
+        // Starting the thread clears that project's draft only, as soon as it is sent:
+        // a screen opened while the start is pending must not offer the words again.
+        first.start()
+        assertEquals("", NewThreadViewModel(model, specweave, drafts = drafts).ui.value.text)
+        advanceUntilIdle()
+        assertNotNull(first.ui.value.created)
+        assertEquals("", NewThreadViewModel(model, specweave, drafts = drafts).ui.value.text)
+        assertEquals("Draft for the other one", NewThreadViewModel(model, other, drafts = drafts).ui.value.text)
+    }
+
+    @Test fun aStartOutlivesItsScreenAndACancelledOneKeepsTheWords() = runTest(dispatcher) {
+        val model = fixtureModel()
+        val drafts = NewThreadDrafts()
+        // The app's scope: the screen closing does not cancel the start.
+        val appScope = CoroutineScope(dispatcher + Job())
+        val vm = make(NewThreadViewModel::class) { NewThreadViewModel(model, specweave, drafts = drafts, startScope = appScope) }
+        vm.setText("Survive the screen")
+        vm.start()
+        store.clear()
+        advanceUntilIdle()
+        assertNotNull(model.value.threadsByProject.values.flatten().firstOrNull { it.title == "Survive the screen" })
+        assertEquals("", drafts.text(specweave))
+        // A start cancelled before it is sent puts the words back.
+        val dying = CoroutineScope(dispatcher + Job())
+        val other = NewThreadViewModel(model, specweave, drafts = drafts, startScope = dying)
+        other.setText("Never sent")
+        other.start()
+        dying.cancel()
+        advanceUntilIdle()
+        assertEquals("Never sent", drafts.text(specweave))
+        appScope.cancel()
+    }
+
+    @Test fun failedWordsReachAnOpenScreenButNeverOutliveAClear() = runTest(dispatcher) {
+        val model = fixtureModel()
+        val drafts = NewThreadDrafts()
+        // A start was sent; a new screen for the project opens, empty, before the start fails.
+        drafts.set(specweave, "Lost words")
+        val since = drafts.send(specweave)
+        val reopened = make(NewThreadViewModel::class) { NewThreadViewModel(model, specweave, drafts = drafts) }
+        advanceUntilIdle()
+        assertEquals("", reopened.ui.value.text)
+        drafts.restore(specweave, "Lost words", "The computer went offline.", since)
+        advanceUntilIdle()
+        assertEquals("Lost words", reopened.ui.value.text)
+        assertEquals("The computer went offline.", reopened.ui.value.error)
+        // Editing keeps the recovered words and drops the old failure.
+        reopened.setText("Lost words, edited")
+        advanceUntilIdle()
+        assertEquals("Lost words, edited", reopened.ui.value.text)
+        assertNull(reopened.ui.value.error)
+        // Newer words win over a late failure.
+        drafts.restore(specweave, "Older words", null, since)
+        assertEquals("Lost words, edited", drafts.text(specweave))
+        // Two starts that both fail: the later message wins whichever failure arrives first.
+        for (laterFailsFirst in listOf(false, true)) {
+            drafts.set(specweave, "First try")
+            val first = drafts.send(specweave)
+            drafts.set(specweave, "Second try")
+            val second = drafts.send(specweave)
+            if (laterFailsFirst) drafts.restore(specweave, "Second try", "Failed again", second)
+            drafts.restore(specweave, "First try", "Failed", first)
+            if (!laterFailsFirst) drafts.restore(specweave, "Second try", "Failed again", second)
+            assertEquals("Second try", drafts.text(specweave))
+            assertEquals("Failed again", drafts.draft(specweave).error)
+        }
+        // After a sign-out or a data switch, a start sent before it never puts words back.
+        drafts.set(specweave, "Previous account's words")
+        val beforeClear = drafts.send(specweave)
+        drafts.clear()
+        drafts.restore(specweave, "Previous account's words", "Failed", beforeClear)
+        assertEquals("", drafts.text(specweave))
+    }
+
     @Test fun overviewCountsWhatNeedsYou() = runTest(dispatcher) {
         val model = fixtureModel()
         val overview = OverviewUi.from(model.value)
         assertNotNull(overview.aide)
         assertEquals(listOf("SpecWeave", "Verified Skill"), overview.pinned.map { it.project.title })
         val needs = model.threadsByProject.values.flatten().distinctBy { it.ref }
-            .count { it.activity == ThreadActivity.NeedsYou && !it.isResolved && !it.isUnknown }
+            .count { it.state == CanonicalState.NeedsYou }
         assertTrue(needs > 0)
         assertEquals(needs, overview.totalPending)
         assertEquals(overview.totalPending, overview.needsYou.size)
         assertTrue(overview.recent.none { it in overview.needsYou })
         val specweave = overview.pinned.first()
-        assertEquals(model.threads(specweave.project.ref).count { it.activity == ThreadActivity.NeedsYou && !it.isResolved }, specweave.pendingCount)
+        assertEquals(model.threads(specweave.project.ref).count { it.state == CanonicalState.NeedsYou }, specweave.pendingCount)
+        // The sample's failed threads are not counted: a failure alone is not Needs you.
+        assertTrue(model.threads(specweave.project.ref).any { it.state == CanonicalState.Failed })
+        assertTrue(overview.needsYou.none { it.state == CanonicalState.Failed })
         assertTrue(OverviewUi.from(fixtureModel(FixtureScenario.Empty).value).isEmpty)
     }
 
@@ -248,8 +367,10 @@ class ViewModelTest {
         assertEquals(AppearancePreference.Dark, holder.current.model.value.appearance)
         val app = make(AppViewModel::class) { AppViewModel(holder, settings, ConnectSignInUnavailable(), io = dispatcher) }
         assertFalse(AppViewModel.startsAtHome(holder.current.model.value, holder.current.isSample, signedIn = false))
+        app.newThreadDrafts.set(null, "Written against live data")
         app.useSampleData(FixtureScenario.Default)
         assertTrue(holder.current.isSample)
+        assertEquals("", app.newThreadDrafts.text(null))
         assertEquals("default", settings.sampleScenario)
         assertTrue(AppViewModel.startsAtHome(holder.current.model.value, true, signedIn = false))
         app.setAppearance(AppearancePreference.Light)

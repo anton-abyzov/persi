@@ -68,6 +68,11 @@ export interface CarriedModelOptions {
   readonly dropped: ReadonlyArray<string>;
   /** Options kept at a different value, e.g. "Effort Max → High". */
   readonly adjusted: ReadonlyArray<string>;
+  /**
+   * The previous model ran Fast on another provider. Fast can cost extra on the
+   * next one (Claude bills it to usage credits), so it starts off there.
+   */
+  readonly fastStartsOff?: true;
 }
 
 function choiceLabel(descriptors: Descriptors, optionId: string, value: string): string {
@@ -82,6 +87,10 @@ export function carryModelOptions(input: {
   readonly previous: Selections;
   readonly previousDescriptors: Descriptors;
   readonly nextDescriptors: Descriptors;
+  /** Whether both models run on the same provider kind; false when they differ. */
+  readonly sameDriver?: boolean;
+  /** The next model's provider kind; left out, its Fast switch counts as Claude's. */
+  readonly nextDriver?: string | undefined;
 }): CarriedModelOptions {
   const previous =
     (input.previousDescriptors
@@ -149,11 +158,23 @@ export function carryModelOptions(input: {
     handled.add("serviceTier");
   const wantsUltrafast = tierLabel === "ultrafast" || tierValue === "ultrafast";
   const wantsFast = fastMode?.value === true || handled.has("serviceTier");
+  // A tier held from an earlier Codex model is not a speed this thread was just running at.
+  const ranFast =
+    fastMode?.value === true ||
+    !input.previousDescriptors ||
+    input.previousDescriptors.some((descriptor) => descriptor.id === "serviceTier");
+  // Claude's `fastMode` bills usage credits, so only a choice made on Claude turns it on there.
+  const nextBillsFast = (input.nextDriver ?? "claudeAgent") === "claudeAgent";
+  const turnsFastModeOn =
+    !nextBillsFast || (fastMode?.value === true && input.sameDriver !== false);
+  let fastStartsOff: true | undefined;
   if (wantsFast) {
     const nextTier = fastTierChoice(next, wantsUltrafast);
     if (hasBoolean(next, "fastMode")) {
-      options.push({ id: "fastMode", value: true });
-      if (wantsUltrafast) adjusted.push("Ultrafast → Fast mode");
+      if (turnsFastModeOn) {
+        options.push({ id: "fastMode", value: true });
+        if (wantsUltrafast) adjusted.push("Ultrafast → Fast mode");
+      } else if (ranFast) fastStartsOff = true;
     } else if (nextTier) {
       options.push({ id: nextTier.optionId, value: nextTier.value });
       if (
@@ -161,7 +182,7 @@ export function carryModelOptions(input: {
         choiceLabel(next, nextTier.optionId, nextTier.value).toLowerCase() !== "ultrafast"
       )
         adjusted.push("Ultrafast → Fast");
-    } else dropped.push("Fast mode");
+    } else if (ranFast) dropped.push("Fast mode");
   } else if (fastMode && hasBoolean(next, "fastMode")) {
     options.push(fastMode);
   }
@@ -195,7 +216,7 @@ export function carryModelOptions(input: {
     if (!isDefault && !coveredByEffort) dropped.push(before?.label ?? optionIdLabel(selection.id));
   }
 
-  return { options, dropped, adjusted };
+  return { options, dropped, adjusted, ...(fastStartsOff ? { fastStartsOff } : {}) };
 }
 
 /** "contextWindow" → "Context window", for an option whose descriptor is gone. */
@@ -209,7 +230,7 @@ function optionIdLabel(id: string): string {
 
 /** One sentence for a toast, or null when nothing changed. */
 export function describeCarriedOptions(
-  carried: Pick<CarriedModelOptions, "dropped" | "adjusted" | "unknown">,
+  carried: Pick<CarriedModelOptions, "dropped" | "adjusted" | "unknown" | "fastStartsOff">,
   modelLabel: string,
 ): string | null {
   if (carried.unknown)
@@ -221,6 +242,9 @@ export function describeCarriedOptions(
         } not carried over.`
       : null,
     carried.adjusted.length > 0 ? `${carried.adjusted.join(", ")}.` : null,
+    carried.fastStartsOff
+      ? `Fast starts off on ${modelLabel} because it can cost extra there.`
+      : null,
   ].filter((part): part is string => part !== null);
   return parts.length > 0 ? parts.join(" ") : null;
 }
@@ -239,8 +263,10 @@ export function heldModelOptions(
   return (held ?? []).filter((selection) => {
     if (own.has(selection.id)) return false;
     if (selection.id === "ultracode") return !hasUltracode(currentDescriptors);
-    if (selection.id === "fastMode" || selection.id === "serviceTier")
-      return !hasFast(currentDescriptors);
+    if (selection.id === "fastMode") return !hasFast(currentDescriptors);
+    // A Codex tier never turns a `fastMode` switch on, so it waits behind one nobody has set.
+    if (selection.id === "serviceTier")
+      return !own.has("fastMode") && fastTierChoice(currentDescriptors) === undefined;
     if (typeof selection.value === "string" && isEffortId(selection.id))
       return !findEffortDescriptor(currentDescriptors);
     return !currentDescriptors?.some((descriptor) => descriptor.id === selection.id);

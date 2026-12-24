@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  containsMemorySecret,
   isPersonalAssistantProject,
   machineAssistantOf,
-  PERSONAL_ASSISTANT_PRIVATE_MESSAGE,
 } from "./personalAssistant.ts";
 
 const personal = (id: string, createdAt: string, extra: Record<string, unknown> = {}) => ({
@@ -37,9 +37,13 @@ describe("machine assistant", () => {
     expect(isPersonalAssistantProject({ workspaceSettings: { kind: "code" } })).toBe(false);
     expect(isPersonalAssistantProject(undefined)).toBe(false);
   });
+});
 
-  it("calls the assistant's own threads topics in its privacy rule", () => {
-    expect(PERSONAL_ASSISTANT_PRIVATE_MESSAGE).toContain("private to its machine");
-    expect(PERSONAL_ASSISTANT_PRIVATE_MESSAGE).toContain("its topics, memory and routines");
-  });
+it("matches exported credentials and checks 100,000 repeated keyword characters in under 100 ms", () => {
+  expect(containsMemorySecret("export MY_SERVICE_API_KEY=abcdef123456")).toBe(true);
+  const line = "TOKEN".repeat(20_000);
+  const start = performance.now();
+  expect(containsMemorySecret(line)).toBe(false);
+  // oxlint-disable-next-line studio/no-wall-clock-in-tests -- 100 ms regression budget for an assignment without an equals sign.
+  expect(performance.now() - start).toBeLessThan(100);
 });

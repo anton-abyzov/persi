@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { CLAUDE_FAST_MODE_DESCRIPTION } from "@specweave-studio/shared/claudeFastMode";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -8,7 +9,7 @@ import {
   type ProviderOptionSelection,
   type ServerProviderModel,
 } from "@specweave-studio/contracts";
-import { adjacentEffort, effortWord, type ModelPickerEffort } from "./ModelPickerEffortStrip";
+import { adjacentEffort, type ModelPickerEffort } from "./ModelPickerEffortStrip";
 import { useTraitsEffortControl } from "./TraitsPicker";
 
 const effort = (value: string | null, locked: string | null = null): ModelPickerEffort => ({
@@ -36,12 +37,6 @@ describe("adjacentEffort", () => {
     expect(adjacentEffort(effort(null), -1)).toBe("max");
     expect(adjacentEffort(effort("high", "ultrathink in the prompt"), 1)).toBeNull();
   });
-
-  it("names raw level ids by their display word", () => {
-    expect(effortWord({ id: "low", label: "low" })).toBe("Low");
-    expect(effortWord({ id: "xhigh", label: "xhigh" })).toBe("Extra High");
-    expect(effortWord({ id: "max", label: "Maximum" })).toBe("Maximum");
-  });
 });
 
 describe("useTraitsEffortControl", () => {
@@ -62,7 +57,13 @@ describe("useTraitsEffortControl", () => {
               { id: "high", label: "High", isDefault: true },
             ],
           },
-          { id: "fastMode", label: "Fast Mode", type: "boolean", currentValue: false },
+          {
+            id: "fastMode",
+            label: "Fast Mode",
+            type: "boolean",
+            currentValue: false,
+            description: CLAUDE_FAST_MODE_DESCRIPTION,
+          },
         ],
       },
     },
@@ -102,6 +103,7 @@ describe("useTraitsEffortControl", () => {
     expect(latest?.options.map((option) => option.id)).toEqual(["low", "high"]);
     expect(latest?.value).toBe("high");
     expect(latest?.fast?.on).toBe(false);
+    expect(latest?.fast?.description).toBe(CLAUDE_FAST_MODE_DESCRIPTION);
     latest!.select("low");
     expect(onModelOptionsChange).toHaveBeenLastCalledWith(
       expect.arrayContaining([{ id: "reasoningEffort", value: "low" }]),

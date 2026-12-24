@@ -1,10 +1,11 @@
 import { renderRich } from "../../i18n/rich";
 import { useTx } from "../../i18n";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthTerminalOperateScope,
+  nativeListedTools,
   type EnvironmentId,
   type NativeConnectionApplyInput,
   type NativeConnectionChange,
@@ -21,10 +22,13 @@ import { useEnvironment } from "../../state/environments";
 import { machineStatus } from "../../lib/machineStatus";
 import { Button } from "../ui/button";
 import { ConnectionMatrix, toolLabels } from "./ConnectionMatrix";
-import { ChangePreview, ConnectionEditor } from "./ConnectionEditor";
+import { ChangePreview, ConnectionEditor, revealConnectionChange } from "./ConnectionEditor";
 import { ComputerUseConnectionNote } from "../computerUse/ComputerUsePermissions";
+import { AccountConnectors, useAccountConnectors } from "./AccountConnectors";
+import { AddServerFlow } from "./AddServerFlow";
 import { BuiltInToolsBlock } from "./BuiltInToolsBlock";
 import { ServerList } from "./ServerList";
+import { useMcpSignIn } from "./McpSignIn";
 import {
   serverListRows,
   serverRowSteps,
@@ -55,7 +59,10 @@ function groupedPreviewFiles(
     for (const file of change.files) {
       const key = JSON.stringify([file.tool, file.path]);
       const previous = files.get(key);
-      files.set(key, previous ? { ...file, lines: [...new Set([...previous.lines, ...file.lines])] } : file);
+      files.set(
+        key,
+        previous ? { ...file, lines: [...new Set([...previous.lines, ...file.lines])] } : file,
+      );
     }
   }
   return [...files.values()];
@@ -80,19 +87,30 @@ export function NativeConnectionsPanel({
   const [applyError, setApplyError] = useState<string | null>(null);
   const environment = useEnvironment(environmentId);
   const connected = environment?.connection.phase === "connected";
+  const account = useAccountConnectors(environmentId, connected);
+  const canDiscover = permitted && connected;
   const query = useEnvironmentQuery(
-    permitted && connected
+    canDiscover
       ? projectWorkspace.nativeConnections({ environmentId, input: projectId ? { projectId } : {} })
       : null,
   );
+  const snapshot = canDiscover ? query.data : undefined;
+  const [view, setView] = useState<"list" | "compare">("list");
+  const [managed, setManaged] = useState<{ name: string; request: number } | null>(null);
+  const rows = useMemo(() => (snapshot ? serverListRows(snapshot) : []), [snapshot]);
+  const signIn = useMcpSignIn({
+    list: view === "list",
+    environmentId,
+    environmentLabel: environment?.label ?? "this machine",
+    rows,
+    projectId,
+  });
   const [proposal, setProposal] = useState<{
     readonly input: NativeConnectionApplyInput;
     readonly change: NativeConnectionChange;
   } | null>(null);
   const [saved, setSaved] = useState<{ readonly id: string; readonly text: string } | null>(null);
   const [adding, setAdding] = useState(false);
-  /** The plain list is the default; the matrix compares the same servers tool by tool. */
-  const [view, setView] = useState<"list" | "compare">("list");
   /** A list action on a server several tools have: one review for all of its files. */
   const [batch, setBatch] = useState<{
     readonly name: string;
@@ -103,6 +121,17 @@ export function NativeConnectionsPanel({
     readonly name: string;
     readonly rows: ReadonlyArray<RowResult>;
   } | null>(null);
+  /**
+   * The save of what the person reviewed: it carries the preview's review token, so the
+   * machine refuses it when a file changed since (another tool rewrote a declaration under
+   * the same name) instead of writing what nobody saw.
+   */
+  function reviewed(
+    input: NativeConnectionApplyInput,
+    change: NativeConnectionChange,
+  ): NativeConnectionApplyInput {
+    return change.review === undefined ? input : { ...input, review: change.review };
+  }
   async function run(
     input: NativeConnectionApplyInput,
     keepBatchError = false,
@@ -142,7 +171,7 @@ export function NativeConnectionsPanel({
   async function confirm() {
     if (!proposal || pendingId !== null) return;
     setPendingId("confirm");
-    const result = await run(proposal.input);
+    const result = await run(reviewed(proposal.input, proposal.change));
     setPendingId(null);
     if (result) {
       setProposal(null);
@@ -185,7 +214,7 @@ export function NativeConnectionsPanel({
     setApplyError(null);
     const rows: RowResult[] = [];
     for (const step of batch.steps) {
-      const result = await run(step.input, true);
+      const result = await run(reviewed(step.input, step.change), true);
       rows.push({
         tool: step.tool,
         action: batch.action,
@@ -223,12 +252,15 @@ export function NativeConnectionsPanel({
     query.refresh();
   }
   // Machines that predate managing servers report no plugin list.
-  const legacy =
-    query.data !== null && query.data !== undefined && query.data.plugins === undefined;
+  const legacy = snapshot !== null && snapshot !== undefined && snapshot.plugins === undefined;
   /** Tools the Add form offers: Codex, Claude Code, and the others installed here. */
   const addTools = (data: NativeConnectionsSnapshot) =>
     (["codex", "claude"] as ReadonlyArray<NativeTool>)
-      .concat((data.otherTools ?? []).filter((t) => t.status !== "missing").map((t) => t.tool))
+      .concat(
+        nativeListedTools(data)
+          .filter((t) => t.status !== "missing")
+          .map((t) => t.tool),
+      )
       .map((tool) => ({ tool, label: toolLabels[tool] }));
   if (!connected)
     return (
@@ -240,41 +272,38 @@ export function NativeConnectionsPanel({
         })}
       </p>
     );
+  const machine = environment?.label ?? "";
   if (!permitted)
     return (
-      <p role="status" className="text-sm text-muted-foreground">
-        {tx("Filesystem read access is required to inspect configurations on this machine.")}
-      </p>
+      <div className="space-y-3">
+        <p role="status" className="text-sm text-muted-foreground">
+          {tx("Filesystem read access is required to inspect configurations on this machine.")}
+        </p>
+        {/* Its own permission: a sign-in that may check the tools still sees the account's group. */}
+        <AccountConnectors account={account} machine={machine} />
+      </div>
     );
-  const machine = environment?.label ?? "";
-  const rows = query.data ? serverListRows(query.data) : [];
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
         {tx(
           "MCP servers give your agents extra tools, like Higgsfield for video or Linear for issues.",
         )}
       </p>
       {projectId ? null : <BuiltInToolsBlock environmentId={environmentId} />}
-      <div className="space-y-3">
+      <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-medium" data-testid="server-list-title">
             {tx("Your servers on {machine}", { machine })}
           </h3>
           <div className="flex flex-wrap gap-2">
-            {query.data ? (
+            {snapshot ? (
               <Button
                 variant="outline"
                 size="xs"
-                aria-pressed={view === "compare"}
                 onClick={() => setView(view === "compare" ? "list" : "compare")}
               >
-                {tx("Compare by AI tool")}
-              </Button>
-            ) : null}
-            {canEdit && query.data && !legacy && !adding ? (
-              <Button variant="outline" size="xs" onClick={() => setAdding(true)}>
-                {tx("Enter details by hand")}
+                {view === "compare" ? tx("Back to server list") : tx("Compare by AI tool")}
               </Button>
             ) : null}
             <Button variant="outline" size="xs" disabled={query.isPending} onClick={query.refresh}>
@@ -286,10 +315,14 @@ export function NativeConnectionsPanel({
           <p role="alert" className="text-sm text-destructive-foreground">
             {renderRich(tx("Could not inspect connections. {error}"), { error: query.error })}
           </p>
-        ) : query.data ? (
+        ) : snapshot ? (
           <>
             {applyError ? (
-              <p role="alert" className="text-sm text-destructive-foreground">
+              <p
+                ref={revealConnectionChange}
+                role="alert"
+                className="text-sm text-destructive-foreground"
+              >
                 {applyError}
               </p>
             ) : null}
@@ -351,39 +384,80 @@ export function NativeConnectionsPanel({
               />
             ) : adding && canEdit ? (
               <ConnectionEditor
-                tools={addTools(query.data)}
+                tools={addTools(snapshot)}
                 pending={pendingId !== null}
                 onSubmit={(input) => void propose(input)}
                 onCancel={() => setAdding(false)}
               />
             ) : null}
+            {view === "list" && snapshotIncomplete(snapshot) ? (
+              <p role="status" className="text-sm text-warning-foreground">
+                {tx(
+                  "Some configuration files could not be read, so this list may be incomplete. “Compare by AI tool” shows which.",
+                )}
+              </p>
+            ) : null}
+            {signIn.bar}
             {view === "compare" ? (
               <ConnectionMatrix
-                snapshot={query.data}
+                snapshot={snapshot}
                 project={Boolean(projectId)}
                 pendingId={pendingId}
                 manage={!legacy}
                 {...(canEdit ? { onApply: (input) => void propose(input) } : {})}
                 computerUseNote={<ComputerUseConnectionNote environmentId={environmentId} />}
+                signInCell={signIn.cell}
               />
-            ) : (
-              <>
-                {snapshotIncomplete(query.data) ? (
-                  <p role="status" className="text-sm text-warning-foreground">
-                    {tx(
-                      "Some configuration files could not be read, so this list may be incomplete. “Compare by AI tool” shows which.",
-                    )}
-                  </p>
-                ) : null}
-                <ServerList
-                  rows={rows}
-                  machine={machine}
-                  busy={pendingId !== null}
-                  canAdd={canEdit && !legacy && !adding}
-                  onAct={canEdit && !legacy ? (row, action) => void act(row, action) : undefined}
-                />
-              </>
-            )}
+            ) : null}
+            <ServerList
+              destination={{ environmentId, onChanged: () => query.refresh() }}
+              visible={view === "list"}
+              key={managed?.request}
+              initialQuery={managed?.name ?? ""}
+              account={account}
+              signIn={signIn}
+              rows={rows}
+              machine={machine}
+              busy={pendingId !== null}
+              canAdd={canEdit && !legacy && !adding}
+              onAct={canEdit && !legacy ? (row, action) => void act(row, action) : undefined}
+            />
+            {canEdit && legacy ? (
+              <div
+                role="status"
+                className="space-y-1 rounded-lg border border-border px-4 py-3"
+                data-testid="add-server-update"
+              >
+                <p className="text-sm font-medium">
+                  {tx("Update Persi on {machine} to add servers from here.", { machine })}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {tx(
+                    "{machine} runs a version that cannot show you a change before it is written. After the update, this page shows the add box.",
+                    { machine },
+                  )}
+                </p>
+              </div>
+            ) : canEdit && !adding && !proposal && !batch ? (
+              <AddServerFlow
+                key={environmentId}
+                account={account}
+                environmentId={environmentId}
+                machine={machine}
+                snapshot={snapshot}
+                existing={rows.map((row) => row.name)}
+                onManage={(name) => {
+                  setView("list");
+                  setManaged((previous) => ({ name, request: (previous?.request ?? 0) + 1 }));
+                }}
+                onChanged={query.refresh}
+                onByHand={() => {
+                  setSaved(null);
+                  setResults(null);
+                  setAdding(true);
+                }}
+              />
+            ) : null}
             <details className="text-xs text-muted-foreground" data-testid="server-list-about">
               <summary className="cursor-pointer text-sm text-foreground">
                 {tx("About this list: sources and limits")}
@@ -391,7 +465,7 @@ export function NativeConnectionsPanel({
               <div className="space-y-1 pt-2">
                 <p>
                   {tx(
-                    "SpecWithCode reads each tool's own configuration files on {machine}. It cannot tell whether a server is signed in or running.",
+                    "Persi reads each tool's configuration files on {machine}. These files show which servers are added. Checking sign-in is a separate step.",
                     { machine },
                   )}
                 </p>
@@ -400,7 +474,7 @@ export function NativeConnectionsPanel({
                 ) : null}
                 <p>
                   {tx("Scanned {when}.", {
-                    when: new Date(query.data.observedAt).toLocaleString(undefined, {
+                    when: new Date(snapshot.observedAt).toLocaleString(undefined, {
                       dateStyle: "long",
                       timeStyle: "short",
                     }),
@@ -415,6 +489,8 @@ export function NativeConnectionsPanel({
           </p>
         )}
       </div>
+      {/* Outside the configuration read: the account's group asks the machine on its own. */}
+      <AccountConnectors account={account} machine={machine} />
     </div>
   );
 }

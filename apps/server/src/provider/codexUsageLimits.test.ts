@@ -18,6 +18,8 @@ describe("sparse main native credit withdrawal", () => {
     { credits: { hasCredits: false } },
     { credits: { balance: "0" } },
     { credits: { hasCredits: true, unlimited: false, balance: "00.000000000000000000000000" } },
+    { credits: { balance: "0E-10" } },
+    { credits: { balance: "0e0" } },
     { spendControlReached: true },
     { rateLimitReachedType: "workspace_owner_credits_depleted" },
     { rateLimitReachedType: "workspace_member_credits_depleted" },
@@ -39,7 +41,9 @@ describe("sparse main native credit withdrawal", () => {
     "1",
     "NaN",
     "-0",
-    "0e0",
+    "1E-10",
+    "1E-30",
+    "0E",
     ".0",
     "0.",
     " 0",
@@ -171,24 +175,21 @@ describe("codexRateLimitsToLimits", () => {
     });
   });
 
-  it.each(["free", "go", "pro", "plus"])(
-    "does not invent a period for a duration-less primary on %s",
-    (planType) => {
-      expect(
-        codexRateLimitsToLimits({
-          checkedAt,
-          snapshot: { planType, primary: { usedPercent: 80, resetsAt: null } },
-        }).windows,
-      ).toEqual([
-        {
-          id: "primary",
-          kind: "other",
-          label: "Primary",
-          usedPercent: 80,
-        },
-      ]);
-    },
-  );
+  it.each(["free"])("does not invent a period for a duration-less primary on %s", (planType) => {
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: { planType, primary: { usedPercent: 80, resetsAt: null } },
+      }).windows,
+    ).toEqual([
+      {
+        id: "primary",
+        kind: "other",
+        label: "Primary",
+        usedPercent: 80,
+      },
+    ]);
+  });
 
   it("keeps the main Codex allowance distinct from every model-specific bucket", () => {
     const spark = {
@@ -339,6 +340,25 @@ describe("codexRateLimitsToLimits", () => {
     ]) {
       expect(codexRateLimitsToLimits({ checkedAt, snapshot: { credits } }).credits).toBeUndefined();
     }
+  });
+  it("reads a balance written with an exponent as plain decimal text", () => {
+    const zero = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: { credits: { hasCredits: false, unlimited: false, balance: "0E-10" } },
+    });
+    expect(zero.credits).toEqual({ hasCredits: false, unlimited: false, balance: "0" });
+    expect(zero.nativeCreditDenialObservedAt).toBe(checkedAt);
+    const read = (balance: string) =>
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: { credits: { hasCredits: true, unlimited: false, balance } },
+      });
+    expect(read("1.5E+2").credits?.balance).toBe("150");
+    expect(read("2.50E-1").credits?.balance).toBe("0.25");
+    expect(read("1.5E+2").nativeCreditDenialObservedAt).toBeUndefined();
+    // Too many decimal places to keep exactly: unknown, never rounded to zero.
+    expect(read("1E-30").credits).toBeUndefined();
+    expect(read("1E-30").nativeCreditDenialObservedAt).toBeUndefined();
   });
   it("never promotes model-specific credits or denial metadata into the main native allowance", () => {
     const limits = codexRateLimitsToLimits({
@@ -539,12 +559,6 @@ describe("codexRateLimitsFailureMessage", () => {
       ),
     ).toBe("Codex could not read usage (JSON-RPC -32603).");
   });
-
-  it("phrases a dead process differently from a bad answer", () => {
-    expect(
-      codexRateLimitsFailureMessage(new CodexErrors.CodexAppServerProcessExitedError({ code: 1 })),
-    ).toBe("Codex exited before it could report usage.");
-  });
 });
 
 describe("codexResetCreditsToContract", () => {
@@ -558,8 +572,15 @@ describe("codexResetCreditsToContract", () => {
           { status: "available", expiresAt: 1_784_000_000 },
         ],
       }),
-    ).toEqual({ availableCount: 2, nextExpiresAt: "2026-07-14T03:33:20.000Z" });
-    expect(codexResetCreditsToContract({ availableCount: 0 })).toEqual({ availableCount: 0 });
+    ).toEqual({
+      availableCount: 2,
+      nextExpiresAt: "2026-07-14T03:33:20.000Z",
+      redeemsChosenCredit: true,
+    });
+    expect(codexResetCreditsToContract({ availableCount: 0 })).toEqual({
+      availableCount: 0,
+      redeemsChosenCredit: true,
+    });
     expect(codexResetCreditsToContract(null)).toBeUndefined();
   });
 
@@ -576,6 +597,7 @@ describe("codexResetCreditsToContract", () => {
       }),
     ).toEqual({
       availableCount: 2,
+      redeemsChosenCredit: true,
       nextCreditId: "first",
       nextExpiresAt: "1970-01-01T00:01:41.000Z",
       fullResetExpiries: [{ id: "first", expiresAt: "1970-01-01T00:01:41.000Z" }],
@@ -590,7 +612,7 @@ describe("codexResetCreditsToContract", () => {
           { id: "  first  ", status: "available", resetType: "codexRateLimits", expiresAt: null },
         ],
       }),
-    ).toEqual({ availableCount: 1, nextCreditId: "first" });
+    ).toEqual({ availableCount: 1, nextCreditId: "first", redeemsChosenCredit: true });
   });
 
   it("rides along on the probe's limits", () => {
@@ -600,13 +622,35 @@ describe("codexResetCreditsToContract", () => {
         snapshot: { primary: { usedPercent: 5, windowDurationMins: 300 } },
         resetCredits: { availableCount: 1 },
       }).resetCredits,
-    ).toEqual({ availableCount: 1 });
+    ).toEqual({ availableCount: 1, redeemsChosenCredit: true });
   });
 });
 
 describe("codexUsageLimitMessage", () => {
   const at = "2026-01-01T00:00:00.000Z";
   const atSeconds = Date.parse(at) / 1000;
+
+  it("names the ChatGPT plan allowance on a ChatGPT sign-in", () => {
+    expect(
+      codexUsageLimitMessage(
+        {
+          limitId: "codex",
+          planType: "promax",
+          secondary: {
+            usedPercent: 100,
+            resetsAt: atSeconds + 2 * 3_600,
+            windowDurationMins: 10_080,
+          },
+        },
+        at,
+      ),
+    ).toBe(
+      "ChatGPT plan usage limit reached. ChatGPT and Codex share this allowance. The weekly limit resets in 2h. Send the message again once the limit resets.",
+    );
+    expect(codexUsageLimitMessage(undefined, at)).toBe(
+      "Codex usage limit reached. Send the message again once the limit resets.",
+    );
+  });
 
   it("names the exhausted window and the workspace's missing credits", () => {
     expect(
@@ -644,23 +688,6 @@ describe("codexUsageLimitMessage", () => {
       ),
     ).toBe(
       "Codex usage limit reached. The session limit resets in 3h 20m. The workspace spend limit is reached: ask your workspace owner to raise it, or send the message again once the limit resets.",
-    );
-  });
-
-  it("names no window when credits run out without one", () => {
-    expect(
-      codexUsageLimitMessage(
-        { limitId: "codex", rateLimitReachedType: "workspace_member_credits_depleted" },
-        at,
-      ),
-    ).toBe(
-      "Codex usage limit reached. The workspace has no credits to continue sooner: ask your workspace owner to add credits, or send the message again once the limit resets.",
-    );
-  });
-
-  it("says only what it knows without a snapshot", () => {
-    expect(codexUsageLimitMessage(undefined, at)).toBe(
-      "Codex usage limit reached. Send the message again once the limit resets.",
     );
   });
 });

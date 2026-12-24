@@ -1,6 +1,8 @@
 /**
- * The project panel's Board tab: SpecWeave increments as cards in Blocked,
- * Active, In review, Planned and Done. Pure rules only; the pane is
+ * The project panel's Board tab: SpecWeave increments as cards in Planned,
+ * Active, Ready to close and Done, with a Needs you band above them for work
+ * that waits on the person, and a health strip for Live, Needs you, Ready to
+ * close, Blocked, Stalled and Not started. Pure rules only; the pane is
  * components/studio/shell/BoardPane.tsx and the cards come from `projects.board`.
  */
 import {
@@ -8,13 +10,40 @@ import {
   PROJECT_BOARD_DONE_MAX,
   type ProjectBoardCard,
   type ProjectBoardColumn,
+  type ProjectBoardMoveTarget,
   type ProjectBoardResult,
+  type ProjectBoardShelf,
+  PROJECT_BOARD_SHELVES,
 } from "@specweave-studio/contracts";
+import {
+  fixFirstReasonText,
+  incrementShelf,
+  isParkedIncrementStatus,
+} from "@specweave-studio/shared/specweaveIncrement";
+import {
+  boardCardReadyToPost,
+  boardCardStaleActive,
+  boardWaitStateChip,
+  boardWaitStateLabel,
+  boardWaitStateTone,
+  type BoardWaitChip,
+  type BoardWaitChipTone,
+} from "./boardWaitState";
+
+export {
+  boardCardReadyToPost,
+  boardCardStaleActive,
+  boardWaitStateChip,
+  boardWaitStateLabel,
+  boardWaitStateTone,
+  type BoardWaitChip,
+  type BoardWaitChipTone,
+};
 
 export const BOARD_COLUMN_LABELS: Record<ProjectBoardColumn, string> = {
   planned: "Planned",
   active: "Active",
-  review: "In review",
+  review: "Ready to close",
   done: "Done",
 };
 
@@ -88,7 +117,17 @@ export { PROJECT_BOARD_COLUMNS };
 export const BOARD_CARD_THREADS = 2;
 
 /** The states a card's thread line can be in, most urgent first. */
-const TONE_URGENCY = ["waiting", "failed", "working", "background", "unknown", "idle", "resolved"];
+const TONE_URGENCY = [
+  "waiting",
+  "limited",
+  "failed",
+  "held",
+  "working",
+  "background",
+  "unknown",
+  "idle",
+  "resolved",
+];
 
 /**
  * A card's threads in the order they matter: one that needs the person first,
@@ -128,10 +167,14 @@ export function boardOutOfReachNote(
   threads: ReadonlyArray<{
     readonly tone: string;
     readonly thread: { readonly title: string };
-    readonly machine: { readonly label: string };
+    readonly machine: { readonly label: string; readonly state?: string | undefined };
   }>,
 ): string {
-  const held = threads.filter((entry) => entry.tone === "unknown");
+  const held = threads.filter(
+    (entry) =>
+      entry.tone === "unknown" &&
+      (entry.machine.state === undefined || entry.machine.state === "unknown"),
+  );
   const first = held[0];
   if (first === undefined) return "";
   const machine = first.machine.label.split(" → ").at(-1) ?? first.machine.label;
@@ -156,32 +199,73 @@ export function boardCardPaused(card: {
 }
 
 /**
- * Whether the card is listed under Blocked: it is paused or has a blocked
- * task. A card that is both counts once; finished work never counts.
+ * The shelf a card is on, off the sprint columns: Needs fix for a fix-first
+ * pause, Parked for any other pause and for backlog; null for every other
+ * card. The server says so in `shelf`; for one that does not yet, the status
+ * and the pause reason tell the same.
+ */
+export function boardCardShelf(
+  card: Pick<ProjectBoardCard, "column" | "status"> &
+    Partial<Pick<ProjectBoardCard, "shelf" | "pausedReason" | "waitState" | "scheduledFor">>,
+): ProjectBoardShelf | null {
+  if (card.column !== "planned") return null;
+  if (card.shelf !== undefined) return card.shelf;
+  if (card.waitState === "scheduled") return "scheduled";
+  return incrementShelf(card.status, {
+    pausedReason: card.pausedReason,
+    scheduledFor: card.scheduledFor,
+  });
+}
+
+/**
+ * Whether the card is listed under Blocked: a task of it is blocked and the
+ * increment is not planned, backlog or paused. A pause is not a block: it is
+ * parked or needs a fix, and is counted there. Finished work never counts.
  */
 export function boardCardBlocked(card: BlockedFields): boolean {
-  if (card.column === "done") return false;
-  return card.blocked || boardCardPaused(card) || (card.blockedTasks ?? 0) > 0;
+  if (card.column === "done" || isParkedIncrementStatus(card.status)) return false;
+  return card.blocked || (card.blockedTasks ?? 0) > 0;
 }
 
 const tasksBlocked = (count: number) => `${count} ${count === 1 ? "task" : "tasks"} blocked`;
 
+/** What a card's chip says is holding it, and how loudly. */
+export interface BoardStuckChip {
+  /** `blocked` and `needsFix` ask for someone; `paused` is a deliberate stop. */
+  readonly kind: "blocked" | "needsFix" | "paused";
+  readonly label: string;
+}
+
 /**
- * The chip that says what is stuck: the whole increment (Paused), some tasks,
- * or both. A bare "Blocked" is left only for a server too old to count them.
+ * The chip that says what holds the card: blocked tasks, a fix a review asked
+ * for, or a pause. A bare "Blocked" is left only for a server too old to
+ * count the tasks.
  */
-export function boardBlockedChip(card: BlockedFields): string | null {
-  if (!boardCardBlocked(card)) return null;
-  const paused = boardCardPaused(card);
+export function boardStuckChip(
+  card: BlockedFields & Partial<Pick<ProjectBoardCard, "shelf" | "pausedReason">>,
+): BoardStuckChip | null {
+  if (card.column === "done") return null;
   const blocked = card.blockedTasks ?? 0;
-  if (paused) return blocked > 0 ? `Paused + ${tasksBlocked(blocked)}` : "Paused";
-  return blocked > 0 ? tasksBlocked(blocked) : "Blocked";
+  if (boardCardPaused(card)) {
+    const also = blocked > 0 ? ` + ${tasksBlocked(blocked)}` : "";
+    return boardCardShelf(card) === "needsFix"
+      ? { kind: "needsFix", label: `Needs fix${also}` }
+      : { kind: "paused", label: `Paused${also}` };
+  }
+  if (!boardCardBlocked(card)) return null;
+  return { kind: "blocked", label: blocked > 0 ? tasksBlocked(blocked) : "Blocked" };
 }
 
 /** Some tasks are stuck but others are still open, so work can go on. */
 export function boardRestCanContinue(card: BlockedFields): boolean {
   const blocked = card.blockedTasks ?? 0;
-  if (card.column === "done" || blocked === 0 || boardCardPaused(card)) return false;
+  if (
+    card.column === "done" ||
+    blocked === 0 ||
+    boardCardPaused(card) ||
+    isParkedIncrementStatus(card.status)
+  )
+    return false;
   return card.tasks.total - card.tasks.done > blocked;
 }
 
@@ -191,23 +275,33 @@ export const BOARD_CARD_REASONS = 2;
 export interface BoardReason {
   /** The blocked task, or null for the pause of the whole increment. */
   readonly taskId: string | null;
+  /** What the line starts with: the task, "Paused:" or "Fix first:". */
+  readonly label: string;
   readonly text: string;
 }
 
 /** Why the card is stuck, the pause first, then the blocked tasks in spec order. */
 export function boardReasons(
-  card: Pick<ProjectBoardCard, "column" | "status" | "paused" | "pausedReason" | "blockers">,
+  card: Pick<ProjectBoardCard, "column" | "status" | "paused" | "pausedReason" | "blockers"> &
+    Partial<Pick<ProjectBoardCard, "shelf">>,
 ): BoardReason[] {
-  if (card.column === "done") return [];
+  if (card.column === "done" || (isParkedIncrementStatus(card.status) && !boardCardPaused(card)))
+    return [];
   const reasons: BoardReason[] = [];
-  if (boardCardPaused(card) && card.paused !== undefined)
+  if (boardCardPaused(card) && card.paused !== undefined) {
+    const needsFix = boardCardShelf(card) === "needsFix";
+    const reason = card.pausedReason ?? "";
     reasons.push({
       taskId: null,
-      text: boardNoteText(card.pausedReason ?? "") || "no reason given",
+      // Under a "Needs fix" chip the line keeps the review's own words, said once.
+      label: needsFix ? "Fix first:" : "Paused:",
+      text: boardNoteText(needsFix ? fixFirstReasonText(reason) : reason) || "no reason given",
     });
+  }
   for (const blocker of card.blockers ?? [])
     reasons.push({
       taskId: blocker.taskId,
+      label: blocker.taskId,
       text: boardNoteText(blocker.note ?? "") || "blocked, no reason given",
     });
   return reasons;
@@ -220,14 +314,22 @@ export function boardReasons(
  * whose ledger shows work; the thread list is only known here.
  */
 export function boardThreadEvidence(
-  cards: ReadonlyArray<Pick<ProjectBoardCard, "incrementId" | "column">>,
-  threads: ReadonlyMap<string, ReadonlyArray<{ readonly tone: string }>>,
+  cards: ReadonlyArray<Pick<ProjectBoardCard, "incrementId" | "column" | "status">>,
+  threads: ReadonlyMap<
+    string,
+    ReadonlyArray<{ readonly tone: string; readonly needsYou?: boolean | undefined }>
+  >,
 ): string[] {
   return cards
     .filter(
       (card) =>
         card.column === "planned" &&
-        (threads.get(card.incrementId) ?? []).some((thread) => threadShowsWork(thread.tone)),
+        !isParkedIncrementStatus(card.status) &&
+        // A thread waiting on the person is not at work: answered and idle, the
+        // card goes back to Planned, not Active.
+        (threads.get(card.incrementId) ?? []).some(
+          (thread) => threadShowsWork(thread.tone) && !threadWaitsOnPerson(thread),
+        ),
     )
     .map((card) => card.incrementId);
 }
@@ -258,10 +360,61 @@ export function nextBoardPromotions(
   return { revision, ids: new Set([...previous.ids, ...evidence]) };
 }
 
+/** A thread that waits on the person: a question, a request, a plan, a Blockers line or a usage-limit stop. */
+export function threadWaitsOnPerson(thread: {
+  readonly tone: string;
+  readonly needsYou?: boolean | undefined;
+}): boolean {
+  return thread.needsYou === true || thread.tone === "waiting" || thread.tone === "limited";
+}
+
+/** Cards Needs you never lists: finished, parked, paused or waiting for a fix. */
+function cardCanNeedYou(
+  card: Pick<ProjectBoardCard, "column" | "status"> &
+    Partial<Pick<ProjectBoardCard, "shelf" | "pausedReason" | "paused">>,
+): boolean {
+  return card.column !== "done" && boardCardShelf(card) === null && !boardCardPaused(card);
+}
+
+/** The card is listed under Needs you: open, not shelved, and one of its threads waits on the person. */
+export function boardCardNeedsYou(
+  card: Pick<ProjectBoardCard, "column" | "status"> &
+    Partial<Pick<ProjectBoardCard, "shelf" | "pausedReason" | "paused">>,
+  threads: ReadonlyArray<{ readonly tone: string; readonly needsYou?: boolean | undefined }>,
+): boolean {
+  return cardCanNeedYou(card) && threads.some(threadWaitsOnPerson);
+}
+
 /**
- * The board with those cards in Active. Planned is never cut by the server,
- * so moving a card and its count is exact, and every heading counts what its
- * column shows.
+ * Open cards whose thread waits on the person. They are listed under Needs
+ * you, whatever their column, for as long as the thread waits: the set is
+ * read from the live thread list on every render, so a card leaves Needs you
+ * as soon as its question is answered and goes back to its own column. A
+ * card whose tasks are all done but whose threads ask nothing is not here:
+ * closing it is an agent's job (Ready to close).
+ */
+export function boardWaitingEvidence(
+  cards: ReadonlyArray<
+    Pick<ProjectBoardCard, "incrementId" | "column" | "status"> &
+      Partial<Pick<ProjectBoardCard, "shelf" | "pausedReason" | "paused">>
+  >,
+  threads: ReadonlyMap<
+    string,
+    ReadonlyArray<{ readonly tone: string; readonly needsYou?: boolean }>
+  >,
+): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const card of cards) {
+    if (boardCardNeedsYou(card, threads.get(card.incrementId) ?? [])) ids.add(card.incrementId);
+  }
+  return ids;
+}
+
+/**
+ * The board with active-thread promotions in Active. Planned and Active are
+ * never cut by the server, so moving a card and its count is exact. Cards
+ * waiting on the person keep their column; `boardGroups` lists them under
+ * Needs you, so they come back to it once answered.
  */
 export function boardWithPromotions<R extends Pick<ProjectBoardResult, "cards" | "counts">>(
   result: R,
@@ -269,9 +422,12 @@ export function boardWithPromotions<R extends Pick<ProjectBoardResult, "cards" |
 ): R {
   let moved = 0;
   const cards = result.cards.map((card) => {
-    if (card.column !== "planned" || !promoted.has(card.incrementId)) return card;
-    moved += 1;
-    return { ...card, column: "active" as const };
+    if (card.column === "done" || isParkedIncrementStatus(card.status)) return card;
+    if (card.column === "planned" && promoted.has(card.incrementId)) {
+      moved += 1;
+      return { ...card, column: "active" as const };
+    }
+    return card;
   });
   if (moved === 0) return result;
   return {
@@ -285,6 +441,42 @@ export function boardWithPromotions<R extends Pick<ProjectBoardResult, "cards" |
   };
 }
 
+const READY_TO_CLOSE_STATUSES: ReadonlySet<string> = new Set([
+  "ready-for-review",
+  "ready_for_review",
+  "in-review",
+  "in_review",
+  "review",
+]);
+
+/**
+ * True when an increment is eligible for the closure gate (all tasks
+ * done/skipped or status explicitly in review): an agent verifies its
+ * criteria and closes it. Nothing here waits on the person; a card that also
+ * has a thread waiting on them is listed under Needs you instead.
+ */
+export function boardCardReadyToClose(
+  card: Pick<ProjectBoardCard, "column" | "tasks"> &
+    Partial<
+      Pick<ProjectBoardCard, "status" | "columnReason" | "paused" | "readyToPost" | "publishState">
+    >,
+): boolean {
+  if (
+    card.column === "done" ||
+    boardCardPaused(card) ||
+    boardCardReadyToPost(card) ||
+    (card.status !== undefined && isParkedIncrementStatus(card.status))
+  ) {
+    return false;
+  }
+  if (card.columnReason === "tasks") return true;
+  if (card.tasks.total > 0 && card.tasks.done >= card.tasks.total) return true;
+  if (card.status !== undefined && READY_TO_CLOSE_STATUSES.has(card.status.trim().toLowerCase())) {
+    return true;
+  }
+  return false;
+}
+
 /* Requests for the coordinator ---------------------------------------------- */
 
 /**
@@ -293,17 +485,63 @@ export function boardWithPromotions<R extends Pick<ProjectBoardResult, "cards" |
  */
 export function boardAsk(
   card: Pick<ProjectBoardCard, "incrementId" | "column" | "tasks"> &
-    Partial<Pick<ProjectBoardCard, "status" | "paused" | "pausedReason" | "blockedTasks">>,
+    Partial<
+      Pick<
+        ProjectBoardCard,
+        | "status"
+        | "paused"
+        | "pausedReason"
+        | "blockedTasks"
+        | "shelf"
+        | "columnReason"
+        | "reviewComplete"
+        | "readyToPost"
+        | "publishState"
+        | "scheduledFor"
+        | "waitState"
+      >
+    >,
 ): { readonly label: string; readonly prompt: string } | null {
   if (card.column === "done") return null;
+  if (boardCardReadyToPost(card)) {
+    return {
+      label: "Review draft",
+      prompt: `Review the draft for increment ${card.incrementId} with me before publishing. Do not post automatically without explicit approval.`,
+    };
+  }
+  if (
+    card.status !== undefined &&
+    boardCardShelf({ ...card, status: card.status }) === "scheduled"
+  ) {
+    return {
+      label: "Start now",
+      prompt: `Increment ${card.incrementId} is scheduled for later${card.scheduledFor ? ` (${card.scheduledFor})` : ""}. Confirm whether to start it early.`,
+    };
+  }
   if (boardCardPaused(card)) {
     const reason = card.pausedReason?.trim();
+    if (
+      card.status !== undefined &&
+      boardCardShelf({ ...card, status: card.status }) === "needsFix"
+    )
+      return {
+        label: "Fix it",
+        prompt: `Increment ${card.incrementId} is paused until a review's findings are fixed${reason ? ` ("${reason}")` : ""}. Check which still hold, fix them, then resume it and ask for a new review.`,
+      };
     return {
       label: "Resume",
       prompt: `Resume increment ${card.incrementId}: it is paused${reason ? ` ("${reason}")` : ""}. Check whether that still holds, then pick up its next open task.`,
     };
   }
-  if (card.column === "review")
+  if (card.status !== undefined && isParkedIncrementStatus(card.status)) {
+    return {
+      label: "Start",
+      prompt: `Start increment ${card.incrementId} and complete every remaining task.`,
+    };
+  }
+  if (boardCardReadyToClose(card) && card.reviewComplete)
+    return { label: "Verify and close", prompt: `Verify and close increment ${card.incrementId}.` };
+  if (boardCardReadyToClose(card))
     return {
       label: "Review and close",
       prompt: `Verify, review and close increment ${card.incrementId}.`,
@@ -314,7 +552,7 @@ export function boardAsk(
     label: started ? "Continue" : "Start",
     prompt: started
       ? `Continue increment ${card.incrementId}: pick up its next open task.`
-      : `Start work on increment ${card.incrementId}: read its spec and begin with the first task.`,
+      : `Start increment ${card.incrementId} and complete every remaining task.`,
   };
 }
 
@@ -322,57 +560,455 @@ export function boardAsk(
 
 /**
  * What the board lists cards under, in the order a stacked list shows them:
- * the stuck work first, then the work in motion. Blocked is not a column of
- * the server's; it is every open card that is paused or has a blocked task.
+ * what waits on the person first, then work in motion, what is ready to
+ * close, what a review sent back, Planned, what is parked, and Done. Planned is the queue of what is next: backlog and paused
+ * increments sit on two shelves beside it (`boardCardShelf`), each a drawer
+ * that is folded until someone opens it. A card with a blocked task stays in
+ * its column with a warning chip, and is filterable from the health strip.
  */
-export const BOARD_GROUPS = ["blocked", "active", "review", "planned", "done"] as const;
+export const BOARD_GROUPS = [
+  "needsYou",
+  "active",
+  "readyToPost",
+  "review",
+  "needsFix",
+  "planned",
+  "scheduled",
+  "parked",
+  "done",
+] as const;
 export type BoardGroupId = (typeof BOARD_GROUPS)[number];
+export type BoardWideColumnId = ProjectBoardColumn | "readyToPost";
 
-/** Side by side, Blocked is a band on top and the columns read in the order work moves. */
-export const BOARD_GROUPS_WIDE: ReadonlyArray<BoardGroupId> = ["blocked", ...PROJECT_BOARD_COLUMNS];
+/** Side by side, lifecycle columns read in the order work moves. */
+export const BOARD_GROUPS_WIDE: ReadonlyArray<BoardWideColumnId> = [
+  "planned",
+  "active",
+  "readyToPost",
+  "review",
+  "done",
+];
+/** The drawers above the columns when side by side: Needs fix, Scheduled, Parked. */
+export const BOARD_SHELVES: ReadonlyArray<ProjectBoardShelf> = [...PROJECT_BOARD_SHELVES];
 
-export const BOARD_GROUP_LABELS: Record<BoardGroupId, string> = {
-  blocked: "Blocked",
-  ...BOARD_COLUMN_LABELS,
-};
-
-/** The one group a card is listed under. */
-export function boardCardGroup(card: BlockedFields): BoardGroupId {
-  return boardCardBlocked(card) ? "blocked" : card.column;
+export function boardGroupIsShelf(group: BoardGroupId): group is ProjectBoardShelf {
+  return group === "needsFix" || group === "scheduled" || group === "parked";
 }
 
-export function boardGroups<C extends BlockedFields>(
+export const BOARD_GROUP_LABELS: Record<BoardGroupId, string> = {
+  ...BOARD_COLUMN_LABELS,
+  needsYou: "Needs you",
+  readyToPost: "Ready to post",
+  needsFix: "Needs fix",
+  scheduled: "Scheduled",
+  parked: "Parked",
+};
+
+/** What a drawer holds, for the line under its heading. */
+export const BOARD_SHELF_NOTES: Record<ProjectBoardShelf, string> = {
+  needsFix: "Paused until what a review found is fixed.",
+  scheduled: "Scheduled routines and future-dated increments waiting for their run window.",
+  parked: "Backlog and paused work. Nothing here is waiting on anyone.",
+};
+
+/** The line under the Needs you heading. */
+export const BOARD_NEEDS_YOU_NOTE =
+  "A thread waits on you: a question, a request, a sign-in or a plan. Answer it and the card moves back on its own.";
+
+type GroupFields = Pick<ProjectBoardCard, "column" | "status"> &
+  Partial<
+    Pick<
+      ProjectBoardCard,
+      | "incrementId"
+      | "shelf"
+      | "pausedReason"
+      | "paused"
+      | "readyToPost"
+      | "publishState"
+      | "waitState"
+      | "scheduledFor"
+    >
+  >;
+
+const NO_WAITING: ReadonlySet<string> = new Set();
+
+/**
+ * The one group a card is listed under: Needs you while a thread waits on the
+ * person (`waiting`, from `boardWaitingEvidence`), else Ready to post for
+ * unapproved social/marketing drafts, else its shelf, else its column.
+ */
+export function boardCardGroup(
+  card: GroupFields,
+  waiting: ReadonlySet<string> = NO_WAITING,
+): BoardGroupId {
+  if (card.incrementId !== undefined && waiting.has(card.incrementId) && cardCanNeedYou(card))
+    return "needsYou";
+  if (boardCardReadyToPost(card)) return "readyToPost";
+  return boardCardShelf(card) ?? card.column;
+}
+
+export function boardGroups<C extends GroupFields>(
   cards: ReadonlyArray<C>,
+  waiting: ReadonlySet<string> = NO_WAITING,
 ): Record<BoardGroupId, C[]> {
   const groups: Record<BoardGroupId, C[]> = {
-    blocked: [],
+    needsYou: [],
     active: [],
+    readyToPost: [],
     review: [],
+    needsFix: [],
     planned: [],
+    scheduled: [],
+    parked: [],
     done: [],
   };
-  for (const card of cards) groups[boardCardGroup(card)].push(card);
+  for (const card of cards) groups[boardCardGroup(card, waiting)].push(card);
   return groups;
 }
 
 /**
- * What each heading counts. The server cuts only Done, and a Done card is
- * never blocked, so every blocked card is held: a column's count is the
- * server's less the cards that moved to Blocked, and the five add up.
+ * What each heading counts. The server counts shelved cards inside `planned`
+ * and readyToPost drafts inside `review` for wire compatibility, so Planned and
+ * Ready to close show what remains after separating shelves, Ready to post,
+ * and Needs you. Every open card is counted in exactly one group.
  */
 export function boardGroupCounts(
   counts: ProjectBoardResult["counts"],
-  blocked: ReadonlyArray<Pick<ProjectBoardCard, "column">>,
+  cards: ReadonlyArray<GroupFields> = [],
+  waiting: ReadonlySet<string> = NO_WAITING,
 ): Record<BoardGroupId, number> {
-  const result: Record<BoardGroupId, number> = { blocked: blocked.length, ...counts };
-  for (const card of blocked) result[card.column] = Math.max(0, result[card.column] - 1);
-  return result;
+  const shelved = { needsFix: 0, scheduled: 0, parked: 0 };
+  const lifted = { planned: 0, active: 0, review: 0 };
+  let needsYou = 0;
+  let readyToPostCards = 0;
+  for (const card of cards) {
+    const group = boardCardGroup(card, waiting);
+    if (group === "needsYou") {
+      needsYou += 1;
+      if (card.column !== "done") lifted[card.column] += 1;
+      continue;
+    }
+    if (group === "readyToPost") {
+      readyToPostCards += 1;
+      if (card.column !== "done") lifted[card.column] += 1;
+      continue;
+    }
+    if (boardGroupIsShelf(group)) {
+      shelved[group] += 1;
+    }
+  }
+  const hasOpenCards = cards.some((card) => card.column !== "done");
+  const needsFix = hasOpenCards ? shelved.needsFix : (counts.needsFix ?? 0);
+  const scheduled = hasOpenCards ? shelved.scheduled : (counts.scheduled ?? 0);
+  const parked = hasOpenCards ? shelved.parked : (counts.parked ?? 0);
+  const readyToPost = hasOpenCards ? readyToPostCards : (counts.readyToPost ?? 0);
+  const reviewLifted = hasOpenCards ? lifted.review : readyToPost;
+  return {
+    needsYou,
+    active: Math.max(0, counts.active - lifted.active),
+    readyToPost,
+    review: Math.max(0, counts.review - reviewLifted),
+    needsFix,
+    planned: Math.max(0, counts.planned - needsFix - scheduled - parked - lifted.planned),
+    scheduled,
+    parked,
+    done: counts.done,
+  };
 }
 
-/** The label a card under Blocked carries, so it still says where the work stands. */
-export function boardStateLabel(card: BlockedFields): string | undefined {
-  return boardCardGroup(card) === "blocked" ? BOARD_COLUMN_LABELS[card.column] : undefined;
+/* Health strip -------------------------------------------------------------- */
+
+/** Open non-planned increments idle for at least 14 days count as stalled. */
+export const BOARD_STALLED_DAYS = 14;
+export const BOARD_STALLED_MS = BOARD_STALLED_DAYS * 24 * 60 * 60 * 1000;
+
+export const BOARD_HEALTH_FILTERS = [
+  "live",
+  "needsYou",
+  "readyToPost",
+  "ready",
+  "blocked",
+  "needsFix",
+  "stalled",
+  "unstarted",
+] as const;
+export type BoardHealthFilterId = (typeof BOARD_HEALTH_FILTERS)[number];
+
+export const BOARD_HEALTH_LABELS: Record<BoardHealthFilterId, string> = {
+  live: "Live",
+  needsYou: "Needs you",
+  readyToPost: "Ready to post",
+  ready: "Ready to close",
+  blocked: "Blocked",
+  needsFix: "Needs fix",
+  stalled: "Stalled",
+  unstarted: "Not started",
+};
+
+export interface BoardHealthOption {
+  readonly id: BoardHealthFilterId;
+  readonly label: string;
+  readonly count: number;
 }
+
+type HealthCard = Pick<
+  ProjectBoardCard,
+  | "incrementId"
+  | "column"
+  | "status"
+  | "tasks"
+  | "blocked"
+  | "paused"
+  | "blockedTasks"
+  | "updatedAt"
+> &
+  Partial<
+    Pick<
+      ProjectBoardCard,
+      | "ledgerAt"
+      | "hasTaskEvents"
+      | "shelf"
+      | "pausedReason"
+      | "readyToPost"
+      | "publishState"
+      | "waitState"
+      | "scheduledFor"
+      | "staleActive"
+    >
+  >;
+
+export function boardCardMatchesHealth(
+  card: HealthCard,
+  threads: ReadonlyArray<{ readonly tone: string; readonly needsYou?: boolean | undefined }>,
+  filter: BoardHealthFilterId | null,
+  now: number,
+): boolean {
+  if (filter === null) return true;
+  if (card.column === "done") return false;
+  const live = threads.some((entry) => threadShowsWork(entry.tone));
+  const needsYou = boardCardNeedsYou(card, threads);
+  const readyToPost = boardCardReadyToPost(card);
+  switch (filter) {
+    case "live":
+      return live;
+    case "needsYou":
+      return needsYou;
+    case "readyToPost":
+      return readyToPost && !needsYou;
+    case "ready":
+      return card.column === "review" && !needsYou && !readyToPost;
+    case "blocked":
+      return boardCardBlocked(card);
+    case "needsFix":
+      return boardCardShelf(card) === "needsFix";
+    case "stalled": {
+      if (card.column === "planned" || live) return false;
+      const stamp = card.ledgerAt ?? card.updatedAt;
+      if (!stamp) return false;
+      const parsed = Date.parse(stamp);
+      return Number.isFinite(parsed) && now - parsed >= BOARD_STALLED_MS;
+    }
+    case "unstarted":
+      // Planned queue or stale Active with no live runner and no task activity; excludes Scheduled/Parked/Needs fix.
+      return (
+        (card.column === "planned" && boardCardShelf(card) === null) ||
+        boardCardStaleActive(card, live)
+      );
+  }
+}
+
+export function boardHealthOptions(
+  cards: ReadonlyArray<HealthCard>,
+  threadsByIncrement: ReadonlyMap<
+    string,
+    ReadonlyArray<{ readonly tone: string; readonly needsYou?: boolean | undefined }>
+  >,
+  now: number,
+  routineCounts: number | { readonly needsYou?: number; readonly readyToPost?: number } = 0,
+): BoardHealthOption[] {
+  const needsYouRoutines =
+    typeof routineCounts === "number" ? routineCounts : (routineCounts.needsYou ?? 0);
+  const readyToPostRoutines =
+    typeof routineCounts === "number" ? 0 : (routineCounts.readyToPost ?? 0);
+  const counts: Record<BoardHealthFilterId, number> = {
+    live: 0,
+    needsYou: needsYouRoutines,
+    readyToPost: readyToPostRoutines,
+    ready: 0,
+    blocked: 0,
+    needsFix: 0,
+    stalled: 0,
+    unstarted: 0,
+  };
+  for (const card of cards) {
+    if (card.column === "done") continue;
+    const threads = threadsByIncrement.get(card.incrementId) ?? [];
+    for (const id of BOARD_HEALTH_FILTERS) {
+      if (boardCardMatchesHealth(card, threads, id, now)) counts[id] += 1;
+    }
+  }
+  return BOARD_HEALTH_FILTERS.map((id) => ({
+    id,
+    label: BOARD_HEALTH_LABELS[id],
+    count: counts[id],
+  }));
+}
+
+/* Guarded card moves & drag-and-drop ---------------------------------------- */
+
+export interface BoardMoveOption {
+  readonly target: ProjectBoardMoveTarget;
+  readonly label: string;
+}
+
+/** True only when a local open increment (not already plain planned) has zero task work recorded yet. */
+export function boardCardCanDemoteToPlanned(
+  card: Pick<
+    ProjectBoardCard,
+    "column" | "status" | "paused" | "tasks" | "blockedTasks" | "source" | "hasTaskEvents"
+  >,
+): boolean {
+  if (card.column === "done") return false;
+  if (card.column === "planned" && !boardCardPaused(card) && card.status === "planned") {
+    return false;
+  }
+  if (card.source?.kind === "remote") return false;
+  if (card.hasTaskEvents) return false;
+  return card.tasks.done === 0 && (card.tasks.active ?? 0) === 0 && (card.blockedTasks ?? 0) === 0;
+}
+
+/** Allowed guarded status moves for a card's menu. */
+export function boardCardMoveOptions(
+  card: Pick<
+    ProjectBoardCard,
+    "column" | "status" | "paused" | "tasks" | "blockedTasks" | "source" | "hasTaskEvents"
+  > &
+    Partial<Pick<ProjectBoardCard, "columnReason" | "readyToPost" | "publishState">>,
+): BoardMoveOption[] {
+  if (card.column === "done" || card.source?.kind === "remote") return [];
+  const options: BoardMoveOption[] = [];
+  if (boardCardPaused(card)) {
+    options.push({ target: "active", label: "Resume" });
+    if (boardCardCanDemoteToPlanned(card)) {
+      options.push({ target: "planned", label: "Move to Planned" });
+    }
+  } else {
+    if (card.column === "planned") {
+      options.push({ target: "active", label: "Move to Active" });
+    }
+    if (boardCardReadyToClose(card)) {
+      options.push({ target: "done", label: "Close (run gate)" });
+    }
+    if (boardCardCanDemoteToPlanned(card)) {
+      options.push({ target: "planned", label: "Move to Planned" });
+    }
+    options.push({ target: "paused", label: "Pause" });
+  }
+  return options;
+}
+
+type DropCard = Pick<
+  ProjectBoardCard,
+  "column" | "status" | "paused" | "tasks" | "blockedTasks" | "source" | "hasTaskEvents"
+> &
+  Partial<
+    Pick<
+      ProjectBoardCard,
+      | "incrementId"
+      | "shelf"
+      | "pausedReason"
+      | "columnReason"
+      | "readyToPost"
+      | "publishState"
+      | "waitState"
+      | "scheduledFor"
+    >
+  >;
+
+/** Returns the target status if dropping `card` onto `group` is allowed, else null. */
+export function boardDropTargetAllowed(
+  card: DropCard,
+  group: BoardGroupId,
+): ProjectBoardMoveTarget | null {
+  if (card.column === "done" || card.source?.kind === "remote") return null;
+  // Parking is the card menu's Pause; Needs fix, Scheduled and Ready to post are derived states.
+  if (group === "parked")
+    return boardCardPaused(card) || card.status === "backlog" ? null : "paused";
+  if (group === "needsFix" || group === "scheduled" || group === "readyToPost") return null;
+  if (group === "active" && (card.column === "planned" || boardCardPaused(card))) {
+    return "active";
+  }
+  if (
+    group === "planned" &&
+    boardCardGroup(card) !== "planned" &&
+    boardCardCanDemoteToPlanned(card)
+  ) {
+    return "planned";
+  }
+  if (group === "done" && boardCardReadyToClose(card)) {
+    return "done";
+  }
+  return null;
+}
+
+/** Explains why dropping `card` onto `group` is refused. */
+export function boardDropRefusalReason(
+  card: DropCard,
+  group: BoardGroupId,
+  waiting: ReadonlySet<string> = NO_WAITING,
+): string | null {
+  if (boardDropTargetAllowed(card, group) !== null) return null;
+  if (group === boardCardGroup(card, waiting)) return null;
+  if (card.source?.kind === "remote") {
+    return "This increment only exists on a remote branch and cannot be moved here.";
+  }
+  if (group === "needsFix") {
+    return 'Needs fix lists increments paused with a reason that starts with "Fix first". Pause it with that reason instead.';
+  }
+  if (group === "parked") {
+    return "This increment is already paused or in the backlog.";
+  }
+  if (group === "needsYou") {
+    return "Needs you lists work while one of its threads waits on you. Answer the thread and the card moves back on its own.";
+  }
+  if (group === "scheduled") {
+    return "Scheduled lists routines and future-dated increments automatically until their scheduled time arrives.";
+  }
+  if (group === "readyToPost") {
+    return "Ready to post lists completed social and marketing drafts waiting for your publish confirmation.";
+  }
+  if (group === "review") {
+    return "Ready to close is set automatically when every task is done or skipped. An agent then verifies and closes it.";
+  }
+  if (group === "done") {
+    if (boardCardReadyToPost(card)) {
+      return "Review and confirm publishing this draft before moving it to Done.";
+    }
+    return "Finish all tasks before dropping into Done to run the specweave complete closure gate.";
+  }
+  if (group === "planned") {
+    return "Cannot move back to Planned after task work has started.";
+  }
+  return "This move is not allowed.";
+}
+
+/* Kind filter & exception-only routines (re-exported from boardWaitState.ts) - */
+
+export {
+  BOARD_KIND_FILTERS,
+  BOARD_KIND_LABELS,
+  boardCardKind,
+  boardCardMatchesKind,
+  boardExceptionRoutines,
+  boardKindCounts,
+  boardRoutineGroup,
+  boardRoutineMatchesKind,
+  type BoardKindFilterId,
+  type BoardRoutineException,
+  type BoardRoutineExceptionKind,
+  type BoardRoutineInput,
+  type BoardRoutineThreadState,
+} from "./boardWaitState";
 
 /* Machines ------------------------------------------------------------------ */
 
@@ -462,7 +1098,7 @@ export function boardCardOnMachine(
  * only known once every thread has said which increment it works on.
  */
 export function boardMachineOptions(
-  cards: ReadonlyArray<Pick<ProjectBoardCard, "incrementId" | "column">>,
+  cards: ReadonlyArray<Pick<ProjectBoardCard, "incrementId" | "column" | "status">>,
   threads: ReadonlyMap<string, ReadonlyArray<BoardMachineThread>>,
   answered: boolean,
 ): BoardMachineOption[] {

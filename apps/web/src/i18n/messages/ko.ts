@@ -2,13 +2,87 @@ import type { Messages } from "./en";
 
 /** Korean. "스레드" for thread, "제공업체" for provider, "대체 모델" for fallback. */
 export const ko: Messages = {
+  "Check that Persi opens at sign-in.": "로그인할 때 Persi가 열리는지 확인하세요.",
+  "Keep the lid open if this Mac has one.": "덮개가 있는 Mac이라면 열어 두세요.",
+  "Check whether macOS logs you out after inactivity.":
+    "사용하지 않을 때 macOS에서 자동으로 로그아웃되는지 확인하세요.",
+  "Caps Lock is on at {machine}.": "{machine}에서 Caps Lock이 켜져 있습니다.",
+  "Someone at {machine} must unlock it and allow this device to view the screen.":
+    "{machine} 앞에 있는 사람이 잠금을 해제하고 이 기기에서 화면을 볼 수 있도록 허용해야 합니다.",
+  "Control of {machine} from this device has ended. At {machine}, unlocked, request control from here and choose Always allow with Can unlock ticked.":
+    "이 기기에서 {machine}을 제어할 수 있는 기간이 끝났습니다. 현장에서 {machine}의 잠금을 해제한 뒤 여기서 제어를 요청하고 현장에서 잠금 해제 가능을 선택한 후 항상 허용을 누르세요.",
+  "Someone at {machine} must unlock it and turn on Can unlock for this device in Screen sharing settings.":
+    "현장에서 {machine}의 잠금을 해제하고 화면 공유 설정에서 이 기기의 잠금 해제 가능을 켜야 합니다.",
+  "Someone at {machine} must unlock it and verify this device’s link.":
+    "현장에서 {machine}의 잠금을 해제하고 이 기기의 연결을 확인해야 합니다.",
+  "Use the Persi desktop app. Someone at {machine} must unlock it and approve this device.":
+    "Persi 데스크톱 앱을 사용하세요. 현장에서 {machine}의 잠금을 해제하고 이 기기를 승인해야 합니다.",
+  "Someone at {machine} must unlock it and check this device in Settings > Machines > Screen sharing.":
+    "현장에서 {machine}의 잠금을 해제하고 설정 > 머신 > 화면 공유에서 이 기기를 확인해야 합니다.",
+  "Someone at {machine} must unlock it and approve control.":
+    "현장에서 {machine}의 잠금을 해제하고 제어를 승인해야 합니다.",
+  "Someone must unlock this screen at {machine}.":
+    "{machine}에서 직접 이 화면의 잠금을 해제해야 합니다.",
+  "Wait for {machine} to lock again, then retry.":
+    "{machine}이 다시 잠길 때까지 기다린 후 다시 시도하세요.",
+  "Someone at {machine} must check the control helper.":
+    "현장에서 {machine}의 제어 도우미를 확인해야 합니다.",
+  "Control of {machine} is busy. Try again shortly.":
+    "{machine}의 제어 기능이 사용 중입니다. 잠시 후 다시 시도하세요.",
+  "Someone at {machine} must restore write access to the screen sharing file.":
+    "현장에서 {machine}의 화면 공유 파일에 대한 쓰기 권한을 복구해야 합니다.",
+  "Reconnect in the Persi desktop app to request lock-screen access to {machine}.":
+    "Persi 데스크톱 앱에서 다시 연결하여 {machine}의 잠금 화면 접근을 요청하세요.",
+  "Remote unlock of {machine} works until {date}":
+    "{machine}의 원격 잠금 해제는 {date}까지 가능합니다",
+  "Less than 7 days left.": "7일 미만 남았습니다.",
+  "Keep screen sharing on and Persi connected.": "화면 공유와 Persi 연결을 유지하세요.",
+  "Check that sharing settings can be read and saved.":
+    "공유 설정을 읽고 저장할 수 있는지 확인하세요.",
+  "Allow Screen Recording for Persi.": "Persi의 화면 기록을 허용하세요.",
+  "Allow Persi in {permission}.": "{permission}에서 Persi를 허용하세요.",
+  "Check lock screen support in the installed app.": "설치된 앱의 잠금 화면 지원을 확인하세요.",
+  "Verify the link to {device}.": "{device} 연결을 확인하세요.",
+  "Always allow viewing from {device}.": "{device}에서 보기를 항상 허용하세요.",
+  "Always allow control from {device}.": "{device}에서 제어를 항상 허용하세요.",
+  "Turn on Can unlock for {device}.": "{device}의 잠금 해제 권한을 켜세요.",
+  "Lock this Mac and test unlocking from {device}.":
+    "이 Mac을 잠근 후 {device}에서 잠금 해제를 테스트하세요.",
+  "Check for Persi app updates.": "Persi 앱 업데이트를 확인하세요.",
+  "Check for Persi service updates.": "Persi 서비스 업데이트를 확인하세요.",
+  "Keep this Mac plugged in.": "이 Mac을 전원에 연결해 두세요.",
+  "Prevent automatic sleep on AC power.": "전원 연결 시 자동 잠자기를 끄세요.",
+  "Plan for local sign-in after a FileVault restart.":
+    "FileVault 사용 중 재시동 후 현장에서 로그인할 준비를 하세요.",
+  "Check when macOS updates can restart this Mac.":
+    "macOS 업데이트로 이 Mac이 언제 재시동될 수 있는지 확인하세요.",
+  "Require a password immediately after locking.": "잠금 즉시 암호를 요구하도록 설정하세요.",
+  "Up to date": "최신 상태",
+  Held: "보류됨",
+  Failed: "실패",
+  "Waiting for quiet": "유휴 상태 대기 중",
+  Unknown: "알 수 없음",
+  Pass: "통과",
+  Review: "확인 필요",
+  "Ready while away": "외출 전 확인",
+  "Remote unlock from {device} works until {date}":
+    "{device}에서 원격 잠금 해제 가능 기한은 {date}입니다",
+  "On this Mac: {step}": "이 Mac에서: {step}",
+  "Since {date}": "{date}부터",
+  "Last unlocked {date}": "마지막 잠금 해제: {date}",
+  "Until {date}": "{date}까지",
+  "Allowing control with this box unchecked removes any previous permission to unlock this Mac.":
+    "이 상자를 선택하지 않고 제어를 허용하면 이 Mac의 기존 잠금 해제 권한이 취소됩니다.",
+  "Persi couldn’t save Can unlock. Check this device in Screen sharing settings.":
+    "Persi에서 잠금 해제 권한을 저장하지 못했습니다. 화면 공유 설정에서 이 기기를 확인하세요.",
+  "Last checked {date}": "마지막 확인 {date}",
   "common.sentenceSpace": " ",
   "settings.language.title": "언어",
   "settings.language.description":
-    "이 기기에서 SpecWithCode에 표시할 언어입니다. 일부 화면은 아직 영어로 표시됩니다.",
+    "이 기기에서 Persi에 표시할 언어입니다. 일부 화면은 아직 영어로 표시됩니다.",
   "settings.language.system": "시스템({language})",
 
-  "wizard.title": "SpecWithCode 설정",
+  "wizard.title": "Persi 설정",
   "wizard.stage.connect": "컴퓨터",
   "wizard.stage.agents": "에이전트",
   "wizard.stage.access": "권한",
@@ -34,15 +108,14 @@ export const ko: Messages = {
   "wizard.connection.connecting": "연결 중…",
   "wizard.connection.addComputer": "컴퓨터 추가",
   "wizard.connection.telemetry":
-    "사용 원격 분석은 기본적으로 꺼져 있습니다. 서버 환경에서 켜지 않는 한 SpecWithCode는 제품 사용 데이터를 보내지 않습니다.",
+    "사용 원격 분석은 기본적으로 꺼져 있습니다. 서버 환경에서 켜지 않는 한 Persi는 제품 사용 데이터를 보내지 않습니다.",
   "wizard.connect.loadingSignIn": "로그인 불러오는 중…",
   "wizard.connect.signIn": "로그인",
   "wizard.connect.loadingComputers": "컴퓨터 불러오는 중…",
   "wizard.connect.noComputers": "아직 연결된 컴퓨터가 없습니다.",
   "wizard.connect.runThis":
     "연결할 각 컴퓨터에서 이 명령을 실행하세요. Tailscale이나 포트 포워딩 없이 다른 기기에서 해당 컴퓨터에 접속할 수 있습니다.",
-  "wizard.connect.keepRunning":
-    "SpecWithCode를 계속 실행해 두고, 위에서 설정할 컴퓨터를 선택하세요.",
+  "wizard.connect.keepRunning": "Persi를 계속 실행해 두고, 위에서 설정할 컴퓨터를 선택하세요.",
 
   "wizard.pairing.failed": "페어링하지 못했습니다.",
   "wizard.pairing.label": "페어링 링크",
@@ -51,7 +124,7 @@ export const ko: Messages = {
   "wizard.pairing.pair": "페어링",
   "wizard.pairing.runThis": "코드가 있는 컴퓨터에서 이 명령을 실행하세요.",
   "wizard.pairing.startFirst":
-    "먼저 SpecWithCode를 시작하거나 {serve}를 실행하세요. tailnet을 사용하려면 {tailscale}을 추가하세요.",
+    "먼저 Persi를 시작하거나 {serve}를 실행하세요. tailnet을 사용하려면 {tailscale}을 추가하세요.",
 
   "wizard.agents.title": "에이전트 연결",
   "wizard.agents.description":
@@ -113,7 +186,7 @@ export const ko: Messages = {
   "wizard.access.keepSupervised": "감독 유지",
   "wizard.access.keepCurrent": "현재 권한 유지",
   "wizard.access.saving": "저장 중…",
-  "wizard.access.askedOnce": "한 번만 묻습니다. 설정 > 일반에서 바꿀 수 있습니다.",
+  "wizard.access.askedOnce": "한 번만 묻습니다. 설정 > 프로젝트 > 스레드에서 바꿀 수 있습니다.",
   "wizard.access.saveFailed": "전체 권한이 저장되지 않았습니다. 연결을 확인하고 다시 시도하세요.",
   "wizard.access.calloutTitle": "추천: 전체 권한",
   "wizard.access.calloutIntroSupervised":
@@ -126,17 +199,17 @@ export const ko: Messages = {
   "wizard.access.close": "닫기",
   "wizard.access.onTitle": "전체 권한이 켜졌습니다",
   "wizard.access.onDescription":
-    "이 채팅과 새 채팅에 적용됩니다. 메시지 입력란이나 설정 > 일반에서 바꿀 수 있습니다.",
+    "이 채팅과 새 채팅에 적용됩니다. 메시지 입력란이나 설정 > 프로젝트 > 스레드에서 바꿀 수 있습니다.",
   "wizard.access.undo": "실행 취소",
-  "wizard.access.undoFailed": "실행 취소하지 못했습니다. 설정 > 일반에서 바꾸세요.",
+  "wizard.access.undoFailed": "실행 취소하지 못했습니다. 설정 > 프로젝트 > 스레드에서 바꾸세요.",
 
   "update.downloadFailed": "업데이트를 다운로드하지 못했습니다",
   "update.startFailed": "업데이트 다운로드를 시작하지 못했습니다",
   "update.unexpected": "예기치 않은 오류가 발생했습니다.",
   "update.downloaded": "업데이트를 다운로드했습니다",
-  "update.quitReopen": "SpecWithCode를 종료했다가 다시 열면 설치됩니다.",
-  "update.productVersion": "SpecWithCode {version}",
-  "update.productNewer": "새 버전의 SpecWithCode",
+  "update.quitReopen": "Persi를 종료했다가 다시 열면 설치됩니다.",
+  "update.productVersion": "Persi {version}",
+  "update.productNewer": "새 버전의 Persi",
   "update.available": "{product}을(를) 사용할 수 있습니다. 설정하기 전에 업데이트하세요.",
   "update.downloading": "업데이트 다운로드 중…",
   "update.downloadingPercent": "업데이트 다운로드 중({percent}%)…",
@@ -166,13 +239,15 @@ export const ko: Messages = {
   "limit.sentenceJoin": ". ",
   "limit.reset.unavailable": "초기화 시간을 알 수 없음",
   "limit.reset.in": "{duration} 후 초기화({clock})",
+  "limit.reset.monthlyEstimate": "월간 한도 초기화 예상 시각은 {clock}입니다",
   "limit.reset.at": "{clock}에 초기화",
   "limit.next.waiting":
     "초기화가 가까워서 이 스레드는 전환하지 않고 기다렸다가 여기서 다시 시작합니다.",
   "limit.next.resumingNow": "한도가 초기화되어 여기서 다시 시작합니다.",
-  "limit.next.continuesAtReset": "이 스레드는 초기화되면 자동으로 계속됩니다.",
+  "limit.next.continuesAtReset":
+    "이 스레드는 초기화되면 자동으로 계속되며, 한도가 먼저 풀리면 더 일찍 계속됩니다.",
   "limit.next.continuingNow": "한도가 초기화되어 계속 진행합니다.",
-  "limit.next.byRule": "프로젝트 규칙에 따라 {label}에서 계속합니다.",
+  "limit.next.byRule": "사용 가능한 경우 프로젝트에서 {label}을 시도합니다.",
   "limit.title.credits": "API 크레딧을 모두 사용했습니다",
   "limit.title.included": "포함된 사용량 한도에 도달했습니다",
   "limit.title.usage": "사용량 한도에 도달했습니다",
@@ -183,7 +258,7 @@ export const ko: Messages = {
   "limit.error.recovery": "한도 복구 설정을 변경하지 못했습니다.",
   "limit.error.project": "프로젝트 설정을 변경하지 못했습니다.",
   "limit.auto.savedHint":
-    "이 스레드에 저장했습니다. 다시 시작한 후에도 SpecWithCode가 중단된 턴을 자동으로 이어갑니다.",
+    "이 스레드에 저장했습니다. 다시 시작한 후에도 Persi가 중단된 턴을 자동으로 이어갑니다.",
   "limit.auto.whenUsage": "사용량이 생기면 자동으로 계속",
   "limit.auto.whenReset": "한도가 초기화되면 자동으로 계속",
   "limit.saving": "저장 중...",
@@ -191,9 +266,9 @@ export const ko: Messages = {
   "limit.project.hint": "이미 한도로 대기 중인 이 프로젝트의 스레드도 계속합니다.",
   "limit.project.label": "한도가 초기화되면 이 프로젝트의 스레드를 자동으로 계속",
   "limit.noReset.withHandoffs":
-    "제공업체가 이 한도의 초기화 시간을 알려 주지 않아 스레드가 자동으로 계속될 수 없습니다. 지금 다른 모델이나 컴퓨터로 전환하거나 초기화 후에 메시지를 보내세요.",
+    "제공업체가 이 한도의 초기화 시간을 알려 주지 않았습니다. 자동 계속이 켜져 있으면 스레드가 스스로 몇 번 다시 시도하고, 계정에 다시 로그인하면 바로 다시 시도합니다. 지금 다른 모델이나 컴퓨터로 전환하거나 초기화 후에 메시지를 보내세요.",
   "limit.noReset":
-    "제공업체가 이 한도의 초기화 시간을 알려 주지 않아 스레드가 자동으로 계속될 수 없습니다. 초기화 후에 메시지를 보내세요.",
+    "제공업체가 이 한도의 초기화 시간을 알려 주지 않았습니다. 자동 계속이 켜져 있으면 스레드가 스스로 몇 번 다시 시도하고, 계정에 다시 로그인하면 바로 다시 시도합니다. 초기화 후에 메시지를 보내세요.",
   "limit.orElsewhere": "또는 지금 다른 모델이나 컴퓨터로 전환:",
   "limit.insteadOfWaiting": "기다리지 않고 다른 모델이나 컴퓨터로 전환:",
   "limit.fallback.hint":
@@ -202,6 +277,7 @@ export const ko: Messages = {
   "limit.otherModelsAria": "다른 대체 모델",
   "limit.otherModels": "다른 모델",
   "limit.chooseModel": "모델 선택",
+  "limit.chooseAnyModel": "다른 모델 선택…",
   "limit.device.hint":
     "이 대화의 요약과 함께 {label}({model})에서 스레드를 시작합니다. 이 기기에서 푸시하지 않은 변경 사항은 함께 가지 않습니다.",
   "limit.device.fresh": "{label}에서 새로 시작(요약만)",
@@ -219,7 +295,8 @@ export const ko: Messages = {
   "limit.check.unverified":
     "일반 사용 권한을 확인하지 못했습니다. 스레드는 중단된 상태로 유지됩니다.",
   "limit.approaching.title": "{provider}의 사용량이 {percent}% 남았습니다",
-  "limit.approaching.question": "한도로 턴이 중단되기 전에 이 스레드를 {label}(으)로 전환할까요?",
+  "limit.approaching.question":
+    "{provider}이(가) 거부할 때까지 턴은 계속 실행됩니다. 그 후에는 초기화 뒤 같은 모델로 마치거나, 지금 {label}(으)로 전환할 수 있습니다.",
   "limit.approaching.switch": "{label}(으)로 전환",
   "limit.approaching.notNow": "나중에",
   "limit.preswitch.blocked":
@@ -276,7 +353,7 @@ export const ko: Messages = {
   "fallback.showOlder": { other: "이전 버전 {count}개 표시" },
   "fallback.noProviders": "이 컴퓨터에 아직 제공업체가 없습니다.",
   "fallback.footnote":
-    "모델을 제외하면 모든 제공업체에서 자동 전환 대상에서 빠지며, 직접 선택할 수는 있습니다. 새 모델은 제외하기 전까지 허용됩니다. 여기 표시되는 접근 권한은 SpecWithCode가 확인할 수 있는 것뿐입니다. GitHub Actions 사용 시간, X 구독, 스타트업 크레딧은 이 제공업체 중 하나에 그것으로 로그인하지 않는 한 모델 접근 권한이 아닙니다.",
+    "모델을 제외하면 모든 제공업체에서 자동 전환 대상에서 빠지며, 직접 선택할 수는 있습니다. 새 모델은 제외하기 전까지 허용됩니다. 여기 표시되는 접근 권한은 Persi가 확인할 수 있는 것뿐입니다. GitHub Actions 사용 시간, X 구독, 스타트업 크레딧은 이 제공업체 중 하나에 그것으로 로그인하지 않는 한 모델 접근 권한이 아닙니다.",
   "fallback.summary.models": { other: "모델 {count}개" },
   "fallback.summary.ready": "{count}개 사용 가능",
   "fallback.summary.excluded": "{count}개 제외됨",
@@ -304,7 +381,7 @@ export const ko: Messages = {
     "비워 두면 모델 등급을 따릅니다. 여기에 목록이 있으면 한도 상황에서 등급 대신 사용됩니다.",
   "limitSettings.order.descriptionWaits": "모두 여유가 없으면 스레드는 기다립니다.",
   "limitSettings.order.descriptionAny":
-    "이 모델들 다음에는 SpecWithCode가 준비된 다른 제공업체를 시도합니다.",
+    "이 모델들 다음에는 Persi가 준비된 다른 제공업체를 시도합니다.",
   "limitSettings.order.statusTiers": "모델 등급 사용",
   "limitSettings.order.statusAny": "준비된 모든 제공업체",
   "limitSettings.order.addModel": "모델 추가",
@@ -339,7 +416,7 @@ export const ko: Messages = {
     "턴이 한도로 중단되고 새로 읽은 사용량으로 계정이 한도에 도달했음이 확인되면, 계정에 적립된 초기화(Claude와 Codex에서 제공) 중 하나를 사용하여 대체 전에 같은 제공업체에서 계속합니다. 한도 구간마다 최대 한 번이며, 한도를 시뮬레이션하는 동안에는 사용하지 않습니다.",
   "limitSettings.spend.title": "Codex 크레딧을 먼저 사용",
   "limitSettings.spend.description":
-    "Codex 턴이 요금제 한도로 중단되고 계정에 유료 크레딧이 있으면, 대체 전에 크레딧으로 그 턴을 계속합니다. SpecWithCode는 크레딧을 구매하거나 자동 충전을 변경하지 않습니다.",
+    "Codex 턴이 요금제 한도로 중단되고 계정에 유료 크레딧이 있으면, 대체 전에 크레딧으로 그 턴을 계속합니다. Persi는 크레딧을 구매하거나 자동 충전을 변경하지 않습니다.",
   "limitSettings.api.title": "API 크레딧을 먼저 사용",
   "limitSettings.api.description":
     "Claude 구독 턴이 한도로 중단되고 새로 읽은 사용량으로 확인되면, 대체 전에 Anthropic API 크레딧으로 과금되는 Claude 인스턴스(자체 API 키 또는 Claude Console 로그인)에서 같은 모델로 그 턴을 계속합니다. API 계정이 여러 개라면, 크레딧 부족으로 거절된 턴은 다음 계정으로 넘어갑니다. 한도가 초기화되거나 이 설정을 끄는 즉시 스레드는 구독으로 돌아갑니다. 한도를 시뮬레이션하는 동안에는 사용하지 않습니다. 이 설정이 없어도 한도 배너에서 각 계정을 버튼으로 제공합니다.",
@@ -363,9 +440,9 @@ export const ko: Messages = {
   "limitSettings.spend.confirm": "크레딧 사용",
   "limitSettings.api.confirmTitle": "Claude API 크레딧을 자동으로 사용할까요?",
   "limitSettings.api.confirmProject":
-    "이 프로젝트에서 확인된 Claude 구독 한도로 중단된 턴은 묻지 않고 Claude API 키 인스턴스에서 계속합니다. 크레딧이 떨어지면 다음 API 계정으로 넘어가며, 스레드는 한도가 초기화될 때까지 그곳에 머뭅니다. 그곳에서 실행하는 모든 턴과 그곳에서 시작하는 모든 스레드는 키의 API 조직에 API 요금으로 청구됩니다. SpecWithCode는 그 잔액을 읽거나 제한할 수 없으니 Claude Console에서 지출 한도를 설정하세요.",
+    "이 프로젝트에서 확인된 Claude 구독 한도로 중단된 턴은 묻지 않고 Claude API 키 인스턴스에서 계속합니다. 크레딧이 떨어지면 다음 API 계정으로 넘어가며, 스레드는 한도가 초기화될 때까지 그곳에 머뭅니다. 그곳에서 실행하는 모든 턴과 그곳에서 시작하는 모든 스레드는 키의 API 조직에 API 요금으로 청구됩니다. Persi는 그 잔액을 읽거나 제한할 수 없으니 Claude Console에서 지출 한도를 설정하세요.",
   "limitSettings.api.confirmGlobal":
-    "이 설정을 재정의하지 않은 모든 프로젝트에서, 확인된 Claude 구독 한도로 중단된 턴은 묻지 않고 Claude API 키 인스턴스에서 계속합니다. 크레딧이 떨어지면 다음 API 계정으로 넘어가며, 스레드는 한도가 초기화될 때까지 그곳에 머뭅니다. 그곳에서 실행하는 모든 턴과 그곳에서 시작하는 모든 스레드는 키의 API 조직에 API 요금으로 청구됩니다. SpecWithCode는 그 잔액을 읽거나 제한할 수 없으니 Claude Console에서 지출 한도를 설정하세요.",
+    "이 설정을 재정의하지 않은 모든 프로젝트에서, 확인된 Claude 구독 한도로 중단된 턴은 묻지 않고 Claude API 키 인스턴스에서 계속합니다. 크레딧이 떨어지면 다음 API 계정으로 넘어가며, 스레드는 한도가 초기화될 때까지 그곳에 머뭅니다. 그곳에서 실행하는 모든 턴과 그곳에서 시작하는 모든 스레드는 키의 API 조직에 API 요금으로 청구됩니다. Persi는 그 잔액을 읽거나 제한할 수 없으니 Claude Console에서 지출 한도를 설정하세요.",
   "limitSettings.api.confirm": "API 크레딧 사용",
   "providerModels.count": { other: "모델 {count}개" },
   "providerModels.favorites": { other: "즐겨찾기 {count}개" },

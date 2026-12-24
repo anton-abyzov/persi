@@ -17,6 +17,7 @@ import {
 } from "@specweave-studio/contracts";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { machineHandoff } from "../../studio/machineHandoff";
+import type { FolderProject } from "../../studio/sendToMachine";
 import {
   copySettled,
   copyDestinationKey,
@@ -67,7 +68,7 @@ import {
   copyStartInput,
   replaceAllDecisions,
   replaceAllLeftText,
-  replaceAllOutcome,
+  replaceAllPointer,
   replaceAllReady,
   replacementText,
   replacesNothing,
@@ -96,7 +97,6 @@ import {
   NOT_ABSOLUTE,
   openCopiedProject,
   POLL_MS,
-  REPOSITORY_SETTLE_MS,
   useCopyReporting,
   useLiveState,
   type CopyChoices,
@@ -104,18 +104,17 @@ import {
 import { useCopyLink } from "./useCopyLink";
 import { HandoffCopyFooter } from "./HandoffCopyFooter";
 import { HandoffWorkspaceSummary, type HandoffWorkspaceContext } from "./HandoffWorkspaceSummary";
-import { reviewedSecrets, type RepositoryChoices } from "./handoffCopySecrets";
+import { reviewedSecrets } from "./handoffCopySecrets";
+import { repositoryDecisionPending, useRepositoryReplan } from "./useRepositoryReplan";
 
 export { folderCopyStorageKey, isFolderCopyNotFound, readPendingCopy };
 export type { CopyMachine };
-
 type Stage = CopyStage;
 
 /**
  * Copies the project folder to another machine: the destination pulls the files from
  * this machine, previews what changes, and applies only after approval.
  */
-
 export function HandoffFolderCopy({
   project,
   coordinatorId,
@@ -137,7 +136,7 @@ export function HandoffFolderCopy({
   onCloseLockChange,
   onOpenProject,
 }: {
-  readonly project: EnvironmentProject;
+  readonly project: FolderProject;
   readonly coordinatorId: ThreadId | null;
   readonly workspaceContext?: HandoffWorkspaceContext;
   readonly sourceLabel: string;
@@ -220,12 +219,24 @@ export function HandoffFolderCopy({
   // Why the destination compares again; null for the first compare.
   const [recompare, setRecompare] = useState<CopyRecompare>(null);
   const [working, setWorking] = useState(false);
-  // Clone and skip choices not yet in the destination's plan, and whether it is re-comparing.
-  const [repositoryChoices, setRepositoryChoices] = useState<RepositoryChoices | null>(null);
-  const [replanning, setReplanning] = useState(false);
-  const repositoryDraft = useRef<RepositoryChoices | null>(null);
-  const repositoryTimer = useRef<number | null>(null);
-  const repositorySending = useRef(false);
+  // A Measure that failed on the source: setup shows the track stopped at Measure.
+  const [measureStopped, setMeasureStopped] = useState(false);
+  const repositories = useRepositoryReplan(() => ({
+    latestPending,
+    sendChoices: async (environmentId, operationId, sent) => {
+      unwrap(
+        await decide({
+          environmentId,
+          input: { operationId, clone: sent.clone, skip: sent.skip },
+        }),
+      );
+    },
+    pollCopy: (environmentId, operationId, signal) =>
+      pollCopy(environmentId, operationId, undefined, signal),
+    withoutReplaceAll,
+    show,
+    setError,
+  }));
   const [linkDialog, setLinkDialog] = useState(false);
   // The machine a copy was just cancelled for before Apply, said once on the setup form.
   const [cancelledFor, setCancelledFor] = useState<string | null>(null);
@@ -239,6 +250,7 @@ export function HandoffFolderCopy({
   const knownProject = (environmentId: EnvironmentId, targetFolder: string) => {
     const known = latestSavedProject.current?.(environmentId, targetFolder);
     return known &&
+      known.workspaceRoot !== null &&
       copyDestinationKey(known.environmentId, known.workspaceRoot) ===
         copyDestinationKey(environmentId, targetFolder)
       ? known
@@ -249,10 +261,7 @@ export function HandoffFolderCopy({
   const measureStop = useRef<AbortController | null>(null);
   useEffect(() => {
     const controller = abort.current;
-    return () => {
-      controller.abort();
-      if (repositoryTimer.current !== null) window.clearTimeout(repositoryTimer.current);
-    };
+    return () => controller.abort();
   }, []);
 
   const target = machines.find((entry) => entry.id === machine) ?? null;
@@ -267,8 +276,8 @@ export function HandoffFolderCopy({
     copy,
     summaryNow,
     copyNow,
-    repositoryChoices,
-    repositoryDraft,
+    repositoryChoices: repositories.choices,
+    repositoryDraft: repositories.draft,
     latestPending,
     done: stage === "done",
     keep: (choice) => {
@@ -277,11 +286,13 @@ export function HandoffFolderCopy({
       else draft.keepDraft({ secrets: choice });
     },
     readSummary: (saved) => readSummary(saved),
+    storageKey,
   });
   const { busy, closeLocked } = useCopyReporting({
     environmentId: project.environmentId,
     projectId: project.id,
     stage,
+    replanning: repositories.replanning,
     working,
     mode,
     machine,
@@ -386,6 +397,7 @@ export function HandoffFolderCopy({
     environmentId: EnvironmentId,
     operationId: string,
     onRunning?: (next: FolderCopyStatus) => void,
+    signal = abort.current.signal,
   ) => {
     for (;;) {
       const next = unwrap(
@@ -397,7 +409,7 @@ export function HandoffFolderCopy({
       setCopy(next);
       if (copySettled(next)) return next;
       onRunning?.(next);
-      await sleep(POLL_MS, abort.current.signal);
+      await sleep(POLL_MS, signal);
     }
   };
 
@@ -453,6 +465,7 @@ export function HandoffFolderCopy({
       // The dialog closed: measuring keeps going on the source and the pointer stays.
       if (isAbortError(cause)) throw cause;
       remember(null);
+      setMeasureStopped(true);
       setStage("setup");
       throw cause;
     } finally {
@@ -544,8 +557,8 @@ export function HandoffFolderCopy({
     if (next.state === "previewed" && !saved.needsComparison) {
       if (saved.replaceAll) {
         // The ticked secret files went to the source when Replace all was clicked.
-        if (replaceAllReady(next)) {
-          await applyNow(saved, true);
+        if (replaceAllReady(next, saved.replaceAllBasis)) {
+          await applyNow(saved, true, next.previewRevision);
           return;
         }
         withoutReplaceAll(saved);
@@ -555,7 +568,7 @@ export function HandoffFolderCopy({
         next.capturedAt === undefined &&
         legacyOperation.current === saved.operationId
       ) {
-        await applyNow(saved);
+        await applyNow(saved, false, next.previewRevision);
         return;
       }
     }
@@ -568,7 +581,8 @@ export function HandoffFolderCopy({
       environmentId: project.environmentId,
       input: { operationId },
     });
-    if (read._tag === "Success") setMeasured(read.value.progress ?? null);
+    if (read._tag === "Success")
+      setMeasured(read.value.state === "building" ? (read.value.progress ?? null) : null);
   };
 
   /** Starts the destination comparing with the chosen classes, then settles its preview. */
@@ -624,6 +638,12 @@ export function HandoffFolderCopy({
       const summaryRead = readSummary(saved);
       let next: FolderCopyStatus;
       try {
+        // A recently closed dialog may still be submitting a second choice.
+        // Its first preview is not the one this dialog should offer for approval.
+        while (repositoryDecisionPending(saved.operationId)) {
+          setStage("planning");
+          await sleep(POLL_MS, abort.current.signal);
+        }
         next = await pollCopy(environmentId, saved.operationId, (running) => {
           const comparing = running.state === "planned" || running.state === "scanning";
           if (comparing && saved.replaceAll) setRecompare(recompareFor(saved.replaceAllOutcome));
@@ -673,6 +693,7 @@ export function HandoffFolderCopy({
         }
         await abandonSource(saved, "The copy was not started.", false);
         setStage("setup");
+        setMeasureStopped(measuring?.state === "failed");
         if (measuring?.state === "failed" && measuring.error) throw new Error(measuring.error);
         return;
       }
@@ -749,6 +770,7 @@ export function HandoffFolderCopy({
     }
     const operationId = randomUUID();
     setSummary(null);
+    setMeasureStopped(false);
     const projectFolder = copiedProjectFolder(folder, projectRelativePath);
     const projectId = destinationProjectId(machine, mode, projectFolder);
     const existing = mode === "copy-and-move" && knownProject(machine, projectFolder) !== null;
@@ -764,7 +786,7 @@ export function HandoffFolderCopy({
       projectRelativePath,
       projectId,
       selection,
-      secrets: choices.secrets ?? secrets.chosen,
+      secrets: secrets.settled(choices.secrets),
       ...(secrets.gate.blocked ? { secretsStay: true as const } : {}),
       method: choices.method,
       ...(choices.auto ? { auto: true } : {}),
@@ -816,6 +838,7 @@ export function HandoffFolderCopy({
           ),
         setScanStatus,
         setSummary,
+        secrets.untick,
       );
     });
 
@@ -851,54 +874,8 @@ export function HandoffFolderCopy({
       show(await pollCopy(machine, pending.operationId));
     });
 
-  // Clone and skip clicks show at once and wait briefly, so several clicks re-compare
-  // once. The preview stays on screen while the destination compares; Copy waits for it.
-  const changeRepositories = (next: RepositoryChoices) => {
-    repositoryDraft.current = next;
-    setRepositoryChoices(next);
-    if (repositoryTimer.current !== null) window.clearTimeout(repositoryTimer.current);
-    repositoryTimer.current = window.setTimeout(() => {
-      repositoryTimer.current = null;
-      void sendRepositories();
-    }, REPOSITORY_SETTLE_MS);
-    setReplanning(true);
-  };
-  const sendRepositories = async () => {
-    if (repositorySending.current) return;
-    repositorySending.current = true;
-    try {
-      for (;;) {
-        const sent = repositoryDraft.current;
-        const saved = latestPending.current;
-        if (!sent || !saved) break;
-        const environmentId = saved.environmentId as EnvironmentId;
-        if (saved.replaceAll) withoutReplaceAll(saved);
-        unwrap(
-          await decide({
-            environmentId,
-            input: { operationId: saved.operationId, clone: sent.clone, skip: sent.skip },
-          }),
-        );
-        const next = await pollCopy(environmentId, saved.operationId);
-        // Clicks made while comparing go out in one more round.
-        if (repositoryDraft.current !== sent) continue;
-        repositoryDraft.current = null;
-        setRepositoryChoices(null);
-        if (next.state !== "previewed") show(next);
-        break;
-      }
-    } catch (cause) {
-      repositoryDraft.current = null;
-      setRepositoryChoices(null);
-      if (!isAbortError(cause)) setError(messageOf(cause));
-    } finally {
-      repositorySending.current = false;
-      if (repositoryTimer.current === null) setReplanning(false);
-    }
-  };
-
   /** Approves, then checks a failed answer once in case the approval landed anyway. */
-  const applyNow = async (saved: PendingCopy, secretsSent = false) => {
+  const applyNow = async (saved: PendingCopy, secretsSent = false, revision?: string) => {
     const environmentId = saved.environmentId as EnvironmentId;
     const operationId = saved.operationId;
     if (sourceChanged) throw new Error(tx("The source changed. Compare again before copying."));
@@ -909,16 +886,20 @@ export function HandoffFolderCopy({
       withoutReplaceAll(saved);
       throw new Error(secrets.gate.note ?? secretsSourceOnlyText(sourceLabel));
     }
-    if (!secretsSent || secretsBlockedNow(project.environmentId, environmentId))
-      await secrets.sendTicked(operationId);
+    // Staged again unless the list sent still matches every window's choice (and a reopen).
+    await secrets.sendCurrent(
+      operationId,
+      secretsSent && !secretsBlockedNow(project.environmentId, environmentId),
+    );
     setStage("copying");
     try {
       const input = approveInput(
         operationId,
         project.environmentId,
-        pendingSecrets(saved).included,
+        secrets.settled(pendingSecrets(saved)).included,
         secrets.sentFor(operationId),
         environmentId,
+        revision,
       );
       setCopy(unwrap(await approve({ environmentId, input })));
     } catch (cause) {
@@ -955,7 +936,7 @@ export function HandoffFolderCopy({
       if (!machine || !pending) return;
       const saved = secrets.told(pending);
       if (saved !== pending) remember(saved);
-      await applyNow(saved);
+      await applyNow(saved, false, copy?.previewRevision);
     });
 
   // Takes the source version of everything still open, then copies. The pointer records
@@ -966,14 +947,9 @@ export function HandoffFolderCopy({
       const environmentId = pending.environmentId as EnvironmentId;
       // Ticked secret files go first: an approval after the dialog closed cannot send them.
       await secrets.sendTicked(pending.operationId);
-      const outcome = replaceAllOutcome(copy.rows);
-      const saved: PendingCopy = {
-        ...secrets.told(pending),
-        replaceAll: true,
-        replaceAllOutcome: outcome,
-      };
+      const saved = replaceAllPointer(secrets.told(pending), copy);
       remember(saved);
-      setRecompare(recompareFor(outcome));
+      setRecompare(recompareFor(saved.replaceAllOutcome!));
       setStage("planning");
       let next: FolderCopyStatus;
       try {
@@ -1192,6 +1168,7 @@ export function HandoffFolderCopy({
     setCopyAgain(false);
     setRecompare(null);
     setCancelledFor(null);
+    setMeasureStopped(false);
     if (!keepChoices) {
       setSelection(DEFAULT_COPY_SELECTION);
       secrets.setChosen(ALL_SECRETS);
@@ -1358,9 +1335,10 @@ export function HandoffFolderCopy({
             replaceLeft={replaceLeft}
             replacingFiles={replacingFiles}
             onChange={(input) => void change(input)}
-            repositoryChoices={repositoryChoices}
-            onRepositories={changeRepositories}
-            replanning={replanning}
+            repositoryChoices={repositories.choices}
+            onRepositories={repositories.change}
+            replanning={repositories.replanning}
+            measureStopped={measureStopped}
             secretPaths={secrets.paths}
             includeSecrets={secrets.choice.included}
             onSecretsChange={(included, paths) =>
@@ -1393,7 +1371,7 @@ export function HandoffFolderCopy({
             secretsNote={secrets.leftNote}
             onSendSecrets={
               secrets.canSendLeft && pending && !transferRecovery
-                ? () => void copyAgainNow(false, ALL_SECRETS)
+                ? () => void copyAgainNow(false, secrets.includeAll())
                 : null
             }
             secretsLocked={secrets.gate.note}
@@ -1445,7 +1423,8 @@ export function HandoffFolderCopy({
             onCompareAgain={rechoose}
             stage={stage}
             error={error}
-            busy={busy || replanning}
+            busy={busy || repositories.replanning}
+            replanning={repositories.replanning}
             working={working}
             pending={pending}
             copy={copy}

@@ -1,5 +1,6 @@
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
+import { Rolldown } from "vite-plus/pack";
 
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
@@ -19,6 +20,29 @@ const publicConfigDefine = {
     repoEnv.STUDIO_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
   ),
 };
+
+const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;
+
+/**
+ * The picker preload passes `installPageWorld` to
+ * `contextBridge.executeInMainWorld`, which runs the function's source text in
+ * the preview page. Bundle the module's imports into the function body so that
+ * text stands on its own.
+ */
+const pageWorldFunction = (): Rolldown.Plugin => ({
+  name: "studio:preview-page-world",
+  async load(id) {
+    if (!PAGE_WORLD_MODULE.test(id)) return null;
+    const bundle = await Rolldown.rolldown({ input: id, platform: "browser" });
+    try {
+      const { output } = await bundle.generate({ format: "iife", name: "pageWorld" });
+      for (const file of await bundle.watchFiles) this.addWatchFile(file);
+      return `export function installPageWorld() {\n${output[0].code}\nreturn pageWorld.installPageWorld();\n}\n`;
+    } finally {
+      await bundle.close();
+    }
+  },
+});
 
 export default defineConfig({
   run: {
@@ -110,8 +134,12 @@ export default defineConfig({
       deps: {
         // Sandboxed Electron preloads cannot reliably resolve package imports
         // from inside the packaged ASAR. Bundle Clerk's preload bridge into the
-        // preload artifact instead of leaving a runtime require() behind.
-        alwaysBundle: (id) => id === "@clerk/electron" || id.startsWith("@clerk/electron/"),
+        // preload artifact instead of leaving a runtime require() behind. The same holds for
+        // the shared workspace package (the Persi Jarvis build switch).
+        alwaysBundle: (id) =>
+          id === "@clerk/electron" ||
+          id.startsWith("@clerk/electron/") ||
+          id.startsWith("@specweave-studio/shared/"),
       },
     },
     {
@@ -121,6 +149,7 @@ export default defineConfig({
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/preview-pick-preload.ts"],
+      plugins: [pageWorldFunction()],
       deps: {
         alwaysBundle: (id) => id === "react-grab" || id.startsWith("react-grab/"),
       },
@@ -141,6 +170,24 @@ export default defineConfig({
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/mac-permission-preload.ts"],
+    },
+    {
+      // The screen sharing prompt and banner: self-contained, like the one above.
+      format: "cjs",
+      outDir: "dist-electron",
+      dts: false,
+      sourcemap: true,
+      outExtensions: () => ({ js: ".cjs" }),
+      entry: ["src/screen-share-preload.ts"],
+    },
+    {
+      // The hidden Persi Jarvis voice window: self-contained, like the one above.
+      format: "cjs",
+      outDir: "dist-electron",
+      dts: false,
+      sourcemap: true,
+      outExtensions: () => ({ js: ".cjs" }),
+      entry: ["src/live-agent-voice-preload.ts"],
     },
   ],
   test: {

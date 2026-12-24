@@ -2,15 +2,17 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/shell";
 
 import {
-  checkoutKeyEnvironmentId,
   checkoutUnavailableReason,
   chooseCoordinatorView,
   coordinatorElsewhere,
   coordinatorMachineKey,
   heldCheckoutKey,
+  linkedCoordinatorProjects,
   keptCoordinatorCopies,
   orchestratorCopies,
   COORDINATOR_NEEDS_UPDATE_PROBLEM,
+  pageMachineKey,
+  resolveProjectPageCheckout,
   unloadedMachineRef,
   unloadedMachineRefs,
   unconfirmedCoordinatorProblem,
@@ -39,6 +41,64 @@ const linked = (
       coordinatorBinding: { epoch, state, ...(predecessor ? { predecessor } : {}) },
     },
   }) as unknown as EnvironmentProject;
+
+describe("linkedCoordinatorProjects", () => {
+  const atRoot = (copy: EnvironmentProject) => ({ ...copy, workspaceRoot: "/team/app" });
+  const source = atRoot(plain("local", "solo"));
+  const first = atRoot(linked("alpha", "p", "active"));
+  const second = atRoot(linked("beta", "p", "active"));
+  const same = () => "example.org/team/app";
+
+  it("offers one route per link, in the same order whichever machine answered first", () => {
+    for (const projects of [
+      [first, second],
+      [second, first],
+    ]) {
+      expect(linkedCoordinatorProjects(source, [source, ...projects], same)).toEqual([
+        { key: "logical-project:logical:one", title: "One", machines: ["alpha", "beta"] },
+      ]);
+    }
+    expect(linkedCoordinatorProjects(first, [first, second], same)).toEqual([]);
+    expect(linkedCoordinatorProjects(source, [first], () => null)).toEqual([]);
+  });
+
+  it("follows a matched link to unresolved and unloaded members except retired records", () => {
+    const copy = {
+      ...second,
+      workspaceSettings: {
+        ...second.workspaceSettings,
+        logicalProject: {
+          ...second.workspaceSettings?.logicalProject,
+          members: [
+            { environmentId: "gamma", projectId: "p" },
+            { environmentId: "old", projectId: "p" },
+          ],
+        },
+      },
+    } as unknown as EnvironmentProject;
+    const place = (p: EnvironmentProject) => (p === first ? null : same());
+    const retired = new Set(["old"]);
+    expect(linkedCoordinatorProjects(source, [copy, first], place, retired)).toEqual([
+      { key: "logical-project:logical:one", title: "One", machines: ["alpha", "beta", "gamma"] },
+    ]);
+    retired.add("beta");
+    expect(linkedCoordinatorProjects(source, [copy, first], place, retired)).toEqual([]);
+  });
+
+  it("excludes other places, scratch folders, assistants, archived and automated projects", () => {
+    for (const flags of [{ archived: true }, { kind: "personal" }, { origin: "automated" }]) {
+      const excluded = {
+        ...first,
+        workspaceSettings: { ...first.workspaceSettings, ...flags },
+      } as EnvironmentProject;
+      expect(linkedCoordinatorProjects(source, [excluded], same)).toEqual([]);
+    }
+    expect(linkedCoordinatorProjects(source, [{ ...first, scratch: true }], same)).toEqual([]);
+    expect(
+      linkedCoordinatorProjects(source, [first], (p) => (p === source ? same() : "other")),
+    ).toEqual([]);
+  });
+});
 
 describe("chooseCoordinatorView", () => {
   it("shows the last viewed checkout when it is listed", () => {
@@ -184,7 +244,10 @@ describe("chooseCoordinatorView for linked copies", () => {
     const formerlyTransferred = linked("env-m3", "c", "active", 0);
     const freshlyAdded = linked("env-m5", "e", "active", 1);
     // A machine on the old version reconnects, claiming it took over from m3.
-    const oldPeer = linked("env-old", "o", "active", 7, { environmentId: "env-m3", projectId: "c" });
+    const oldPeer = linked("env-old", "o", "active", 7, {
+      environmentId: "env-m3",
+      projectId: "c",
+    });
     for (const members of [
       [m4Coordinator, formerlyTransferred, freshlyAdded],
       [m4Coordinator, formerlyTransferred, freshlyAdded, oldPeer],
@@ -248,7 +311,6 @@ describe("a workers-only copy whose coordinator is on another machine", () => {
     });
     expect(coordinatorElsewhere(sameMachine, [sameMachine])).toBeNull();
   });
-
 });
 
 describe("unloadedMachineRef", () => {
@@ -272,6 +334,36 @@ describe("unloadedMachineRef", () => {
 
   it("names a linked machine this device never synced", () => {
     expect(unloadedMachineRef([withRefs], "env-minis:proj-minis")).toEqual(minis);
+  });
+
+  it("opens the window's own Persi seat before a saved machine this window cannot reach (1448 AC-20)", () => {
+    // m4's window, Persi last viewed on a machine it no longer reaches (M5 while signed out).
+    const key = pageMachineKey({
+      routeCheckout: null,
+      ownSeatKey: "env-m4:proj-a",
+      lastChoice: "env-minis:proj-minis",
+    });
+    expect(key).toBe("env-m4:proj-a");
+    expect(unloadedMachineRef([withRefs], key)).toBeNull();
+  });
+
+  it("still says so when the route itself names the unreachable machine", () => {
+    const key = pageMachineKey({
+      routeCheckout: "env-minis:proj-minis",
+      ownSeatKey: "env-m4:proj-a",
+      lastChoice: null,
+    });
+    expect(unloadedMachineRef([withRefs], key)).toEqual(minis);
+  });
+
+  it("falls back to the saved choice for a project with no own seat", () => {
+    expect(
+      pageMachineKey({
+        routeCheckout: undefined,
+        ownSeatKey: null,
+        lastChoice: "env-minis:proj-minis",
+      }),
+    ).toBe("env-minis:proj-minis");
   });
 
   it("is null for a loaded checkout, no key, or a key outside the project", () => {
@@ -391,10 +483,6 @@ describe("checkoutUnavailableReason", () => {
   it("names an online machine with no such project", () => {
     expect(reason("env-m4")).toBe("not-registered");
   });
-  it("reads the machine from a saved checkout key", () => {
-    expect(checkoutKeyEnvironmentId("env-m4:proj-a")).toBe("env-m4");
-    expect(checkoutKeyEnvironmentId("env-m4")).toBe("env-m4");
-  });
 });
 
 describe("heldCheckoutKey", () => {
@@ -498,5 +586,71 @@ it("names the unconfirmed machine as a phrase with a slot, so it translates", ()
   expect(unconfirmedCoordinatorProblem("m4")).toEqual({
     text: "{machine} has not confirmed where the coordinator is yet. Reconnect it to send messages.",
     values: { machine: "m4" },
+  });
+});
+
+describe("resolveProjectPageCheckout", () => {
+  const online = (environmentId: string) => ({ environmentId, connection: { phase: "connected" } });
+  const base = {
+    projectKey: "key",
+    members: [m4, m1],
+    checkoutKey: null,
+    savedChoice: undefined,
+    projects: [m4, m1],
+    environments: [online("env-m4"), online("env-m1")],
+    unreachable: new Set<string>(),
+    checkoutProjectsLive: true,
+    savedProjectsLive: true,
+    primaryEnvironmentId: "env-m4",
+    ownSeat: null,
+  };
+
+  it("shows the route checkout when its machine has it", () => {
+    const result = resolveProjectPageCheckout({ ...base, checkoutKey: "env-m1:proj-b" });
+    expect(result.view.member).toBe(m1);
+    expect(result.unknownRef).toBeNull();
+  });
+
+  it("drops a route checkout its online machine answered it does not have", () => {
+    const result = resolveProjectPageCheckout({
+      ...base,
+      checkoutKey: "env-m1:gone",
+      savedChoice: "env-m1:proj-b",
+    });
+    expect(result.routeCheckout).toBeNull();
+    expect(result.view.member).toBe(m1);
+  });
+
+  it("keeps a route checkout whose machine has not sent its projects yet", () => {
+    const result = resolveProjectPageCheckout({
+      ...base,
+      checkoutKey: "env-m1:gone",
+      checkoutProjectsLive: false,
+    });
+    expect(result.routeCheckout).toBe("env-m1:gone");
+    expect(result.view.member).toBeUndefined();
+  });
+
+  it("names a linked machine this device never loaded, so the page shows no stand-in", () => {
+    const withRef = {
+      environmentId: "env-m4",
+      id: "proj-a",
+      workspaceSettings: {
+        logicalProject: {
+          id: "logical:one",
+          title: "One",
+          coordinatorId: "c",
+          members: [{ environmentId: "env-far", projectId: "proj-far", coordinatorThreadId: "t" }],
+        },
+      },
+    } as unknown as EnvironmentProject;
+    const result = resolveProjectPageCheckout({
+      ...base,
+      members: [withRef],
+      projects: [withRef],
+      savedChoice: "env-far:proj-far",
+      savedProjectsLive: false,
+    });
+    expect(result.unknownRef?.environmentId).toBe("env-far");
   });
 });

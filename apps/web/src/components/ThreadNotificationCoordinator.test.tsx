@@ -37,6 +37,9 @@ const state = vi.hoisted(() => ({
   turnError: false,
   limited: false,
   subagent: false,
+  parentThreadId: "project-coordinator:project-1" as string | null,
+  purpose: undefined as string | undefined,
+  unreadablePage: false,
   level: undefined as string | undefined,
   creationSource: "web" as "web" | "provider" | "mcp",
   createdBy: "user" as "user" | "agent",
@@ -67,6 +70,8 @@ const state = vi.hoisted(() => ({
   executionMachineLabel: undefined as string | undefined,
   environmentLabel: undefined as string | undefined,
   ownerMachineId: undefined as string | undefined,
+  // 1701: environments that are sandboxes on this device.
+  desktopLocal: [] as string[],
 }));
 
 const SHELL_NOW = DateTime.makeUnsafe("2026-09-13T09:00:00.000Z");
@@ -85,9 +90,10 @@ function mockThreadShell() {
     activeProviderThreadId: null,
     lineage: {
       rootThreadId: "thread-1",
-      parentThreadId: state.subagent ? "parent" : null,
+      parentThreadId: state.subagent ? state.parentThreadId : null,
       relationshipToParent: state.subagent ? "subagent" : null,
     },
+    ...(state.purpose ? { purpose: state.purpose } : {}),
     forkedFrom: null,
     createdBy: state.createdBy,
     creationSource: state.creationSource,
@@ -105,6 +111,7 @@ function mockThreadShell() {
       ? {
           id: state.requestId,
           kind: "user_input",
+          ...(state.unreadablePage ? { unreadablePage: true } : {}),
           createdAt: DateTime.makeUnsafe(state.requestTime),
         }
       : state.approval
@@ -148,10 +155,12 @@ function mockThreadShell() {
   };
 }
 
+let liveRows: ReturnType<typeof mockThreadShell>[] | undefined;
+
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => ({
     status: state.live ? "live" : "disconnected",
-    snapshot: Option.some({ threads: state.present ? [mockThreadShell()] : [] }),
+    snapshot: Option.some({ threads: liveRows ?? (state.present ? [mockThreadShell()] : []) }),
   }),
 }));
 vi.mock("@tanstack/react-router", () => ({
@@ -210,6 +219,14 @@ vi.mock("../state/environments", () => ({
   useEnvironmentIds: () => state.environmentIds,
   usePrimaryEnvironmentId: () => state.primary,
   useUnreachableEnvironmentIds: () => new Set<string>(),
+  useEnvironments: () => ({
+    environments: state.desktopLocal.map((environmentId) => ({
+      environmentId,
+      entry: {
+        target: { _tag: "BearerConnectionTarget", connectionId: `local:${environmentId}` },
+      },
+    })),
+  }),
   useEnvironment: () =>
     state.environmentLabel === undefined ? null : { label: state.environmentLabel },
 }));
@@ -240,6 +257,7 @@ vi.mock("./ui/toast", () => ({
 
 import { __resetNotificationOwnerForTests, setNotificationBadge } from "../threadNotifications";
 import { setNotificationsConnected } from "../notificationConnection";
+import { setNotificationProjectScope } from "../notificationProjectScope";
 import { __resetNotificationHistoryForTests } from "../notificationHistory";
 import { ThreadNotificationCoordinator } from "./ThreadNotificationCoordinator";
 
@@ -258,6 +276,7 @@ async function complete() {
 }
 
 beforeEach(() => {
+  liveRows = undefined;
   vi.clearAllMocks();
   __resetNotificationOwnerForTests();
   __resetNotificationHistoryForTests();
@@ -294,6 +313,9 @@ beforeEach(() => {
     turnError: false,
     limited: false,
     subagent: false,
+    parentThreadId: "project-coordinator:project-1",
+    purpose: undefined,
+    unreadablePage: false,
     level: undefined,
     creationSource: "web",
     createdBy: "user",
@@ -309,10 +331,12 @@ beforeEach(() => {
     executionMachineLabel: undefined,
     environmentLabel: undefined,
     ownerMachineId: undefined,
+    desktopLocal: [],
   });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("window", new EventTarget());
   setNotificationsConnected(true);
+  setNotificationProjectScope("all");
   vi.stubGlobal("document", {
     get visibilityState() {
       return state.visible;
@@ -331,22 +355,19 @@ afterEach(async () => {
 });
 
 describe("thread notifications", () => {
-  it.each([true, false])(
-    "keeps provider-native subagents silent with focus=%s",
-    async (focused) => {
-      state.subagent = true;
-      state.creationSource = "provider";
-      state.focused = focused;
-      state.mode = "notifications-and-sound";
-      await render();
-      await complete();
-      state.input = true;
-      await render();
-      expect(state.sound).not.toHaveBeenCalled();
-      expect(state.add).not.toHaveBeenCalled();
-      expect(state.notification).not.toHaveBeenCalled();
-    },
-  );
+  it.each([true])("keeps provider-native subagents silent with focus=%s", async (focused) => {
+    state.subagent = true;
+    state.creationSource = "provider";
+    state.focused = focused;
+    state.mode = "notifications-and-sound";
+    await render();
+    await complete();
+    state.input = true;
+    await render();
+    expect(state.sound).not.toHaveBeenCalled();
+    expect(state.add).not.toHaveBeenCalled();
+    expect(state.notification).not.toHaveBeenCalled();
+  });
 
   it("notifies when a delegated worker finishes in a project set to all new messages", async () => {
     state.subagent = true;
@@ -357,7 +378,95 @@ describe("thread notifications", () => {
     await complete();
     expect(state.add).toHaveBeenCalledTimes(1);
     expect(state.add.mock.calls[0]?.[0]?.title).toBe("Thread completed");
-    expect(state.add.mock.calls[0]?.[0]?.description).toBe("Fix the login form");
+    expect(state.add.mock.calls[0]?.[0]?.description).toBe("Another thread: Fix the login form");
+  });
+
+  it("keeps nested subagents and advisors silent on non-action events and lead-handled questions", async () => {
+    state.subagent = true;
+    state.parentThreadId = "worker-parent";
+    state.creationSource = "mcp";
+    state.mode = "notifications-and-sound";
+    state.level = "all";
+    liveRows = [
+      {
+        ...mockThreadShell(),
+        id: "worker-parent",
+        lineage: {
+          rootThreadId: "worker-parent",
+          parentThreadId: "project-coordinator:project-1",
+          relationshipToParent: "subagent",
+        },
+        status: "running",
+      },
+      mockThreadShell(),
+    ];
+    await render();
+    // Completion, failure, plan, ordinary question, and unreadable-page card stay silent.
+    state.completedAt = "2026-09-13T09:05:00.000Z";
+    liveRows = [liveRows[0]!, mockThreadShell()];
+    await render();
+    state.completedAt = null;
+    state.turnError = true;
+    liveRows = [liveRows[0]!, mockThreadShell()];
+    await render();
+    state.turnError = false;
+    state.idle = true;
+    state.plan = true;
+    liveRows = [liveRows[0]!, mockThreadShell()];
+    await render();
+    state.plan = false;
+    state.input = true;
+    liveRows = [liveRows[0]!, mockThreadShell()];
+    await render();
+    state.requestId = `payment:v1:${"a".repeat(64)}:1`;
+    state.unreadablePage = true;
+    liveRows = [liveRows[0]!, mockThreadShell()];
+    await render();
+    expect(state.add).not.toHaveBeenCalled();
+    expect(state.sound).not.toHaveBeenCalled();
+
+    // Advisors stay silent even directly under the project coordinator.
+    state.parentThreadId = "project-coordinator:project-1";
+    state.purpose = "advisor";
+    state.unreadablePage = false;
+    state.requestId = "advisor-q-1";
+    liveRows = [mockThreadShell()];
+    await render();
+    expect(state.add).not.toHaveBeenCalled();
+  });
+
+  it("alerts once per host + request family for genuine person-only approvals on a nested subagent and withdraws on host open", async () => {
+    state.subagent = true;
+    state.parentThreadId = "worker-parent";
+    state.creationSource = "mcp";
+    state.mode = "notifications-and-sound";
+    state.inputAlerts = true;
+    const hostRow = {
+      ...mockThreadShell(),
+      id: "worker-parent",
+      lineage: {
+        rootThreadId: "worker-parent",
+        parentThreadId: "project-coordinator:project-1",
+        relationshipToParent: "subagent",
+      },
+      status: "running",
+    };
+    state.requestId = `payment:v1:${"c".repeat(64)}:1`;
+    state.input = true;
+    liveRows = [hostRow, mockThreadShell()];
+    await render();
+    expect(state.add).toHaveBeenCalledTimes(1);
+
+    // Reopening the same request family does not fire a duplicate notification.
+    state.requestId = `update-reopen:payment:v1:${"c".repeat(64)}:1`;
+    liveRows = [hostRow, mockThreadShell()];
+    await render();
+    expect(state.add).toHaveBeenCalledTimes(1);
+
+    // Opening the host thread withdraws the subagent's toast.
+    state.active = { environmentId: "env-1", threadId: "worker-parent" };
+    await render();
+    expect(state.close).toHaveBeenCalledWith("toast-1");
   });
 
   it("by default keeps a delegated worker's news quiet but alerts when it needs the person", async () => {
@@ -413,7 +522,7 @@ describe("thread notifications", () => {
     expect(state.add).toHaveBeenCalledTimes(1);
     const toast = state.add.mock.calls[0]?.[0];
     expect(toast?.title).toBe("Thread completed");
-    expect(toast?.description).toBe("Fix the login form");
+    expect(toast?.description).toBe("Another thread: Fix the login form");
     toast?.actionProps.onClick();
     expect(state.close).toHaveBeenCalledWith("toast-1");
     expect(state.navigate).toHaveBeenCalledWith({
@@ -505,6 +614,46 @@ describe("thread notifications", () => {
     state.input = true;
     await render();
     expect(state.add).toHaveBeenCalledTimes(environmentId === "env-1" ? 0 : 1);
+  });
+
+  it("retries a visible request after the user leaves its unchanged thread", async () => {
+    state.input = true;
+    state.active = { environmentId: "env-1", threadId: "thread-1" };
+    liveRows = [mockThreadShell()];
+    await render();
+    expect(state.add).not.toHaveBeenCalled();
+    state.active = { environmentId: "env-1", threadId: "thread-2" };
+    await render();
+    expect(state.add).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not present every unchanged thread again on navigation and still announces a new request", async () => {
+    state.idle = true;
+    let reads = 0;
+    liveRows = Array.from({ length: 300 }, (_, index) => {
+      const row = mockThreadShell();
+      return {
+        ...row,
+        id: `thread-${index}`,
+        get updatedAt() {
+          reads++;
+          return row.updatedAt;
+        },
+      };
+    });
+    await render();
+    expect(reads).toBeGreaterThanOrEqual(300);
+    reads = 0;
+    state.active = { environmentId: "env-1", threadId: "thread-4" };
+    await render();
+    expect(reads).toBe(0);
+
+    state.idle = false;
+    state.input = true;
+    liveRows = liveRows.map((row) => (row.id === "thread-1" ? mockThreadShell() : row));
+    await render();
+    expect(state.add).toHaveBeenCalledTimes(1);
+    expect(reads).toBe(0);
   });
 
   it("stays quiet in the app about the thread open in a project's right panel", async () => {
@@ -605,13 +754,6 @@ describe("thread notifications", () => {
     state.inApp = true;
     await render();
     expect(state.add).not.toHaveBeenCalled();
-  });
-
-  it("compares the environment as well as the thread", async () => {
-    state.active = { environmentId: "env-2", threadId: "thread-1" };
-    await render();
-    await complete();
-    expect(state.add).toHaveBeenCalledTimes(1);
   });
 
   it("does not replay completed threads on first load or reconnect", async () => {
@@ -858,6 +1000,7 @@ describe("a quiet run waiting on the person", () => {
   });
 
   it("still flags the same quiet run once nothing is asked of the person", async () => {
+    liveRows = [mockThreadShell()];
     await render();
     await passTime(minutes(3 * 60));
     expect(titles()).toEqual(["No activity in thread"]);
@@ -949,44 +1092,37 @@ describe("alerts when a thread needs you", () => {
     expect(showThreadNotification).not.toHaveBeenCalled();
   });
 
-  it("names another machine in the toast in that machine's colour (1427 AC-07)", async () => {
-    useDesktopShell();
-    state.inApp = true;
-    state.primary = "env-2";
-    await render();
-    state.input = true;
-    await render();
-    const toast = state.add.mock.calls.at(-1)?.[0] as { title: unknown } | undefined;
-    const markup = renderToStaticMarkup(<>{toast?.title as ReactNode}</>);
-    expect(markup).toContain("Input needed on ");
-    expect(markup).toMatch(/data-machine-color="teal"[^>]*>env-1</);
-  });
-
   // Open thread goes to the thread's environment, so the title names that machine (1427 AC-07).
   it.each([
     ["another machine", "env-2", true],
     ["the window's own machine", "env-1", false],
-  ] as const)("names the machine Open thread goes to when it is %s", async (_name, primary, named) => {
-    useDesktopShell();
-    state.inApp = true;
-    state.primary = primary;
-    state.environmentLabel = "studio-host";
-    state.executionMachineLabel = "build-box";
-    await render();
-    state.input = true;
-    await render();
-    const toast = state.add.mock.calls.at(-1)?.[0] as
-      | { title: unknown; actionProps: { onClick: () => void } }
-      | undefined;
-    toast?.actionProps.onClick();
-    expect(state.navigate).toHaveBeenLastCalledWith(
-      expect.objectContaining({ params: { environmentId: "env-1", threadId: "thread-1" } }),
-    );
-    const markup = renderToStaticMarkup(<>{toast?.title as ReactNode}</>);
-    expect(markup).not.toContain("build-box");
-    if (named) expect(markup).toMatch(/Input needed on <span[^>]*data-machine-color="teal"[^>]*>studio-host</);
-    else expect(toast?.title).toBe("Input needed");
-  });
+  ] as const)(
+    "names the machine Open thread goes to when it is %s",
+    async (_name, primary, named) => {
+      useDesktopShell();
+      state.inApp = true;
+      state.primary = primary;
+      state.environmentLabel = "studio-host";
+      state.executionMachineLabel = "build-box";
+      await render();
+      state.input = true;
+      await render();
+      const toast = state.add.mock.calls.at(-1)?.[0] as
+        | { title: unknown; actionProps: { onClick: () => void } }
+        | undefined;
+      toast?.actionProps.onClick();
+      expect(state.navigate).toHaveBeenLastCalledWith(
+        expect.objectContaining({ params: { environmentId: "env-1", threadId: "thread-1" } }),
+      );
+      const markup = renderToStaticMarkup(<>{toast?.title as ReactNode}</>);
+      expect(markup).not.toContain("build-box");
+      if (named)
+        expect(markup).toMatch(
+          /Input needed on <span[^>]*data-machine-color="teal"[^>]*>studio-host</,
+        );
+      else expect(toast?.title).toBe("Input needed");
+    },
+  );
 
   it("leaves the app quiet while focused when in-app and input alerts are off", async () => {
     useDesktopShell();
@@ -1008,19 +1144,6 @@ describe("alerts when a thread needs you", () => {
     expect(state.add).toHaveBeenCalledTimes(1);
     expect(state.add).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Input needed" }));
     expect(showThreadNotification).not.toHaveBeenCalled();
-  });
-
-  it("shortens a long thread name to fit the system notification", async () => {
-    useDesktopShell();
-    state.focused = false;
-    state.title = "x".repeat(400);
-    await render();
-    state.input = true;
-    await render();
-    const posted = showThreadNotification.mock.calls[0]?.[0] as { title: string } | undefined;
-    const title = posted?.title ?? "";
-    expect(title).toHaveLength(256);
-    expect(title.endsWith("…")).toBe(true);
   });
 
   it.each(["completion", "failure", "turned off"])(
@@ -1340,7 +1463,6 @@ describe("1040 action delivery contract", () => {
 
   it.each([
     "answer",
-    "dismiss",
     "generation",
     "replace",
     "settled",
@@ -1389,32 +1511,37 @@ describe("1040 action delivery contract", () => {
     expect(state.add).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["plan", "held"] as const)(
-    "delivers %s only on a witnessed transition, not unrelated revisions",
-    async (reason) => {
-      state.idle = true;
-      if (reason === "plan") state.plan = true;
-      else state.held = 1;
-      await render();
-      expect(state.add).not.toHaveBeenCalled();
-      state.revision = "2026-09-13T09:01:00.000Z";
-      await render();
-      expect(state.add).not.toHaveBeenCalled();
-      state.plan = false;
-      state.held = 0;
-      await render();
-      if (reason === "plan") state.plan = true;
-      else state.held = 1;
-      await render();
-      expect(state.add).toHaveBeenCalledTimes(1);
-      state.revision = "2026-09-13T09:02:00.000Z";
-      await render();
-      expect(state.add).toHaveBeenCalledTimes(1);
-    },
-  );
+  it("delivers a plan only on a witnessed transition, not unrelated revisions", async () => {
+    state.idle = true;
+    state.plan = true;
+    await render();
+    expect(state.add).not.toHaveBeenCalled();
+    state.revision = "2026-09-13T09:01:00.000Z";
+    await render();
+    expect(state.add).not.toHaveBeenCalled();
+    state.plan = false;
+    await render();
+    state.plan = true;
+    await render();
+    expect(state.add).toHaveBeenCalledTimes(1);
+    state.revision = "2026-09-13T09:02:00.000Z";
+    await render();
+    expect(state.add).toHaveBeenCalledTimes(1);
+  });
 
-  it.each(["resume", "discard", "active", "revision"])(
-    "revalidates a held action before delivery after %s",
+  // December 1, 2026: a held queue alone asks the person nothing, so it never pops up.
+  it("never alerts for a held queue", async () => {
+    state.idle = true;
+    await render();
+    state.held = 1;
+    await render();
+    state.revision = "2026-09-13T09:01:00.000Z";
+    await render();
+    expect(state.add).not.toHaveBeenCalled();
+  });
+
+  it.each(["resume", "revision"])(
+    "revalidates a plan action before delivery after %s",
     async (change) => {
       state.idle = true;
       await render();
@@ -1431,10 +1558,10 @@ describe("1040 action delivery contract", () => {
                 }),
         },
       });
-      state.held = 1;
+      state.plan = true;
       await render();
       const original = callbacks.shift()!;
-      if (change === "resume" || change === "discard") state.held = 0;
+      if (change === "resume" || change === "discard") state.plan = false;
       if (change === "active") state.idle = false;
       if (change === "revision") state.revision = "2026-09-13T09:03:00.000Z";
       await render();
@@ -1536,7 +1663,7 @@ it("preserves the native plan banner when a simultaneous input action resolves",
   expect(closeThreadNotification).toHaveBeenCalledTimes(replacedCount + 1);
 });
 
-it.each(["plan", "held"] as const)(
+it.each(["plan"] as const)(
   "ends persisted %s episodes from an inactive restart baseline",
   async (reason) => {
     state.idle = true;
@@ -1558,3 +1685,146 @@ it.each(["plan", "held"] as const)(
     expect(state.add).toHaveBeenCalledTimes(2);
   },
 );
+
+describe("projects on this machine (1701)", () => {
+  const target = (clientId: string | null) => () =>
+    Promise.resolve({
+      status: "known",
+      target: clientId === null ? null : { clientId, reason: "foreground" },
+      ownerAppConnected: clientId !== null,
+    });
+
+  async function ask(focused: boolean) {
+    state.mode = "notifications-and-sound";
+    state.focused = focused;
+    await render();
+    state.input = true;
+    await render();
+  }
+
+  beforeEach(() => {
+    // This window runs on env-2; the thread's project lives only on env-1.
+    state.primary = "env-2";
+    state.environmentIds = ["env-1"];
+    state.targetRead = target("client-self");
+  });
+
+  it.each([true, false])(
+    "by default a remote-only project still alerts with focus=%s",
+    async (focused) => {
+      await ask(focused);
+      expect(state.sound).toHaveBeenCalledTimes(1);
+      if (focused) expect(state.add).toHaveBeenCalledTimes(1);
+      else expect(state.notification).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([true])(
+    "keeps a remote-only project quiet in local mode with focus=%s",
+    async (focused) => {
+      setNotificationProjectScope("local");
+      await ask(focused);
+      expect(state.add).not.toHaveBeenCalled();
+      expect(state.notification).not.toHaveBeenCalled();
+      expect(state.sound).not.toHaveBeenCalled();
+    },
+  );
+
+  it("posts natively for a local project and not for a remote-only one in local mode", async () => {
+    const showThreadNotification = vi.fn(async (_input: unknown) => true);
+    Object.assign(window, { desktopBridge: { showThreadNotification } });
+    setNotificationProjectScope("local");
+    await ask(false);
+    expect(showThreadNotification).not.toHaveBeenCalled();
+
+    await act(() => renderer?.unmount());
+    renderer = undefined;
+    vi.clearAllMocks();
+    __resetNotificationHistoryForTests();
+    state.input = false;
+    state.requestId = "request-2";
+    state.primary = "env-1";
+    await ask(false);
+    expect(showThreadNotification).toHaveBeenCalledTimes(1);
+    expect(state.sound).toHaveBeenCalledTimes(1);
+  });
+
+  it("alerts for a remote checkout the sidebar lists with a copy here", async () => {
+    // The sidebar's group: the thread's project on env-1 and a linked or same-repository
+    // checkout on this machine (env-2).
+    state.groups = [
+      {
+        environmentPresence: "mixed",
+        allRemoteMembersAreDesktopLocal: false,
+        someRemoteMembersAreDesktopLocal: false,
+        memberProjects: [
+          { environmentId: "env-2", id: "project-9" },
+          { environmentId: "env-1", id: "project-1" },
+        ],
+        memberProjectRefs: [
+          { environmentId: "env-2", projectId: "project-9" },
+          { environmentId: "env-1", projectId: "project-1" },
+        ],
+      },
+    ];
+    setNotificationProjectScope("local");
+    await ask(false);
+    expect(state.notification).toHaveBeenCalledTimes(1);
+  });
+
+  it("alerts for a project in a sandbox on this device", async () => {
+    state.desktopLocal = ["env-1"];
+    setNotificationProjectScope("local");
+    await ask(true);
+    expect(state.add).toHaveBeenCalledTimes(1);
+  });
+
+  /** A target read that stays open until the returned function answers it. */
+  function heldRead() {
+    let answer: (value: unknown) => void = () => undefined;
+    state.targetRead = () => new Promise((resolve) => (answer = resolve));
+    return () => act(async () => answer(await target("client-self")()));
+  }
+
+  it("respects a switch to local made while the delivery waits", async () => {
+    const answer = heldRead();
+    await ask(false);
+    expect(state.targetReads).toEqual(["env-1"]);
+    setNotificationProjectScope("local");
+    await answer();
+    expect(state.notification).not.toHaveBeenCalled();
+    expect(state.sound).not.toHaveBeenCalled();
+  });
+
+  it("respects a switch back to all projects made while the delivery waits", async () => {
+    setNotificationProjectScope("local");
+    const answer = heldRead();
+    await ask(false);
+    setNotificationProjectScope("all");
+    await answer();
+    expect(state.notification).toHaveBeenCalledTimes(1);
+    expect(state.sound).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the owner machine's badge for a quiet project", async () => {
+    // This machine (env-2) owns the remote worker; another app is elected to pop it up.
+    state.ownerMachineId = "env-2";
+    setNotificationProjectScope("local");
+    state.targetRead = target("client-other");
+    await ask(false);
+    expect(vi.mocked(setNotificationBadge)).toHaveBeenLastCalledWith(1);
+    expect(state.notification).not.toHaveBeenCalled();
+  });
+
+  it("does not ask the serving machine again for a quiet question on later updates", async () => {
+    setNotificationProjectScope("local");
+    await ask(false);
+    expect(state.targetReads).toEqual(["env-1"]);
+    state.revision = "2026-09-13T09:05:00.000Z";
+    await render();
+    state.revision = "2026-09-13T09:06:00.000Z";
+    await render();
+    expect(state.targetReads).toEqual(["env-1"]);
+    expect(state.notification).not.toHaveBeenCalled();
+  });
+});

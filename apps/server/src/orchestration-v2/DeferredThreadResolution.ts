@@ -5,6 +5,10 @@ import type {
   RunId,
 } from "@specweave-studio/contracts";
 import { backgroundWorkHoldsCompletion } from "@specweave-studio/shared/orchestrationV2PendingBackgroundWork";
+import {
+  threadPullRequestsOf,
+  visibleThreadPullRequests,
+} from "@specweave-studio/shared/threadPullRequests";
 import { latestExecutedRun } from "@specweave-studio/shared/orchestrationV2ThreadError";
 
 /**
@@ -15,6 +19,31 @@ export class DeferredResolutionActivation extends Context.Reference<boolean>(
   "studio/orchestration-v2/DeferredResolutionActivation",
   { defaultValue: () => false },
 ) {}
+
+// The same set as ThreadManagementService.isTerminalRunStatus, which cannot be
+// imported here without a cycle through Orchestrator.ts; a test keeps them equal.
+const ENDED_RUN_STATUSES: ReadonlySet<string> = new Set([
+  "completed",
+  "interrupted",
+  "failed",
+  "cancelled",
+  "rolled_back",
+]);
+
+/**
+ * A secret or access card whose run has ended. The agent that asked has
+ * stopped, so the card takes no answer and holds nothing open; the leaked
+ * node sweep closes it. A card with no known run still counts as live.
+ */
+export function requestCardRunEnded(
+  item: OrchestrationV2ThreadProjection["turnItems"][number],
+  runs: ReadonlyArray<Pick<OrchestrationV2ThreadProjection["runs"][number], "id" | "status">>,
+): boolean {
+  if (item.type !== "secret_request" && item.type !== "access_request") return false;
+  const run =
+    item.runId === null ? undefined : runs.find((candidate) => candidate.id === item.runId);
+  return run !== undefined && ENDED_RUN_STATUSES.has(run.status);
+}
 
 type ResolutionProjection = Pick<
   OrchestrationV2ThreadProjection,
@@ -46,11 +75,15 @@ export function deferredResolutionBlocked(projection: ResolutionProjection, runI
     thread.pinnedAt != null ||
     thread.autoSettleDisabledAt != null ||
     thread.movedTo != null ||
+    visibleThreadPullRequests(threadPullRequestsOf(thread)).some(
+      (link) => link.watch !== undefined,
+    ) ||
     runtimeRequests.some((request) => request.status === "pending") ||
     turnItems.some(
       (item) =>
-        (item.type === "secret_request" && item.secretStatus === "pending") ||
-        (item.type === "access_request" && item.accessStatus === "pending"),
+        ((item.type === "secret_request" && item.secretStatus === "pending") ||
+          (item.type === "access_request" && item.accessStatus === "pending")) &&
+        !requestCardRunEnded(item, runs),
     ) ||
     subagents.some(
       (child) =>

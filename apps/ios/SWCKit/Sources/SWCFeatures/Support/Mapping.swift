@@ -14,14 +14,6 @@ extension ThreadActivity {
     }
   }
 
-  var label: String {
-    switch self {
-    case .needsYou: "Needs you"
-    case .working: "Working"
-    case .failed: "Failed"
-    case .idle: "Idle"
-    }
-  }
 }
 
 extension MachineStatus {
@@ -47,7 +39,9 @@ extension MachineSummary {
   /// little out of date: shown like a connection in progress.
   var displayStatus: WeaveStatus { isStale ? .connecting : status.weaveStatus }
 
-  var statusLabel: String { isDisconnected ? "Disconnected on this phone" : deviceApprovalCode != nil ? "Waiting for approval" : teamRulesRefusal != nil ? "Turned off by team rules" : connectStatusLabel ?? (isStale ? "Catching up" : status.label) }
+  var statusLabel: String { statusLabel(now: .now) }
+
+  func statusLabel(now: Date) -> String { isDisconnected ? "Disconnected on this phone" : deviceApprovalCode != nil ? "Waiting for approval" : teamRulesRefusal != nil ? "Turned off by team rules" : connectStatusLabel(now: now) ?? (isStale ? "Catching up" : status.label) }
 }
 
 extension UserMessageState {
@@ -91,6 +85,20 @@ extension ProjectIcon {
     case .none: .none
     }
   }
+}
+
+extension ProjectIcon {
+  /// A personal assistant's bell and sparkles draw as the Persi mark, as on
+  /// the web; any other icon it chose, and every project's icon, is its own.
+  func avatarIcon(personal: Bool) -> ProjectAvatar.Icon {
+    if personal, case let .symbol(name, _) = self, let tone = PersiMark.tone(forAssistantIcon: name) { return .mark(tone) }
+    return avatarIcon
+  }
+}
+
+extension ProjectSummary {
+  /// The icon its rows and titles show.
+  var avatarIcon: ProjectAvatar.Icon { icon.avatarIcon(personal: kind == .personal) }
 }
 
 extension ApprovalCard.Decision {
@@ -162,15 +170,10 @@ extension ChatTarget {
   }
 }
 
-extension ThreadSummary {
-  /// Needs an answer or a look: waiting for approval, or the last run failed.
-  var needsAttention: Bool { !isResolved && (activity == .needsYou || activity == .failed) }
-}
-
 extension AppModel {
-  /// Every paired machine is online and has answered, so a missing Percy really
-  /// is missing. An offline machine may hold Percy; until it is back, offering
-  /// to set Percy up could create a second one.
+  /// Every paired machine is online and has answered, so a missing Persi really
+  /// is missing. An offline machine may hold Persi; until it is back, offering
+  /// to set Persi up could create a second one.
   var allMachinesLoaded: Bool {
     !isLoading && allShellsLoaded && !machines.isEmpty && machines.allSatisfy { $0.status.isOnline }
   }
@@ -200,6 +203,10 @@ extension AppModel {
 extension ThreadSummary {
   /// "Asking to use apps on your computer" while the thread waits for access; nil otherwise.
   var accessWaitLine: String? {
-    asksForAccess && activity == .needsYou && !isUnknown && !isResolved ? preview : nil
+    asksForAccess && needsAttention ? preview : nil
   }
+}
+
+extension Date {
+  var menuMinute: Date { Date(timeIntervalSinceReferenceDate: floor(timeIntervalSinceReferenceDate / 60) * 60) }
 }

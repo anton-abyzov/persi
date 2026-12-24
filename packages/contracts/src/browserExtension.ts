@@ -1,10 +1,11 @@
 import * as Schema from "effect/Schema";
 import { Rpc } from "effect/rpc";
 import { EnvironmentAuthorizationError } from "./auth.ts";
+import { BROWSER_SIGN_IN_RPC_METHODS, browserSignInRpcs } from "./browserSignIn.ts";
 
 /**
- * The SpecWithCode Browser extension: one install per Chrome profile, paired
- * with the SpecWithCode service on the same machine over a loopback
+ * The Persi browser extension: one install per Chrome profile, paired
+ * with the Persi service on the same machine over a loopback
  * WebSocket. Agents of every provider reach the paired profiles through the
  * `chrome_*` tools on `studio-code`. Each machine reports only its own Chrome.
  */
@@ -15,15 +16,16 @@ export const BROWSER_EXTENSION_RPC_METHODS = {
   browserExtensionReconnect: "browserExtension.reconnect",
   browserExtensionStop: "browserExtension.stop",
   browserExtensionPeer: "browserExtension.peer",
+  ...BROWSER_SIGN_IN_RPC_METHODS,
 } as const;
 
 /** The extension's Chrome Web Store item; a copy loaded by hand gets another id. */
 export const BROWSER_EXTENSION_STORE_ID = "okoinngelinfjfkmkcnbgndapeiofgbb";
-export const BROWSER_EXTENSION_STORE_URL = `https://chromewebstore.google.com/detail/specwithcode-browser/${BROWSER_EXTENSION_STORE_ID}`;
+export const BROWSER_EXTENSION_STORE_URL = `https://chromewebstore.google.com/detail/persi-browser/${BROWSER_EXTENSION_STORE_ID}`;
 
 /** Where agents' Chrome tools send people when no profile answers. */
 export const BROWSER_EXTENSION_NOT_CONNECTED_MESSAGE =
-  "The SpecWithCode Browser extension is not connected on this machine.";
+  "The Persi browser extension is not connected on this machine.";
 
 export const BrowserExtensionLease = Schema.Struct({
   threadId: Schema.String,
@@ -87,6 +89,8 @@ export const BrowserExtensionPeer = Schema.Struct({
   machine: Schema.String,
   /** The name its grant signed in with. */
   label: Schema.String,
+  /** Optional for compatibility with servers that predate machine identity. */
+  environmentId: Schema.optionalKey(Schema.String),
   state: Schema.Literals(["pending", "allowed", "declined"]),
   requestedAt: Schema.String,
 });
@@ -175,6 +179,7 @@ export const browserExtensionRpcs = [
     success: BrowserExtensionStatus,
     error: EnvironmentAuthorizationError,
   }),
+  ...browserSignInRpcs,
 ] as const;
 
 // ── MCP tools (`chrome_*` on studio-code) ───────────────────────────────────
@@ -190,6 +195,7 @@ export class BrowserExtensionToolError extends Schema.TaggedError<BrowserExtensi
       "tab_in_use",
       "needs_approval",
       "tab_not_found",
+      "not_foreground",
       "element_not_found",
       "page_error",
       "timeout",
@@ -254,8 +260,10 @@ export const ChromeTabSummary = Schema.Struct({
   title: Schema.String,
   url: Schema.String,
   active: Schema.Boolean,
-  /** Opened or used by an agent; sits in the SpecWithCode tab group. */
+  /** Opened or used by an agent; sits in the Persi tab group. */
   agentTab: Schema.Boolean,
+  /** Opaque identity of this page in this profile for a Jarvis Guide request. */
+  guideTarget: Schema.optional(Schema.String),
   /** This thread drives the tab. */
   thisThread: Schema.optional(Schema.Boolean),
   /** Another thread drives the tab; leave it alone and use chrome_open. */
@@ -266,12 +274,27 @@ export const ChromeTabsResult = Schema.Struct({
   tabs: Schema.Array(ChromeTabSummary),
 });
 
+export const ChromeJarvisShowInput = Schema.Struct({
+  machine: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80)),
+  profile: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+  tabId: Schema.Int,
+  guideTarget: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+  control: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80)),
+});
+export type ChromeJarvisShowInput = typeof ChromeJarvisShowInput.Type;
+export const ChromeJarvisShowResult = Schema.Struct({
+  profile: Schema.String,
+  tabId: Schema.Int,
+  shown: Schema.Literal(true),
+});
+
 export const ChromeOpenInput = Schema.Struct({
   url: Schema.String.annotate({ description: "Absolute http(s) URL to open in a new tab." }),
   profile: ProfileParam,
   machine: MachineParam,
 });
 export const ChromePageResult = Schema.Struct({
+  linkCheck: Schema.optional(Schema.String),
   profile: Schema.String,
   tabId: Schema.Int,
   title: Schema.String,
@@ -411,6 +434,7 @@ export const ChromeCloseResult = Schema.Struct({ profile: Schema.String, closed:
 export const CHROME_TOOL_NAMES = [
   "chrome_profiles",
   "chrome_tabs",
+  "chrome_jarvis_show",
   "chrome_open",
   "chrome_navigate",
   "chrome_snapshot",
@@ -438,6 +462,12 @@ export const ChromePeerInput = Schema.Struct({
     threadId: Schema.String.check(Schema.isMaxLength(200)),
     title: Schema.String.check(Schema.isMaxLength(200)),
   }),
+  /**
+   * The held cloud-console click the calling machine's person allowed on a
+   * card there (1679). Set by that machine's server, never by an agent:
+   * `ChromeClickInput` has no such field.
+   */
+  approvedCloudAction: Schema.optional(Schema.String.check(Schema.isMaxLength(300))),
 });
 export type ChromePeerInput = typeof ChromePeerInput.Type;
 export const ChromePeerResult = Schema.Record(Schema.String, Schema.Unknown);

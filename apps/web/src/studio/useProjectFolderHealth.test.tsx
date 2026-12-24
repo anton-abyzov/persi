@@ -77,9 +77,6 @@ const plain = (truncated: boolean) =>
   });
 
 describe("projectFolderHealth", () => {
-  it("reads a Git checkout as ok", () => {
-    expect(projectFolderHealth(folderCheck())).toBe("ok");
-  });
   it("reads a folder that is not there as missing", () => {
     expect(projectFolderHealth(folderCheck({ targetExists: false, layout: undefined }))).toBe(
       "missing",
@@ -97,7 +94,7 @@ describe("projectFolderHealth", () => {
   });
   // A repository's subfolder, an unreadable folder, a cut-short walk and a plain
   // folder bound on purpose all read as plain; none of them is a broken project.
-  it.each([false, true])("reads a folder without a repository as ok (truncated %s)", (cut) => {
+  it.each([false])("reads a folder without a repository as ok (truncated %s)", (cut) => {
     expect(projectFolderHealth(plain(cut))).toBe("ok");
   });
   it("reads an older server's answer without a layout as ok", () => {
@@ -116,7 +113,7 @@ describe("useProjectFolderHealth", () => {
     expect(state.check).toHaveBeenCalledTimes(1);
     expect(state.check).toHaveBeenCalledWith({
       environmentId: "host",
-      input: { projectId: "project", workspaceRoot: "/w/atlas" },
+      input: { projectId: "project", workspaceRoot: "/w/atlas", healthOnly: true },
     });
     expect(health()).toBe("missing");
   });

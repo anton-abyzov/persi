@@ -253,7 +253,9 @@ class ServerError(val kind: Kind, override val message: String, val raw: JsonEle
                             )
                             "ProjectWorkspaceError" -> {
                                 val code = error["code"].stringValue ?: "unknown"
-                                ServerError(Kind.ProjectWorkspace(code), ProjectWorkspaceErrorText.message(code), error)
+                                // `provider_unavailable` may name the provider and why; older servers send only the code.
+                                val text = error["detail"].stringValue ?: ProjectWorkspaceErrorText.message(code)
+                                ServerError(Kind.ProjectWorkspace(code), text, error)
                             }
                             "ProjectMutationError" -> ServerError(Kind.ProjectMutation, message ?: "The project could not be saved.", error)
                             "ServerSettingsError" -> ServerError(Kind.ServerSettings, message ?: "The setting could not be saved.", error)
@@ -274,7 +276,7 @@ class ServerError(val kind: Kind, override val message: String, val raw: JsonEle
     }
 }
 
-/** User-facing text for `ProjectWorkspaceError.code`. The server sends only the code. */
+/** User-facing text for `ProjectWorkspaceError.code`, used when the server sends no `detail`. */
 object ProjectWorkspaceErrorText {
     fun message(code: String): String = when (code) {
         "not_found" -> "This project no longer exists on that machine."
@@ -287,6 +289,17 @@ object ProjectWorkspaceErrorText {
         "transferred" -> "This project moved to another machine."
         "update_in_progress" -> "That machine is updating. Try again shortly."
         "invalid_coordinator" -> "The coordinator thread is in a bad state on that machine."
+        "invalid" -> "The project memory name or content is invalid, or the project is at its memory limit."
+        "empty_message" -> "Enter a message or attach a file first."
+        "invalid_attachments" -> "These attachments cannot be sent. Attach the files again and retry."
+        "attachment_unavailable" -> "These uploaded files have expired. Attach them again and retry."
+        "attachment_limit" -> "The attachments exceed the message limits. Send fewer or smaller files."
+        "invalid_source_thread" -> "The selected worker is no longer in this project. Choose a current thread."
+        "provider_unavailable" ->
+            "The coordinator's model can't run on that machine. Choose another coordinator model, or set up its provider there in Settings > Providers."
+        "coordinator_tools_required" -> "This model can't call tools to coordinate work. Choose a coordinator model with tool support."
+        "operation_failed" -> "That didn't work on the machine. Reload and try again."
+        "moving" -> "This project is moving to another machine. Try again when the move finishes."
         else -> "The project could not do that ($code)."
     }
 }

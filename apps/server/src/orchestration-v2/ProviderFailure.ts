@@ -5,6 +5,7 @@ import type {
   OrchestrationV2ProviderRetry,
   OrchestrationV2TurnItem,
   ProviderDriverKind,
+  ProviderAccountRefusal,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
@@ -15,6 +16,7 @@ import {
   ORCHESTRATION_V2_WORKSPACE_BRANCH_MISSING_FAILURE_CODE,
   ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE,
   ProjectEnvironmentError,
+  projectFolderAccessErrorMessage,
 } from "@specweave-studio/contracts";
 import {
   BACKGROUND_WORK_BLOCKS_CHANGE_FAILURE_CODE,
@@ -142,7 +144,7 @@ const STORAGE_ERROR_TEXT =
   /\bSQLITE\(\d+\)|\bSQLITE_(?:FULL|CANTOPEN|IOERR)|\bENOSPC\b|no space left on device/iu;
 
 /**
- * Whether a cause chain says SpecWithCode could not write its own state: a
+ * Whether a cause chain says Persi could not write its own state: a
  * SQL or event store failure, a full disk, or a database SQLite could not
  * open. Such a turn failed locally, not in the provider.
  */
@@ -212,9 +214,44 @@ function isBackgroundWorkBlocksChangeFailure(error: unknown): boolean {
   return found;
 }
 
-/** The stable code of a failure SpecWithCode recognizes in the cause chain itself. */
+/** Claude Code's own words when its settings or environment turn Full access off. */
+const FULL_ACCESS_REFUSED_TEXT =
+  /Cannot set permission mode to bypassPermissions because it is disabled/u;
+
+/** Claude refused to start in Full access (`bypassPermissions`). */
+export const FULL_ACCESS_REFUSED_FAILURE_CODE = "claude_full_access_refused";
+
+/** Set by a Claude host that holds the sessions it starts to Auto mode. */
+const HELD_TO_AUTO_VARIABLE = "CLAUDE_CODE_BRIDGE_CHILD_HELD_TO_AUTO";
+
+function isFullAccessRefusal(error: unknown): boolean {
+  let found = false;
+  walkCauses(error, (cause) => {
+    const text = typeof cause === "string" ? cause : stringField(cause, "message");
+    if (text === undefined || !FULL_ACCESS_REFUSED_TEXT.test(text)) return;
+    found = true;
+    return "stop";
+  });
+  return found;
+}
+
+/**
+ * The refusal names no cause, so the server says what it can see: a Claude
+ * host's Auto-mode hold inherited by Persi (it was opened from inside a Claude
+ * session), or else a setting. Persi keeps the variable; it is the host's
+ * safety control, so the way out is to open Persi on its own.
+ */
+export function fullAccessRefusalMessage(environment: NodeJS.ProcessEnv = process.env): string {
+  const held = (environment[HELD_TO_AUTO_VARIABLE] ?? "").trim();
+  return held.length > 0 && held !== "0" && held !== "false"
+    ? "Claude refused Full access because Persi was opened from inside another Claude session, which holds every Claude it starts to Auto mode. Quit Persi and open it from the Dock or Finder, or run this thread in Auto mode."
+    : "Claude refused Full access because a Claude Code setting or policy on this machine turns it off (for example permissions.disableBypassPermissionsMode). Change that setting, or run this thread in Auto mode.";
+}
+
+/** The stable code of a failure Persi recognizes in the cause chain itself. */
 function classifiedFailureCode(error: unknown): string | undefined {
   if (isPreviousTurnActiveFailure(error)) return PREVIOUS_TURN_ACTIVE_FAILURE_CODE;
+  if (isFullAccessRefusal(error)) return FULL_ACCESS_REFUSED_FAILURE_CODE;
   if (isLocalStorageFailure(error)) return LOCAL_STORAGE_FAILURE_CODE;
   if (isBackgroundWorkBlocksChangeFailure(error)) return BACKGROUND_WORK_BLOCKS_CHANGE_FAILURE_CODE;
   return undefined;
@@ -239,7 +276,9 @@ function causeMessage(cause: unknown): string | undefined {
             // Only the server's own error carries a trusted detail naming the folder and the fix.
             const detail = isProjectEnvironmentError(cause) ? cause.detail : undefined;
             return projectCode === "unsupported_provider"
-              ? "This provider cannot use additional project folders under the current permissions. For ACP, select Full access without a restrictive sandbox or approval override, use a provider that supports folder grants, or remove the extra folders in Project settings."
+              ? detail !== undefined && detail.length > 0
+                ? detail
+                : projectFolderAccessErrorMessage()
               : new ProjectEnvironmentError({
                   projectId: "diagnostic-project" as ProjectEnvironmentError["projectId"],
                   code: projectCode,
@@ -259,7 +298,7 @@ function causeMessage(cause: unknown): string | undefined {
           if (isPreviousTurnActiveFailure(cause)) return PREVIOUS_TURN_ACTIVE_FAILURE_MESSAGE;
           break;
         case "ContextHandoffDeliveryUncertainError":
-          return "SpecWithCode could not confirm whether conversation history reached the provider. Retry the turn to recover the session.";
+          return "Persi could not confirm whether conversation history reached the provider. Retry the turn to recover the session.";
         case "ProviderAdapterTurnStartError":
           message =
             "The provider could not start this turn. Retry the turn; if it keeps failing, check the provider setup and server logs.";
@@ -437,6 +476,7 @@ function replaceUnsafeControlCharacters(value: string): string {
 /**
  * Removes common credential forms before provider text crosses a transport
  * boundary. Cursor and xAI keys (`crsr_`, `grok_`, `xai_`, `xai-`) can appear bare; `grok-` is left alone because model ids use it.
+ * Z.ai GLM keys (32 hex, a dot, 16 alphanumerics) have no prefix and are matched by shape.
  */
 export function redactProviderFailureText(value: string): string {
   return replaceUnsafeControlCharacters(value)
@@ -451,6 +491,7 @@ export function redactProviderFailureText(value: string): string {
       "$1[REDACTED]",
     )
     .replace(/\bsk-[A-Za-z0-9_-]{16,}\b/gu, "[REDACTED]")
+    .replace(/\b[A-Fa-f0-9]{32}\.[A-Za-z0-9]{16}\b/gu, "[REDACTED]")
     .replace(/\b(?:(?:grok|xai|crsr)_|xai-)[A-Za-z0-9_-]{16,}\b/gu, "[REDACTED]")
     .trim();
 }
@@ -473,6 +514,7 @@ function boundedText(value: string, maxLength: number): string {
 export const PROVIDER_ACCOUNT_REFUSED_FAILURE_CODE = "provider_account_refused";
 
 export function makeProviderFailure(input: {
+  readonly refusal?: ProviderAccountRefusal | undefined;
   readonly cause?: unknown;
   readonly message?: string | undefined;
   readonly code?: string | null | undefined;
@@ -490,16 +532,25 @@ export function makeProviderFailure(input: {
   const rawMessage =
     input.message ??
     (classifiedCode === LOCAL_STORAGE_FAILURE_CODE ? LOCAL_STORAGE_FAILURE_MESSAGE : undefined) ??
+    (classifiedCode === FULL_ACCESS_REFUSED_FAILURE_CODE
+      ? fullAccessRefusalMessage()
+      : undefined) ??
     causeMessage(input.cause) ??
     fallbackMessage;
   // A provider that refuses the signed-in account (Google's Gemini CLI on a
   // personal account) gets one plain sentence with the ways out.
-  // Only the message chosen above is read, never other cause fields.
-  const refusal = setup?.refusal ?? providerAccountRefusalInText(rawMessage);
+  // For a typed refusal the original cause can still identify a suspended
+  // project. The formatter extracts only its masked ID, never raw error text.
+  const refusal = setup?.refusal ?? input.refusal ?? providerAccountRefusalInText(rawMessage);
   const message = boundedText(
     refusal === undefined
       ? unwrapProviderErrorMessage(rawMessage)
-      : providerAccountRefusalMessage(refusal),
+      : providerAccountRefusalMessage(
+          refusal,
+          setup?.refusal || input.refusal
+            ? { message: rawMessage, cause: setup?.cause ?? input.cause }
+            : rawMessage,
+        ),
     MAX_PROVIDER_FAILURE_MESSAGE_LENGTH,
   );
   const rawCode =

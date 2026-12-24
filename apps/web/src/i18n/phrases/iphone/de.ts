@@ -8,16 +8,19 @@ export const iphoneDe: PhraseCatalog = {
   "Ready to try": "Bereit zum Ausprobieren",
   "Needs Mac apps first": "Zuerst Mac-Apps erlauben",
   "Open iPhone Mirroring": "iPhone-Synchronisierung öffnen",
-  "Open iPhone Mirroring and enter your iPhone's passcode once.":
-    "Öffne iPhone-Synchronisierung und gib einmal den Code deines iPhone ein.",
+  "Open iPhone Mirroring. Apple may ask for your iPhone's passcode the first time. Persi never asks for it.":
+    "Öffne iPhone-Synchronisierung. Beim ersten Mal fragt Apple möglicherweise nach dem Code deines iPhone. Persi fragt nie danach.",
   "Allow Mac apps above.": "Erlaube oben Mac-Apps.",
   "Ask an agent, and approve the access card for iPhone Mirroring the first time.":
     "Frag einen Agenten und bestätige beim ersten Mal die Zugriffskarte für iPhone-Synchronisierung.",
   "Tried with": "Ausprobiert mit",
-  "Tell the agent where to stop. These examples do.":
-    "Sag dem Agenten, wo er aufhören soll. Diese Beispiele tun das.",
+  "Walk through the App Store app on the phone and screenshot each screen.":
+    "Geh die App Store-App auf dem Telefon durch und mach von jedem Bildschirm ein Bildschirmfoto.",
+  'Tell the agent where to stop, for example "stop before Share and ask me".':
+    "Sag dem Agenten, wo er aufhören soll, zum Beispiel „Hör vor Teilen auf und frag mich“.",
   "One Mac and one iPhone at a time.": "Ein Mac und ein iPhone gleichzeitig.",
-  "Not available in the EU.": "Nicht in der EU verfügbar.",
+  "Apple does not offer iPhone Mirroring in the EU.":
+    "Apple bietet die iPhone-Synchronisierung in der EU nicht an.",
   "The iPhone's camera and microphone do not work while mirrored, Face ID included.":
     "Kamera und Mikrofon des iPhone funktionieren während der Synchronisierung nicht, auch Face ID nicht.",
   "It pauses after a while with no activity, and stops when the iPhone is unlocked.":

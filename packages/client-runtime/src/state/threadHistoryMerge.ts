@@ -6,6 +6,8 @@ import type {
 import { isOrchestrationV2TurnItemVisible } from "@specweave-studio/shared/orchestrationV2Timeline";
 
 export type ThreadHistoryMeta = {
+  /** Local snapshot identity. A replacement can reuse the previous cursor. */
+  readonly generation?: number;
   readonly historyCursor: string | null;
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
@@ -35,12 +37,20 @@ export const EMPTY_THREAD_HISTORY_META: ThreadHistoryMeta = {
   windowTurnStartKey: null,
 };
 
-/** Whether a history-page response still matches the cursor that started it. */
+export function replaceHistoryMeta(
+  current: ThreadHistoryMeta,
+  snapshot: ThreadHistoryMeta,
+): ThreadHistoryMeta {
+  return { ...snapshot, generation: (current.generation ?? 0) + 1 };
+}
+
+/** A new snapshot may have the very same cursor as an interrupted request. */
 export function isActiveHistoryRequestCursor(
   requestCursor: string,
-  history: { readonly historyCursor: string | null },
+  history: Pick<ThreadHistoryMeta, "historyCursor" | "generation">,
+  requestGeneration = 0,
 ): boolean {
-  return history.historyCursor === requestCursor;
+  return history.historyCursor === requestCursor && (history.generation ?? 0) === requestGeneration;
 }
 
 /**
@@ -50,8 +60,12 @@ export function isActiveHistoryRequestCursor(
 export function clearActiveHistoryLoading(
   requestCursor: string,
   history: ThreadHistoryMeta,
+  requestGeneration = 0,
 ): ThreadHistoryMeta {
-  if (!isActiveHistoryRequestCursor(requestCursor, history) || !history.loading) {
+  if (
+    !isActiveHistoryRequestCursor(requestCursor, history, requestGeneration) ||
+    !history.loading
+  ) {
     return history;
   }
   return { ...history, loading: false };
@@ -151,7 +165,13 @@ export function mergeOlderHistoryIntoProjection(
         // Do not resurrect the stale page copy. Retained interrupt requests are
         // the exception: they intentionally exist outside the bounded visible
         // window and should become visible when their history page arrives.
-        if (currentItem.type !== "run_interrupt_request") {
+        // So are open question and approval cards, kept outside the window
+        // by a bounded snapshot and by the live reducer.
+        if (
+          currentItem.type !== "run_interrupt_request" &&
+          currentItem.type !== "user_input_request" &&
+          currentItem.type !== "approval_request"
+        ) {
           continue;
         }
         if (
@@ -240,13 +260,12 @@ export function applyHistoryPageMeta(
     !page.hasMoreHistory ||
     (page.items ?? []).some((row) => projectedItemKey(row) === key);
   return {
+    ...current,
     historyCursor: page.nextCursor,
     hasMoreHistory: page.hasMoreHistory,
     loading: false,
     error: null,
     expanded: true,
-    // Preserve the partial-timeline watermark across load-earlier pages.
-    latestLocalTurnOrdinal: current.latestLocalTurnOrdinal,
     windowTurnStartKey: gapClosed ? null : key,
   };
 }

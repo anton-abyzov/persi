@@ -16,6 +16,7 @@ import {
 import {
   WS_METHODS,
   type DesktopBridge,
+  type DesktopVoiceReplyRecord,
   type DesktopVoiceStatus,
   type EnvironmentId,
   type VoiceSettings as VoiceSettingsValue,
@@ -26,6 +27,7 @@ import {
   squashAtomCommandFailure,
 } from "@specweave-studio/client-runtime/state/runtime";
 
+import { LIVE_AGENT_NAME } from "@specweave-studio/shared/liveAgent/names";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerConfigAtom } from "../../state/server";
 import { connectionAtomRuntime } from "../../connection/runtime";
@@ -34,10 +36,11 @@ import {
   usePrimarySettings,
   useUpdateClientSettings,
 } from "../../hooks/useSettings";
+import { randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { CoordinatorReplyWaiter, type CoordinatorReplySnapshot } from "../../studio/voiceCallReply";
-import { openCallMicrophone, playCallAudio } from "../../studio/voiceCallAudio";
+import { measureCallAudio, openCallMicrophone, playCallAudio } from "../../studio/voiceCallAudio";
 import { canHostVoiceCall, isLinuxVoiceHost, voiceHostName } from "../../studio/voiceCallSupport";
 import {
   AlertDialog,
@@ -64,7 +67,10 @@ type VoiceBridge = Required<
     | "openMicrophoneSettings"
   >
 > &
-  Pick<DesktopBridge, "getSystemLocale">;
+  Pick<
+    DesktopBridge,
+    "getSystemLocale" | "recordVoiceReply" | "onProjectCallStop" | "updateProjectCall"
+  >;
 
 function voiceBridge(): VoiceBridge | null {
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
@@ -98,24 +104,100 @@ const synthesizeOnServer = createEnvironmentRpcCommand(connectionAtomRuntime, {
  * Speaks a reply with the voice saved in the primary server's settings: the
  * server calls ElevenLabs with the key it keeps, or this Mac speaks it.
  */
+type ReplyFailureCause = NonNullable<DesktopVoiceReplyRecord["error"]>;
+
+/** The server's own ElevenLabs messages (apps/server/src/voice), each with its code. */
+const ELEVENLABS_FAILURES: ReadonlyMap<string, ReplyFailureCause> = new Map([
+  ["Could not read voice settings.", "settings-unreadable"],
+  ["ElevenLabs is not selected in Voice settings.", "not-configured"],
+  ["Add your ElevenLabs API key and voice ID in Voice settings.", "not-configured"],
+  ["Enter a valid ElevenLabs voice ID.", "not-configured"],
+  ["Your team's rules do not approve ElevenLabs for spoken replies.", "team-rules"],
+  ["ElevenLabs access was refused. Check the API key and voice access.", "refused"],
+  ["ElevenLabs is at its usage or request limit. Check your ElevenLabs account.", "limit"],
+  ["The selected ElevenLabs voice was not found. Check the voice ID.", "voice-not-found"],
+  ["ElevenLabs could not be reached. Check your connection and try again.", "unreachable"],
+  ["Voice call ended.", "unreachable"],
+  ["ElevenLabs returned an invalid audio response.", "interrupted"],
+  ["ElevenLabs returned no audio.", "interrupted"],
+  ["ElevenLabs audio was interrupted or too large. Try again.", "interrupted"],
+]);
+
+/**
+ * The cause of a failed ElevenLabs reply as one fixed code, by exact match on
+ * the server's messages, so no free text reaches the trace. Anything else is
+ * "failed".
+ */
+export function elevenLabsFailureCause(failure: unknown): ReplyFailureCause {
+  const detail = (failure as { readonly detail?: unknown } | null)?.detail;
+  return (typeof detail === "string" && ELEVENLABS_FAILURES.get(detail)) || "failed";
+}
+
 async function speakReply(
   bridge: VoiceBridge,
   environmentId: EnvironmentId | null,
   voice: VoiceSettingsValue,
   text: string,
+  language: string | undefined,
 ): Promise<Uint8Array> {
+  // The language only labels the reply's trace span; it never picks the voice.
+  const labelled = language ? { language } : {};
   if (voice.provider !== "elevenlabs") {
-    return bridge.synthesizeVoice({ text, voiceId: voice.localVoiceId, rate: voice.rate });
+    return bridge.synthesizeVoice({
+      text,
+      voiceId: voice.localVoiceId,
+      rate: voice.rate,
+      ...labelled,
+    });
   }
   if (environmentId === null) throw new Error("Voice settings are not available yet.");
+  const started = performance.now();
   const result = await runAtomCommand(
     appAtomRegistry,
     synthesizeOnServer,
-    { environmentId, input: { text } },
+    { environmentId, input: { text, ...labelled } },
     { reportFailure: false, reportDefect: false },
   );
-  if (result._tag !== "Success") throw squashAtomCommandFailure(result);
-  return Uint8Array.from(atob(result.value.audio), (char) => char.charCodeAt(0));
+  const engineMs = performance.now() - started;
+  const record = (fields: {
+    audioMs?: number;
+    peak?: number;
+    outcome: "audio" | "error";
+    error?: ReplyFailureCause;
+  }) =>
+    void bridge
+      .recordVoiceReply?.({
+        engine: "elevenlabs",
+        ...labelled,
+        characters: text.length,
+        engineMs: Math.min(engineMs, 3_600_000),
+        ...fields,
+      })
+      .catch(() => undefined);
+  if (result._tag !== "Success") {
+    const failure = squashAtomCommandFailure(result);
+    // The server's own fixed messages; a provider's body never reaches here.
+    record({ outcome: "error", error: elevenLabsFailureCause(failure) });
+    throw failure;
+  }
+  const audio = Uint8Array.from(atob(result.value.audio), (char) => char.charCodeAt(0));
+  // Measured off the reply's path, so playback never waits on the trace.
+  void measureCallAudio(audio).then((measured) =>
+    record(
+      measured === "undecodable"
+        ? { outcome: "error", error: "undecodable" }
+        : {
+            ...(measured === null
+              ? {}
+              : {
+                  audioMs: Math.min(Math.round(measured.seconds * 1000), 3_600_000),
+                  peak: measured.peak,
+                }),
+            outcome: "audio",
+          },
+    ),
+  );
+  return audio;
 }
 
 /**
@@ -147,7 +229,9 @@ export function useCoordinatorVoiceAsk(
   return useCallback(async (text, signal) => {
     if (!latest.current.loaded) {
       // Without the conversation so far, any old reply would look like the answer.
-      throw new Error("The coordinator conversation is still loading. Try again in a moment.");
+      throw new Error(
+        "The conversation with the coordinator is still loading. Try again in a moment.",
+      );
     }
     const waiter = new CoordinatorReplyWaiter(latest.current, text);
     let stopWaiting = () => {};
@@ -204,9 +288,16 @@ const PHASE_LABEL: Record<VoiceCallState["phase"], string> = {
 
 export type VoiceCall = ReturnType<typeof useVoiceCall>;
 
+// The Swift decoder rejects lone surrogate code units. Keep the wire limit in
+// UTF-16 units, including when a caption ends in the middle of an emoji.
+function displayText(text: string, units: number) {
+  return text.slice(0, units).replace(/[\uD800-\uDFFF]/gu, "");
+}
+
 export function useVoiceCall(
   ask: (text: string, signal: AbortSignal) => Promise<string | null>,
   coordinatorProblem: string | null = null,
+  projectName?: string,
 ) {
   const bridge = voiceBridge();
   const allowed = useClientSettings((settings) => settings.voiceCallsAllowed);
@@ -242,7 +333,7 @@ export function useVoiceCall(
     };
   }, [bridge]);
   const unavailableReason = !bridge
-    ? "Voice needs the SpecWithCode app on macOS or Linux."
+    ? "Voice needs the Persi app on macOS or Linux."
     : (coordinatorProblem ??
       (!settingsLoaded
         ? "Voice settings are still loading…"
@@ -250,7 +341,8 @@ export function useVoiceCall(
           ? "Checking voice support…"
           : !hostStatus.supported
             ? (hostStatus.reason ?? "Voice calls are unavailable on this device.")
-            : voice.provider === "elevenlabs" &&
+            : !projectName &&
+                voice.provider === "elevenlabs" &&
                 (!voice.elevenLabsApiKey.trim() ||
                   !/^[a-zA-Z0-9_-]+$/.test(voice.elevenLabsVoiceId))
               ? `Add your ElevenLabs API key and voice ID in Voice settings, or select the free ${isLinuxVoiceHost() ? "local" : "macOS"} voice.`
@@ -272,6 +364,17 @@ export function useVoiceCall(
   // Each connect attempt gets a number; hanging up or leaving moves it on, so
   // an attempt still waiting on the macOS prompt never opens the microphone.
   const attempt = useRef(0);
+  const mirror = useRef<{ id: string; name: string } | null>(null);
+  const ownsGrant = useRef(false);
+  const release = useCallback(() => {
+    const projectCall = mirror.current;
+    mirror.current = null;
+    if (!ownsGrant.current && !projectCall) return;
+    ownsGrant.current = false;
+    void bridge
+      ?.setVoiceCallActive({ active: false, ...(projectCall ? { projectCall } : {}) })
+      .catch(() => undefined);
+  }, [bridge]);
 
   const end = useCallback(() => {
     attempt.current += 1;
@@ -282,10 +385,44 @@ export function useVoiceCall(
       setState((current) =>
         current.phase === "connecting" ? { ...IDLE, phase: "ended" } : current,
       );
-    void bridge?.setVoiceCallActive({ active: false }).catch(() => undefined);
-  }, [bridge]);
+    release();
+  }, [release]);
 
-  useEffect(() => end, [end]);
+  useLayoutEffect(() => end, [end]);
+  useEffect(
+    () =>
+      bridge?.onProjectCallStop?.((id) => {
+        if (id === mirror.current?.id) end();
+      }),
+    [bridge, end],
+  );
+  useEffect(() => {
+    const id = mirror.current?.id;
+    if (
+      id &&
+      ownsGrant.current &&
+      bridge?.updateProjectCall &&
+      state.phase !== "error" &&
+      state.phase !== "idle" &&
+      state.phase !== "ended"
+    ) {
+      const caption =
+        state.phase === "thinking"
+          ? state.heard
+          : state.phase === "speaking"
+            ? state.spoken
+            : state.notice;
+      void bridge
+        .updateProjectCall({
+          id,
+          phase: state.muted ? "muted" : state.phase,
+          caption: displayText(caption ?? "", 140),
+        })
+        .catch(() => {
+          if (mirror.current?.id === id) end();
+        });
+    }
+  }, [state, bridge, end]);
 
   const connect = useCallback(async () => {
     if (!bridge || controller.current) return;
@@ -306,23 +443,38 @@ export function useVoiceCall(
         phase: "error",
         error:
           status?.reason ??
-          "Microphone access is off for SpecWithCode. Turn it on in System Settings, then call again.",
+          "Microphone access is off for Persi. Turn it on in System Settings, then call again.",
       });
       return;
     }
+    const projectCall =
+      projectName && bridge.updateProjectCall && !isLinuxVoiceHost()
+        ? { id: randomUUID(), name: displayText(projectName, 80) || "Project" }
+        : undefined;
+    mirror.current = projectCall ?? null;
     try {
-      await bridge.setVoiceCallActive({ active: true });
+      await bridge.setVoiceCallActive({ active: true, ...(projectCall ? { projectCall } : {}) });
     } catch {
       if (cancelled()) return;
-      setState({ ...IDLE, phase: "error", error: "Could not start the call. Try again." });
+      mirror.current = null;
+      setState({
+        ...IDLE,
+        phase: "error",
+        error: projectCall
+          ? "Could not start the call. Unlock this Mac and close any remote screen session, Live Control or other call."
+          : "Could not start the call. End any other call and try again.",
+      });
       return;
     }
     if (cancelled()) {
-      void bridge.setVoiceCallActive({ active: false }).catch(() => undefined);
+      // A pending Mac display was already cancelled by its own session ID.
+      if (!projectCall) void bridge.setVoiceCallActive({ active: false }).catch(() => undefined);
       return;
     }
+    ownsGrant.current = true;
     const locale = bridge.getSystemLocale?.() ?? undefined;
     const call: VoiceCallController = new VoiceCallController({
+      projectCall: !!projectName,
       openMicrophone: openCallMicrophone,
       transcribe: (audio) => {
         const chosen = languageRef.current;
@@ -336,10 +488,20 @@ export function useVoiceCall(
       },
       ask: (text, signal) => askRef.current(text, signal),
       synthesize: (text) =>
-        speakReply(bridge, voiceRef.current.environmentId, voiceRef.current.voice, text),
+        speakReply(
+          bridge,
+          voiceRef.current.environmentId,
+          projectName ? { ...voiceRef.current.voice, provider: "local" } : voiceRef.current.voice,
+          text,
+          languageRef.current || locale,
+        ),
       play: playCallAudio,
       onStateChange: (next) => {
         setState(next);
+        if (next.phase === "ended") {
+          if (controller.current === call) controller.current = null;
+          release();
+        }
         if (next.phase === "error") {
           // Only a microphone problem gets the microphone settings button; a
           // speech recognition one names its own place in System Settings.
@@ -348,7 +510,7 @@ export function useVoiceCall(
               /System Settings|Sound settings/.test(next.error ?? ""),
           );
           if (controller.current === call) controller.current = null;
-          void bridge.setVoiceCallActive({ active: false }).catch(() => undefined);
+          release();
         }
       },
       onLevel: (level) => {
@@ -357,12 +519,14 @@ export function useVoiceCall(
     });
     controller.current = call;
     await call.start();
-  }, [bridge, unavailableReason]);
+  }, [bridge, unavailableReason, projectName, release]);
 
   const start = useCallback(async () => {
     if (!bridge) return;
     // A download never starts unasked, even after an earlier yes or the Settings switch.
+    const attemptId = ++attempt.current;
     const status = await bridge.getVoiceStatus().catch(() => null);
+    if (attempt.current !== attemptId) return;
     if (status) setHostStatus(status);
     if (!allowed || status === null || (status.setupBytes ?? 0) > 0) {
       setConsentOpen(true);
@@ -393,6 +557,7 @@ export function useVoiceCall(
   // Dictation elsewhere in the window would end this call's microphone grant.
   useEffect(() => (active ? markVoiceCallLive() : undefined), [active]);
   return {
+    projectName,
     available: bridge !== null,
     unavailableReason,
     active,
@@ -442,7 +607,9 @@ export function VoiceConsentDialog({
   onCancel,
   onAllow,
   allowLabel,
+  projectName,
 }: {
+  projectName?: string;
   open: boolean;
   setupBytes: number;
   onCancel: () => void;
@@ -462,18 +629,29 @@ export function VoiceConsentDialog({
       <AlertDialogPopup>
         <AlertDialogHeader>
           <AlertDialogTitle>Allow voice?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Call the coordinator and hear it answer, or dictate into the message box. The microphone
-            is on only during a call or dictation, and you can stop at any time.
-          </AlertDialogDescription>
-          <AlertDialogDescription>
-            What you say is turned into text on {host}. In a call that text is sent as your message,
-            so it shows in the conversation like anything you type. Microphone audio stays on {host}
-            . When ElevenLabs is selected, reply text is sent to ElevenLabs and uses your paid
-            ElevenLabs credits. Otherwise replies use free {linux ? "local" : "macOS"} speech. Your
-            selected AI provider still handles coordinator messages under its own subscription or
-            billing settings.{linux ? "" : " macOS will ask once for microphone access."}
-          </AlertDialogDescription>
+          {projectName ? (
+            <AlertDialogDescription>
+              Call Persi in {projectName}. Speech is transcribed and played locally. After three
+              seconds, your words go to the project model as a message that can start work. Stop
+              cancels a pending message. The model uses your configured plan.
+            </AlertDialogDescription>
+          ) : (
+            <>
+              <AlertDialogDescription>
+                Call the coordinator and hear it answer, or dictate into the message box. The
+                microphone is on only during a call or dictation, and you can stop at any time.
+              </AlertDialogDescription>
+              <AlertDialogDescription>
+                What you say is turned into text on {host}. In a call that text is sent as your
+                message, so it shows in the conversation like anything you type. Microphone audio
+                stays on {host}. When ElevenLabs is selected, reply text is sent to ElevenLabs and
+                uses your paid ElevenLabs credits. Otherwise replies use free{" "}
+                {linux ? "local" : "macOS"} speech. Your selected AI provider still handles
+                coordinator messages under its own subscription or billing settings.
+                {linux ? "" : " macOS will ask once for microphone access."}
+              </AlertDialogDescription>
+            </>
+          )}
           {setupMegabytes > 0 ? (
             <AlertDialogDescription>
               First use downloads about {setupMegabytes} MB of free speech files once, from Hugging
@@ -526,13 +704,20 @@ export function VoiceCallButton({ call, disabled }: { call: VoiceCall; disabled:
 }
 
 /** The live call strip above the composer: animated dots, what was heard, controls. */
-export function VoiceCallBar({ call }: { call: VoiceCall }) {
+export function VoiceCallBar({
+  call,
+  say = (text) => text,
+}: {
+  call: VoiceCall;
+  /** Rewords for the page, such as `paneWords` on the personal Persi page. */
+  say?: (text: string) => string;
+}) {
   const { state } = call;
   if (state.phase === "idle" || state.phase === "ended") return null;
   if (state.phase === "error") {
     return (
       <div className="sws-voice-call" data-phase="error" role="alert">
-        <p className="sws-voice-call-text">{state.error}</p>
+        <p className="sws-voice-call-text">{say(state.error ?? "")}</p>
         <span className="sws-voice-call-actions">
           {call.microphoneBlocked ? (
             <Tip label="Open microphone settings">
@@ -564,12 +749,14 @@ export function VoiceCallBar({ call }: { call: VoiceCall }) {
     (state.phase === "connecting" && call.setupPercent !== null
       ? `Downloading free speech files: ${call.setupPercent}%`
       : null) ??
-    state.notice ??
+    (state.notice === null ? null : say(state.notice)) ??
     (state.phase === "speaking" && state.spoken
       ? state.spoken
       : state.heard
         ? `“${state.heard}”`
-        : "Say something to the coordinator.");
+        : call.projectName
+          ? `Ask ${LIVE_AGENT_NAME} about this project.`
+          : say("Say something to the coordinator."));
   return (
     <div
       className="sws-voice-call"
