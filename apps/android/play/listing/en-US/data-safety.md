@@ -1,6 +1,6 @@
 # Google Play data safety answers
 
-Answers for Play Console > App content > Data safety, derived from this app's code (version 1.0.0). The iPhone answers in `apps/ios/docs/app-store.md` (App Privacy, with Connect) were only a cross-check; where they differ, the code here wins. Re-check this sheet when the app gains a network call, an SDK or a permission.
+Answers for Play Console > App content > Data safety, derived from this app's code (version 1.1.0). The iPhone answers in `apps/ios/docs/app-store.md` (App Privacy, with Connect) were only a cross-check; where they differ, the code here wins. Re-check this sheet when the app gains a network call, an SDK or a permission.
 
 ## What the app talks to
 
@@ -18,7 +18,7 @@ Answers for Play Console > App content > Data safety, derived from this app's co
 
 The sign-in service also renews the Connect session token in the background while signed in (`ClerkConnectAccount.kt`). Push notifications carry thread titles, project names and status lines from the relay to the phone; that is data the phone receives, not data it collects.
 
-There are no ads, analytics, crash reporting or tracking SDKs of the app's own. CameraX frames never leave the phone.
+There are no ads, analytics, crash reporting or tracking SDKs of the app's own. CameraX frames never leave the phone. The Talk foreground service (`VoiceTurnService`, type microphone) only keeps a Talk turn's microphone open with the screen off; it sends nothing beyond the Talk audio flows above.
 
 Voice and memos go only to the user's own computer, which passes them on with the user's own accounts: a memo the person agrees to send ("Send this recording to Astra") goes to OpenAI through the computer's ChatGPT sign-in, a Talk phrase with "Transcribe with ElevenLabs" on goes to ElevenLabs through the account saved on the computer, a GPT-Live Talk turn streams the microphone to the computer, which relays it to OpenAI's Realtime service with the API key saved there, and replies read in the computer's voice come back as audio. The phone keeps Talk audio in memory only until it is sent (while a GPT-Live session opens, at most the last three seconds), and deletes a memo's cache file once read. The developer receives none of it.
 

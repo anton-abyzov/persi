@@ -56,14 +56,14 @@ Nothing in the build starts or stops a server. To try the live engine end to end
 
 ```sh
 ./gradlew :app:bundleRelease                         # app/build/outputs/bundle/release/app-release.aab
-./gradlew :app:bundleRelease -PswcVersionName=1.0.0 -PswcVersionCode=5   # release version (defaults 0.2.2 and 4)
+./gradlew :app:bundleRelease -PswcVersionName=1.1.0 -PswcVersionCode=7   # next Play upload (defaults 0.2.2 and 4)
 ```
 
 Release builds are minified with R8 and shrink resources; the keep rules are in `app/proguard-rules.pro` and the mapping file lands in `app/build/outputs/mapping/release/mapping.txt`.
 
 Signing reads a properties file outside the repo with the keys `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. Its path comes from `-PSWC_ANDROID_SIGNING_PROPERTIES=...`, else the `SWC_ANDROID_SIGNING_PROPERTIES` environment variable, else `~/.config/specwithcode/specwithcode-android-upload.properties`. A relative `storeFile` is read from the properties file's folder. When the file or the keystore is missing, release builds are unsigned, which is what CI builds. Keystores, passwords and Play service-account files never go in the repo; `.gitignore` blocks the usual names.
 
-Push (Firebase Cloud Messaging) reads the owner's `google-services.json` from outside the repo: `-PSWC_ANDROID_FIREBASE_CONFIG=...`, else the `SWC_ANDROID_FIREBASE_CONFIG` environment variable, else `~/.config/specwithcode/specwithcode-android-google-services.json`. The build takes the Android client for `com.specwithcode.android` and turns its app id, API key, project id and sender id into `BuildConfig` fields; the google-services plugin is not used. Without the file the build still works and push is off: Firebase never starts and the phone registers with the relay without a token, so it still shows in "Your phones". The relay sends with `FCM_SERVICE_ACCOUNT`, a service account of the same Firebase project.
+Push (Firebase Cloud Messaging) reads the owner's `google-services.json` from outside the repo: `-PSWC_ANDROID_FIREBASE_CONFIG=...`, else the `SWC_ANDROID_FIREBASE_CONFIG` environment variable, else `~/.config/specwithcode/specwithcode-android-google-services.json`. The build takes the Android client for `com.specwithcode.android` and turns its app id, API key, project id and sender id into `BuildConfig` fields; the google-services plugin is not used. Without the file the build still works and push is off: Firebase never starts and the phone registers with the relay without a token, so it still shows in "Your phones". The relay sends with `FCM_SERVICE_ACCOUNT`, a service account of the same Firebase project. The owner's Firebase project has not been created yet, so every release build made so far has push off.
 
 Instrumented tests run through the AndroidX Test Orchestrator with `clearPackageData`, so each test starts from a fresh install. With a phone plugged in as well as an emulator, set `ANDROID_SERIAL` so the tests install only on the emulator. A headless local emulator: `emulator -avd <name> -no-window -no-audio -read-only -no-snapshot`.
 
