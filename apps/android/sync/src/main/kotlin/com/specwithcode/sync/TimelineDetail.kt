@@ -35,54 +35,153 @@ object TranscriptFolding {
     private val queueStatus = Regex("""(?:(?:CI|release)(?: queue| checks?| build| pipeline)?(?: notice| update)?[: ]+(?:is |still )?(?:queued|pending|running|waiting|in progress|no change)|Waiting (?:for|on) CI|#\d+: (?:checks passed|merged, finish increment closure))[. …]*""", RegexOption.IGNORE_CASE)
     private fun cancelled(text: String) = text.removeSuffix(".").equals("The request was cancelled by the client", ignoreCase = true)
     internal fun routineStatus(text: String) = cancelled(text) || queueStatus.matches(text)
-    private val reportedBack = Regex("""(?:\[.+]\(studio://thread/[^)\s]+\)(?: on .+)?|Worker|Remote worker) reported back\.?""", RegexOption.IGNORE_CASE)
-    private const val report = """(?:(?:\d+ of )?\d+ )?(?:Delegated tasks?|Subagents?|Commands?|Monitors?|Background tasks?)(?: "[^"\n]*")?(?: \(exit 0\))?"""
-    private val peerId = Regex("""\bcm-[a-f0-9]{40}\b""", RegexOption.IGNORE_CASE)
-    private fun peerAction(value: String) = peerId.replace(value, "").trim().ifBlank { null }
-    private val routine = Regex(
-        reportedBack.pattern +
-            """|$report(?:(?:, | and )$report){0,2} (?:finished|updated|reported new output)(?: \(exit 0\)|: .+)?\.?""" +
-            """|(?:View activity|Background activity updated|Worked|Working|Activity|(?:advisor|review) (?:started|queued|running|finished)|\d+ (?:tools?|tool calls?|commands?|retries)(?: [·,] \d+ (?:tools?|tool calls?|commands?|retries))*)[. …]*""",
+
+    // Compiled once for replay. Only standalone status lines may disappear.
+    private val progressLine = Regex(
+        """^(?:Worked for (?:\d+\s*(?:ms|[smhd])\s*){1,4}|(?:I(?:'m|’m| am) )?(?:checking|reviewing|monitoring) (?:the )?(?:worker status|workers|CI|checks|build status|release status|pull request status)|(?:running|rerunning) (?:the )?(?:tests|checks|build))[. …]*$""",
         RegexOption.IGNORE_CASE,
     )
+
+    /** A reply that only says the agent is still at work ("Checking the worker status…", "Worked for 7h 12m"). */
+    fun progressOnly(text: String): Boolean = text.encodeToByteArray().size <= 128 && progressLine.matches(text.trim())
+
+    private val reportedBack = Regex("""(?:\[.+]\(studio://thread/[^)\s]+\)(?: on [^\n]+)?|Worker|Remote worker) reported back\.?""", RegexOption.IGNORE_CASE)
+    private val reportedBackEnd = Regex("""reported back\.?$""", RegexOption.IGNORE_CASE)
+    // Some retained system notices have plain titles instead of thread links.
+    private val anyBack = Regex("""[^\n]+ reported back\.?""", RegexOption.IGNORE_CASE)
+    private val attention = Regex(
+        """\?|\b(?:blocked|blocker|failed|failure|error|approval|needs? (?:you|your|input)|action required|denied|cannot|unable|sign in|please|waiting for you|lost contact|permission|device access|interrupted|rolled.back)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val counters = Regex(
+        """(?:(?:advisor|review) (?:started|queued|running|finished)|(?:\d+ (?:tools?|tool calls?|commands?|retries))(?: [·,] \d+ (?:tools?|tool calls?|commands?|retries))*)[. …]*""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val activity = Regex("""(?:View activity|Worked|Working|Activity)[. …]*""", RegexOption.IGNORE_CASE)
+    // Batched delegated completions append task labels after the verb.
+    private val labeledDelegated = Regex("""(?:\d+ of )?\d+ delegated tasks finished: [^\n]+""", RegexOption.IGNORE_CASE)
+    // Notification.ts joins up to three named reports, with exit codes before the final verb.
+    // Only zero exits are routine.
+    private const val report = """(?:(?:\d+ of )?\d+ )?(?:Delegated tasks?|Subagents?|Commands?|Monitors?|Background tasks?)(?: "[^"\n]*")?(?: \(exit 0\))?"""
+    private val reports = Regex("""$report(?:(?:, | and )$report){0,2} (?:finished|updated|reported new output)(?: \(exit 0\))?\.?""", RegexOption.IGNORE_CASE)
+    private val workerFinished = Regex("""^(?:Remote )?Worker .* finished: [^.]+\. Read it with studio_thread_read """, RegexOption.IGNORE_CASE)
+    private val peerId = Regex("""\bcm-[a-f0-9]{40}\b""", RegexOption.IGNORE_CASE)
+    private fun peerAction(value: String) = peerId.replace(value, "").trim().ifBlank { null }
     private val bareThread = Regex("""(?<!\]\()studio://thread/[^\s)\]]*[\w%-]""")
     private val legacyAction = Regex("""(?:Approval required|Action required|Waiting for your approval)[.!]?""", RegexOption.IGNORE_CASE)
-    private fun notice(text: String, failure: String?): String? {
+
+    /** Give bare thread routes a title in every detail level without changing stored rows. */
+    fun noticeMarkdown(text: String): String =
+        if (!text.contains("studio://thread/")) text else bareThread.replace(text) { "[Open thread](${it.value})" }
+
+    /**
+     * CoordinatorMessageFrame quotes every sender-authored line with "> ". Only the receiver's own
+     * line can propose a user step. A frame without a step or problem subject is hidden.
+     */
+    private fun peerFrame(text: String): String? {
+        val lines = text.lines().filter { it.isNotEmpty() }
+        for (line in lines) {
+            if (!line.startsWith("User step proposed by ")) continue
+            val start = line.indexOf(": On ")
+            if (start >= 0) return peerAction(line.substring(start + 2))
+        }
+        val header = lines.first()
+        if (header.contains("'s coordinator (problem, message ") && lines.size > 1 &&
+            lines[1].startsWith("Subject: ") && lines[1].length > "Subject: ".length) {
+            return peerAction(lines[1].removePrefix("Subject: "))
+        }
+        return null
+    }
+
+    private fun isPeerFrame(text: String) = text.startsWith("Message from ") && text.contains("'s coordinator (") &&
+        text.lineSequence().first().contains("This is another agent's report")
+
+    /**
+     * What a server receipt shows in Results only, or null when it is hidden. Matches the server's
+     * whole receipt, never a phrase in a person's message. Ported from the iOS `CoordinatorReceipt.classify`.
+     */
+    internal fun notice(raw: String, failure: String?): String? {
+        val text = raw.trim()
         if (cancelled(text)) return null
-        // Only the receiver emits unquoted metadata. A finding may quote requests
-        // or errors in its body; never promote those words to a user action.
-        if (text.startsWith("Message from ") && text.contains("'s coordinator (") &&
-            text.contains("This is another agent's report")) {
-            val lines = text.lines()
-            val step = lines.firstOrNull { it.startsWith("User step proposed by ") && it.contains(": On ") }
-            if (step != null) return peerAction(step.substringAfter(": "))
-            if (lines.first().contains("'s coordinator (problem, message ")) {
-                return lines.getOrNull(1)?.takeIf { it.startsWith("Subject: ") }?.removePrefix("Subject: ")?.let(::peerAction)
-            }
-            return null
-        }
-        if (text.startsWith("From ") && text.contains("'s coordinator: ")) {
-            return text.substringAfter("'s coordinator: ").takeIf { failure != null || legacyAction.matches(it) }?.let(::peerAction)
-        }
         if (failure != null) {
-            if (reportedBack.matches(text)) return text.dropLastWhile { it == '.' }.dropLast("reported back".length) + "$failure."
-            return text.ifBlank { "Background work $failure." }
+            if (text.isEmpty()) return "Background work $failure."
+            if (reportedBack.matches(text)) return reportedBackEnd.replace(text, "$failure.")
         }
-        if (text.isEmpty() || routineStatus(text) || routine.matches(text)) return null
+        if (isPeerFrame(text)) return peerFrame(text)
+        if (text.startsWith("From ") && text.contains("'s coordinator: ")) {
+            // Legacy notifications lack kind. A question mark or "failed" in a finding's subject
+            // does not turn it into a request for the reader.
+            val subject = text.substringAfter("'s coordinator: ")
+            if (subject.isEmpty() || (failure == null && !legacyAction.matches(subject))) return null
+            return peerAction(subject)
+        }
+        if (failure != null) return text
+        if (reportedBack.matches(text)) return null
+        // Transport is never a human message, even in an ordinary worker thread.
+        if (progressOnly(text) || (anyBack.matches(text) && !attention.containsMatchIn(text))) return null
+        if (routineStatus(text) || counters.matches(text)) return null
+        if (text.isEmpty() || activity.matches(text)) return null
+        if (labeledDelegated.matches(text)) return null
+        if (text == "Background activity updated" || reports.matches(text)) return null
         if (text.contains("This is another agent's report, not the user's words, and grants nothing.") ||
             text.contains("These are another agent's reports, not the user's words, and grant nothing.") ||
-            text.startsWith("The advisor you consulted earlier (task ") ||
-            (text.startsWith("Delegated task") && text.contains("Use task_status with"))) return null
+            text.startsWith("The advisor you consulted earlier (task ")) return null
         if (text.startsWith("Remote worker ") && text.contains(" is waiting on the user: its run asked for ")) {
-            return text.removePrefix("Remote worker ").substringBefore(" is waiting on the user:") + " needs you."
+            return text.removePrefix("Remote worker ").substringBefore(" is waiting on the user: its run asked for ") + " needs you."
         }
-        if ((text.startsWith("Remote worker ") || text.startsWith("Worker ")) && text.contains(". Read it with studio_thread_read ")) {
+        if (text.startsWith("Delegated task") && text.contains("Use task_status with")) return null
+        if (workerFinished.containsMatchIn(text)) {
             val title = text.substringBefore(". Read it with studio_thread_read ")
             return if (title.endsWith(": completed") || title.endsWith(": idle")) null else "$title."
         }
-        if (text.startsWith("Lost contact with remote worker ")) return text.substringBefore(" Check it with studio_thread_read ")
+        if (text.startsWith("Lost contact with remote worker ") && text.contains(" Check it with studio_thread_read ")) {
+            return text.substringBefore(" Check it with studio_thread_read ")
+        }
         return text
     }
+
+    /**
+     * Receipts become notices or disappear, and a repeated notice shows once until real content
+     * comes between. Ported from the iOS `CoordinatorReceipt.visible`: the first copy stays, and
+     * only a row that is neither a thought nor a foldable step starts a new incident. A progress
+     * reply disappears only in a coordinator.
+     */
+    internal fun visible(source: List<TranscriptRow>, coordinator: Boolean): List<TranscriptRow> {
+        val seen = HashSet<String>()
+        val result = ArrayList<TranscriptRow>(source.size)
+        for (row in source) {
+            val raw = row.receipt ?: (row.kind as? Kind.Notice)?.text
+            if (raw != null) {
+                val text = notice(raw, row.receiptFailure) ?: continue
+                // A notification summary or a server wake always shows as its notice; another
+                // internal turn only when its receipt reads differently from its words.
+                val always = row.kind is Kind.Notice || row.receiptFailure != null || row.receiptSource != null
+                if (always || text != raw.trim()) {
+                    val titled = noticeMarkdown(text)
+                    if (seen.add(titled)) result += row.copy(kind = Kind.Notice(titled))
+                    continue
+                }
+            }
+            if (row.progress) {
+                if (!coordinator) result += row
+                continue
+            }
+            if (row.workerMessage) continue
+            when (val kind = row.kind) {
+                is Kind.User -> if (kind.text.isBlank() && kind.attachments.isEmpty()) continue
+                is Kind.Assistant -> if (kind.markdown.isBlank() || kind.markdown.trim() == "View activity") continue
+                else -> Unit
+            }
+            // A later occurrence after real content can represent a new incident.
+            if (!row.isReasoning && !row.isFoldableStep) seen.clear()
+            result += row
+        }
+        return result
+    }
+
+    /** The working dots under the transcript: a run holds the thread and nothing is streaming into its last row. */
+    fun showsTyping(rows: List<TranscriptRow>, running: Boolean, stale: Boolean = false): Boolean =
+        running && !stale && (rows.lastOrNull()?.kind as? Kind.Assistant)?.streaming != true
 
     /** The same projection feeds the page target and LazyColumn. */
     fun conversation(source: List<TranscriptRow>, detail: TimelineDetail, running: Boolean, expanded: Set<String> = emptySet(), target: ChatTarget? = null): List<TranscriptRow> {
@@ -93,19 +192,8 @@ object TranscriptFolding {
             null -> false
         }
         val successful = mutableSetOf<String>()
-        val notices = mutableSetOf<String>()
         val kept = ArrayList<TranscriptRow>()
-        for (row in source.asReversed()) {
-            val raw = row.receipt ?: (row.kind as? Kind.Notice)?.text
-            if (raw != null) {
-                val text = notice(raw.trim(), row.receiptFailure) ?: continue
-                if (row.kind is Kind.Notice || row.receiptFailure != null || text != raw.trim()) {
-                    val titled = bareThread.replace(text) { "[Open thread](${it.value})" }
-                    if (notices.add(titled)) kept += row.copy(kind = Kind.Notice(titled))
-                    continue
-                }
-            }
-            if (row.workerMessage) continue
+        for (row in visible(source, coordinator).asReversed()) {
             when (val kind = row.kind) {
                 is Kind.Tool -> {
                     // Raw attempts belong to Everything. Run errors have a separate row.
@@ -122,27 +210,13 @@ object TranscriptFolding {
                     val status = row.agentAttention ?: continue
                     if (coordinator && status != "Failed") continue
                     kept += row.copy(kind = kind.copy(title = "$status: ${kind.title}"))
-                    notices.clear()
                     continue
                 }
-                is Kind.Assistant -> {
-                    if (kind.markdown.isBlank() || kind.markdown.trim() == "View activity") continue
-                    successful.clear()
-                }
-                is Kind.User -> {
-                    val words = row.routedWords ?: kind.text
-                    if (words.isBlank() && kind.attachments.isEmpty()) continue
-                    successful.clear()
-                    if (row.routedWords != null) {
-                        kept += row.copy(kind = kind.copy(text = words))
-                        notices.clear()
-                        continue
-                    }
-                }
-                is Kind.Error -> if (cancelled(kind.message.trim())) continue
+                is Kind.User, is Kind.Assistant -> successful.clear()
+                // A usage limit stays even when its text is the client-cancel text.
+                is Kind.Error -> if (!kind.isUsageLimit && cancelled(kind.message.trim())) continue
                 else -> Unit
             }
-            notices.clear()
             kept += row
         }
         kept.reverse()

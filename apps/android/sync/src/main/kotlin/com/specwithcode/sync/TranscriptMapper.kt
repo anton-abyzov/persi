@@ -12,6 +12,7 @@ import com.specwithcode.wire.PlanStatus
 import com.specwithcode.wire.PlanStep
 import com.specwithcode.wire.PlanStepStatus
 import com.specwithcode.wire.ProviderApprovalDecision
+import com.specwithcode.wire.ProviderFailureClass
 import com.specwithcode.wire.RunStatus
 import com.specwithcode.wire.RuntimeRequest
 import com.specwithcode.wire.RuntimeRequestKind
@@ -41,75 +42,82 @@ object TranscriptMapper {
     private fun internal(id: String, actor: ActorKind) = actor == ActorKind.Agent || actor == ActorKind.System ||
         listOf("remote-worker-wake:", "remote-worker-waiting:", "remote-worker-lost:", "launched-worker-wake:", "coordinator-message:", "coordinator-message-digest:").any { id.startsWith(it) }
 
-    private val legacyRoute = Regex("""^Regarding thread \S+ on machine \S+ \([^\n]*\):\n\n""")
-    private val assistantRoute = Regex("""^Routed from personal assistant "[^"\n]*" \(thread (\S+), message \S+\)\.(?: Assistant note: [^\n]*)? The text after this line is the user's own request\.\n\n""")
-
-    /** Never classify the person's quoted words as a receipt. Match the server's routing header and origin. */
-    private fun routedWords(id: String, sender: String?, text: String): String? {
-        if (text.startsWith("Regarding thread ")) legacyRoute.find(text)?.let { return text.drop(it.value.length) }
-        if (sender == null || !id.startsWith("coordinator-send:")) return null
-        val header = assistantRoute.find(text)
-        if (header != null && header.groupValues[1] == sender) return text.drop(header.value.length)
-        val tail = ". Review that thread and decide whether to reuse it or route elsewhere.\n\n"
-        val start = "User follow-up from selected worker $sender"
-        for (prefix in listOf("$start, message $id$tail", "$start$tail")) {
-            if (text.startsWith(prefix)) return text.drop(prefix.length)
-        }
-        return null
-    }
+    private val wakes = listOf("remote-worker-wake:", "remote-worker-waiting:", "remote-worker-lost:", "launched-worker-wake:")
 
     private fun peer(id: String) = id.startsWith("coordinator-message:") || id.startsWith("coordinator-message-digest:")
 
-    /** Rows in timeline order, then messages waiting in the queue. Item types this build does not know are skipped. */
-    fun rows(projection: ThreadProjection, environmentId: String): List<TranscriptRow> {
+    /**
+     * Rows in timeline order, then messages waiting in the queue. Item types this build does not
+     * know are skipped. [machineLabel] names a machine by its environment id, for routed messages
+     * that carry one.
+     */
+    fun rows(projection: ThreadProjection, environmentId: String, machineLabel: ((String) -> String)? = null): List<TranscriptRow> {
         val requests = projection.runtimeRequests.associateBy { it.id }
         val messages = projection.messages.associateBy { it.id }
         val byRun = projection.runs.associate { it.id to it.userMessageId }
         val timeline = projection.visibleTurnItems.sortedBy { it.position }.mapNotNull { row ->
-            val kind = kind(row.item, requests, environmentId) ?: return@mapNotNull null
-            val user = (row.item.content as? TurnItem.Content.UserMessageContent)?.value
-            val notification = (row.item.content as? TurnItem.Content.NotificationContent)?.value
-            // A coordinator run can emit unrelated notifications too. Only join the
-            // receiver’s own summary to the frame that started that run.
-            val id = user?.messageId ?: notification?.takeIf {
-                it.summary.startsWith("From ") && it.summary.contains("'s coordinator: ")
-            }?.let { byRun[row.item.runId] }
+            val stored = (row.item.content as? TurnItem.Content.UserMessageContent)?.value
+            val sender = stored?.takeIf { it.senderThreadId == null }?.let { messages[it.messageId]?.senderThreadId }
+            val item = if (stored != null && sender != null) {
+                row.item.copy(content = TurnItem.Content.UserMessageContent(stored.copy(senderThreadId = sender)))
+            } else row.item
+            val kind = kind(item, requests, environmentId, machineLabel) ?: return@mapNotNull null
+            val user = (item.content as? TurnItem.Content.UserMessageContent)?.value
+            val notification = (item.content as? TurnItem.Content.NotificationContent)?.value
+            // A coordinator run can emit unrelated notifications too. Only join the receiver's
+            // own updated summary to the frame that started that run.
+            val joined = notification?.takeIf {
+                it.outcome == NotificationOutcome.Updated && it.summary.startsWith("From ") && it.summary.contains("'s coordinator: ")
+            }?.let { note ->
+                byRun[item.runId]?.takeIf { id ->
+                    val record = messages[id]
+                    id.startsWith("coordinator-message:") && record != null && record.text.startsWith("Message from ") &&
+                        (record.notification == null || record.notification?.summary == note.summary)
+                }
+            }
+            val id = user?.messageId ?: joined
             val record = messages[id]
             val note = notification ?: record?.notification
             val agent = user?.createdBy == ActorKind.Agent || record?.createdBy == ActorKind.Agent
             val frame = if (id != null && peer(id)) {
                 user?.text?.takeIf { it.isNotBlank() } ?: record?.text?.takeIf { it.isNotBlank() }
             } else null
-            val status = (row.item.content as? TurnItem.Content.AssistantMessageContent)?.value
-                ?.takeIf { !it.streaming && it.attachments.isNullOrEmpty() && TranscriptFolding.routineStatus(it.text.trim()) }
+            val reply = (item.content as? TurnItem.Content.AssistantMessageContent)?.value?.takeIf { it.attachments.isNullOrEmpty() }
+            val status = reply?.takeIf { !it.streaming && TranscriptFolding.routineStatus(it.text.trim()) }
+            val wake = user != null && wakes.any { user.messageId.startsWith(it) }
             val receipt = frame ?: status?.text ?: note?.summary ?: user?.takeIf {
                 internal(it.messageId, it.createdBy) || (record != null && internal(record.id, record.createdBy))
             }?.text
             TranscriptRow(row.id, withheld(placed(kind, row.visibility), row), receipt,
                 workerMessage = (id != null && peer(id)) || agent,
-                routedWords = user?.takeIf { !agent }?.let {
-                    routedWords(it.messageId, it.senderThreadId ?: record?.senderThreadId, it.text)
-                },
+                routedWords = (kind as? TranscriptRow.Kind.User)?.text?.takeIf { user != null && it != user.text },
                 receiptFailure = when (note?.outcome) {
                     NotificationOutcome.Failed -> "failed"
                     NotificationOutcome.Cancelled -> "stopped"
                     else -> null
                 },
-                agentAttention = if (kind is TranscriptRow.Kind.Subagent) when (row.item.status) {
+                agentAttention = if (kind is TranscriptRow.Kind.Subagent) when (item.status) {
                     TurnItemStatus.Failed -> "Failed"
                     TurnItemStatus.Waiting -> "Waiting"
                     else -> null
                 } else null,
+                progress = reply != null && status == null && TranscriptFolding.progressOnly(reply.text),
+                receiptSource = when {
+                    frame != null || status != null -> null
+                    note != null -> TranscriptRow.ReceiptSource.Notification
+                    wake -> TranscriptRow.ReceiptSource.Wake
+                    else -> null
+                },
             )
         }
-        return timeline + queuedRows(projection)
+        return timeline + queuedRows(projection, machineLabel)
     }
 
     /**
      * Messages queued behind the active run. They have no turn item until their run starts, so
      * they come from the runs and messages, in queue order. Automatic notification runs are left out.
      */
-    internal fun queuedRows(projection: ThreadProjection): List<TranscriptRow> {
+    internal fun queuedRows(projection: ThreadProjection, machineLabel: ((String) -> String)? = null): List<TranscriptRow> {
         val inTimeline = userMessages(projection).map { it.messageId }.toSet()
         val messages = projection.messages.associateBy { it.id }
         return projection.runs
@@ -119,14 +127,14 @@ object TranscriptMapper {
                 val message = messages[run.userMessageId]
                 if (message?.notification != null) return@mapNotNull null
                 val state = if (run.queueHeld == true) UserMessageState.Held else UserMessageState.Queued
+                val text = message?.let { RoutedMessageDisplay.text(it.text, it.id, it.createdBy, it.senderThreadId, machineLabel) }
                 TranscriptRow(
                     "queued:${run.id}",
-                    TranscriptRow.Kind.User(message?.text ?: "Queued message", state, (message?.attachments ?: emptyList()).map(::attachment)),
+                    TranscriptRow.Kind.User(text ?: "Queued message", state, (message?.attachments ?: emptyList()).map(::attachment)),
                     receipt = message?.takeIf { internal(it.id, it.createdBy) }?.text,
                     workerMessage = message?.createdBy == ActorKind.Agent || peer(run.userMessageId),
-                    routedWords = message?.takeIf { it.createdBy == ActorKind.User }?.let {
-                        routedWords(it.id, it.senderThreadId, it.text)
-                    },
+                    routedWords = text?.takeIf { it != message?.text },
+                    receiptSource = if (wakes.any { run.userMessageId.startsWith(it) }) TranscriptRow.ReceiptSource.Wake else null,
                 )
             }
     }
@@ -145,10 +153,19 @@ object TranscriptMapper {
         return if (seconds >= 1) seconds else null
     }
 
-    fun kind(item: TurnItem, requests: Map<String, RuntimeRequest> = emptyMap(), environmentId: String): TranscriptRow.Kind? =
+    /** [machineLabel] names a machine by its environment id; without it a routed reply keeps its stored text. */
+    fun kind(
+        item: TurnItem,
+        requests: Map<String, RuntimeRequest> = emptyMap(),
+        environmentId: String,
+        machineLabel: ((String) -> String)? = null,
+    ): TranscriptRow.Kind? =
         when (val content = item.content) {
-            is TurnItem.Content.UserMessageContent ->
-                TranscriptRow.Kind.User(content.value.text, attachments = content.value.attachments.map(::attachment))
+            is TurnItem.Content.UserMessageContent -> {
+                val message = content.value
+                val text = RoutedMessageDisplay.text(message.text, message.messageId, message.createdBy, message.senderThreadId, machineLabel)
+                TranscriptRow.Kind.User(text, attachments = message.attachments.map(::attachment))
+            }
 
             is TurnItem.Content.AssistantMessageContent ->
                 TranscriptRow.Kind.Assistant(content.value.text, content.value.streaming)
@@ -226,8 +243,14 @@ object TranscriptMapper {
                 )
             }
 
-            is TurnItem.Content.ErrorContent ->
-                TranscriptRow.Kind.Error(content.value.failure.message.ifEmpty { "Something went wrong." })
+            is TurnItem.Content.ErrorContent -> {
+                val failure = content.value.failure
+                TranscriptRow.Kind.Error(
+                    failure.message.ifEmpty { "Something went wrong." },
+                    isUsageLimit = failure.failureClass == ProviderFailureClass.UsageLimit || failure.code == "usage_limit",
+                    resetAt = failure.resetAt,
+                )
+            }
 
             is TurnItem.Content.SystemNoticeContent -> TranscriptRow.Kind.Notice(content.value.message)
 
@@ -403,7 +426,7 @@ class ToolPresentation(name: String, output: JsonElement?, itemFailed: Boolean =
     init {
         val action = name.substringAfterLast('.')
         val key = action.substringAfterLast("__")
-        title = names[key] ?: "Use tool"
+        title = names[key] ?: readableName(key)
         var failure: String? = null
         if (output is JsonObject && (itemFailed || output["isError"] == JsonPrimitive(true))) {
             val content = output["content"]
@@ -425,6 +448,20 @@ class ToolPresentation(name: String, output: JsonElement?, itemFailed: Boolean =
 
     companion object {
         const val TOOL_LINE_PREFIX = "Tool: "
+
+        /** A tool without a hand-written title, named from its own name: `chrome_screenshot` reads "Chrome screenshot". */
+        fun readableName(key: String): String {
+            val words = key.replace('_', ' ').replace('-', ' ').split(' ').filter { it.isNotEmpty() }.joinToString(" ")
+            return if (words.isEmpty()) "Use tool" else words.substring(0, 1).uppercase() + words.substring(1)
+        }
+
+        /** What a failed row shows before it is opened: the reason, without the tool line. Null when the detail is the tool line alone. */
+        fun failureReason(detail: String?): String? {
+            val end = detail?.lastIndexOf("\n" + TOOL_LINE_PREFIX) ?: return null
+            if (end < 0) return null
+            return detail.substring(0, end).ifEmpty { null }
+        }
+
         private val studioServers = listOf("studio-code", "studio_code", "studiocode", "studio")
 
         /**

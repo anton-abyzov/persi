@@ -281,8 +281,16 @@ data class TranscriptRow(
     val receiptFailure: String? = null,
     val agentAttention: String? = null,
     val workerMessage: Boolean = false,
+    /** The person's words when the stored text carried a routing header or a voice note; the row already shows them. */
     val routedWords: String? = null,
+    /** A standalone progress reply ("Checking the worker status…"). Results only hides it in a coordinator. */
+    val progress: Boolean = false,
+    /** Why [receipt] exists, when it must always show as its notice rather than as a message. */
+    val receiptSource: ReceiptSource? = null,
 ) {
+    /** A notification summary or a server wake prompt is transport, never a message bubble. */
+    enum class ReceiptSource { Notification, Wake }
+
     sealed interface Kind {
         data class User(
             val text: String,
@@ -321,7 +329,8 @@ data class TranscriptRow(
         /** The agent asks to use apps, devices, machines or folders. One answer covers them all. */
         data class Access(val request: AccessRequestRow) : Kind
         data class Subagent(val title: String, val child: ThreadRef?, val isRunning: Boolean = false) : Kind
-        data class Error(val message: String) : Kind
+        /** [isUsageLimit] and [resetAt] (an ISO string) come from the provider failure; see [CoordinatorRecovery.limitMessage]. */
+        data class Error(val message: String, val isUsageLimit: Boolean = false, val resetAt: String? = null) : Kind
         data class Notice(val text: String) : Kind
 
         /** A turn's folded steps: "Worked · Ran 3 commands". */
