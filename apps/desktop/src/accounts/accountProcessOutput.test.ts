@@ -217,4 +217,33 @@ describe("an account process's error output", () => {
       expect(written).not.toContain("after the close");
     }
   });
+  it("hides a redrawn line that holds a credential and keeps the lines after a title", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n10.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000 },
+    });
+    // The cursor goes back to the first column: the key starts a word, or continues one.
+    output.write("loading\u001B[2K\u001B[1G\u001B[31msk-syntheticexample123456\u001B[0m\n");
+    output.write("loading\u001B[2K\u001B[1GBearer abcdefghijklmnopqr\n");
+    output.write("sk-synthetic\u001B[Kexample123456\rdone\r\n");
+    output.write("progress 1\u001B[2K\u001B[1Gprogress 2\r\n");
+    output.write("before\n\u001B]0;complete title\u009C\nafter the title\n");
+    output.write("\u001B]0;a title that never ends\nfatal: final failure");
+    const tail = output.tail();
+    const text = NodeFS.readFileSync(filePath, "utf8");
+    for (const written of [text, tail]) {
+      expect(written).not.toContain("syntheticexample123456");
+      expect(written).not.toContain("sk-synthetic");
+      expect(written).not.toContain("example123456");
+      expect(written).not.toContain("abcdefghijklmnopqr");
+      expect(written).not.toContain("\u001B");
+      expect(written).toContain("[line with terminal control codes hidden]\n");
+      expect(written).toContain("progress 1  progress 2\n");
+      expect(written).toContain("before\n \nafter the title\n \nfatal: final failure");
+    }
+  });
 });

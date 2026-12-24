@@ -22,18 +22,40 @@ export const ACCOUNT_OUTPUT_LIMITS = {
 /** The redaction reads a bounded amount per call, and drops what is past it. */
 const REDACT_CHUNK = 8_192;
 
-// Terminal escapes (colour and the like). Left in, the letter that ends one sits against a
-// token and the redactor's word boundary no longer matches.
-const ANSI_ESCAPES =
-  // oxlint-disable-next-line no-control-regex -- The escape character is what is matched.
-  /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|[@-Z\\-_])|\u009B[0-?]*[ -/]*[@-~]/gu;
+// Colour changes. Taken out with nothing in their place, so a token coloured in pieces is
+// one token again and the letter that ends an escape does not sit against it.
+// oxlint-disable-next-line no-control-regex -- The escape character is what is matched.
+const COLOUR_ESCAPES = /(?:\u001B\[|\u009B)[0-9;:]*m/gu;
+// Every other terminal sequence (cursor moves, erasing, titles) and control character. A
+// title ends at BEL, ESC \ or U+009C, and never runs past its own line.
+const OTHER_CONTROLS =
+  // oxlint-disable-next-line no-control-regex -- Control characters are what is matched.
+  /(?:\u001B\]|\u009D)[^\u0007\u001B\u009C\n]*(?:\u0007|\u001B\\|\u009C)?|(?:\u001B\[|\u009B)[0-?]*[ -/]*[@-~]|\u001B[ -/]*[0-~]|[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/gu;
+const CONTROLS_HIDDEN = "[line with terminal control codes hidden]";
+
+/**
+ * A line that redraws itself can be read two ways: what follows a cursor move or an erase
+ * either continues the word before it or starts a new one. It is shown, with a space at
+ * each such place, only when neither reading holds anything to redact; else it is hidden.
+ */
+const redactRedrawnLine = (line: string, homeDir: string | null): string => {
+  const end = line.endsWith("\n") ? "\n" : "";
+  const body = end === "" ? line : line.slice(0, -1);
+  const joined = body.replace(OTHER_CONTROLS, "");
+  const spaced = body.replace(OTHER_CONTROLS, " ");
+  const safe =
+    redactDiagnosticText(joined, homeDir) === joined &&
+    redactDiagnosticText(spaced, homeDir) === spaced;
+  return `${safe ? spaced : CONTROLS_HIDDEN}${end}`;
+};
 
 /**
  * Redacts whole lines only, several per call. A line longer than one call reads cannot be
  * redacted whole, and cut in two it could show a token or a home path: it is replaced.
  */
 const redact = (input: string, homeDir: string | null): string => {
-  const text = input.replace(ANSI_ESCAPES, "");
+  // A Windows line end is not a redraw.
+  const text = input.replace(COLOUR_ESCAPES, "").replace(/\r+\n/gu, "\n");
   let out = "";
   let batch = "";
   const flushBatch = () => {
@@ -45,12 +67,16 @@ const redact = (input: string, homeDir: string | null): string => {
     const lineEnd = text.indexOf("\n", start);
     const end = lineEnd === -1 ? text.length : lineEnd + 1;
     const length = end - start;
+    const line = text.slice(start, end);
     if (length > REDACT_CHUNK) {
       flushBatch();
       out += `[line of ${length} characters hidden]\n`;
+    } else if (line.search(OTHER_CONTROLS) !== -1) {
+      flushBatch();
+      out += redactRedrawnLine(line, homeDir);
     } else {
       if (batch.length + length > REDACT_CHUNK) flushBatch();
-      batch += text.slice(start, end);
+      batch += line;
     }
     start = end;
   }
