@@ -223,6 +223,11 @@ class VoiceTalkHost(
         talk?.stop()
     }
 
+    /** The app left the front: a typed question, which has no notification with Stop, ends here. */
+    fun leftFront() {
+        talk?.leftFront()
+    }
+
     /** The microphone was refused: Talk says so beside its button, with a way to Settings. */
     fun microphoneDenied() {
         notice.value = TalkMicrophone.DENIED

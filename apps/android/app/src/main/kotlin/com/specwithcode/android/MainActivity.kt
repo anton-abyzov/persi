@@ -303,6 +303,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         app.flushDrafts()
         graph.sessions.setActive(false)
+        // A typed question has no Talk notification with Stop, so it ends when Persi leaves the screen.
+        if (!isChangingConfigurations) graph.voice.leftFront()
         graph.alerts.background(isChangingConfigurations)
         super.onStop()
     }

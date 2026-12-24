@@ -372,4 +372,36 @@ class VoiceTalkTest {
         assertFalse(parts.events.contains("audio:Speaking"), "no audio taken after Stop: ${parts.events}")
         assertEquals(1, parts.events.count { it == "ended" })
     }
+
+    /** A typed question has no notification with Stop, so leaving the app ends it and its answer is not read aloud. */
+    @Test fun leavingTheAppEndsATypedQuestion() = runTest {
+        val link = FakeLink()
+        val parts = make(link = link)
+        backgroundScope.launch { parts.talk.ask(PersiVoiceController.WHAT_NEEDS_ME) }
+        runCurrent()
+        assertTrue(parts.talk.isRunning)
+        assertFalse("capture" in parts.events, "a typed question starts no microphone service")
+        parts.talk.leftFront()
+        assertFalse(parts.talk.isRunning)
+        assertEquals(1, parts.events.count { it == "ended" })
+        link.push(VoiceConversation(replyId = "r1", reply = "Two threads need you.", revision = 2))
+        advanceTimeBy(PersiVoiceController.REPLY_TIMEOUT_MS * 2)
+        runCurrent()
+        assertTrue(parts.speaker.spoken.isEmpty(), "nothing is read once the app left: ${parts.speaker.spoken}")
+    }
+
+    /** A turn that listens keeps going when the app leaves: its microphone service shows Stop. */
+    @Test fun leavingTheAppKeepsATurnThatListens() = runTest {
+        val link = FakeLink()
+        val parts = make(link = link)
+        parts.listener.phrases += "What changed?"
+        backgroundScope.launch { parts.talk.talk() }
+        runCurrent()
+        assertTrue("capture" in parts.events)
+        parts.talk.leftFront()
+        assertTrue(parts.talk.isRunning)
+        link.push(VoiceConversation(replyId = "r1", reply = "Two threads finished.", revision = 2))
+        settle()
+        assertEquals(listOf("Two threads finished."), parts.speaker.spoken)
+    }
 }

@@ -289,6 +289,15 @@ class VoiceTalk(
         }
     }
 
+    /**
+     * The app left the front (Home, Recents, the screen off). A typed question runs without the
+     * microphone service, so nothing outside the app could stop its spoken answer: it stops here.
+     * A turn that listens keeps going under its service, with Stop in the notification.
+     */
+    fun leftFront() {
+        if (isRunning && !capturing) stop()
+    }
+
     /** The model is going away (sample data on or off): stop, and let Persi's chat go. */
     fun end() {
         stop()

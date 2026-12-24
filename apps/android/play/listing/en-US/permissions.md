@@ -29,7 +29,7 @@ What the 1.1.0 release asks Android for, and why. Taken from `app/src/main/Andro
 
 | Service | `foregroundServiceType` | Feature |
 | --- | --- | --- |
-| `.app.voice.VoiceTurnService` | `microphone` | A Talk turn that listens. It starts when the person taps Talk in the app, or taps the app's own "Talk to Persi" launcher shortcut, with the microphone allowed; a `specwithcode://talk` link from another app only opens Persi with Talk ready and waits for that tap. It keeps the microphone open if the screen turns off, shows the turn's phase (starting, listening, thinking, speaking) in an ongoing notification with Stop, and stops as soon as the turn ends. A phone call or another app taking the audio also ends the turn. A typed question ("What needs me", "Ask a question") opens no microphone and starts no foreground service. |
+| `.app.voice.VoiceTurnService` | `microphone` | A Talk turn that listens. It starts when the person taps Talk in the app, or taps the app's own "Talk to Persi" launcher shortcut, with the microphone allowed; a `specwithcode://talk` link from another app only opens Persi with Talk ready and waits for that tap. It keeps the microphone open if the screen turns off, shows the turn's phase (starting, listening, thinking, speaking) in an ongoing notification with Stop, and stops as soon as the turn ends. A phone call or another app taking the audio also ends the turn. A typed question ("What needs me", "Ask a question") opens no microphone and starts no foreground service; it runs only while Persi is on the screen and stops when the app leaves it. |
 
 No other service runs in the foreground. Firebase's messaging service is not a foreground service.
 
