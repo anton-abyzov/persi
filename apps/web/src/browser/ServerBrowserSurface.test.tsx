@@ -49,7 +49,11 @@ vi.mock("~/components/CommandBlock", () => ({ CommandBlock: () => null }));
 vi.mock("~/components/preview/AgentBrowserCursor", () => ({ AgentCursorMark: () => null }));
 vi.mock("~/components/ui/input", () => ({ Input: () => null }));
 vi.mock("~/components/ui/button", () => ({
-  Button: ({ variant: _variant, size: _size, ...props }: ComponentProps<"button"> & {
+  Button: ({
+    variant: _variant,
+    size: _size,
+    ...props
+  }: ComponentProps<"button"> & {
     variant?: string;
     size?: string;
   }) => <button type="button" {...props} />,
@@ -69,7 +73,12 @@ const mount = async (tabId: string) => {
   roots.push({ root, host });
   await act(async () => {
     root.render(
-      <ServerBrowserSurface environmentId={environmentId} threadId="thread-1" tabId={tabId} visible />,
+      <ServerBrowserSurface
+        environmentId={environmentId}
+        threadId="thread-1"
+        tabId={tabId}
+        visible
+      />,
     );
   });
   await resize(size.width, size.height);
@@ -89,7 +98,9 @@ const resize = async (width: number, height: number) => {
 };
 const latest = () => stream.sockets.at(-1)!;
 const control = (controller: PreviewStreamControl["controller"], canOperate = true) =>
-  act(async () => latest().events.onControl?.({ canOperate, controller, generation: 1, dialog: null }));
+  act(async () =>
+    latest().events.onControl?.({ canOperate, controller, generation: 1, dialog: null }),
+  );
 /** The stream client drops its socket and opens the next one by itself. */
 const dropSocket = () => act(async () => latest().events.onConnectedChange(false));
 const takes = (socket = latest()) => socket.sent.filter((input) => input.type === "takeControl");
