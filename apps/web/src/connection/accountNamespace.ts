@@ -46,7 +46,7 @@ type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
 function browserStorage(): Storage | null {
   try {
-    return typeof window === "undefined" ? null : window.localStorage;
+    return typeof window === "undefined" ? null : (window.localStorage ?? null);
   } catch {
     return null;
   }
