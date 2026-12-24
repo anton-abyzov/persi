@@ -88,7 +88,7 @@ class AppGraph(context: Context) {
 
     private val http = MachineHttp()
 
-    /** Persi's seat on this phone, coordinator defaults, the last opened chat. */
+    /** Persi's seat on this phone, coordinator defaults, the last opened chat and continuations in flight, shared by the engine and the screens. */
     val phonePreferences = com.specwithcode.android.app.SharedPreferencesPhonePreferences(appContext)
 
     /** One live engine for the app's lifetime; switching to sample data and back reuses it. */

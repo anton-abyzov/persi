@@ -221,6 +221,24 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         }
         // Persi is set up in this build and this is not sample data.
         val connectConfigured = !session.isSample && signIn.methods.isNotEmpty()
+        // Where a chat's buttons lead. The coordinator sheet's machine choices go through the
+        // router, which keeps them on this phone; in the wide column ([beside]) they change the
+        // column, not the screen. A machine switch carries the draft to the chat it opens.
+        fun chatLinks(target: ChatTarget, beside: Boolean) = com.specwithcode.android.ui.chat.ChatLinks(
+            replace = { next -> if (beside) replaceDetail(ChatRoute.of(next)) else openReplacing(target, next) },
+            openMachine = { nav.navigate(MachineRoute(it)) },
+            openMachines = { nav.navigate(MachinesRoute) },
+            openPersiSettings = if (connectConfigured) { { nav.navigate(SettingsRoute) } } else null,
+            openOverview = { nav.navigate(ProjectThreadsRoute(it.environmentId, it.projectId)) },
+            choose = { destination, from ->
+                when (val next = root.open(destination, from, beside, model.value, model.engine)) {
+                    is com.specwithcode.android.ui.home.SwitcherNav.Open -> if (beside) replaceDetail(ChatRoute.of(next.target)) else openReplacing(target, next.target)
+                    is com.specwithcode.android.ui.home.SwitcherNav.Machine -> nav.navigate(MachineRoute(next.environmentId))
+                    com.specwithcode.android.ui.home.SwitcherNav.Stay -> Unit
+                }
+            },
+            holdSeat = { held -> root.holdSeat(target, held) },
+        )
         // "Allow this phone" above every screen but Welcome, Pair and a device; Device requests above home.
         val waitingForApproval = machinesAwaitingApproval(state.machines)
         val showsApproval = showsSidebar && waitingForApproval.isNotEmpty()
@@ -257,15 +275,15 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                 root, state, threadCoordinator, besideCoordinator,
                 sidebar = { ProjectSidebar(state, sidebar, sidebarActions, host, selected = navPlace.current) },
                 coordinator = { target ->
-                    val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts) }
+                    val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts, coordinatorPicks = root.picks) }
                     ChatScreen(
                         viewModel = vm,
                         thread = null,
                         onBack = { root.showAllProjects = true },
                         onOpenThread = { replaceDetail(ChatRoute.of(ChatTarget.Thread(it))) },
-                        extraActions = {
-                            com.specwithcode.android.ui.linked.CoordinatorSwitch(target, state, root, model.engine, beside = true, onOpen = {}, onMachine = { nav.navigate(MachineRoute(it)) })
-                        },
+                        state = state,
+                        // A machine picked here changes the column only; the thread beside it stays.
+                        links = chatLinks(target, beside = true),
                     )
                 },
             )
@@ -381,7 +399,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     ForegroundThread.show(model.engine.shownThread(target))
                     onDispose { ForegroundThread.thread = null }
                 }
-                val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts) }
+                val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts, coordinatorPicks = root.picks) }
                 val chatProject = (target as? ChatTarget.Project)?.project ?: (target as? ChatTarget.Aide)?.project
                 ChatScreen(
                     viewModel = vm,
@@ -393,12 +411,6 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                             ThreadDeviceButton(state.deviceSessions(ref)) { nav.navigate(DeviceViewerRoute(ref.environmentId, it.id)) }
                         }
                         val project = (target as? ChatTarget.Project)?.project ?: (target as? ChatTarget.Aide)?.project
-                        // A project's machines, or a linked Persi's "Persi on"; the draft follows a switch.
-                        com.specwithcode.android.ui.linked.CoordinatorSwitch(
-                            target, state, root, model.engine, beside = false,
-                            onOpen = { openReplacing(target, it) },
-                            onMachine = { nav.navigate(MachineRoute(it)) },
-                        )
                         if (project != null) {
                             IconButton(
                                 onClick = {
@@ -423,11 +435,12 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     onConnectionOptions = { nav.navigate(MachineRoute(target.environmentId)) },
                     focusComposer = root.focuses(target),
                     onComposerFocused = { root.focusTaken(target) },
-                    header = {
-                        com.specwithcode.android.ui.linked.PersiStandInNotice(target, state, Modifier.padding(horizontal = WeaveSpacing.gutter, vertical = WeaveSpacing.s2))
+                    state = state,
+                    links = chatLinks(target, beside = false),
+                    header = { covered ->
                         if (target is ChatTarget.Project) {
                             LinkedCoordinatorBanner(
-                                target.project, state, model.engine,
+                                target.project, state, model.engine, coveredMachine = covered,
                                 onMachines = { nav.navigate(ProjectSettingsRoute(it.environmentId, it.projectId)) },
                                 modifier = Modifier.padding(horizontal = WeaveSpacing.gutter, vertical = WeaveSpacing.s2),
                             )

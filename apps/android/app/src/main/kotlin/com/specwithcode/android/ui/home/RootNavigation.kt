@@ -125,6 +125,8 @@ fun RootEffects(
         val draft = draftMap[target] ?: ChatDraft()
         val chat = model.cachedSession(target)?.value
         val inFlight = if (target == place.current) sending + (if (settling) 1 else 0) else 0
+        // The chat on screen knows more (photos still being prepared): its own report holds too.
+        if (router.chatHolds(target)) return true
         return PersiRouting.SeatHold(
             draft = draft.text,
             attachments = draft.photos.size,

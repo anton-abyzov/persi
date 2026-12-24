@@ -95,7 +95,7 @@ fun ModelPickerSheet(
             )
             val trimmed = query.trim()
             LazyColumn(
-                Modifier.fillMaxWidth().heightIn(max = 560.dp),
+                Modifier.fillMaxWidth().heightIn(max = 560.dp).hidesKeyboardOnDrag(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = WeaveSpacing.gutter, vertical = WeaveSpacing.s4),
                 verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s1),
             ) {

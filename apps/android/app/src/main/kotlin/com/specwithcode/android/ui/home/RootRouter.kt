@@ -3,9 +3,12 @@ package com.specwithcode.android.ui.home
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.specwithcode.android.app.CoordinatorBesideSetting
+import com.specwithcode.android.ui.chat.CoordinatorDestination
+import com.specwithcode.android.ui.chat.CoordinatorDestinations
 import com.specwithcode.sync.AppEngine
 import com.specwithcode.sync.AppState
 import com.specwithcode.sync.ChatTarget
@@ -17,9 +20,6 @@ import com.specwithcode.sync.PhonePreferences
 import com.specwithcode.sync.ProjectRef
 import com.specwithcode.sync.ProjectSummary
 import com.specwithcode.sync.ThreadRef
-import com.specwithcode.sync.aideSeat
-import com.specwithcode.sync.isLinkedAide
-import com.specwithcode.sync.linkedAlternatives
 
 /**
  * Where the phone is, in the iPhone router's terms: the chat at the root and the thread opened
@@ -41,24 +41,6 @@ data class RootPlace(val root: ChatTarget, val threadOnTop: ThreadRef? = null) {
 
 /** What the wide layout shows: the column with the coordinator, the screen beside it, or both. */
 enum class WidePanes { Both, Column, Detail }
-
-/** A tap in the coordinator switcher, as the iPhone's `CoordinatorDestination`. */
-sealed interface CoordinatorDestination {
-    /** Show that machine; for a linked Persi, also make it this phone's choice. */
-    data class View(val ref: ProjectRef) : CoordinatorDestination
-
-    /** Make the machine the default on this phone and show it. */
-    data class MakeDefault(val ref: ProjectRef) : CoordinatorDestination
-
-    /** Back to automatic; the machine in use stays. */
-    data object Automatic : CoordinatorDestination
-
-    /** A machine not reached yet: its page, with its connection. */
-    data class Connection(val environmentId: String) : CoordinatorDestination
-
-    /** A separate linked project in the same repository. */
-    data class Linked(val ref: ProjectRef) : CoordinatorDestination
-}
 
 /** Where a switcher tap leads once its choice is kept. */
 sealed interface SwitcherNav {
@@ -119,6 +101,16 @@ class RootRouter(val preferences: PhonePreferences, val live: Boolean) {
 
     /** "Persi is back on Studio" and the like, over every screen. */
     val toast = SnackbarHostState()
+
+    /** Persi chats on screen that hold their seat (a draft, photos, a send, a reply), as each chat reports it. */
+    private val seatHolds = mutableStateMapOf<ChatTarget, Boolean>()
+
+    fun holdSeat(target: ChatTarget, held: Boolean) {
+        if (held) seatHolds[target] = true else seatHolds.remove(target)
+    }
+
+    /** Whether the chat on screen for [target] says it holds its seat. */
+    fun chatHolds(target: ChatTarget): Boolean = seatHolds[target] == true
 
     fun keepCoordinatorBeside(on: Boolean) {
         coordinatorBeside = on
@@ -233,54 +225,31 @@ class RootRouter(val preferences: PhonePreferences, val live: Boolean) {
     }
 
     /**
-     * What a switcher tap does, from the chat of [from]. [beside] is true in the wide column:
-     * the choice then changes the column, not the screen.
+     * What a switcher tap does, from the chat of [from]. The choice is kept as the chat's own
+     * sheet keeps it ([CoordinatorDestinations.resolve]); [beside] is true in the wide column,
+     * where a machine choice changes the column, not the screen.
      */
-    fun open(destination: CoordinatorDestination, from: ProjectRef, beside: Boolean, state: AppState, engine: AppEngine): SwitcherNav {
-        val row = state.project(from) ?: return SwitcherNav.Stay
-        return when (destination) {
-            is CoordinatorDestination.View -> {
-                if (!row.contains(destination.ref)) return SwitcherNav.Stay
-                // A machine tapped for a linked Persi is this phone's choice; a project's coordinator is only viewed.
-                if (row.isLinkedAide) chooseCoordinator(destination.ref, beside, state, engine) else viewCoordinator(destination.ref, beside, state)
-            }
-            is CoordinatorDestination.MakeDefault ->
-                if (row.contains(destination.ref)) chooseCoordinator(destination.ref, beside, state, engine) else SwitcherNav.Stay
-            CoordinatorDestination.Automatic -> {
-                clearCoordinatorDefault(row, engine)
-                // A linked Persi's row leads with the seat automatic picks: read it again.
-                viewCoordinator(state.project(from)?.ref ?: row.ref, beside, state)
-            }
-            is CoordinatorDestination.Connection -> SwitcherNav.Machine(destination.environmentId)
-            is CoordinatorDestination.Linked -> {
-                val other = row.linkedAlternatives(from, state.projects).firstOrNull { it.contains(destination.ref) } ?: return SwitcherNav.Stay
-                SwitcherNav.Open(opening(ChatTarget.Project(other.ref), state))
+    fun open(destination: CoordinatorDestination, from: ProjectRef, beside: Boolean, state: AppState, engine: AppEngine): SwitcherNav =
+        when (val go = CoordinatorDestinations.resolve(destination, from, state, picks, engine::chooseAideSeat)) {
+            null -> SwitcherNav.Stay
+            is CoordinatorDestinations.Go.Machine -> SwitcherNav.Machine(go.environmentId)
+            is CoordinatorDestinations.Go.Open -> {
+                val shown = when (val target = go.target) {
+                    is ChatTarget.Aide -> target.project
+                    is ChatTarget.Project -> target.project
+                    is ChatTarget.Thread -> null
+                }
+                // Another linked project replaces the screen even from the column.
+                if (beside && shown != null && destination !is CoordinatorDestination.Linked) {
+                    chosenBeside = shown
+                    SwitcherNav.Stay
+                } else {
+                    SwitcherNav.Open(go.target)
+                }
             }
         }
-    }
 
     /** Makes [ref] the default on this phone and shows it. A machine not reached yet cannot be one. */
-    fun chooseCoordinator(ref: ProjectRef, beside: Boolean, state: AppState, engine: AppEngine): SwitcherNav {
-        val project = state.project(ref) ?: return SwitcherNav.Stay
-        if (!PersiRouting.canChooseCoordinator(project, ref)) return SwitcherNav.Stay
-        val link = project.logicalProjectId
-        if (project.isLinkedAide && link != null) engine.chooseAideSeat(ref, link) else picks.save(ref, project)
-        return viewCoordinator(ref, beside, state)
-    }
-
-    fun clearCoordinatorDefault(project: ProjectSummary, engine: AppEngine) {
-        val link = project.logicalProjectId
-        if (project.isLinkedAide && link != null) engine.chooseAideSeat(null, link) else picks.clear(project)
-    }
-
-    /** Persi's seats are Persi chats, never projects. An offline seat has no chat: the seat that answers shows. */
-    fun viewCoordinator(ref: ProjectRef, beside: Boolean, state: AppState): SwitcherNav {
-        val aide = state.isAideSeat(ref)
-        val shown = if (aide) state.project(ref)?.aideSeat(ref) ?: ref else ref
-        if (beside) {
-            chosenBeside = shown
-            return SwitcherNav.Stay
-        }
-        return SwitcherNav.Open(if (aide) ChatTarget.Aide(shown) else ChatTarget.Project(shown))
-    }
+    fun chooseCoordinator(ref: ProjectRef, beside: Boolean, state: AppState, engine: AppEngine): SwitcherNav =
+        open(CoordinatorDestination.MakeDefault(ref), ref, beside, state, engine)
 }

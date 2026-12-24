@@ -1,7 +1,7 @@
 package com.specwithcode.android
 
 import com.specwithcode.android.app.CoordinatorBesideSetting
-import com.specwithcode.android.ui.home.CoordinatorDestination
+import com.specwithcode.android.ui.chat.CoordinatorDestination
 import com.specwithcode.android.ui.home.LandingStep
 import com.specwithcode.android.ui.home.RootEmpty
 import com.specwithcode.android.ui.home.RootPlace
