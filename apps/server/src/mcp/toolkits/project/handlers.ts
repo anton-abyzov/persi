@@ -95,7 +95,7 @@ import {
   workGrantOf,
 } from "../../workGrantAccess.ts";
 import { receiveAgentCopy } from "../../../fleet/folderTransfer/agentCopy.ts";
-import { agentClone } from "./agentClone.ts";
+import { agentClone, isAgentClone } from "./agentClone.ts";
 import { addProjectToMachine } from "./addToMachine.ts";
 import {
   createProjectOnMachine,
@@ -1699,6 +1699,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...(input.defaultModelSelection == null
               ? {}
               : { initialWorkerModelSelection: input.defaultModelSelection }),
+            // A folder studio_project_clone cloned from a URL starts untrusted.
+            ...(isAgentClone(workspaceRoot) ? { untrustedCheckout: true } : {}),
           })
           .pipe(
             // A folder that is already a project returns that project; nothing is made.

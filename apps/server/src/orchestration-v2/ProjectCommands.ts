@@ -104,6 +104,8 @@ export interface ProjectCreateCommand {
   readonly temporarySessionId?: string;
   /** Set for a project a check or agent makes for itself; see projectOrigin. */
   readonly origin?: ProjectOrigin;
+  /** Internal: Persi cloned the folder from a URL; never from a client payload. */
+  readonly untrustedCheckout?: boolean;
   /** Internal: the sample this project is made as (1398); never from a client payload. */
   readonly sample?: string;
   /** Internal: the sample's guide facts at creation (1398). */
@@ -803,6 +805,8 @@ export function planProjectCommand(input: {
               ? { temporarySessionId: command.temporarySessionId }
               : {}),
             ...(command.origin ? { origin: command.origin } : {}),
+            // A clone from a URL loads none of its own agent settings until the person trusts it.
+            ...(command.untrustedCheckout === true ? { trustCheckoutSettings: false } : {}),
             ...(command.sample ? { sample: command.sample } : {}),
             ...(command.firstFeatureGuide ? { firstFeatureGuide: command.firstFeatureGuide } : {}),
           },

@@ -437,8 +437,11 @@ function makeAcpRegistryRuntime(options: AcpRegistryAdapterV2Options) {
               env: withGitHubSpawnEnvironment({ ...pinnedSpawn.env }, repositoryToken),
             };
       // Gemini skips MCP discovery in untrusted folders. Only the chat
-      // process in the owner's actual project root gets implicit trust.
-      if (
+      // process in the owner's actual project root gets implicit trust; a
+      // checkout the person does not trust is untrusted whatever Gemini's rules say.
+      if (agentId === "gemini" && input.runtimePolicy.projectSettingsUntrusted === true) {
+        spawn = { ...spawn, env: { ...spawn.env, GEMINI_CLI_TRUST_WORKSPACE: "false" } };
+      } else if (
         agentId === "gemini" &&
         input.runtimePolicy.userProjectRoot === input.cwd &&
         (spawn.cwd ?? input.cwd) === input.cwd &&

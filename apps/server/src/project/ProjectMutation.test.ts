@@ -93,7 +93,7 @@ it.effect("preserves every project mutation field", () =>
   }),
 );
 
-it.effect("keeps a temporary agent token from changing the person's list or alerts", () =>
+it.effect("keeps a temporary agent token from changing the person's list, alerts or trust", () =>
   Effect.gen(function* () {
     const calls = yield* Ref.make<ReadonlyArray<unknown>>([]);
     const projects: Pick<ProjectService["Service"], "create" | "delete" | "update" | "getById"> = {
@@ -111,6 +111,7 @@ it.effect("keeps a temporary agent token from changing the person's list or aler
         expectedRevision: 3,
         origin: "user",
         notifications: "none",
+        trustCheckoutSettings: true,
         goal: "Ship it",
       },
     } as const;
@@ -131,6 +132,7 @@ it.effect("keeps a temporary agent token from changing the person's list or aler
           expectedRevision: 3,
           origin: "user",
           notifications: "none",
+          trustCheckoutSettings: true,
           goal: "Ship it",
         },
       },
@@ -236,6 +238,7 @@ it("resolves the temporary session for every person-only workspace setting (1687
     { sharedOrWork: false },
     { narrowConversations: false },
     { reach: "folders" },
+    { trustCheckoutSettings: true },
   ])
     assert.isTrue(
       touchesPersonOnlySettings(update(workspaceSettings)),

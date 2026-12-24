@@ -3372,6 +3372,7 @@ const layerWsRpc = (
                   title: project.title,
                   workspaceRoot: project.workspaceRoot,
                   createWorkspaceRootIfMissing: true,
+                  untrustedCheckout: true,
                 })
                 .pipe(
                   Effect.asVoid,

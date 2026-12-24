@@ -1317,6 +1317,8 @@ export function makeClaudeQueryOptions(input: {
    * hand a later session hooks, commands or tools.
    */
   readonly noShell?: boolean | undefined;
+  /** The project's checkout is untrusted: user settings only, as under `noShell`. */
+  readonly untrustedCheckout?: boolean | undefined;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(
     input.modelSelection,
@@ -1405,6 +1407,7 @@ export function makeClaudeQueryOptions(input: {
     input.agentSecretDeny === undefined
       ? mergedWorkflowSettings
       : withClaudeAgentSecretDenySettings(mergedWorkflowSettings, input.agentSecretDeny);
+  const userSettingsOnly = input.noShell === true || input.untrustedCheckout === true;
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     tools: claudeAgentSdkQueryToolsForSdk(selectedTools),
@@ -1416,8 +1419,8 @@ export function makeClaudeQueryOptions(input: {
     includePartialMessages: true,
     // A predicted next prompt after each reply, nearly free on the parent's cache.
     ...(input.promptSuggestions === true ? { promptSuggestions: true } : {}),
-    settingSources: input.noShell === true ? ["user"] : ["user", "project", "local"],
-    ...(input.noShell === true ? { strictMcpConfig: true } : {}),
+    settingSources: userSettingsOnly ? ["user"] : ["user", "project", "local"],
+    ...(userSettingsOnly ? { strictMcpConfig: true } : {}),
     ...(compiledSelection.effort === undefined
       ? {}
       : {
@@ -9237,6 +9240,7 @@ export function makeClaudeAdapterV2(
             advisorGuidance: turnInput.runtimePolicy.advisorGuidance,
             promptCacheTtl,
             noShell: turnInput.runtimePolicy.noShell !== undefined,
+            untrustedCheckout: turnInput.runtimePolicy.projectSettingsUntrusted === true,
           });
           const querySession = yield* queryRunner
             .open({

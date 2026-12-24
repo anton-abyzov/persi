@@ -118,6 +118,8 @@ export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly initialWorkerModelSelection?: ModelSelection | null;
   /** Internal: set by the server for temporary agent sessions, never by a client payload. */
   readonly temporarySessionId?: string;
+  /** Internal: Persi cloned the folder from a URL, so it starts untrusted. */
+  readonly untrustedCheckout?: boolean;
   /** Internal: the sample the project is made as, with its guide's first facts (1398). */
   readonly sample?: { readonly kind: string; readonly firstFeatureGuide: FirstFeatureGuide };
   readonly commandId: CommandId;
@@ -791,6 +793,7 @@ export const make = Effect.gen(function* () {
           ? {}
           : { temporarySessionId: input.temporarySessionId }),
         ...createdOrigin(input),
+        ...(input.untrustedCheckout === true ? { untrustedCheckout: true } : {}),
         ...(input.sample === undefined
           ? {}
           : { sample: input.sample.kind, firstFeatureGuide: input.sample.firstFeatureGuide }),

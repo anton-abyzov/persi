@@ -344,7 +344,11 @@ export function makeCursorAgentOptions(input: {
     local: {
       ...(input.runtimePolicy.cwd === null ? {} : { cwd: input.runtimePolicy.cwd }),
       autoReview: policy.autoReview,
-      settingSources: [...CURSOR_AGENT_SETTING_SOURCES],
+      // An untrusted checkout's rules, hooks and MCP servers stay unloaded; the
+      // SDK has one flag for all of them.
+      settingSources: CURSOR_AGENT_SETTING_SOURCES.filter(
+        (source) => input.runtimePolicy.projectSettingsUntrusted !== true || source !== "project",
+      ),
       sandboxOptions: {
         enabled: policy.sandboxEnabled,
       },

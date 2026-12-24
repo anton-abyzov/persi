@@ -42,7 +42,8 @@ export const touchesPersonOnlySettings = (mutation: ProjectMutation): boolean =>
       mutation.workspaceSettings.assistantAccess !== undefined ||
       mutation.workspaceSettings.sharedOrWork !== undefined ||
       mutation.workspaceSettings.narrowConversations !== undefined ||
-      mutation.workspaceSettings.reach !== undefined));
+      mutation.workspaceSettings.reach !== undefined ||
+      mutation.workspaceSettings.trustCheckoutSettings !== undefined));
 
 export const projectMutationOperation = Effect.fn("projectMutationOperation")(function* (
   projects: ProjectMutations,
@@ -71,7 +72,8 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
 
     case "project.update": {
       // Which list a project sits in, how loudly it alerts, which files a copy treats
-      // as secrets and whether the personal assistant reaches it are the person's choices; a temporary agent token cannot
+      // as secrets, whether the personal assistant reaches it and whether agents load the
+      // checkout's own settings are the person's choices; a temporary agent token cannot
       // change them.
       const workspaceSettings =
         temporarySessionId === undefined || mutation.workspaceSettings === undefined
@@ -84,6 +86,7 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
               sharedOrWork: _sharedOrWork,
               narrowConversations: _narrowConversations,
               reach: _reach,
+              trustCheckoutSettings: _trustCheckoutSettings,
               ...rest
             }) => rest)(mutation.workspaceSettings);
       // Moving the folder keeps threads in place, confirms a different repository or

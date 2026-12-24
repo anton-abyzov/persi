@@ -556,6 +556,7 @@ describe("AcpRegistryAdapterV2", () => {
     "restricted",
     "malformed",
     "different",
+    "untrusted",
   ];
   it.effect.each(trustScenarios)(
     "keeps thread variables, Gemini trust and repository login scoped (%s)",
@@ -636,15 +637,21 @@ describe("AcpRegistryAdapterV2", () => {
               ? {}
               : { userProjectRoot: scenario === "different" ? home : process.cwd() }),
             repositoryGitHub: { fingerprint: "repo", token: Redacted.make("fixture-repo") },
+            ...(scenario === "untrusted" ? { projectSettingsUntrusted: true } : {}),
             interactionMode: "default",
             cwd: process.cwd(),
           }),
         });
 
         assert.lengthOf(spawnedEnvironments, 1);
+        // A checkout the person does not trust is untrusted for Gemini too.
         assert.equal(
           spawnedEnvironments[0]?.GEMINI_CLI_TRUST_WORKSPACE,
-          scenario === "gemini" ? "true" : scenario === "restricted" ? "false" : undefined,
+          scenario === "gemini"
+            ? "true"
+            : scenario === "restricted" || scenario === "untrusted"
+              ? "false"
+              : undefined,
         );
         for (const name of ["GH_TOKEN", "GITHUB_TOKEN"])
           assert.equal(spawnedEnvironments[0]?.[name], copilot ? undefined : "fixture-repo");

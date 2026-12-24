@@ -117,6 +117,13 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    * providers that can enforce it (`providerEnforcesNoShell`).
    */
   noShell: Schema.optional(Schema.Struct({ writableRoot: Schema.String })),
+  /**
+   * The person turned "Trust this checkout's agent settings" off (or Persi
+   * cloned the project from a URL): Cursor, Claude and Gemini load none of the
+   * agent settings the checkout carries. Present only when true, so a trusted
+   * thread's load key is unchanged.
+   */
+  projectSettingsUntrusted: Schema.optional(Schema.Literal(true)),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 

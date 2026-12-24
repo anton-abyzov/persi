@@ -50,6 +50,27 @@ const resumeRefusal = (
 const seconds = (millis: number) => `${Math.round(millis / 1_000)} seconds`;
 
 /**
+ * The folders studio_project_clone cloned from a URL since the server started,
+ * so studio_project_create registers them untrusted. In memory only: a folder
+ * cloned before a restart is registered as any other folder is.
+ */
+const agentClones = new Set<string>();
+const AGENT_CLONES_KEPT = 500;
+const cloneKey = (path: string) => path.trim().replace(/(?<=.)[\\/]+$/, "");
+
+export const recordAgentClone = (path: string): void => {
+  agentClones.delete(cloneKey(path));
+  agentClones.add(cloneKey(path));
+  for (const oldest of agentClones) {
+    if (agentClones.size <= AGENT_CLONES_KEPT) break;
+    agentClones.delete(oldest);
+  }
+};
+
+/** Whether studio_project_clone cloned this folder from a URL. */
+export const isAgentClone = (path: string): boolean => agentClones.has(cloneKey(path));
+
+/**
  * The clone behind studio_project_clone. It runs up to AGENT_CLONE_TIMEOUT_MS
  * and removes what a failed clone left in a destination that was missing or
  * empty before; with resumeExisting, a clean clone of the same repository
@@ -81,10 +102,12 @@ export const agentClone = Effect.fn("mcp.agentClone")(function* (input: AgentClo
     const refused = resumeRefusal(before, dirty);
     if (refused !== null || clone.remoteUrl === undefined)
       return yield* failure(refused ?? "Pass remoteUrl to use an earlier clone.");
+    recordAgentClone(before.path);
     return { cwd: before.path, remoteUrl: clone.remoteUrl, repository: null };
   }
   const started = yield* Clock.currentTimeMillis;
   return yield* repositories.cloneRepository(clone, { timeoutMs: AGENT_CLONE_TIMEOUT_MS }).pipe(
+    Effect.tap((cloned) => Effect.sync(() => recordAgentClone(cloned.cwd))),
     Effect.catch((error) =>
       Effect.gen(function* () {
         const elapsed = (yield* Clock.currentTimeMillis) - started;

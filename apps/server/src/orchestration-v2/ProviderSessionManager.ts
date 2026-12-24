@@ -282,6 +282,8 @@ export class ProviderSessionManagerV2 extends Context.Service<
 interface LiveSessionEntry {
   readonly repositoryFingerprint: string | undefined;
   readonly runtimeMode: ProviderAdapterV2RuntimePolicy["runtimeMode"];
+  /** Whether the session opened without the checkout's own agent settings. */
+  readonly projectSettingsUntrusted: boolean;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   /**
    * Threads whose detach left this exclusive session without attachments.
@@ -2528,10 +2530,13 @@ export const layerWithOptions = (
               }
               // A provider that applies the access mode per turn (Codex, OpenCode 2)
               // takes the new mode on its next turn; only one that fixes it for the
-              // whole session is restarted to pick it up.
+              // whole session is restarted to pick it up. Checkout trust is fixed
+              // the same way (Cursor, Claude and Gemini load settings at start).
               if (
                 existing &&
-                existing.runtimeMode !== input.runtimePolicy.runtimeMode &&
+                (existing.runtimeMode !== input.runtimePolicy.runtimeMode ||
+                  existing.projectSettingsUntrusted !==
+                    (input.runtimePolicy.projectSettingsUntrusted === true)) &&
                 !existing.runtime.providerSession.capabilities.sessions
                   .supportsRuntimeModeSwitchInSession
               ) {
@@ -2700,6 +2705,7 @@ export const layerWithOptions = (
               const entry: LiveSessionEntry = {
                 repositoryFingerprint,
                 runtimeMode: input.runtimePolicy.runtimeMode,
+                projectSettingsUntrusted: input.runtimePolicy.projectSettingsUntrusted === true,
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),
                 mcpCredentialIdByThread:

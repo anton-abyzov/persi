@@ -20,6 +20,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   resolveAgentInstructions,
+  projectTrustsCheckoutSettings,
   type RuntimeMode,
   withServiceInstructions,
 } from "@specweave-studio/contracts";
@@ -331,11 +332,19 @@ export const layerFromProjectStore: Layer.Layer<
               thread: input.thread,
               driver,
             });
+        // "Trust this checkout's agent settings" off: Cursor, Claude and Gemini
+        // load none of the checkout's own agent settings. A project that could
+        // not be read is treated as untrusted, like the narrow check above.
+        const projectSettingsUntrusted =
+          threadFolderProjectRead.failed ||
+          (coordinatorProject !== null &&
+            !projectTrustsCheckoutSettings(coordinatorProject.workspaceSettings));
         // Folder trust can start local programs. Exclude conversations the
         // owner restricted even when the selected provider cannot enforce no-shell.
         const mayTrustProjectRoot =
           driver === "acpRegistry" &&
           !advisorChild &&
+          !projectSettingsUntrusted &&
           !threadFolderProjectRead.failed &&
           coordinatorProject?.workspaceRoot === cwd &&
           !isAutomatedProject(coordinatorProject) &&
@@ -395,6 +404,7 @@ export const layerFromProjectStore: Layer.Layer<
           ...(narrow
             ? { noShell: { writableRoot: coordinatorProject?.workspaceRoot ?? cwd } }
             : {}),
+          ...(projectSettingsUntrusted ? { projectSettingsUntrusted: true as const } : {}),
         });
       }),
     });
