@@ -15,6 +15,7 @@ import {
   parseStudioInstallation,
   parseWindowsCommandLine,
   resolveServiceCliCommand,
+  supportsAccountHomes,
 } from "./localServiceAttach.ts";
 
 describe("parseServerRuntimeState", () => {
@@ -31,6 +32,16 @@ describe("parseServerRuntimeState", () => {
         }),
       ),
     ).toEqual({ pid: 4242, port: 8319, origin: "http://127.0.0.1:8319", serviceManaged: true });
+  });
+
+  it("tells a server that knows other accounts from an older one", () => {
+    const record = { pid: 7, port: 8319, origin: "http://127.0.0.1:8319" };
+    const newer = parseServerRuntimeState(JSON.stringify({ ...record, accountHomes: 1 }))!;
+    const older = parseServerRuntimeState(JSON.stringify(record))!;
+    expect(newer.accountHomes).toBe(1);
+    expect(supportsAccountHomes(newer)).toBe(true);
+    expect(older).not.toHaveProperty("accountHomes");
+    expect(supportsAccountHomes(older)).toBe(false);
   });
 
   it("rejects malformed or unsafe records", () => {

@@ -1011,7 +1011,11 @@ const startup = Effect.gen(function* () {
     yield* linuxUrlHandler.register;
   }
   yield* Effect.forkScoped(accounts.start);
-  yield* bootstrap.pipe(Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)));
+  // Attached to a server, started one, or none: the other accounts may check which.
+  yield* bootstrap.pipe(
+    Effect.ensuring(accounts.localServerKnown),
+    Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
+  );
 }).pipe(Effect.withSpan("desktop.startup"));
 
 const scopedProgram = Effect.scoped(

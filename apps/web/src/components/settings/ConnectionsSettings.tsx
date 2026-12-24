@@ -106,6 +106,11 @@ import {
 } from "./settingsLayout";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { searchableSetting } from "./settingsSearch";
+import {
+  ExtraAccountWslRow,
+  TailscaleServeFirstAccountNote,
+  useIsExtraAccount,
+} from "./extraAccountSettings";
 import { setFleetEnvironmentSkipped } from "../../studio/fleetAutoConnect";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { RenameMachineDialog } from "./RenameMachineDialog";
@@ -1405,6 +1410,7 @@ const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow({
   busyLabel,
 }: AdvertisedEndpointListRowProps) {
   const tx = useTx();
+  const firstAccountOnly = useIsExtraAccount();
   const isAvailable = endpoint.status === "available";
   const needsTailscaleSetup =
     isTailscaleHttpsEndpoint(endpoint) &&
@@ -1448,7 +1454,9 @@ const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow({
               {tx("Default")}
             </span>
           ) : null}
-          {needsTailscaleSetup ? (
+          {needsTailscaleSetup && firstAccountOnly ? (
+            <TailscaleServeFirstAccountNote />
+          ) : needsTailscaleSetup ? (
             <Button
               size="xs"
               variant="outline"
@@ -1458,7 +1466,7 @@ const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow({
               {isUpdatingTailscaleServe ? busyLabel : tx("Setup")}
             </Button>
           ) : null}
-          {canDisableTailscaleServe ? (
+          {canDisableTailscaleServe && !firstAccountOnly ? (
             <Button
               size="xs"
               variant="destructive-outline"
@@ -2183,6 +2191,7 @@ export function ConnectionsSettings({
   const desktopWslState = desktopWsl.data;
   const desktopWslError = desktopWslMutationError ?? desktopWsl.error;
   const isLoadingWslState = desktopWsl.isPending && desktopWsl.data === null;
+  const wslInFirstAccount = useIsExtraAccount();
   const discoveredSshHosts = desktopSshHosts.data ?? EMPTY_DISCOVERED_SSH_HOSTS;
   const unsavedDiscoveredSshHosts = useMemo(
     () =>
@@ -3330,6 +3339,7 @@ export function ConnectionsSettings({
   }, [applyWslSettingChange, desktopBridge, pendingWslChange]);
 
   const renderWslRow = () => {
+    if (wslInFirstAccount) return canManageLocalBackend ? <ExtraAccountWslRow /> : null;
     if (!desktopWslState) {
       // A load failed: keep a recovery row (with retry) visible instead of
       // silently hiding the section. The error persists across an in-flight

@@ -62,6 +62,72 @@ function signOutHere(clerk: ReturnType<typeof useClerk>): Promise<void> {
   });
 }
 
+/** The client token `@clerk/electron` keeps in the app's main process for this window. */
+const CLERK_CLIENT_JWT_KEY = "__clerk_client_jwt";
+
+/**
+ * The user a failed sign-out dropped from this window. It is not claimed again while Clerk
+ * still reports it, which lasts until Clerk's next request finds no client token.
+ */
+let droppedUser: string | null = null;
+
+interface ClerkElectronTokenCache {
+  readonly clearToken: (key: string) => Promise<void>;
+}
+
+/** This window no longer accepts `userId` (null: nobody was signed in yet). */
+function dropAccount(userId: string | null): void {
+  droppedUser = userId;
+  setClaimedConnectAccount(null);
+  deactivateManagedRelayAuthentication();
+}
+
+/**
+ * The first state Clerk reports once it has a client (it loaded): a user there is dropped
+ * and signed out. Not `clerk.loaded`, which turns true only after the listeners were replayed.
+ */
+function signOutOnceLoaded(clerk: ReturnType<typeof useClerk>): void {
+  let done = false;
+  const unsubscribe = clerk.addListener?.((resources) => {
+    if (done || resources.client == null) return;
+    done = true;
+    queueMicrotask(() => unsubscribe?.());
+    const userId = resources.user?.id;
+    if (userId === undefined) return;
+    dropAccount(userId);
+    void signOutHere(clerk).catch(() => undefined);
+  });
+}
+
+/**
+ * The app asked this window to sign out (2005): an account taken off the list, or "Sign out
+ * of all accounts". The app waits until the window says it is signed out, so it says so
+ * also when there was nothing to sign out, and when Clerk could not reach its servers
+ * (offline). Then this window drops the account itself: it is no longer accepted here, and
+ * the client token goes, so no later Clerk request is signed in as it.
+ */
+async function signOutAsked(clerk: ReturnType<typeof useClerk>): Promise<void> {
+  // Not loaded yet: it may still sign in from the kept token, so that token goes too.
+  if (!clerk.loaded || clerk.user != null) {
+    try {
+      if (!clerk.loaded) throw new Error("Clerk has not loaded");
+      await signOutHere(clerk);
+    } catch {
+      const wasLoaded = clerk.loaded;
+      dropAccount(clerk.user?.id ?? null);
+      const cache = (
+        window as { readonly __clerk_internal_electron?: { readonly tokenCache?: unknown } }
+      ).__clerk_internal_electron?.tokenCache as ClerkElectronTokenCache | undefined;
+      await cache?.clearToken(CLERK_CLIENT_JWT_KEY).catch(() => undefined);
+      // A load already on its way can still come back signed in, and save its token again:
+      // that user is dropped too, and signed out once Clerk can.
+      if (!wasLoaded) signOutOnceLoaded(clerk);
+    }
+  }
+  // Said again after a sign-out that went through, which the account effect reports too.
+  getAccountSwitcher()?.signedOut();
+}
+
 /**
  * Claim before use (2005, AC-05): the signed-in user is offered to this
  * window's account entry, and only an `ok` for that same user lets anything
@@ -78,9 +144,11 @@ function useAccountClaim(signedInUser: string | null) {
   const linkOwner = useHomeLinkOwner();
   useEffect(() => {
     if (signedInUser === null) {
+      droppedUser = null;
       setClaimedConnectAccount(null);
       return;
     }
+    if (signedInUser === droppedUser) return;
     if (readClaimedConnectAccount() === signedInUser) return;
     setClaimedConnectAccount(null);
     const switcher = getAccountSwitcher();
@@ -100,6 +168,8 @@ function useAccountClaim(signedInUser: string | null) {
       (claim) => {
         if (cancelled) return;
         if (claim.status === "ok") {
+          // The app asked this window to sign out while the claim was on its way.
+          if (droppedUser === signedInUser) return;
           setClaimRefusal(null);
           setClaimedConnectAccount(signedInUser);
           return;
@@ -130,9 +200,7 @@ function useAccountClaim(signedInUser: string | null) {
   // The Clerk half of the switcher, and sign-outs other windows ask for.
   useEffect(() => {
     setAccountSession({ signOut: () => signOutHere(clerk) });
-    const unsubscribe = getAccountSwitcher()?.onSignOut(
-      () => void signOutHere(clerk).catch(() => undefined),
-    );
+    const unsubscribe = getAccountSwitcher()?.onSignOut(() => void signOutAsked(clerk));
     return () => {
       unsubscribe?.();
       setAccountSession(null);

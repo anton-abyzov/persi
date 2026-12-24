@@ -1,7 +1,8 @@
 /**
- * Usage > Machines by provider account (2005): the address the work was done
- * with, across Claude, Codex, Copilot and the rest. A filter, and a table whose
- * groups add up to the subscriptions shown.
+ * Usage by provider account (2005): the address the work was done with, across
+ * Claude, Codex, Copilot and the rest. A filter, and a table whose groups add
+ * up to the total shown. Machines groups its subscriptions; Cost and Tokens
+ * group the summary's buckets with the same picker and table.
  */
 import { maskedAccountText } from "@specweave-studio/shared/accountIdentity";
 import { accountMaskNumbers } from "@specweave-studio/shared/maskEmail";
@@ -42,11 +43,24 @@ export function ProviderAccountSelect({
   readonly value: ProviderAccountFilter;
   readonly onChange: (next: ProviderAccountFilter) => void;
 }) {
-  const tx = useTx();
   const accounts = useMemo(
     () => groupByProviderAccount(views, (view) => view.accountKey).map((group) => group.account),
     [views],
   );
+  return <ProviderAccountPicker accounts={accounts} value={value} onChange={onChange} />;
+}
+
+/** The filter over these accounts (null: unattributed); hidden with fewer than two. */
+export function ProviderAccountPicker({
+  accounts,
+  value,
+  onChange,
+}: {
+  readonly accounts: readonly (string | null)[];
+  readonly value: ProviderAccountFilter;
+  readonly onChange: (next: ProviderAccountFilter) => void;
+}) {
+  const tx = useTx();
   const labelOf = useAccountLabel(accounts);
   // One account and nothing chosen: there is nothing to filter by.
   if (accounts.length < 2 && value === null) return null;
@@ -86,7 +100,6 @@ export function ProviderAccountGroups({
   readonly views: readonly SubscriptionView[];
   readonly measure: ShareMeasure;
 }) {
-  const tx = useTx();
   const groups = useMemo(
     () =>
       groupByProviderAccount(views, (view) => view.accountKey).map((group) => ({
@@ -99,6 +112,27 @@ export function ProviderAccountGroups({
       })),
     [views, measure],
   );
+  return <ProviderAccountTable groups={groups} format={(value) => formatMeasure(value, measure)} />;
+}
+
+export interface ProviderAccountRow {
+  /** Null for the unattributed group. */
+  readonly account: string | null;
+  readonly providers: readonly string[];
+  readonly value: number;
+  /** What the Total column says; `format(value)` when absent. */
+  readonly text?: string;
+}
+
+/** Each provider account's use and share of the whole; hidden with fewer than two groups. */
+export function ProviderAccountTable({
+  groups,
+  format,
+}: {
+  readonly groups: readonly ProviderAccountRow[];
+  readonly format: (value: number) => string;
+}) {
+  const tx = useTx();
   const labelOf = useAccountLabel(groups.map((group) => group.account));
   if (groups.length < 2) return null;
   const whole = groups.reduce((sum, group) => sum + group.value, 0);
@@ -125,7 +159,7 @@ export function ProviderAccountGroups({
               </TableCell>
               <TableCell className="whitespace-normal">{group.providers.join(", ")}</TableCell>
               <TableCell className="text-right">
-                <span className="tabular-nums">{formatMeasure(group.value, measure)}</span>
+                <span className="tabular-nums">{group.text ?? format(group.value)}</span>
               </TableCell>
               <TableCell className="text-right">
                 <span className="tabular-nums">

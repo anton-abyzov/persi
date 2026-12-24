@@ -39,4 +39,15 @@ export const accountSwitcherZh: PhraseCatalog = {
   "Could not add an account": "无法添加账户",
   "Sign out of {name}": "退出 {name}",
   "{count} unread in other accounts": "其他账户有 {count} 条未读",
+  "The background service on this computer runs an older Persi that does not know about other accounts. Choose Update at the bottom of the sidebar, then try again.":
+    "这台电脑上的后台服务运行的是不认识其他账户的旧版 Persi。请选择边栏底部的“更新”，然后再试一次。",
+  "The app did not answer in time. This window stays as it is.":
+    "应用没有及时响应。此窗口保持不变。",
+  "Other accounts open once the background service is updated: choose Update at the bottom of the sidebar.":
+    "后台服务更新后即可打开其他账户：请选择边栏底部的“更新”。",
+  "{name} signs out and leaves the account list, and work still running in it stops. Its data stays on this computer: adding the account again brings back its chats, projects and settings.":
+    "{name} 将退出登录并从账户列表中移除，该账户中仍在运行的工作会停止。它的数据仍留在这台电脑上，再次添加该账户即可找回它的聊天、项目和设置。",
+  "Set up in the first account on this computer": "在这台电脑的第一个账户中设置",
+  "The WSL backend runs in the first account on this computer. Switch to it to change this.":
+    "WSL 后端在这台电脑的第一个账户中运行。如需更改，请切换到该账户。",
 };

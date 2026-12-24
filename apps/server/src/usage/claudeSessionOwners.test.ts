@@ -13,6 +13,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import { UsageLimitHistory } from "./UsageLimitHistory.ts";
 import { UsageService } from "./UsageService.ts";
 import { make } from "./UsageMachineReport.ts";
+import * as UsageAccountResolution from "./UsageAccountResolution.ts";
 
 import {
   CLAUDE_SESSION_OWNERS_FILE,
@@ -167,6 +168,10 @@ it.effect("a registry sighting saves the configured home's owner without a repor
       streamChanges: Stream.fromEffect(Deferred.succeed(seen, undefined)).pipe(Stream.drain),
     } as unknown as ProviderRegistry["Service"];
     yield* make.pipe(
+      Effect.provideServiceEffect(
+        UsageAccountResolution.UsageAccountResolution,
+        UsageAccountResolution.make,
+      ),
       Effect.provideService(ServerConfig, {
         stateDir,
         baseDir: stateDir,
@@ -179,7 +184,9 @@ it.effect("a registry sighting saves the configured home's owner without a repor
         }),
       } as unknown as ServerSettingsService["Service"]),
       Effect.provideService(UsageLimitHistory, {} as UsageLimitHistory["Service"]),
-      Effect.provideService(UsageService, {} as UsageService["Service"]),
+      Effect.provideService(UsageService, {
+        attributeAccounts: () => Effect.void,
+      } as unknown as UsageService["Service"]),
       Effect.provideService(SqlClient.SqlClient, {} as SqlClient.SqlClient),
     );
     yield* Deferred.await(seen);

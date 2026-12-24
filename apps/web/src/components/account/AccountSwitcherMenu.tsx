@@ -224,6 +224,13 @@ export function AccountSwitcherRows({ switcher }: { readonly switcher: AccountMe
         ) : (
           <MenuHint>{tx("Up to five accounts. Remove one to add another.")}</MenuHint>
         )}
+        {state.othersBlocked === "service-outdated" ? (
+          <MenuHint data-account-service-outdated>
+            {tx(
+              "Other accounts open once the background service is updated: choose Update at the bottom of the sidebar.",
+            )}
+          </MenuHint>
+        ) : null}
       </MenuGroup>
       <MenuSeparator />
     </>
@@ -311,10 +318,16 @@ export function RemoveAccountDialog({
                   "{name} signs out and leaves the account list. Its data stays in this browser: adding the account again brings back its saved machines and drafts.",
                   { name },
                 )
-              : tx(
-                  "{name} signs out and leaves the account list. Its data stays on this computer: adding the account again brings back its chats, projects and settings.",
-                  { name },
-                )}
+              : account?.main === true
+                ? tx(
+                    "{name} signs out and leaves the account list. Its data stays on this computer: adding the account again brings back its chats, projects and settings.",
+                    { name },
+                  )
+                : // Its process and server stop, and with them whatever it was doing.
+                  tx(
+                    "{name} signs out and leaves the account list, and work still running in it stops. Its data stays on this computer: adding the account again brings back its chats, projects and settings.",
+                    { name },
+                  )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

@@ -29,5 +29,7 @@ With one account no extra process runs.
 - A feature that can exist only once on a computer checks `isExtraAccount`.
 - Every process an extra account's server starts inherits `SPECWEAVE_STUDIO_HOME_ID`. A job that ends processes or deletes shared files must leave other homes alone.
 - When the hub goes away the pipe closes and the extra processes quit, with a hard exit after 10 seconds.
+- No extra account starts beside a main server whose `server-runtime.json` lacks `accountHomes` (`ACCOUNT_HOMES_SUPPORT`): an older background service's cleanup does not know other homes. The hub asks before every start (`othersAllowed`), answers `service-outdated` to a switch or "Add account", publishes `othersBlocked` for the menu, and asks again every 15 seconds until the updated service lets the signed-in accounts start. Before startup has attached to a server it waits up to 15 seconds, then counts any live older server on the homes it would attach to.
+- An extra account's window gets `extraAccount` in its state and shows Tailscale Serve and the WSL backend as the first account's; the desktop app refuses those changes there too.
 
 The accounts of one OS user can read each other's files, as any program of that user can. This separates one person's accounts. Two people need two OS users.

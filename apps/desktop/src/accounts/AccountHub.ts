@@ -66,6 +66,12 @@ export interface AccountHubDependencies {
     readonly quit: () => void;
   };
   readonly log: (message: string, details?: Readonly<Record<string, unknown>>) => void;
+  /**
+   * False while the main account's server is an older build that does not know other
+   * accounts: its cleanup could stop their processes or delete their homes. Asked before
+   * every start, so an updated service lets them start without an app restart. Omitted: true.
+   */
+  readonly othersAllowed?: () => Promise<boolean>;
   readonly limits?: Partial<typeof ACCOUNT_HUB_LIMITS>;
 }
 
@@ -77,6 +83,8 @@ export const ACCOUNT_HUB_LIMITS = {
   idleMs: 10_000,
   restartDelayMs: 5_000,
   warmUpMs: 10_000,
+  /** How often a refused start looks again at the main account's server. */
+  serviceCheckMs: 15_000,
   /** Crashes in a row before the hub leaves an account closed until it is opened again. */
   restarts: 3,
 };
@@ -124,6 +132,9 @@ export class AccountHub {
   private counter = 0;
   private ownWaitingSince: number | null = null;
   private ownUnread = 0;
+  /** Set while `othersAllowed` says no; a timer asks again until it says yes. */
+  private othersBlocked = false;
+  private blockedCheck: ReturnType<typeof setTimeout> | null = null;
 
   constructor(deps: AccountHubDependencies) {
     this.deps = deps;
@@ -156,7 +167,43 @@ export class AccountHub {
       })),
       canAdd: canAddEntry(this.entries),
       adding: id !== MAIN_ACCOUNT_ENTRY_ID && self?.profile === null,
+      ...(id === MAIN_ACCOUNT_ENTRY_ID ? {} : { extraAccount: true }),
+      ...(this.othersBlocked ? { othersBlocked: "service-outdated" as const } : {}),
     };
+  }
+
+  /**
+   * Whether another account may start beside the main account's server. A change is
+   * published; while it says no, it is asked again every `serviceCheckMs`, and the signed-in
+   * accounts start once it says yes.
+   */
+  private async othersAllowed(): Promise<boolean> {
+    const ask = this.deps.othersAllowed;
+    const allowed = ask === undefined ? true : await ask().catch(() => false);
+    if (this.blockedCheck !== null) {
+      clearTimeout(this.blockedCheck);
+      this.blockedCheck = null;
+    }
+    if (!allowed && !this.stopped) {
+      this.blockedCheck = setTimeout(() => {
+        this.blockedCheck = null;
+        void this.othersAllowed();
+      }, this.limits.serviceCheckMs);
+      this.blockedCheck.unref?.();
+    }
+    if (allowed === !this.othersBlocked) return allowed;
+    this.othersBlocked = !allowed;
+    this.deps.log(
+      allowed ? "other accounts may start" : "other accounts wait for a service update",
+    );
+    this.publish();
+    if (allowed) void this.startSignedIn();
+    return allowed;
+  }
+
+  private isRunning(id: string): boolean {
+    const account = this.running.get(id);
+    return account !== undefined && !account.stopping;
   }
 
   /** Opens the account last used, then starts the other signed-in ones one at a time. */
@@ -229,6 +276,12 @@ export class AccountHub {
     if (this.stopped) return "failed";
     const next = activateEntry(this.entries, id);
     if (next === null) return "not-found";
+    // Never a new process beside a server that could stop it or delete its home.
+    if (id !== MAIN_ACCOUNT_ENTRY_ID && !this.isRunning(id) && !(await this.othersAllowed())) {
+      this.deps.log("account waits for a service update", { account: id });
+      this.closeAbandonedAdd(id);
+      return "service-outdated";
+    }
     const previousId = this.shownId;
     const placement =
       previousId === id
@@ -281,6 +334,7 @@ export class AccountHub {
   private async add(): Promise<DesktopAccountSwitchResult> {
     const added = addEntry(this.entries, this.deps.newId());
     if (added === null) return "full";
+    if (!(await this.othersAllowed())) return "service-outdated";
     await this.update(added.state);
     return this.switchTo(added.id);
   }
@@ -419,6 +473,8 @@ export class AccountHub {
   /** Stops every extra account, for a quit or an update. `resume` undoes it. */
   async stopAll(): Promise<void> {
     this.stopped = true;
+    if (this.blockedCheck !== null) clearTimeout(this.blockedCheck);
+    this.blockedCheck = null;
     // A start still on its way checks `stopped` before it spawns; one past it is running.
     await Promise.all([...this.running.keys()].map((id) => this.stopAccount(id)));
     await this.saving;
@@ -428,6 +484,8 @@ export class AccountHub {
   async resume(): Promise<void> {
     if (!this.stopped) return;
     this.stopped = false;
+    // `stopAll` ended the re-check: a blocked hub asks again, so the menu hint cannot stay.
+    if (this.othersBlocked) void this.othersAllowed();
     if (this.shownId !== MAIN_ACCOUNT_ENTRY_ID && (await this.reveal()) !== "ok") {
       await this.switchTo(MAIN_ACCOUNT_ENTRY_ID);
     }
@@ -470,7 +528,7 @@ export class AccountHub {
         ),
       );
       const port = await this.deps.pickPort(findEntry(this.entries, id)?.port ?? null, taken);
-      if (!this.mayStart(id)) return null;
+      if (!this.mayStart(id) || !(await this.othersAllowed())) return null;
       await this.update(setEntryPort(this.entries, id, port));
       if (!this.mayStart(id)) return null;
       return this.supervise(id, this.deps.spawn({ id, port, shown: this.shownId === id }));

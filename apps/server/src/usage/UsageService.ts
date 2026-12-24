@@ -86,6 +86,7 @@ import {
   type ScanCache,
 } from "./usageScanCache.ts";
 import type { UsageRecord } from "./usageTranscripts.ts";
+import type { AccountResolution } from "./UsageAccountResolution.ts";
 import {
   type AccountUsageSplit,
   makeAccountUsageFiles,
@@ -191,6 +192,8 @@ export interface UsageRecordVisitor {
   readonly recordedTurns?: readonly RecordedTurn[];
   /** The report's own read of the other accounts' files; the scan reads them when absent. */
   readonly split?: AccountUsageSplit | null;
+  /** The report's own account snapshot, so the scan names accounts as the report does. */
+  readonly accounts?: AccountResolution | null;
   /** `sourceIndex` names the folder `onSource` described just before its first record. */
   readonly onRecord: (
     record: UsageRecord,
@@ -226,6 +229,14 @@ export class UsageService extends Context.Service<
     ) => Effect.Effect<UsageSummary, UsageReadError>;
     /** Refetches the rate table ahead of its TTL. See `ensureRates`. */
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    /**
+     * Where summaries learn which provider account each record ran on (2005).
+     * UsageAccountResolution, built above this service, hands its snapshot in
+     * here; null, or before it does, buckets carry no split by account.
+     */
+    readonly attributeAccounts: (
+      snapshot: Effect.Effect<AccountResolution> | null,
+    ) => Effect.Effect<void>;
     /**
      * Usage records of native CLI sessions whose working directory is inside
      * one of `roots`, from logs written since `sinceMs`. Shares the scan cache
@@ -265,6 +276,7 @@ const layerTest = Layer.succeed(
         scanDurationMs: 0,
       }),
     refreshRates: Effect.succeed(EMPTY_PRICING),
+    attributeAccounts: () => Effect.void,
     visitRecords: (input) =>
       Effect.succeed({
         contractVersion: USAGE_CONTRACT_VERSION,
@@ -304,6 +316,12 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
         Effect.logWarning("could not read other accounts' usage", { cause }).pipe(Effect.as(null)),
       ),
     );
+
+  let accountSnapshot: Effect.Effect<AccountResolution> | null = null;
+  const attributeAccounts = (snapshot: Effect.Effect<AccountResolution> | null) =>
+    Effect.sync(() => {
+      accountSnapshot = snapshot;
+    });
 
   const fileCache: ScanCache = new Map();
   const sourceCache = new Map<string, typeof CachedSource.Type>();
@@ -1002,6 +1020,18 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
     };
     const aggregator = new UsageAggregator(aggregatorOptions);
     const split = visit?.split !== undefined ? visit.split : yield* accountSplit;
+    // Names accounts from memory: spans, kept readings and sign-ins, never the transcripts again.
+    const snapshot = accountSnapshot;
+    const named =
+      visit?.accounts !== undefined
+        ? visit.accounts
+        : snapshot === null
+          ? null
+          : yield* snapshot.pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("could not name usage accounts", { cause }).pipe(Effect.as(null)),
+              ),
+            );
     const otherAggregators = new Map<string, UsageAggregator>();
 
     const turns =
@@ -1023,6 +1053,10 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
       hostId,
       config.stateDir,
       yield* Effect.promise(() => readDirectoryVolumeId(config.stateDir)),
+      named === null
+        ? undefined
+        : (instanceId, driver, atMs) =>
+            named.providerAccount(named.forInstance(driver, instanceId)(atMs).accountKey),
     );
     if (sql)
       for (const { native } of yield* deepSeekNativeIds(sql, settings.providerInstances)) {
@@ -1068,6 +1102,18 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
       // Distinct per directory. Buckets carry per-cell session counts, but a
       // session spans days and models, so clients total this figure instead.
       const sessionIds = new Set<string>();
+      // This account's records only: another account's buckets name no login of theirs.
+      const resolve =
+        named === null
+          ? null
+          : named.forFolder(
+              provider === "claude" ? "claudeAgent" : provider,
+              scannedDirs[index]?.instanceIds ?? [],
+            );
+      const accountOf =
+        named === null || resolve === null
+          ? undefined
+          : (atMs: number) => named.providerAccount(resolve(atMs).accountKey);
 
       for (const file of filesByDir[index] ?? []) {
         if (file.records.length === 0) {
@@ -1113,7 +1159,7 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
           }
           // Only sessions contributing in-window count; the mtime slack can
           // admit boundary files whose records fall outside the range.
-          if (aggregator.add(usageRecord, dir)) {
+          if (aggregator.add(usageRecord, dir, accountOf)) {
             if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
             visit?.onRecord(
               record,
@@ -1369,6 +1415,7 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
     readSummary,
     visitRecords,
     refreshRates,
+    attributeAccounts,
     readFolderSessions: (input: FolderSessionsInput) =>
       readFolderSessions(input).pipe(
         Effect.catchCause(() => Effect.succeed([] as readonly FolderSessionFile[])),

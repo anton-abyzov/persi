@@ -34,6 +34,8 @@ export interface SwitcherAccount {
   readonly current: boolean;
   /** Threads with new notifications in that account. */
   readonly unread?: number;
+  /** The desktop app's first account, whose process is the app itself and keeps running. */
+  readonly main?: boolean;
 }
 
 export interface AccountSwitcherState {
@@ -45,9 +47,16 @@ export interface AccountSwitcherState {
   readonly returnTo: string | null;
   /** A browser signs in to switch, so other rows never say "Needs sign-in". */
   readonly switchSignsIn: boolean;
+  /**
+   * This window is an extra account's in the desktop app: Tailscale Serve and WSL work in
+   * the first account only.
+   */
+  readonly extraAccount?: boolean;
+  /** No other account starts until the background service is updated. */
+  readonly othersBlocked?: "service-outdated";
 }
 
-export type AccountSwitchOutcome = "ok" | "full" | "not-found" | "failed";
+export type AccountSwitchOutcome = "ok" | "full" | "not-found" | "failed" | "service-outdated";
 
 export type AccountClaim =
   | { readonly status: "ok" }
@@ -131,11 +140,14 @@ export function desktopAccountsState(
       signedIn: account.signedIn,
       current: account.current,
       ...(account.unread === undefined ? {} : { unread: account.unread }),
+      ...(account.main ? { main: true } : {}),
     })),
     canAdd: state.canAdd,
     adding: state.adding,
     returnTo,
     switchSignsIn: false,
+    ...(state.extraAccount === true ? { extraAccount: true } : {}),
+    ...(state.othersBlocked === undefined ? {} : { othersBlocked: state.othersBlocked }),
   };
 }
 

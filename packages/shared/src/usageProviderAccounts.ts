@@ -7,6 +7,8 @@
  *
  * @module usageProviderAccounts
  */
+import type { UsageBucket } from "@specweave-studio/contracts";
+
 import { usageAccountKeyName } from "./usageAccountKey.ts";
 
 /** The provider account a usage account key names; null when it names none. */
@@ -45,4 +47,41 @@ export function groupByProviderAccount<T>(
   return [...groups]
     .map(([account, list]) => ({ account, items: list }))
     .sort((a, b) => (a.account === null ? 1 : 0) - (b.account === null ? 1 : 0));
+}
+
+/** A usage bucket's own figures, without the account split. */
+export type UsageBucketFigures = Omit<UsageBucket, "account" | "accounts">;
+
+/**
+ * A summary bucket's parts by provider account (null: unattributed). They add up
+ * to the bucket. A bucket that carries no split, from a server that predates it
+ * or with nothing named, is one unattributed part.
+ */
+export function bucketAccountParts(
+  bucket: UsageBucket,
+): readonly { readonly account: string | null; readonly bucket: UsageBucketFigures }[] {
+  const { account, accounts, ...figures } = bucket;
+  if (accounts !== undefined && accounts.length > 0) {
+    const where = {
+      day: bucket.day,
+      ...(bucket.hourStart === undefined ? {} : { hourStart: bucket.hourStart }),
+      provider: bucket.provider,
+      model: bucket.model,
+      ...(bucket.sourcePath === undefined ? {} : { sourcePath: bucket.sourcePath }),
+    };
+    return accounts.map(({ account: named, ...part }) => ({
+      account: named ?? null,
+      bucket: { ...where, ...part },
+    }));
+  }
+  return [{ account: account ?? null, bucket: figures }];
+}
+
+/** The part of a bucket that ran on the filter's account; null when none did. */
+export function narrowBucketToProviderAccount(
+  bucket: UsageBucket,
+  filter: ProviderAccountFilter,
+): UsageBucketFigures | null {
+  if (filter === null) return bucket;
+  return bucketAccountParts(bucket).find((part) => part.account === filter.account)?.bucket ?? null;
 }

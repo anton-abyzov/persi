@@ -40,4 +40,15 @@ export const accountSwitcherPt: PhraseCatalog = {
   "Could not add an account": "Não foi possível adicionar uma conta",
   "Sign out of {name}": "Sair de {name}",
   "{count} unread in other accounts": "{count} não lidas em outras contas",
+  "The background service on this computer runs an older Persi that does not know about other accounts. Choose Update at the bottom of the sidebar, then try again.":
+    "O serviço em segundo plano deste computador roda uma versão antiga do Persi que não conhece outras contas. Escolha Atualizar na parte de baixo da barra lateral e tente de novo.",
+  "The app did not answer in time. This window stays as it is.":
+    "O app não respondeu a tempo. Esta janela continua como está.",
+  "Other accounts open once the background service is updated: choose Update at the bottom of the sidebar.":
+    "As outras contas abrem quando o serviço em segundo plano for atualizado: escolha Atualizar na parte de baixo da barra lateral.",
+  "{name} signs out and leaves the account list, and work still running in it stops. Its data stays on this computer: adding the account again brings back its chats, projects and settings.":
+    "{name} sai e deixa a lista de contas, e o trabalho que ainda roda nela para. Os dados dela ficam neste computador: se você adicionar a conta de novo, as conversas, os projetos e as configurações voltam.",
+  "Set up in the first account on this computer": "Configurado na primeira conta deste computador",
+  "The WSL backend runs in the first account on this computer. Switch to it to change this.":
+    "O backend WSL roda na primeira conta deste computador. Mude para ela para alterar isso.",
 };

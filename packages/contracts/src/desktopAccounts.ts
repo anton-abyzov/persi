@@ -33,6 +33,17 @@ export const DesktopAccountsStateSchema = Schema.Struct({
   canAdd: Schema.Boolean,
   /** This window was opened by "Add account" and nobody has signed in to it yet. */
   adding: Schema.Boolean,
+  /**
+   * This window is an extra account's: what exists once per computer (Tailscale Serve, the
+   * WSL backend, the background service) belongs to the main account. Absent in the main one.
+   */
+  extraAccount: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Why no other account can start now. `service-outdated`: the main account's background
+   * service runs a version that does not know other accounts, so its cleanup could stop
+   * their processes or delete their files. Absent while they can.
+   */
+  othersBlocked: Schema.optionalKey(Schema.Literal("service-outdated")),
 });
 export type DesktopAccountsState = typeof DesktopAccountsStateSchema.Type;
 
@@ -43,6 +54,8 @@ export const DesktopAccountSwitchResultSchema = Schema.Literals([
   "not-found",
   /** The account's process did not start or did not answer; the current window stays. */
   "failed",
+  /** No other account starts until the main account's background service is updated. */
+  "service-outdated",
 ]);
 export type DesktopAccountSwitchResult = typeof DesktopAccountSwitchResultSchema.Type;
 

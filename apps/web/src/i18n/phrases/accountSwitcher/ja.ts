@@ -41,4 +41,16 @@ export const accountSwitcherJa: PhraseCatalog = {
   "Could not add an account": "アカウントを追加できませんでした",
   "Sign out of {name}": "{name} からサインアウト",
   "{count} unread in other accounts": "ほかのアカウントに未読 {count} 件",
+  "The background service on this computer runs an older Persi that does not know about other accounts. Choose Update at the bottom of the sidebar, then try again.":
+    "このコンピューターのバックグラウンドサービスは、ほかのアカウントに対応していない古い Persi で動いています。サイドバー下部の「更新」を選んでから、もう一度お試しください。",
+  "The app did not answer in time. This window stays as it is.":
+    "アプリが時間内に応答しませんでした。このウィンドウはそのままです。",
+  "Other accounts open once the background service is updated: choose Update at the bottom of the sidebar.":
+    "ほかのアカウントは、バックグラウンドサービスを更新すると開けます。サイドバー下部の「更新」を選んでください。",
+  "{name} signs out and leaves the account list, and work still running in it stops. Its data stays on this computer: adding the account again brings back its chats, projects and settings.":
+    "{name} はサインアウトし、アカウント一覧から外れます。そのアカウントでまだ動いている作業は止まります。データはこのコンピューターに残り、アカウントをもう一度追加すると、チャット、プロジェクト、設定が戻ります。",
+  "Set up in the first account on this computer":
+    "このコンピューターの最初のアカウントで設定します",
+  "The WSL backend runs in the first account on this computer. Switch to it to change this.":
+    "WSL バックエンドは、このコンピューターの最初のアカウントで動きます。変更するには、そのアカウントに切り替えてください。",
 };

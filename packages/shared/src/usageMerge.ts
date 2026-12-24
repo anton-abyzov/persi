@@ -17,6 +17,12 @@ import {
   type UsageTokenTotals,
 } from "@specweave-studio/contracts";
 
+import {
+  type ProviderAccountFilter,
+  bucketAccountParts,
+  narrowBucketToProviderAccount,
+} from "./usageProviderAccounts.ts";
+
 export interface EnvironmentUsage {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -134,6 +140,28 @@ export interface SpeedCost {
   readonly premium: number;
 }
 
+/**
+ * One provider account's share of the merge (2005); `account` null is the
+ * unattributed use. The groups add up to the merge's totals.
+ */
+export interface ProviderAccountTotals {
+  readonly account: string | null;
+  readonly providers: readonly UsageProviderKind[];
+  readonly costUsd: number;
+  readonly totalTokens: number;
+  readonly records: number;
+  readonly unpricedRecords: number;
+}
+
+export interface MergeUsageOptions {
+  /**
+   * Narrows every bucket to its part on one provider account, after sources
+   * are claimed, so the narrowed totals match that account's group. Session
+   * counts are per directory and are not narrowed.
+   */
+  readonly providerAccount?: ProviderAccountFilter;
+}
+
 export interface UsageContractMismatch {
   readonly environmentId: EnvironmentId;
   readonly direction: "serverBehind" | "clientBehind";
@@ -157,6 +185,11 @@ export interface MergedUsage {
   readonly costQuality: CostQuality;
   readonly categoryCost: CategoryCost;
   readonly speedCost: SpeedCost;
+  /**
+   * The merge by provider account, before `providerAccount` narrows it. Absent
+   * only from merges built elsewhere.
+   */
+  readonly providerAccounts?: readonly ProviderAccountTotals[];
   /** Environments whose data was dropped as a duplicate of another's. */
   readonly duplicateSources: readonly string[];
   readonly contributingEnvironments: readonly EnvironmentId[];
@@ -372,7 +405,7 @@ function emptyPeriod(): PeriodProviderTotals {
 
 function addPeriod<T extends PeriodProviderTotals>(
   target: T,
-  bucket: UsageBucket,
+  bucket: Pick<UsageBucket, "costUsd" | "records" | "unpricedRecords">,
   tokens: number,
 ): T {
   target.costUsd += bucket.costUsd;
@@ -382,7 +415,7 @@ function addPeriod<T extends PeriodProviderTotals>(
   return target;
 }
 
-function bucketTokens(bucket: UsageBucket): number {
+function bucketTokens(bucket: Pick<UsageBucket, "totals">): number {
   // reasoningTokens is a subset of outputTokens and must not be added again.
   return (
     bucket.totals.uncachedInputTokens +
@@ -418,6 +451,7 @@ const EMPTY_MERGED: MergedUsage = {
   },
   categoryCost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, unsplit: 0 },
   speedCost: { standard: 0, fast: 0, ultrafast: 0, premium: 0 },
+  providerAccounts: [],
   duplicateSources: [],
   contributingEnvironments: [],
   contractMismatches: [],
@@ -435,7 +469,9 @@ const EMPTY_MERGED: MergedUsage = {
 export function mergeUsage(
   environments: readonly EnvironmentUsage[],
   expectedContractVersion: number,
+  options: MergeUsageOptions = {},
 ): MergedUsage {
+  const accountFilter = options.providerAccount ?? null;
   if (environments.length === 0) return EMPTY_MERGED;
 
   const current: EnvironmentUsage[] = [];
@@ -523,15 +559,46 @@ export function mergeUsage(
     }
   >();
   const contributingEnvironments: EnvironmentId[] = [];
+  const accountAccumulator = new Map<
+    string | null,
+    {
+      providers: Set<UsageProviderKind>;
+      costUsd: number;
+      totalTokens: number;
+      records: number;
+      unpricedRecords: number;
+    }
+  >();
 
   for (const environment of current) {
-    const { buckets, sessionsByProvider } = ownedContribution(
+    const { buckets: owned, sessionsByProvider } = ownedContribution(
       environment,
       ownerByFingerprint,
       supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
       sessionsByFingerprint,
     );
-    if (buckets.length > 0) contributingEnvironments.push(environment.environmentId);
+    if (owned.length > 0) contributingEnvironments.push(environment.environmentId);
+    for (const bucket of owned) {
+      for (const part of bucketAccountParts(bucket)) {
+        const group = accountAccumulator.get(part.account) ?? {
+          providers: new Set<UsageProviderKind>(),
+          costUsd: 0,
+          totalTokens: 0,
+          records: 0,
+          unpricedRecords: 0,
+        };
+        group.providers.add(bucket.provider);
+        group.costUsd += part.bucket.costUsd;
+        group.totalTokens += bucketTokens(part.bucket);
+        group.records += part.bucket.records;
+        group.unpricedRecords += part.bucket.unpricedRecords;
+        accountAccumulator.set(part.account, group);
+      }
+    }
+    const buckets =
+      accountFilter === null
+        ? owned
+        : owned.flatMap((bucket) => narrowBucketToProviderAccount(bucket, accountFilter) ?? []);
 
     for (const [providerKind, providerSessions] of sessionsByProvider) {
       sessions += providerSessions;
@@ -731,6 +798,21 @@ export function mergeUsage(
       ...speedCost,
       standard: Math.max(0, costUsd - speedCost.fast - speedCost.ultrafast),
     },
+    providerAccounts: [...accountAccumulator]
+      .map(([account, group]) => ({
+        account,
+        providers: [...group.providers],
+        costUsd: group.costUsd,
+        totalTokens: group.totalTokens,
+        records: group.records,
+        unpricedRecords: group.unpricedRecords,
+      }))
+      .sort(
+        (a, b) =>
+          (a.account === null ? 1 : 0) - (b.account === null ? 1 : 0) ||
+          b.costUsd - a.costUsd ||
+          b.totalTokens - a.totalTokens,
+      ),
     duplicateSources: duplicates,
     contributingEnvironments,
     contractMismatches,

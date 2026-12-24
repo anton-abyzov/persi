@@ -14,6 +14,7 @@
  */
 import type {
   UsageBucket,
+  UsageBucketAccountPart,
   UsageCategoryCost,
   UsageDay,
   UsageResolution,
@@ -81,6 +82,27 @@ interface MutableBucket {
   unpricedRecords: number;
   providerReportedRecords: number;
   sessions: Set<string>;
+  /**
+   * The bucket by provider account, when the scan names accounts; keyed by the
+   * account, "" for records nothing named. Absent when the scan names none.
+   */
+  parts?: Map<string, MutableBucket>;
+}
+
+function emptyBucket(): MutableBucket {
+  return {
+    totals: { ...EMPTY_TOTALS },
+    costUsd: 0,
+    cacheSavingsUsd: 0,
+    categoryCostUsd: null,
+    fastCostUsd: 0,
+    ultrafastCostUsd: 0,
+    speedPremiumUsd: 0,
+    records: 0,
+    unpricedRecords: 0,
+    providerReportedRecords: 0,
+    sessions: new Set<string>(),
+  };
 }
 
 export interface AggregateOptions {
@@ -186,8 +208,16 @@ export class UsageAggregator {
    * Folds one record in. Returns whether it actually contributed, so callers
    * can derive per-window facts (distinct sessions, for one) from the records
    * that landed rather than everything the mtime prefilter happened to admit.
+   *
+   * `accountOf` names the provider account a record written at a time ran on
+   * (2005), null when nothing does. It is asked only for records that land;
+   * left out, the bucket keeps no split by account.
    */
-  add(input: UsageRecord, sourcePath?: string): boolean {
+  add(
+    input: UsageRecord,
+    sourcePath?: string,
+    accountOf?: (timestampMs: number) => string | null,
+  ): boolean {
     const record = this.#mapModel(input);
     if (record.dedupeKey !== null) {
       if (this.#seen.has(record.dedupeKey)) {
@@ -222,42 +252,18 @@ export class UsageAggregator {
     const bucket = this.#bucketFor(day, hourIndex, record.provider, record.model, sourcePath ?? "");
 
     const priced = priceUsage(this.#options.rates, record, this.#options.priceOverrides);
-
-    const totals = bucket.totals;
-    totals.uncachedInputTokens += record.totals.uncachedInputTokens;
-    totals.cachedInputTokens += record.totals.cachedInputTokens;
-    totals.cacheCreationTokens += record.totals.cacheCreationTokens;
-    totals.outputTokens += record.totals.outputTokens;
-    totals.reasoningTokens += record.totals.reasoningTokens;
-    bucket.costUsd += priced.costUsd;
-    if (priced.categoryCostUsd !== null) {
-      const sum = bucket.categoryCostUsd;
-      const add = priced.categoryCostUsd;
-      bucket.categoryCostUsd =
-        sum === null
-          ? add
-          : {
-              input: sum.input + add.input,
-              cacheRead: sum.cacheRead + add.cacheRead,
-              cacheWrite: sum.cacheWrite + add.cacheWrite,
-              output: sum.output + add.output,
-            };
+    const savings = cacheSavingsUsd(this.#options.rates, record, this.#options.priceOverrides);
+    accumulate(bucket, record, priced, savings);
+    if (accountOf !== undefined) {
+      const parts = (bucket.parts ??= new Map());
+      const key = accountOf(record.timestampMs) ?? "";
+      let part = parts.get(key);
+      if (part === undefined) parts.set(key, (part = emptyBucket()));
+      accumulate(part, record, priced, savings);
     }
-    if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
-    if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
-    bucket.speedPremiumUsd += priced.speedPremiumUsd;
-    bucket.cacheSavingsUsd += cacheSavingsUsd(
-      this.#options.rates,
-      record,
-      this.#options.priceOverrides,
-    );
-    bucket.records += 1;
     this.lastModel = record.model;
     this.lastCostUsd = priced.costUsd;
     this.lastUnpriced = priced.costSource === "unpriced";
-    if (priced.costSource === "unpriced") bucket.unpricedRecords += 1;
-    if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
-    if (record.sessionId.length > 0) bucket.sessions.add(record.sessionId);
     return true;
   }
 
@@ -298,19 +304,7 @@ export class UsageAggregator {
     const key = `${day}\u0000${hourStart}\u0000${provider}\u0000${model}\u0000${source}`;
     let bucket = this.#buckets.get(key);
     if (bucket === undefined) {
-      bucket = {
-        totals: { ...EMPTY_TOTALS },
-        costUsd: 0,
-        cacheSavingsUsd: 0,
-        categoryCostUsd: null,
-        fastCostUsd: 0,
-        ultrafastCostUsd: 0,
-        speedPremiumUsd: 0,
-        records: 0,
-        unpricedRecords: 0,
-        providerReportedRecords: 0,
-        sessions: new Set<string>(),
-      };
+      bucket = emptyBucket();
       this.#buckets.set(key, bucket);
     }
     this.#lastBucket = { day, hourIndex, provider, model, source, bucket };
@@ -322,37 +316,30 @@ export class UsageAggregator {
     for (const [key, bucket] of this.#buckets) {
       const [day = "", hourStart = "", provider = "", model = "", sourcePath = ""] =
         key.split("\u0000");
-      const category = bucket.categoryCostUsd;
-      const fastCostUsd = roundUsd(bucket.fastCostUsd);
-      const ultrafastCostUsd = roundUsd(bucket.ultrafastCostUsd);
-      const speedPremiumUsd = roundUsd(bucket.speedPremiumUsd);
+      // Parts that miss a record would not add up: the bucket then stays unattributed.
+      const parts =
+        bucket.parts === undefined ||
+        [...bucket.parts.values()].reduce((sum, part) => sum + part.records, 0) !== bucket.records
+          ? []
+          : [...bucket.parts];
+      const only = parts.length === 1 ? parts[0]![0] : null;
       buckets.push({
         day: day as UsageDay,
         ...(hourStart === "" ? {} : { hourStart }),
         provider: provider as UsageBucket["provider"],
         model,
         ...(sourcePath === "" ? {} : { sourcePath }),
-        totals: { ...bucket.totals },
-        costUsd: bucket.costUsd,
-        cacheSavingsUsd: bucket.cacheSavingsUsd,
-        // Zero and unknown figures are omitted to keep payloads small.
-        ...(category === null
-          ? {}
-          : {
-              categoryCostUsd: {
-                input: roundUsd(category.input),
-                cacheRead: roundUsd(category.cacheRead),
-                cacheWrite: roundUsd(category.cacheWrite),
-                output: roundUsd(category.output),
-              },
-            }),
-        ...(fastCostUsd === 0 ? {} : { fastCostUsd }),
-        ...(ultrafastCostUsd === 0 ? {} : { ultrafastCostUsd }),
-        ...(speedPremiumUsd === 0 ? {} : { speedPremiumUsd }),
-        costSource: resolveCostSource(bucket),
-        records: bucket.records,
-        unpricedRecords: bucket.unpricedRecords,
-        sessions: bucket.sessions.size,
+        ...figures(bucket),
+        // One named account says so in a word; a split lists every part, so they add up.
+        ...(only !== null && only !== "" ? { account: only } : {}),
+        ...(parts.length > 1
+          ? {
+              accounts: parts.map(([account, part]): UsageBucketAccountPart => ({
+                ...(account === "" ? {} : { account }),
+                ...figures(part),
+              })),
+            }
+          : {}),
       });
     }
     // Stable ordering keeps payloads diffable and snapshot tests meaningful.
@@ -370,6 +357,72 @@ export class UsageAggregator {
       outOfWindow: this.#outOfWindow,
     };
   }
+}
+
+function accumulate(
+  bucket: MutableBucket,
+  record: UsageRecord,
+  priced: ReturnType<typeof priceUsage>,
+  savings: number,
+): void {
+  const totals = bucket.totals;
+  totals.uncachedInputTokens += record.totals.uncachedInputTokens;
+  totals.cachedInputTokens += record.totals.cachedInputTokens;
+  totals.cacheCreationTokens += record.totals.cacheCreationTokens;
+  totals.outputTokens += record.totals.outputTokens;
+  totals.reasoningTokens += record.totals.reasoningTokens;
+  bucket.costUsd += priced.costUsd;
+  if (priced.categoryCostUsd !== null) {
+    const sum = bucket.categoryCostUsd;
+    const add = priced.categoryCostUsd;
+    bucket.categoryCostUsd =
+      sum === null
+        ? add
+        : {
+            input: sum.input + add.input,
+            cacheRead: sum.cacheRead + add.cacheRead,
+            cacheWrite: sum.cacheWrite + add.cacheWrite,
+            output: sum.output + add.output,
+          };
+  }
+  if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
+  if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
+  bucket.speedPremiumUsd += priced.speedPremiumUsd;
+  bucket.cacheSavingsUsd += savings;
+  bucket.records += 1;
+  if (priced.costSource === "unpriced") bucket.unpricedRecords += 1;
+  if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
+  if (record.sessionId.length > 0) bucket.sessions.add(record.sessionId);
+}
+
+/** A bucket's figures as they travel. Zero and unknown figures are omitted to keep payloads small. */
+function figures(bucket: MutableBucket): Omit<UsageBucketAccountPart, "account"> {
+  const category = bucket.categoryCostUsd;
+  const fastCostUsd = roundUsd(bucket.fastCostUsd);
+  const ultrafastCostUsd = roundUsd(bucket.ultrafastCostUsd);
+  const speedPremiumUsd = roundUsd(bucket.speedPremiumUsd);
+  return {
+    totals: { ...bucket.totals },
+    costUsd: bucket.costUsd,
+    cacheSavingsUsd: bucket.cacheSavingsUsd,
+    ...(category === null
+      ? {}
+      : {
+          categoryCostUsd: {
+            input: roundUsd(category.input),
+            cacheRead: roundUsd(category.cacheRead),
+            cacheWrite: roundUsd(category.cacheWrite),
+            output: roundUsd(category.output),
+          },
+        }),
+    ...(fastCostUsd === 0 ? {} : { fastCostUsd }),
+    ...(ultrafastCostUsd === 0 ? {} : { ultrafastCostUsd }),
+    ...(speedPremiumUsd === 0 ? {} : { speedPremiumUsd }),
+    costSource: resolveCostSource(bucket),
+    records: bucket.records,
+    unpricedRecords: bucket.unpricedRecords,
+    sessions: bucket.sessions.size,
+  };
 }
 
 /**

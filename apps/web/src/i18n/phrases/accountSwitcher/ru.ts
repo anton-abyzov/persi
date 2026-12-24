@@ -40,4 +40,16 @@ export const accountSwitcherRu: PhraseCatalog = {
   "Could not add an account": "Не удалось добавить аккаунт",
   "Sign out of {name}": "Выйти из {name}",
   "{count} unread in other accounts": "Непрочитанных в других аккаунтах: {count}",
+  "The background service on this computer runs an older Persi that does not know about other accounts. Choose Update at the bottom of the sidebar, then try again.":
+    "Фоновая служба на этом компьютере работает на старой версии Persi, которая не знает о других аккаунтах. Нажмите «Обновить» внизу боковой панели и попробуйте ещё раз.",
+  "The app did not answer in time. This window stays as it is.":
+    "Приложение не ответило вовремя. Это окно остаётся как есть.",
+  "Other accounts open once the background service is updated: choose Update at the bottom of the sidebar.":
+    "Другие аккаунты откроются после обновления фоновой службы: нажмите «Обновить» внизу боковой панели.",
+  "{name} signs out and leaves the account list, and work still running in it stops. Its data stays on this computer: adding the account again brings back its chats, projects and settings.":
+    "{name} выйдет и пропадёт из списка аккаунтов, а работа, которая в нём ещё идёт, остановится. Данные останутся на этом компьютере: если добавить аккаунт ещё раз, чаты, проекты и настройки вернутся.",
+  "Set up in the first account on this computer":
+    "Настраивается в первом аккаунте на этом компьютере",
+  "The WSL backend runs in the first account on this computer. Switch to it to change this.":
+    "Бэкенд WSL работает в первом аккаунте на этом компьютере. Чтобы изменить его, переключитесь на этот аккаунт.",
 };

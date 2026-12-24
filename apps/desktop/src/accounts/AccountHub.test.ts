@@ -64,7 +64,11 @@ class FakeProcess {
   }
 }
 
-function harness(initial: AccountEntries = initialAccountEntries, signOutMs = 30) {
+function harness(
+  initial: AccountEntries = initialAccountEntries,
+  signOutMs = 30,
+  othersAllowed?: () => Promise<boolean>,
+) {
   const processes: Array<FakeProcess> = [];
   const behaviour = { ready: true, shows: true, stops: true };
   const saved: Array<AccountEntries> = [];
@@ -98,6 +102,7 @@ function harness(initial: AccountEntries = initialAccountEntries, signOutMs = 30
     },
     own,
     log: () => undefined,
+    ...(othersAllowed === undefined ? {} : { othersAllowed }),
     limits: {
       readyMs: 30,
       shownMs: 30,
@@ -107,6 +112,7 @@ function harness(initial: AccountEntries = initialAccountEntries, signOutMs = 30
       restarts: 1,
       warmUpMs: 1,
       signOutMs,
+      serviceCheckMs: 5,
     },
   });
   const last = () => saved[saved.length - 1]!;
@@ -378,5 +384,29 @@ describe("AccountHub", () => {
     gone();
     await starting;
     expect(processes).toHaveLength(0);
+  });
+
+  it("starts no account beside an older background service, and starts them once it is updated", async () => {
+    let updated = false;
+    const { hub, processes, own } = harness(
+      listOf(entry("main", "u1"), entry("b", "u2")),
+      30,
+      async () => updated,
+    );
+    expect(await hub.switchTo("b")).toBe("service-outdated");
+    expect(await hub.handle("main", { _tag: "add" })).toEqual({
+      _tag: "switched",
+      result: "service-outdated",
+    });
+    expect(processes).toHaveLength(0);
+    expect(own.hide).not.toHaveBeenCalled();
+    expect(hub.stateFor("main")).toMatchObject({ othersBlocked: "service-outdated" });
+    expect(hub.stateFor("main").accounts).toHaveLength(2);
+    updated = true;
+    await vi.waitFor(() => expect(processes.map((process) => process.id)).toEqual(["b"]));
+    expect(hub.stateFor("main").othersBlocked).toBeUndefined();
+    expect(hub.stateFor("b").extraAccount).toBe(true);
+    expect(hub.stateFor("main").extraAccount).toBeUndefined();
+    await hub.stopAll();
   });
 });

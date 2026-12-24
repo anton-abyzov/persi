@@ -32,10 +32,12 @@ list.
 - **Remove an account** from the account menu to sign it out and take it off
   the list. Its local workspace stays on this computer, and adding the account
   again opens it. **Sign out of all accounts** signs every account out.
-- **In a browser**, the list remembers each account's name, email and picture,
-  never a sign-in token. Each account keeps its own saved machines and drafts
-  in the browser, and switching signs in again with the address filled in.
-  Every open tab follows the switch.
+- **In the hosted web app**, the list remembers each account's name, email and
+  picture, never a sign-in token. Each account keeps its own saved machines and
+  drafts in the browser, and switching signs in again with the address filled
+  in. Every open tab follows the switch. A page that this computer's own Persi
+  server serves stays one account, whoever signs in: use the desktop app there
+  for several accounts.
 
 Know the limits before you add an account:
 
@@ -46,7 +48,12 @@ Know the limits before you add an account:
 - **Each open account costs about 350 MB of memory** for its window, plus
   its own Persi server.
 - **Quick Ask, the capture shortcuts and Persi Jarvis work for the first
-  account** on the list.
+  account** on the list, and so do Tailscale Serve and the WSL backend.
+- **An older background service keeps the other accounts closed.** If this
+  computer runs Persi as a background service from a version before accounts
+  side by side, the other accounts do not open until you update it with
+  **Update** at the bottom of the sidebar. They open after the update, without
+  a restart of the app.
 
 ## You changed accounts
 

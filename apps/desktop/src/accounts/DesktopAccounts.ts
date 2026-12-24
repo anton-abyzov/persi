@@ -22,7 +22,12 @@ import { clerkTokenFilePath } from "../app/DesktopClerkTokenStorage.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
-import { isProcessAlive, parseServerRuntimeState } from "../backend/localServiceAttach.ts";
+import * as DesktopLocalService from "../backend/DesktopLocalService.ts";
+import {
+  isProcessAlive,
+  parseServerRuntimeState,
+  supportsAccountHomes,
+} from "../backend/localServiceAttach.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { ACCOUNTS_SIGN_OUT_CHANNEL, ACCOUNTS_STATE_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
@@ -35,6 +40,9 @@ import { makeAccountWindows, readPlacement } from "./accountWindows.ts";
 import type { AccountRequest, AccountResponse, ChildMessage } from "./hubProtocol.ts";
 
 const { logInfo, logWarning } = makeComponentLogger("desktop-accounts");
+
+/** How long another account's start waits for startup to find the main account's server. */
+const SERVER_KNOWN_WAIT_MS = 15_000;
 
 /** A hold on new work in this process's own server, for an update that waits for idle. */
 export interface AccountIdleHold {
@@ -51,6 +59,12 @@ export class DesktopAccounts extends Context.Service<
   {
     /** Loads the list and, in the hub, opens the account last used and starts the others. */
     readonly start: Effect.Effect<void>;
+    /**
+     * Startup has decided on the main account's server: attached to a running one, started
+     * its own, or none. Until then no other account starts, so none runs beside an older
+     * background service the app is about to attach to.
+     */
+    readonly localServerKnown: Effect.Effect<void>;
     readonly state: Effect.Effect<DesktopAccountsState>;
     readonly onState: (listener: (state: DesktopAccountsState) => void) => void;
     readonly switchTo: (accountId: string) => Effect.Effect<DesktopAccountSwitchResult>;
@@ -108,6 +122,7 @@ const make = Effect.gen(function* () {
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const desktopState = yield* DesktopState.DesktopState;
   const net = yield* NetService.NetService;
+  const localService = yield* DesktopLocalService.DesktopLocalService;
   const context = yield* Effect.context<never>();
   const runSync = Effect.runSyncWith(context);
   const runPromise = Effect.runPromiseWith(context);
@@ -152,7 +167,10 @@ const make = Effect.gen(function* () {
     );
   };
 
+  let markServerKnown: () => void = () => undefined;
+  const serverKnown = new Promise<void>((resolve) => (markServerKnown = resolve));
   const shared = {
+    localServerKnown: Effect.sync(() => markServerKnown()),
     onState: (listener: (state: DesktopAccountsState) => void) =>
       void stateListeners.push(listener),
     signOutPending: Effect.sync(() => signOutPending),
@@ -261,7 +279,8 @@ const make = Effect.gen(function* () {
       ...shared,
       ...requests((request) => child.request(request)),
       start: Effect.void,
-      state: Effect.sync(() => child.state),
+      // Before the hub's first word too: this window is an extra account's.
+      state: Effect.sync(() => ({ ...child.state, extraAccount: true })),
       revealOther: Effect.succeed(false),
       othersRunning: () => false,
       routeLink: () => false,
@@ -360,6 +379,49 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const readRuntime = async (stateDir: string) => {
+    const text = await NodeFSP.readFile(
+      environment.path.join(stateDir, "server-runtime.json"),
+      "utf8",
+    ).catch(() => null);
+    return text === null ? null : parseServerRuntimeState(text);
+  };
+  /**
+   * Whether the main account's server knows other accounts (`accountHomes` in its runtime
+   * record). Read again on every ask: an updated service writes a new record. Without an
+   * attached server the app runs its own, which is this build.
+   */
+  const othersAllowed = async (): Promise<boolean> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const known = await Promise.race([
+      serverKnown.then(() => true),
+      new Promise<false>(
+        (resolve) => (timer = setTimeout(() => resolve(false), SERVER_KNOWN_WAIT_MS)),
+      ),
+    ]);
+    clearTimeout(timer);
+    const attached = Option.getOrNull(await runPromise(localService.attached));
+    if (attached !== null) {
+      const stateDir = attached.stateDir ?? environment.path.join(attached.baseDir, "userdata");
+      // Mid-restart the record can be missing: the one the app attached to still counts.
+      return supportsAccountHomes((await readRuntime(stateDir)) ?? attached.runtime);
+    }
+    if (known) return true;
+    // Startup still waits for a service (one that updates, or does not answer): an older
+    // server that runs on a home the app attaches to counts already.
+    const homes = [
+      environment.stateDir,
+      ...(await runPromise(localService.installedServices)).map((service) => service.stateDir),
+    ];
+    for (const home of homes) {
+      const runtime = await readRuntime(home);
+      if (runtime !== null && isProcessAlive(runtime.pid) && !supportsAccountHomes(runtime)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   let hub: AccountHub | null = null;
   const entries = yield* Effect.promise(() =>
     loadAccountEntries(
@@ -379,6 +441,7 @@ const make = Effect.gen(function* () {
     serverGone,
     pickPort,
     spawn,
+    othersAllowed,
     own: {
       show: windows.show,
       hide: windows.hide,

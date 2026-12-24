@@ -5,7 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import type { AccountClaim } from "./accountSwitcher";
-import { readClaimRefusal, setClaimedConnectAccount, setClaimRefusal } from "./connectAccountClaim";
+import {
+  readClaimedConnectAccount,
+  readClaimRefusal,
+  setClaimedConnectAccount,
+  setClaimRefusal,
+} from "./connectAccountClaim";
 import { connectAccountStateAtom } from "./connectAccountState";
 import {
   clearConnectSessionRecord,
@@ -18,6 +23,10 @@ const auth = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const clerkSession = vi.hoisted(() => ({ current: null as { expireAt: Date } | null }));
 const removeRelayEnvironments = vi.hoisted(() => vi.fn(async () => ({})));
 const signOut = vi.hoisted(() => vi.fn(async () => {}));
+// What `useClerk()` reports besides signOut: whether it loaded and who is signed in.
+const clerkState = vi.hoisted(() => ({ loaded: true, user: null as { id: string } | null }));
+// Listeners added through `useClerk().addListener`, called with what Clerk reports.
+const clerkListeners = vi.hoisted(() => new Set<(resources: Record<string, unknown>) => void>());
 const mounted = vi.hoisted(() => ({ reconciler: 0, guard: 0, link: 0 }));
 // The account the home's Connect link names; undefined while its server has not answered.
 const homeLink = vi.hoisted(() => ({ current: null as string | null | undefined }));
@@ -26,7 +35,7 @@ const switcher = vi.hoisted(() => ({
   current: null as null | {
     claim: ReturnType<typeof vi.fn>;
     getState: () => { accounts: ReadonlyArray<{ id: string; name: string; email: string }> };
-    onSignOut: () => () => void;
+    onSignOut: (listener: () => void) => () => void;
     signedOut: ReturnType<typeof vi.fn>;
   },
 }));
@@ -46,7 +55,15 @@ vi.mock("@clerk/react", () => ({
           }
         : null,
   }),
-  useClerk: () => ({ signOut }),
+  useClerk: () => ({
+    signOut,
+    loaded: clerkState.loaded,
+    user: clerkState.user,
+    addListener: (listener: (resources: Record<string, unknown>) => void) => {
+      clerkListeners.add(listener);
+      return () => void clerkListeners.delete(listener);
+    },
+  }),
 }));
 vi.mock("./accountSwitcher", () => ({
   getAccountSwitcher: () => switcher.current,
@@ -112,6 +129,9 @@ afterEach(async () => {
   clearConnectSessionRecord();
   removeRelayEnvironments.mockClear();
   signOut.mockClear();
+  clerkListeners.clear();
+  Object.assign(clerkState, { loaded: true, user: null });
+  delete (window as { __clerk_internal_electron?: unknown }).__clerk_internal_electron;
   switcher.current = null;
   homeLink.current = null;
   setClaimedConnectAccount(null);
@@ -302,5 +322,86 @@ describe("nothing uses the Clerk token before the account entry accepts the user
     await show(signedOut());
     expect(switcher.current?.signedOut).toHaveBeenCalledTimes(1);
     expect(removeRelayEnvironments).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a sign-out the app asks this window for (2005)", () => {
+  function asking() {
+    let ask: () => void = () => {};
+    const signedOutCall = vi.fn();
+    switcher.current = {
+      claim: vi.fn(async () => ({ status: "ok" }) as AccountClaim),
+      getState: () => ({ accounts: [] }),
+      onSignOut: (listener) => {
+        ask = listener;
+        return () => {};
+      },
+      signedOut: signedOutCall,
+    };
+    return { signedOut: signedOutCall, ask: () => act(async () => ask()) };
+  }
+
+  it("answers at once when the window is signed out already", async () => {
+    const { ask, signedOut: told } = asking();
+    await show(signedOut());
+    await ask();
+    expect(signOut).not.toHaveBeenCalled();
+    expect(told).toHaveBeenCalledOnce();
+  });
+
+  it("drops the account and answers when Clerk cannot sign out offline", async () => {
+    const { ask, signedOut: told } = asking();
+    const clearToken = vi.fn(async (_key: string) => {});
+    (window as { __clerk_internal_electron?: unknown }).__clerk_internal_electron = {
+      tokenCache: { clearToken },
+    };
+    clerkState.user = { id: "user-2" };
+    await show(signedIn("user-2", Date.now() + 5 * HOUR));
+    await act(async () => setClaimedConnectAccount("user-2"));
+    signOut.mockRejectedValueOnce(new Error("offline"));
+    await ask();
+    expect(signOut).toHaveBeenCalledOnce();
+    expect(clearToken).toHaveBeenCalledWith("__clerk_client_jwt");
+    expect(readClaimedConnectAccount()).toBeNull();
+    expect(account()).toBe("unknown");
+    expect(told).toHaveBeenCalledOnce();
+  });
+
+  it("signs out a user that a load still on its way brings back", async () => {
+    const { ask, signedOut: told } = asking();
+    clerkState.loaded = false;
+    await show({ isLoaded: false, isSignedIn: undefined, userId: null, getToken });
+    await ask();
+    expect(told).toHaveBeenCalledOnce();
+    await act(async () => {
+      for (const listener of clerkListeners) listener({ client: {}, user: { id: "user-2" } });
+    });
+    expect(signOut).toHaveBeenCalledOnce();
+    clerkState.loaded = true;
+    await show(signedIn("user-2", Date.now() + 5 * HOUR));
+    expect(switcher.current?.claim).not.toHaveBeenCalled();
+    expect(readClaimedConnectAccount()).toBeNull();
+    await show(signedOut());
+  });
+
+  it("does not take the account back from a claim answered after the sign-out", async () => {
+    let answer: (claim: AccountClaim) => void = () => {};
+    let ask: () => void = () => {};
+    switcher.current = {
+      claim: vi.fn(() => new Promise<AccountClaim>((resolve) => (answer = resolve))),
+      getState: () => ({ accounts: [] }),
+      onSignOut: (listener) => {
+        ask = listener;
+        return () => {};
+      },
+      signedOut: vi.fn(),
+    };
+    clerkState.user = { id: "user-2" };
+    await show(signedIn("user-2", Date.now() + 5 * HOUR));
+    signOut.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => ask());
+    await act(async () => answer({ status: "ok" }));
+    expect(readClaimedConnectAccount()).toBeNull();
+    await show(signedOut());
   });
 });

@@ -40,4 +40,15 @@ export const accountSwitcherKo: PhraseCatalog = {
   "Could not add an account": "계정을 추가하지 못했습니다",
   "Sign out of {name}": "{name}에서 로그아웃",
   "{count} unread in other accounts": "다른 계정에 읽지 않음 {count}개",
+  "The background service on this computer runs an older Persi that does not know about other accounts. Choose Update at the bottom of the sidebar, then try again.":
+    "이 컴퓨터의 백그라운드 서비스가 다른 계정을 모르는 이전 버전의 Persi로 실행 중입니다. 사이드바 아래쪽의 업데이트를 선택한 뒤 다시 시도하세요.",
+  "The app did not answer in time. This window stays as it is.":
+    "앱이 제때 응답하지 않았습니다. 이 창은 그대로 유지됩니다.",
+  "Other accounts open once the background service is updated: choose Update at the bottom of the sidebar.":
+    "백그라운드 서비스를 업데이트하면 다른 계정이 열립니다. 사이드바 아래쪽의 업데이트를 선택하세요.",
+  "{name} signs out and leaves the account list, and work still running in it stops. Its data stays on this computer: adding the account again brings back its chats, projects and settings.":
+    "{name}은(는) 로그아웃되고 계정 목록에서 빠지며, 그 계정에서 아직 실행 중인 작업은 멈춥니다. 데이터는 이 컴퓨터에 남으며, 계정을 다시 추가하면 채팅, 프로젝트, 설정이 돌아옵니다.",
+  "Set up in the first account on this computer": "이 컴퓨터의 첫 번째 계정에서 설정합니다",
+  "The WSL backend runs in the first account on this computer. Switch to it to change this.":
+    "WSL 백엔드는 이 컴퓨터의 첫 번째 계정에서 실행됩니다. 변경하려면 그 계정으로 전환하세요.",
 };
