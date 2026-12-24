@@ -324,7 +324,7 @@ const ProjectAddToMachineTool = Tool.make("studio_project_add_to_machine", {
 const ProjectLinkAcceptTool = Tool.make("studio_project_link_accept", {
   ...shared,
   description:
-    "Internal, between Persi machines. After studio_project_add_to_machine adds a project here, the machine it came from links that copy to its own project. Agents never call this.",
+    "Internal, between Persi machines. After studio_project_add_to_machine adds a project here, its source machine links the copy to its project. Agents never call this.",
   parameters: ProjectLinkAcceptInput,
   success: ProjectLinkAcceptResult,
   dependencies: [...shared.dependencies, ProjectLink.ProjectLink],
@@ -332,7 +332,7 @@ const ProjectLinkAcceptTool = Tool.make("studio_project_link_accept", {
 const FolderCopyReceiveTool = Tool.make("studio_folder_copy_receive", {
   ...shared,
   description:
-    "Internal, between Persi machines. When studio_project_add_to_machine copies a project folder here, the machine it comes from runs this machine's side of the copy, one step per call, and links the copy to its project. Agents never call this.",
+    "Internal, between Persi machines. When studio_project_add_to_machine copies a project folder here, its source machine runs this side of the copy, one step per call, and links the copy to its project. Agents never call this.",
   parameters: AgentCopyReceiveInput,
   success: AgentCopyReceiveResult,
   dependencies: [
