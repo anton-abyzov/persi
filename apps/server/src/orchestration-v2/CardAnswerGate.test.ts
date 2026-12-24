@@ -452,6 +452,31 @@ describe("a Codex MCP tool approval asked as a question (2026 finding 3)", () =>
     assert.isTrue(cardAnswerAllowed(early, { answers: { x: "Cancel" } }, agent));
   });
 
+  it("takes an MCP server install from the person only; anyone may skip it", () => {
+    // `codex-rs/core/src/mcp_skill_dependencies.rs:37-39,278-330`: "Install"
+    // writes the servers into the user's global config.
+    const install = codexQuestion("skill_mcp_dependency_install");
+    assert.equal(acceptRuleOf(install), "person");
+    const id = "skill_mcp_dependency_install";
+    assert.isTrue(cardAnswerAllowed(install, { answers: { [id]: "Install" } }, person));
+    for (const answeredBy of [system, fleetWindow, agent, undefined])
+      assert.isFalse(cardAnswerAllowed(install, { answers: { [id]: "Install" } }, answeredBy));
+    for (const answeredBy of everyone) {
+      assert.isTrue(
+        cardAnswerAllowed(install, { answers: { [id]: "Continue anyway" } }, answeredBy),
+      );
+      assert.isTrue(cardAnswerAllowed(install, { answers: {} }, answeredBy));
+    }
+    // "Continue anyway" is a skip only on the install question.
+    assert.isFalse(
+      cardAnswerAllowed(
+        toolApproval,
+        { answers: { "mcp_tool_call_approval_call-1": "Continue anyway" } },
+        agent,
+      ),
+    );
+  });
+
   it("leaves an ordinary Codex question to anyone, as before", () => {
     const plain = codexQuestion("q1");
     assert.equal(acceptRuleOf(plain), "anyone");

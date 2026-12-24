@@ -27,7 +27,11 @@ describe("a Codex MCP tool approval asked as a question", () => {
   });
 
   it("is person-only when read from its questions, for both Codex question ids", () => {
-    for (const id of ["mcp_tool_call_approval_call-1", "codex-mcp-conversation-grant-7f3a"])
+    for (const id of [
+      "mcp_tool_call_approval_call-1",
+      "codex-mcp-conversation-grant-7f3a",
+      "skill_mcp_dependency_install",
+    ])
       expect(Provenance.isPersonOnlyPendingQuestion("codex-question-1", [question(id)])).toBe(true);
   });
 

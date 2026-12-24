@@ -227,11 +227,16 @@ export const isSecretRequestCard = (requestId: string): boolean =>
 
 /**
  * The question ids Codex 0.180.0 gives an MCP tool-call approval it asks as a
- * question (`codex-rs/core/src/mcp_tool_call.rs:2124-2128`). The tool runs on
- * any answer but `Cancel`, so only the person may accept one (2026).
+ * question (`codex-rs/core/src/mcp_tool_call.rs:2124-2128`), and its question
+ * to install a skill's MCP servers into the user's global config
+ * (`mcp_skill_dependencies.rs:37,278-330`). Only the person may accept one (2026).
  */
 const CODEX_TOOL_APPROVAL_QUESTION_ID =
-  /^(?:mcp_tool_call_approval_|codex-mcp-conversation-grant-)/u;
+  /^(?:mcp_tool_call_approval_|codex-mcp-conversation-grant-|skill_mcp_dependency_install$)/u;
+
+/** Codex's skip label on its MCP server install question (`mcp_skill_dependencies.rs:39`). */
+export const CODEX_MCP_INSTALL_QUESTION_ID = "skill_mcp_dependency_install";
+export const CODEX_MCP_INSTALL_SKIP = "Continue anyway";
 
 /** Whether a question id is one Codex gives an MCP tool-call approval. */
 export const isCodexToolApprovalQuestionId = (questionId: string): boolean =>

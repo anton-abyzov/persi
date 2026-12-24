@@ -15,6 +15,8 @@
  * Kept free of orchestration imports: `CardAnswerGate` calls it.
  */
 import {
+  CODEX_MCP_INSTALL_QUESTION_ID,
+  CODEX_MCP_INSTALL_SKIP,
   isCodexToolApprovalQuestionId,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
@@ -48,14 +50,20 @@ export function isCodexToolApprovalCard(card: QuestionCard): boolean {
   return item === undefined && card.request.nativeRequestRef?.driver === CODEX_DRIVER;
 }
 
+/** Whether one answer value declines: `Cancel`, or the install question's skip. */
+const declines = (questionId: string, value: unknown) =>
+  value === CODEX_TOOL_APPROVAL_CANCEL ||
+  (questionId === CODEX_MCP_INSTALL_QUESTION_ID && value === CODEX_MCP_INSTALL_SKIP);
+
 /**
- * Whether answers to such a card accept it: any answer other than `Cancel`,
- * since Codex aborts on `Cancel` or on no answer. A decision other than
- * decline or cancel is an accept too, as on the app's own person-only cards.
+ * Whether answers to such a card accept it: any answer other than `Cancel`
+ * (or the install question's "Continue anyway"), since Codex aborts on those
+ * or on no answer. A decision other than decline or cancel is an accept too,
+ * as on the app's own person-only cards.
  */
 export const codexToolApprovalAnswersAccept = (
   answers: Readonly<Record<string, unknown>> | undefined,
 ): boolean =>
-  Object.values(answers ?? {})
-    .flatMap((value) => (Array.isArray(value) ? value : [value]))
-    .some((value) => value !== CODEX_TOOL_APPROVAL_CANCEL);
+  Object.entries(answers ?? {}).some(([questionId, value]) =>
+    (Array.isArray(value) ? value : [value]).some((one) => !declines(questionId, one)),
+  );
