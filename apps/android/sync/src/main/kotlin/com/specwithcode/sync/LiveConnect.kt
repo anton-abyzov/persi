@@ -186,7 +186,13 @@ suspend fun LiveEngine.refreshConnect(throwing: Boolean = false) {
  */
 internal suspend fun LiveEngine.connectFinishEndedSession() {
     val runtime = connect ?: return
-    if (runtime.push.signingOut || (runtime.push.userId == null && runtime.subjects.read() == null)) return
+    // One step under the lock, so two refreshes that both see the session end sign out once.
+    val claimed = runtime.push.applyLock.withLock {
+        if (runtime.push.signingOut || (runtime.push.userId == null && runtime.subjects.read() == null)) return@withLock false
+        runtime.push.signingOut = true
+        true
+    }
+    if (!claimed) return
     syncLog.log(Level.INFO, "The Connect session ended; signing out")
     connectSignOut()
 }
