@@ -1,4 +1,10 @@
 import { Schema } from "effect";
+import {
+  awayLiveFields,
+  ScreenShareAwayReadiness,
+  ScreenShareControlWhy,
+} from "./screenShareAway.ts";
+export * from "./screenShareAway.ts";
 
 /**
  * Screen sharing (1490): the owner sees the screen of another of their
@@ -724,6 +730,7 @@ export const ScreenShareControlState = Schema.Union([
   Schema.Struct({
     mode: Schema.Literal("viewing"),
     reason: Schema.optionalKey(ScreenShareControlReason),
+    why: Schema.optionalKey(ScreenShareControlWhy),
   }),
 ]);
 export type ScreenShareControlState = typeof ScreenShareControlState.Type;
@@ -961,6 +968,7 @@ export const ScreenShareSessionState = Schema.Union([
   Schema.Struct({ phase: Schema.Literal("needs_code"), triesLeft: Schema.Int }),
   Schema.Struct({
     phase: Schema.Literal("live"),
+    ...awayLiveFields,
     displays: Schema.Array(ScreenShareDisplay),
     displayId: Schema.String,
     /** Epoch milliseconds at which the machine will end the session. */
@@ -1249,6 +1257,7 @@ export const ScreenShareUnlockGrant = Schema.Struct({
 export type ScreenShareUnlockGrant = typeof ScreenShareUnlockGrant.Type;
 
 export const ScreenShareLocalState = Schema.Struct({
+  away: Schema.optionalKey(ScreenShareAwayReadiness),
   supported: Schema.Boolean,
   enabled: Schema.Boolean,
   link: ScreenShareHostLink,
