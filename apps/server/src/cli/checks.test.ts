@@ -37,6 +37,9 @@ const THREAD_ENV = "SPECWEAVE_STUDIO_THREAD_ID";
 const runCli = (root: string, args: ReadonlyArray<string>, env: Record<string, string> = {}) => {
   const set: Record<string, string> = {
     [HEAVY_CHECK_DIR_ENV]: NodePath.join(root, "locks"),
+    // Keep receipts in the test's own folder: a run from a clean checkout would
+    // otherwise record its fake command in the machine's real receipt for HEAD.
+    [CHECKS_RECEIPT_DIR_ENV]: NodePath.join(root, "receipts"),
     [THREAD_ENV]: "thread-under-test",
     ...env,
   };
