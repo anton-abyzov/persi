@@ -107,10 +107,11 @@ or MCP bridge spawned before a restart keeps its tools after it:
   not be stored at all is retried in the background until a write lands. Deleting `mcp-credential-key` and `mcp-credentials` while the
   server is stopped revokes every agent credential on the install.
 - A session that is released, expires or settles drops its record and leaves
-  its credential file. After activation and then hourly the registry removes
-  every `mcp-session-*` file that no record names and that was last written
-  longer ago than the liveness window, 250 at a time with a second between
-  batches. The server never reads these files, so this changes no access: the
+  its credential file. A minute after activation and then hourly the registry
+  removes every `mcp-session-*` file that no record names and that was last
+  written longer ago than the liveness window, one file every 100 ms so a
+  protected-path scan of the folder still completes. The server never reads
+  these files, so this changes no access: the
   thread's next session writes the file again with the same token.
 
 A thread can hold several provider sessions at once: a limit switch, a

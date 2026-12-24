@@ -212,13 +212,17 @@ const TOKEN_DERIVATION_LABEL = "specwithcode-mcp-credential/v1";
 /** Exactly the names `credentialFileSecretName` makes, as files: never the key or the state. */
 const CREDENTIAL_FILE_NAME = /^mcp-session-[0-9a-f]{32}\.bin$/;
 const CREDENTIAL_FILE_SUFFIX = ".bin";
-const SWEEP_BATCH_SIZE = 250;
 /**
  * Every removal changes the folder, and a protected-path scan that sees the
- * folder change twice in a row refuses the read it guards. A second between
- * batches lets scans finish.
+ * folder change during both of its back-to-back attempts refuses the read it
+ * guards. One removal at a time, spaced wider than a scan of a large folder
+ * takes, can spoil one attempt but not the retry. A backlog of thousands of
+ * files then drains over minutes, which costs nothing.
  */
-const SWEEP_BATCH_PAUSE = Duration.seconds(1);
+const SWEEP_BATCH_SIZE = 1;
+const SWEEP_BATCH_PAUSE = Duration.millis(100);
+/** Leaves the first minute after activation, when clients reconnect and read, undisturbed. */
+const SWEEP_START_DELAY = Duration.minutes(1);
 const SWEEP_INTERVAL = Duration.hours(1);
 
 const PersistedRecord = Schema.Struct({
@@ -842,14 +846,24 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     Effect.fn("McpSessionRegistry.sweepOrphanCredentialFiles")(function* (options) {
       const directory = secretStore?.directory;
       if (secretStore === undefined || directory === undefined) return emptySweep;
-      const batchSize = Math.max(1, Math.floor(options?.batchSize ?? SWEEP_BATCH_SIZE));
+      const batchSize = Math.max(1, Math.floor(options?.batchSize ?? 250));
       const batchPause = options?.batchPause ?? Duration.zero;
-      const names = yield* Effect.promise(() =>
+      const listed = yield* Effect.promise(() =>
         NodeFSP.readdir(directory).then(
           (entries) => entries.filter((name) => CREDENTIAL_FILE_NAME.test(name)),
-          () => [] as Array<string>,
+          (cause: unknown) => ({ cause }),
         ),
       );
+      if (!Array.isArray(listed)) {
+        // A folder that does not exist yet holds nothing to remove.
+        if ((listed.cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+          yield* Effect.logWarning("Could not list the MCP credential files.", {
+            cause: listed.cause,
+          });
+        }
+        return emptySweep;
+      }
+      const names = listed;
       // The file's mtime is its last issue, not its session's last sign of
       // life, so age alone never decides: a live record keeps its file. Age
       // guards the files of another server process over the same folder (the
@@ -976,6 +990,9 @@ const make = makeActive();
  * server this one replaces may still issue credentials into the same folder.
  */
 const sweepCredentialFilesForever = (registry: McpSessionRegistryShape) =>
+  Effect.sleep(SWEEP_START_DELAY).pipe(Effect.andThen(sweepCredentialFilesHourly(registry)));
+
+const sweepCredentialFilesHourly = (registry: McpSessionRegistryShape) =>
   Effect.forever(
     registry
       .sweepOrphanCredentialFiles({ batchSize: SWEEP_BATCH_SIZE, batchPause: SWEEP_BATCH_PAUSE })
