@@ -132,7 +132,8 @@ fun RecordedMemoSheet(
     // Leaving the app (Home, another app, the screen off) stops the recorder and lets the
     // microphone go; what was recorded so far waits for review, as when the iPhone's recording
     // stops by itself. Android gives an app in the background only silence anyway.
-    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { finishRecording() }
+    // Talk started from anywhere (a launcher shortcut over this sheet) stops the recording the same way first.
+    com.specwithcode.android.app.voice.StopsWithScreenAndTalk { finishRecording() }
 
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) record() else flow.failed(RecordedMemo.MICROPHONE_DENIED)

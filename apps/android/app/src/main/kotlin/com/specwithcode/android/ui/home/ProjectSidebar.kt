@@ -641,6 +641,8 @@ internal fun rememberFinder(content: suspend (String) -> List<ThreadContentMatch
     val context = LocalContext.current.applicationContext
     val finder = remember(scope) { Finder(FinderSearch(scope, content), SpeechDictation(scope) { AndroidSpeechEngine(context) }) }
     DisposableEffect(finder) { onDispose { finder.close() } }
+    // The mic restarts itself while it listens: leaving the app or starting Talk stops it.
+    com.specwithcode.android.app.voice.StopsWithScreenAndTalk { finder.dictation.stop() }
     return finder
 }
 
