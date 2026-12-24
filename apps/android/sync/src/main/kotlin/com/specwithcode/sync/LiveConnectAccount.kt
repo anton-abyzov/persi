@@ -45,7 +45,9 @@ suspend fun LiveEngine.connectPhonesOnAccount(): List<ConnectPhone> {
 suspend fun LiveEngine.connectRemovePhoneFromAccount(phoneId: String) {
     val runtime = connect ?: return
     val result = try {
-        withContext(Dispatchers.IO) { runtime.relay.removePhone(phoneId) }
+        // Once asked, the relay may remove this phone: wait for its answer even if the screen
+        // that asked goes away, so a removal it made is finished here too.
+        withContext(Dispatchers.IO + NonCancellable) { runtime.relay.removePhone(phoneId) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

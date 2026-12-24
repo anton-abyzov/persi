@@ -56,6 +56,8 @@ class ConnectEngineTest {
     @Volatile private var ticket: () -> MockResponse = { json("""{"ticket":"tk.sig","expiresAt":"2099-01-01T00:00:00.000Z"}""") }
     @Volatile private var phones = """{"phones":[]}"""
     @Volatile private var removal = """{"removed":true,"current":false}"""
+    /** How long the relay holds its answer to a phone removal. */
+    @Volatile private var removalDelayMillis = 0L
     private val deletionFailures = AtomicInteger(0)
     @Volatile private var deletionStatus = 200
     @Volatile private var devicesList = """{"health":"ok","canApprove":true,"pending":[{"id":"r1","label":"iPad","shortId":"7KQ2"}]}"""
@@ -96,7 +98,7 @@ class ConnectEngineTest {
                     path == "/v1/mobile/devices" -> json("{}", registerStatus)
                     path.startsWith("/v1/mobile/devices/") -> json("{}")
                     path == "/v1/client/phones" -> json(phones)
-                    path.startsWith("/v1/client/phones/") -> json(removal)
+                    path.startsWith("/v1/client/phones/") -> json(removal).setBodyDelay(removalDelayMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
                     path == "/v1/client/account" -> if (deletionFailures.getAndDecrement() > 0) {
                         json("""{"code":"internal","reason":"upstream_unavailable"}""", 500)
                     } else if (deletionStatus != 200) {
@@ -395,6 +397,8 @@ class ConnectEngineTest {
     @Test
     fun removingThisPhoneFinishesSigningOutEvenIfTheScreenGoesAway() = runBlocking {
         removal = """{"removed":true,"current":true}"""
+        // The screen goes away while the relay's answer is still on its way.
+        removalDelayMillis = 500
         val (live, _) = start()
         eventually { registrations().firstOrNull() }
         // The card's scope is cancelled while the local sign-out runs.
