@@ -23,6 +23,8 @@ func actionChord(_ name: String) -> [String]? {
   case "next_window": return ["MetaLeft", "Backquote"]
   case "previous_window": return ["MetaLeft", "ShiftLeft", "Backquote"]
   case "app_windows": return ["ControlLeft", "ArrowDown"]  // Mission Control's "Application windows"
+  case "space_left": return ["ControlLeft", "ArrowLeft"]
+  case "space_right": return ["ControlLeft", "ArrowRight"]
   default: return nil
   }
 }
@@ -40,7 +42,7 @@ func actionApps(_ name: String) -> [String]? {
 let actionNames: Set<String> = [
   "show_dock", "mission_control", "app_grid", "spotlight", "show_desktop", "previous_app",
   "force_quit", "lock", "screenshot", "menu_bar", "send_escape_combo", "release_keys", "apps",
-  "activate", "next_window", "previous_window", "app_windows",
+  "activate", "next_window", "previous_window", "app_windows", "space_left", "space_right",
 ]
 
 /// A mouse pressed against the bottom edge keeps reporting downward motion. Maintain one

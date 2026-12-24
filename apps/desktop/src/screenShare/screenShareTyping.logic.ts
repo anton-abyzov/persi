@@ -38,6 +38,7 @@ const MAC_FEATURES: ReadonlyArray<string> = [
   SCREEN_SHARE_FEATURES.heldKeys,
   SCREEN_SHARE_FEATURES.fn,
   SCREEN_SHARE_FEATURES.windowKeys,
+  SCREEN_SHARE_FEATURES.spaceKeys,
 ];
 
 /** A record's `typing`, or undefined when it has none, or null when it is not what a viewer sends. */

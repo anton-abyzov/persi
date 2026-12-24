@@ -272,6 +272,8 @@ export const SCREEN_SHARE_FEATURES = {
    * it does not know without a reply, so a viewer offers and sends these only to one that names this.
    */
   windowKeys: "window_keys",
+  /** The Mac can move one Space left or right with its default shortcuts. */
+  spaceKeys: "space_keys",
   /**
    * 1958: this viewer may work this Mac's own lock screen. The machine reads the
    * viewport's `lockScreen` opt-in, sends `lockScreen` in its live state while
@@ -619,6 +621,8 @@ export const SCREEN_SHARE_ACTION_NAMES = [
   "next_window",
   "previous_window",
   "app_windows",
+  "space_left",
+  "space_right",
 ] as const;
 /** 1975: the front app's windows. A viewer sends these only to a machine that names `window_keys`. */
 export const SCREEN_SHARE_WINDOW_ACTION_NAMES: ReadonlyArray<string> = [

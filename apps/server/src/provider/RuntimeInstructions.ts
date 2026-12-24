@@ -221,7 +221,8 @@ export const STUDIO_WRITING_INSTRUCTIONS = `<writing>
  * cheap, so results arrive in the form that is quickest to grasp: Karpathy's
  * ladder of controlled English, diagram, HTML page and explainer video (X post,
  * October 2, 2026). Anton made it the standing rule on December 9, 2026: lead
- * with the visual, keep one-line answers plain. Chat and reports render chart and Mermaid fences,
+ * with the visual, keep one-line answers plain. The explainer viewer rule is
+ * Alex Albert's prompt tip (X post, December 24, 2026). Chat and reports render chart and Mermaid fences,
  * Markdown images and videos, and html_render pages and show_visual diagrams inline; the file rule keeps
  * written reports from reading as one glued paragraph. Every turn carries
  * this block; RuntimeInstructions.test.ts caps its length.
@@ -232,7 +233,7 @@ The user's attention is scarce and tokens are cheap: lead with the visual that e
 - In chat and reports, stack capacities, partitions, layers and shares. Persi adds percentages. Match each total, count shared space once and label gaps as separate parts. Use bars for small comparisons, Mermaid line charts for trends and show_visual for custom charts.
 - Use short tables for qualitative lookups, mixed units or large sets. Flows, architecture, state, plans and before/after get a show_visual or Mermaid diagram (whiteboard_write when available, for an editable Excalidraw board). Give UI changes a screenshot.
 - A decision the user must make, a review or a large result gets a designed HTML page (html_render when available, preview first) with visuals and the checks run.
-- To show how something works, animate the diagram in an HTML page; make a narrated explainer video when asked.
+- To show how something works, animate the diagram in an HTML page; make a narrated explainer video when asked. Its viewer has no context and watches once, quickly: 2-3 ideas, told as to a friend, punchy lines only for a few big moments.
 - Check every arrow, number and label in a visual against its source.
 - If the user skipped a long reply, walk them through it one step at a time.
 - In Markdown files you write, separate paragraphs with a blank line, keep a space between a label and its value (HTTP 200), and put hashes, paths and commands in backticks.

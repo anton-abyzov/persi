@@ -243,6 +243,9 @@ describe("buildRuntimeInstructions", () => {
     expect(presentation).toContain("animate the diagram in an HTML page");
     expect(presentation).toContain("narrated explainer video when asked");
     expect(presentation).toContain(
+      "Its viewer has no context and watches once, quickly: 2-3 ideas, told as to a friend, punchy lines only for a few big moments.",
+    );
+    expect(presentation).toContain(
       "Check every arrow, number and label in a visual against its source.",
     );
     expect(presentation).toContain("walk them through it one step at a time");
@@ -252,7 +255,8 @@ describe("buildRuntimeInstructions", () => {
     expect(presentation).toContain("put hashes, paths and commands in backticks");
     // About 290 tokens on every turn: visual-first added about 60 (1753, December 9, 2026).
     // Default chart selection for quantitative results (1868, December 14, 2026).
-    expect(presentation.length).toBeLessThanOrEqual(1_420);
+    // The explainer viewer rule added about 35 tokens (December 24, 2026).
+    expect(presentation.length).toBeLessThanOrEqual(1_550);
   });
 
   it("gives every response style a portable chart example and keeps tool guidance consistent", () => {
@@ -311,13 +315,14 @@ describe("buildRuntimeInstructions", () => {
     // The cloud-resources rule added about 125 tokens (1679, December 6, 2026): 5,335.
     // Visual-first presentation and controlled-English writing added about 75 (1753, December 9, 2026): 5,625.
     // Chart selection and a complete portable fence example (1868, December 14, 2026) add ~110 tokens.
+    // The explainer viewer rule added about 35 (December 24, 2026): 6,184.
     for (const responseStyle of ["concise", "detailed"] as const) {
       const instructions = buildRuntimeInstructions({
         harness: "Claude Code",
         model: "claude-opus-5-5",
         responseStyle,
       });
-      expect(instructions.length).toBeLessThanOrEqual(6_090);
+      expect(instructions.length).toBeLessThanOrEqual(6_220);
     }
   });
 

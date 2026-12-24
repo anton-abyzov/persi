@@ -340,6 +340,8 @@ export const ACTION_CHORD_KEYS: Readonly<Record<string, ReadonlyArray<string>>> 
   next_window: ["MetaLeft", "Backquote"],
   previous_window: ["MetaLeft", "ShiftLeft", "Backquote"],
   app_windows: ["ControlLeft", "ArrowDown"],
+  space_left: ["ControlLeft", "ArrowLeft"],
+  space_right: ["ControlLeft", "ArrowRight"],
 };
 
 /** The key a `text` event is posted on: the helper posts its characters on virtual key 0 (`postText`). */

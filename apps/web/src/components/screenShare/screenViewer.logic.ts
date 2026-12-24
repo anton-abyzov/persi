@@ -461,15 +461,19 @@ export const screenViewerCanAct = (model: ScreenViewerModel): boolean =>
   model.control.mode === "controlling" &&
   model.phase.features.includes(SCREEN_SHARE_FEATURES.actions);
 
-/**
- * 1975: whether this view may send this action now. A window action goes only to a machine that
- * names `window_keys`: an older one drops it without a reply, so nothing would be seen to happen.
- */
-export const screenViewerCanSendAction = (model: ScreenViewerModel, name: string): boolean =>
-  screenViewerCanAct(model) &&
-  model.phase.kind === "live" &&
-  (!SCREEN_SHARE_WINDOW_ACTION_NAMES.includes(name) ||
-    model.phase.features.includes(SCREEN_SHARE_FEATURES.windowKeys));
+/** The same capability check drives the bar, the menu and the final send. */
+export const screenViewerCanSendAction = (model: ScreenViewerModel, name: string): boolean => {
+  if (!screenViewerCanAct(model) || model.phase.kind !== "live") return false;
+  if (name === "space_left" || name === "space_right")
+    return (
+      model.control.blocked !== "locked" &&
+      model.phase.features.includes(SCREEN_SHARE_FEATURES.spaceKeys)
+    );
+  return (
+    !SCREEN_SHARE_WINDOW_ACTION_NAMES.includes(name) ||
+    model.phase.features.includes(SCREEN_SHARE_FEATURES.windowKeys)
+  );
+};
 
 const actionSend = (action: ScreenShareAction): ScreenViewerEffect => ({
   t: "send",
@@ -1363,6 +1367,8 @@ export const SCREEN_VIEWER_KEY_MENU = [
   { name: "next_window", label: "Next window (Command+`)" },
   { name: "previous_window", label: "Previous window (Command+Shift+`)" },
   { name: "app_windows", label: "App windows (Control+Down Arrow)" },
+  { name: "space_left", label: "Space to the left (Control+Left Arrow)" },
+  { name: "space_right", label: "Space to the right (Control+Right Arrow)" },
   { name: "force_quit", label: "Force Quit (Command+Option+Escape)" },
   { name: "screenshot", label: "Screenshot (Command+Shift+5)" },
   { name: "menu_bar", label: "Menu bar (Control+F2)" },
@@ -1378,10 +1384,7 @@ export const screenViewerKeyItems = (
   readonly buttons: ReadonlyArray<(typeof SCREEN_VIEWER_KEY_BUTTONS)[number]>;
   readonly menu: ReadonlyArray<(typeof SCREEN_VIEWER_KEY_MENU)[number]>;
 } => {
-  const windows =
-    model.phase.kind === "live" && model.phase.features.includes(SCREEN_SHARE_FEATURES.windowKeys);
-  const offered = (item: { readonly name: string }) =>
-    windows || !SCREEN_SHARE_WINDOW_ACTION_NAMES.includes(item.name);
+  const offered = (item: { readonly name: string }) => screenViewerCanSendAction(model, item.name);
   return {
     buttons: SCREEN_VIEWER_KEY_BUTTONS.filter(offered),
     menu: SCREEN_VIEWER_KEY_MENU.filter(offered),

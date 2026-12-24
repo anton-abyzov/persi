@@ -456,6 +456,13 @@ struct GateTests {
       actionChord("previous_window") == ["MetaLeft", "ShiftLeft", "Backquote"],
       "previous window by Cmd-Shift-`")
     expect(actionChord("app_windows") == ["ControlLeft", "ArrowDown"], "the app's windows by Ctrl-Down")
+    for (name, arrow) in [("space_left", "ArrowLeft"), ("space_right", "ArrowRight")] {
+      expect(actionChord(name) == ["ControlLeft", arrow], "move one Space with Control and the arrow")
+      let space = chordPlan(actionChord(name) ?? [], held: ["ControlLeft"])
+      expect(space.last?.downFlags == modifierBits["ControlLeft"], "post the arrow under Control")
+      expect(chordReleases(space, pressed: 2).map(\.code) == [arrow], "leave held Control down")
+      expect(!actionAllowed(name, stale: false, block: { _ in "lock_screen" }), "never switch at login")
+    }
     let windowPlan = chordPlan(["MetaLeft", "ShiftLeft", "Backquote"], held: [])
     expect(
       windowPlan.last?.downFlags == modifierBits["MetaLeft"]! | modifierBits["ShiftLeft"]!,
