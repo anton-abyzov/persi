@@ -1,9 +1,12 @@
 package com.specwithcode.android
 
 import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.core.app.NotificationManagerCompat
 import androidx.test.core.app.ApplicationProvider
@@ -40,7 +43,39 @@ class AgentAlertShadeTest {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
+        settleEarlierCancels()
         NotificationManagerCompat.from(context).cancelAll()
+    }
+
+    /**
+     * The orchestrator clears the app's data before each test (`clearPackageData`). Clearing
+     * force-stops the app, and the system's `ACTION_PACKAGE_RESTARTED` broadcast then makes the
+     * notification service cancel every notification of the app. On a freshly booted emulator
+     * that broadcast can reach the service seconds into the test and empty the shade mid-test.
+     *
+     * So first wait until every broadcast queued before the test has been dispatched. The
+     * service receives that broadcast and handles posts on the same thread, and the cancel it
+     * schedules runs before a post made after the broadcast was dispatched; once such a post
+     * shows, no cancel from before the test is still pending.
+     */
+    private fun settleEarlierCancels() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val command = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) "am wait-for-broadcast-barrier" else "am wait-for-broadcast-idle"
+        // Reading the output to its end waits for the command to finish.
+        automation.executeShellCommand(command).use { pipe ->
+            ParcelFileDescriptor.AutoCloseInputStream(pipe).use { it.readBytes() }
+        }
+        manager.createNotificationChannel(NotificationChannel(SETTLE_CHANNEL, "Test settle", NotificationManager.IMPORTANCE_MIN))
+        val marker = Notification.Builder(context, SETTLE_CHANNEL).setSmallIcon(R.drawable.ic_stat_notification).setContentTitle("settle").build()
+        val deadline = SystemClock.uptimeMillis() + 30_000
+        // A cancel still pending can take the marker too; post it again until one shows.
+        while (manager.activeNotifications.none { it.tag == SETTLE_TAG }) {
+            if (SystemClock.uptimeMillis() > deadline) throw AssertionError("The shade never showed a test post")
+            manager.notify(SETTLE_TAG, 0, marker)
+            val shown = SystemClock.uptimeMillis() + 2_000
+            while (SystemClock.uptimeMillis() < shown && manager.activeNotifications.none { it.tag == SETTLE_TAG }) SystemClock.sleep(20)
+        }
+        manager.cancel(SETTLE_TAG, 0)
     }
 
     @After fun tidy() = NotificationManagerCompat.from(context).cancelAll()
@@ -73,6 +108,11 @@ class AgentAlertShadeTest {
             if (SystemClock.uptimeMillis() > deadline) throw AssertionError("Timed out waiting for $what; shade: ${alerts().map { "${it.tag}/${it.id}" }}")
             SystemClock.sleep(50)
         }
+    }
+
+    private companion object {
+        const val SETTLE_CHANNEL = "test-settle"
+        const val SETTLE_TAG = "test-settle"
     }
 
     @Test fun aThreadKeepsOneAlertAndClearingItRemovesOnlyThatThread() {
