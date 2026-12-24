@@ -52,10 +52,13 @@ interface VoiceMemoRecorder {
 }
 
 /**
- * Ends a memo recording without blocking the main thread (review round 2, R9): the recorder is
- * let go at once, and stopping it and reading the file run on [io] before [select] gets the bytes.
+ * Ends a memo recording without blocking the main thread: the recorder is let go at once, and
+ * stopping it and reading the file run on [io] before [select] gets the bytes. The stop runs
+ * outside the sheet's [scope], so a sheet disposed in the same message (a rotation, a theme
+ * change) still stops and releases the recorder and deletes its file; only [select] is skipped.
  */
 object MemoStop {
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     fun finish(
         recorder: VoiceMemoRecorder,
         scope: kotlinx.coroutines.CoroutineScope,
@@ -63,7 +66,12 @@ object MemoStop {
         select: (ByteArray?) -> Unit,
     ) {
         val rest = recorder.stopLater()
-        scope.launch { select(withContext(io) { rest() }) }
+        // Atomic: the coroutine starts even when the scope was cancelled before it was
+        // dispatched, and the stop itself cannot be cancelled; a cancelled scope skips [select].
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
+            val bytes = withContext(kotlinx.coroutines.NonCancellable + io) { runCatching { rest() }.getOrNull() }
+            select(bytes)
+        }
     }
 }
 

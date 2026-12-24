@@ -61,6 +61,27 @@ class MemoStopTest {
         io.close()
     }
 
+    /**
+     * A rotation or theme change stops the recording and disposes the sheet in one main-thread
+     * message, so the sheet's scope is cancelled before anything it launched starts. The recorder
+     * must still be stopped, released and its file deleted.
+     */
+    @Test fun aMemoStopsTheRecorderEvenWhenTheSheetGoesAwayFirst() {
+        val recorder = SlowRecorder()
+        val io = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        val gone = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job().apply { cancel() })
+        var selected = false
+        MemoStop.finish(recorder, gone, io) { selected = true }
+        var waited = 0
+        while (recorder.slowOn == null && waited < 2_000) {
+            Thread.sleep(5)
+            waited += 5
+        }
+        assertNotNull(recorder.slowOn, "the recorder was never stopped after the sheet went away")
+        assertFalse(selected, "a closed sheet was handed the recording")
+        io.close()
+    }
+
     @Test fun liveAudioReleasesRunOffTheCallingThreadInOrder() {
         val caller = Thread.currentThread()
         val order = mutableListOf<Int>()
