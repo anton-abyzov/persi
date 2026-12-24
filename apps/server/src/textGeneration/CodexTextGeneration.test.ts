@@ -1,3 +1,4 @@
+import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -895,7 +896,6 @@ it.layer(layerCodexTextGenerationTest)(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const pause = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)));
         let observedAt = "";
         const { runs } = yield* runNativeRouteDraft({
           userConfig: false,
@@ -908,10 +908,14 @@ it.layer(layerCodexTextGenerationTest)(
               const target = path.join(root, "azure.toml");
               yield* fs.writeFileString(target, 'model_provider = "azure"\n');
               yield* fs.utimes(target, CONFIG_WRITTEN_AT, CONFIG_WRITTEN_AT);
-              yield* pause;
-              observedAt = new Date().toISOString();
-              yield* pause;
-              yield* fs.symlink(target, path.join(codexHome, "config.toml"));
+              // The reading comes after every time the target carries; the link is newer than the reading.
+              const written = yield* Effect.promise(() => NodeFS.promises.lstat(target));
+              const readAt = Math.ceil(Math.max(written.mtimeMs, written.ctimeMs)) + 1;
+              observedAt = new Date(readAt).toISOString();
+              const link = path.join(codexHome, "config.toml");
+              yield* fs.symlink(target, link);
+              const later = new Date(readAt + 60_000);
+              yield* Effect.promise(() => NodeFS.promises.lutimes(link, later, later));
             }).pipe(Effect.orDie),
         });
         expect(runs).toHaveLength(1);
