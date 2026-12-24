@@ -110,7 +110,9 @@ object AgentAlerts {
     @Synchronized
     fun clear(context: Context, thread: ThreadRef) {
         val entries = entries(context)
-        remove(context, entries, DeliveredNotifications.clear(thread, AlertShade.notices(entries)))
+        val gone = remove(context, entries, DeliveredNotifications.clear(thread, AlertShade.notices(entries)))
+        // The newest alert carried what the others did not; the ones left take the count over.
+        if (gone.isNotEmpty()) renumber(context, gone = gone)
     }
 
     /**
