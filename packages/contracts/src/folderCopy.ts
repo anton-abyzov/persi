@@ -247,6 +247,11 @@ export const FolderCopyOffer = Schema.Struct({
   title: bounded(1000),
   mode: FolderCopyMode,
   status: FolderCopySourceStatus,
+  /**
+   * The source project does not trust its checkout's agent settings, so the copy
+   * registers untrusted too. Sent only when true; older sources never send it.
+   */
+  untrustedCheckout: Schema.optional(Schema.Boolean),
 });
 export type FolderCopyOffer = typeof FolderCopyOffer.Type;
 
@@ -382,6 +387,8 @@ export const FolderCopyStartInput = Schema.Struct({
    * Older destinations ignore it.
    */
   purpose: Schema.optional(Schema.Literals(["add-to-machine", "review"])),
+  /** The offer's mark: a new project for the copy starts untrusted. Older destinations ignore it. */
+  untrustedCheckout: Schema.optional(Schema.Boolean),
 });
 export type FolderCopyStartInput = typeof FolderCopyStartInput.Type;
 

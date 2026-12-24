@@ -197,6 +197,35 @@ it.live("names the source by its machine nickname, else its host label", () =>
   }),
 );
 
+it.live("marks the offer of an untrusted checkout, and only that one", () =>
+  Effect.gen(function* () {
+    const offerFor = (trustCheckoutSettings: boolean | undefined) => {
+      const h = makeHarness({ workspaceRoot: sourceFolder(), endpoints: tailnet });
+      const current = h.projects.get(projectId)!;
+      if (trustCheckoutSettings !== undefined)
+        h.projects.set(projectId, {
+          ...current,
+          workspaceSettings: { ...current.workspaceSettings!, trustCheckoutSettings },
+        });
+      return Effect.gen(function* () {
+        const service = yield* MachineHandoff.MachineHandoff;
+        const offered = yield* service.copyOffer({
+          projectId,
+          operationId: id,
+          mode: "copy-only",
+          destinationEnvironmentId: other,
+        });
+        yield* scanned(service); // The source scan must settle before its private store closes.
+        return offered;
+      }).pipe(Effect.provide(h.layer));
+    };
+    expect((yield* offerFor(false)).untrustedCheckout).toBe(true);
+    // Trusted and unset projects offer exactly what they did before.
+    expect("untrustedCheckout" in (yield* offerFor(true))).toBe(false);
+    expect("untrustedCheckout" in (yield* offerFor(undefined))).toBe(false);
+  }),
+);
+
 it.live("offers a moving copy while work runs but defers coordinator transfer", () => {
   const h = makeHarness({ workspaceRoot: sourceFolder(), endpoints: tailnet, busy: true });
   return Effect.gen(function* () {

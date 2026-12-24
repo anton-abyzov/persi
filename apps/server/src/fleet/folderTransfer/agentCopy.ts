@@ -496,6 +496,7 @@ export const runAgentCopy = Effect.fn("fleet.agentCopy.run")(function* (input: {
           mode: "copy-only",
           targetFolder,
           selection: [...AGENT_COPY_SELECTION],
+          ...(offer.untrustedCheckout === true ? { untrustedCheckout: true } : {}),
         },
       },
       60_000,

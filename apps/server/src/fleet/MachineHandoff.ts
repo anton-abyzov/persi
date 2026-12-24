@@ -684,6 +684,7 @@ const make = Effect.gen(function* () {
           sourceConnectUrl,
           sourceMachine,
           title: current.workspaceSettings?.logicalProject?.title ?? current.title,
+          untrustedCheckout: !projectTrustsCheckoutSettings(current.workspaceSettings),
         });
       }),
     );
@@ -766,6 +767,7 @@ const make = Effect.gen(function* () {
             : {}),
           ...(input.selection ? { selection: input.selection } : {}),
           ...(input.purpose ? { purpose: input.purpose } : {}),
+          ...(input.untrustedCheckout === true ? { untrustedCheckout: true as const } : {}),
           ...(input.mode === "copy-and-move" && input.projectId
             ? { projectId: input.projectId }
             : {}),

@@ -97,13 +97,12 @@ describe("checkout trust in the agent options", () => {
       threadId: ThreadId.make("thread-checkout-trust"),
     });
 
-  it("Cursor loads no project layer for an untrusted checkout", () => {
-    assert.deepEqual(cursorOptions(untrusted).local?.settingSources, [
-      "user",
-      "team",
-      "mdm",
-      "plugins",
-    ]);
+  it("Cursor loads no project or plugin layer for an untrusted checkout", () => {
+    // The SDK's "plugins" source also reads <cwd>/.cursor/settings.json and can
+    // install plugins named there, so an untrusted checkout drops it too.
+    const untrustedSources = cursorOptions(untrusted).local?.settingSources;
+    assert.deepEqual(untrustedSources, ["user", "team", "mdm"]);
+    assert.isFalse(untrustedSources?.includes("plugins"));
     assert.deepEqual(cursorOptions({}).local?.settingSources, [
       "project",
       "user",

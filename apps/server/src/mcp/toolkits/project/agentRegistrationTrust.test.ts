@@ -57,3 +57,19 @@ it("leaves a folder with no remote, or no repository, trusted", () => {
   // A folder studio_project_create is to make.
   assert.isFalse(agentRegisteredFolderUntrusted(NodePath.join(plain, "not-yet")));
 });
+
+it("judges a link by the folder it points to", () => {
+  // A link into a clone's subfolder: its own parents hold no .git, its target's do.
+  const links = folder("links");
+  const intoClone = NodePath.join(links, "work-link");
+  NodeFS.symlinkSync(NodePath.join(clone, "packages", "app"), intoClone);
+  assert.isTrue(agentRegisteredFolderUntrusted(intoClone));
+  assert.isTrue(agentRegisteredFolderUntrusted(NodePath.join(intoClone, "src")));
+  // A link to a plain folder or a repository with no remote stays trusted.
+  const toPlain = NodePath.join(links, "plain-link");
+  NodeFS.symlinkSync(plain, toPlain);
+  assert.isFalse(agentRegisteredFolderUntrusted(toPlain));
+  const toLocal = NodePath.join(links, "local-link");
+  NodeFS.symlinkSync(local, toLocal);
+  assert.isFalse(agentRegisteredFolderUntrusted(toLocal));
+});

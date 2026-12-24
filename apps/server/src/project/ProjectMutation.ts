@@ -1,7 +1,8 @@
-import { type ProjectMutation } from "@specweave-studio/contracts";
+import { type ProjectMutation, projectTrustsCheckoutSettings } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { folderInClonedRepository } from "./checkoutRemote.ts";
 import type { ProjectFolderService } from "./ProjectFolderChange.ts";
 import { namesFolderlessProject } from "./ProjectRuntimeRoot.ts";
 import { ProjectFolderChangeError, type ProjectService } from "./ProjectService.ts";
@@ -30,10 +31,12 @@ function sameRoot(left: string, right: string): boolean {
  * Whether this mutation touches a workspace setting only a person may change,
  * so the caller must resolve its temporary agent session before applying it.
  * Must name every field the temporary-session strip below removes: a caller
- * that skips the lookup for one of them skips the strip with it.
+ * that skips the lookup for one of them skips the strip with it. A create or
+ * folder change needs it to judge a cloned folder (checkout trust).
  */
 export const touchesPersonOnlySettings = (mutation: ProjectMutation): boolean =>
   mutation.type === "project.create" ||
+  mutation.type === "project.folder.change" ||
   (mutation.type === "project.update" &&
     mutation.workspaceSettings !== undefined &&
     (mutation.workspaceSettings.origin !== undefined ||
@@ -68,6 +71,13 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
           : { defaultModelSelection: mutation.defaultModelSelection }),
         ...(mutation.scripts === undefined ? {} : { scripts: mutation.scripts }),
         ...(mutation.origin === undefined ? {} : { origin: mutation.origin }),
+        // A clone a temporary agent token registers starts untrusted, as with
+        // studio_project_create; a person's own session decides for itself.
+        ...(temporarySessionId !== undefined &&
+        mutation.workspaceRoot !== null &&
+        folderInClonedRepository(mutation.workspaceRoot)
+          ? { untrustedCheckout: true }
+          : {}),
       });
 
     case "project.update": {
@@ -144,6 +154,21 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
           reason: "folder_missing",
           detail: "Start Persi to change a project's folder.",
         });
+      // A temporary agent token cannot point a trusted project at a clone; only a
+      // person can trust a clone's agent settings.
+      if (temporarySessionId !== undefined && folderInClonedRepository(mutation.workspaceRoot)) {
+        const current = yield* projects.getById(mutation.projectId);
+        if (
+          Option.isNone(current) ||
+          projectTrustsCheckoutSettings(current.value.workspaceSettings)
+        )
+          return yield* new ProjectFolderChangeError({
+            projectId: mutation.projectId,
+            reason: "folder_protected",
+            detail:
+              "A temporary agent session cannot move a trusted project into a cloned folder. Ask the person to move it in Settings > Projects > Project.",
+          });
+      }
       const changed = yield* projects.changeFolder({
         commandId: mutation.commandId,
         projectId: mutation.projectId,

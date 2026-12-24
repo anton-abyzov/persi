@@ -137,6 +137,8 @@ export interface DestinationRecord {
   readonly title: string;
   readonly selection: ReadonlyArray<FileClass>;
   readonly purpose?: "add-to-machine" | "review";
+  /** The source does not trust its checkout's agent settings: a new project here starts untrusted. */
+  readonly untrustedCheckout?: true;
   readonly decisions: Readonly<Record<string, Choice>>;
   readonly clone: ReadonlyArray<string>;
   /** Repository rows left out of the copy; missing on records from before it existed. */
@@ -200,6 +202,7 @@ export interface StartCopyInput {
   readonly selection?: ReadonlyArray<FileClass>;
   readonly projectId?: string;
   readonly purpose?: "add-to-machine" | "review";
+  readonly untrustedCheckout?: true;
 }
 
 export interface DestinationHooks {
@@ -549,6 +552,7 @@ export class DestinationCopies {
       title: input.title,
       selection,
       ...(input.purpose ? { purpose: input.purpose } : {}),
+      ...(input.untrustedCheckout === true ? { untrustedCheckout: true } : {}),
       decisions: {},
       clone: [],
       mirror: false,

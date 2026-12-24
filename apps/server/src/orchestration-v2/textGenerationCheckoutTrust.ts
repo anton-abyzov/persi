@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { checkoutUntrustedForCwd } from "./checkoutTrustForCwd.ts";
+import { checkoutUntrustedForCwd, dataFolder } from "./checkoutTrustForCwd.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
@@ -23,12 +23,13 @@ export const layerTextGenerationCheckoutTrust = Layer.effect(
     const context = yield* Effect.context<
       ProjectStore.ProjectStoreV2 | ProjectionStore.ProjectionStoreV2
     >();
+    const baseDir = yield* dataFolder;
     const told =
       <I extends TextGeneration.CheckoutTrustInput & { readonly cwd: string }, A, E>(
         run: (input: I) => Effect.Effect<A, E>,
       ) =>
       (input: I): Effect.Effect<A, E> =>
-        checkoutUntrustedForCwd(input.cwd).pipe(
+        checkoutUntrustedForCwd(input.cwd, baseDir).pipe(
           Effect.provideContext(context),
           Effect.flatMap((untrusted) =>
             run(untrusted ? { ...input, untrustedCheckout: true } : input),

@@ -315,11 +315,14 @@ function nativeThreadId(providerThread: OrchestrationV2ProviderThread): string {
 
 /**
  * Every Cursor settings layer the Cursor CLI loads: project and user rules,
- * skills, hooks, and MCP servers, team and MDM admin policy, and account
- * plugins. The SDK loads none of them when `settingSources` is omitted.
- * Sandbox policy files are read either way, and hooks can only deny or ask
- * (which local SDK runs reject), so these layers do not loosen the sandbox or
- * approval mode Studio sets.
+ * skills, hooks, and MCP servers, team and MDM admin policy, and plugins. The
+ * "plugins" layer covers the account's plugins, `~/.cursor/plugins` and the
+ * plugins a checkout names in `.cursor/settings.json`, which the SDK can fetch
+ * from any git URL and whose MCP servers it starts without approval. The SDK
+ * loads none of them when `settingSources` is omitted. Sandbox policy files are
+ * read either way, and hooks can only deny or ask (which local SDK runs
+ * reject), so these layers do not loosen the sandbox or approval mode Studio
+ * sets.
  */
 const CURSOR_AGENT_SETTING_SOURCES = [
   "project",
@@ -345,10 +348,13 @@ export function makeCursorAgentOptions(input: {
     local: {
       ...(input.runtimePolicy.cwd === null ? {} : { cwd: input.runtimePolicy.cwd }),
       autoReview: policy.autoReview,
-      // An untrusted checkout's rules, hooks and MCP servers stay unloaded; the
-      // SDK has one flag for all of them.
+      // An untrusted checkout's rules, hooks, MCP servers and plugins stay
+      // unloaded. The SDK has no switch that keeps the person's own plugins
+      // and skips the checkout's, so those stay unloaded there too.
       settingSources: CURSOR_AGENT_SETTING_SOURCES.filter(
-        (source) => input.runtimePolicy.projectSettingsUntrusted !== true || source !== "project",
+        (source) =>
+          input.runtimePolicy.projectSettingsUntrusted !== true ||
+          (source !== "project" && source !== "plugins"),
       ),
       sandboxOptions: {
         enabled: policy.sandboxEnabled,
