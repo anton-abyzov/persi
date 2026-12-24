@@ -71,7 +71,7 @@ internal class SessionHub(private val engine: LiveEngine) {
     )
 
     /** A message on its way, shown until the machine echoes it. */
-    private class PendingMessage(
+    internal class PendingMessage(
         val messageId: String,
         val text: String,
         /** For a coordinator send, which has no message id: the user messages already held at send time. */
@@ -722,22 +722,8 @@ internal class SessionHub(private val engine: LiveEngine) {
     private fun reconcilePending(controller: Controller) {
         val projection = controller.sync.projection ?: return
         if (controller.pending.isEmpty()) return
-        val received = TranscriptMapper.receivedUserMessages(projection)
-        val ids = received.map { it.messageId }.toSet()
-        controller.pending.removeAll { pending ->
-            val known = pending.knownAtSend
-            if (known == null) {
-                pending.messageId in ids
-            } else {
-                // No message id comes back from a coordinator send, so the text and the photos'
-                // names (unique per send) must both match: another device's photo-only message
-                // has the same empty text but not these names.
-                received.any {
-                    it.messageId !in known && it.text.trim() == pending.text &&
-                        it.attachmentNames == pending.attachments.map { a -> a.name }
-                }
-            }
-        }
+        val unconfirmed = unconfirmed(controller.pending, TranscriptMapper.receivedUserMessages(projection))
+        controller.pending.retainAll { it in unconfirmed }
     }
 
     /** Why nothing can be sent to the machine at all: switched off, paired again or too old. */
@@ -1223,6 +1209,32 @@ internal class SessionHub(private val engine: LiveEngine) {
         entry.connection.networkChanged()
         return withTimeoutOrNull(engine.timing.socketWaitMillis) { entry.connection.socket.filterNotNull().first() }
             ?: throw SyncError.MachineOffline(name)
+    }
+
+    internal companion object {
+        /**
+         * The pending messages the machine has not echoed yet. Each echo confirms one message
+         * only, so two identical sends wait for two echoes, as on iPhone.
+         */
+        fun unconfirmed(pending: List<PendingMessage>, received: List<ReceivedUserMessage>): List<PendingMessage> {
+            val echoes = received.toMutableList()
+            return pending.filter { message ->
+                val known = message.knownAtSend
+                val index = if (known == null) {
+                    echoes.indexOfFirst { it.messageId == message.messageId }
+                } else {
+                    // No message id comes back from a coordinator send, so the text and the photos'
+                    // names (unique per send) must both match: another device's photo-only message
+                    // has the same empty text but not these names.
+                    echoes.indexOfFirst {
+                        it.messageId !in known && it.text.trim() == message.text &&
+                            it.attachmentNames == message.attachments.map { a -> a.name }
+                    }
+                }
+                if (index >= 0) echoes.removeAt(index)
+                index < 0
+            }
+        }
     }
 }
 
