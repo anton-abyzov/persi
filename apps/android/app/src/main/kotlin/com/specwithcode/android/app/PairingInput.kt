@@ -132,13 +132,17 @@ sealed interface DeepLink {
     /** Asks Persi what needs you and reads the answer: the "What needs me" shortcut. */
     data object WhatNeedsMe : DeepLink
 
+    /** Asks for one typed question and reads Persi's answer: the "Ask a question" shortcut. */
+    data object AskQuestion : DeepLink
+
     companion object {
         /**
          * `specwithcode://thread/<env>/<id>` opens a thread and `specwithcode://home` the home
          * screen. `specwithcode://pair` opens pairing, filled in from its `link=` or
          * `pairingUrl=` and empty without one; any `studio://` or `studio-dev://` link with a
          * pairing URL opens it filled in. `specwithcode://talk` starts Talk, as on iPhone, and
-         * `specwithcode://talk/what-needs-me` asks what needs you. Scheme and host match in any case.
+         * `specwithcode://talk/what-needs-me` asks what needs you, and `specwithcode://talk/ask`
+         * asks for a typed question. Scheme and host match in any case.
          */
         fun parse(raw: String?): DeepLink? {
             val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -152,6 +156,7 @@ sealed interface DeepLink {
                 return when (parts.drop(1).map { it.lowercase() }) {
                     emptyList<String>() -> Talk
                     listOf(WHAT_NEEDS_ME) -> WhatNeedsMe
+                    listOf(ASK) -> AskQuestion
                     else -> null
                 }
             }
@@ -175,11 +180,12 @@ sealed interface DeepLink {
          * - reopened from Recents with the old link ([fromHistory]), neither runs again;
          * - "What needs me" runs only from the app's own launcher shortcut ([fromShortcut]);
          * - Talk runs from the shortcut or another app, never from a web page ([fromBrowser]), which
-         *   on the iPhone Safari asks about first.
+         *   on the iPhone Safari asks about first;
+         * - "Ask a question" only opens a prompt the person fills in, under the same rule as Talk.
          * Every other link runs from anywhere.
          */
         fun allowed(link: DeepLink, fromShortcut: Boolean, fromBrowser: Boolean, fromHistory: Boolean): Boolean = when (link) {
-            Talk -> !fromHistory && (fromShortcut || !fromBrowser)
+            Talk, AskQuestion -> !fromHistory && (fromShortcut || !fromBrowser)
             WhatNeedsMe -> !fromHistory && fromShortcut
             else -> true
         }
@@ -189,6 +195,9 @@ sealed interface DeepLink {
 
         /** The path after `talk/` that asks what needs you. */
         const val WHAT_NEEDS_ME = "what-needs-me"
+
+        /** The path after `talk/` that asks for a typed question. */
+        const val ASK = "ask"
 
         private fun decodePart(part: String): String? =
             runCatching { URLDecoder.decode(part.replace("+", "%2B"), "UTF-8") }.getOrNull()?.takeIf { it.isNotBlank() }

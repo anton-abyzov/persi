@@ -209,6 +209,16 @@ class VoiceTalkHost(
         scope.launch { current.ask(PersiVoiceController.WHAT_NEEDS_ME) }
     }
 
+    /** "Ask a question": the typed words go to Persi as [AskQuestion.words] reads them; an empty question asks nothing. */
+    fun askQuestion(typed: String): Boolean {
+        val words = com.specwithcode.sync.AskQuestion.words(typed) ?: return false
+        notice.value = null
+        val current = talk ?: return false
+        stopDictation()
+        scope.launch { current.ask(words) }
+        return true
+    }
+
     fun stop() {
         talk?.stop()
     }

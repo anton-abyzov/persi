@@ -163,4 +163,12 @@ class VoiceTextTest {
         assertEquals("ja", SpokenLanguage.of("リリースの準備ができました。", listOf("ja-JP")))
         assertEquals("en", SpokenLanguage.of("", emptyList()))
     }
+
+    /** The iPhone's AskPersiQuestionIntent: trimmed, an empty question asks again, and the words are spelled as the app spells them. */
+    @Test fun aTypedQuestionIsTrimmedCorrectedAndNeverEmpty() {
+        assertEquals(null, AskQuestion.words(""))
+        assertEquals(null, AskQuestion.words("  \n "))
+        assertEquals("Where is the SpecWeave thread?", AskQuestion.words("  Where is the spec weave thread?\n"))
+        assertEquals("What would you like to ask Persi?", AskQuestion.PROMPT)
+    }
 }

@@ -148,6 +148,8 @@ class PairingInputTest {
         assertEquals(DeepLink.Talk, DeepLink.parse("SpecWithCode://TALK/"))
         assertEquals(DeepLink.WhatNeedsMe, DeepLink.parse("specwithcode://talk/what-needs-me"))
         assertEquals(DeepLink.WhatNeedsMe, DeepLink.parse("specwithcode://talk/What-Needs-Me?from=shortcut"))
+        assertEquals(DeepLink.AskQuestion, DeepLink.parse("specwithcode://talk/ask"))
+        assertEquals(DeepLink.AskQuestion, DeepLink.parse("SpecWithCode://Talk/ASK"))
         // Only the app's own scheme talks; anything else under talk is not a link.
         assertNull(DeepLink.parse("studio://talk"))
         assertNull(DeepLink.parse("specwithcode://talk/somewhere"))
@@ -165,6 +167,11 @@ class PairingInputTest {
         assertFalse(allowed(DeepLink.WhatNeedsMe), "another app cannot have the phone read what needs you")
         assertFalse(allowed(DeepLink.WhatNeedsMe, browser = true))
         assertFalse(allowed(DeepLink.WhatNeedsMe, shortcut = true, history = true))
+        // "Ask a question" only opens a prompt the person fills in: Talk's rule.
+        assertTrue(allowed(DeepLink.AskQuestion, shortcut = true))
+        assertTrue(allowed(DeepLink.AskQuestion))
+        assertFalse(allowed(DeepLink.AskQuestion, browser = true))
+        assertFalse(allowed(DeepLink.AskQuestion, shortcut = true, history = true))
         assertTrue(allowed(DeepLink.Home, browser = true, history = true))
         assertTrue(allowed(DeepLink.Pair("studio://pair?x=1"), browser = true))
     }

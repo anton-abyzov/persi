@@ -8,12 +8,14 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -137,6 +139,19 @@ class TalkSmokeTest {
     @Test fun theWhatNeedsMeLinkAsksWithoutListening() {
         launch("specwithcode://talk/what-needs-me", shortcut = true).use {
             compose.waitUntil(timeoutMillis = 20_000) { PersiVoiceController.WHAT_NEEDS_ME in spokenSends() }
+            check(PersiVoiceController.FIXTURE_WORDS !in spokenSends()) { "nothing was heard" }
+        }
+    }
+
+    /** "Ask a question": the shortcut opens the prompt, an empty question cannot be asked, and the typed one is asked aloud as spelled by the app. */
+    @Test fun theAskAQuestionShortcutAsksTheTypedQuestion() {
+        launch("specwithcode://talk/ask", shortcut = true).use {
+            compose.waitUntilExactlyOneExists(hasTestTag("ask.question"), timeoutMillis = 15_000)
+            compose.onNodeWithTag("ask.question.send").assertIsNotEnabled()
+            compose.onNodeWithTag("ask.question.field").performTextInput("  which work trees are open?  ")
+            compose.onNodeWithTag("ask.question.send").performClick()
+            compose.waitUntil(timeoutMillis = 20_000) { "which worktrees are open?" in spokenSends() }
+            compose.onNodeWithTag("ask.question").assertDoesNotExist()
             check(PersiVoiceController.FIXTURE_WORDS !in spokenSends()) { "nothing was heard" }
         }
     }

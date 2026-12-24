@@ -163,6 +163,18 @@ class TalkTest {
         assertFalse("listen" in setup.platform.events)
     }
 
+    /** The iPhone's AskPersiQuestionIntent: the question trimmed, spelled as the app spells its names, and asked without listening. */
+    @Test fun aTypedQuestionIsAskedWithoutListening() = runTest {
+        val setup = setup(sample = false)
+        assertFalse(setup.host.askQuestion("   "), "an empty question asks nothing")
+        settle()
+        assertTrue(setup.engine.spokenSends.isEmpty())
+        assertTrue(setup.host.askQuestion("  which work trees are open?  "))
+        settle()
+        assertEquals("which worktrees are open?", setup.engine.spokenSends.single().text)
+        assertFalse("listen" in setup.platform.events)
+    }
+
     @Test fun aRefusedMicrophoneSaysSoBesideTalkUntilTheNextTap() = runTest {
         val setup = setup(sample = false)
         setup.host.microphoneDenied()
