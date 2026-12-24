@@ -101,6 +101,17 @@ describe("1519 security review: rescue targets until the helper acknowledges", (
     expect(swift).toEqual(ACTION_CHORD_KEYS);
   });
 
+  it("rescues Control and the arrow if the helper exits mid-switch", () => {
+    const rescue = new HelperRescue();
+    const left = rescue.action("space_left");
+    const right = rescue.action("space_right");
+    expect(rescue.targets().keys).toEqual(["ControlLeft", "ArrowLeft", "ArrowRight"]);
+    rescue.handled(left);
+    expect(rescue.targets().keys).toEqual(["ControlLeft", "ArrowRight"]);
+    rescue.handled(right);
+    expect(rescue.targets().keys).toEqual([]);
+  });
+
   it("an up written but not handled is still a target; handled, it is not", () => {
     const rescue = new HelperRescue();
     const down = rescue.input([{ t: "key", code: "KeyA", down: true }]);

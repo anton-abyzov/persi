@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Switch desktops on a remote Mac.** Swipe sideways with two fingers over the viewer’s shortcut buttons, click an arrow beside **Spaces** or pick a direction in **Keys**. The four-finger swipe stays local. [Switch Spaces on a remote Mac](docs/studio/screen-sharing.md#switch-spaces-on-a-remote-mac).
+
 - **See every provider account across your machines in one place.** **Usage** has a new **Accounts** tab. It shows how many different accounts each provider has, for example three Claude accounts of which two are shared, and lists each account once with the machines signed in to it, what is left of its limits and what each machine used. Search, or show only shared accounts, accounts on one machine or those that need attention. Machines that are out of reach, old readings and sign-ins that name nobody are said as such and never counted as another account. [Accounts across your machines](docs/user/usage-subscriptions.md#accounts-across-your-machines).
 
 - **Persi opens when you sign in to your Mac.** After a restart, Persi stayed closed until you opened it yourself, so threads, routines and remote access stayed offline. The installed Mac app now adds itself to **Login Items** the first time this version runs and opens after each sign-in. To turn this off, use **Settings > Machines > Updates > Open Persi when you sign in** or System Settings. Persi keeps that choice through updates. If macOS blocks the login item, the setting says so and opens Login Items for you. Persi also waits for a background service that is still starting after a restart, instead of starting a second server beside it. After a hard restart or a power cut, Persi no longer refuses to start with "already running" when another program has taken its old process number.
