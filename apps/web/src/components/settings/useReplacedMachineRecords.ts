@@ -2,6 +2,7 @@ import type { StudioFleetSnapshot } from "@specweave-studio/contracts/studioFlee
 import { useMemo } from "react";
 
 import type { EnvironmentId } from "@specweave-studio/contracts";
+import { useSameComputerAccounts } from "../../cloud/accountSwitcherSiblings";
 import {
   useEnvironments,
   usePrimaryEnvironmentId,
@@ -56,6 +57,7 @@ function useOldRecordInput(
 ): Parameters<typeof replacedMachineRecords>[0] {
   const { environments } = useEnvironments();
   const discovery = useRelayEnvironmentDiscovery();
+  const sameComputerAccounts = useSameComputerAccounts();
   return useMemo(() => {
     const complete = !discovery.refreshing && !discovery.offline && discovery.error._tag === "None";
     const connect = complete
@@ -75,8 +77,9 @@ function useOldRecordInput(
       fleet: fleet?.machines ?? null,
       connect,
       primaryEnvironmentId,
+      sameComputerAccounts,
     };
-  }, [environments, discovery, fleet, primaryEnvironmentId]);
+  }, [environments, discovery, fleet, primaryEnvironmentId, sameComputerAccounts]);
 }
 
 /**

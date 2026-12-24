@@ -69,6 +69,8 @@ import {
 import * as ProjectService from "./ProjectService.ts";
 import { CHAT_FOLDER_REFUSAL, isScratchWorkspaceRoot } from "./scratchProject.ts";
 import * as ServerConfig from "../config.ts";
+import { otherHomesUsingFolder } from "../accountLivePaths.ts";
+import { casesFoldOn } from "../scratchPrune.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import { recordStayingWorktreeOrigins } from "./ProjectFolderOwnerRecords.ts";
 import * as Settings from "../serverSettings.ts";
@@ -681,6 +683,17 @@ export const make = Effect.gen(function* () {
               realTarget === normalized.root ? [normalized.root] : [normalized.root, realTarget],
             )
           : null;
+      // Read also by the page's health check: it is what tells a person another account works here.
+      const others =
+        usable && Option.isSome(serverConfig)
+          ? yield* Effect.try(() =>
+              otherHomesUsingFolder(
+                serverConfig.value.baseDir,
+                [...new Set([normalized.root, realTarget])],
+                casesFoldOn(process.platform),
+              ),
+            ).pipe(Effect.orElseSucceed(() => ({ using: [], unknown: [] })))
+          : { using: [], unknown: [] };
       const blocking = shells
         .filter(movesWithFolder(project, keep, rebound))
         .filter((thread) => threadBlocksFolderChange(thread, input.approvalRequestId));
@@ -751,6 +764,9 @@ export const make = Effect.gen(function* () {
         keptInPlaceCount: keep ? rootThreads(shells, project).length : 0,
         specweaveWorkspace:
           usable && (yield* isDirectory(path.join(normalized.root, ".specweave"))),
+        ...(others.using.length + others.unknown.length === 0
+          ? {}
+          : { otherAccounts: { using: others.using.length, unknown: others.unknown.length } }),
         ...(refusal === undefined ? {} : { refusal }),
         ...(nestedProjects === null ? {} : { nestedProjects }),
         ...(usable && !unchanged ? { targetEmpty: yield* isEmptyFolder(normalized.root) } : {}),

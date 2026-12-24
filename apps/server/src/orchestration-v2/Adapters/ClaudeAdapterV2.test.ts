@@ -85,9 +85,11 @@ import type { EventNdjsonLogger } from "../../provider/EventNdjsonLogger.ts";
 import {
   ProviderAdapterV2RuntimePolicy,
   type ProviderAdapterV2Event,
+  type ProviderAdapterV2SessionRuntime,
   type ProviderAdapterV2TurnInput,
 } from "../ProviderAdapter.ts";
 import type { ProviderContinuationRequest } from "../ProviderContinuationRequests.ts";
+import { withoutImportFork } from "../importedSessionFork.ts";
 import type { PromptSuggestionOffer } from "../PromptSuggestions.ts";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
 import { CLAUDE_SHELL_TOOLS } from "./ClaudeNoShellHook.ts";
@@ -2629,6 +2631,7 @@ describe("ClaudeAdapterV2 native session identity", () => {
       assert.equal(openedQueries.length, 1);
       assert.equal(openedQueries[0]?.options.sessionId, "native-session-identity");
       assert.equal(openedQueries[0]?.options.resume, undefined);
+      assert.equal(openedQueries[0]?.options.forkSession, undefined);
     }),
   );
 
@@ -2924,6 +2927,429 @@ describe("ClaudeAdapterV2 native session identity", () => {
       });
       assert.equal(result._tag, "Success");
     }),
+  );
+});
+
+describe("ClaudeAdapterV2 imported session fork", () => {
+  const ORIGINAL = "00000000-0000-4000-8000-0000000007a1";
+  const FORK = "00000000-0000-4000-8000-0000000007b2";
+  const OTHER = "00000000-0000-4000-8000-0000000007c3";
+  const threadId = ThreadId.make(`import:claudeAgent:${ORIGINAL}`);
+
+  const failedResult = (errors: ReadonlyArray<string>) =>
+    ({
+      type: "result",
+      subtype: "error_during_execution",
+      duration_ms: 1,
+      duration_api_ms: 0,
+      is_error: true,
+      num_turns: 0,
+      stop_reason: null,
+      total_cost_usd: 0,
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+      },
+      modelUsage: {},
+      permission_denials: [],
+      errors,
+      uuid: "00000000-0000-4000-8000-0000000007d4",
+      session_id: FORK,
+    }) as unknown as SDKMessage;
+
+  /**
+   * A private Claude home with the imported transcript, and a fake CLI that
+   * records each open. `home: "other"` names a HOME the CLI would not read,
+   * so every transcript check is unknown.
+   */
+  const withForkHarness = <A, E>(
+    options: { readonly original?: boolean; readonly home?: "configDir" | "other" },
+    body: (harness: {
+      readonly opened: ReadonlyArray<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput>;
+      readonly writeTranscript: (nativeId: string) => Effect.Effect<void>;
+      /** A session runtime, as after an idle release or a restart when called again. */
+      readonly openRuntime: Effect.Effect<ProviderAdapterV2SessionRuntime, never, Scope.Scope>;
+      readonly imported: OrchestrationV2ProviderThread;
+      readonly turn: (
+        runtime: ProviderAdapterV2SessionRuntime,
+        providerThread: OrchestrationV2ProviderThread,
+        input?: { readonly nativeThreadHasTurns?: boolean; readonly fail?: ReadonlyArray<string> },
+      ) => Effect.Effect<void, never, Scope.Scope>;
+    }) => Effect.Effect<A, E, Scope.Scope | FileSystem.FileSystem | Path.Path>,
+  ) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const crypto = yield* Crypto.Crypto;
+        const root = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "studio-claude-v2-import-fork-",
+        });
+        const home = options.home === "other" ? path.join(root, ".claude") : root;
+        const folder = path.join(home, "projects", "-workspace");
+        yield* fileSystem.makeDirectory(folder, { recursive: true });
+        const writeTranscript = (nativeId: string) =>
+          fileSystem
+            .writeFileString(path.join(folder, `${nativeId}.jsonl`), "{}\n")
+            .pipe(Effect.orDie);
+        if (options.original !== false) yield* writeTranscript(ORIGINAL);
+        const opened: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput> = [];
+        const processes: Array<Queue.Queue<SDKMessage, Cause.Done>> = [];
+        // The first id is the fork's; any later one proves a bound fork was not kept.
+        let allocations = 0;
+        const adapter = ClaudeAdapterV2.makeClaudeAdapterV2({
+          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          settings: DEFAULT_CLAUDE_SETTINGS,
+          environment: options.home === "other" ? { HOME: root } : { CLAUDE_CONFIG_DIR: home },
+          attachmentsDir: root,
+          fileSystem,
+          path,
+          crypto,
+          idAllocator,
+          queryRunner: {
+            allocateSessionId: Effect.sync(() => (allocations++ === 0 ? FORK : OTHER)),
+            open: (input) =>
+              Effect.gen(function* () {
+                opened.push(input);
+                const messages = yield* Queue.unbounded<SDKMessage, Cause.Done>();
+                processes.push(messages);
+                return {
+                  messages: Stream.fromQueue(messages),
+                  offer: () => Effect.void,
+                  setModel: () => Effect.void,
+                  setPermissionMode: () => Effect.void,
+                  interrupt: Effect.void,
+                  close: Queue.shutdown(messages),
+                };
+              }),
+            forkSession: () => Effect.die("an imported session is forked by the CLI"),
+            subagentLaunchToolUseId: () => Effect.succeed(null),
+            assertComplete: Effect.void,
+          },
+        });
+        let runtimes = 0;
+        const terminals = { count: 0 };
+        const openRuntime = Effect.gen(function* () {
+          runtimes += 1;
+          const runtime = yield* adapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make(`provider-session-import-fork-${runtimes}`),
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+          });
+          yield* runtime.events.pipe(
+            Stream.runForEach((event) =>
+              Effect.sync(() => {
+                if (event.type === "turn.terminal") terminals.count += 1;
+              }),
+            ),
+            Effect.forkScoped,
+          );
+          return runtime;
+        }).pipe(Effect.orDie);
+        const created = yield* (yield* openRuntime).ensureThread({
+          threadId,
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        allocations = 0;
+        // What the importer stores: the original id as the native session.
+        const imported: OrchestrationV2ProviderThread = {
+          ...created,
+          nativeThreadRef: {
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeId: ORIGINAL,
+            strength: "strong",
+          },
+        };
+        let attempts = 0;
+        const turn = (
+          runtime: ProviderAdapterV2SessionRuntime,
+          providerThread: OrchestrationV2ProviderThread,
+          input?: {
+            readonly nativeThreadHasTurns?: boolean;
+            readonly fail?: ReadonlyArray<string>;
+          },
+        ) =>
+          Effect.gen(function* () {
+            attempts += 1;
+            yield* runtime.startTurn(
+              makeClaudeTestTurnInput({
+                threadId,
+                providerThread,
+                now: yield* DateTime.now,
+                attemptId: RunAttemptId.make(`attempt-import-fork-${attempts}`),
+                text: "Continue",
+                attachments: [],
+                nativeThreadHasTurns: input?.nativeThreadHasTurns ?? false,
+              }),
+            );
+            if (input?.fail === undefined) return;
+            // The CLI answers, then exits; the next turn opens a new process.
+            const before = terminals.count;
+            const process = processes.at(-1)!;
+            yield* Queue.offer(process, failedResult(input.fail));
+            yield* Queue.end(process);
+            for (let attempt = 0; attempt < 5000 && terminals.count === before; attempt++) {
+              yield* Effect.yieldNow;
+            }
+            if (terminals.count === before) return yield* Effect.die("turn did not settle");
+          }).pipe(Effect.orDie);
+        return yield* body({ opened, writeTranscript, openRuntime, imported, turn });
+      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    );
+
+  const prepare = (
+    runtime: ProviderAdapterV2SessionRuntime,
+    source: OrchestrationV2ProviderThread,
+  ) =>
+    runtime.forkThread({
+      sourceProviderThread: source,
+      targetThreadId: threadId,
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+      importedSession: true,
+    });
+
+  interface Identity {
+    readonly resume: string | undefined;
+    readonly sessionId: string | undefined;
+    readonly forkSession: boolean | undefined;
+  }
+  const identity = (open: ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput | undefined): Identity => ({
+    resume: open?.options.resume,
+    sessionId: open?.options.sessionId,
+    forkSession: open?.options.forkSession,
+  });
+  const forkOfOriginal: Identity = { resume: ORIGINAL, sessionId: FORK, forkSession: true };
+  const resumeOfFork: Identity = { resume: FORK, sessionId: undefined, forkSession: undefined };
+
+  it.effect("binds a new id and has the CLI fork the original on the first turn", () =>
+    withForkHarness({}, (harness) =>
+      Effect.gen(function* () {
+        const runtime = yield* harness.openRuntime;
+        const bound = yield* prepare(runtime, harness.imported);
+        assert.equal(bound.id, harness.imported.id);
+        assert.equal(bound.nativeThreadRef?.nativeId, FORK);
+        assert.equal(bound.nativeMetadata?.forkSourceNativeId, ORIGINAL);
+        yield* harness.turn(runtime, bound);
+        assert.deepEqual(identity(harness.opened[0]), forkOfOriginal);
+        const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(harness.opened[0]!.options);
+        assert.deepEqual<Identity>(
+          { resume: logged.resume, sessionId: logged.sessionId, forkSession: logged.forkSession },
+          forkOfOriginal,
+        );
+      }),
+    ),
+  );
+
+  it.effect("forks again under the same id when a failed turn left no fork", () =>
+    withForkHarness({}, (harness) =>
+      Effect.gen(function* () {
+        const runtime = yield* harness.openRuntime;
+        const bound = yield* prepare(runtime, harness.imported);
+        yield* harness.turn(runtime, bound, { fail: ["API Error: 500"] });
+        // The retry's start prepares the bound fork again and keeps its id.
+        const again = yield* prepare(runtime, bound);
+        assert.equal(again.nativeThreadRef?.nativeId, FORK);
+        yield* harness.turn(runtime, again);
+        assert.deepEqual(harness.opened.map(identity), [forkOfOriginal, forkOfOriginal]);
+      }),
+    ),
+  );
+
+  it.effect("resumes the fork once its transcript exists, also on a new session runtime", () =>
+    withForkHarness({}, (harness) =>
+      Effect.gen(function* () {
+        const runtime = yield* harness.openRuntime;
+        const bound = yield* prepare(runtime, harness.imported);
+        yield* harness.turn(runtime, bound, { fail: ["API Error: 500"] });
+        yield* harness.writeTranscript(FORK);
+        yield* harness.turn(runtime, yield* prepare(runtime, bound));
+        // An idle release or a restart knows only the persisted thread.
+        const restarted = yield* harness.openRuntime;
+        yield* harness.turn(restarted, yield* prepare(restarted, bound));
+        assert.deepEqual(harness.opened.map(identity), [
+          forkOfOriginal,
+          resumeOfFork,
+          resumeOfFork,
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("forks again after a rejected fork left a turn row on the new id", () =>
+    withForkHarness({}, (harness) =>
+      Effect.gen(function* () {
+        const runtime = yield* harness.openRuntime;
+        const bound = yield* prepare(runtime, harness.imported);
+        yield* harness.turn(runtime, bound, { fail: ["Claude Code process exited with code 1"] });
+        // The service sees the turn row written at open and says the session
+        // has turns; only the fork's transcript or a completed turn proves it.
+        const again = yield* prepare(runtime, bound);
+        yield* harness.turn(runtime, again, { nativeThreadHasTurns: true });
+        const restarted = yield* harness.openRuntime;
+        yield* harness.turn(restarted, yield* prepare(restarted, bound), {
+          nativeThreadHasTurns: true,
+        });
+        assert.deepEqual(harness.opened.map(identity), [
+          forkOfOriginal,
+          forkOfOriginal,
+          forkOfOriginal,
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("resumes a settled fork on later turns, after a restart too", () =>
+    withForkHarness({}, (harness) =>
+      Effect.gen(function* () {
+        const runtime = yield* harness.openRuntime;
+        const bound = yield* prepare(runtime, harness.imported);
+        yield* harness.turn(runtime, bound);
+        // A turn on the fork completed: the service drops the source.
+        const settled = withoutImportFork(bound);
+        assert.equal(settled.nativeMetadata?.forkSourceNativeId, undefined);
+        yield* harness.turn(yield* harness.openRuntime, settled, { nativeThreadHasTurns: true });
+        assert.deepEqual(harness.opened.map(identity), [forkOfOriginal, resumeOfFork]);
+      }),
+    ),
+  );
+
+  it.effect("fails the fork of an imported session whose transcript is gone", () =>
+    withForkHarness({ original: false }, (harness) =>
+      Effect.gen(function* () {
+        const runtime = yield* harness.openRuntime;
+        const result = yield* Effect.result(prepare(runtime, harness.imported));
+        assert.equal(result._tag, "Failure");
+        if (result._tag === "Failure") {
+          assert.equal(result.failure._tag, "ProviderAdapterForkThreadError");
+        }
+        assert.equal(harness.opened.length, 0);
+      }),
+    ),
+  );
+
+  it.effect("fails the next fork once two forks of a present original left no fork", () =>
+    withForkHarness({}, (harness) =>
+      Effect.gen(function* () {
+        const runtime = yield* harness.openRuntime;
+        const bound = yield* prepare(runtime, harness.imported);
+        // An empty or corrupt transcript: the CLI exits without naming the cause.
+        const exited = ["Claude Code process exited with code 1"];
+        yield* harness.turn(runtime, bound, { fail: exited });
+        yield* harness.turn(runtime, yield* prepare(runtime, bound), { fail: exited });
+        const third = yield* Effect.result(prepare(runtime, bound));
+        assert.equal(third._tag, "Failure");
+        if (third._tag === "Failure") {
+          assert.equal(third.failure._tag, "ProviderAdapterForkThreadError");
+        }
+        // A fork that exists is still resumed, never the original.
+        yield* harness.writeTranscript(FORK);
+        yield* harness.turn(runtime, yield* prepare(runtime, bound));
+        assert.deepEqual(harness.opened.map(identity), [
+          forkOfOriginal,
+          forkOfOriginal,
+          resumeOfFork,
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("keeps forking a present original after model API failures", () =>
+    withForkHarness({}, (harness) =>
+      Effect.gen(function* () {
+        const runtime = yield* harness.openRuntime;
+        const bound = yield* prepare(runtime, harness.imported);
+        yield* harness.turn(runtime, bound, { fail: ["API Error: 503 Service Unavailable"] });
+        yield* harness.turn(runtime, yield* prepare(runtime, bound), {
+          fail: ["API Error: overloaded_error"],
+        });
+        // The service recovered: the next attempt forks the original again.
+        yield* harness.turn(runtime, yield* prepare(runtime, bound));
+        assert.deepEqual(harness.opened.map(identity), [
+          forkOfOriginal,
+          forkOfOriginal,
+          forkOfOriginal,
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("counts failed forks per pending fork, not per original", () =>
+    withForkHarness({}, (harness) =>
+      Effect.gen(function* () {
+        const runtime = yield* harness.openRuntime;
+        const bound = yield* prepare(runtime, harness.imported);
+        const exited = ["Claude Code process exited with code 1"];
+        yield* harness.turn(runtime, bound, { fail: exited });
+        yield* harness.turn(runtime, yield* prepare(runtime, bound), { fail: exited });
+        assert.equal((yield* Effect.result(prepare(runtime, bound)))._tag, "Failure");
+        // Another pending fork of the same original starts with no failures.
+        const other = yield* prepare(runtime, harness.imported);
+        assert.equal(other.nativeThreadRef?.nativeId, OTHER);
+        yield* harness.turn(runtime, other, { fail: exited });
+        const again = yield* prepare(runtime, other);
+        assert.equal(again.nativeThreadRef?.nativeId, OTHER);
+        yield* harness.turn(runtime, again);
+        assert.deepEqual(harness.opened.map(identity).slice(2), [
+          { resume: ORIGINAL, sessionId: OTHER, forkSession: true },
+          { resume: ORIGINAL, sessionId: OTHER, forkSession: true },
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("fails the next fork once the CLI could not find the original", () =>
+    withForkHarness({ home: "other" }, (harness) =>
+      Effect.gen(function* () {
+        const runtime = yield* harness.openRuntime;
+        const bound = yield* prepare(runtime, harness.imported);
+        yield* harness.turn(runtime, bound, {
+          fail: [`No conversation found with session ID: ${ORIGINAL}`],
+        });
+        const again = yield* Effect.result(prepare(runtime, bound));
+        assert.equal(again._tag, "Failure");
+        assert.deepEqual(harness.opened.map(identity), [forkOfOriginal]);
+      }),
+    ),
+  );
+
+  it.effect("resumes the fork the CLI says is already in use", () =>
+    withForkHarness({}, (harness) =>
+      Effect.gen(function* () {
+        const runtime = yield* harness.openRuntime;
+        const bound = yield* prepare(runtime, harness.imported);
+        yield* harness.turn(runtime, bound, {
+          fail: [`Error: Session ID ${FORK} is already in use.`],
+        });
+        yield* harness.turn(runtime, yield* prepare(runtime, bound));
+        assert.deepEqual(harness.opened.map(identity), [forkOfOriginal, resumeOfFork]);
+      }),
+    ),
+  );
+
+  it.effect("resumes a fork it tried when the home cannot be checked, never the original", () =>
+    withForkHarness({ home: "other" }, (harness) =>
+      Effect.gen(function* () {
+        const runtime = yield* harness.openRuntime;
+        const bound = yield* prepare(runtime, harness.imported);
+        yield* harness.turn(runtime, bound, { fail: ["Claude Code process exited with code 1"] });
+        yield* harness.turn(runtime, yield* prepare(runtime, bound), {
+          fail: [`No conversation found with session ID: ${FORK}`],
+        });
+        // The fork was never made, so the next attempt makes it.
+        yield* harness.turn(runtime, yield* prepare(runtime, bound));
+        assert.deepEqual(harness.opened.map(identity), [
+          forkOfOriginal,
+          resumeOfFork,
+          forkOfOriginal,
+        ]);
+      }),
+    ),
   );
 });
 

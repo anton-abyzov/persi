@@ -25,6 +25,13 @@ export const DesktopAccountSchema = Schema.Struct({
   main: Schema.Boolean,
   /** Threads with new notifications in that account's process. */
   unread: Schema.optionalKey(Schema.Int),
+  /**
+   * `crashed`: the process ended by itself too often in a short time, so it is not started
+   * again until the person chooses the account or the app restarts. Absent otherwise.
+   */
+  stopped: Schema.optionalKey(Schema.Literal("crashed")),
+  /** The environment id of that account's own server on this computer, once it has one. */
+  environmentId: Schema.optionalKey(Schema.String),
 });
 export type DesktopAccount = typeof DesktopAccountSchema.Type;
 

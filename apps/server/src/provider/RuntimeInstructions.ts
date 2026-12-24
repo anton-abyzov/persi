@@ -1,5 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off -- A synchronous digest for an environment value built per spawn.
 import type { ResponseStyle } from "@specweave-studio/contracts";
 
+import * as NodeCrypto from "node:crypto";
+
+import { ACCOUNT_HOME_MARKER_ENV, MAIN_ACCOUNT_ID } from "@specweave-studio/shared/accountHomes";
 import type * as Redacted from "effect/Redacted";
 import { inheritedAccountHomeEnvironment } from "../accountHome.ts";
 import { withGitHubSpawnEnvironment } from "../sourceControl/gitHubSpawnEnvironment.ts";
@@ -36,23 +40,45 @@ export interface SpecweaveAgentIdentity {
 }
 
 /**
+ * SpecWeave's claim-name scope for one thread: `<tool>@<host>#<scope>`, so two
+ * threads of one tool on one computer never hold one task. Two accounts that
+ * imported the same session share thread ids, so the account home is part of
+ * it. Short, because the name shows on every board line.
+ */
+export function specweaveAgentScope(
+  threadId: string,
+  homeId: string = inheritedAccountHomeEnvironment()[ACCOUNT_HOME_MARKER_ENV] ?? MAIN_ACCOUNT_ID,
+): string {
+  return NodeCrypto.createHash("sha256")
+    .update(`${homeId}\0${threadId}`)
+    .digest("hex")
+    .slice(0, 12);
+}
+
+/**
  * What SpecWeave reads to bind its ledger and hooks to this thread. An unknown
  * model is "" rather than absent, so a value inherited from the server's own
- * environment cannot name the wrong model.
+ * environment cannot name the wrong model. An older SpecWeave ignores the scope.
  */
 export function specweaveAgentEnvironment(identity: SpecweaveAgentIdentity): {
   readonly SPECWEAVE_STUDIO_THREAD_ID: string;
   readonly SPECWEAVE_TOOL: string;
   readonly SPECWEAVE_MODEL: string;
+  readonly SPECWEAVE_AGENT_SCOPE: string;
   readonly [name: string]: string;
 } {
+  const accountHome = inheritedAccountHomeEnvironment();
   return {
     SPECWEAVE_STUDIO_THREAD_ID: identity.threadId,
     SPECWEAVE_TOOL: identity.tool,
     SPECWEAVE_MODEL: identity.model ?? "",
+    SPECWEAVE_AGENT_SCOPE: specweaveAgentScope(
+      identity.threadId,
+      accountHome[ACCOUNT_HOME_MARKER_ENV] ?? MAIN_ACCOUNT_ID,
+    ),
     // An extra account's home and marker (2005), so a Codex `inherit = "core"` shell or an
     // instance environment cannot send `specweave-studio` to the main account's server.
-    ...inheritedAccountHomeEnvironment(),
+    ...accountHome,
   };
 }
 

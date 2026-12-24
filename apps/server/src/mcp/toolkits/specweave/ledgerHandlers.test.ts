@@ -678,6 +678,42 @@ describe("planLedgerCall (1497)", () => {
       }).kind,
     ).toBe("write");
   });
+
+  it("with per-thread names, refuses a sibling's scoped hold and takes the unscoped one only with proof", () => {
+    const me = "claude@host#aaaaaaaaaaaa";
+    const sibling = task({ status: "claimed", by: "claude@host#bbbbbbbbbbbb" });
+    expect(
+      planLedgerCall({ action: "release", task: sibling, agent: me, owner: { kind: "caller" } }),
+    ).toMatchObject({ kind: "refuse", message: expect.stringContaining("another agent") });
+    const legacy = task({ status: "claimed", by: "claude@host" });
+    expect(
+      planLedgerCall({ action: "release", task: legacy, agent: me, owner: { kind: "caller" } }),
+    ).toEqual({ kind: "write" });
+    expect(
+      planLedgerCall({
+        action: "release",
+        task: legacy,
+        agent: me,
+        owner: { kind: "thread", name: '"Lane B" (thread-b)' },
+      }),
+    ).toMatchObject({ kind: "refuse", message: expect.stringContaining("(claude@host)") });
+    for (const action of ["claim", "block"] as const) {
+      expect(
+        planLedgerCall({ action, task: legacy, agent: me, owner: { kind: "caller" } }),
+      ).toMatchObject({
+        kind: "refuse",
+        message: expect.stringContaining("specweave task release T-01"),
+      });
+    }
+    expect(
+      planLedgerCall({
+        action: "release",
+        task: legacy,
+        agent: "codex@host#a",
+        owner: { kind: "caller" },
+      }),
+    ).toMatchObject({ kind: "refuse" });
+  });
 });
 
 describe("commandRunsWithoutShell (1497 review)", () => {

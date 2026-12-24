@@ -37,6 +37,10 @@ export interface SwitcherAccount {
   readonly unread?: number;
   /** The desktop app's first account, whose process is the app itself and keeps running. */
   readonly main?: boolean;
+  /** It closed unexpectedly too often and is not started again until it is chosen. */
+  readonly stopped?: "crashed";
+  /** The environment id of that account's own server on this computer (desktop). */
+  readonly environmentId?: string;
 }
 
 export interface AccountSwitcherState {
@@ -130,7 +134,9 @@ function createStore<T>(initial: T) {
     get: () => value,
     set: (next: T) => {
       value = next;
-      for (const listener of listeners) listener();
+      // A copy: a listener that subscribes again while being told is told next time, not
+      // in this pass (a Set also visits what is added while it is walked, without end).
+      for (const listener of [...listeners]) listener();
     },
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -153,6 +159,8 @@ export function desktopAccountsState(
       current: account.current,
       ...(account.unread === undefined ? {} : { unread: account.unread }),
       ...(account.main ? { main: true } : {}),
+      ...(account.stopped === undefined ? {} : { stopped: account.stopped }),
+      ...(account.environmentId === undefined ? {} : { environmentId: account.environmentId }),
     })),
     canAdd: state.canAdd,
     adding: state.adding,

@@ -11,6 +11,7 @@ import {
   DoorOpenIcon,
   Link2Icon,
   MessageSquareShareIcon,
+  PencilIcon,
   RefreshCwIcon,
   Settings2Icon,
 } from "lucide-react";
@@ -48,6 +49,7 @@ import {
 import { useMachineNickname, useMachineNicknames } from "../../studio/machineNickname";
 import { requestAway } from "../../studio/awayRequest";
 import { requestMigrateProjectThreads } from "../handoff/HandOffMachineDialog";
+import { RenameMachineDialog } from "../settings/RenameMachineDialog";
 import { ProjectSyncDialog } from "./ProjectSyncDialog";
 import { useConnectLinkedMachine } from "./ConnectLinkedMachine";
 import { useProjectSyncMenu, type SyncAsk } from "./useProjectSyncMenu";
@@ -171,6 +173,7 @@ export function OrchestratorSwitcher({
   links = [],
   onLink = null,
   onLeave = null,
+  onRename = null,
   identity = null,
   windowEnvironmentId = null,
 }: {
@@ -227,6 +230,8 @@ export function OrchestratorSwitcher({
   onLink?: ((key: string) => void) | null;
   /** "Leave this machine…": Away mode for everything live here. */
   onLeave?: (() => void) | null;
+  /** "Rename…": the Settings > Machines dialog for the machine shown. */
+  onRename?: (() => void) | null;
 }) {
   // Switch views only after the menu popup has left the DOM: the page being
   // left is hidden under an Activity, and a menu hidden mid-close stays mounted
@@ -267,6 +272,7 @@ export function OrchestratorSwitcher({
     onSync !== null ||
     onAdd !== null ||
     onLeave !== null ||
+    onRename !== null ||
     (onLink !== null && links.length > 0);
   if (!viewable && !machineActions)
     return (
@@ -624,6 +630,17 @@ export function OrchestratorSwitcher({
               )}
             </MenuItem>
           )}
+          {onRename ? (
+            <MenuItem
+              data-machine-action="rename"
+              onClick={() => {
+                pendingView.current = onRename;
+              }}
+            >
+              <PencilIcon aria-hidden />
+              {tx("Rename…")}
+            </MenuItem>
+          ) : null}
           {onLeave ? (
             <MenuItem
               data-machine-action="leave"
@@ -712,6 +729,8 @@ export function ProjectOrchestratorSwitcher({
   syncReadOnly?: boolean;
 }) {
   const navigate = useNavigate();
+  const tx = useTx();
+  const [renaming, setRenaming] = useState(false);
   // A nickname shows as typed; only a host label drops its owner.
   const name = useMachineNickname(project.environmentId, label);
   const identity = useMachineIdentity(project.environmentId, label);
@@ -852,6 +871,7 @@ export function ProjectOrchestratorSwitcher({
         }}
         // Away mode runs on this device's machine, so it is offered only there.
         onLeave={isThisDevice ? () => requestAway("away") : null}
+        onRename={() => setRenaming(true)}
         onAllowWorkers={() => void navigate({ to: "/settings/connections" })}
         onContinuePersonal={
           project.workspaceSettings?.kind === "personal"
@@ -883,6 +903,18 @@ export function ProjectOrchestratorSwitcher({
           joining
         />
       )}
+      {renaming ? (
+        <RenameMachineDialog
+          environmentId={project.environmentId}
+          // The computer's own name, as Settings shows it; `label` falls back to a placeholder.
+          hostLabel={
+            environments.find((item) => item.environmentId === project.environmentId)?.label ??
+            tx("This machine")
+          }
+          open
+          onOpenChange={setRenaming}
+        />
+      ) : null}
       {files.dialog ? (
         <ProjectSyncDialog
           projectTitle={projectTitle}

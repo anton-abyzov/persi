@@ -12,6 +12,7 @@ import {
   LIVE_PATHS_STALE_MS,
   livePathsOrFail,
   otherHomeUses,
+  otherHomesUsingFolder,
   publishLivePaths,
   readOtherHomesLivePaths,
 } from "./accountLivePaths.ts";
@@ -183,5 +184,49 @@ describe("live paths of the other account homes", () => {
     // The main account may be the installed service: its stale list never counts.
     publishLivePaths(root, [], NOW);
     expect(readOtherHomesLivePaths(b2, later).ok).toBe(false);
+  });
+
+  it("names the homes with a project at, in or around a folder, and those not known", () => {
+    const root = makeRoot(["b2", "c3"]);
+    const umbrella = NodePath.join(root, "Umb");
+    const nested = NodePath.join(umbrella, "repos", "app");
+    // Only one account: nothing to say.
+    expect(otherHomesUsingFolder(makeRoot([]), [nested], false)).toEqual({
+      using: [],
+      unknown: [],
+    });
+    publishLivePaths(
+      NodePath.join(root, "accounts", "b2"),
+      [
+        { paths: [umbrella], owner: `project ${umbrella}` },
+        { paths: [NodePath.join(root, "other", "wt")], owner: "thread t1" },
+      ],
+      NOW - 10 * LIVE_PATHS_STALE_MS,
+    );
+    // b2's list is stale and still counts; c3 has data but no file, so it is not known.
+    expect(otherHomesUsingFolder(root, [nested], false)).toEqual({
+      using: ["b2"],
+      unknown: ["c3"],
+    });
+    const b2 = NodePath.join(root, "accounts", "b2");
+    expect(otherHomesUsingFolder(b2, [umbrella], false)).toEqual({
+      using: [],
+      unknown: ["c3", "main"],
+    });
+    publishLivePaths(NodePath.join(root, "accounts", "c3"), [], NOW);
+    // b2's project is inside the folder, or the folder differs only in case.
+    expect(otherHomesUsingFolder(root, [root], false).using).toEqual(["b2"]);
+    expect(otherHomesUsingFolder(root, [umbrella.toLowerCase()], true).using).toEqual(["b2"]);
+    expect(otherHomesUsingFolder(root, [umbrella.toLowerCase()], false).using).toEqual([]);
+    // A chat's folder is not a project.
+    expect(otherHomesUsingFolder(root, [NodePath.join(root, "other")], false).using).toEqual([]);
+    // An account taken off the menu works nowhere, whatever its old file says.
+    const list = { entries: [{ id: "main" }, { id: "b2", removed: true }, { id: "c3" }] };
+    const listFile = NodePath.join(root, "userdata", "accounts.json");
+    NodeFS.writeFileSync(listFile, JSON.stringify(list));
+    expect(otherHomesUsingFolder(root, [nested], false).using).toEqual([]);
+    NodeFS.rmSync(listFile);
+    NodeFS.writeFileSync(NodePath.join(root, "accounts", "live-paths", "b2.json"), "{");
+    expect(otherHomesUsingFolder(root, [nested], false)).toEqual({ using: [], unknown: ["b2"] });
   });
 });

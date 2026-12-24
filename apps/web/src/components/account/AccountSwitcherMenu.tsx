@@ -190,6 +190,13 @@ export function AccountSwitcherRows({ switcher }: { readonly switcher: AccountMe
                   <span className="truncate font-medium text-warning-foreground text-xs">
                     {tx("Needs sign-in")}
                   </span>
+                ) : account.stopped === "crashed" ? (
+                  <span
+                    className="font-medium text-warning-foreground text-xs"
+                    data-account-stopped
+                  >
+                    {tx("Stopped after closing unexpectedly. Choose it to try again.")}
+                  </span>
                 ) : null}
               </span>
               {unread ? (

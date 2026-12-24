@@ -581,6 +581,12 @@ export interface ProviderAdapterV2ForkThreadInput {
   readonly ownerNodeId?: NodeId;
   readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
+  /**
+   * The source is a session imported from the provider's own history, forked
+   * at head into the same row. An adapter whose program forks on its first
+   * turn may only bind the new id here and fork then.
+   */
+  readonly importedSession?: true;
 }
 
 export interface ProviderAdapterV2EventSubscription {

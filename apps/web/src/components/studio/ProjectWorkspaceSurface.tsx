@@ -26,6 +26,7 @@ import { useProjectThreadInventory } from "../../studio/useProjectThreadInventor
 import { ProjectExecutionHistory, ProjectThreadAvailability } from "./ProjectExecutionHistory";
 import { ProjectHandoffRecovery } from "./ProjectHandoffRecovery";
 import { ProjectFolderHealthNotice } from "./ProjectFolderHealthNotice";
+import { SharedFolderNotice } from "./SharedFolderNotice";
 import {
   toggleProjectThreadResolution,
   resolutionKey,
@@ -2242,11 +2243,14 @@ export function ProjectWorkspaceSurface({
               <ProjectHandoffRecovery scopes={executionScopes} members={iconCheckouts} />
               {/* A personal project has no folder of its own to relink; wait for its kind. */}
               {snapshot && !machinePrivate ? (
-                <ProjectFolderHealthNotice
-                  project={project}
-                  machine={machineName}
-                  onRelink={() => openSettingsAt("environment", "project-folder")}
-                />
+                <>
+                  <ProjectFolderHealthNotice
+                    project={project}
+                    machine={machineName}
+                    onRelink={() => openSettingsAt("environment", "project-folder")}
+                  />
+                  <SharedFolderNotice project={project} />
+                </>
               ) : null}
               <ProjectExecutionHistory
                 project={project}

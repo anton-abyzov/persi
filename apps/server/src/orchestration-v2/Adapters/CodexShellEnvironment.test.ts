@@ -17,7 +17,10 @@ import * as NodePath from "node:path";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 
 import { readThreadIncrementProgress } from "../../project/ThreadIncrementProgress.ts";
-import { codexShellEnvironmentArgs } from "../../provider/RuntimeInstructions.ts";
+import {
+  codexShellEnvironmentArgs,
+  specweaveAgentScope,
+} from "../../provider/RuntimeInstructions.ts";
 
 const scratch: string[] = [];
 afterAll(() => {
@@ -103,6 +106,8 @@ describe("codexShellEnvironmentArgs", () => {
       'shell_environment_policy.set.SPECWEAVE_TOOL="codex"',
       "-c",
       'shell_environment_policy.set.SPECWEAVE_MODEL=""',
+      "-c",
+      `shell_environment_policy.set.SPECWEAVE_AGENT_SCOPE="${specweaveAgentScope('a"b\\c\nd')}"`,
     ]);
   });
 });

@@ -34,6 +34,7 @@ import { anotherAccountFr } from "./anotherAccount/fr";
 import { serverListFr } from "./serverList/fr";
 import { storageReclaimFr } from "./storageReclaim/fr";
 import { accountSwitcherFr } from "./accountSwitcher/fr";
+import { sharedFolderFr } from "./sharedFolder/fr";
 import { usageAccountsFr } from "./usageAccounts/fr";
 
 /** French Settings titles and labels. "fil" for thread, as in the message catalog. */
@@ -61,6 +62,7 @@ export const fr: PhraseCatalog = {
   ...serverListFr,
   ...storageReclaimFr,
   ...accountSwitcherFr,
+  ...sharedFolderFr,
   ...usageAccountsFr,
   ...handoffFr,
   ...iphoneFr,
