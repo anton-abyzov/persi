@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-11T22:00:00Z",
+  "updatedAt": "2026-12-23T22:00:00Z",
   "compatibility": [
     {
       "driver": "muse",
@@ -408,11 +408,6 @@
                   }
                 ],
                 "promptInjectedValues": ["ultrathink"]
-              },
-              {
-                "id": "fastMode",
-                "label": "Fast Mode",
-                "type": "boolean"
               }
             ]
           },
@@ -461,11 +456,6 @@
                   }
                 ],
                 "promptInjectedValues": ["ultrathink"]
-              },
-              {
-                "id": "fastMode",
-                "label": "Fast Mode",
-                "type": "boolean"
               }
             ]
           },
@@ -510,11 +500,6 @@
                   }
                 ],
                 "promptInjectedValues": ["ultrathink"]
-              },
-              {
-                "id": "fastMode",
-                "label": "Fast Mode",
-                "type": "boolean"
               },
               {
                 "id": "contextWindow",
@@ -577,11 +562,6 @@
                     "label": "Max"
                   }
                 ]
-              },
-              {
-                "id": "fastMode",
-                "label": "Fast Mode",
-                "type": "boolean"
               }
             ]
           },

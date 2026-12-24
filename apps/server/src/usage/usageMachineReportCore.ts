@@ -5,7 +5,8 @@
  * Two feeds: transcript records, each named by the folder it came from, and
  * turns Persi recorded for providers that keep no transcript. A record
  * whose session a thread owns is `app` and takes that thread's project; any
- * other is `native`.
+ * other is `native`. Another Persi account's records on this computer (2005)
+ * fold into cells of their own, and their hours are tagged with the account.
  *
  * Pure, so the grouping rules are testable without files or a database.
  *
@@ -19,6 +20,10 @@ import type {
   UsageMachineSource,
   UsageTokenTotals,
 } from "@specweave-studio/contracts";
+import {
+  isUnknownUsageAccountKey,
+  usageAccountKeyDriver,
+} from "@specweave-studio/shared/usageAccountKey";
 
 import type { ResolvedAccount } from "./usageAccountSpans.ts";
 import { makeDayFormatter } from "./usageAggregation.ts";
@@ -98,8 +103,24 @@ export interface MachineReportTurn {
   readonly sessionKey: string;
 }
 
+/**
+ * The key another account's recorded hour travels under. A provider login this home knows (a
+ * span, a reading or a sign-in here) keeps its key; any other is that account's own and folds
+ * into `<driver>:other-account:<accountId>`, so its name never reaches this account's devices.
+ */
+export function otherAccountUsageKey(
+  accountKey: string,
+  accountId: string,
+  known: ReadonlySet<string>,
+): string {
+  if (known.has(accountKey) || isUnknownUsageAccountKey(accountKey)) return accountKey;
+  return `${usageAccountKeyDriver(accountKey)}:other-account:${accountId}`;
+}
+
 export interface MachineReportResult {
   readonly cells: readonly UsageMachineCell[];
+  /** Other Persi accounts' cells, by account id; `native` and without a project. */
+  readonly otherAccounts: ReadonlyMap<string, readonly UsageMachineCell[]>;
   readonly hourly: readonly UsageMachineHour[];
   /** Only folders that contributed, re-indexed; cells and hours point into it. */
   readonly sources: readonly UsageMachineSource[];
@@ -120,6 +141,7 @@ interface MutableCell {
   readonly origin: UsageMachineOrigin;
   readonly projectId: string | null;
   readonly source: number | null;
+  readonly otherAccount: string | null;
   tokens: number;
   costUsd: number;
   requests: number;
@@ -135,6 +157,7 @@ interface MutableHour {
   readonly held: boolean;
   readonly origin: UsageMachineOrigin;
   readonly source: number | null;
+  readonly otherAccount: string | null;
   tokens: number;
   costUsd: number;
   requests: number;
@@ -185,6 +208,67 @@ export class MachineReportBuilder {
       costUsd,
       unpriced,
       sessionKey: record.sessionId,
+      otherAccount: null,
+    });
+  }
+
+  /** A record of a session another Persi account on this computer owns. */
+  addOtherAccountRecord(
+    record: MachineReportRecord,
+    sourceIndex: number,
+    accountId: string,
+    model: string,
+    costUsd: number,
+    unpriced: boolean,
+  ): void {
+    const source = this.#sources.get(sourceIndex);
+    if (source === undefined) return;
+    // This home's sign-ins never name another home's session: its owner line does, and it
+    // teaches nothing about which account an owner is.
+    const { accountKey, rule } = source.resolve(record.timestampMs);
+    this.#add({
+      session: source.ownedBySession === true && record.sessionId !== "" ? record.sessionId : null,
+      atMs: record.timestampMs,
+      account: { accountKey, rule },
+      model,
+      origin: "native",
+      projectId: null,
+      source: sourceIndex,
+      tokens: totalTokens(record.totals),
+      costUsd,
+      unpriced,
+      sessionKey: record.sessionId,
+      otherAccount: accountId,
+    });
+  }
+
+  /** An hour of turns another account recorded for a provider that keeps no transcript. */
+  addOtherAccountHour(
+    accountId: string,
+    hour: {
+      readonly hourStartMs: number;
+      readonly accountKey: string;
+      readonly model: string;
+      readonly tokens: number;
+      readonly costUsd: number;
+      readonly requests: number;
+    },
+  ): void {
+    if (hour.requests < 1) return;
+    this.#add({
+      session: null,
+      atMs: hour.hourStartMs,
+      account: { accountKey: hour.accountKey, rule: "recorded" },
+      model: hour.model,
+      origin: "native",
+      projectId: null,
+      source: null,
+      tokens: hour.tokens,
+      costUsd: hour.costUsd,
+      unpriced: false,
+      sessionKey: "",
+      otherAccount: accountId,
+      requests: Math.round(hour.requests),
     });
   }
 
@@ -201,6 +285,7 @@ export class MachineReportBuilder {
       costUsd: turn.costUsd ?? 0,
       unpriced: turn.costUsd === null,
       sessionKey: turn.sessionKey,
+      otherAccount: null,
     });
   }
 
@@ -216,7 +301,11 @@ export class MachineReportBuilder {
     readonly costUsd: number;
     readonly unpriced: boolean;
     readonly sessionKey: string;
+    readonly otherAccount: string | null;
+    /** Requests this input stands for; one record or turn unless an hour is folded in. */
+    readonly requests?: number;
   }): void {
+    const requests = input.requests ?? 1;
     const { accountKey, rule } = input.account;
     // Only deferred sessions need it; elsewhere the account is already final.
     const held = input.session !== null && rule === "recorded" && input.account.strong === true;
@@ -236,6 +325,7 @@ export class MachineReportBuilder {
         input.source ?? "",
         input.session ?? "",
         held ? "held" : "",
+        input.otherAccount ?? "",
       ].join("\u0000");
       let cell = this.#lastCell?.key === key ? this.#lastCell.cell : this.#cells.get(key);
       if (cell === undefined) {
@@ -250,6 +340,7 @@ export class MachineReportBuilder {
           origin: input.origin,
           projectId: input.projectId,
           source: input.source,
+          otherAccount: input.otherAccount,
           tokens: 0,
           costUsd: 0,
           requests: 0,
@@ -260,11 +351,11 @@ export class MachineReportBuilder {
       }
       this.#lastCell = { key, cell };
       cell.rule = weakerRule(cell.rule, rule);
-      if (input.account.strong === true) cell.strongRequests += 1;
+      if (input.account.strong === true) cell.strongRequests += requests;
       cell.tokens += tokens;
       cell.costUsd += input.costUsd;
-      cell.requests += 1;
-      if (input.unpriced) cell.unpricedRequests += 1;
+      cell.requests += requests;
+      if (input.unpriced) cell.unpricedRequests += requests;
       if (input.sessionKey.length > 0) cell.sessions.add(input.sessionKey);
     }
 
@@ -277,6 +368,7 @@ export class MachineReportBuilder {
         input.source ?? "",
         input.session ?? "",
         held ? "held" : "",
+        input.otherAccount ?? "",
       ].join("\u0000");
       let hour = this.#hours.get(key);
       if (hour === undefined) {
@@ -288,6 +380,7 @@ export class MachineReportBuilder {
           held,
           origin: input.origin,
           source: input.source,
+          otherAccount: input.otherAccount,
           tokens: 0,
           costUsd: 0,
           requests: 0,
@@ -297,7 +390,7 @@ export class MachineReportBuilder {
       hour.rule = weakerRule(hour.rule, rule);
       hour.tokens += tokens;
       hour.costUsd += input.costUsd;
-      hour.requests += 1;
+      hour.requests += requests;
     }
   }
 
@@ -370,6 +463,7 @@ export class MachineReportBuilder {
         cell.origin,
         cell.projectId ?? "",
         cell.source ?? "",
+        cell.otherAccount ?? "",
       ].join("\u0000");
       const merged = cellsByKey.get(key);
       if (merged === undefined) {
@@ -387,7 +481,13 @@ export class MachineReportBuilder {
     const hoursByKey = new Map<string, MutableHour>();
     for (const hour of this.#hours.values()) {
       const accountKey = settle(hour.accountKey, hour.rule, hour.source, hour.session, hour.held);
-      const key = [hour.hourStartMs, accountKey, hour.origin, hour.source ?? ""].join("\u0000");
+      const key = [
+        hour.hourStartMs,
+        accountKey,
+        hour.origin,
+        hour.source ?? "",
+        hour.otherAccount ?? "",
+      ].join("\u0000");
       const merged = hoursByKey.get(key);
       if (merged === undefined) {
         hoursByKey.set(key, { ...hour, accountKey, session: null, held: false });
@@ -409,8 +509,8 @@ export class MachineReportBuilder {
       return { key: source.key, provider: source.provider };
     });
 
-    const cells = [...cellsByKey]
-      .map(([key, cell]): UsageMachineCell => ({
+    const allCells = [...cellsByKey]
+      .map(([key, cell]): UsageMachineCell & { readonly otherAccount: string | null } => ({
         day: cell.day as UsageMachineCell["day"],
         accountKey: cell.accountKey,
         model: cell.model,
@@ -422,6 +522,7 @@ export class MachineReportBuilder {
         requests: cell.requests,
         unpricedRequests: cell.unpricedRequests,
         sessions: sessionsByKey.get(key)!.size,
+        otherAccount: cell.otherAccount,
       }))
       // Stable ordering keeps payloads diffable and snapshot tests meaningful.
       .sort(
@@ -433,6 +534,12 @@ export class MachineReportBuilder {
           (a.projectId ?? "").localeCompare(b.projectId ?? "") ||
           (a.source ?? -1) - (b.source ?? -1),
       );
+    const cells: UsageMachineCell[] = [];
+    const otherAccounts = new Map<string, UsageMachineCell[]>();
+    for (const { otherAccount, ...cell } of allCells) {
+      if (otherAccount === null) cells.push(cell);
+      else otherAccounts.set(otherAccount, [...(otherAccounts.get(otherAccount) ?? []), cell]);
+    }
 
     const hourly = [...hoursByKey.values()]
       .map((hour): UsageMachineHour => ({
@@ -443,15 +550,17 @@ export class MachineReportBuilder {
         tokens: hour.tokens,
         costUsd: roundUsd(hour.costUsd),
         requests: hour.requests,
+        ...(hour.otherAccount === null ? {} : { otherAccount: hour.otherAccount }),
       }))
       .sort(
         (a, b) =>
           a.hourStartMs - b.hourStartMs ||
           a.accountKey.localeCompare(b.accountKey) ||
           (a.origin ?? "").localeCompare(b.origin ?? "") ||
-          (a.source ?? -1) - (b.source ?? -1),
+          (a.source ?? -1) - (b.source ?? -1) ||
+          (a.otherAccount ?? "").localeCompare(b.otherAccount ?? ""),
       );
 
-    return { cells, hourly, sources, identities };
+    return { cells, otherAccounts, hourly, sources, identities };
   }
 }

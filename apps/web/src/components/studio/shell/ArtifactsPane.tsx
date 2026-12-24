@@ -45,7 +45,9 @@ export function ProjectArtifactsButton(props: {
   readonly onClick: () => void;
 }): ReactNode {
   return (
-    <Tip label="Whiteboards, slides, sheets, docs, forms, apps and designs">
+    <Tip
+      label={`Artifacts (${props.count}): whiteboards, slides, sheets, docs, forms, apps and designs`}
+    >
       <button
         type="button"
         className="project-control sws-top-button sws-artifacts-button"

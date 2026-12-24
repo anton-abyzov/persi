@@ -325,6 +325,7 @@ import * as HandoffPeers from "./handoff/handoffPeers.ts";
 import * as HandoffReceiver from "./handoff/HandoffReceiver.ts";
 import * as HandoffTransferStore from "./handoff/HandoffTransferStore.ts";
 import * as ExtrasReceiver from "./handoff/ExtrasReceiver.ts";
+import * as ProjectKeepUp from "./fleet/ProjectKeepUp.ts";
 import * as ProjectSync from "./fleet/ProjectSync.ts";
 import * as ProjectSyncExtras from "./fleet/ProjectSyncExtras.ts";
 import * as ProjectSyncRpc from "./fleet/ProjectSyncRpc.ts";
@@ -946,6 +947,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(ProjectSyncExtras.layer.pipe(Layer.provideMerge(ProjectSync.layer))),
     Layer.provide(HandoffPeers.layer),
     Layer.provide(RemoteWorkers.layerFleetWorkers),
+  ),
+  // "Keep checkouts up to date" (2002): fetches and moves clean default-branch checkouts
+  // through Sync. The same ProjectSync layer value as the handlers above, so one instance
+  // and one project lock (layers are shared by value).
+  Layer.effectDiscard(ProjectKeepUp.make.pipe(Effect.flatMap((job) => job.start()))).pipe(
+    Layer.provide(ProjectSync.layer),
   ),
   // Folder copy: the source's line to a copy's destination machine, for secrets sent sealed.
   SealedSecretsPeer.layer.pipe(Layer.provide(RemoteWorkers.layerFleetWorkers)),

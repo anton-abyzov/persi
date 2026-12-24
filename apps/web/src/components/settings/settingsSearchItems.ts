@@ -1049,6 +1049,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "keep-checkouts-current",
+    title: "Keep checkouts up to date",
+    to: "/settings/source-control",
+    scope: "project-defaults",
+    searchTerms: [
+      "keep up current fast-forward fetch every 15 minutes default branch main behind origin checkout background sync",
+    ],
+  },
+  {
     id: "remove-agent-credits-on-merge",
     title: "Remove agent credits when merging",
     to: "/settings/source-control",

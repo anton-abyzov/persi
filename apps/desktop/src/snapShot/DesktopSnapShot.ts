@@ -82,6 +82,7 @@ import { MAC_PERMISSION_SETTINGS_URLS } from "../permissions/MacPermission.ts";
 import { showWindowsCaptureOverlay } from "./WindowsCaptureFeedback.ts";
 import { appGlobalShortcuts } from "../quickEntry/appGlobalShortcuts.ts";
 import { ShortcutSuppression, type SuppressionOwner } from "./shortcutSuppression.ts";
+import { isExtraAccount } from "../accounts/accountRole.ts";
 import { globalShortcutClaimMessage } from "../quickEntry/GlobalShortcutRegistry.ts";
 
 import {
@@ -256,6 +257,8 @@ type SnapShotSystemAnimationSettings = Pick<
 >;
 
 function captureMode(platform: NodeJS.Platform): DesktopSnapShotState["mode"] {
+  // One process on the computer holds the capture shortcut: the main account's.
+  if (isExtraAccount) return "unavailable";
   if (platform === "linux")
     return isWaylandSession(platform, process.env) ? "portal" : "unavailable";
   return platform === "darwin" || platform === "win32" ? "direct" : "unavailable";

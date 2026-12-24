@@ -93,11 +93,6 @@
     gap: 6px;
   }
   @media (max-width: 760px) {
-    & button span {
-      display: none;
-    }
-  }
-  @media (max-width: 760px) {
     & select {
       display: none;
     }

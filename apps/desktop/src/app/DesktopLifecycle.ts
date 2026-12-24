@@ -20,6 +20,9 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronTray from "../electron/ElectronTray.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopState from "./DesktopState.ts";
+import { ACCOUNT_RELAUNCH_EXIT_CODE } from "../accounts/accountChildMode.ts";
+import { isExtraAccount, markOwnQuit } from "../accounts/accountRole.ts";
+import { DesktopAccounts } from "../accounts/DesktopAccounts.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as QuickEntry from "../quickEntry/QuickEntryWindow.ts";
 
@@ -102,13 +105,25 @@ function addScopedListener<Args extends ReadonlyArray<unknown>>(
 const requestDesktopShutdownAndWait = Effect.fn("desktop.lifecycle.requestShutdownAndWait")(
   function* (
     afterBoundsFlush: Effect.Effect<void> = Effect.void,
-  ): Effect.fn.Return<void, never, DesktopShutdown.DesktopShutdown | DesktopWindow.DesktopWindow> {
+  ): Effect.fn.Return<
+    void,
+    never,
+    DesktopShutdown.DesktopShutdown | DesktopState.DesktopState | DesktopWindow.DesktopWindow
+  > {
     const shutdown = yield* DesktopShutdown.DesktopShutdown;
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
     yield* desktopWindow.flushMainWindowBounds;
     yield* afterBoundsFlush;
-    yield* shutdown.request;
-    yield* shutdown.awaitComplete;
+    // Beside this process's own shutdown, and joined before the quit, so it can still end an
+    // account that hangs. Homes, servers and pipes are separate.
+    const state = yield* DesktopState.DesktopState;
+    yield* Effect.all(
+      [
+        (yield* Ref.get(state.accountProcesses)).stop,
+        shutdown.request.pipe(Effect.andThen(shutdown.awaitComplete)),
+      ],
+      { concurrency: "unbounded", discard: true },
+    );
   },
 );
 
@@ -175,6 +190,8 @@ function quitFromSignal(
       yield* Ref.set(state.shutdownBegun, true);
       yield* logLifecycleInfo("process signal received", { signal });
       yield* requestDesktopShutdownAndWait();
+      // A signal to an extra account's process ends that account only.
+      markOwnQuit();
       yield* electronApp.quit;
     }).pipe(Effect.withSpan("desktop.lifecycle.processSignal")),
   );
@@ -192,6 +209,11 @@ export const make = DesktopLifecycle.of({
       yield* Ref.set(state.quitting, true);
       yield* Ref.set(state.shutdownBegun, true);
       yield* requestDesktopShutdownAndWait();
+      // The main account's process starts this account again.
+      if (isExtraAccount) {
+        yield* electronApp.exit(ACCOUNT_RELAUNCH_EXIT_CODE);
+        return;
+      }
       if (environment.isDevelopment) {
         yield* electronApp.exit(75);
         return;
@@ -220,6 +242,7 @@ export const make = DesktopLifecycle.of({
     const localService = yield* DesktopLocalService.DesktopLocalService;
     const createTray = yield* ElectronTray.ElectronTray;
     const desktopState = yield* DesktopState.DesktopState;
+    const accounts = Option.getOrNull(yield* Effect.serviceOption(DesktopAccounts));
     const context = yield* Effect.context<DesktopLifecycleRegistrationServices>();
     const runEffect = Effect.runPromiseWith(context);
     let tray: ElectronTray.ElectronTrayHandle | undefined;
@@ -252,7 +275,8 @@ export const make = DesktopLifecycle.of({
             quitLabel: `Quit ${name}`,
             onOpen: () => {
               void runEffect(
-                desktopWindow.activate.pipe(
+                (accounts?.revealOther ?? Effect.succeed(false)).pipe(
+                  Effect.flatMap((other) => (other ? Effect.void : desktopWindow.activate)),
                   Effect.catchCause((cause) =>
                     logLifecycleError("failed to open a window from the tray", { cause }),
                   ),
@@ -335,6 +359,11 @@ export const make = DesktopLifecycle.of({
       );
     });
     yield* electronApp.on("before-quit", (event: Electron.Event) => {
+      // A quit in one account quits Persi: the main account's process ends this one too.
+      if (accounts?.quitThroughHub() === true) {
+        event.preventDefault();
+        return;
+      }
       handleBeforeQuit(
         event,
         runEffect,
@@ -351,6 +380,7 @@ export const make = DesktopLifecycle.of({
           // `quitting` alone also covers an install that has not quit the
           // app; a Dock click then still brings a window back.
           if (yield* Ref.get(state.shutdownBegun)) return;
+          if (accounts !== null && (yield* accounts.revealOther)) return;
           // A Dock click while a project window is in use must not pull the
           // main window over it. The main window is still recreated when it
           // was closed, and revealed when it is the only window left.
@@ -376,11 +406,12 @@ export const make = DesktopLifecycle.of({
           const app = yield* ElectronApp.ElectronApp;
           const state = yield* DesktopState.DesktopState;
           if (environment.platform === "darwin" || (yield* Ref.get(state.quitting))) return;
+          if (accounts?.reportWindowsClosed() === true) return;
           // On macOS the app outlives its last window, and so do the backend
           // it started and the threads running there. Do the same here while
           // this app owns the backend, with a tray icon to reopen or quit.
           // An attached service runs on without the app, so the app quits.
-          if (!(yield* localService.ownsBundledService)) {
+          if (accounts?.othersRunning() !== true && !(yield* localService.ownsBundledService)) {
             yield* app.quit;
             return;
           }
@@ -388,6 +419,10 @@ export const make = DesktopLifecycle.of({
           yield* showBackgroundTray;
         }).pipe(Effect.withSpan("desktop.lifecycle.windowAllClosed")),
       );
+    });
+
+    accounts?.onOthersWindowsClosed(() => {
+      void runEffect(showBackgroundTray);
     });
 
     if (environment.platform !== "win32") {

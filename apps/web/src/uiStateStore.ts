@@ -1,9 +1,11 @@
 import { Debouncer } from "@tanstack/react-pacer";
 import type { PullRequestMergeMethod } from "@specweave-studio/contracts";
 import { create } from "zustand";
+import { accountScopedName, tabUsesTodaysNames } from "./connection/accountNamespace";
 import { normalizeProjectPathForComparison } from "./lib/projectPaths";
 
-export const PERSISTED_STATE_KEY = "studio:ui-state:v1";
+// Project order, last visits and the sidebar scope are one account's (2005, AC-08).
+export const PERSISTED_STATE_KEY = accountScopedName("studio:ui-state:v1");
 // Version 1 stored card visibility, not folder expansion.
 const THREAD_CHANGED_FILES_EXPANSION_VERSION = 2;
 const LEGACY_PERSISTED_STATE_KEYS = [
@@ -163,7 +165,8 @@ function readPersistedState(): UiState {
   }
   try {
     const raw = window.localStorage.getItem(PERSISTED_STATE_KEY);
-    if (!raw) {
+    // The older keys hold the data of the account that has today's names.
+    if (!raw && tabUsesTodaysNames) {
       for (const legacyKey of LEGACY_PERSISTED_STATE_KEYS) {
         const legacyRaw = window.localStorage.getItem(legacyKey);
         if (!legacyRaw) {
@@ -173,6 +176,7 @@ function readPersistedState(): UiState {
       }
       return initialState;
     }
+    if (!raw) return initialState;
     return parsePersistedState(JSON.parse(raw) as PersistedUiState);
   } catch {
     return initialState;
@@ -230,7 +234,7 @@ export function persistState(state: UiState): void {
         pullRequestMergeMethod: state.pullRequestMergeMethod,
       } satisfies PersistedUiState),
     );
-    if (!legacyKeysCleanedUp) {
+    if (!legacyKeysCleanedUp && tabUsesTodaysNames) {
       legacyKeysCleanedUp = true;
       for (const legacyKey of LEGACY_PERSISTED_STATE_KEYS) {
         window.localStorage.removeItem(legacyKey);

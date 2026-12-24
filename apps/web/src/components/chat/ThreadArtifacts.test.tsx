@@ -344,7 +344,7 @@ it("names the chip and its list for this thread, and leads on to the project's a
   await render();
   const trigger = renderer!.root.findByProps({ "data-menu-trigger": "true" });
   expect(trigger.parent!.props.render.props["aria-label"]).toBe("6 artifacts in this thread");
-  expect(trigger.parent!.parent!.props["data-tip"]).toBe("Artifacts in this thread");
+  expect(trigger.parent!.parent!.props["data-tip"]).toBe("Artifacts in this thread (6)");
   expect(renderer!.root.findByProps({ "data-artifact-shelf-heading": "true" }).children).toEqual([
     "Artifacts in this thread",
   ]);

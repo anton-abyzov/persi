@@ -675,9 +675,13 @@ describe("processes in the full frame (AC-12)", () => {
 
 describe("ps naming (AC-06)", () => {
   it("parses ps lines, keeping commands with spaces", () => {
-    const rows = parsePsOutput("  12  3.5  2048 /usr/sbin/a b\n  13 0.0 0 kernel_task\nbad\n");
+    const rows = parsePsOutput(
+      "  12   502 grace  3.5  2048 /usr/sbin/a b\n  13 0 root 0.0 0 kernel_task\nbad\n",
+    );
     expect(rows.get(12)).toEqual({
       pid: 12,
+      uid: 502,
+      user: "grace",
       cpuPercent: 3.5,
       residentBytes: 2048 * 1024,
       command: "/usr/sbin/a b",

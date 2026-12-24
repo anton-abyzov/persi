@@ -29,6 +29,7 @@ import {
   LINKED_TO_ANOTHER_ACCOUNT_TITLE,
   SHARE_A_COMPUTER_GUIDE_LABEL,
 } from "~/cloud/cloudLinkAccount";
+import { useClaimedConnectAccount } from "~/cloud/connectAccountClaim";
 import { signInDialogFollowsUp, takeConnectSignInStartedNote } from "~/cloud/connectSignInStarted";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
@@ -44,6 +45,7 @@ import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "~
 import { teamRulesReachLock } from "~/teamRules/teamRulesView";
 import { useTeamRules } from "~/teamRules/useTeamRules";
 import { PHONE_CONNECT_PENDING_KEY } from "../settings/PhoneConnect.logic";
+import { AnotherAccountActions } from "../account/AnotherAccountActions";
 import { CloudEnvironmentConnectRows } from "./CloudEnvironmentConnectList";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -90,6 +92,7 @@ function ConfiguredConnectOnboardingDialog() {
   // Mirrors ManagedRelayAuthProvider: a pending Clerk session must not read as
   // signed-out, or its later activation would look like a fresh sign-in.
   const { isLoaded, isSignedIn, userId } = useAuth(CONNECT_ACCOUNT_AUTH);
+  const claimed = useClaimedConnectAccount();
   const [optOutState, setOptOutState] = useLocalStorage(
     CONNECT_ONBOARDING_OPT_OUT_STORAGE_KEY,
     EMPTY_CONNECT_ONBOARDING_OPT_OUT_STATE,
@@ -209,6 +212,8 @@ function ConfiguredConnectOnboardingDialog() {
     // must not be recorded as signed-out — the next render would then look
     // like a fresh sign-in on a cold load.
     if (isSignedIn && !userId) return;
+    // Nor before this window accepted the account (2005, AC-05).
+    if (isSignedIn && claimed !== userId) return;
     const previousAccount = observedAccountRef.current;
     const nextAccount = isSignedIn && userId ? userId : null;
     observedAccountRef.current = nextAccount;
@@ -235,7 +240,7 @@ function ConfiguredConnectOnboardingDialog() {
       setRequestedAccount(nextAccount);
       autoConnect.request(nextAccount);
     }
-  }, [isLoaded, isSignedIn, userId]);
+  }, [claimed, isLoaded, isSignedIn, userId]);
 
   // Open once the session scopes resolve so the step set is stable. Accounts
   // that chose "Don't show this again" are skipped.
@@ -416,6 +421,7 @@ function ConfiguredConnectOnboardingDialog() {
               publishAgentActivity={publishAgentActivity}
               disabled={applying || !canManageRelay || linkStateData === null || otherAccount}
               otherAccount={otherAccount}
+              linkedUserId={controller.linkState.data?.cloudUserId ?? null}
               notice={
                 turnedOnForAccount !== null && turnedOnForAccount === openForAccount
                   ? TURNED_ON_NOTICE
@@ -501,6 +507,7 @@ function PublishStep({
   publishAgentActivity,
   disabled,
   otherAccount,
+  linkedUserId,
   notice,
   operationError,
   onExposeEnvironmentChange,
@@ -511,6 +518,7 @@ function PublishStep({
   readonly disabled: boolean;
   /** Linked to another account: a notice of what to do instead replaces the error line. */
   readonly otherAccount: boolean;
+  readonly linkedUserId: string | null;
   /** Says what the sign-in already turned on and where to turn it off. */
   readonly notice: string | null;
   readonly operationError: string | null;
@@ -541,7 +549,7 @@ function PublishStep({
         />
       </div>
       {otherAccount ? (
-        <AnotherAccountNotice />
+        <AnotherAccountNotice linkedUserId={linkedUserId} />
       ) : operationError ? (
         <p className="text-xs text-destructive-foreground">{operationError}</p>
       ) : null}
@@ -550,7 +558,7 @@ function PublishStep({
 }
 
 /** Names no email address or account id (1736 D-02). */
-function AnotherAccountNotice() {
+function AnotherAccountNotice({ linkedUserId }: { readonly linkedUserId: string | null }) {
   const tx = useTx();
   return (
     <section
@@ -585,6 +593,7 @@ function AnotherAccountNotice() {
           </li>
         ))}
       </ul>
+      <AnotherAccountActions linkedUserId={linkedUserId} />
     </section>
   );
 }

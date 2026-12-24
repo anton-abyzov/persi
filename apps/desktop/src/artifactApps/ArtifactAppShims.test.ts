@@ -253,6 +253,7 @@ const setup = (
           shutdownBegun,
           updaterQuitAllowed: Ref.makeUnsafe(false),
           updateQuitGuards: Ref.makeUnsafe<ReadonlyArray<DesktopState.UpdateQuitGuard>>([]),
+          accountProcesses: Ref.makeUnsafe({ stop: Effect.void, resume: Effect.void }),
         }),
         Layer.mock(ArtifactAppShimRecords.ArtifactAppShimRecords)({
           writeReopen: (ids) => Effect.sync(() => void state.written.push([...ids])),

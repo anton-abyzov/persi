@@ -6,7 +6,7 @@ import {
   readConnectSignInStartedNote,
 } from "../../cloud/connectSignInStarted";
 import { isElectron } from "../../env";
-import { resolveClerkSignInProps } from "./authRedirect";
+import { accountSignInProps, resolveClerkSignInProps } from "./authRedirect";
 import { settleStaleSignIn } from "./settleStaleSignIn";
 
 // One open at a time in this window, whichever button asked: a second press
@@ -16,7 +16,11 @@ let opening = false;
 
 export function useStudioConnectAuthPrompt() {
   const clerk = useClerk();
-  const open = async (origin: ConnectSignInOrigin, renewing?: string) => {
+  const open = async (
+    origin: ConnectSignInOrigin,
+    renewing?: string,
+    account: { readonly email?: string | null; readonly chooseAccount?: boolean } = {},
+  ) => {
     if (opening) return;
     opening = true;
     try {
@@ -39,7 +43,9 @@ export function useStudioConnectAuthPrompt() {
       } else {
         mark();
       }
-      clerk.openSignIn(resolveClerkSignInProps(window.location.href, isElectron));
+      clerk.openSignIn(
+        accountSignInProps(resolveClerkSignInProps(window.location.href, isElectron), account),
+      );
     } finally {
       opening = false;
     }
@@ -52,5 +58,13 @@ export function useStudioConnectAuthPrompt() {
     openSetupAuthPrompt: () => void open("setup"),
     /** For Sign in again now, after its sign-out (1417): the account being renewed. */
     openRenewAuthPrompt: (accountId: string) => void open("renew", accountId),
+    /**
+     * For another Persi account (2005): a switch fills in its address, "Add
+     * account" asks the provider to show its account chooser.
+     */
+    openAccountAuthPrompt: (account: {
+      readonly email?: string | null;
+      readonly chooseAccount?: boolean;
+    }) => void open("app", undefined, account),
   };
 }

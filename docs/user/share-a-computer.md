@@ -1,16 +1,66 @@
 # Share a computer
 
-One Persi on a computer serves one person and one Persi account. This page
-covers the three cases that look alike at first, and gives an administrator
-checklist for the one that needs real setup: two people on one computer.
+One Persi on a computer serves one person. That person can keep up to five
+Persi accounts open side by side, each with its own local workspace. This page
+covers the cases that look alike at first, and gives an administrator checklist
+for the one that needs real setup: two people on one computer.
 
-| Your case                                                | What to do                                                   |
-| -------------------------------------------------------- | ------------------------------------------------------------ |
-| You changed Persi accounts on your own computer          | [Move the link to the new account](#you-changed-accounts)    |
-| You have several subscriptions, such as two Claude plans | [Add a provider instance](#one-person-several-subscriptions) |
-| Another person wants to use this computer too            | [Give them their own Persi](#two-people-on-one-computer)     |
+| Your case                                                          | What to do                                                       |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| You use several Persi accounts yourself, such as work and personal | [Add them to the account switcher](#several-accounts-one-person) |
+| You changed Persi accounts on your own computer                    | [Add the new account, or move the link](#you-changed-accounts)   |
+| You have several subscriptions, such as two Claude plans           | [Add a provider instance](#one-person-several-subscriptions)     |
+| Another person wants to use this computer too                      | [Give them their own Persi](#two-people-on-one-computer)         |
+
+## Several accounts, one person
+
+Open the account menu at the bottom of the sidebar and choose **Add account**.
+Persi asks the sign-in provider to show its account chooser, so you can pick
+another Google or GitHub account. The new account opens in a window of its own,
+and the accounts you already use stay signed in. Up to five accounts fit on the
+list.
+
+- **Switch** by choosing an account at the top of the account menu, with the
+  small avatar next to your name when two or more accounts are open, from the
+  command palette (**Switch to** and the account's name), or with
+  `Ctrl+Alt+1` to `Ctrl+Alt+5` (`Cmd+Option+1` to `Cmd+Option+5` on a Mac).
+  The AltGr key on Windows and Linux never switches accounts, so typing
+  characters such as `@` stays safe.
+- **Each account has its own local workspace**: its own projects, threads,
+  machines, settings and Connect link. The first account keeps the workspace
+  you had before; each added one starts empty.
+- **Remove an account** from the account menu to sign it out and take it off
+  the list. Its local workspace stays on this computer, and adding the account
+  again opens it. **Sign out of all accounts** signs every account out.
+- **In the hosted web app**, the list remembers each account's name, email and
+  picture, never a sign-in token. Each account keeps its own saved machines and
+  drafts in the browser, and switching signs in again with the address filled
+  in. Every open tab follows the switch. A page that this computer's own Persi
+  server serves stays one account, whoever signs in: use the desktop app there
+  for several accounts.
+
+Know the limits before you add an account:
+
+- **The accounts are not protected from each other.** They all run as your OS
+  user, so any of them, and any agent it runs, can read the others' files. Use
+  the switcher for your own accounts only. Another person needs their
+  [own OS user](#two-people-on-one-computer).
+- **Each open account costs about 350 MB of memory** for its window, plus
+  its own Persi server.
+- **Quick Ask, the capture shortcuts and Persi Jarvis work for the first
+  account** on the list, and so do Tailscale Serve and the WSL backend.
+- **An older background service keeps the other accounts closed.** If this
+  computer runs Persi as a background service from a version before accounts
+  side by side, the other accounts do not open until you update it with
+  **Update** at the bottom of the sidebar. They open after the update, without
+  a restart of the app.
 
 ## You changed accounts
+
+If you still use the earlier account, keep it and
+[add the new one](#several-accounts-one-person) instead: each gets its own
+workspace and its own link. If you leave the earlier account for good, move
+the link.
 
 A machine's Connect link belongs to the account that made it. A window signed
 in to another account can neither link nor unlink it, so a new account cannot
@@ -61,9 +111,10 @@ Give the second person their own Persi. That means:
 
 ### What not to do instead
 
-- **Do not link one Persi to two accounts.** One instance is one OS user: both
-  accounts would hold every project, token, secret and terminal of it, whatever
-  the app's lists show. Persi refuses it on purpose.
+- **Do not share one OS user between two people.** The account switcher keeps
+  each account's workspace apart, but every account of one OS user can read
+  every project, token, secret and terminal of the others. Persi refuses to
+  link one workspace to two accounts on purpose.
 - **Do not hand out a join line.** A join line made on this computer and
   redeemed on the other person's computer gives that computer the whole
   machine: every project, a terminal, and your provider sign-ins, which their

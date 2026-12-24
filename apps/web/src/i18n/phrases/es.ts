@@ -7,6 +7,7 @@ import { syncEs } from "./sync/es";
 import { handoffEs } from "./handoff/es";
 import { iphoneEs } from "./iphone/es";
 import { machineLabelsEs } from "./machineLabels/es";
+import { machineAccountsEs } from "./machineAccounts/es";
 import { actionMachineEs } from "./actionMachine/es";
 import { coordinatorMessagesEs } from "./coordinatorMessages/es";
 import { providerSignInEs } from "./providerSignIn/es";
@@ -23,6 +24,7 @@ import { writingStyleEs } from "./writingStyle/es";
 import { deviceStepsEs } from "./deviceSteps/es";
 import { previewUnreachableEs } from "./previewUnreachable/es";
 import { guidedAddEs } from "./guidedAdd/es";
+import { newYearEs } from "./newYear/es";
 import { starNoticeEs } from "./starNotice/es";
 import { allowedDevicesEs } from "./allowedDevices/es";
 import { phoneInstallsEs } from "./phoneInstalls/es";
@@ -31,6 +33,8 @@ import { connectAdminFiltersEs } from "./connectAdminFilters/es";
 import { anotherAccountEs } from "./anotherAccount/es";
 import { serverListEs } from "./serverList/es";
 import { storageReclaimEs } from "./storageReclaim/es";
+import { accountSwitcherEs } from "./accountSwitcher/es";
+import { usageAccountsEs } from "./usageAccounts/es";
 
 /** Spanish Settings titles and labels. "hilo" for thread, as in the message catalog. */
 export const es: PhraseCatalog = {
@@ -47,6 +51,7 @@ export const es: PhraseCatalog = {
   ...deviceStepsEs,
   ...previewUnreachableEs,
   ...guidedAddEs,
+  ...newYearEs,
   ...starNoticeEs,
   ...allowedDevicesEs,
   ...phoneInstallsEs,
@@ -55,9 +60,12 @@ export const es: PhraseCatalog = {
   ...anotherAccountEs,
   ...serverListEs,
   ...storageReclaimEs,
+  ...accountSwitcherEs,
+  ...usageAccountsEs,
   ...handoffEs,
   ...iphoneEs,
   ...machineLabelsEs,
+  ...machineAccountsEs,
   ...actionMachineEs,
   ...coordinatorMessagesEs,
   ...providerSignInEs,
@@ -304,6 +312,7 @@ export const es: PhraseCatalog = {
   "Reconnect the selected environment to change this setting.":
     "Vuelve a conectar el entorno seleccionado para cambiar este ajuste.",
   "Refresh upstreams at startup": "Actualizar upstreams al iniciar",
+  "Keep checkouts up to date": "Mantener las copias de trabajo al día",
   "Regular and frontier models": "Modelos normales y de frontera",
   "Remove agent credits when merging": "Quitar créditos de agentes al fusionar",
   "Resource History": "Historial de recursos",
@@ -3799,6 +3808,10 @@ export const es: PhraseCatalog = {
     "Obtiene las referencias upstream de este proyecto cuando Persi se inicia. Usa Pull para actualizar la copia de trabajo.",
   "Fetches upstream refs when Persi starts. Use Pull to update checkouts. Projects can override it.":
     "Obtiene las referencias upstream cuando Persi se inicia. Usa Pull para actualizar las copias de trabajo. Los proyectos pueden anularlo.",
+  "Every 15 minutes Persi fetches this project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed.":
+    "Cada 15 minutos Persi obtiene los repositorios de este proyecto y avanza una copia de trabajo cuando está en la rama predeterminada, no tiene cambios ni commits propios y no hay ningún hilo ejecutándose en ella. No se fusiona, restablece ni guarda en stash nada.",
+  "Every 15 minutes Persi fetches each project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed. Projects can override it.":
+    "Cada 15 minutos Persi obtiene los repositorios de cada proyecto y avanza una copia de trabajo cuando está en la rama predeterminada, no tiene cambios ni commits propios y no hay ningún hilo ejecutándose en ella. No se fusiona, restablece ni guarda en stash nada. Los proyectos pueden anularlo.",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets this repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed.":
     "Cuando un hilo en su propio worktree termina sin nada en cola, su rama apunta a la rama predeterminada de este repositorio. La fusión espera las comprobaciones obligatorias y la protección de rama; nunca se hace force-push.",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets the repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed. New projects start on Open PR and auto-merge.":

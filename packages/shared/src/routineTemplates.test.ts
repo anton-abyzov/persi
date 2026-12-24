@@ -296,3 +296,31 @@ describe("routine templates", () => {
         expect(decode(template.suggestedCadence)).toEqual(template.suggestedCadence);
   });
 });
+
+describe("a routine from a coordinator on Fast", () => {
+  const choose = (driver: string, listed = true) =>
+    routineTemplateModel(
+      {},
+      {
+        instanceId: driver,
+        model: "model",
+        options: [
+          { id: "effort", value: "high" },
+          { id: "fastMode", value: true },
+        ],
+      } as never,
+      (listed ? [{ instanceId: driver, driver, auth: {}, models: [] }] : undefined) as never,
+      undefined,
+    );
+  const options = (choice: ReturnType<typeof choose>) =>
+    choice.kind === "ready" ? choice.selection.options : null;
+
+  it("leaves Claude's credit-billed switch behind and keeps Cursor's", () => {
+    expect(options(choose("claudeAgent"))).toEqual([{ id: "effort", value: "high" }]);
+    expect(options(choose("cursor"))).toContainEqual({ id: "fastMode", value: true });
+  });
+
+  it("waits for the provider list before deciding", () => {
+    expect(choose("claudeAgent", false).kind).toBe("loading");
+  });
+});

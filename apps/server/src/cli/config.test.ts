@@ -93,6 +93,8 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       for (const [name, pid, mode, rejectRunningServer] of [
         ["stale", 2_147_483_647, "web", true],
         ["desktop", process.pid, "desktop", true],
+        // The record is older than the live process that has its pid now, as after a hard restart.
+        ["reused-pid", process.ppid, "desktop", true],
         ["serve", process.pid, "web", false],
       ] as const) {
         const baseDir = path.join(root, name);
@@ -147,7 +149,8 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           pid: process.ppid,
           port: 8319,
           origin: "http://127.0.0.1:8319",
-          startedAt: "2026-10-01T00:00:00.000Z",
+          // Written after that process started, as its own record would be.
+          startedAt: "2099-01-01T00:00:00.000Z",
           serviceManaged: true,
         }),
       );
@@ -185,7 +188,8 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
           pid: process.ppid,
           port: 8319,
           origin: "http://127.0.0.1:8319",
-          startedAt: "2026-10-01T00:00:00.000Z",
+          // Written after that process started, as its own record would be.
+          startedAt: "2099-01-01T00:00:00.000Z",
         }),
       );
       const error = yield* resolveServerConfig(
@@ -440,6 +444,39 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         tailscaleServePort: 8443,
       });
       assert.equal(resolved.dbPath, join(baseDir, "userdata", "statev2.sqlite"));
+    }),
+  );
+
+  it.effect("leaves Tailscale Serve to the main account", () =>
+    Effect.gen(function* () {
+      const { join } = yield* Path.Path;
+      const baseDir = join(NodeOS.tmpdir(), "studio-cli-config-account", "accounts", "b2");
+      const resolved = yield* resolveServerConfig(
+        {
+          mode: Option.some("web"),
+          port: Option.some(8788),
+          host: Option.some("127.0.0.1"),
+          baseDir: Option.some(baseDir),
+          cwd: Option.none(),
+          devUrl: Option.none(),
+          noBrowser: Option.some(true),
+          bootstrapFd: Option.none(),
+          autoBootstrapProjectFromCwd: Option.some(false),
+          logWebSocketEvents: Option.some(false),
+          tailscaleServeEnabled: Option.some(true),
+          tailscaleServePort: Option.some(443),
+        },
+        Option.none(),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            NetService.layer,
+          ),
+        ),
+      );
+      // One Serve mapping per HTTPS port: the main account's remote address must stay its own.
+      assert.isFalse(resolved.tailscaleServeEnabled);
     }),
   );
 

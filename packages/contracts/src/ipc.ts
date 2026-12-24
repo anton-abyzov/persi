@@ -10,6 +10,7 @@ export type {
   StudioServiceUpdateStatus,
   StudioServiceUpdateState,
 } from "./managedUpdates.ts";
+import type { DesktopAccountsBridge } from "./desktopAccounts.ts";
 import type { DesktopUpdateBridge } from "./desktopUpdateBridge.ts";
 import type { DesktopArtifactAppsBridge } from "./artifactApps.ts";
 export type { DesktopUpdateBridge } from "./desktopUpdateBridge.ts";
@@ -1719,6 +1720,8 @@ export interface DesktopBridge extends DesktopUpdateBridge, DesktopArtifactAppsB
    * Optional: older desktop builds never emit it.
    */
   onConnectSignInState?: (listener: (state: DesktopConnectSignInState) => void) => () => void;
+  /** Persi accounts side by side (2005). Optional: older desktop builds hold one account. */
+  accounts?: DesktopAccountsBridge;
   /**
    * Quit-confirmation hint pushes. Optional: older desktop builds never emit
    * them.

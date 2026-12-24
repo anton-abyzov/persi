@@ -201,6 +201,14 @@ describe("a named Codex launch with a speed (1570)", () => {
     }),
   );
 
+  it.effect("drops an inherited Claude Fast when the model list cannot be read", () =>
+    Effect.gen(function* () {
+      const opus = { instanceId: claude, model: OPUS, options: [medium] };
+      const inherited = { ...opus, options: [medium, { id: "fastMode", value: true }] };
+      assert.deepEqual(yield* launch(inherited as never, Effect.fail("down"), true), opus as never);
+    }),
+  );
+
   // A speed another machine inherited or picked is fitted here (1907 AC-06).
   it.effect("fits an inherited speed instead of refusing it", () =>
     Effect.gen(function* () {

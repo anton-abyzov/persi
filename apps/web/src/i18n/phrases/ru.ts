@@ -7,6 +7,7 @@ import { syncRu } from "./sync/ru";
 import { handoffRu } from "./handoff/ru";
 import { iphoneRu } from "./iphone/ru";
 import { machineLabelsRu } from "./machineLabels/ru";
+import { machineAccountsRu } from "./machineAccounts/ru";
 import { actionMachineRu } from "./actionMachine/ru";
 import { coordinatorMessagesRu } from "./coordinatorMessages/ru";
 import { providerSignInRu } from "./providerSignIn/ru";
@@ -23,6 +24,7 @@ import { writingStyleRu } from "./writingStyle/ru";
 import { deviceStepsRu } from "./deviceSteps/ru";
 import { previewUnreachableRu } from "./previewUnreachable/ru";
 import { guidedAddRu } from "./guidedAdd/ru";
+import { newYearRu } from "./newYear/ru";
 import { starNoticeRu } from "./starNotice/ru";
 import { allowedDevicesRu } from "./allowedDevices/ru";
 import { phoneInstallsRu } from "./phoneInstalls/ru";
@@ -31,6 +33,8 @@ import { connectAdminFiltersRu } from "./connectAdminFilters/ru";
 import { anotherAccountRu } from "./anotherAccount/ru";
 import { serverListRu } from "./serverList/ru";
 import { storageReclaimRu } from "./storageReclaim/ru";
+import { accountSwitcherRu } from "./accountSwitcher/ru";
+import { usageAccountsRu } from "./usageAccounts/ru";
 
 /** Russian Settings titles and labels. "тред" for thread, as in the message catalog. */
 export const ru: PhraseCatalog = {
@@ -47,6 +51,7 @@ export const ru: PhraseCatalog = {
   ...deviceStepsRu,
   ...previewUnreachableRu,
   ...guidedAddRu,
+  ...newYearRu,
   ...starNoticeRu,
   ...allowedDevicesRu,
   ...phoneInstallsRu,
@@ -55,9 +60,12 @@ export const ru: PhraseCatalog = {
   ...anotherAccountRu,
   ...serverListRu,
   ...storageReclaimRu,
+  ...accountSwitcherRu,
+  ...usageAccountsRu,
   ...handoffRu,
   ...iphoneRu,
   ...machineLabelsRu,
+  ...machineAccountsRu,
   ...actionMachineRu,
   ...coordinatorMessagesRu,
   ...providerSignInRu,
@@ -303,6 +311,7 @@ export const ru: PhraseCatalog = {
   "Reconnect the selected environment to change this setting.":
     "Переподключите выбранное окружение, чтобы изменить эту настройку.",
   "Refresh upstreams at startup": "Обновлять upstream при запуске",
+  "Keep checkouts up to date": "Поддерживать рабочие копии в актуальном состоянии",
   "Regular and frontier models": "Обычные и передовые модели",
   "Remove agent credits when merging": "Убирать упоминания агентов при слиянии",
   "Resource History": "История ресурсов",
@@ -3775,6 +3784,10 @@ export const ru: PhraseCatalog = {
     "Загружает upstream-ссылки этого проекта при запуске Persi. Используйте Pull, чтобы обновить рабочую копию.",
   "Fetches upstream refs when Persi starts. Use Pull to update checkouts. Projects can override it.":
     "Загружает upstream-ссылки при запуске Persi. Используйте Pull, чтобы обновить рабочие копии. Проекты могут это переопределить.",
+  "Every 15 minutes Persi fetches this project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed.":
+    "Каждые 15 минут Persi загружает репозитории этого проекта и продвигает рабочую копию вперёд, если она на ветке по умолчанию, в ней нет своих изменений или коммитов и в ней не работает ни один тред. Ничего не сливается, не сбрасывается и не убирается в stash.",
+  "Every 15 minutes Persi fetches each project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed. Projects can override it.":
+    "Каждые 15 минут Persi загружает репозитории каждого проекта и продвигает рабочую копию вперёд, если она на ветке по умолчанию, в ней нет своих изменений или коммитов и в ней не работает ни один тред. Ничего не сливается, не сбрасывается и не убирается в stash. Проекты могут это переопределить.",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets this repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed.":
     "Когда тред в своём worktree завершается и в очереди ничего нет, его ветка нацеливается на ветку по умолчанию этого репозитория. Слияние ждёт обязательных проверок и защиты ветки; ничего не пушится принудительно.",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets the repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed. New projects start on Open PR and auto-merge.":

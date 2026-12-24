@@ -212,9 +212,10 @@ export function compileClaudeModelSelection(
   const rawEffort = legacyUltracode ? "xhigh" : storedEffort;
   const resolvedEffort = resolveClaudeCatalogEffort(catalog, selection.model, rawEffort);
   const effort = normalizeClaudeCatalogEffort(catalog, resolvedEffort, selection.model);
-  const fastMode = supportsBoolean("fastMode")
-    ? (getModelSelectionBooleanOptionValue(selection, "fastMode") ?? false)
-    : undefined;
+  // Always said, so a person's own `fastMode` setting never bills credits from here.
+  const fastMode =
+    supportsBoolean("fastMode") &&
+    getModelSelectionBooleanOptionValue(selection, "fastMode") === true;
   const thinking = supportsBoolean("thinking")
     ? getModelSelectionBooleanOptionValue(selection, "thinking")
     : undefined;
@@ -224,7 +225,7 @@ export function compileClaudeModelSelection(
     (legacyUltracode ? true : undefined);
   const settings: ClaudeSelectionSettings = {
     ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
-    ...(typeof fastMode === "boolean" ? { fastMode } : {}),
+    fastMode,
     ...(supportsBoolean("ultracode") && typeof ultracode === "boolean" ? { ultracode } : {}),
     // A flag setting outranks the person's own advisorModel.
     ...(advisor?.kind === "model" ? { advisorModel: advisor.model } : {}),

@@ -6,7 +6,9 @@
  * all 18 cores for 18 hours. Every process an agent starts inherits
  * `SPECWEAVE_STUDIO_THREAD_ID`, so an orphan that carries it belongs to a
  * thread; once that thread is gone or idle past a grace period, the orphan
- * and its eligible same-thread descendants are stopped.
+ * and its eligible same-thread descendants are stopped. Every Persi account on
+ * the computer runs its own server under the same OS user (2005); each one
+ * stops only what its own home started.
  *
  * @module resourceTelemetry/LeftoverProcesses
  */
@@ -14,10 +16,16 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 
 import { ThreadId } from "@specweave-studio/contracts";
+import {
+  ACCOUNT_HOME_MARKER_ENV,
+  MAIN_ACCOUNT_ID,
+  accountOfHome,
+} from "@specweave-studio/shared/accountHomes";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
+import * as ServerConfig from "../config.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../serverActivation.ts";
 
@@ -46,6 +54,8 @@ export interface ListedProcess {
   readonly command: string;
   readonly threadId: string | undefined;
   readonly keep: boolean;
+  /** The account home that started it; absent means the main account's. */
+  readonly homeId?: string | undefined;
 }
 
 export type ThreadState = "active" | "recent" | "finished";
@@ -94,6 +104,7 @@ export function parsePs(
     const ageMs = parseElapsed(elapsed!);
     if (ageMs === null) continue;
     const environment = environOf(Number(pid), rest!) ?? "";
+    const homeId = envValue(environment, ACCOUNT_HOME_MARKER_ENV);
     rows.push({
       pid: Number(pid),
       ppid: Number(ppid),
@@ -103,6 +114,7 @@ export function parsePs(
       command: rest!.slice(0, COMMAND_CHARS),
       threadId: envValue(environment, THREAD_ID_ENV),
       keep: envValue(environment, KEEP_ENV) === "1",
+      ...(homeId === undefined ? {} : { homeId }),
     });
   }
   return rows;
@@ -118,7 +130,10 @@ export function selectLeftovers(input: {
   /** The server and its parent: an app opened from an agent shell carries a thread id too. */
   readonly ownPids: ReadonlySet<number>;
   readonly threadState: ReadonlyMap<string, ThreadState | "unknown">;
+  /** This server's account home; another home's thread ids are unknown here, not finished. */
+  readonly homeId?: string | undefined;
 }): ReadonlyArray<Leftover> {
+  const ownHome = input.homeId ?? MAIN_ACCOUNT_ID;
   const children = new Map<number, ListedProcess[]>();
   for (const entry of input.processes) {
     const siblings = children.get(entry.ppid) ?? [];
@@ -137,6 +152,7 @@ export function selectLeftovers(input: {
   }
   const eligible = (member: ListedProcess) =>
     member.uid === input.uid &&
+    (member.homeId ?? MAIN_ACCOUNT_ID) === ownHome &&
     !member.keep &&
     !protectedPids.has(member.pid) &&
     !PROTECTED_PREFIXES.some((prefix) => member.command.startsWith(prefix));
@@ -277,6 +293,7 @@ export const stopLeftover = (
         current.uid === member.uid &&
         current.command === member.command &&
         current.threadId === member.threadId &&
+        current.homeId === member.homeId &&
         !current.keep
       )
         send(member.pid, "SIGKILL");
@@ -289,13 +306,17 @@ export const sweep = (input: {
   readonly stop: (leftover: Leftover) => Effect.Effect<void>;
   readonly uid: number;
   readonly ownPids: ReadonlySet<number>;
+  readonly homeId?: string | undefined;
 }) =>
   Effect.gen(function* () {
     const processes = yield* input.list();
     if (processes === null) return [];
     const threadIds = new Set(
       processes.flatMap((entry) =>
-        entry.ppid === 1 && entry.uid === input.uid && entry.threadId !== undefined
+        entry.ppid === 1 &&
+        entry.uid === input.uid &&
+        entry.threadId !== undefined &&
+        (entry.homeId ?? MAIN_ACCOUNT_ID) === (input.homeId ?? MAIN_ACCOUNT_ID)
           ? [entry.threadId]
           : [],
       ),
@@ -307,6 +328,7 @@ export const sweep = (input: {
       uid: input.uid,
       ownPids: input.ownPids,
       threadState,
+      homeId: input.homeId,
     });
     const stopped: Leftover[] = [];
     for (const candidate of leftovers) {
@@ -322,6 +344,7 @@ export const sweep = (input: {
           uid: input.uid,
           ownPids: input.ownPids,
           threadState: new Map([[id, state]]),
+          homeId: input.homeId,
         }).find(
           ({ root }) => root.pid === candidate.root.pid && root.started === candidate.root.started,
         );
@@ -346,6 +369,7 @@ export const start = Effect.gen(function* () {
   const uid = process.getuid?.();
   if ((platform !== "darwin" && platform !== "linux") || uid === undefined) return;
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const { baseDir } = yield* ServerConfig.ServerConfig;
   const list = () => listProcesses(platform);
   const threadState = (threadId: string) =>
     Effect.gen(function* () {
@@ -361,6 +385,7 @@ export const start = Effect.gen(function* () {
     stop: (leftover) => stopLeftover(leftover, list, { threadState }),
     uid,
     ownPids: new Set([process.pid, process.ppid]),
+    homeId: accountOfHome(baseDir).id,
   }).pipe(
     Effect.catchCause((cause) => Effect.logWarning("leftover process sweep failed", { cause })),
   );

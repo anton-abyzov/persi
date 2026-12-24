@@ -75,6 +75,7 @@ import { versionFromTag } from "./githubReleaseFeed.ts";
 import { teamRulesUpdateFeedReason } from "@specweave-studio/shared/teamRules";
 import { readTeamRulesUpdatePolicy } from "./teamRulesUpdates.ts";
 import { getAutoUpdateDisabledReason, isUpstreamUpdateFeed } from "./updateFeedGate.ts";
+import { isExtraAccount } from "../accounts/accountRole.ts";
 import { normalizeDesktopUpdateReleaseNotes } from "./releaseNotes.ts";
 import { runningInstallReplaced } from "./replacedInstall.ts";
 import { markRestartStep, markRestartStepFromNow } from "./restartTrace.ts";
@@ -542,6 +543,7 @@ export const make = Effect.gen(function* () {
         isDebPackage,
         disabledByEnv: config.disableAutoUpdate,
         teamRulesFeedReason: teamRulesUpdateFeedReason(readTeamRulesUpdatePolicy()),
+        extraAccount: isExtraAccount,
         hasUpdateFeedConfig: hasFeedConfig,
         feedIsUpstream: isUpstreamUpdateFeed(
           Option.getOrUndefined(yield* Ref.get(appUpdateYmlConfigRef)),
@@ -1265,6 +1267,7 @@ export const make = Effect.gen(function* () {
     }
     yield* Effect.gen(function* () {
       const instances = yield* pool.list;
+      yield* Effect.forkDetach((yield* Ref.get(desktopState.accountProcesses)).resume);
       const restartExit = yield* Effect.forEach(instances, (instance) => instance.start, {
         concurrency: "unbounded",
         discard: true,
@@ -1485,10 +1488,18 @@ export const make = Effect.gen(function* () {
           // SIGTERM + grace. Stops run concurrently with the same 5s
           // budget the primary had on its own.
           const instances = yield* pool.list;
-          yield* Effect.forEach(
-            instances,
-            (instance) => instance.stop({ timeout: Duration.seconds(5) }),
-            { concurrency: "unbounded" },
+          const accountProcesses = yield* Ref.get(desktopState.accountProcesses);
+          yield* Effect.all(
+            [
+              // The installer replaces files the other accounts' processes run from.
+              accountProcesses.stop,
+              Effect.forEach(
+                instances,
+                (instance) => instance.stop({ timeout: Duration.seconds(5) }),
+                { concurrency: "unbounded" },
+              ),
+            ],
+            { concurrency: "unbounded", discard: true },
           );
           // Recovery took the attempt while the backends stopped: it already started them, which
           // this stop may have undone. They run again, and nothing quits.
@@ -1497,6 +1508,7 @@ export const make = Effect.gen(function* () {
               concurrency: "unbounded",
               discard: true,
             }).pipe(Effect.exit);
+            yield* Effect.forkDetach(accountProcesses.resume);
             return { accepted: true, completed: false, failed: true };
           }
           yield* markRestartStep("quit-and-install");

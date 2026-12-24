@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { isExtraAccount } from "../../accounts/accountRole.ts";
 import * as ArtifactAppInstaller from "../../artifactApps/ArtifactAppInstaller.ts";
 import * as ArtifactAppPowerService from "../../artifactApps/ArtifactAppPowerService.ts";
 import * as ArtifactAppRecords from "../../artifactApps/ArtifactAppRecords.ts";
@@ -26,6 +27,12 @@ export const installArtifactApp = DesktopIpc.makeIpcMethod({
   payload: DesktopArtifactAppInstallInputSchema,
   result: DesktopArtifactAppInstallResultSchema,
   handler: Effect.fn("desktop.ipc.artifactApps.install")(function* (input, event) {
+    if (isExtraAccount) {
+      return {
+        status: "failed" as const,
+        message: "Pages install from the first account you added to Persi. Switch to it first.",
+      };
+    }
     const installer = yield* ArtifactAppInstaller.ArtifactAppInstaller;
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     // The confirmation attaches to the window that asked.

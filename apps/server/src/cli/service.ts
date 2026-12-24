@@ -13,6 +13,7 @@ import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { ExtraAccountHomeServiceError, isExtraAccountHome } from "../accountHome.ts";
 import * as BootService from "../cloud/bootService.ts";
 import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
@@ -386,6 +387,9 @@ const serviceInstallCommand = Command.make("install", {
   Command.withHandler((flags) =>
     runServiceCommandWith(flags, (config) =>
       Effect.gen(function* () {
+        // Refused before the name and port are stored: no service would ever read them.
+        if (isExtraAccountHome(config.baseDir))
+          return yield* new ExtraAccountHomeServiceError({ baseDir: config.baseDir });
         const stored = yield* storeInstanceSettings(config.baseDir, flags);
         const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
         if (!result.changed && stored.nameChanged) {
@@ -489,6 +493,13 @@ const serviceStatusCommand = Command.make("status", {
   Command.withHandler((flags) =>
     runServiceCommandWith(flags, (config) =>
       Effect.gen(function* () {
+        // The one service of this OS user runs the first account's home, never this one.
+        if (isExtraAccountHome(config.baseDir)) {
+          yield* Console.log(
+            `Persi service\n  Status: not used by this home\n  ${config.baseDir} is an extra Persi account's home, which the Persi app starts itself. The background service runs only the first account on this computer.`,
+          );
+          return;
+        }
         const service = yield* BootService.BootService;
         const status = yield* service.status;
         const platform = yield* HostProcessPlatform;
@@ -580,6 +591,8 @@ export const recoverServiceOnboardingOffer = <R>(
     Effect.catchTags({
       QuitError: () => Effect.succeed(false),
       BootServiceUnsupportedError: (error) =>
+        Console.log(`Skipping background setup: ${error.message}`).pipe(Effect.as(false)),
+      ExtraAccountHomeServiceError: (error) =>
         Console.log(`Skipping background setup: ${error.message}`).pipe(Effect.as(false)),
       BootServiceCommandError: (error) =>
         Console.warn(`Background setup did not finish: ${error.message}`).pipe(Effect.as(false)),

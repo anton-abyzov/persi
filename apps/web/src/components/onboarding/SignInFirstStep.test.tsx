@@ -82,6 +82,7 @@ vi.mock("../settings/AccountJoinCard", () => ({
   ),
 }));
 
+import { setClaimedConnectAccount } from "../../cloud/connectAccountClaim";
 import { CONNECT_TURNED_OFF_STORAGE_KEY } from "../../cloud/connectOnboarding";
 import {
   markConnectSignInStarted,
@@ -108,6 +109,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   world.auth = { isLoaded: true, isSignedIn: false, userId: null };
   world.email = null;
+  setClaimedConnectAccount(null);
   world.link = { data: null, isPending: false, error: null, target: { environmentId: "here" } };
   world.operationError = null;
   world.publishAgentActivity = false;
@@ -143,9 +145,10 @@ const step = () => (
   />
 );
 const render = () => act(async () => root.render(step()));
-const signIn = (email = "ada@example.com") => {
+const signIn = (email = "ada@example.com", { claimed = true } = {}) => {
   world.auth = { isLoaded: true, isSignedIn: true, userId: "user_1" };
   world.email = email;
+  if (claimed) setClaimedConnectAccount("user_1");
 };
 const button = (label: string) =>
   [...container.querySelectorAll("button")].find(
@@ -210,6 +213,19 @@ it("links this Mac by itself once signed in, and shows it as it happens", async 
   // Rendering again never links a second time.
   await render();
   expect(world.reconcile).toHaveBeenCalledOnce();
+});
+
+it("links only once this window has accepted the account, and then by itself", async () => {
+  signIn("ada@example.com", { claimed: false });
+  world.link.data = { linked: false };
+  await render();
+  expect(row("sign-in").dataset.state).toBe("done");
+  expect(button("Sign in")).toBeUndefined();
+  expect(world.reconcile).not.toHaveBeenCalled();
+
+  await act(async () => setClaimedConnectAccount("user_1"));
+  expect(world.reconcile).toHaveBeenCalledOnce();
+  expect(row("link").dataset.state).not.toBe("problem");
 });
 
 it("installs the Connect helper a new Mac lacks in the link row, with no question", async () => {

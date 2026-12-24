@@ -4,6 +4,9 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
+import { accountProfilePath } from "../accounts/accountChildMode.ts";
+import { accountRole } from "../accounts/accountRole.ts";
+
 export class DesktopUserDataInitializationError extends Schema.TaggedError<DesktopUserDataInitializationError>()(
   "DesktopUserDataInitializationError",
   {
@@ -67,6 +70,18 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    if (accountRole.role === "child") {
+      // Never one of the folders below: they hold the main account's sign-in and data.
+      const profile = accountProfilePath(accountRole.home);
+      yield* fs
+        .makeDirectory(profile, { recursive: true, mode: 0o700 })
+        .pipe(
+          Effect.mapError((cause) =>
+            DesktopUserDataInitializationError.fromFileSystem(cause, "create-directory", profile),
+          ),
+        );
+      return profile;
+    }
     const inspect = (resourcePath: string) =>
       fs
         .exists(resourcePath)

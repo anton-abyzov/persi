@@ -39,7 +39,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectAdmission from "../project/ProjectAdmission.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import {
@@ -52,10 +51,10 @@ import {
   ownerState,
 } from "./cloneStaging.ts";
 import { runGit } from "./folderTransfer/git.ts";
-import * as HandoffGit from "./handoffGit.ts";
 import { safeRelativePath } from "./handoffGitTypes.ts";
 import {
   cloneAddress,
+  gitFolders,
   readRepositoryFacts,
   readRepositoryStatus,
   unreadFacts,
@@ -73,6 +72,7 @@ import {
 } from "./projectSyncGit.ts";
 import { fastForwardRepository } from "./projectSyncMove.ts";
 import { type FetchRecord, keepFetch, keptFetch, newFetchRecord } from "./projectSyncRecord.ts";
+import { type ProjectSyncScan, scanProjectRepositories } from "./projectSyncScan.ts";
 
 export {
   readRepositoryFacts,
@@ -94,10 +94,7 @@ export const SYNC_SCAN_BUDGET = Duration.seconds(20);
 /** A finished walk is reused for this long by the next Sync call on the same folder. */
 export const SYNC_SCAN_REUSE = Duration.seconds(5);
 
-interface Scanned {
-  readonly paths: ReadonlyArray<string>;
-  readonly scanLimited: boolean;
-}
+type Scanned = ProjectSyncScan;
 const PARALLEL = 4;
 
 /** The staging folders of the clones under way in this server, by absolute path. */
@@ -167,7 +164,10 @@ export async function cloneStagingBeside(
  * The repositories Sync lists: the scan's, minus every clone staging folder
  * (and what lies in one) and every linked worktree inside the project folder. Such a folder is a thread's checkout of a repository
  * already named, so it is not listed and never moved, whether or not its
- * thread is running. The project folder itself always stays.
+ * thread is running. The project folder itself always stays. A nested folder
+ * Git does not name as the top of a checkout of its own (its `.git` is broken
+ * and Git reads the repository above it, or it names another top level) is
+ * listed as unread.
  */
 export async function syncRepositories(
   git: SyncGit,
@@ -180,6 +180,15 @@ export async function syncRepositories(
   for (const path of relativePaths) if (!(await staging.has(path))) listed.push(path);
   for (const path of listed.slice(0, PROJECT_SYNC_MAX_REPOSITORIES)) {
     const cwd = path === "." ? root : NodePath.join(root, ...path.split("/"));
+    // Read only as a checkout whose top level Git names is this very folder: anything
+    // else would read, and could move, another repository under this path. Asked first:
+    // in a folder Git reads through to the repository above, "is it a linked worktree"
+    // would be answered for that repository, and the folder dropped instead of said.
+    const own = path === "." || (await gitFolders(git, cwd).catch(() => null)) !== null;
+    if (!own) {
+      out.push({ path, cwd, unread: true });
+      continue;
+    }
     const linked = path === "." ? false : await isLinkedWorktree(git, cwd);
     if (linked === true) continue;
     // Git did not say what the folder is: it is neither dropped nor taken for a
@@ -612,25 +621,20 @@ export const stoppedWhenCancelled = <A>(
 const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const admission = yield* ProjectAdmission.ProjectAdmission;
-  const handoffGit = yield* HandoffGit.HandoffGit;
   const sql = yield* SqlClient.SqlClient;
 
   const attempt = untilGitEnds;
 
   /**
-   * The repositories under a real project folder. A tree the scan cannot finish in its
-   * budget or at all (past its limits, a link to a folder, a nested folder whose Git data
-   * is broken) lists its root alone, marked as such: today's fallback of a Git sync move.
-   * The root itself must be a repository.
+   * The repositories under a real project folder (2002): the folder walk of
+   * `projectSyncScan.ts`, which follows no link. A walk that does not end in its budget, or
+   * fails, lists the root alone, marked as such: today's fallback of a Git sync move. The
+   * root itself must be a repository.
    */
   const scan = Effect.fn("ProjectSync.scan")(function* (root: string, budget: Duration.Duration) {
-    const found = yield* handoffGit
-      .discover({ workspaceRoot: root })
-      .pipe(
-        Effect.timeoutOption(budget),
-        Effect.catchTags({ HandoffGitError: () => Effect.succeedNone }),
-      );
-    if (Option.isSome(found)) return { paths: found.value, scanLimited: false };
+    const found = yield* Effect.promise(() =>
+      scanProjectRepositories(root).catch((): ProjectSyncScan | null => null),
+    ).pipe(Effect.timeoutOption(budget));
     const isRepository = yield* attempt(async () => {
       const top = await read(defaultGit, root, ["rev-parse", "--show-toplevel"]);
       const real = top.ok ? await NodeFSP.realpath(top.text).catch(() => null) : null;
@@ -638,7 +642,9 @@ const make = Effect.gen(function* () {
     });
     if (!isRepository)
       return yield* failed("The project folder is not a Git repository.", "invalid");
-    return { paths: ["."] as ReadonlyArray<string>, scanLimited: true };
+    if (Option.isSome(found) && found.value !== null) return found.value;
+    const rootOnly: Scanned = { paths: ["."], scanLimited: true, cloneStaging: [] };
+    return rootOnly;
   });
 
   /**
@@ -704,7 +710,10 @@ const make = Effect.gen(function* () {
     return {
       root,
       repositories: yield* attempt(() => syncRepositories(defaultGit, root, scanned.paths)),
-      cloneStaging: scanned.paths.filter((path) => path.split("/").some(namedLikeCloneStaging)),
+      cloneStaging: [
+        ...scanned.cloneStaging,
+        ...scanned.paths.filter((path) => path.split("/").some(namedLikeCloneStaging)),
+      ],
       scanLimited: scanned.scanLimited,
     };
   });
@@ -896,9 +905,6 @@ const make = Effect.gen(function* () {
   });
 });
 
-/** Over services the caller gives: its project lock, the repository walk, the projects. */
+/** Over services the caller gives: its project lock and the projects. */
 export const layerOnServices = Layer.effect(ProjectSync, make);
-export const layer = layerOnServices.pipe(
-  Layer.provide(ProjectAdmission.layer),
-  Layer.provide(HandoffGit.layer.pipe(Layer.provide(ProcessRunner.layer))),
-);
+export const layer = layerOnServices.pipe(Layer.provide(ProjectAdmission.layer));

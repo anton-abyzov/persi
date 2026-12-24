@@ -15,7 +15,7 @@ const timer = page.locator("#mod-focus-timer");
 try {
   await page.goto(origin + "/settings/mods");
   await button(timer, "Review").waitFor();
-  NodeAssert.equal(await button(page, "Review").count(), 6);
+  NodeAssert.equal(await button(page, "Review").count(), 7);
   await shot("starters");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator("#mod-quota-gauge").scrollIntoViewIfNeeded();
@@ -29,6 +29,7 @@ try {
     ["headroom", "Headroom"],
     ["morning-brief", "Morning brief"],
     ["focus-timer", "Focus timer"],
+    ["new-year", "New Year mode"],
   ]) {
     const row = page.locator("#mod-" + name);
     await button(row, "Review").click();

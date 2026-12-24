@@ -1,3 +1,5 @@
+import { accountScopedName, LEGACY_SESSION_RECORD_KEY } from "../connection/accountNamespace";
+
 /**
  * What this window last knew about its Persi Connect sign-in (1417,
  * AC-16): whose it was and when Clerk ends it. It decides whether a sign-out
@@ -8,7 +10,8 @@
  * record. Local storage, because a sign-in through another site reloads the
  * window, and an expiry often lands while the app is closed.
  */
-export const CONNECT_SESSION_RECORD_KEY = "specwithcode.connect.session-record";
+// Each browser account has its own (2005, finding 15).
+export const CONNECT_SESSION_RECORD_KEY = accountScopedName(LEGACY_SESSION_RECORD_KEY);
 
 /** Clerk may end a session a little before `expireAt` by this window's clock. */
 export const CONNECT_SESSION_EXPIRY_SKEW_MS = 60_000;

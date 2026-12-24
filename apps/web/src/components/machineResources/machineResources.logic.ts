@@ -175,10 +175,17 @@ export function ownerKindBadge(kind: MachineResourceOwnerKind): "Task" | "Persi"
   return kind === "thread" ? "Task" : kind === "persi" ? "Persi" : "Other";
 }
 
-/** The owner's name as shown. The Persi app has a fixed name here, whatever the server sends. */
-export function ownerLabel(owner: Pick<MachineResourceOwner, "kind" | "label" | "shared">): string {
-  if (owner.kind === "persi") return "Persi app";
+/**
+ * The owner's name as shown. The Persi app has a fixed name here, whatever the server sends;
+ * another Persi account on this computer keeps the server's name for it.
+ */
+export function ownerLabel(
+  owner: Pick<MachineResourceOwner, "kind" | "label" | "shared" | "accountId">,
+): string {
   const label = owner.label.trim();
+  if (owner.kind === "persi") {
+    return owner.accountId !== undefined && label !== "" ? label : "Persi app";
+  }
   if (label !== "") return label;
   return owner.kind === "system"
     ? "System and other users"
@@ -224,6 +231,8 @@ export function ownerDetail(owner: MachineResourceOwner): OwnerDetail {
     }
   } else if (owner.kind === "app" || owner.kind === "system") {
     parts.push("not started by Persi");
+  } else if (owner.accountId !== undefined) {
+    parts.push("another Persi account on this computer");
   } else if (owner.detail) {
     parts.push(owner.detail);
   }
@@ -626,6 +635,7 @@ export type WorkGroupKind =
   | "other-threads"
   | "shared"
   | "persi"
+  | "accounts"
   | "apps"
   | "system";
 
@@ -648,6 +658,7 @@ const FIXED_GROUP_LABEL: Record<Exclude<WorkGroupKind, "project">, string> = {
   "other-threads": "Other threads",
   shared: "Shared by several threads",
   persi: "Persi app",
+  accounts: "Other Persi accounts",
   apps: "Other apps",
   // Fallback only: the server names the system owner for its OS ("macOS and other users").
   system: "System and other users",
@@ -659,6 +670,7 @@ const FIXED_GROUP_ORDER: ReadonlyArray<Exclude<WorkGroupKind, "project">> = [
   "other-threads",
   "shared",
   "persi",
+  "accounts",
   "apps",
   "system",
 ];
@@ -673,7 +685,7 @@ function byUsage(
 /**
  * Every owner in exactly one group: projects (busiest first), then chats, the personal
  * assistant, threads this window cannot place, browsers several threads share, the Persi
- * app, other apps and the system. A group's figures are the sum of its owners, which the
+ * app, other Persi accounts on this computer, other apps and the system. A group's figures are the sum of its owners, which the
  * server already counts once each, never of processes (the process list is capped) and
  * never of shared owners split across threads. Empty groups are left out.
  */
@@ -691,7 +703,9 @@ export function workGroups(
     else buckets.set(key, { kind, label, owners: [owner] });
   };
   for (const owner of owners) {
-    if (owner.kind === "persi") add("persi", "persi", FIXED_GROUP_LABEL.persi, owner);
+    if (owner.accountId !== undefined)
+      add("accounts", "accounts", FIXED_GROUP_LABEL.accounts, owner);
+    else if (owner.kind === "persi") add("persi", "persi", FIXED_GROUP_LABEL.persi, owner);
     else if (owner.kind === "app") add("apps", "apps", FIXED_GROUP_LABEL.apps, owner);
     else if (owner.kind === "system")
       add("system", "system", owner.label || FIXED_GROUP_LABEL.system, owner);

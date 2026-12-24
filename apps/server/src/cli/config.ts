@@ -22,12 +22,13 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import { Argument, Flag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
+import { isExtraAccountHome } from "../accountHome.ts";
 import { readBootstrapEnvelope } from "../bootstrap.ts";
 import * as ServerConfig from "../config.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
+import { runningServiceOf } from "../persistence/liveServiceOwner.ts";
 import { teamRulesExportAllowed } from "@specweave-studio/shared/teamRules";
 import { currentTeamRules } from "../teamRules/TeamRules.ts";
-import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { readPortListeners, type ProcNetRead } from "../studio/switchListenerOwner.ts";
 import { updatePortOwnershipReport } from "../tailscalePublish.ts";
 
@@ -432,13 +433,9 @@ export const resolveServerConfig = (
     // race. Lifetime locking and supervisor handoff are separate; this preflight
     // cannot arbitrate two simultaneous starts.
     if (options?.rejectRunningServer && (mode === "web" || mode === "desktop")) {
-      const runtime = yield* readPersistedServerRuntimeState(derivedPaths.serverRuntimeStatePath);
-      if (
-        Option.isSome(runtime) &&
-        runtime.value.pid > 0 &&
-        runtime.value.pid !== process.pid &&
-        isProcessAlive(runtime.value.pid)
-      ) {
+      // A hard restart leaves the record behind, and its pid may be another program's by now.
+      const runtime = yield* runningServiceOf(derivedPaths.serverRuntimeStatePath);
+      if (Option.isSome(runtime) && runtime.value.pid !== process.pid) {
         const running = new ServerAlreadyRunningError({
           baseDir,
           pid: runtime.value.pid,
@@ -492,7 +489,7 @@ export const resolveServerConfig = (
       ),
       () => Boolean(devUrl),
     );
-    const tailscaleServeEnabled = Option.getOrElse(
+    const tailscaleServeRequested = Option.getOrElse(
       resolveOptionPrecedence(
         normalizedFlags.tailscaleServeEnabled,
         Option.fromUndefinedOr(env.tailscaleServeEnabled),
@@ -500,6 +497,15 @@ export const resolveServerConfig = (
       ),
       () => false,
     );
+    // Tailscale Serve keeps one mapping per HTTPS port on the machine: an extra account's server
+    // would take the main account's remote address, and turn it off when it stops (2005).
+    const tailscaleServeEnabled = tailscaleServeRequested && !isExtraAccountHome(baseDir);
+    if (tailscaleServeRequested && !tailscaleServeEnabled) {
+      yield* Effect.logWarning(
+        "Tailscale Serve is not configured for an extra account: it would replace the main account's mapping",
+        { baseDir },
+      );
+    }
     const tailscaleServePort = Option.getOrElse(
       resolveOptionPrecedence(
         normalizedFlags.tailscaleServePort,

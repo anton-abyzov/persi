@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Terminal from "effect/Terminal";
+import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { afterEach, vi } from "vite-plus/test";
 
@@ -237,6 +238,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
       expect(error).toMatchObject({ _tag: "ServiceInstanceNameError" });
       expect(installOptions).toHaveLength(2);
     }),
+  );
+
+  it.effect("an extra account's home stores nothing and reports the service as not its own", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "studio-service-cli-test-" });
+      const baseDir = `${root}/accounts/b2`;
+      yield* fs.makeDirectory(baseDir, { recursive: true });
+      const { service, installOptions } = makeTestService({ ...status, current: false });
+      vi.spyOn(BootService, "layer").mockReturnValue(
+        Layer.succeed(BootService.BootService, service),
+      );
+      const run = (args: ReadonlyArray<string>) =>
+        Command.runWith(serviceCommand, { version: packageJson.version })([
+          ...args,
+          "--base-dir",
+          baseDir,
+        ]).pipe(
+          Effect.provideService(HostProcessEnvironment, {}),
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+        );
+      const error = yield* run(["install", "--name", "Desk"]).pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "ExtraAccountHomeServiceError" });
+      expect(yield* fs.exists(`${baseDir}/${INSTANCE_SETTINGS_FILE}`)).toBe(false);
+      expect(installOptions).toEqual([]);
+      yield* run(["status"]);
+      expect((yield* TestConsole.logLines).join("\n")).toContain("not used by this home");
+    }).pipe(Effect.provide(TestConsole.layer)),
   );
 
   it.effect("a name given to a current service restarts it, and the same name does not", () =>

@@ -247,6 +247,53 @@ it.effect("drops a Daily row's Ultracode from an unpicked draft routed to a row 
   }),
 );
 
+it.effect("drops a Daily row's Claude Fast from a draft or routine nobody chose it for", () =>
+  Effect.gen(function* () {
+    const fast = { id: "fastMode", value: true };
+    const fastSources = [
+      {
+        ...providers[0]!,
+        models: providers[0]!.models.map((model) => ({
+          ...model,
+          capabilities: {
+            optionDescriptors: [{ id: "fastMode", label: "Fast Mode", type: "boolean" as const }],
+          },
+        })),
+      },
+      providers[1]!,
+    ];
+    const opus = { instanceId: claude, model: "claude-opus-5-5" };
+    const seeded = { ...opus, options: [fast] };
+    const settings = Option.some({
+      getSettings: Effect.succeed({
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: {
+          [projectId]: {
+            threadModelMode: "tracks" as const,
+            modelLanes: { routine: [seeded], complex: [opus] },
+          },
+        },
+      }),
+    } as unknown as ServerSettings.ServerSettingsService["Service"]);
+    const isFast = (selection: Parameters<typeof isOn>[0]) =>
+      selection.options?.some((option) => option.id === "fastMode" && option.value === true) ??
+      false;
+    const base = { settings, providers: fastSources, seededFromTrack: true };
+    const hard = yield* ultracodeLaunch(seeded, { ...base, laneHint: "complex" });
+    assert.isFalse(isFast(hard.modelSelection));
+    const daily = yield* ultracodeLaunch(seeded, { ...base, laneHint: "routine" });
+    assert.isTrue(isFast(daily.modelSelection));
+    const routine = yield* ultracodeLaunch(shown, {
+      settings,
+      providers: fastSources,
+      laneHint: "routine",
+      rowUltracode: false,
+    });
+    assert.isTrue(routine.routing?.moved);
+    assert.isFalse(isFast(routine.modelSelection));
+  }),
+);
+
 it.effect("starts a moved thread without the row's Ultracode where its model lists none", () =>
   Effect.gen(function* () {
     const result = yield* ultracodeLaunch(shown, { providers });

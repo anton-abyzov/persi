@@ -7,6 +7,7 @@ import {
   hasRelayRoute,
 } from "@specweave-studio/client-runtime/connection";
 import type { EnvironmentConnectionPhase } from "@specweave-studio/client-runtime/connection";
+import { accountScopedName } from "../connection/accountNamespace";
 
 export interface ConnectRoutePlanMachine {
   readonly environmentId: string;
@@ -59,7 +60,7 @@ export function unreachableMachines<
   );
 }
 
-const DECLINED_KEY = "specwithcode:connect-route-declined";
+const DECLINED_KEY = accountScopedName("specwithcode:connect-route-declined");
 // Mirrors the stored list so a removal holds for the session when storage is blocked.
 const declinedThisSession = new Set<string>();
 const undeclinedThisSession = new Set<string>();

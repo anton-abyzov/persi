@@ -1,0 +1,6 @@
+{
+  "name": "new-year",
+  "version": "1.0.0",
+  "description": "A Santa hat, falling snow, lights on the coordinator's input and a countdown to the new year",
+  "main": "./register.js"
+}

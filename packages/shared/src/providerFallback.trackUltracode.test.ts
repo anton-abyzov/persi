@@ -242,3 +242,62 @@ describe("falling back onto a track row", () => {
     expect(moved?.options).not.toContainEqual(ultrafast);
   });
 });
+
+describe("a row's Claude Fast mode, which bills usage credits (2006)", () => {
+  const fast = { id: "fastMode", value: true };
+  const fastOptions = {
+    optionDescriptors: [
+      ...claudeOptions.optionDescriptors,
+      { id: "fastMode", label: "Fast Mode", type: "boolean" as const },
+    ],
+  };
+  const account = (instanceId: string, used: number) =>
+    provider(instanceId, "claudeAgent", [OPUS], used, fastOptions);
+  const row = { instanceId: id("claudeAgent"), model: OPUS, options: [medium, fast] };
+  const isFast = (selection: ModelSelection | null) =>
+    selection?.options?.some((option) => option.id === "fastMode" && option.value === true) ??
+    false;
+
+  it("never starts on a thread, routine or coordinator a limit moved", () => {
+    for (const coordinator of [false, true]) {
+      const target = resolveProviderFallback({
+        providers: [account("claudeAgent", 20), codex],
+        currentInstanceId: id("codex"),
+        currentModel: SOL,
+        currentOptions: sol.options,
+        rule: rule(row),
+        nowMs: now,
+        anyReady: true,
+        coordinator,
+      });
+      expect(target?.model).toBe(OPUS);
+      expect(isFast(target)).toBe(false);
+    }
+  });
+
+  it("stays on for a Claude thread that already runs with it", () => {
+    const target = resolveProviderFallback({
+      providers: [account("claudeAgent", 100), account("claudeAgent_work", 10), codex],
+      currentInstanceId: id("claudeAgent"),
+      currentModel: OPUS,
+      currentOptions: [medium, fast],
+      rule: rule(row),
+      nowMs: now,
+      anyReady: true,
+    });
+    expect(target?.instanceId).toBe("claudeAgent_work");
+    expect(isFast(target)).toBe(true);
+  });
+
+  it("still reaches a worker launched onto the row", () => {
+    const launched = resolveWorkerLaunchSelection({
+      providers: [account("claudeAgent", 20), codex],
+      preferred: sol,
+      coordinator: null,
+      rule: rule(row),
+      nowMs: now,
+    });
+    expect(launched.selection.model).toBe(OPUS);
+    expect(isFast(launched.selection)).toBe(true);
+  });
+});

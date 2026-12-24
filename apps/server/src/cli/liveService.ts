@@ -20,6 +20,7 @@ import {
   EnvironmentHttpApi,
   AUTH_PAIRING_CREDENTIAL_MAX_TTL_SECONDS,
 } from "@specweave-studio/contracts";
+import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -85,9 +86,15 @@ export type LiveServiceConfig = Pick<
   "serverRuntimeStatePath" | "secretsDir" | "environmentIdPath"
 >;
 
-/** The service running from this home, if one is (pid and start time checked). */
+/**
+ * The service running from this home, if one is (pid and start time checked).
+ * On Windows the start time takes a PowerShell start, too slow for every
+ * command: a live pid counts there, and a call to it confirms its identity.
+ */
 export const runningService = (config: Pick<LiveServiceConfig, "serverRuntimeStatePath">) =>
-  runningServiceOf(config.serverRuntimeStatePath);
+  Effect.flatMap(HostProcessPlatform, (platform) =>
+    runningServiceOf(config.serverRuntimeStatePath, "running", platform !== "win32"),
+  );
 
 /** Says what to do instead, for a refusal that names the service. */
 export const liveServiceRefusal = (

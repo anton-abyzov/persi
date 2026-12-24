@@ -5,6 +5,7 @@ import {
   openCommandLineDocs,
   useCommandLineTool,
 } from "./CommandLineTool";
+import { ExtraAccountCommandLineNote, useIsExtraAccount } from "./extraAccountSettings";
 import { SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
 
@@ -31,7 +32,15 @@ export function CommandLineToolView({ variant, ...props }: CommandLineToolViewPr
 /** Settings > Machines > Command line: nothing in a browser or an older desktop app. */
 export function CommandLineCard() {
   const tool = useCommandLineTool();
+  const extraAccount = useIsExtraAccount();
   if (!tool.available) return null;
+  if (extraAccount) {
+    return (
+      <SettingsSection {...searchableSetting("command-line-tool")} data-command-line-card>
+        <ExtraAccountCommandLineNote />
+      </SettingsSection>
+    );
+  }
   return (
     <CommandLineToolView
       variant="card"

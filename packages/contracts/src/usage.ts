@@ -19,7 +19,8 @@ import { ForwardCompatibleArray, NonNegativeInt, TrimmedNonEmptyString } from ".
  * rather than failing the whole page.
  * Adding providers or other array-element variants is additive: unknown
  * entries are skipped on decode and do not require a version bump. So are
- * optional bucket fields, which older clients ignore.
+ * optional bucket fields, which older clients ignore: the provider account
+ * split (`account`, `accounts`) is one.
  */
 export const USAGE_CONTRACT_VERSION = 6 as const;
 
@@ -104,6 +105,30 @@ export const UsageCategoryCost = Schema.Struct({
 export type UsageCategoryCost = typeof UsageCategoryCost.Type;
 
 /**
+ * The part of a bucket that ran on one provider account (2005): the email
+ * address or CLI login of the Claude, Codex or Copilot account, lowercased.
+ * `account` is absent for the part no sign-in, span or limit reading could
+ * name. A bucket's parts add up to the bucket exactly, so grouping by account
+ * never changes a total. Only this Persi account's own provider logins appear;
+ * other accounts' buckets carry no parts.
+ */
+export const UsageBucketAccountPart = Schema.Struct({
+  account: Schema.optional(TrimmedNonEmptyString),
+  totals: UsageTokenTotals,
+  costUsd: Schema.Number,
+  cacheSavingsUsd: Schema.Number,
+  categoryCostUsd: Schema.optional(UsageCategoryCost),
+  fastCostUsd: Schema.optional(Schema.Number),
+  ultrafastCostUsd: Schema.optional(Schema.Number),
+  speedPremiumUsd: Schema.optional(Schema.Number),
+  costSource: UsageCostSource,
+  records: NonNegativeInt,
+  unpricedRecords: NonNegativeInt,
+  sessions: NonNegativeInt,
+});
+export type UsageBucketAccountPart = typeof UsageBucketAccountPart.Type;
+
+/**
  * One `(day, hourStart?, provider, model)` cell. `hourStart` is the UTC start
  * instant of a rolling bucket and is present only for hourly requests.
  *
@@ -143,6 +168,14 @@ export const UsageBucket = Schema.Struct({
   unpricedRecords: NonNegativeInt,
   /** Distinct transcript sessions that contributed to this cell. */
   sessions: NonNegativeInt,
+  /**
+   * The provider account every record of this cell ran on (2005). Absent when
+   * the cell is split (`accounts`), when nothing named the account, or when the
+   * server predates attribution; a client counts such a cell as unattributed.
+   */
+  account: Schema.optional(TrimmedNonEmptyString),
+  /** The cell split by provider account, when its records ran on more than one. */
+  accounts: Schema.optional(Schema.Array(UsageBucketAccountPart)),
 });
 export type UsageBucket = typeof UsageBucket.Type;
 
@@ -239,6 +272,21 @@ export const UsageSummaryInput = Schema.Struct({
 });
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;
 
+/**
+ * Another Persi account's use of the transcripts on this computer (2005). Every account's home
+ * reads the same provider folders, so a summary counts only its own sessions in `buckets` and
+ * names the rest here: sessions another home publishes as its own, and, in an extra account,
+ * sessions no home owns (those stay with the first account).
+ */
+export const UsageOtherAccount = Schema.Struct({
+  /** The account's id on this computer; `main` for the first account. */
+  accountId: TrimmedNonEmptyString,
+  /** As the desktop app's account list names it; absent when the list does not. */
+  name: Schema.optional(TrimmedNonEmptyString),
+  buckets: ForwardCompatibleArray(UsageBucket),
+});
+export type UsageOtherAccount = typeof UsageOtherAccount.Type;
+
 export const UsageSummary = Schema.Struct({
   contractVersion: Schema.Number,
   readAt: Schema.String,
@@ -250,6 +298,8 @@ export const UsageSummary = Schema.Struct({
   pricing: UsagePricing,
   /** Wall-clock cost of the scan, surfaced in diagnostics. */
   scanDurationMs: NonNegativeInt,
+  /** Absent unless several Persi accounts share this computer. */
+  otherAccounts: Schema.optional(ForwardCompatibleArray(UsageOtherAccount)),
 });
 export type UsageSummary = typeof UsageSummary.Type;
 

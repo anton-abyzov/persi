@@ -106,13 +106,19 @@ export class LiveDatabaseOwnedError extends Schema.TaggedError<LiveDatabaseOwned
 export const runningServiceOf = (
   serverRuntimeStatePath: string,
   unknownStart: "running" | "stale" = "running",
+  readStart = true,
 ) =>
   Effect.gen(function* () {
     const state = yield* readPersistedServerRuntimeState(serverRuntimeStatePath).pipe(
       Effect.orElseSucceed(() => Option.none<PersistedServerRuntimeState>()),
     );
     if (Option.isNone(state)) return Option.none<PersistedServerRuntimeState>();
-    const process = yield* recordedProcess(state.value.pid, state.value.startedAt, unknownStart);
+    const process = yield* recordedProcess(
+      state.value.pid,
+      state.value.startedAt,
+      unknownStart,
+      readStart,
+    );
     return process === "running" ? state : Option.none<PersistedServerRuntimeState>();
   });
 
@@ -158,15 +164,16 @@ export class DatabaseOwnerError extends Schema.TaggedError<DatabaseOwnerError>()
  * the database opens and removes the record after it has closed (provide it
  * to the persistence layer, so it is acquired first and released last). A
  * second service on the same home, one another process still runs, is
- * refused with `LiveDatabaseOwnedError` before it opens the database. A
- * record whose process start time cannot be read does not block a start.
+ * refused with `LiveDatabaseOwnedError` before it opens the database. Where
+ * the start time cannot be read, a live pid refuses too: two services on one
+ * database lose writes. A record written before this boot never refuses.
  */
 export const layerServiceDatabaseOwner = Layer.effectDiscard(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const fs = yield* FileSystem.FileSystem;
     const ownerPath = yield* databaseOwnerPathFor(config.serverRuntimeStatePath);
-    const running = yield* runningServiceOf(config.serverRuntimeStatePath, "stale");
+    const running = yield* runningServiceOf(config.serverRuntimeStatePath);
     if (Option.isSome(running) && running.value.pid !== process.pid) {
       return yield* new LiveDatabaseOwnedError({
         dbPath: config.dbPath,
@@ -174,7 +181,7 @@ export const layerServiceDatabaseOwner = Layer.effectDiscard(
         origin: running.value.origin,
       });
     }
-    const owner = yield* runningDatabaseOwnerOf(config.serverRuntimeStatePath, "stale");
+    const owner = yield* runningDatabaseOwnerOf(config.serverRuntimeStatePath);
     if (Option.isSome(owner) && owner.value.pid !== process.pid) {
       return yield* new LiveDatabaseOwnedError({
         dbPath: config.dbPath,

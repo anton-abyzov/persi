@@ -6,17 +6,10 @@ import {
   INCOGNITO_BROWSER_PROFILE_ID,
   type ModelSelection,
   type ProviderInstanceId,
-  type ProviderOptionSelection,
   type WorktreeSubmodules,
 } from "@specweave-studio/contracts";
 import { createModelSelection, resolveSelectableModel } from "@specweave-studio/shared/model";
-import {
-  carryModelOptions,
-  heldModelOptions,
-  describeCarriedOptions,
-  joinLabels,
-  missingCommonOptions,
-} from "@specweave-studio/shared/modelOptionCarry";
+import { joinLabels, missingCommonOptions } from "@specweave-studio/shared/modelOptionCarry";
 import { resolveProjectSettings } from "@specweave-studio/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 
@@ -74,6 +67,10 @@ import {
 import { useFolderTeamRulesSummary } from "../../teamRules/useFolderTeamRules";
 import { TeamRulesInert } from "./TeamRulesLock";
 import { useMemo, useRef } from "react";
+import {
+  carriedProjectModelSelection,
+  type HeldProjectModelOptions,
+} from "../studio/projectModelCarry";
 import { useMixedSwitch } from "./useMixedSwitch";
 import {
   useScopedSettings,
@@ -157,12 +154,14 @@ export function ProjectDefaultsSettings({
       : capabilities?.agentBrowserProfile === true;
   });
   const mixedAutoPull = useScopedSettingsMixed(["defaultAutoPull"]);
+  const mixedKeepCurrent = useScopedSettingsMixed(["keepCheckoutsCurrent"]);
   const mixedAgentCredits = useScopedSettingsMixed(["removeAgentCreditsOnMerge"]);
   const mixedMergeMethod = useScopedSettingsMixed(["pullRequestMergeMethod"]);
   const mixedFinishAction = useScopedSettingsMixed(["threadFinishAction"]);
   const mixedStartFromOrigin = useScopedSettingsMixed(["newWorktreesStartFromOrigin"]);
   const startFromOriginWords = useMixedSwitch((c) => c.newWorktreesStartFromOrigin);
   const autoPullWords = useMixedSwitch((c) => c.defaultAutoPull);
+  const keepCurrentWords = useMixedSwitch((c) => c.keepCheckoutsCurrent);
   const agentCreditsWords = useMixedSwitch((c) => c.removeAgentCreditsOnMerge);
   const browserWords = useMixedSwitch((c) => c.enableAgentBrowserAccess);
   const computerWords = useMixedSwitch((c) => c.enableAgentComputerAccess);
@@ -244,7 +243,7 @@ export function ProjectDefaultsSettings({
       : name;
   };
   // Options left off on the way through a model without them, until a model can run them again.
-  const heldOptions = useRef<ReadonlyArray<ProviderOptionSelection>>([]);
+  const heldOptions = useRef<HeldProjectModelOptions | null>(null);
   // A new provider or model keeps the options it can run; the rest are named, not lost.
   const changeModel = (instanceId: ProviderInstanceId, model: string) => {
     // Several machines with different defaults: no one machine's options speak for the rest.
@@ -252,20 +251,17 @@ export function ProjectDefaultsSettings({
       setModel(createModelSelection(instanceId, model));
       return;
     }
-    const previousDescriptors = descriptorsFor(selection?.instanceId, selection?.model);
-    const current = selection?.options ?? [];
-    const previous = [
-      ...current,
-      ...heldModelOptions(heldOptions.current, current, previousDescriptors),
-    ];
-    const carried = carryModelOptions({
-      previous,
-      previousDescriptors,
-      nextDescriptors: descriptorsFor(instanceId, model),
+    const carried = carriedProjectModelSelection({
+      previous: selection,
+      instanceId,
+      model,
+      entries,
+      planModeEnabled: settings.planModeEnabled,
+      held: heldOptions.current,
     });
-    if (!setModel(createModelSelection(instanceId, model, carried.options))) return;
-    heldOptions.current = previous;
-    const note = describeCarriedOptions(carried, modelLabel(instanceId, model));
+    if (!setModel(carried.selection)) return;
+    heldOptions.current = carried.held;
+    const { note } = carried;
     if (note) toastManager.add({ type: "info", title: "Default model options", description: note });
   };
   const selectionDescriptors =
@@ -627,6 +623,26 @@ export function ProjectDefaultsSettings({
                 mixedWords={autoPullWords}
                 checked={mixedAutoPull ? false : settings.defaultAutoPull}
                 onCheckedChange={(enabled) => updateSettings({ defaultAutoPull: enabled })}
+              />
+            }
+          />
+          <SettingsRow
+            serverScoped
+            settingKeys={["keepCheckoutsCurrent"]}
+            mixed={mixedKeepCurrent}
+            {...searchableSetting("keep-checkouts-current")}
+            description={
+              isProjectScope
+                ? "Every 15 minutes Persi fetches this project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed."
+                : "Every 15 minutes Persi fetches each project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed. Projects can override it."
+            }
+            control={
+              <Switch
+                aria-label={tx("Keep checkouts up to date")}
+                mixed={mixedKeepCurrent}
+                mixedWords={keepCurrentWords}
+                checked={mixedKeepCurrent ? false : settings.keepCheckoutsCurrent}
+                onCheckedChange={(enabled) => updateSettings({ keepCheckoutsCurrent: enabled })}
               />
             }
           />

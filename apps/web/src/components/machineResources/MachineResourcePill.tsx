@@ -5,6 +5,7 @@ import type {
   MachineResourceSummary,
 } from "@specweave-studio/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import { CpuIcon, MemoryStickIcon } from "lucide-react";
 import { type ReactNode, useCallback, useId, useState } from "react";
 
 import { useOpenChat } from "../../hooks/useOpenChat";
@@ -178,6 +179,23 @@ export function MachineResourcePillView(props: {
             <MiniMeter meter={state.cpu} />
             <span className="mr-pill-label mr-num" aria-hidden>
               {state.text}
+            </span>
+            {/* Unseen: the room the top bar keeps for a reading (CoordinatorTopBar.tsx). */}
+            {state.tone === "quiet" ? (
+              <span className="mr-pill-widest mr-num" aria-hidden>
+                100% CPU · 100% RAM
+              </span>
+            ) : null}
+            {/* The narrow top bar's form (data-fold in machineResources.css). */}
+            <span className="mr-pill-compact mr-num" aria-hidden>
+              <span className="mr-stat" data-metric="cpu">
+                <CpuIcon />
+                <span className="mr-stat-value">{state.cpu.percent}%</span>
+              </span>
+              <span className="mr-stat" data-metric="memory">
+                <MemoryStickIcon />
+                <span className="mr-stat-value">{state.memory.percent}%</span>
+              </span>
             </span>
           </button>
         }

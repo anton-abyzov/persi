@@ -51,7 +51,10 @@ export type MachineResourceProcessRole = typeof MachineResourceProcessRole.Type;
 const MachineResourceTerminalId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
 
 export const MachineResourceOwner = Schema.Struct({
-  /** Stable: "thread:<threadId>", "persi", "app:<key>", "system" or "preview-shared:<n>". */
+  /**
+   * Stable: "thread:<threadId>", "persi", "app:<key>", "system", "preview-shared:<n>" or
+   * "account:<accountId>".
+   */
   id: TrimmedNonEmptyString,
   kind: MachineResourceOwnerKind,
   label: Schema.String,
@@ -66,6 +69,11 @@ export const MachineResourceOwner = Schema.Struct({
   /** A process several threads use, such as a preview browser with their tabs. */
   shared: Schema.optionalKey(Schema.Boolean),
   sharedThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
+  /**
+   * Another Persi account on this computer (2005): its whole process tree, kind "persi".
+   * Absent on this account's own owners.
+   */
+  accountId: Schema.optionalKey(TrimmedNonEmptyString),
   /** CPU in cores (1 = one core fully busy). */
   cpuCores: NonNegativeNumber,
   /**
@@ -128,6 +136,29 @@ export const MachineResourceTotals = Schema.Struct({
 });
 export type MachineResourceTotals = typeof MachineResourceTotals.Type;
 
+/**
+ * One row of CPU and memory by account on this computer (2005): a Persi account's home, another
+ * OS user, or the rest (neither `accountId` nor `uid`). The rows add up to the totals.
+ */
+export const MachineResourceAccountRow = Schema.Struct({
+  /** "main" is the account the app was first signed in with. */
+  accountId: Schema.optionalKey(TrimmedNonEmptyString),
+  uid: Schema.optionalKey(NonNegativeInt),
+  /** The account's name or the OS user name. */
+  name: Schema.optionalKey(Schema.String),
+  /** Only on the current account's row: another account's address never travels. */
+  email: Schema.optionalKey(Schema.String),
+  /** The account whose server sent the frame. */
+  current: Schema.optionalKey(Schema.Boolean),
+  /** An account whose processes still run but which the app's list no longer has. */
+  removed: Schema.optionalKey(Schema.Boolean),
+  /** Read from `ps` (a running average and resident memory), not from the sample. */
+  estimate: Schema.optionalKey(Schema.Boolean),
+  cpuCores: NonNegativeNumber,
+  memoryBytes: NonNegativeInt,
+});
+export type MachineResourceAccountRow = typeof MachineResourceAccountRow.Type;
+
 export const MachineResourceStatus = Schema.Literals(["ok", "unavailable"]);
 export type MachineResourceStatus = typeof MachineResourceStatus.Type;
 
@@ -179,6 +210,11 @@ export const MachineResourceSnapshot = Schema.Struct({
   owners: Schema.Array(MachineResourceOwner),
   /** At most 200 processes; the rest are counted in their owner only. */
   processes: Schema.Array(MachineResourceProcess),
+  /**
+   * By account on this computer, only when it has two or more Persi accounts or other OS users
+   * are busy. Absent from servers older than 2005.
+   */
+  byAccount: Schema.optionalKey(Schema.Array(MachineResourceAccountRow)),
 });
 export type MachineResourceSnapshot = typeof MachineResourceSnapshot.Type;
 

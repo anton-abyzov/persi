@@ -17,7 +17,7 @@ export type GlobalShortcutOwner = "snap-shot" | "quick-ask" | "live-agent" | `pa
 export type GlobalShortcutClaim =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: "owned"; readonly owner: GlobalShortcutOwner }
-  | { readonly ok: false; readonly reason: "reserved" | "menu" | "system" | "invalid" };
+  | { readonly ok: false; readonly reason: "reserved" | "menu" | "system" | "invalid" | "account" };
 
 const MODIFIER_ORDER = ["Command", "Control", "Alt", "Shift", "Super"] as const;
 type Modifier = (typeof MODIFIER_ORDER)[number];
@@ -172,6 +172,8 @@ export function globalShortcutClaimMessage(claim: GlobalShortcutClaim): string |
       return "Persi's menu already uses this shortcut.";
     case "invalid":
       return "This is not a shortcut the system can register.";
+    case "account":
+      return "Shortcuts for the whole computer work in the first account you added to Persi.";
     case "system":
       return "This shortcut is already used by the system or another app.";
   }
@@ -215,6 +217,8 @@ export interface GlobalShortcutRegistry {
 export interface GlobalShortcutRegistryOptions {
   /** The app menu's accelerators now, in any spelling. A global chord would take them from the menu. */
   readonly appAccelerators?: () => ReadonlyArray<string>;
+  /** An extra account: the main account's process holds every chord. */
+  readonly extraAccount?: boolean;
 }
 
 export function makeGlobalShortcutRegistry(
@@ -254,6 +258,7 @@ export function makeGlobalShortcutRegistry(
     canonical: string | null,
   ): GlobalShortcutClaim | undefined => {
     if (canonical === null) return { ok: false, reason: "invalid" };
+    if (options.extraAccount === true) return { ok: false, reason: "account" };
     if (isReservedAccelerator(canonical, platform)) return { ok: false, reason: "reserved" };
     if (usedByMenu(canonical)) return { ok: false, reason: "menu" };
     const held = entries.get(canonical);

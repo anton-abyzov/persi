@@ -21,11 +21,14 @@ use super::{PROTOCOL_VERSION, truncate_utf8, unix_time_ms};
 
 /// Environment variable Persi sets on processes it starts for a thread.
 pub const THREAD_ID_ENV: &str = "SPECWEAVE_STUDIO_THREAD_ID";
+/// Set on every process an extra Persi account's home starts (packages/shared accountHomes.ts).
+pub const HOME_ID_ENV: &str = "SPECWEAVE_STUDIO_HOME_ID";
 /// The contract caps `meta.command` at 512 characters; bytes are a safe bound.
 const MAX_COMMAND_BYTES: usize = 512;
 const MAX_NAME_BYTES: usize = 1_024;
 const MAX_PATH_BYTES: usize = 4_096;
 const MAX_THREAD_ID_BYTES: usize = 256;
+const MAX_HOME_ID_BYTES: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -46,6 +49,8 @@ pub struct ProcessMeta {
     pub cwd: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub responsible_pid: Option<u32>,
 }
@@ -291,21 +296,44 @@ pub(crate) fn command_from_argv(argv: &[String]) -> Option<String> {
     (!command.is_empty()).then(|| truncate_utf8(command.to_owned(), MAX_COMMAND_BYTES))
 }
 
-/// Finds the thread marker among `KEY=value` environment entries.
-pub(crate) fn thread_marker<'a>(entries: impl IntoIterator<Item = &'a [u8]>) -> Option<String> {
-    let prefix = format!("{THREAD_ID_ENV}=");
-    entries.into_iter().find_map(|entry| {
-        let value = entry.strip_prefix(prefix.as_bytes())?;
-        let value = lossy(value);
+/// The Persi markers a process inherited: its thread and, for an extra account, its home.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct EnvMarkers {
+    pub thread_id: Option<String>,
+    pub home_id: Option<String>,
+}
+
+/// Finds the thread and home markers among `KEY=value` environment entries.
+pub(crate) fn env_markers<'a>(entries: impl IntoIterator<Item = &'a [u8]>) -> EnvMarkers {
+    let thread_prefix = format!("{THREAD_ID_ENV}=");
+    let home_prefix = format!("{HOME_ID_ENV}=");
+    let value = |raw: &[u8], max: usize| {
+        let value = lossy(raw);
         let value = value.trim();
-        (!value.is_empty()).then(|| truncate_utf8(value.to_owned(), MAX_THREAD_ID_BYTES))
-    })
+        (!value.is_empty()).then(|| truncate_utf8(value.to_owned(), max))
+    };
+    let mut markers = EnvMarkers::default();
+    for entry in entries {
+        if markers.thread_id.is_none()
+            && let Some(raw) = entry.strip_prefix(thread_prefix.as_bytes())
+        {
+            markers.thread_id = value(raw, MAX_THREAD_ID_BYTES);
+        } else if markers.home_id.is_none()
+            && let Some(raw) = entry.strip_prefix(home_prefix.as_bytes())
+        {
+            markers.home_id = value(raw, MAX_HOME_ID_BYTES);
+        }
+        if markers.thread_id.is_some() && markers.home_id.is_some() {
+            break;
+        }
+    }
+    markers
 }
 
 /// Parses a macOS `KERN_PROCARGS2` buffer:
 /// `[argc: i32][exec path]\0[\0 padding][argv[0]]\0...[argv[argc-1]]\0[env]\0...`.
-/// Returns argv and the thread marker from the environment.
-pub(crate) fn parse_procargs2(buffer: &[u8]) -> Option<(Vec<String>, Option<String>)> {
+/// Returns argv and the markers from the environment.
+pub(crate) fn parse_procargs2(buffer: &[u8]) -> Option<(Vec<String>, EnvMarkers)> {
     let argc = i32::from_ne_bytes(buffer.get(..4)?.try_into().ok()?);
     let argc = usize::try_from(argc).ok()?;
     let mut rest = &buffer[4..];
@@ -322,8 +350,8 @@ pub(crate) fn parse_procargs2(buffer: &[u8]) -> Option<(Vec<String>, Option<Stri
         argv.push(lossy(arg));
     }
     // The environment ends at the first empty entry.
-    let marker = thread_marker(fields.take_while(|entry| !entry.is_empty()));
-    Some((argv, marker))
+    let markers = env_markers(fields.take_while(|entry| !entry.is_empty()));
+    Some((argv, markers))
 }
 
 /// Fields read from one `/proc/<pid>/stat` line.
@@ -462,8 +490,8 @@ pub(crate) mod kinfo {
 #[cfg(target_os = "macos")]
 mod platform {
     use super::{
-        MAX_NAME_BYTES, MAX_PATH_BYTES, MemoryMetric, ProcessMeta, RawRow, command_from_argv,
-        file_name, kinfo, mach_ticks_to_ms, parse_procargs2,
+        EnvMarkers, MAX_NAME_BYTES, MAX_PATH_BYTES, MemoryMetric, ProcessMeta, RawRow,
+        command_from_argv, file_name, kinfo, mach_ticks_to_ms, parse_procargs2,
     };
     use crate::truncate_utf8;
     use std::ffi::CStr;
@@ -561,9 +589,10 @@ mod platform {
             if row.readable {
                 bsd_name = bsd_name_of(pid);
                 meta.cwd = cwd_of(pid);
-                if let Some((argv, marker)) = self.procargs(pid) {
+                if let Some((argv, markers)) = self.procargs(pid) {
                     meta.command = command_from_argv(&argv);
-                    meta.thread_id = marker;
+                    meta.thread_id = markers.thread_id;
+                    meta.home_id = markers.home_id;
                 }
             }
             // SAFETY: plain syscall wrapper taking a pid.
@@ -575,7 +604,7 @@ mod platform {
             (truncate_utf8(name, MAX_NAME_BYTES), meta)
         }
 
-        fn procargs(&mut self, pid: libc::pid_t) -> Option<(Vec<String>, Option<String>)> {
+        fn procargs(&mut self, pid: libc::pid_t) -> Option<(Vec<String>, EnvMarkers)> {
             if self.args_buffer.is_empty() {
                 self.args_buffer = vec![0; arg_max()];
             }
@@ -820,8 +849,8 @@ mod platform {
 mod platform {
     use super::{
         MAX_NAME_BYTES, MAX_PATH_BYTES, MemoryMetric, ProcessMeta, RawRow, clock_ticks_to_ms,
-        command_from_argv, parse_boot_time_secs, parse_proc_stat, parse_statm_resident_pages,
-        parse_status_uid, thread_marker,
+        command_from_argv, env_markers, parse_boot_time_secs, parse_proc_stat,
+        parse_statm_resident_pages, parse_status_uid,
     };
     use crate::truncate_utf8;
     use std::fs;
@@ -914,14 +943,15 @@ mod platform {
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            let thread_id = fs::read(format!("{base}/environ"))
-                .ok()
-                .and_then(|bytes| thread_marker(bytes.split(|byte| *byte == 0)));
+            let markers = fs::read(format!("{base}/environ"))
+                .map(|bytes| env_markers(bytes.split(|byte| *byte == 0)))
+                .unwrap_or_default();
             let meta = ProcessMeta {
                 exe_path: link("exe"),
                 command: command_from_argv(&argv),
                 cwd: link("cwd"),
-                thread_id,
+                thread_id: markers.thread_id,
+                home_id: markers.home_id,
                 responsible_pid: None,
             };
             (truncate_utf8(row.comm.clone(), MAX_NAME_BYTES), meta)
@@ -936,10 +966,12 @@ mod platform {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod platform {
     use super::{
-        MAX_NAME_BYTES, MAX_PATH_BYTES, MemoryMetric, ProcessMeta, RawRow, command_from_argv,
+        EnvMarkers, MAX_NAME_BYTES, MAX_PATH_BYTES, MemoryMetric, ProcessMeta, RawRow,
+        command_from_argv, env_markers,
     };
     use crate::truncate_utf8;
-    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    use std::collections::HashMap;
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, Uid, UpdateKind};
 
     #[cfg(target_os = "windows")]
     pub const MEMORY_METRIC: MemoryMetric = MemoryMetric::Private;
@@ -948,12 +980,99 @@ mod platform {
 
     pub struct Platform {
         system: System,
+        /// Only this user's processes can carry Persi's markers.
+        own_user: Option<Uid>,
+        /// Pid to start time of each process whose markers were looked for: each is read once.
+        looked_up: HashMap<u32, u64>,
+        /// Markers found this sample, taken by `describe`.
+        markers: HashMap<u32, EnvMarkers>,
+    }
+
+    /// The user this monitor runs as.
+    fn own_user() -> Option<Uid> {
+        let pid = sysinfo::get_current_pid().ok()?;
+        let mut system = System::new();
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            false,
+            ProcessRefreshKind::nothing().with_user(UpdateKind::Always),
+        );
+        system.process(pid)?.user_id().cloned()
     }
 
     impl Platform {
         pub fn new() -> Self {
             Self {
                 system: System::new(),
+                own_user: own_user(),
+                looked_up: HashMap::new(),
+                markers: HashMap::new(),
+            }
+        }
+
+        /// Reads the markers of processes new since the last sample, from this user's
+        /// processes only. The environments stay in `reader` and are dropped with it; only the
+        /// two marker values are kept, and nothing here is logged.
+        fn find_markers(&mut self) {
+            self.markers.clear();
+            let processes = self.system.processes();
+            self.looked_up.retain(|pid, start| {
+                processes
+                    .get(&Pid::from_u32(*pid))
+                    .is_some_and(|process| process.start_time() == *start)
+            });
+            let Some(own_user) = self.own_user.as_ref() else {
+                return;
+            };
+            let fresh = processes
+                .keys()
+                .filter(|pid| !self.looked_up.contains_key(&pid.as_u32()))
+                .copied()
+                .collect::<Vec<_>>();
+            if fresh.is_empty() {
+                return;
+            }
+            let mut reader = System::new();
+            reader.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&fresh),
+                false,
+                ProcessRefreshKind::nothing().with_user(UpdateKind::Always),
+            );
+            let mine = fresh
+                .iter()
+                .copied()
+                .filter(|pid| {
+                    reader.process(*pid).and_then(|process| process.user_id()) == Some(own_user)
+                })
+                .collect::<Vec<_>>();
+            if !mine.is_empty() {
+                reader.refresh_processes_specifics(
+                    ProcessesToUpdate::Some(&mine),
+                    false,
+                    ProcessRefreshKind::nothing().with_environ(UpdateKind::Always),
+                );
+            }
+            for pid in fresh {
+                let Some(start) = processes.get(&pid).map(|process| process.start_time()) else {
+                    continue;
+                };
+                self.looked_up.insert(pid.as_u32(), start);
+                // A process that took the pid between the two reads is another one.
+                let Some(process) = reader
+                    .process(pid)
+                    .filter(|process| process.start_time() == start)
+                else {
+                    continue;
+                };
+                let markers = env_markers(
+                    process
+                        .environ()
+                        .iter()
+                        .map(|entry| entry.as_encoded_bytes()),
+                );
+                if markers != EnvMarkers::default() {
+                    self.markers.insert(pid.as_u32(), markers);
+                }
             }
         }
 
@@ -968,6 +1087,7 @@ mod platform {
                     .with_cmd(UpdateKind::OnlyIfNotSet)
                     .without_tasks(),
             );
+            self.find_markers();
             self.system
                 .processes()
                 .iter()
@@ -991,6 +1111,7 @@ mod platform {
         }
 
         pub fn describe(&mut self, row: &RawRow) -> (String, ProcessMeta) {
+            let markers = self.markers.remove(&row.pid).unwrap_or_default();
             let process = self.system.process(Pid::from_u32(row.pid));
             let argv = process
                 .map(|process| {
@@ -1006,6 +1127,8 @@ mod platform {
                     .and_then(|process| process.exe())
                     .map(|path| truncate_utf8(path.to_string_lossy().into_owned(), MAX_PATH_BYTES)),
                 command: command_from_argv(&argv),
+                thread_id: markers.thread_id,
+                home_id: markers.home_id,
                 ..ProcessMeta::default()
             };
             (truncate_utf8(row.comm.clone(), MAX_NAME_BYTES), meta)
@@ -1083,9 +1206,10 @@ mod tests {
             .extend_from_slice(b"PATH=/usr/bin\0SPECWEAVE_STUDIO_THREAD_ID= thread-42 \0HOME=/x\0");
         buffer.extend_from_slice(b"\0\0ptr_munge=abc\0");
 
-        let (argv, marker) = parse_procargs2(&buffer).expect("parsed");
+        let (argv, markers) = parse_procargs2(&buffer).expect("parsed");
         assert_eq!(argv, ["node", "server.js", "--port 3000"]);
-        assert_eq!(marker.as_deref(), Some("thread-42"));
+        assert_eq!(markers.thread_id.as_deref(), Some("thread-42"));
+        assert_eq!(markers.home_id, None);
         assert_eq!(
             command_from_argv(&argv).as_deref(),
             Some("node server.js --port 3000")
@@ -1098,13 +1222,13 @@ mod tests {
         let mut buffer = 1i32.to_ne_bytes().to_vec();
         buffer.extend_from_slice(b"/bin/sh\0SPECWEAVE_STUDIO_THREAD_ID=argv\0");
         buffer.extend_from_slice(b"SPECWEAVE_STUDIO_THREAD_ID=  \0\0");
-        let (argv, marker) = parse_procargs2(&buffer).expect("parsed");
+        let (argv, markers) = parse_procargs2(&buffer).expect("parsed");
         assert_eq!(argv, ["SPECWEAVE_STUDIO_THREAD_ID=argv"]);
-        assert_eq!(marker, None);
+        assert_eq!(markers, EnvMarkers::default());
         // Truncated and hardened-runtime buffers parse without panicking.
         assert!(parse_procargs2(&[1, 0]).is_none());
-        let (argv, marker) = parse_procargs2(&2i32.to_ne_bytes()).unwrap_or_default();
-        assert!(argv.is_empty() && marker.is_none());
+        let (argv, markers) = parse_procargs2(&2i32.to_ne_bytes()).unwrap_or_default();
+        assert!(argv.is_empty() && markers == EnvMarkers::default());
     }
 
     #[test]
@@ -1155,10 +1279,13 @@ mod tests {
             parse_statm_resident_pages("5000 1234 300 1 0 800 0\n"),
             Some(1_234)
         );
-        let environ = b"A=1\0SPECWEAVE_STUDIO_THREAD_ID=t-1\0";
+        let environ = b"A=1\0SPECWEAVE_STUDIO_HOME_ID= ab12 \0SPECWEAVE_STUDIO_THREAD_ID=t-1\0";
         assert_eq!(
-            thread_marker(environ.split(|byte| *byte == 0)).as_deref(),
-            Some("t-1")
+            env_markers(environ.split(|byte| *byte == 0)),
+            EnvMarkers {
+                thread_id: Some("t-1".to_owned()),
+                home_id: Some("ab12".to_owned()),
+            }
         );
     }
 
@@ -1268,6 +1395,33 @@ mod tests {
                 .iter()
                 .any(|record| record.pid == 1 && record.uid == 0)
         );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn reads_the_markers_of_a_windows_child_once() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "ping -n 30 127.0.0.1 > NUL"])
+            .env(THREAD_ID_ENV, "thread-win")
+            .env(HOME_ID_ENV, "ab12")
+            .spawn()
+            .expect("child started");
+        let pid = child.id();
+        let mut sampler = MachineSampler::new();
+        let first = sampler.sample("first");
+        let second = sampler.sample("second");
+        let _ = child.kill();
+        let _ = child.wait();
+        let meta = first
+            .processes
+            .iter()
+            .find(|row| row.pid == pid)
+            .and_then(|row| row.meta.clone())
+            .expect("child meta");
+        assert_eq!(meta.thread_id.as_deref(), Some("thread-win"));
+        assert_eq!(meta.home_id.as_deref(), Some("ab12"));
+        let again = second.processes.iter().find(|row| row.pid == pid);
+        assert!(again.is_some_and(|row| row.meta.is_none()));
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]

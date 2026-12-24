@@ -80,6 +80,13 @@ import { UsageLimitsSection } from "./UsageLimitsSection";
 import { ResetExpiryBanner } from "./alerts/ResetExpiryBanner";
 import { resetBannerModel } from "./alerts/resetBanner.logic";
 import { UsageMachinesSection } from "./machines/UsageMachinesSection";
+import { ProviderAccountPicker } from "./machines/ProviderAccounts";
+import {
+  UsageProviderAccountTable,
+  mergeProviderAccountUsage,
+  providerAccountsOf,
+} from "./UsageProviderAccounts";
+import type { ProviderAccountFilter } from "@specweave-studio/shared/usageProviderAccounts";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
@@ -106,6 +113,7 @@ import {
 
 import { RecordedUsageCoverage } from "./RecordedUsageCoverage";
 import { UsageCostBasis } from "./UsageCostBasis";
+import { UsageOtherAccounts, otherAccountUse } from "./UsageOtherAccounts";
 import { UsageScopeBar } from "./UsageScopeBar";
 import { UsageEnvironmentFilter } from "./UsageEnvironmentFilter";
 import { UsageRangeControl } from "./UsageRangeControl";
@@ -205,6 +213,7 @@ export function UsagePage({
   const [selectedModelKey, setSelectedModelKey] = useState<string | null>(null);
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
+  const [accountFilter, setAccountFilter] = useState<ProviderAccountFilter>(null);
   const { range, window } = windowSelection;
   const isPast24Hours = range.kind === "preset" && range.days === 1;
   const today = todayIn(window.timeZone);
@@ -248,12 +257,20 @@ export function UsagePage({
   }, [filters.drivers, otherKeys]);
   const chartMerged = useMemo(() => {
     const keep = usageBucketFilter(filters, false, otherDrivers);
+    if (accountFilter) return mergeProviderAccountUsage(selectedEnvironments, keep, accountFilter);
     return keep ? mergeAnsweredUsage(selectedEnvironments, keep) : fullMerged;
-  }, [filters, selectedEnvironments, fullMerged, otherDrivers]);
+  }, [filters, selectedEnvironments, fullMerged, otherDrivers, accountFilter]);
   const merged = useMemo(() => {
     const keep = usageBucketFilter(filters, true, otherDrivers);
+    if (accountFilter) return mergeProviderAccountUsage(selectedEnvironments, keep, accountFilter);
     return keep ? mergeAnsweredUsage(selectedEnvironments, keep) : fullMerged;
-  }, [filters, selectedEnvironments, fullMerged, otherDrivers]);
+  }, [filters, selectedEnvironments, fullMerged, otherDrivers, accountFilter]);
+  // Sessions are counted per folder, never per account: a narrowed view counts responses.
+  const countsResponses = filters.period !== null || accountFilter !== null;
+  const otherAccounts = useMemo(
+    () => otherAccountUse(selectedEnvironments, usageBucketFilter(filters, true, otherDrivers)),
+    [filters, selectedEnvironments, otherDrivers],
+  );
   const [billingNow, setBillingNow] = useState(Date.now);
   useEffect(() => {
     const timer = globalThis.setInterval(() => setBillingNow(Date.now()), 60_000);
@@ -863,15 +880,22 @@ export function UsagePage({
                 <section className="grid gap-6 lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
                   <div className="flex min-w-0 flex-col gap-5">
                     <div className="flex flex-col gap-1">
-                      <h2 className="text-xs font-medium text-muted-foreground">
-                        Measured {metric === "cost" ? "API-equivalent value" : "processed tokens"}
-                      </h2>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-xs font-medium text-muted-foreground">
+                          Measured {metric === "cost" ? "API-equivalent value" : "processed tokens"}
+                        </h2>
+                        <ProviderAccountPicker
+                          accounts={providerAccountsOf(merged)}
+                          value={accountFilter}
+                          onChange={setAccountFilter}
+                        />
+                      </div>
                       <span className="text-4xl font-semibold text-foreground tabular-nums">
                         {metric === "cost" ? estimate.text : formatTokens(merged.totalTokens)}
                       </span>
                       <span className="text-xs text-muted-foreground">
-                        {filters.period
-                          ? `${formatCount(merged.records)} responses on ${periodLabel}`
+                        {countsResponses
+                          ? `${formatCount(merged.records)} responses${filters.period ? ` on ${periodLabel}` : ""}`
                           : `${formatCount(merged.providers.filter((provider) => filters.drivers.size === 0 || selectedKinds.has(provider.provider)).reduce((sum, provider) => sum + provider.sessions, 0))} sessions`}
                         {metric === "cost" ? " · API-equivalent estimate, not a bill" : null}
                         {metric === "cost" && merged.costQuality.unpricedShare > 0 ? (
@@ -913,11 +937,11 @@ export function UsagePage({
                       const totals = merged.providers.find((entry) => entry.provider === provider);
                       const share =
                         metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
-                      const providerSessions = filters.period
+                      const providerSessions = countsResponses
                         ? (totals?.records ?? 0)
                         : (totals?.sessions ?? 0);
                       const sessionLabel = `${formatCount(providerSessions)} ${
-                        filters.period
+                        countsResponses
                           ? "responses"
                           : providerSessions === 1
                             ? "session"
@@ -1064,6 +1088,15 @@ export function UsagePage({
                     onOpenLimits={() => selectMetric("limits")}
                   />
                 ) : null}
+                <UsageProviderAccountTable
+                  merged={merged}
+                  metric={metric === "tokens" ? "tokens" : "cost"}
+                  providerAccount={accountFilter}
+                />
+                <UsageOtherAccounts
+                  use={otherAccounts}
+                  metric={metric === "tokens" ? "tokens" : "cost"}
+                />
                 <RecordedUsageCoverage
                   environments={selectedEnvironments}
                   selected={selectedKinds}
@@ -1265,6 +1298,7 @@ export function UsagePage({
         <UsageModelDialog
           model={selectedModel}
           pinnedPeriod={filters.period}
+          providerAccount={accountFilter}
           environments={selectedEnvironments}
           metric={metric === "tokens" ? "tokens" : "cost"}
           chartWindow={{

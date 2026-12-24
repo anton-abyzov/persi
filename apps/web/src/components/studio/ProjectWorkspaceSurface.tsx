@@ -189,7 +189,6 @@ import { nameMachineInText, retryRoutingNotice } from "../../studio/coordinatorF
 import { CoordinatorFixButton } from "./CoordinatorFailureCard";
 import { useCoordinatorProviderFix } from "./useCoordinatorProviderFix";
 import { coordinatorModelDisplay } from "../../studio/coordinatorRunningModel";
-import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { SidebarInset } from "../ui/sidebar";
 import { Button } from "../ui/button";
 import { isElectron } from "../../env";
@@ -246,6 +245,7 @@ import { ProjectWorkerPane } from "./ProjectWorkerPane";
 import { coordinatorProgress } from "../../studio/coordinatorProgress";
 import { Tip } from "./shell/Tip";
 import { CoordinatorMachineTag } from "./CoordinatorMachineTag";
+import { CoordinatorTopBar, TopBarFold } from "./shell/CoordinatorTopBar";
 import { useCoordinatorVoiceAsk, useVoiceCall, VoiceCallBar } from "./VoiceCall";
 import { useDictationShortcut } from "./dictationShortcut";
 import { useVoiceDictation, VoiceDictationBar } from "./VoiceDictation";
@@ -2053,10 +2053,9 @@ export function ProjectWorkspaceSurface({
             aria-label={machinePrivate ? "Persi" : "Project coordinator"}
             data-project-pane="coordinator"
           >
-            <WorkspacePageHeader
+            <CoordinatorTopBar
               electron={isElectron}
               reserveNativeControls={isElectron && !paneOpen}
-              className="project-topbar project-workspace-header sws-topbar"
             >
               <div className="project-workspace-identity sws-project-id">
                 <ProjectIconButton
@@ -2082,7 +2081,7 @@ export function ProjectWorkspaceSurface({
                 />
                 {snapshot?.settings.kind === "personal" ? (
                   <Tip label={PERSONAL_ASSISTANT_DESCRIPTION}>
-                    <span className="sws-tag">
+                    <span className="sws-tag sws-personal-tag">
                       {PERSONAL_ASSISTANT_LABEL}
                       <span className="sr-only">: {PERSONAL_ASSISTANT_DESCRIPTION}</span>
                     </span>
@@ -2095,7 +2094,9 @@ export function ProjectWorkspaceSurface({
                   paneOpen,
                   threadSelected: selectedThread !== null,
                 }) ? (
-                  <ProjectArtifactsButton count={artifactCount} onClick={showArtifactsTab} />
+                  <TopBarFold tier={7} label="Artifacts" icon="artifacts">
+                    <ProjectArtifactsButton count={artifactCount} onClick={showArtifactsTab} />
+                  </TopBarFold>
                 ) : null}
                 <Tip
                   label={`${paneOpen ? "Hide" : "Show"} overview${overviewShortcut ? ` (${overviewShortcut})` : ""}`}
@@ -2117,34 +2118,40 @@ export function ProjectWorkspaceSurface({
                     ) : null}
                   </button>
                 </Tip>
-                <ThreadArtifactsMenu
-                  threadRef={coordinatorRef}
-                  cwd={project.workspaceRoot ?? undefined}
-                  onShowProjectArtifacts={showArtifactsTab}
-                />
-                <TimelineDetailMenu
-                  appearance="project"
-                  active={!(paneOpen && (paneExpanded || phone))}
-                  coordinator
-                  threadKey={
-                    conversationCoordinatorId
-                      ? scopedThreadKey(
-                          scopeThreadRef(project.environmentId, conversationCoordinatorId),
-                        )
-                      : null
-                  }
-                  project={headerProject}
-                />
-                <Tip label="Project settings">
-                  <button
-                    type="button"
-                    className="sws-icon-button"
-                    aria-label="Project settings"
-                    onClick={() => setTab("general")}
-                  >
-                    <SettingsIcon aria-hidden />
-                  </button>
-                </Tip>
+                <TopBarFold tier={7} label="Artifacts in this thread" icon="thread-artifacts">
+                  <ThreadArtifactsMenu
+                    threadRef={coordinatorRef}
+                    cwd={project.workspaceRoot ?? undefined}
+                    onShowProjectArtifacts={showArtifactsTab}
+                  />
+                </TopBarFold>
+                <TopBarFold tier={6} label="Agent replies" icon="replies">
+                  <TimelineDetailMenu
+                    appearance="project"
+                    active={!(paneOpen && (paneExpanded || phone))}
+                    coordinator
+                    threadKey={
+                      conversationCoordinatorId
+                        ? scopedThreadKey(
+                            scopeThreadRef(project.environmentId, conversationCoordinatorId),
+                          )
+                        : null
+                    }
+                    project={headerProject}
+                  />
+                </TopBarFold>
+                <TopBarFold tier={6} label="Project settings" icon="settings">
+                  <Tip label="Project settings">
+                    <button
+                      type="button"
+                      className="sws-icon-button"
+                      aria-label="Project settings"
+                      onClick={() => setTab("general")}
+                    >
+                      <SettingsIcon aria-hidden />
+                    </button>
+                  </Tip>
+                </TopBarFold>
                 <ProjectMoreMenu
                   project={project}
                   projectKey={projectKey}
@@ -2164,7 +2171,7 @@ export function ProjectWorkspaceSurface({
                   designHere={project.environmentId === primaryEnvironmentId}
                 />
               </div>
-            </WorkspacePageHeader>
+            </CoordinatorTopBar>
             {machinePrivate ? null : (
               <FolderCopyBanner environmentId={project.environmentId} projectId={project.id} />
             )}

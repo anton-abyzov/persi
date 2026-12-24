@@ -18,6 +18,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
+import { extraAccountServiceRefusal, isExtraAccountHome } from "../accountHome.ts";
 import * as BootService from "../cloud/bootService.ts";
 import { pinnedRuntimeVersionsDir } from "../cloud/pinnedRuntime.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
@@ -174,6 +175,10 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   const platform = yield* HostProcessPlatform;
   const environment = yield* HostProcessEnvironment;
   const service = yield* BootService.BootService;
+  // It would strip every home's Terminal block; the Persi app removes an extra account (2005).
+  if (isExtraAccountHome(input.baseDir)) {
+    return yield* new CliUninstallError({ reason: extraAccountServiceRefusal(input.baseDir) });
+  }
   const plan = yield* planUninstall({ baseDir: input.baseDir });
 
   if (!plan.service && plan.launcher === undefined && plan.runtimeDir === undefined) {

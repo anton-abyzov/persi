@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { accountMenuPresentation } from "./accountMenuModel";
+import { accountMarks, accountMenuPresentation } from "./accountMenuModel";
 
 const MACHINE = "Anton's MacBook";
 
@@ -78,5 +78,41 @@ describe("accountMenuPresentation", () => {
     expect(view.header).toBe(`ada@example.com · ${MACHINE}`);
     expect(view.tone).toBe("warning");
     expect(view.signIn?.label).toBe("Sign in again now");
+  });
+});
+
+describe("accountMarks", () => {
+  const initials = (labels: ReadonlyArray<string>) =>
+    [...accountMarks(labels.map((label, index) => ({ id: `a${index}`, label }))).values()].map(
+      (mark) => mark.initials,
+    );
+
+  it("leaves one account with its plain avatar", () => {
+    expect(accountMarks([{ id: "a", label: "Ada" }]).size).toBe(0);
+  });
+
+  it("gives two letters only to accounts that start alike", () => {
+    expect(initials(["Alex Rivera", "Alex at Work", "side-project@example.com", "Ben"])).toEqual([
+      "AR",
+      "AW",
+      "S",
+      "B",
+    ]);
+    expect(initials(["side-project@example.com", "second@example.com"])).toEqual(["SP", "SE"]);
+  });
+
+  it("gives every account its own hue, kept when another is added after it", () => {
+    const two = accountMarks([
+      { id: "x1", label: "Ada" },
+      { id: "x2", label: "Ben" },
+    ]);
+    const three = accountMarks([
+      { id: "x1", label: "Ada" },
+      { id: "x2", label: "Ben" },
+      { id: "x3", label: "Cy" },
+    ]);
+    expect(new Set([...three.values()].map((mark) => mark.color)).size).toBe(3);
+    expect(three.get("x1")?.color).toBe(two.get("x1")?.color);
+    expect(three.get("x2")?.color).toBe(two.get("x2")?.color);
   });
 });

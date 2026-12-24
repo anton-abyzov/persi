@@ -43,12 +43,6 @@ export interface PairingConnectionInput {
    * environment, or nothing is saved.
    */
   readonly expectedEnvironmentId?: EnvironmentId;
-  /**
-   * The Connect account this pairing is for (null: signed out). Omitted, it is
-   * the account settled when the pairing starts. Nothing is saved once the
-   * account has changed (1434).
-   */
-  readonly forAccount?: string | null;
 }
 
 export interface SshConnectionInput {
@@ -168,28 +162,13 @@ export const preparePairingRegistration = Effect.fn(
   });
 });
 
-/**
- * The account a save is for, read before any network work starts, so a save
- * that answers after an account switch is refused under the lease (1434).
- */
-const currentAccountOption = (registry: EnvironmentRegistry.EnvironmentRegistry["Service"]) =>
-  SubscriptionRef.get(registry.accountScope).pipe(
-    Effect.map((forAccount) => (forAccount === undefined ? {} : { forAccount })),
-  );
-
 const registerPairingConnection = Effect.fn(
   "clientRuntime.connection.onboarding.registerPairingConnection",
 )(function* (input: PairingConnectionInput) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  // Captured before the pairing goes out, so a late answer is checked against it.
-  const forAccount =
-    input.forAccount !== undefined
-      ? input.forAccount
-      : yield* SubscriptionRef.get(registry.accountScope);
   const registration = yield* preparePairingRegistration(input);
   yield* registry.register(registration, {
     knownAddressOnly: input.expectedEnvironmentId === undefined,
-    ...(forAccount !== undefined ? { forAccount } : {}),
   });
   return registration.target.environmentId;
 });
@@ -201,7 +180,6 @@ const updateBearerConnection = Effect.fn(
   "clientRuntime.connection.onboarding.updateBearerConnection",
 )(function* (input: BearerConnectionUpdateInput) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  const account = yield* currentAccountOption(registry);
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const saved = (yield* SubscriptionRef.get(registry.entries)).get(input.environmentId);
   // Editing changes the environment's first direct route; others stay as saved.
@@ -221,7 +199,7 @@ const updateBearerConnection = Effect.fn(
     entry: Option.fromUndefinedOr(entry),
     credential,
   });
-  yield* registry.register(registration, account);
+  yield* registry.register(registration);
 });
 
 export const prepareBearerConnectionUpdate = Effect.fn(
@@ -315,7 +293,6 @@ const registerSshConnection = Effect.fn(
   "clientRuntime.connection.onboarding.registerSshConnection",
 )(function* (input: SshConnectionInput) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  const account = yield* currentAccountOption(registry);
   const registration = yield* prepareSshRegistration(input);
   if (
     input.expectedEnvironmentId !== undefined &&
@@ -326,7 +303,6 @@ const registerSshConnection = Effect.fn(
   // As with pairing: a host reports its own environment id, so an add that does
   // not target a saved environment must not become a route to one.
   yield* registry.register(registration, {
-    ...account,
     knownAddressOnly: input.expectedEnvironmentId === undefined,
   });
   return registration.target.environmentId;

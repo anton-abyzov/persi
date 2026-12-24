@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import type { EnvironmentProject } from "@specweave-studio/client-runtime/state/shell";
-import type { MachineRowRole } from "../../studio/machineRowState";
+import type { MachineRowRole, MachineSyncText } from "../../studio/machineRowState";
 import {
   linkedCoordinatorProjects,
   type OrchestratorCopy,
@@ -408,6 +408,11 @@ it("offers Add to another machine and Leave with one machine, and no Sync withou
 
 it("shows one sync fact on a row for another machine, and none on the machine shown", async () => {
   const onOpenChange = vi.fn<(open: boolean) => void>();
+  const line = (repository: string, difference: MachineSyncText): MachineSyncText => ({
+    text: "{repository}: {difference}",
+    values: { repository },
+    parts: { difference },
+  });
   await renderSwitcher({
     ...handlers(),
     ...onTowerH({
@@ -416,6 +421,7 @@ it("shows one sync fact on a row for another machine, and none on the machine sh
         member("towerH:p", "Tower H"),
         member("kioskD:p", "Kiosk D"),
         member("deskB:p", "Desk B"),
+        member("shelfG:p", "Shelf G"),
       ],
     }),
     onSync: vi.fn(),
@@ -426,30 +432,68 @@ it("shows one sync fact on a row for another machine, and none on the machine sh
             sync: {
               tone: "differs",
               text: "{k} of {n} repositories differ",
-              values: { k: "3", n: "5" },
+              values: { k: "2", n: "5" },
+              repositories: [
+                {
+                  text: "{repository}: {difference}",
+                  parts: {
+                    repository: { text: "Project folder" },
+                    difference: { text: "Other commit" },
+                  },
+                },
+                line("site", { text: "Only on {machine}", values: { machine: "Laptop E" } }),
+                line("api", { text: "{n} uncommitted files", values: { n: "3" } }),
+              ],
             },
           }
         : key === "kioskD:p"
-          ? { sync: { tone: "same", text: "Same as {shown}", values: { shown: "Tower H" } } }
+          ? {
+              sync: {
+                tone: "differs",
+                text: "{fact} · as of {time}",
+                values: { time: "14:02" },
+                parts: { fact: line("site", { text: "Other branch" }) },
+                repositories: [line("site", { text: "Other branch" })],
+              },
+            }
           : key === "deskB:p"
             ? {
                 sync: { tone: "unknown", text: "Not checked yet" },
                 needsUpdate: { version: "1.0.360" },
               }
-            : // The machine shown: a fact passed for it is never drawn.
-              { sync: { tone: "same", text: "Same as {shown}", values: { shown: "Tower H" } } },
+            : key === "shelfG:p"
+              ? { sync: { tone: "limited", text: "Only the project folder was checked" } }
+              : // The machine shown: a fact passed for it is never drawn; its own files are a note.
+                {
+                  sync: { tone: "same", text: "Same as {shown}", values: { shown: "Tower H" } },
+                  uncommitted: { count: 49 },
+                },
   });
   // Opening the menu is when the statuses are read.
   expect(onOpenChange).toHaveBeenCalledWith(true, expect.anything());
-  const facts = (key: string) =>
-    textsIn(document.querySelector(`[data-orchestrator-view="${key}"]`)!, "[data-row-sync]");
-  expect(facts("laptopE:p")).toEqual(["3 of 5 repositories differ"]);
-  expect(facts("kioskD:p")).toEqual(["Same as Tower H"]);
+  const chipOf = (key: string) => rowOf(key).querySelector<HTMLElement>("[data-row-sync]");
+  const facts = (key: string) => textsIn(rowOf(key), "[data-row-sync]");
+  expect(facts("laptopE:p")).toEqual(["2 of 5 repositories differ"]);
+  expect(facts("kioskD:p")).toEqual(["site: Other branch · as of 14:02"]);
   expect(facts("deskB:p")).toEqual(["Not checked yet"]);
+  expect(facts("shelfG:p")).toEqual(["Only the project folder was checked"]);
   expect(facts("towerH:p")).toEqual([]);
-  expect(
-    textsIn(document.querySelector('[data-orchestrator-view="deskB:p"]')!, "[data-row-note]"),
-  ).toEqual(["Needs update · 1.0.360"]);
+  // The tooltip lists each repository and what it is there, one a line.
+  expect(chipOf("laptopE:p")?.getAttribute("title")?.split("\n")).toEqual([
+    "Project folder: Other commit",
+    "site: Only on Laptop E",
+    "api: 3 uncommitted files",
+  ]);
+  expect(chipOf("deskB:p")?.hasAttribute("title")).toBe(false);
+  // A difference is neutral; only a scan that stopped at the project folder warns.
+  expect(chipOf("laptopE:p")?.getAttribute("data-row-sync")).toBe("differs");
+  expect(chipOf("laptopE:p")?.className).not.toContain("warning");
+  expect(chipOf("shelfG:p")?.getAttribute("data-row-sync")).toBe("limited");
+  expect(chipOf("shelfG:p")?.className).toContain("text-warning-foreground");
+  expect(textsIn(rowOf("deskB:p"), "[data-row-note]")).toEqual(["Needs update · 1.0.360"]);
+  // The uncommitted files of the machine shown are a note on its own row.
+  expect(textsIn(rowOf("towerH:p"), "[data-row-note]")).toEqual(["49 uncommitted files"]);
+  expect(textsIn(rowOf("laptopE:p"), "[data-row-note]")).toEqual([]);
 });
 
 it("greys Sync… with its reason when the machine shown cannot sync", async () => {

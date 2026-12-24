@@ -7,6 +7,7 @@ import { syncFr } from "./sync/fr";
 import { handoffFr } from "./handoff/fr";
 import { iphoneFr } from "./iphone/fr";
 import { machineLabelsFr } from "./machineLabels/fr";
+import { machineAccountsFr } from "./machineAccounts/fr";
 import { actionMachineFr } from "./actionMachine/fr";
 import { coordinatorMessagesFr } from "./coordinatorMessages/fr";
 import { providerSignInFr } from "./providerSignIn/fr";
@@ -23,6 +24,7 @@ import { writingStyleFr } from "./writingStyle/fr";
 import { deviceStepsFr } from "./deviceSteps/fr";
 import { previewUnreachableFr } from "./previewUnreachable/fr";
 import { guidedAddFr } from "./guidedAdd/fr";
+import { newYearFr } from "./newYear/fr";
 import { starNoticeFr } from "./starNotice/fr";
 import { allowedDevicesFr } from "./allowedDevices/fr";
 import { phoneInstallsFr } from "./phoneInstalls/fr";
@@ -31,6 +33,8 @@ import { connectAdminFiltersFr } from "./connectAdminFilters/fr";
 import { anotherAccountFr } from "./anotherAccount/fr";
 import { serverListFr } from "./serverList/fr";
 import { storageReclaimFr } from "./storageReclaim/fr";
+import { accountSwitcherFr } from "./accountSwitcher/fr";
+import { usageAccountsFr } from "./usageAccounts/fr";
 
 /** French Settings titles and labels. "fil" for thread, as in the message catalog. */
 export const fr: PhraseCatalog = {
@@ -47,6 +51,7 @@ export const fr: PhraseCatalog = {
   ...deviceStepsFr,
   ...previewUnreachableFr,
   ...guidedAddFr,
+  ...newYearFr,
   ...starNoticeFr,
   ...allowedDevicesFr,
   ...phoneInstallsFr,
@@ -55,9 +60,12 @@ export const fr: PhraseCatalog = {
   ...anotherAccountFr,
   ...serverListFr,
   ...storageReclaimFr,
+  ...accountSwitcherFr,
+  ...usageAccountsFr,
   ...handoffFr,
   ...iphoneFr,
   ...machineLabelsFr,
+  ...machineAccountsFr,
   ...actionMachineFr,
   ...coordinatorMessagesFr,
   ...providerSignInFr,
@@ -304,6 +312,7 @@ export const fr: PhraseCatalog = {
   "Reconnect the selected environment to change this setting.":
     "Reconnectez l’environnement sélectionné pour modifier ce réglage.",
   "Refresh upstreams at startup": "Actualiser les upstreams au démarrage",
+  "Keep checkouts up to date": "Garder les copies de travail à jour",
   "Regular and frontier models": "Modèles courants et de pointe",
   "Remove agent credits when merging": "Retirer les mentions d’agents à la fusion",
   "Resource History": "Historique des ressources",
@@ -3810,6 +3819,10 @@ export const fr: PhraseCatalog = {
     "Récupère les références upstream de ce projet au démarrage de Persi. Utilisez Pull pour mettre à jour la copie de travail.",
   "Fetches upstream refs when Persi starts. Use Pull to update checkouts. Projects can override it.":
     "Récupère les références upstream au démarrage de Persi. Utilisez Pull pour mettre à jour les copies de travail. Les projets peuvent le remplacer.",
+  "Every 15 minutes Persi fetches this project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed.":
+    "Toutes les 15 minutes, Persi récupère les dépôts de ce projet et avance une copie de travail quand elle est sur la branche par défaut, n’a ni modifications ni commits propres et qu’aucun fil n’y tourne. Rien n’est fusionné, réinitialisé ni mis en stash.",
+  "Every 15 minutes Persi fetches each project's repositories and moves a checkout forward when it is on the default branch, has no changes or commits of its own and no thread is running in it. Nothing is merged, reset or stashed. Projects can override it.":
+    "Toutes les 15 minutes, Persi récupère les dépôts de chaque projet et avance une copie de travail quand elle est sur la branche par défaut, n’a ni modifications ni commits propres et qu’aucun fil n’y tourne. Rien n’est fusionné, réinitialisé ni mis en stash. Les projets peuvent le remplacer.",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets this repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed.":
     "Quand un fil dans son propre worktree se termine sans rien en file, sa branche cible la branche par défaut de ce dépôt. La fusion attend les vérifications requises et la protection de branche ; rien n’est poussé de force.",
   "When a thread in its own worktree finishes, with nothing queued, its branch targets the repository's default branch. Merging waits for required checks and branch protection; nothing is force-pushed. New projects start on Open PR and auto-merge.":

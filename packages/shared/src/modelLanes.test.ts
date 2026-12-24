@@ -894,3 +894,31 @@ describe("an empty Complex track on Tracks (1934)", () => {
     ).toBeNull();
   });
 });
+
+describe("a learned preference saved with Claude Fast (2006)", () => {
+  it("picks the model without the credit-billed switch, moved or not", () => {
+    const fast = { id: "fastMode", value: true };
+    const fastClaude = {
+      ...claude,
+      models: claude.models.map((entry) => ({
+        ...entry,
+        capabilities: {
+          optionDescriptors: [{ id: "fastMode", label: "Fast Mode", type: "boolean" as const }],
+        },
+      })),
+    };
+    const learned = preference({
+      keywords: ["changelog"],
+      action: { kind: "prefer", model: { ...sonnet, options: [fast] } },
+    });
+    for (const baseline of [astra, sonnet]) {
+      const decision = route("Update the changelog", {
+        baseline,
+        preferences: [learned],
+        providers: [fastClaude, codex, copilot, gemini],
+      });
+      expect(decision?.selection.model).toBe(sonnet.model);
+      expect(decision?.selection.options ?? []).not.toContainEqual(fast);
+    }
+  });
+});

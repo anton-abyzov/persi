@@ -31,6 +31,7 @@ export const PROJECT_OVERRIDE_LABELS: Readonly<
   newWorktreesStartFromOrigin: { label: "New worktrees start from origin", page: "General" },
   worktreeSubmodules: { label: "Worktree submodules", page: "General" },
   defaultAutoPull: { label: "Pull before new threads", page: "General" },
+  keepCheckoutsCurrent: { label: "Keep checkouts up to date", page: "Source Control" },
   defaultProjectScripts: { label: "Project actions", page: "General" },
   enableAgentBrowserAccess: { label: "Agent browser access", page: "General" },
   agentBrowserProfileId: { label: "Browser profile for agents", page: "General" },

@@ -12,6 +12,8 @@ import { Command, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import { FetchHttpClient } from "effect/http";
 
+import { applyAccountHomeEnvironment } from "../accountHome.ts";
+import { untilAppIsGone } from "../accountParentWatch.ts";
 import * as ServerConfig from "../config.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import { runServer } from "../server.ts";
@@ -42,7 +44,11 @@ const runServerCommand = (
   Effect.gen(function* () {
     const logLevel = yield* GlobalFlag.LogLevel;
     const config = yield* resolveServerConfig(flags, logLevel, options);
-    return yield* runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config));
+    applyAccountHomeEnvironment(config.baseDir);
+    return yield* untilAppIsGone(
+      runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
+      config,
+    );
   });
 
 /** What `specwithcode` prints when it opens a server that was already running. */
