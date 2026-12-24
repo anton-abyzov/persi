@@ -205,6 +205,17 @@ class RootRouter(val preferences: PhonePreferences, val live: Boolean) {
         return LandingStep.Stay
     }
 
+    /**
+     * Whether [target], shown directly over Home ([overHome]), stands for the iPhone's root chat.
+     * On the iPhone the landing chat replaces the root, so no Back leads from it to a list of
+     * chats: Back leaves the app and its menu opens the drawer. On live data, once the cold start
+     * has landed, a coordinator's or Persi's chat over Home is that root, whether the landing or
+     * a drawer row put it there. Sample data starts on Home and never lands, so there Home stays
+     * the first screen, and a thread over Home always goes back to it.
+     */
+    fun isRootChat(target: ChatTarget, overHome: Boolean): Boolean =
+        live && !landingPending && overHome && target !is ChatTarget.Thread
+
     /** Saves where the phone is ([place]; null on Home), never while the cold start still waits. */
     fun save(place: RootPlace?, state: AppState) {
         if (!live || landingPending || pendingRestore != null) return

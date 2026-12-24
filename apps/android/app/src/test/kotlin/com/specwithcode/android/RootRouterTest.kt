@@ -168,6 +168,21 @@ class RootRouterTest {
         assertEquals(SwitcherNav.Open(ChatTarget.Aide(laptop)), nav)
     }
 
+    @Test fun onlyACoordinatorOrPersiOverHomeAfterTheLandingIsTheRootChat() = runTest {
+        val (model, _) = fixture()
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        val persi = ChatTarget.Aide(studio)
+        assertFalse(router.isRootChat(persi, overHome = true), "Not before the cold start has landed")
+        router.coldStart(model.value, onHomeOnly = true)
+        assertTrue(router.isRootChat(persi, overHome = true))
+        assertFalse(router.isRootChat(persi, overHome = false), "A chat over another chat goes back to it")
+        assertFalse(router.isRootChat(ChatTarget.Thread(model.threads(studio).first().ref), overHome = true), "A thread over Home goes back to Home")
+        // Sample data starts on Home: Back returns there.
+        val sample = RootRouter(MemoryPhonePreferences(), live = false)
+        sample.coldStart(model.value, onHomeOnly = true)
+        assertFalse(sample.isRootChat(persi, overHome = true))
+    }
+
     @Test fun aSeatViewedBesideAThreadStaysBesideIt() = runTest {
         val (model, engine) = fixture()
         val router = RootRouter(MemoryPhonePreferences(), live = true)

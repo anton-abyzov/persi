@@ -405,7 +405,15 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                 }
                 val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts, coordinatorPicks = root.picks) }
                 val chatProject = (target as? ChatTarget.Project)?.project ?: (target as? ChatTarget.Aide)?.project
+                // Directly over Home, after the cold start landed, this chat is the iPhone's root
+                // chat: Back leaves the app and the menu opens the drawer (see RootRouter.isRootChat).
+                val stack by nav.currentBackStack.collectAsStateWithLifecycle()
+                val overHome = stack.indexOfFirst { it.id == entry.id }.let { at -> at > 0 && stack[at - 1].destination.hasRoute<HomeRoute>() }
+                val isRoot = root.isRootChat(target, overHome)
+                com.specwithcode.android.ui.home.RootChatFrame(isRoot, state, sidebar, sidebarActions, host, selected = navPlace.current) { onMenu ->
                 ChatScreen(
+                    onMenu = onMenu,
+                    showsBack = !isRoot,
                     viewModel = vm,
                     thread = (target as? ChatTarget.Thread)?.let { state.thread(it.thread) },
                     onBack = { nav.popBackStack() },
@@ -452,6 +460,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                         }
                     },
                 )
+                }
             }
             composable<NewThreadRoute> { entry ->
                 val route = entry.toRoute<NewThreadRoute>()

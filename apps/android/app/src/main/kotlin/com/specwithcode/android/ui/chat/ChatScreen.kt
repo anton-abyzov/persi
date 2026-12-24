@@ -43,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -167,6 +168,13 @@ fun ChatScreen(
     state: AppState = AppState(),
     /** Where the chat's buttons lead outside it. */
     links: ChatLinks = ChatLinks(),
+    /**
+     * The root chat's menu, which opens the drawer, in place of Back (as the iPhone's root chat
+     * has); null keeps Back.
+     */
+    onMenu: (() -> Unit)? = null,
+    /** False hides Back: the root chat beside a persistent sidebar leads nowhere back. */
+    showsBack: Boolean = true,
 ) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val chat = ui.chat
@@ -361,8 +369,14 @@ fun ChatScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Weave.colors.canvas),
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("chat.back")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    if (onMenu != null) {
+                        IconButton(onClick = onMenu, modifier = Modifier.testTag("chat.menu")) {
+                            Icon(Icons.Filled.Menu, contentDescription = "Projects")
+                        }
+                    } else if (showsBack) {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("chat.back")) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
                     }
                 },
                 title = {
