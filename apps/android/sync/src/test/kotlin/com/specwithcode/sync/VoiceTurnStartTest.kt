@@ -320,4 +320,63 @@ class VoiceTurnStartTest {
         plain.changed("gpt:cedar", asked = null, voices = FixtureVoice.voices)
         assertNull(plain.substitute)
     }
+
+    /** A tap stopped while the status read waits neither picks another machine nor opens a session (iPhone `starting == attempt`). */
+    @Test fun aStoppedTapOpensNothingAfterItsStatusRead() = runTest {
+        val m = machines()
+        m.statuses["own"] = ready(live = false)
+        m.statuses["m4"] = ready()
+        m.seats = VoiceSeats("own", listOf(VoiceSeats.Member("m4", true)))
+        m.silent["own"] = CompletableDeferred()
+        var current = true
+        val result = async { m.start.start { current } }
+        runCurrent()
+        current = false
+        m.silent.getValue("own").complete(Unit)
+        advanceUntilIdle()
+        assertEquals(VoiceTurnStart.Start.Running, result.await())
+        assertEquals(listOf("own"), m.asked, "no pick after the stop")
+        assertTrue(m.started.isEmpty(), "no live session for a stopped tap")
+        assertEquals("", m.start.lastPath, "no false start-failed path")
+    }
+
+    /** Stopped while another machine is picked: the session is still not opened. */
+    @Test fun aTapStoppedDuringThePickOpensNothing() = runTest {
+        val m = machines()
+        m.statuses["own"] = ready(live = false)
+        m.statuses["m4"] = ready()
+        m.seats = VoiceSeats("own", listOf(VoiceSeats.Member("m4", true)))
+        m.silent["m4"] = CompletableDeferred()
+        var current = true
+        val result = async { m.start.start { current } }
+        runCurrent()
+        assertTrue("m4" in m.asked, "the pick asks the other machine")
+        current = false
+        m.silent.getValue("m4").complete(Unit)
+        advanceUntilIdle()
+        assertEquals(VoiceTurnStart.Start.Running, result.await())
+        assertTrue(m.started.isEmpty())
+    }
+
+    /** Each tap looks again, at most every five minutes, and moves back to Persi's own machine once it can run live. */
+    @Test fun aTapMovesBackToPersisOwnMachineWithinFiveMinutes() = runTest {
+        val m = machines()
+        m.seats = VoiceSeats("own", listOf(VoiceSeats.Member("m4", true)))
+        m.statuses["own"] = ready(live = false)
+        m.statuses["m4"] = ready()
+        m.start.prepare()
+        advanceUntilIdle()
+        assertEquals("m4", m.picker.voiceMachineId)
+        // Persi's machine gets its key back; the next tap within five minutes does not ask again.
+        m.statuses["own"] = ready()
+        m.asked.clear()
+        m.start.prepare()
+        advanceUntilIdle()
+        assertTrue(m.asked.isEmpty())
+        assertEquals("m4", m.picker.voiceMachineId)
+        testScheduler.advanceTimeBy(VoiceTurnStart.PICK_REUSE_MS)
+        m.start.prepare()
+        advanceUntilIdle()
+        assertNull(m.picker.voiceMachineId, "Persi's own machine again")
+    }
 }

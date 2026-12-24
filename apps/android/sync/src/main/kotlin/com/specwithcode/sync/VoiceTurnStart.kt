@@ -309,8 +309,12 @@ class VoiceTurnStart(
             return settings.voices.none { it.id == id }
         }
 
-    /** One turn's start, from the tap. */
-    suspend fun start(): Start {
+    /**
+     * One turn's start, from the tap. [current] says whether the tap that began it still owns the
+     * turn: once it was stopped, the start returns [Start.Running] after its waits without picking
+     * or opening anything, as the iPhone's does, so a stopped tap never opens a live session.
+     */
+    suspend fun start(current: () -> Boolean = { true }): Start {
         tappedAt = now()
         trace = VoiceTurnTrace(at = wallClock().toString())
         val chosen = settings.engineChosen
@@ -331,6 +335,7 @@ class VoiceTurnStart(
         } else if (route != null) {
             answered = readStatus(route)
         }
+        if (!current()) return Start.Running
         // Persi's machine said it cannot run it: another of its machines may (1719). One that did
         // not answer in time is not asked twice (1886 AC-02).
         if ((!settings.gptLiveReady && (answered || route == null)) || (settings.gptLiveReady && lacksChosenVoice)) {
@@ -341,6 +346,7 @@ class VoiceTurnStart(
                 if (moved != null) answered = readStatus(moved)
             }
         }
+        if (!current()) return Start.Running
         if (settings.engine != VoiceEngineChoice.GptLive) return builtIn("not ready, never chosen", null)
         // The computer said GPT-Live is not ready: say why without trying it.
         if (answered && !settings.gptLiveReady) {
@@ -370,6 +376,15 @@ class VoiceTurnStart(
         val machine = picker.voiceEnvironment(seats())
         if (settings.transcribeWithElevenLabs && machine != null) scope.launch { readStatus(machine) }
         return builtIn(why, null)
+    }
+
+    /**
+     * Beside each unlocked tap: looks again, at most every [PICK_REUSE_MS], for the machine that
+     * serves voice, Persi's own first, so a turn moves back to Persi's machine once it can run
+     * live again. Port of the pick in the iPhone's `prepareLocked`.
+     */
+    fun prepare() {
+        scope.launch { picker.pick(seats(), settings.liveVoiceId, PICK_REUSE_MS) }
     }
 
     /** The first answer audio of the live turn played. */
@@ -434,7 +449,7 @@ class VoiceTurnStart(
         /** A ready computer looks for the chosen voice elsewhere at most this often. */
         const val PICK_REUSE_READY_MS = 600_000L
 
-        /** How often a pick runs before the voice login is prepared (iPhone only) and Talk is ready. */
+        /** How often a tap looks again for the machine that serves voice ([prepare]). */
         const val PICK_REUSE_MS = 300_000L
     }
 }
