@@ -113,19 +113,41 @@ export function importHistoryHeldByFork(input: {
  * The importer's history already reached this native session (the fork made
  * at the first message, or a fresh session that got it). A retry after that
  * first turn failed prepares the import handoff again; sending it would wrap
- * an empty history block around the prompt, so it is taken as held too.
+ * an empty history block around the prompt, so it is taken as held too. Only
+ * when the items delivered there cover every item of the new handoff: a
+ * budget-limited delivery left some out, and those are still sent (the
+ * per-item deduplication drops the rest).
  */
 export function importHistoryInSession(input: {
   readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
+  /** The handoffs about to be sent with this turn. */
+  readonly pending: ReadonlyArray<OrchestrationV2ContextHandoff>;
   readonly providerThreadId: OrchestrationV2ProviderThread["id"];
   readonly nativeId: string;
 }): boolean {
-  return input.handoffs.some(
+  const delivered = new Set(
+    input.handoffs
+      .filter(
+        (handoff) =>
+          isImportHistoryHandoff(handoff) &&
+          handoff.toProviderThreadId === input.providerThreadId &&
+          handoff.delivery?.nativeThreadId === input.nativeId &&
+          handoff.delivery.status === "injected",
+      )
+      .flatMap((handoff) => handoff.delivery?.itemIds ?? []),
+  );
+  if (delivered.size === 0) return false;
+  const ready = input.pending.filter(
     (handoff) =>
       isImportHistoryHandoff(handoff) &&
-      handoff.toProviderThreadId === input.providerThreadId &&
-      handoff.delivery?.nativeThreadId === input.nativeId &&
-      handoff.delivery.status === "injected",
+      handoff.status === "ready" &&
+      handoff.delivery?.nativeThreadId !== input.nativeId,
+  );
+  return (
+    ready.length > 0 &&
+    ready.every((handoff) =>
+      (handoff.history?.messages ?? []).every((message) => delivered.has(message.itemId)),
+    )
   );
 }
 

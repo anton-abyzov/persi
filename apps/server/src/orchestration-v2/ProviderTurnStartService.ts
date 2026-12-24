@@ -1399,6 +1399,7 @@ export const layer: Layer.Layer<
             (importFork ||
               importHistoryInSession({
                 handoffs: projection.contextHandoffs,
+                pending: effectiveHandoffs,
                 providerThreadId: providerThread.id,
                 nativeId: forkNativeId,
               }))

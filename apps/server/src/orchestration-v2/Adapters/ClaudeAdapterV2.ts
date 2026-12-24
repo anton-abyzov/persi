@@ -6295,10 +6295,16 @@ export function makeClaudeAdapterV2(
           }
           input.context.finalizing = true;
           if (input.status === "failed") {
-            importForks.noteFailure(input.context.input.providerThread, [
-              input.failure?.message,
-              ...(input.result?.subtype === "success" ? [] : (input.result?.errors ?? [])),
-            ]);
+            importForks.noteFailure(
+              input.context.input.providerThread,
+              [
+                input.failure?.message,
+                ...(input.result?.subtype === "success" ? [] : (input.result?.errors ?? [])),
+              ],
+              { failureClass: input.failure?.class },
+            );
+          } else {
+            importForks.noteSettled(input.context.input.providerThread);
           }
           if (
             input.status === "failed" &&
@@ -6619,14 +6625,16 @@ export function makeClaudeAdapterV2(
           if (context === null) {
             return;
           }
+          const interrupted = (yield* Ref.get(interruptedTurns)).has(context.providerTurnId);
           if (cause !== undefined) {
-            importForks.noteFailure(context.input.providerThread, [Cause.pretty(cause)]);
+            importForks.noteFailure(context.input.providerThread, [Cause.pretty(cause)], {
+              interrupted,
+            });
           }
           if (cause !== undefined && CLAUDE_MISSING_CONVERSATION.test(Cause.pretty(cause))) {
             yield* forgetMissingNativeThread(context);
           }
           const completedAt = yield* DateTime.now;
-          const interrupted = (yield* Ref.get(interruptedTurns)).has(context.providerTurnId);
           yield* finalizeActiveTurn({
             context,
             status: interrupted ? "interrupted" : "failed",
@@ -9341,6 +9349,8 @@ export function makeClaudeAdapterV2(
           yield* settleSubagentsFromEarlierProcesses(context, emitSettlement);
           yield* querySession.messages.pipe(
             Stream.runForEach((message) => {
+              // A started session accepted the fork; a later failure is not the fork's.
+              if (isClaudeTurnStartMessage(message)) importForks.noteSessionStarted(nativeThreadId);
               if (
                 message.type === "system" &&
                 (message.subtype === "init" || message.subtype === "status") &&

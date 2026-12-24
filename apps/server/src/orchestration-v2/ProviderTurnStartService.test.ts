@@ -66,6 +66,7 @@ import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
 import {
   importedSessionToFork,
   importHistoryHeldByFork,
+  importHistoryInSession,
   settleImportFork,
 } from "./importedSessionFork.ts";
 import { missingWorktreeBranchMessage } from "./missingWorktreeFreshStart.ts";
@@ -1398,16 +1399,6 @@ function makeLocalCommandHarness(input: {
       edit: (value: OrchestrationV2ThreadProjection) => OrchestrationV2ThreadProjection,
     ) => {
       projection = edit(projection);
-    },
-    /** The Orchestrator prepares the import handoff again while no run completed. */
-    prepareImportHandoffAgain: () => {
-      projection = {
-        ...projection,
-        contextHandoffs: [
-          ...projection.contextHandoffs,
-          { ...legacyHandoff, id: "handoff-legacy-import-again" as never },
-        ],
-      };
     },
     start: Effect.gen(function* () {
       yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2).start({ threadId, runId });
@@ -3098,6 +3089,11 @@ function makeImportedSessionHarness(input: {
     committedAtDelivery,
     events,
     projection: () => projection,
+    editProjection: (
+      edit: (value: OrchestrationV2ThreadProjection) => OrchestrationV2ThreadProjection,
+    ) => {
+      projection = edit(projection);
+    },
     /**
      * The first message ended after its start committed; the next start
      * retries it. The adapter writes a turn row when the process opens, so a
@@ -3190,6 +3186,84 @@ effectIt.effect("forks an imported Codex session once and never resumes the orig
       .contextHandoffs.find((h) => (h.id as string) === "handoff-legacy-import-again");
     expect(again?.delivery).toMatchObject({ nativeThreadId: harness.forkId, status: "injected" });
     expect(harness.startRootRun.mock.calls[1]?.[0].message.text).not.toContain("Context handoff");
+  }),
+);
+
+effectIt.effect("still sends the import history a budget-limited delivery left out", () =>
+  Effect.gen(function* () {
+    const harness = makeImportedSessionHarness({ driver: "codex", fork: "ok" });
+    yield* harness.start;
+    // The session got item A of the history; item B did not fit and was left out.
+    const legacy = harness
+      .projection()
+      .contextHandoffs.find((h) => h.id === harness.legacyHandoffId)!;
+    const itemA = legacy.history!.messages[0]!;
+    const itemB = {
+      ...itemA,
+      itemId: TurnItemId.make("item-imported-later"),
+      text: "Later imported answer",
+    };
+    harness.editProjection((projection) => ({
+      ...projection,
+      contextHandoffs: [
+        ...projection.contextHandoffs.map((handoff) =>
+          handoff.id === legacy.id
+            ? {
+                ...handoff,
+                delivery: {
+                  nativeThreadId: harness.forkId,
+                  status: "injected" as const,
+                  itemIds: [itemA.itemId],
+                  omittedItemIds: [itemB.itemId],
+                },
+              }
+            : handoff,
+        ),
+        {
+          ...legacy,
+          id: "handoff-legacy-import-again" as never,
+          delivery: undefined,
+          history: { ...legacy.history!, messages: [itemA, itemB] },
+        },
+      ],
+    }));
+    harness.failAndRetry();
+    yield* harness.start;
+    expect(harness.resumeThread).toHaveBeenCalledOnce();
+    const again = harness
+      .projection()
+      .contextHandoffs.find((h) => (h.id as string) === "handoff-legacy-import-again");
+    // Not taken as held: the handoff is left to the delivery, whose per-item
+    // deduplication sends B and skips A (ContextHandoffBudget.test.ts).
+    expect(again?.delivery).toBeUndefined();
+    expect(
+      importHistoryInSession({
+        handoffs: harness.projection().contextHandoffs,
+        pending: [again!],
+        providerThreadId: harness.providerThreadId,
+        nativeId: harness.forkId,
+      }),
+    ).toBe(false);
+    // Once the session holds B too, a handoff of A and B is held whole.
+    expect(
+      importHistoryInSession({
+        handoffs: harness.projection().contextHandoffs.map((handoff) =>
+          handoff.id === legacy.id
+            ? {
+                ...handoff,
+                delivery: {
+                  nativeThreadId: harness.forkId,
+                  status: "injected" as const,
+                  itemIds: [itemA.itemId, itemB.itemId],
+                },
+              }
+            : handoff,
+        ),
+        pending: [again!],
+        providerThreadId: harness.providerThreadId,
+        nativeId: harness.forkId,
+      }),
+    ).toBe(true);
   }),
 );
 

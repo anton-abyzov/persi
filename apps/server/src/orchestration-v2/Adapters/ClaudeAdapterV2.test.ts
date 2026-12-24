@@ -3259,6 +3259,50 @@ describe("ClaudeAdapterV2 imported session fork", () => {
     ),
   );
 
+  it.effect("keeps forking a present original after model API failures", () =>
+    withForkHarness({}, (harness) =>
+      Effect.gen(function* () {
+        const runtime = yield* harness.openRuntime;
+        const bound = yield* prepare(runtime, harness.imported);
+        yield* harness.turn(runtime, bound, { fail: ["API Error: 503 Service Unavailable"] });
+        yield* harness.turn(runtime, yield* prepare(runtime, bound), {
+          fail: ["API Error: overloaded_error"],
+        });
+        // The service recovered: the next attempt forks the original again.
+        yield* harness.turn(runtime, yield* prepare(runtime, bound));
+        assert.deepEqual(harness.opened.map(identity), [
+          forkOfOriginal,
+          forkOfOriginal,
+          forkOfOriginal,
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("counts failed forks per pending fork, not per original", () =>
+    withForkHarness({}, (harness) =>
+      Effect.gen(function* () {
+        const runtime = yield* harness.openRuntime;
+        const bound = yield* prepare(runtime, harness.imported);
+        const exited = ["Claude Code process exited with code 1"];
+        yield* harness.turn(runtime, bound, { fail: exited });
+        yield* harness.turn(runtime, yield* prepare(runtime, bound), { fail: exited });
+        assert.equal((yield* Effect.result(prepare(runtime, bound)))._tag, "Failure");
+        // Another pending fork of the same original starts with no failures.
+        const other = yield* prepare(runtime, harness.imported);
+        assert.equal(other.nativeThreadRef?.nativeId, OTHER);
+        yield* harness.turn(runtime, other, { fail: exited });
+        const again = yield* prepare(runtime, other);
+        assert.equal(again.nativeThreadRef?.nativeId, OTHER);
+        yield* harness.turn(runtime, again);
+        assert.deepEqual(harness.opened.map(identity).slice(2), [
+          { resume: ORIGINAL, sessionId: OTHER, forkSession: true },
+          { resume: ORIGINAL, sessionId: OTHER, forkSession: true },
+        ]);
+      }),
+    ),
+  );
+
   it.effect("fails the next fork once the CLI could not find the original", () =>
     withForkHarness({ home: "other" }, (harness) =>
       Effect.gen(function* () {
