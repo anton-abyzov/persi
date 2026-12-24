@@ -255,11 +255,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       }
       // A late delta can advance the cursor but cannot clear a replay timeout.
       const unconfirmed = waiting === "replay" && Option.isSome(initial.error);
-      next = {
-        snapshot: Option.some(nextSnapshot),
-        status: unconfirmed ? "cached" : waiting ? "synchronizing" : "live",
-        error: unconfirmed ? initial.error : Option.none(),
-      };
+      const status = unconfirmed ? "cached" : waiting ? "synchronizing" : "live";
+      const error = unconfirmed ? initial.error : Option.none();
+      // An item that says nothing new must not look like a change to every reader.
+      if (
+        Option.getOrNull(next.snapshot) === nextSnapshot &&
+        next.status === status &&
+        Option.getOrNull(next.error) === Option.getOrNull(error)
+      ) {
+        continue;
+      }
+      next = { snapshot: Option.some(nextSnapshot), status, error };
     }
     if (next === initial) return;
     yield* Ref.set(awaitingCompletion, waiting);
