@@ -378,21 +378,28 @@ function BoardCards({
   useEffect(() => {
     if (threadsAnswered) settlePromotions();
   }, [settlePromotions, threadsAnswered]);
-  const refresh = query.refresh;
+  const pendingTicks = useRef(0);
+  const askAgain = query.refresh;
+  const refresh = useCallback(() => {
+    pendingTicks.current = 0;
+    askAgain();
+  }, [askAgain]);
   // A refresh interrupts the read that is running and starts it again, so a board slower than the
   // timer would never land: the timer leaves a pending read alone, up to BOARD_PENDING_TICKS.
+  // The count is one read's own: it starts over when a read lands or a new one is asked for.
   const pending = useRef(query.isPending);
   useEffect(() => {
     pending.current = query.isPending;
+    pendingTicks.current = 0;
   }, [query.isPending]);
   useEffect(() => {
-    let pendingTicks = 0;
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       settlePromotions();
-      pendingTicks = pending.current ? pendingTicks + 1 : 0;
-      if (pendingTicks > 0 && pendingTicks < BOARD_PENDING_TICKS) return;
-      pendingTicks = 0;
+      if (pending.current) {
+        pendingTicks.current += 1;
+        if (pendingTicks.current < BOARD_PENDING_TICKS) return;
+      }
       refresh();
     }, BOARD_REFRESH_MS);
     return () => window.clearInterval(timer);

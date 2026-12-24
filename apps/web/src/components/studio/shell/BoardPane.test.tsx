@@ -553,6 +553,21 @@ describe("BoardPane", () => {
     expect(runtime.refresh).toHaveBeenCalledTimes(1);
   });
 
+  it("gives a read started between two ticks its own 2 minutes", async () => {
+    runtime.pending = true;
+    await render();
+    await act(async () => vi.advanceTimersByTime(95_000));
+    // The slow read lands, and a new one starts before the next tick.
+    runtime.pending = false;
+    await render();
+    runtime.pending = true;
+    await render();
+    await act(async () => vi.advanceTimersByTime(85_000));
+    expect(runtime.refresh).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTime(31_000));
+    expect(runtime.refresh).toHaveBeenCalledTimes(1);
+  });
+
   it("drops one project's cards, search and errors when another project opens", async () => {
     runtime.reply = board([card("0002-build", "active")]);
     await render();

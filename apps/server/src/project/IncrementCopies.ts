@@ -974,6 +974,20 @@ let quietSpread = 0;
  * would drop what the next one needs.
  */
 const heldCopies = new Map<string, Map<string, Map<string, HeldCopy>>>();
+/** Counts `lookAgain` calls, so a look that began before one cannot call its copy quiet. */
+let looksAgain = 0;
+
+/**
+ * Has every copy of one increment looked at on the next read, for a caller
+ * that just changed its files. A read still running may keep what it saw,
+ * but only as a copy the next read checks.
+ */
+export function lookAgain(id: string): void {
+  looksAgain += 1;
+  for (const worktrees of heldCopies.values()) {
+    for (const held of worktrees.values()) held.delete(id);
+  }
+}
 
 /**
  * A worktree copy's metadata and ledger size. `reuseQuiet` answers for a
@@ -987,6 +1001,7 @@ async function heldCopy(
 ): Promise<HeldCopy> {
   const cached = worktree.held.get(id);
   if (reuseQuiet && cached !== undefined && Date.now() < cached.quietUntil) return cached;
+  const began = looksAgain;
   const folder = folderOf(worktree.root, id);
   const file = NodePath.join(folder, "metadata.json");
   const [stat, ledger] = await Promise.all([
@@ -1017,7 +1032,9 @@ async function heldCopy(
     meta,
     ledgerBytes: ledger?.isFile() === true ? ledger.size : 0,
     quietUntil:
-      stat !== null && now - changedAt > QUIET_AFTER_MS ? now + QUIET_CHECK_MS - quietSpread : 0,
+      stat !== null && began === looksAgain && now - changedAt > QUIET_AFTER_MS
+        ? now + QUIET_CHECK_MS - quietSpread
+        : 0,
   };
   worktree.held.set(id, value);
   return value;

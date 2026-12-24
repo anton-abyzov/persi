@@ -68,6 +68,7 @@ import {
   copyMetaOf,
   copyRoot,
   inBatches,
+  lookAgain,
   openBoardCopies,
   prepareRemoteCopies,
   readCopyMeta,
@@ -587,16 +588,18 @@ async function readBoardPass(root: string, options: BoardCopyOptions): Promise<B
 function sharedBoardPass(root: string, options: BoardCopyOptions): Promise<BoardPass> {
   // A replaced Git answers for its own caller only.
   if (options.git !== undefined) return readBoardPass(root, options);
-  const running = boardPasses.get(root) ?? new Map<string, Promise<BoardPass>>();
+  // One folder, whichever way its path is spelled.
+  const folder = canonicalRootPath(root);
+  const running = boardPasses.get(folder) ?? new Map<string, Promise<BoardPass>>();
   const key = options.cacheDir ?? "";
   const joined = running.get(key);
   if (joined !== undefined) return joined;
   const pass = readBoardPass(root, options).finally(() => {
     if (running.get(key) === pass) running.delete(key);
-    if (running.size === 0 && boardPasses.get(root) === running) boardPasses.delete(root);
+    if (running.size === 0 && boardPasses.get(folder) === running) boardPasses.delete(folder);
   });
   running.set(key, pass);
-  boardPasses.set(root, running);
+  boardPasses.set(folder, running);
   return pass;
 }
 
@@ -978,6 +981,11 @@ export async function moveProjectBoardCard(
 
     const runCli = input.runSpecweaveCli ?? defaultRunSpecweaveCli;
     const cliResult = await runCli(cliArgs, root);
+    // A command that failed or timed out may have written the files first.
+    detailCache.delete(folder);
+    lookAgain(input.incrementId);
+    // A pass that began before the move must not answer a read that starts after it.
+    boardPasses.delete(canonicalRootPath(copies.root));
     if (cliResult.exitCode !== 0) {
       return {
         ok: false,
@@ -986,9 +994,6 @@ export async function moveProjectBoardCard(
       };
     }
 
-    detailCache.delete(folder);
-    // A pass that began before the move must not answer a read that starts after it.
-    boardPasses.delete(copies.root);
     const updatedRawMeta = await readBounded(root, metaPath, METADATA_BYTES);
     let nextStatus = currentStatus;
     if (updatedRawMeta !== null) {
