@@ -9,12 +9,13 @@ import type {
   StudioFleetMachine,
   StudioFleetSnapshot,
 } from "@specweave-studio/contracts/studioFleet";
+import { accountScopedName } from "../connection/accountNamespace";
 
 /**
  * Machines the user removed from this browser. Automatic connection leaves
  * them alone until the user connects them again by hand.
  */
-const SKIPPED_KEY = "studio:fleet-auto-connect:skipped";
+const SKIPPED_KEY = accountScopedName("studio:fleet-auto-connect:skipped");
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 

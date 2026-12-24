@@ -17,7 +17,23 @@ export interface RunningServerRuntimeState {
   readonly port: number;
   readonly origin: string;
   readonly serviceManaged: boolean;
+  /**
+   * `accountHomes` of the server that wrote the record (2005): at least
+   * `ACCOUNT_HOMES_REQUIRED` leaves the other accounts' processes and homes alone. Absent for
+   * a server older than that.
+   */
+  readonly accountHomes?: number;
 }
+
+/**
+ * The `accountHomes` an attached main server needs before extra accounts may run beside it:
+ * `ACCOUNT_HOMES_SUPPORT` in apps/server/src/serverRuntimeState.ts.
+ */
+export const ACCOUNT_HOMES_REQUIRED = 1;
+
+/** Whether the server that wrote `runtime` may run beside extra accounts. */
+export const supportsAccountHomes = (runtime: RunningServerRuntimeState): boolean =>
+  (runtime.accountHomes ?? 0) >= ACCOUNT_HOMES_REQUIRED;
 
 /** Parses the `server-runtime.json` a live server writes next to its database. */
 export function parseServerRuntimeState(text: string): RunningServerRuntimeState | null {
@@ -47,7 +63,17 @@ export function parseServerRuntimeState(text: string): RunningServerRuntimeState
     return null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  return { pid, port, origin: url.origin, serviceManaged: record.serviceManaged === true };
+  const accountHomes =
+    typeof record.accountHomes === "number" && Number.isInteger(record.accountHomes)
+      ? record.accountHomes
+      : undefined;
+  return {
+    pid,
+    port,
+    origin: url.origin,
+    serviceManaged: record.serviceManaged === true,
+    ...(accountHomes === undefined ? {} : { accountHomes }),
+  };
 }
 
 /**

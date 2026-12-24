@@ -30,6 +30,7 @@ import {
   ownerSeries,
   processesByOwner,
 } from "./machineResources.logic";
+import { AccountBreakdown } from "./AccountBreakdown";
 import { OwnerActions, useCanActOnMachine } from "./OwnerActions";
 import { OwnerProcessTree } from "./OwnerProcessTree";
 import { diskState } from "./machineResources.work";
@@ -133,6 +134,7 @@ export function MachineResourceLeaderboardView(props: MachineResourceLeaderboard
           </div>
           <ResourceLegend />
           <MinutePeaks snapshot={snapshot} sort={sort} />
+          <AccountBreakdown snapshot={snapshot} sort={sort} />
           <div className="mr-lb-chips" role="group" aria-label="Show">
             {LEADERBOARD_FILTERS.map((option) => (
               <button

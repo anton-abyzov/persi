@@ -522,12 +522,31 @@ function isAgentSecretDenyRule(rule: string, paths: ReadonlyArray<string>): bool
 }
 
 /**
+ * The same stores in any extra account home (2005), which the adapter names with
+ * `*` under `<home>/accounts` for homes added after a session starts.
+ */
+function laterAccountHomePaths(paths: ReadonlyArray<string>): ReadonlyArray<string> {
+  return paths.flatMap((entry) => {
+    const home = /^(.*?)([\\/])userdata[\\/]secrets$/u.exec(entry);
+    if (home === null) return [];
+    const [, base, sep] = home;
+    return [
+      ["userdata", "secrets"],
+      ["userdata", "server-browser", "profiles"],
+      ["userdata", "providers", "antigravity"],
+      ["electron"],
+      ["studio-fleet.json"],
+    ].map((names) => [base, "accounts", "*", ...names].join(sep));
+  });
+}
+
+/**
  * Recordings are made without the credential-store deny settings the adapter
  * adds from the replay server's temp folders (`AgentProtectedPaths.ts`), so
  * their paths differ on every run. Only that exact shape is tolerated against a
  * recording that has no `permissions` or `sandbox`: `permissions.deny` alone,
- * every rule built from one of the `sandbox.filesystem.denyRead` paths, each
- * path with its `Read` rule, and `denyWrite` equal to `denyRead`. Anything
+ * every rule built from one of the `sandbox.filesystem.denyRead` paths or its
+ * extra account homes, each `denyRead` path with its `Read` rule, and `denyWrite` equal to `denyRead`. Anything
  * else, or a recording that has either key, compares in full.
  */
 function withoutAgentSecretDenySettings(expected: unknown, actual: unknown): unknown {
@@ -550,7 +569,8 @@ function withoutAgentSecretDenySettings(expected: unknown, actual: unknown): unk
   const deny = stringArray(Reflect.get(permissions, "deny"));
   if (denyRead === undefined || denyWrite === undefined || deny === undefined) return actual;
   if (denyRead.length === 0 || denyRead.join("\0") !== denyWrite.join("\0")) return actual;
-  if (!deny.every((rule) => isAgentSecretDenyRule(rule, denyRead))) return actual;
+  const known = [...denyRead, ...laterAccountHomePaths(denyRead)];
+  if (!deny.every((rule) => isAgentSecretDenyRule(rule, known))) return actual;
   if (!denyRead.every((entry) => deny.includes(`Read(${claudeRulePath(entry)})`))) return actual;
   const { settings: _settings, ...options } = Reflect.get(actual as object, "options") as Record<
     string,

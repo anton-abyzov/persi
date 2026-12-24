@@ -119,6 +119,11 @@ export const UsageMachineHour = Schema.Struct({
   tokens: NonNegativeInt,
   costUsd: Schema.Number,
   requests: NonNegativeInt,
+  /**
+   * Another Persi account on this computer used this hour (2005); see `otherAccounts`. Sent
+   * as `native`, so a client that does not know the field still weighs it against the limit.
+   */
+  otherAccount: Schema.optional(TrimmedNonEmptyString),
 });
 export type UsageMachineHour = typeof UsageMachineHour.Type;
 
@@ -129,6 +134,18 @@ export const UsageMachineReportInput = Schema.Struct({
   timeZone: TrimmedNonEmptyString,
 });
 export type UsageMachineReportInput = typeof UsageMachineReportInput.Type;
+
+/**
+ * Another Persi account's use on this computer (2005), kept out of `cells`: every account's
+ * home reads the same transcripts. Cells are `native` and name no project.
+ */
+export const UsageMachineOtherAccount = Schema.Struct({
+  /** The account's id on this computer; `main` for the first account. */
+  accountId: TrimmedNonEmptyString,
+  name: Schema.optional(TrimmedNonEmptyString),
+  cells: Schema.Array(UsageMachineCell),
+});
+export type UsageMachineOtherAccount = typeof UsageMachineOtherAccount.Type;
 
 export const UsageMachineReport = Schema.Struct({
   version: Schema.Number,
@@ -144,6 +161,8 @@ export const UsageMachineReport = Schema.Struct({
   hourly: Schema.Array(UsageMachineHour),
   /** First instant `hourly` covers, epoch milliseconds. */
   hourlySinceMs: Schema.Number,
+  /** Absent unless several Persi accounts share this computer. */
+  otherAccounts: Schema.optional(Schema.Array(UsageMachineOtherAccount)),
 });
 export type UsageMachineReport = typeof UsageMachineReport.Type;
 

@@ -4,6 +4,7 @@ import {
   artifactLinkInValue,
   bufferEarlyOpenFiles,
   isOpenableFilePath,
+  keepOpenRequests,
   openRequestsInArgv,
 } from "./DesktopOpenFile.ts";
 
@@ -169,4 +170,26 @@ it("queues only a plain share wrapper for this build and rejects extra credentia
     request.replace("//app", "//user@app"),
   ])
     expect(artifactLinkInValue(bad, "studio")).toBeNull();
+});
+
+it("hands a link to the account on screen and keeps files and links nobody else takes", () => {
+  const artifact = "studio://app/artifact?project=p&path=notes.md";
+  const share = "studio://app/share?link=x";
+  const routed: string[] = [];
+  const kept = keepOpenRequests(
+    [
+      { kind: "link", url: artifact },
+      { kind: "file", path: board },
+      { kind: "link", url: share },
+    ],
+    (url) => {
+      routed.push(url);
+      return url === artifact;
+    },
+  );
+  expect(routed).toEqual([artifact, share]);
+  expect(kept).toEqual([
+    { kind: "file", path: board },
+    { kind: "link", url: share },
+  ]);
 });

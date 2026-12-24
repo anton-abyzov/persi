@@ -34,7 +34,12 @@ vi.mock("./CloudMachineSignIn", () => ({
   ),
 }));
 vi.mock("@clerk/react", () => ({
-  useAuth: () => ({ isSignedIn: true, getToken: state.getToken }),
+  useAuth: () => ({ isSignedIn: true, userId: "user-1", getToken: state.getToken }),
+}));
+// This window has accepted the signed-in account (2005, AC-05).
+vi.mock("../../cloud/connectAccountClaim", () => ({
+  useClaimedConnectAccount: () => "user-1",
+  isClaimedConnectAccount: (userId: string | null | undefined) => userId === "user-1",
 }));
 vi.mock("../../cloud/publicConfig", () => ({ resolveRelayClerkTokenOptions: () => ({}) }));
 vi.mock("../../state/cloudEnvironments", () => ({

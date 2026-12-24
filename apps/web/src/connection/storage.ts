@@ -51,8 +51,9 @@ import {
   isHeapUnderPressure,
   readHeap,
 } from "./cacheWriteGuard";
+import { accountScopedName } from "./accountNamespace";
 
-const DATABASE_NAME = "studio:connection-runtime";
+const DATABASE_NAME = accountScopedName("studio:connection-runtime");
 const DATABASE_VERSION = 4;
 const CATALOG_STORE_NAME = "catalog";
 const SHELL_STORE_NAME = "shell";
@@ -1101,7 +1102,7 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
   return { read, update } satisfies CatalogStore;
 });
 
-const GITHUB_ROUTING_KEY_PREFIX = "studio:github-routing:";
+const GITHUB_ROUTING_KEY_PREFIX = `${accountScopedName("studio:github-routing")}:`;
 const GITHUB_ROUTING_CHANGED = "studio:github-routing-changed";
 const isStoredGitHubRoutingPermission = Schema.is(StoredGitHubRoutingPermission);
 const encodeStoredGitHubRoutingPermission = Schema.encodeSync(

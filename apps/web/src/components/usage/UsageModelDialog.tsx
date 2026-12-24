@@ -1,5 +1,7 @@
+import type { UsageBucket } from "@specweave-studio/contracts";
 import { formatPercent, formatTokens, formatUsd } from "@specweave-studio/shared/usageFormat";
 import { isModelCostUnknown, type ModelTotals } from "@specweave-studio/shared/usageMerge";
+import type { ProviderAccountFilter } from "@specweave-studio/shared/usageProviderAccounts";
 import { useMemo } from "react";
 
 import { mergeAnsweredUsage, type EnvironmentUsageStatus } from "../../state/usage";
@@ -24,6 +26,7 @@ import {
   tokenTypeSegments,
 } from "./usageBreakdown";
 import { costText, type UsagePinnedPeriod } from "./usageFilters";
+import { mergeProviderAccountUsage } from "./UsageProviderAccounts";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 
 export interface UsageChartWindow {
@@ -45,6 +48,7 @@ export function UsageModelDialog({
   metric,
   chartWindow,
   pinnedPeriod = null,
+  providerAccount = null,
   onSetPrice,
   onClose,
 }: {
@@ -53,23 +57,23 @@ export function UsageModelDialog({
   readonly metric: UsageChartMetric;
   readonly chartWindow: UsageChartWindow;
   readonly pinnedPeriod?: UsagePinnedPeriod | null;
+  /** The page's provider account filter, so the dialog shows the row it was opened from. */
+  readonly providerAccount?: ProviderAccountFilter;
   readonly onSetPrice: () => void;
   readonly onClose: () => void;
 }) {
-  const usage = useMemo(
-    () =>
-      mergeAnsweredUsage(
-        environments,
-        (bucket) =>
-          bucket.provider === model.provider &&
-          bucket.model === model.model &&
-          (pinnedPeriod === null ||
-            (pinnedPeriod.kind === "day"
-              ? bucket.day === pinnedPeriod.day
-              : bucket.hourStart === pinnedPeriod.hourStart)),
-      ),
-    [environments, model.provider, model.model, pinnedPeriod],
-  );
+  const usage = useMemo(() => {
+    const keep = (bucket: UsageBucket) =>
+      bucket.provider === model.provider &&
+      bucket.model === model.model &&
+      (pinnedPeriod === null ||
+        (pinnedPeriod.kind === "day"
+          ? bucket.day === pinnedPeriod.day
+          : bucket.hourStart === pinnedPeriod.hourStart));
+    return providerAccount === null
+      ? mergeAnsweredUsage(environments, keep)
+      : mergeProviderAccountUsage(environments, keep, providerAccount);
+  }, [environments, model.provider, model.model, pinnedPeriod, providerAccount]);
   const providers = useMemo(() => [model.provider], [model.provider]);
   const presentation = PROVIDER_PRESENTATION[model.provider];
   const costUnknown = isModelCostUnknown(model);

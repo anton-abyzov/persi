@@ -115,6 +115,8 @@ export function recordedSources(
   hostId: string,
   stateDir: string,
   volumeId: string,
+  /** The provider account a turn of an instance ran on at a time (2005); absent names none. */
+  accountOf?: (instanceId: string, driver: string, atMs: number) => string | null,
 ) {
   const day = makeDayFormatter(input.timeZone);
   const groups = new Map<
@@ -212,6 +214,7 @@ export function recordedSources(
           },
         },
         source,
+        accountOf === undefined ? undefined : (atMs) => accountOf(row.instance, driver, atMs),
       )
     )
       continue;

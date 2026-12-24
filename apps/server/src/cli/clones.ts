@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- checks the database file exists before the read-only open, as scratch prune does.
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- checks the database file exists before the read-only open, as scratch prune does; the synchronous apply guard reads the time.
 /**
  * `specweave-studio clones sweep`: list, and with `--apply` remove, review
  * and scratch clones of registered projects' repositories whose work is
@@ -32,6 +32,7 @@ import {
   WORKTREE_OWNER_THREADS_SQL,
   type WorktreeOwnerRows,
 } from "../git/worktreeOwnership.ts";
+import { livePathsOrFail, readOtherHomesLivePaths } from "../accountLivePaths.ts";
 import { listProcessCwds } from "../homeUsage/processCwds.ts";
 import {
   CLONE_SWEEP_PROJECTS_SQL,
@@ -315,6 +316,8 @@ const sweepCommand = Command.make("sweep", {
             return `cannot check for sibling app instances, so nothing is removed: ${sibling.reason}`;
           if (sibling.otherDb !== null)
             return `another Persi instance keeps a database at ${sibling.otherDb}, so nothing is removed.`;
+          const others = readOtherHomesLivePaths(home, Date.now());
+          if (!others.ok) return `${others.reason}, so nothing is removed.`;
           return null;
         };
         if (flags.apply) {
@@ -330,12 +333,21 @@ const sweepCommand = Command.make("sweep", {
           paths.worktreesDir,
           path,
         ).filter((root) => isSafeManagedWorktreeRoot(root, home, foldCase));
+        // Other accounts on this computer keep their own folders in a shared project (2005).
+        // A dry run lists what it can; an apply stops once they turn unreadable.
+        const othersLivePaths = (nowMs: number) => {
+          const others = readOtherHomesLivePaths(home, nowMs);
+          return !others.ok && !flags.apply ? Effect.succeed([]) : livePathsOrFail(others);
+        };
         const readContext = Effect.gen(function* () {
           const bindings = yield* decodeWorktreeBindings(yield* readStore(paths.dbPath));
           return {
             registeredRemotes: registered.remotes,
             sourceTreeNames: registered.sourceTreeNames,
-            livePaths: cloneSweepLivePaths(bindings, registered.checkouts),
+            livePaths: [
+              ...cloneSweepLivePaths(bindings, registered.checkouts),
+              ...(yield* othersLivePaths(yield* Clock.currentTimeMillis)),
+            ],
             processCwds: yield* listProcessCwds(platform),
             now: yield* Clock.currentTimeMillis,
             graceMs,

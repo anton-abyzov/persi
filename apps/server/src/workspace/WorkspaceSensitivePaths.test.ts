@@ -1373,6 +1373,56 @@ describe("makeSensitivePathGuard", () => {
     expect(windows.isDenied("/p/wt/.git. /config", "write")).toBe(true);
   });
 
+  it("refuses the other Persi accounts' homes as strictly as its own", () => {
+    const extraOf = (root: string) =>
+      WorkspaceSensitivePaths.makeSensitivePathGuard(
+        {
+          ...roots,
+          baseDir: `${root}/accounts/b2`,
+          stateDir: `${root}/accounts/b2/userdata`,
+          secretsDir: `${root}/accounts/b2/userdata/secrets`,
+          settingsPath: `${root}/accounts/b2/userdata/settings.json`,
+          dbPath: `${root}/accounts/b2/userdata/statev2.sqlite`,
+        },
+        "linux",
+      );
+    const main = WorkspaceSensitivePaths.makeSensitivePathGuard(roots, "linux");
+    // The installed service's home sits beside the app's `accounts/`.
+    const service = "/srv/home/owner/.specwithcode/m4";
+    const serviceMain = WorkspaceSensitivePaths.makeSensitivePathGuard(
+      {
+        ...roots,
+        baseDir: service,
+        stateDir: `${service}/userdata`,
+        secretsDir: `${service}/userdata/secrets`,
+        settingsPath: `${service}/userdata/settings.json`,
+        dbPath: `${service}/userdata/statev2.sqlite`,
+      },
+      "linux",
+    );
+    // A custom root is guarded only by the base folders; ~/.specwithcode by its name too.
+    for (const [guard, root] of [
+      [main, "/srv/app"],
+      [extraOf("/srv/app"), "/srv/app"],
+      [serviceMain, "/srv/home/owner/.specwithcode"],
+      [extraOf("/srv/home/owner/.specwithcode/m4"), "/srv/home/owner/.specwithcode/m4"],
+    ] as const) {
+      for (const denied of [
+        "userdata/secrets/key.bin",
+        "userdata/statev2.sqlite",
+        "accounts/c3/userdata/secrets/key.bin",
+        "accounts/c3/userdata/settings.json",
+        "accounts/c3/electron/Cookies",
+        "accounts/b2/electron/Local Storage/leveldb/000003.log",
+      ]) {
+        expect(guard.isDenied(`${root}/${denied}`), denied).toBe(true);
+      }
+      expect(guard.isDenied(`${root}/accounts/c3/userdata/attachments/a.png`)).toBe(false);
+      expect(guard.isDenied(`${root}/accounts/c3/userdata/attachments/a.png`, "write")).toBe(true);
+      expect(guard.isDenied(`${root}/accounts/c3/scratch/notes.md`)).toBe(false);
+    }
+  });
+
   it("refuses more CLI and provider credential files", () => {
     const guard = WorkspaceSensitivePaths.makeSensitivePathGuard(roots, "linux");
     for (const relative of [

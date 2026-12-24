@@ -124,6 +124,7 @@ import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstra
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useStartAdversarialReview } from "../hooks/useStartAdversarialReview";
 import { useFirstFeatureStart } from "./studio/firstFeature/FirstFeatureOffer";
+import { useAccountPaletteItems } from "./account/accountPaletteItems";
 import { PALETTE_TITLE } from "./studio/firstFeature/firstFeature.logic";
 import { ADVERSARIAL_REVIEW_DESCRIPTION, ADVERSARIAL_REVIEW_LABEL } from "./threadActionMenu.logic";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
@@ -987,6 +988,7 @@ function OpenCommandPaletteDialog(props: {
   });
   const startAdversarialReview = useStartAdversarialReview();
   const firstFeature = useFirstFeatureStart();
+  const accountItems = useAccountPaletteItems();
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -3106,6 +3108,8 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push(...accountItems);
 
   actionItems.push({
     kind: "action",

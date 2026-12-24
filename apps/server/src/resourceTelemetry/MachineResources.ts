@@ -19,6 +19,7 @@ import {
   type MachineResourcesSubscribeInput,
   type ResourceMonitorMachineSnapshotEvent,
 } from "@specweave-studio/contracts";
+import { type AccountListItem, accountOfHome } from "@specweave-studio/shared/accountHomes";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -39,6 +40,11 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DesktopTelemetryReceiver from "./DesktopTelemetryReceiver.ts";
 import { readDiskSpace } from "./DiskSpace.ts";
+import {
+  accountLabels,
+  readComputerAccounts,
+  readOtherAccountServers,
+} from "./MachineResourceAccounts.ts";
 import {
   advanceMachineResources,
   emptyMachineResourcesState,
@@ -63,6 +69,8 @@ const MACHINE_RESOURCES_PRIME_DELAY_MS = 1_000;
 /** `ps` names other users' processes at most this often, and only while a leaderboard is open. */
 const MACHINE_RESOURCES_PS_INTERVAL_MS = 10_000;
 const MACHINE_RESOURCES_DISK_INTERVAL_MS = 30_000;
+/** The app's account list changes only when someone adds or removes an account. */
+const MACHINE_RESOURCES_ACCOUNTS_INTERVAL_MS = 30_000;
 /** A stalled network volume must not hold up CPU and memory. */
 const DISK_READ_TIMEOUT = Duration.seconds(2);
 /** A `ps` reading older than this is no longer attached. */
@@ -169,11 +177,14 @@ export const make = Effect.gen(function* () {
   const platform = yield* HostProcessPlatform;
   const pins = yield* PersiProcessPins;
   const serviceScope = yield* Effect.scope;
+  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   // The disk that holds Persi's data and worktrees; the home folder when no data folder is set.
-  const diskPath = Option.match(yield* Effect.serviceOption(ServerConfig.ServerConfig), {
+  const diskPath = Option.match(serverConfig, {
     onNone: () => NodeOS.homedir(),
     onSome: (config) => config.stateDir,
   });
+  const baseDir = Option.getOrUndefined(Option.map(serverConfig, (config) => config.baseDir));
+  const accountId = baseDir === undefined ? undefined : accountOfHome(baseDir).id;
 
   const readings = yield* PubSub.sliding<MachineResourcesReading>(4);
   const leaseLock = yield* Semaphore.make(1);
@@ -195,6 +206,38 @@ export const make = Effect.gen(function* () {
     atMs: Number.NEGATIVE_INFINITY,
     disk: undefined,
   };
+
+  /**
+   * The app's account list (2005), read in the background at most every 30 s. Without a server
+   * home there is one account.
+   */
+  let accountsReading: {
+    readonly atMs: number;
+    readonly value: ReadonlyArray<AccountListItem> | undefined;
+    readonly otherServers?: ReadonlyArray<ProcessOwners.OtherAccountServer>;
+  } = { atMs: Number.NEGATIVE_INFINITY, value: undefined };
+  let accountsRunning = false;
+  const computerAccounts = Effect.gen(function* () {
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (
+      baseDir !== undefined &&
+      !accountsRunning &&
+      nowMs - accountsReading.atMs >= MACHINE_RESOURCES_ACCOUNTS_INTERVAL_MS
+    ) {
+      accountsRunning = true;
+      accountsReading = { ...accountsReading, atMs: nowMs };
+      yield* Effect.promise(() =>
+        Promise.all([readComputerAccounts(baseDir), readOtherAccountServers(baseDir)]),
+      ).pipe(
+        Effect.map(([value, otherServers]) => {
+          accountsReading = { atMs: nowMs, value, otherServers };
+        }),
+        Effect.ensuring(Effect.sync(() => (accountsRunning = false))),
+        Effect.forkIn(serviceScope),
+      );
+    }
+    return accountsReading;
+  });
 
   /**
    * The last capacity reading. A new one is taken in the background every 30 s (free space
@@ -288,7 +331,10 @@ export const make = Effect.gen(function* () {
       } satisfies MachineResourcesReading;
     });
 
-  /** One `ps` call for other users' processes, in the background; never part of the totals. */
+  /**
+   * One `ps` call for other users' processes, in the background: it names them, and gives the
+   * estimates of other OS users' rows by account. Never part of the totals.
+   */
   const namedSystemProcesses = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     const wanted = leases.full > 0 && (platform === "darwin" || platform === "linux");
@@ -298,7 +344,13 @@ export const make = Effect.gen(function* () {
       yield* processRunner
         .run({
           command: "ps",
-          args: ["-axo", "pid=,pcpu=,rss=,comm="],
+          // procps cuts user names at 8 characters unless given a width; BSD ps has no widths.
+          args: [
+            "-axo",
+            platform === "linux"
+              ? "pid=,uid=,user:32=,pcpu=,rss=,comm="
+              : "pid=,uid=,user=,pcpu=,rss=,comm=",
+          ],
           env: { LC_ALL: "C" },
           timeout: PS_TIMEOUT,
           maxOutputBytes: 4 * 1024 * 1024,
@@ -365,6 +417,7 @@ export const make = Effect.gen(function* () {
       Option.getOrUndefined(Option.map(yield* desktop.latest, (snapshot) => snapshot.electronPid));
     const namedSystem = yield* namedSystemProcesses;
     const disk = yield* diskSpace;
+    const { value: accounts, otherServers } = yield* computerAccounts;
 
     const next = advanceMachineResources(
       accounting,
@@ -382,6 +435,9 @@ export const make = Effect.gen(function* () {
         intervalMs: yield* intervalMs,
         ...(namedSystem === undefined ? {} : { namedSystem }),
         ...(disk === undefined ? {} : { disk }),
+        ...(accountId === undefined ? {} : { accountId }),
+        ...(accounts === undefined ? {} : { accounts, accountLabels: accountLabels(accounts) }),
+        ...(otherServers === undefined || otherServers.length === 0 ? {} : { otherServers }),
       },
       rowsByPid,
     );

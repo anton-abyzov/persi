@@ -7,6 +7,7 @@ import { syncKo } from "./sync/ko";
 import { handoffKo } from "./handoff/ko";
 import { iphoneKo } from "./iphone/ko";
 import { machineLabelsKo } from "./machineLabels/ko";
+import { machineAccountsKo } from "./machineAccounts/ko";
 import { actionMachineKo } from "./actionMachine/ko";
 import { coordinatorMessagesKo } from "./coordinatorMessages/ko";
 import { providerSignInKo } from "./providerSignIn/ko";
@@ -32,6 +33,8 @@ import { connectAdminFiltersKo } from "./connectAdminFilters/ko";
 import { anotherAccountKo } from "./anotherAccount/ko";
 import { serverListKo } from "./serverList/ko";
 import { storageReclaimKo } from "./storageReclaim/ko";
+import { accountSwitcherKo } from "./accountSwitcher/ko";
+import { usageAccountsKo } from "./usageAccounts/ko";
 
 /** Korean Settings titles and labels. "스레드" for thread, as in the message catalog. */
 export const ko: PhraseCatalog = {
@@ -57,9 +60,12 @@ export const ko: PhraseCatalog = {
   ...anotherAccountKo,
   ...serverListKo,
   ...storageReclaimKo,
+  ...accountSwitcherKo,
+  ...usageAccountsKo,
   ...handoffKo,
   ...iphoneKo,
   ...machineLabelsKo,
+  ...machineAccountsKo,
   ...actionMachineKo,
   ...coordinatorMessagesKo,
   ...providerSignInKo,

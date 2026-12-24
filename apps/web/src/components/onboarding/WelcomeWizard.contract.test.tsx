@@ -43,6 +43,11 @@ vi.mock("@clerk/react", () => ({
   useUser: () => ({ user: null }),
 }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: (value: unknown) => value }));
+// This window has accepted whoever is signed in (2005, AC-05).
+vi.mock("../../cloud/connectAccountClaim", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../cloud/connectAccountClaim")>()),
+  useClaimedConnectAccount: () => world.auth.userId,
+}));
 vi.mock("../clerk/useStudioConnectAuthPrompt", () => ({
   useStudioConnectAuthPrompt: () => ({
     authPrompt: null,

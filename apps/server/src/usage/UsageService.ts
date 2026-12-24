@@ -32,6 +32,7 @@ import {
   type UsageProviderKind,
   type UsageSource,
   type UsagePricing,
+  type UsageOtherAccount,
   type UsageSummary,
   type UsageSummaryInput,
   UsageReadError,
@@ -85,6 +86,13 @@ import {
   type ScanCache,
 } from "./usageScanCache.ts";
 import type { UsageRecord } from "./usageTranscripts.ts";
+import type { AccountResolution } from "./usageAccountSpans.ts";
+import { makeClaudeSessionAccounts } from "./claudeSessionAccounts.ts";
+import {
+  type AccountUsageSplit,
+  makeAccountUsageFiles,
+  readOwnedSessionIds,
+} from "./accountUsageShare.ts";
 import {
   claudeDirMayMatch,
   encodeClaudeProjectDir,
@@ -183,6 +191,10 @@ export interface UsageRecordSource {
 export interface UsageRecordVisitor {
   /** Use the same turn snapshot as the report consuming the transcripts. */
   readonly recordedTurns?: readonly RecordedTurn[];
+  /** The report's own read of the other accounts' files; the scan reads them when absent. */
+  readonly split?: AccountUsageSplit | null;
+  /** The report's own account snapshot, so the scan names accounts as the report does. */
+  readonly accounts?: AccountResolution | null;
   /** `sourceIndex` names the folder `onSource` described just before its first record. */
   readonly onRecord: (
     record: UsageRecord,
@@ -192,6 +204,15 @@ export interface UsageRecordVisitor {
     unpriced: boolean,
   ) => void;
   readonly onSource: (sourceIndex: number, source: UsageRecordSource) => void;
+  /** A record of another Persi account's session on this computer, left out of the summary. */
+  readonly onOtherAccountRecord?: (
+    record: UsageRecord,
+    sourceIndex: number,
+    accountId: string,
+    model: string,
+    costUsd: number,
+    unpriced: boolean,
+  ) => void;
 }
 
 export class UsageService extends Context.Service<
@@ -209,6 +230,14 @@ export class UsageService extends Context.Service<
     ) => Effect.Effect<UsageSummary, UsageReadError>;
     /** Refetches the rate table ahead of its TTL. See `ensureRates`. */
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    /**
+     * Where summaries learn which provider account each record ran on (2005).
+     * UsageAccountResolution, built above this service, hands its snapshot in
+     * here; null, or before it does, buckets carry no split by account.
+     */
+    readonly attributeAccounts: (
+      snapshot: Effect.Effect<AccountResolution> | null,
+    ) => Effect.Effect<void>;
     /**
      * Usage records of native CLI sessions whose working directory is inside
      * one of `roots`, from logs written since `sinceMs`. Shares the scan cache
@@ -248,6 +277,7 @@ const layerTest = Layer.succeed(
         scanDurationMs: 0,
       }),
     refreshRates: Effect.succeed(EMPTY_PRICING),
+    attributeAccounts: () => Effect.void,
     visitRecords: (input) =>
       Effect.succeed({
         contractVersion: USAGE_CONTRACT_VERSION,
@@ -275,6 +305,26 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
   const platform = yield* HostProcessPlatform;
   // Read here, not in a scan: scans run detached and would see the default access.
   const cursorAccess = yield* CursorAccess;
+
+  const accountFiles = yield* makeAccountUsageFiles(config.baseDir);
+  // Null with one account; read for each scan, so a new account's file counts at once.
+  const accountSplit = accountFiles
+    .split(
+      Effect.suspend(() => (sql ? readOwnedSessionIds(sql) : Effect.succeed(new Set<string>()))),
+    )
+    .pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("could not read other accounts' usage", { cause }).pipe(Effect.as(null)),
+      ),
+    );
+
+  const claudeSessionAccounts = makeClaudeSessionAccounts(fileSystem, path, config.stateDir);
+
+  let accountSnapshot: Effect.Effect<AccountResolution> | null = null;
+  const attributeAccounts = (snapshot: Effect.Effect<AccountResolution> | null) =>
+    Effect.sync(() => {
+      accountSnapshot = snapshot;
+    });
 
   const fileCache: ScanCache = new Map();
   const sourceCache = new Map<string, typeof CachedSource.Type>();
@@ -958,7 +1008,7 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
       { concurrency: 2 },
     );
 
-    const aggregator = new UsageAggregator({
+    const aggregatorOptions = {
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
       untilDay: input.untilDay,
@@ -967,7 +1017,25 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
       rates,
       priceOverrides: createOverrideRateTable(settings.usagePriceOverrides),
       modelAliases: resolveModelAliases(settings.usageModelAliases),
-    });
+      // One set for this account's and other accounts' aggregators: a resumed
+      // session's copied records count once, wherever the scan meets them first.
+      seen: new Set<string>(),
+    };
+    const aggregator = new UsageAggregator(aggregatorOptions);
+    const split = visit?.split !== undefined ? visit.split : yield* accountSplit;
+    // Names accounts from memory: spans, kept readings and sign-ins, never the transcripts again.
+    const snapshot = accountSnapshot;
+    const named =
+      visit?.accounts !== undefined
+        ? visit.accounts
+        : snapshot === null
+          ? null
+          : yield* snapshot.pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("could not name usage accounts", { cause }).pipe(Effect.as(null)),
+              ),
+            );
+    const otherAggregators = new Map<string, UsageAggregator>();
 
     const turns =
       visit?.recordedTurns ??
@@ -988,6 +1056,10 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
       hostId,
       config.stateDir,
       yield* Effect.promise(() => readDirectoryVolumeId(config.stateDir)),
+      named === null
+        ? undefined
+        : (instanceId, driver, atMs) =>
+            named.providerAccount(named.forInstance(driver, instanceId)(atMs).accountKey),
     );
     if (sql)
       for (const { native } of yield* deepSeekNativeIds(sql, settings.providerInstances)) {
@@ -1033,6 +1105,42 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
       // Distinct per directory. Buckets carry per-cell session counts, but a
       // session spans days and models, so clients total this figure instead.
       const sessionIds = new Set<string>();
+      // This account's records only: another account's buckets name no login of theirs.
+      const resolve =
+        named === null
+          ? null
+          : named.forFolder(
+              provider === "claude" ? "claudeAgent" : provider,
+              scannedDirs[index]?.instanceIds ?? [],
+            );
+      const accountOf =
+        named === null || resolve === null
+          ? undefined
+          : (atMs: number) => named.providerAccount(resolve(atMs).accountKey);
+      // A Claude session's owner names its account unless a sign-in seen at the time did, as
+      // on Usage > Machines: a session resumed after a switch runs on the new account.
+      const sessionAccounts =
+        provider === "claude" && accountOf !== undefined
+          ? yield* claudeSessionAccounts(filesByDir[index] ?? [])
+          : new Map<string, string>();
+      const ownerAccountOf = new Map<string, (atMs: number) => string | null>();
+      const recordAccountOf = (sessionId: string) => {
+        const ownerKey = sessionAccounts.get(sessionId);
+        if (ownerKey === undefined || named === null || resolve === null) return accountOf;
+        let of = ownerAccountOf.get(ownerKey);
+        if (of === undefined) {
+          of = (atMs: number) => {
+            const resolved = resolve(atMs);
+            return named.providerAccount(
+              resolved.rule === "recorded" && resolved.strong === true
+                ? resolved.accountKey
+                : ownerKey,
+            );
+          };
+          ownerAccountOf.set(ownerKey, of);
+        }
+        return of;
+      };
 
       for (const file of filesByDir[index] ?? []) {
         if (file.records.length === 0) {
@@ -1042,8 +1150,13 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
         scannedFiles += 1;
         const codexEventOccurrences = new Map<string, number>();
         for (const record of file.records) {
-          // DeepSeek shares the Claude home. Its persisted turns own these sessions.
-          if (record.provider === "claude" && deepSeekSessions.has(record.sessionId)) continue;
+          // DeepSeek shares the Claude home. Its persisted turns own these sessions, this
+          // home's or another's, whose published hours count them.
+          if (
+            record.provider === "claude" &&
+            (deepSeekSessions.has(record.sessionId) || split?.inOthersHours(record.sessionId))
+          )
+            continue;
           let usageRecord = record;
           if (record.provider === "codex" && sharedSessions.has(record.sessionId)) {
             // Match moved rollout copies without collapsing repeated equal events
@@ -1060,9 +1173,25 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
             codexEventOccurrences.set(key, occurrence);
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
           }
+          const other = split?.otherOf(record.sessionId) ?? null;
+          if (other !== null) {
+            let into = otherAggregators.get(other);
+            if (into === undefined)
+              otherAggregators.set(other, (into = new UsageAggregator(aggregatorOptions)));
+            if (into.add(usageRecord, dir))
+              visit?.onOtherAccountRecord?.(
+                record,
+                index,
+                other,
+                into.lastModel,
+                into.lastCostUsd,
+                into.lastUnpriced,
+              );
+            continue;
+          }
           // Only sessions contributing in-window count; the mtime slack can
           // admit boundary files whose records fall outside the range.
-          if (aggregator.add(usageRecord, dir)) {
+          if (aggregator.add(usageRecord, dir, recordAccountOf(record.sessionId))) {
             if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
             visit?.onRecord(
               record,
@@ -1112,6 +1241,18 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
       sources,
       pricing: pricing(),
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
+      ...(otherAggregators.size === 0
+        ? {}
+        : {
+            otherAccounts: [...otherAggregators].map(([accountId, other]) => {
+              const name = split?.others.get(accountId)?.name?.trim();
+              return {
+                accountId: accountId as UsageOtherAccount["accountId"],
+                ...(name ? { name: name as NonNullable<UsageOtherAccount["name"]> } : {}),
+                buckets: other.finish().buckets,
+              };
+            }),
+          }),
     } satisfies UsageSummary;
   });
 
@@ -1218,6 +1359,12 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
     );
     const roots = input.roots;
     const excluded = input.excludeRoots ?? [];
+    // Another Persi account's sessions in the same folder are its own, not this project's.
+    const split = yield* accountSplit;
+    const ownRecords = <R extends { readonly sessionId: string }>(records: readonly R[]) =>
+      split === null
+        ? records
+        : records.filter((record) => split.otherOf(record.sessionId) === null);
     const inProject = (cwd: string | null) =>
       cwd !== null && isWithinAnyRoot(cwd, roots) && !isWithinAnyRoot(cwd, excluded);
     const out: FolderSessionFile[] = [];
@@ -1277,7 +1424,7 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
       );
       for (const { path: filePath, records, update } of read) {
         storeRead(filePath, update);
-        out.push({ provider, path: filePath, records });
+        out.push({ provider, path: filePath, records: ownRecords(records) });
       }
     }
     const copilotHome = hostEnvironment["COPILOT_HOME"]?.trim();
@@ -1291,7 +1438,7 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
         input.sinceMs,
       ),
     );
-    out.push(...copilot);
+    out.push(...copilot.map((file) => ({ ...file, records: ownRecords(file.records) })));
     yield* persistScanCache();
     return out as readonly FolderSessionFile[];
   });
@@ -1300,6 +1447,7 @@ const makeService = Effect.fn("UsageService.make")(function* (sql?: SqlClient.Sq
     readSummary,
     visitRecords,
     refreshRates,
+    attributeAccounts,
     readFolderSessions: (input: FolderSessionsInput) =>
       readFolderSessions(input).pipe(
         Effect.catchCause(() => Effect.succeed([] as readonly FolderSessionFile[])),

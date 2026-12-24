@@ -7,6 +7,7 @@ import { syncPt } from "./sync/pt";
 import { handoffPt } from "./handoff/pt";
 import { iphonePt } from "./iphone/pt";
 import { machineLabelsPt } from "./machineLabels/pt";
+import { machineAccountsPt } from "./machineAccounts/pt";
 import { actionMachinePt } from "./actionMachine/pt";
 import { coordinatorMessagesPt } from "./coordinatorMessages/pt";
 import { providerSignInPt } from "./providerSignIn/pt";
@@ -32,6 +33,8 @@ import { connectAdminFiltersPt } from "./connectAdminFilters/pt";
 import { anotherAccountPt } from "./anotherAccount/pt";
 import { serverListPt } from "./serverList/pt";
 import { storageReclaimPt } from "./storageReclaim/pt";
+import { accountSwitcherPt } from "./accountSwitcher/pt";
+import { usageAccountsPt } from "./usageAccounts/pt";
 
 /** Brazilian Portuguese Settings titles and labels, "você", as in the message catalog. */
 export const pt: PhraseCatalog = {
@@ -57,9 +60,12 @@ export const pt: PhraseCatalog = {
   ...anotherAccountPt,
   ...serverListPt,
   ...storageReclaimPt,
+  ...accountSwitcherPt,
+  ...usageAccountsPt,
   ...handoffPt,
   ...iphonePt,
   ...machineLabelsPt,
+  ...machineAccountsPt,
   ...actionMachinePt,
   ...coordinatorMessagesPt,
   ...providerSignInPt,

@@ -2,7 +2,11 @@ import type { UsageTokenTotals } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ResolvedAccount } from "./usageAccountSpans.ts";
-import { MachineReportBuilder, weakerRule } from "./usageMachineReportCore.ts";
+import {
+  MachineReportBuilder,
+  otherAccountUsageKey,
+  weakerRule,
+} from "./usageMachineReportCore.ts";
 
 const HOUR = 60 * 60_000;
 const noon = Date.parse("2026-11-18T12:00:00.000Z");
@@ -324,5 +328,86 @@ describe("MachineReportBuilder", () => {
       [B.accountKey, 2],
     ]);
     expect(built.hourly.map((hour) => hour.accountKey)).toEqual([A.accountKey, B.accountKey]);
+  });
+});
+
+describe("MachineReportBuilder with other accounts on the computer (2005)", () => {
+  it("folds another account's provider login this home does not know into the account", () => {
+    const known = new Set(["copilot:login:ada"]);
+    expect(otherAccountUsageKey("copilot:login:ada", "acct2", known)).toBe("copilot:login:ada");
+    expect(otherAccountUsageKey("copilot:login:bob", "acct2", known)).toBe(
+      "copilot:other-account:acct2",
+    );
+    expect(otherAccountUsageKey("copilot:unknown", "acct2", known)).toBe("copilot:unknown");
+  });
+
+  it("keeps another account's records out of the cells and tags its hours", () => {
+    const report = builder([["mine", null]]);
+    report.setSource(0, { key: "host claude /home 1:2", provider: "claude", resolve: () => A });
+    const record = (sessionId: string, at: number) => ({
+      timestampMs: at,
+      sessionId,
+      totals: totals(10, 0),
+    });
+    report.addRecord(record("mine", noon), 0, "m1", 1, false);
+    report.addRecord(record("terminal", noon + 1), 0, "m1", 2, false);
+    report.addOtherAccountRecord(record("theirs", noon + 2), 0, "acct2", "m1", 4, false);
+    report.addOtherAccountHour("acct2", {
+      hourStartMs: noon,
+      accountKey: "acpRegistry:login:octo",
+      model: "gpt",
+      tokens: 30,
+      costUsd: 0,
+      requests: 3,
+    });
+
+    const built = report.finish();
+    expect(built.cells.map((cell) => [cell.origin, cell.costUsd])).toEqual([
+      ["app", 1],
+      ["native", 2],
+    ]);
+    const others = built.otherAccounts.get("acct2") ?? [];
+    expect(others.map((cell) => [cell.accountKey, cell.costUsd, cell.requests])).toEqual([
+      ["acpRegistry:login:octo", 0, 3],
+      ["claudeAgent:a@example.com", 4, 1],
+    ]);
+    expect(others.every((cell) => cell.origin === "native" && cell.projectId === undefined)).toBe(
+      true,
+    );
+    // Every hour stays in the series, so the outside estimate still weighs the other account.
+    const tagged = built.hourly.filter((hour) => hour.otherAccount === "acct2");
+    expect(tagged.map((hour) => [hour.accountKey, hour.origin, hour.requests])).toEqual([
+      ["acpRegistry:login:octo", "native", 3],
+      ["claudeAgent:a@example.com", "native", 1],
+    ]);
+    expect(built.hourly.reduce((sum, hour) => sum + hour.costUsd, 0)).toBe(7);
+  });
+
+  it("never lets this home's sign-ins name or teach another account's Claude session", () => {
+    const report = builder();
+    const heldA: ResolvedAccount = { ...A, strong: true };
+    report.setSource(0, {
+      key: "claude",
+      provider: "claude",
+      ownedBySession: true,
+      resolve: () => heldA,
+    });
+    report.addOtherAccountRecord(
+      { timestampMs: noon, sessionId: "theirs", totals: totals(1, 0) },
+      0,
+      "acct2",
+      "m",
+      3,
+      false,
+    );
+    // No vote: the owner file must not learn that their owner is this home's account.
+    expect(report.sessionVotes()).toEqual([]);
+    const built = report.finish(() => B.accountKey);
+    expect(built.otherAccounts.get("acct2")?.map((cell) => cell.accountKey)).toEqual([
+      B.accountKey,
+    ]);
+    expect(built.hourly.map((hour) => [hour.accountKey, hour.otherAccount])).toEqual([
+      [B.accountKey, "acct2"],
+    ]);
   });
 });

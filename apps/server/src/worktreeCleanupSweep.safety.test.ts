@@ -14,6 +14,7 @@ import * as Logger from "effect/Logger";
 import * as TestClock from "effect/testing/TestClock";
 
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
+import { publishLivePaths } from "./accountLivePaths.ts";
 import { createWorktreeSet, resolveWorktreeSetRepositories } from "./git/worktreeSetGit.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { pruneStagedDependencyInstalls } from "./worktreeCleanupRemoval.ts";
@@ -95,6 +96,61 @@ describe("the worktree sweep keeps what it cannot prove safe", () => {
         expect(input.force === undefined || input.force === false).toBe(true);
         expect(input.keepLeftBehind).toBe(true);
       }
+    }),
+  );
+
+  sweepTest("keeps a folder another Persi account on this computer uses, or may", () =>
+    Effect.gen(function* () {
+      const f = yield* sweepFixture;
+      const folder = yield* f.addWorktree("shared-account");
+      yield* f.addChat({ id: "done", folder, branch: "shared-account", state: "settled" });
+      const other = f.path.join(f.config.baseDir, "accounts", "b2");
+      yield* f.fs.makeDirectory(f.path.join(other, "userdata"), { recursive: true });
+      yield* f.fs.writeFileString(f.path.join(other, "userdata", "statev2.sqlite"), "");
+      // b2 has not said what it uses: unknown keeps it, in the plan as in the sweep.
+      const unknown = yield* f.sweep("plan");
+      expect(f.reasons(unknown.items, [folder])).toEqual(["keep:in-use"]);
+      publishLivePaths(other, [{ paths: [folder], owner: "stored thread" }], NOW_MS);
+      const used = yield* f.sweep("apply");
+      expect(f.reasons(used.items, [folder])).toEqual(["keep:in-use"]);
+      expect(f.removed).toEqual([]);
+      publishLivePaths(other, [], NOW_MS);
+      const free = yield* f.sweep("apply");
+      expect(f.reasons(free.items, [folder])).toEqual(["remove:resolved"]);
+    }),
+  );
+
+  sweepTest("neither plans nor prunes installs in a folder another Persi account uses", () =>
+    Effect.gen(function* () {
+      const f = yield* sweepFixture;
+      yield* f.fs.writeFileString(
+        f.path.join(f.repo, ".git", "info", "exclude"),
+        "node_modules/\n",
+      );
+      const folder = yield* f.addWorktree("shared-deps");
+      yield* f.commit(folder, "local.txt");
+      const install = f.path.join(folder, "node_modules", "dep");
+      yield* f.fs.makeDirectory(install, { recursive: true });
+      yield* f.fs.writeFileString(f.path.join(install, "index.js"), "1\n");
+      yield* f.addChat({
+        id: "shared-deps",
+        folder,
+        branch: "shared-deps",
+        state: "settled",
+        shell: { latestRunCompletedAt: at(-73 * HOUR_MS) },
+      });
+      const other = f.path.join(f.config.baseDir, "accounts", "b2");
+      yield* f.fs.makeDirectory(f.path.join(other, "userdata"), { recursive: true });
+      yield* f.fs.writeFileString(f.path.join(other, "userdata", "statev2.sqlite"), "");
+      publishLivePaths(other, [{ paths: [folder], owner: "stored thread" }], NOW_MS);
+      // What the plan says apply would free is what apply frees.
+      const planned = yield* f.sweep("plan");
+      expect(f.itemOf(planned.items, folder)?.dependencyBytes).toBeUndefined();
+      yield* f.sweep("apply");
+      expect(yield* f.fs.exists(install)).toBe(true);
+      publishLivePaths(other, [], NOW_MS);
+      const free = yield* f.sweep("plan");
+      expect(f.itemOf(free.items, folder)?.dependencyBytes).toBeGreaterThan(0);
     }),
   );
 

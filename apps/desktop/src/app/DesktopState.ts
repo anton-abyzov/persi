@@ -47,6 +47,14 @@ export class DesktopState extends Context.Service<
     readonly updaterQuitAllowed: Ref.Ref<boolean>;
     /** Run, in order, after an install is admitted and before the updater quits the app. */
     readonly updateQuitGuards: Ref.Ref<ReadonlyArray<UpdateQuitGuard>>;
+    /**
+     * The other accounts' processes (2005). They end before this app quits, relaunches or
+     * installs an update; `resume` brings them back when it stays after all.
+     */
+    readonly accountProcesses: Ref.Ref<{
+      readonly stop: Effect.Effect<void>;
+      readonly resume: Effect.Effect<void>;
+    }>;
   }
 >()("@specweave-studio/desktop/app/DesktopState") {}
 
@@ -56,6 +64,10 @@ const make = Effect.all({
   shutdownBegun: Ref.make(false),
   updaterQuitAllowed: Ref.make(false),
   updateQuitGuards: Ref.make<ReadonlyArray<UpdateQuitGuard>>([]),
+  accountProcesses: Ref.make<{
+    readonly stop: Effect.Effect<void>;
+    readonly resume: Effect.Effect<void>;
+  }>({ stop: Effect.void, resume: Effect.void }),
 });
 
 export const layer = Layer.effect(DesktopState, make);

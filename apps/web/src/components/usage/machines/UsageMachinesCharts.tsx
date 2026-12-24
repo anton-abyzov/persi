@@ -14,6 +14,7 @@ import type {
 } from "@specweave-studio/shared/usageMachineShare";
 import { measureOf } from "@specweave-studio/shared/usageMachineShare";
 
+import { englishPhrase, type TranslatePhrase, useTx } from "../../../i18n";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
 import { type SubscriptionView, localDayStart, niceCeiling } from "./machineShareView";
 
@@ -28,6 +29,9 @@ export interface ShareMachineIdentity {
 export type ShareIdentityOf = (machineId: string) => ShareMachineIdentity;
 
 export const OUTSIDE_LABEL = "Outside your machines (estimate)";
+export const OTHER_ACCOUNTS_LABEL = "Other accounts on this computer";
+
+type PartKind = ShareSegment["kind"];
 
 export const ORIGIN_TEXT: Record<ShareOrigin, string> = {
   app: "in Persi",
@@ -56,9 +60,11 @@ function dayTick(day: string, previous: string | undefined): string {
 
 /** What a part is called: the machine and where on it, or the estimate. */
 export function partName(
-  part: { readonly kind: ShareOrigin | "outside"; readonly machineId: string | null },
+  part: { readonly kind: PartKind; readonly machineId: string | null },
   identityOf: ShareIdentityOf,
+  tx: TranslatePhrase = englishPhrase,
 ): string {
+  if (part.kind === "otherAccounts") return tx(OTHER_ACCOUNTS_LABEL);
   if (part.kind === "outside" || part.machineId === null) return OUTSIDE_LABEL;
   return `${identityOf(part.machineId).name}, ${ORIGIN_TEXT[part.kind]}`;
 }
@@ -73,7 +79,7 @@ export function ShareSwatch({
   machineId,
   identityOf,
 }: {
-  readonly kind: ShareOrigin | "outside";
+  readonly kind: PartKind;
   readonly machineId: string | null;
   readonly identityOf: ShareIdentityOf;
 }) {
@@ -104,8 +110,9 @@ export function ShareBar({
   readonly selectedMachineId: string | null;
   readonly onSelectMachine: (machineId: string | null) => void;
 }) {
+  const tx = useTx();
   const describe = (segment: ShareSegment) =>
-    `${partName(segment, identityOf)}: ${
+    `${partName(segment, identityOf, tx)}: ${
       segment.value === null ? "" : `${formatMeasure(segment.value, measure)}, `
     }${formatPercent(segment.share, 0)}`;
   if (view.segments.length === 0) {
@@ -151,7 +158,12 @@ export function ShareBar({
               }
             >
               <span className="usage-machines-part-label">
-                {identity === null ? "Est." : identity.short} {formatPercent(segment.share, 0)}
+                {identity !== null
+                  ? identity.short
+                  : segment.kind === "otherAccounts"
+                    ? tx("Other accounts")
+                    : "Est."}{" "}
+                {formatPercent(segment.share, 0)}
               </span>
             </TooltipTrigger>
             <TooltipPopup side="top">
@@ -181,6 +193,7 @@ export function ShareTrend({
   readonly measure: ShareMeasure;
   readonly identityOf: ShareIdentityOf;
 }) {
+  const tx = useTx();
   const days = view.trend;
   const top = niceCeiling(days.reduce((max, day) => Math.max(max, day.total), 0));
   const firstMs = days.length === 0 ? 0 : localDayStart(days[0]!.day);
@@ -208,7 +221,8 @@ export function ShareTrend({
               ? `${formatDayShort(day.day)}: no use`
               : `${formatDayShort(day.day)}: ${formatMeasure(day.total, measure)}. ${stack
                   .map(
-                    (part) => `${partName(part, identityOf)} ${formatMeasure(part.value, measure)}`,
+                    (part) =>
+                      `${partName(part, identityOf, tx)} ${formatMeasure(part.value, measure)}`,
                   )
                   .join("; ")}`;
           return (
@@ -246,7 +260,7 @@ export function ShareTrend({
                         machineId={part.machineId}
                         identityOf={identityOf}
                       />
-                      <span className="flex-1">{partName(part, identityOf)}</span>
+                      <span className="flex-1">{partName(part, identityOf, tx)}</span>
                       <span className="tabular-nums">{formatMeasure(part.value, measure)}</span>
                     </span>
                   ))}

@@ -58,8 +58,9 @@ import {
   type DurableDraftEdit,
   type DurableDraftSnapshot,
 } from "./durableComposerDrafts";
+import { accountScopedName } from "../connection/accountNamespace";
 
-const EDIT_LOG_STORAGE_KEY = "studio:composer-draft-edits:v1";
+const EDIT_LOG_STORAGE_KEY = accountScopedName("studio:composer-draft-edits:v1");
 const EDIT_LOG_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000;
 
 const commands = {

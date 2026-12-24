@@ -239,3 +239,16 @@ export const LIVE_AGENT_PROJECT_CHANNEL = "desktop:live-agent-project";
 export const LIVE_AGENT_NOTICE_CHANNEL = "desktop:live-agent-notice";
 export const LIVE_AGENT_START_CHANNEL = "desktop:live-agent-start";
 export const LIVE_AGENT_ACTIVATE_CHANNEL = "desktop:live-agent-activate";
+
+// Persi accounts side by side (2005).
+export const ACCOUNTS_GET_STATE_CHANNEL = "desktop:accounts-get-state";
+export const ACCOUNTS_STATE_CHANNEL = "desktop:accounts-state";
+export const ACCOUNTS_SWITCH_CHANNEL = "desktop:accounts-switch";
+export const ACCOUNTS_ADD_CHANNEL = "desktop:accounts-add";
+export const ACCOUNTS_CLAIM_CHANNEL = "desktop:accounts-claim";
+export const ACCOUNTS_SIGNED_OUT_CHANNEL = "desktop:accounts-signed-out";
+export const ACCOUNTS_REMOVE_CHANNEL = "desktop:accounts-remove";
+export const ACCOUNTS_SIGN_OUT_ALL_CHANNEL = "desktop:accounts-sign-out-all";
+/** Main -> the window that signs this account out, and the window asking whether it must. */
+export const ACCOUNTS_SIGN_OUT_CHANNEL = "desktop:accounts-sign-out";
+export const ACCOUNTS_SIGN_OUT_PENDING_CHANNEL = "desktop:accounts-sign-out-pending";

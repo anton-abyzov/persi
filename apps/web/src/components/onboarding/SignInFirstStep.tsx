@@ -11,6 +11,7 @@ import { CheckIcon } from "lucide-react";
 import type { RelayClientInstallProgressStage } from "@specweave-studio/contracts";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { useClaimedConnectAccount } from "../../cloud/connectAccountClaim";
 import {
   CONNECT_ACCOUNT_AUTH,
   CONNECT_TURNED_OFF_STORAGE_KEY,
@@ -86,7 +87,10 @@ export function SignInFirstStep({
   const { isLoaded, isSignedIn, userId } = useAuth(CONNECT_ACCOUNT_AUTH);
   const { user } = useUser();
   const { openSetupAuthPrompt } = useStudioConnectAuthPrompt();
-  const account = isLoaded && isSignedIn && userId ? userId : null;
+  const signedIn = isLoaded && isSignedIn && userId ? userId : null;
+  // The link uses the token, so it waits until this window accepts the account (2005, AC-05).
+  const claimed = useClaimedConnectAccount();
+  const account = signedIn !== null && signedIn === claimed ? signedIn : null;
   const email = user?.primaryEmailAddress?.emailAddress ?? null;
   const signInStalled = useHeldFor(!isLoaded, SIGN_IN_TIMEOUT_MS);
 
@@ -181,7 +185,7 @@ export function SignInFirstStep({
   const choosing = linked && toAllow > 0 && !justAllowed;
 
   const signInRow: { state: RowState; title: string; detail: string | null } =
-    account !== null
+    signedIn !== null
       ? {
           state: "done",
           title: email ? tx("Signed in as {account}", { account: email }) : tx("Signed in"),
@@ -265,7 +269,7 @@ export function SignInFirstStep({
       </p>
       <ol className="mt-5 space-y-2" aria-live="polite" data-testid="sign-in-first-rows">
         <StepRow index={1} {...signInRow} part="sign-in">
-          {account === null && isLoaded ? (
+          {signedIn === null && isLoaded ? (
             <Button size="sm" onClick={openSetupAuthPrompt}>
               {tx("Sign in")}
             </Button>
@@ -284,7 +288,7 @@ export function SignInFirstStep({
         </StepRow>
         <StepRow index={3} {...machinesRow} part="machines" />
       </ol>
-      {account === null ? (
+      {signedIn === null ? (
         // Small and beside the main path: Enter never presses it.
         <Button
           variant="link"
@@ -325,7 +329,7 @@ export function SignInFirstStep({
           </Button>
         }
         skip={
-          !choosing && mainActionPending && account !== null
+          !choosing && mainActionPending && signedIn !== null
             ? // While this machine links, going on is not the walker's to press.
               { label: tx("Continue"), onClick: onContinue, neutral: !linkBusy }
             : undefined

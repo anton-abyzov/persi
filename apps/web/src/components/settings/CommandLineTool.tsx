@@ -6,6 +6,7 @@ import type {
 } from "@specweave-studio/contracts";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
+import { useAccountSwitcherState } from "../../cloud/accountSwitcher";
 import { useTx } from "../../i18n";
 import { Button } from "../ui/button";
 
@@ -432,7 +433,9 @@ export const openCommandLineDocs = () => {
 /** The offer at the end of first run: nothing in a browser or an older desktop app. */
 export function CommandLineOffer() {
   const tool = useCommandLineTool();
-  if (!tool.available) return null;
+  // The command belongs to the first account on this computer.
+  const extraAccount = useAccountSwitcherState().extraAccount === true;
+  if (!tool.available || extraAccount) return null;
   return (
     <CommandLineOfferFrame>
       <CommandLineToolBody

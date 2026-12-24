@@ -22,6 +22,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import { Argument, Flag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
+import { isExtraAccountHome } from "../accountHome.ts";
 import { readBootstrapEnvelope } from "../bootstrap.ts";
 import * as ServerConfig from "../config.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
@@ -492,7 +493,7 @@ export const resolveServerConfig = (
       ),
       () => Boolean(devUrl),
     );
-    const tailscaleServeEnabled = Option.getOrElse(
+    const tailscaleServeRequested = Option.getOrElse(
       resolveOptionPrecedence(
         normalizedFlags.tailscaleServeEnabled,
         Option.fromUndefinedOr(env.tailscaleServeEnabled),
@@ -500,6 +501,15 @@ export const resolveServerConfig = (
       ),
       () => false,
     );
+    // Tailscale Serve keeps one mapping per HTTPS port on the machine: an extra account's server
+    // would take the main account's remote address, and turn it off when it stops (2005).
+    const tailscaleServeEnabled = tailscaleServeRequested && !isExtraAccountHome(baseDir);
+    if (tailscaleServeRequested && !tailscaleServeEnabled) {
+      yield* Effect.logWarning(
+        "Tailscale Serve is not configured for an extra account: it would replace the main account's mapping",
+        { baseDir },
+      );
+    }
     const tailscaleServePort = Option.getOrElse(
       resolveOptionPrecedence(
         normalizedFlags.tailscaleServePort,

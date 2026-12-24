@@ -159,6 +159,7 @@ describe("choosing leftovers", () => {
       { threadId: "unresolved" },
       { uid: 0 },
       { keep: true },
+      { homeId: "b2" },
     ]) {
       const [leftover] = selectLeftovers({
         processes: [
@@ -185,6 +186,31 @@ describe("choosing leftovers", () => {
   it("protects the server's launcher chain and everything below it", () => {
     const chain = [proc({}), ...[101, 102, 103, 104].map((pid) => proc({ pid, ppid: pid - 1 }))];
     assert.deepStrictEqual(select(chain, "finished", [102, 103]), []);
+  });
+
+  it("stops only what its own account home started", () => {
+    const unknownHere = (homeId: string | undefined, processes: ReadonlyArray<ListedProcess>) =>
+      selectLeftovers({
+        processes,
+        uid: UID,
+        ownPids: new Set(),
+        threadState: new Map([[THREAD, "unknown"]]),
+        homeId,
+      }).map(({ root }) => root.pid);
+    const unmarked = proc({ pid: 100 });
+    const ofB = proc({ pid: 200, homeId: "b2" });
+    const ofC = proc({ pid: 300, homeId: "c3" });
+    assert.deepStrictEqual(unknownHere(undefined, [unmarked, ofB, ofC]), [100]);
+    assert.deepStrictEqual(unknownHere("main", [unmarked, ofB, ofC]), [100]);
+    assert.deepStrictEqual(unknownHere("b2", [unmarked, ofB, ofC]), [200]);
+  });
+
+  it("reads the account home from the environment", () => {
+    const [row] = parsePs(
+      "60232     1   501    17:54:54 Wed Dec  9 15:32:00 2026 /bin/bash stress.sh\n",
+      () => "SPECWEAVE_STUDIO_THREAD_ID=thread:x\0SPECWEAVE_STUDIO_HOME_ID=b2",
+    );
+    assert.equal(row?.homeId, "b2");
   });
 
   it("leaves a kept child out of its parent's tree", () => {

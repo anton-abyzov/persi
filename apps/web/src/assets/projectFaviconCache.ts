@@ -4,8 +4,9 @@ import {
   PROJECT_FAVICON_MAX_DATA_URL_LENGTH,
   PROJECT_FAVICON_THUMBNAIL_SIZE,
 } from "@specweave-studio/client-runtime/project-favicon-cache";
+import { accountScopedName } from "../connection/accountNamespace";
 
-const DATABASE_NAME = "studio:project-favicons";
+const DATABASE_NAME = accountScopedName("studio:project-favicons");
 const DATABASE_VERSION = 2;
 const STORE_NAME = "images";
 let database: Promise<IDBDatabase> | undefined;

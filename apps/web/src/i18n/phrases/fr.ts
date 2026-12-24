@@ -7,6 +7,7 @@ import { syncFr } from "./sync/fr";
 import { handoffFr } from "./handoff/fr";
 import { iphoneFr } from "./iphone/fr";
 import { machineLabelsFr } from "./machineLabels/fr";
+import { machineAccountsFr } from "./machineAccounts/fr";
 import { actionMachineFr } from "./actionMachine/fr";
 import { coordinatorMessagesFr } from "./coordinatorMessages/fr";
 import { providerSignInFr } from "./providerSignIn/fr";
@@ -32,6 +33,8 @@ import { connectAdminFiltersFr } from "./connectAdminFilters/fr";
 import { anotherAccountFr } from "./anotherAccount/fr";
 import { serverListFr } from "./serverList/fr";
 import { storageReclaimFr } from "./storageReclaim/fr";
+import { accountSwitcherFr } from "./accountSwitcher/fr";
+import { usageAccountsFr } from "./usageAccounts/fr";
 
 /** French Settings titles and labels. "fil" for thread, as in the message catalog. */
 export const fr: PhraseCatalog = {
@@ -57,9 +60,12 @@ export const fr: PhraseCatalog = {
   ...anotherAccountFr,
   ...serverListFr,
   ...storageReclaimFr,
+  ...accountSwitcherFr,
+  ...usageAccountsFr,
   ...handoffFr,
   ...iphoneFr,
   ...machineLabelsFr,
+  ...machineAccountsFr,
   ...actionMachineFr,
   ...coordinatorMessagesFr,
   ...providerSignInFr,

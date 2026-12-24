@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  MachineResourceSnapshot,
   MachineResourcesFrame,
   type MachineProcessRow,
   type ResourceMonitorMachineSnapshotEvent,
@@ -104,11 +105,11 @@ const decode = Schema.decodeUnknownSync(codec);
 const overTheWire = (frame: MachineResourcesFrame): MachineResourcesFrame =>
   decode(JSON.parse(JSON.stringify(encode(frame))));
 
-function hotReading(): MachineResourcesReading {
+function hotReading(withContext: MachineResourcesContext = context): MachineResourcesReading {
   let state: MachineResourcesState = emptyMachineResourcesState;
   let reading: MachineResourcesReading | undefined;
   for (let index = 0; index < 5; index += 1) {
-    const next = advanceMachineResources(state, sample(index), context);
+    const next = advanceMachineResources(state, sample(index), withContext);
     state = next.state;
     reading = { status: "ok", model: next.model };
   }
@@ -142,6 +143,23 @@ describe("machine resource frames across the socket (AC-09, AC-11, AC-12)", () =
     for (const item of items) expect(owner.actions).toContain(item.action);
     expect(items.find((item) => item.action === "close-terminal")?.terminalId).toBe("term-1");
     expect(items.map((item) => item.action)).toContain("stop-thread");
+  });
+
+  it("a frame by account still decodes in a client from before accounts (2005 AC-10)", () => {
+    const reading = hotReading({
+      ...context,
+      accounts: [
+        { id: "main", name: "Ada", email: "ada@example.com" },
+        { id: "b", name: "Work", email: null },
+      ],
+    });
+    const wire = JSON.parse(JSON.stringify(encode(frameFor("full", reading))));
+    expect(wire.snapshot.byAccount).toHaveLength(3);
+    const { byAccount: _byAccount, ...olderFields } = MachineResourceSnapshot.fields;
+    const older = Schema.decodeUnknownSync(
+      Schema.toCodecJson(Schema.Struct({ snapshot: Schema.Struct(olderFields) })),
+    )(wire);
+    expect(older.snapshot.owners.length).toBeGreaterThan(0);
   });
 
   it("an unavailable frame decodes into the leaderboard's plain reason and no pill", () => {

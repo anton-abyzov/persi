@@ -927,7 +927,8 @@ describe("EnvironmentRegistry", () => {
         expect(hasRoutes(yield* Ref.get(harness.storedTargets), RELAY_TARGET.environmentId)).toBe(
           true,
         );
-        expect(yield* Ref.get(harness.cacheClears)).toEqual([]);
+        // Cached data goes before the saved entry, so it refills; drafts stay.
+        expect(yield* Ref.get(harness.cacheClears)).toEqual([RELAY_TARGET.environmentId]);
         expect(yield* Ref.get(harness.ownedDataClears)).toEqual([]);
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),

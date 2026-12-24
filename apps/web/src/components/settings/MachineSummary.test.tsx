@@ -143,6 +143,7 @@ function world(input: World = {}) {
     openAuthPrompt,
     openSetupAuthPrompt: vi.fn(),
     openRenewAuthPrompt: vi.fn(),
+    openAccountAuthPrompt: vi.fn(),
   });
   vi.mocked(useRememberConnectChoice).mockReturnValue(rememberConnectChoice);
   vi.mocked(useEnvironment).mockReturnValue({

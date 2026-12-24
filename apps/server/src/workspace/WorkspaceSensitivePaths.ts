@@ -14,7 +14,8 @@
  * `<identity>` install, or an instance home a worker made inside a checkout), and
  * under the server's base folder (unless that folder holds the user's home), its
  * `userdata`/`dev` state folders, fleet file, backups and database copies are
- * refused. Reads keep the state subfolders
+ * refused, as are those of every extra Persi account's home `accounts/<id>` in it
+ * and that home's Electron profile. Reads keep the state subfolders
  * clients legitimately open (attachments, received transfers that are not
  * secrets, screenshots, themes, mods, built-in
  * browser downloads, logs other than terminal and provider logs, Antigravity's
@@ -32,6 +33,12 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import {
+  ACCOUNT_HOMES_DIRECTORY,
+  MAIN_ACCOUNT_ID,
+  accountOfHome,
+  isAccountHomeId,
+} from "@specweave-studio/shared/accountHomes";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -76,6 +83,12 @@ export interface SensitivePathRoots {
  * is checked as `<root>` and `<root>/<identity>`.
  */
 const APP_HOME_SEGMENTS = new Set([".specwithcode", ".specweave-studio"]);
+
+/**
+ * An extra Persi account's Electron profile, `<root>/accounts/<id>/electron` (2005; the desktop's
+ * accountProfilePath): its cookies and storage are refused like a state folder.
+ */
+const ACCOUNT_PROFILE_DIRECTORY = "electron";
 
 /** Names of state folders inside an app home. */
 const STATE_DIRECTORY_NAMES = new Set(["userdata", "dev"]);
@@ -804,7 +817,11 @@ export function makeSensitivePathGuard(
   // shape: `~/dev`, `~/backups` or `~/runtime` are the user's folders there. The
   // configured state folder and the fleet file are still refused by name.
   const baseHoldsHome = isAncestorOrSelf(NodePath.resolve(roots.baseDir), homeDir);
-  const baseRoots = baseHoldsHome ? [] : forms(roots.baseDir);
+  // An extra account's server also guards its root home: the main account's and the other accounts' state.
+  const account = accountOfHome(roots.baseDir);
+  const accountRoot =
+    account.id === MAIN_ACCOUNT_ID || isAncestorOrSelf(account.root, homeDir) ? [] : [account.root];
+  const baseRoots = [...(baseHoldsHome ? [] : [roots.baseDir]), ...accountRoot].flatMap(forms);
   const baseFleetFile = NodePath.join(roots.baseDir, FLEET_CONFIG_FILE);
   const cliWrapperDirectories = new Set(forms(inHome(CLI_WRAPPER_DIRECTORY)));
   const stateDirectories = forms(roots.stateDir);
@@ -962,6 +979,17 @@ export function makeSensitivePathGuard(
     );
     for (const name of HOME_LEVEL_WRITE_DENIED_FILES)
       out.writeFiles.push(NodePath.join(home, name));
+    const accounts = NodePath.join(home, ACCOUNT_HOMES_DIRECTORY);
+    const accountHomes = (await listChecked(accounts, out)).filter(
+      (entry) => entry.isDirectory() && isAccountHomeId(entry.name),
+    );
+    await Promise.all(
+      accountHomes.map((entry) => {
+        const accountHome = NodePath.join(accounts, entry.name);
+        out.directories.push(NodePath.join(accountHome, ACCOUNT_PROFILE_DIRECTORY));
+        return addAppHomeLevel(accountHome, out, seenStateDirs);
+      }),
+    );
   };
 
   /**
@@ -969,7 +997,10 @@ export function makeSensitivePathGuard(
    * `~/.specweave-studio`, each with its `<identity>` homes one level down.
    */
   const addAppHomes = async (out: IdentityPaths) => {
-    const homes = new Set(baseHoldsHome ? [] : [NodePath.resolve(roots.baseDir)]);
+    const homes = new Set([
+      ...(baseHoldsHome ? [] : [NodePath.resolve(roots.baseDir)]),
+      ...accountRoot,
+    ]);
     for (const segment of APP_HOME_SEGMENTS) homes.add(NodePath.join(homeDir, segment));
     const seenStateDirs = new Set<string>([NodePath.resolve(roots.stateDir)]);
     await addStateFolder(roots.stateDir, out);
@@ -1504,15 +1535,24 @@ export function makeSensitivePathGuard(
     return false;
   };
 
-  /** An app home and, one level down, its `<identity>` homes. */
+  /** A home level or, under its `accounts` folder, an extra account's home and profile. */
+  const deniedInHomeOrAccounts = (segments: ReadonlyArray<string>, access: SensitiveAccess) => {
+    if (deniedInHomeLevel(segments, access)) return true;
+    const [first, id, next] = segments;
+    if (first !== ACCOUNT_HOMES_DIRECTORY || !isAccountHomeId(id ?? "")) return false;
+    if (next === ACCOUNT_PROFILE_DIRECTORY) return true;
+    return deniedInHomeLevel(segments.slice(2), access);
+  };
+
+  /** An app home and, one level down, its `<identity>` homes; each with its account homes. */
   const deniedInAppRoot = (segments: ReadonlyArray<string>, access: SensitiveAccess): boolean => {
     const [first] = segments;
     if (first === undefined || PROJECT_DIRECTORIES.has(first)) return false;
-    if (deniedInHomeLevel(segments, access)) return true;
+    if (deniedInHomeOrAccounts(segments, access)) return true;
     if (segments.length < 2 || PROJECT_DIRECTORIES.has(segments[1]!)) {
       return false;
     }
-    return deniedInHomeLevel(segments.slice(1), access);
+    return deniedInHomeOrAccounts(segments.slice(1), access);
   };
 
   const deniedInProviderHome = (candidate: string, access: SensitiveAccess) => {

@@ -2,17 +2,17 @@
  * UsageMachineReport - what this machine recorded per subscription account.
  *
  * Reads the same transcripts as the usage summary, names each record's account
- * from the spans this service keeps (which account every provider instance was
- * signed in to, and when), and marks a session as Persi's when a thread
+ * through {@link UsageAccountResolution} (which account every provider instance
+ * was signed in to, and when), and marks a session as Persi's when a thread
  * owns its native id. Providers that keep no transcript are read from the turns
  * Persi recorded. Clients merge the reports of every machine they reach.
  *
- * The spans are kept in `<stateDir>/usage-account-spans.json`, written at most
- * once a minute and on shutdown, with the limit readings that name the time
- * before them, so attribution does not fade as the limit history prunes. A
- * file rather than a table: it is small and costs only attribution detail to
- * lose. Claude sessions name their owner in the session file; which account
- * each owner is lives in `<stateDir>/usage-claude-session-owners.json`.
+ * This service drives the account spans: it records sign-ins as the registry
+ * changes and once a minute, and has them written. Claude sessions name their
+ * owner in the session file; which account each owner is lives in
+ * `<stateDir>/usage-claude-session-owners.json`.
+ * With several Persi accounts on the computer, this home also publishes its
+ * own sessions and recorded hours (see accountUsageShare.ts).
  *
  * @module usage/UsageMachineReport
  */
@@ -28,6 +28,7 @@ import {
   WS_METHODS,
   WsUsageMachineReportRpcGroup,
   type ServerProvider,
+  type ServerSettings as ServerSettingsValue,
   type UsageDay,
   type UsageMachineAccount,
   type UsageMachineReport as UsageMachineReportResult,
@@ -35,7 +36,6 @@ import {
 } from "@specweave-studio/contracts";
 import {
   isDeepSeekUsageSource,
-  unknownUsageAccountKey,
   usageAccountKey,
   usageAccountKeyDriver,
 } from "@specweave-studio/shared/usageAccountKey";
@@ -65,7 +65,13 @@ import { resolveClaudeHomePath } from "../provider/Drivers/ClaudeHome.ts";
 import { mergeProviderInstanceEnvironment } from "../provider/ProviderInstanceEnvironment.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { reportingDriver, readRecordedTurns, uniqueTurns } from "./recordedUsage.ts";
+import {
+  type RecordedTurn,
+  deepSeekNativeIds,
+  reportingDriver,
+  readRecordedTurns,
+  uniqueTurns,
+} from "./recordedUsage.ts";
 import { totalsForTurn } from "./projectUsageAggregation.ts";
 import {
   CLAUDE_SESSION_OWNERS_FILE,
@@ -82,21 +88,16 @@ import {
   decodeSharedOwnersFile,
   resolveOwnerAccount,
 } from "./claudeSharedOwners.ts";
-import {
-  type AccountReading,
-  type AccountSpan,
-  USAGE_ACCOUNT_SPANS_FILE,
-  decodeReadingsFile,
-  decodeSpansFile,
-  encodeSpansFile,
-  keepReadings,
-  makeAccountResolver,
-  pruneSpans,
-  recordSighting,
-} from "./usageAccountSpans.ts";
 import { makeDayFormatter, resolveModelAliases } from "./usageAggregation.ts";
-import { UsageLimitHistory } from "./UsageLimitHistory.ts";
-import { MachineReportBuilder } from "./usageMachineReportCore.ts";
+import * as UsageAccountResolution from "./UsageAccountResolution.ts";
+import { MachineReportBuilder, otherAccountUsageKey } from "./usageMachineReportCore.ts";
+import {
+  type OwnedUsageHour,
+  makeAccountUsageFiles,
+  makeOwnedUsagePublisher,
+  readOwnedSessionIds,
+} from "./accountUsageShare.ts";
+import type { AccountResolution } from "./usageAccountSpans.ts";
 import { createOverrideRateTable, parseRateTable, type RateTable } from "./usagePricing.ts";
 import * as UsageService from "./UsageService.ts";
 
@@ -129,6 +130,13 @@ const decodeTurnUsage = Schema.decodeUnknownOption(Schema.fromJsonString(TurnTok
 const decodeSelection = Schema.decodeUnknownOption(Schema.fromJsonString(ModelSelection));
 const decodeDriver = Schema.decodeUnknownOption(ProviderDriverKind);
 
+interface Pricing {
+  readonly rates: RateTable;
+  readonly priceOverrides: RateTable;
+  readonly modelAliases: ReadonlyMap<string, string>;
+}
+type MutableHour = { -readonly [K in keyof OwnedUsageHour]: OwnedUsageHour[K] };
+
 export class UsageMachineReport extends Context.Service<
   UsageMachineReport,
   {
@@ -152,24 +160,123 @@ export const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const providers = yield* ProviderRegistry.ProviderRegistry;
-  const history = yield* UsageLimitHistory;
+  const resolution = yield* UsageAccountResolution.UsageAccountResolution;
   const usage = yield* UsageService.UsageService;
   const settings = yield* ServerSettings.ServerSettingsService;
   const sql = yield* SqlClient.SqlClient;
-  const filePath = path.join(config.stateDir, USAGE_ACCOUNT_SPANS_FILE);
+  const accountFiles = yield* makeAccountUsageFiles(config.baseDir);
 
-  const spansRaw = yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
-  const spans = decodeSpansFile(spansRaw);
-  const keptReadings = decodeReadingsFile(spansRaw);
+  /** The cached rate table with this home's overrides and aliases. */
+  const pricingFor = (current: ServerSettingsValue): Effect.Effect<Pricing> =>
+    fs.readFileString(path.join(config.stateDir, "usage-model-rates.json")).pipe(
+      Effect.flatMap(decodeRates),
+      Effect.map((cached) => parseRateTable(cached.document)),
+      Effect.orElseSucceed((): RateTable => new Map()),
+      Effect.map((rates) => ({
+        rates,
+        priceOverrides: createOverrideRateTable(current.usagePriceOverrides),
+        modelAliases: resolveModelAliases(current.usageModelAliases),
+      })),
+    );
+
+  /**
+   * A recorded turn of a provider that keeps no transcript, as the report counts it; null for
+   * one the transcript scan covers or that names no instance or time.
+   */
+  const turnUse = (
+    row: RecordedTurn,
+    current: ServerSettingsValue,
+    driverOf: (instanceId: string) => string | undefined,
+    named: AccountResolution,
+    pricing: Pricing,
+  ) => {
+    const instanceId = row.instance;
+    const at = Date.parse(row.at);
+    if (instanceId === null || Number.isNaN(at)) return null;
+    const driver = reportingDriver(
+      current.providerInstances,
+      instanceId,
+      row.driver ?? driverOf(instanceId),
+    );
+    // A second instance of a transcript provider is scanned from its folder.
+    if ((TRANSCRIPT_DRIVERS as readonly string[]).includes(driver)) return null;
+    const turnUsage = Option.getOrUndefined(decodeTurnUsage(row.usage ?? ""));
+    const selected = Option.getOrUndefined(decodeSelection(row.selection ?? ""));
+    const selection = selected?.instanceId === instanceId ? selected : undefined;
+    const { rates, priceOverrides, modelAliases } = pricing;
+    return {
+      at,
+      account: named.forInstance(driver, instanceId)(at),
+      model:
+        selection === undefined
+          ? "unknown"
+          : (modelAliases.get(selection.model) ?? selection.model),
+      totals: totalsForTurn(turnUsage, selection, rates, priceOverrides, modelAliases),
+    };
+  };
+  type TurnUse = NonNullable<ReturnType<typeof turnUse>>;
+  const addHour = (hours: Map<string, MutableHour>, use: TurnUse) => {
+    const hourStartMs = Math.floor(use.at / HOUR_MS) * HOUR_MS;
+    const key = `${hourStartMs}\u0000${use.account.accountKey}\u0000${use.model}`;
+    const hour = hours.get(key) ?? {
+      hourStartMs,
+      accountKey: use.account.accountKey,
+      model: use.model,
+      tokens: 0,
+      costUsd: 0,
+      requests: 0,
+    };
+    hour.tokens += use.totals.totalTokens;
+    hour.costUsd += use.totals.equivalentCostUsd ?? 0;
+    hour.requests += 1;
+    hours.set(key, hour);
+  };
+
+  /** Provider sessions this home's threads own, and which of them count by recorded turns. */
+  const ownedSessionIds = Effect.gen(function* () {
+    const current = yield* settings.getSettings;
+    const sessions = yield* readOwnedSessionIds(sql);
+    const recorded = yield* deepSeekNativeIds(sql, current.providerInstances);
+    return {
+      sessions,
+      recordedSessions: recorded.flatMap(({ native }) => (native ? [native] : [])),
+    };
+  });
+
+  const publisher = makeOwnedUsagePublisher({
+    files: accountFiles,
+    last: yield* accountFiles.readOwn,
+    hourlyDays: USAGE_MACHINE_REPORT_HOURLY_DAYS,
+    // Recorded hours change with every turn; reading them costs a query and the spans.
+    hoursEvery: 5,
+    readSessions: ownedSessionIds,
+    readHours: (sinceMs) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const current = yield* settings.getSettings;
+        const named = yield* resolution.snapshot;
+        const pricing = yield* pricingFor(current);
+        const turns = yield* readRecordedTurns(
+          sql,
+          DateTime.formatIso(DateTime.makeUnsafe(sinceMs)),
+          DateTime.formatIso(DateTime.makeUnsafe(now + DAY_MS)),
+        );
+        const drivers = new Map(
+          named.providers.map((provider) => [provider.instanceId as string, provider.driver]),
+        );
+        const hours = new Map<string, MutableHour>();
+        for (const row of uniqueTurns(turns)) {
+          const use = turnUse(row, current, (id) => drivers.get(id), named, pricing);
+          if (use !== null && use.at >= sinceMs) addHour(hours, use);
+        }
+        return [...hours.values()] as readonly OwnedUsageHour[];
+      }),
+  });
+
   const ownersPath = path.join(config.stateDir, CLAUDE_SESSION_OWNERS_FILE);
   const sessionOwners = decodeSessionOwnersFile(
     yield* fs.readFileString(ownersPath).pipe(Effect.orElseSucceed(() => "")),
   );
-  // Bumped on every stored change; a save marks the version it wrote, so a
-  // change during a write, or a failed write, is saved by the next flush.
-  let version = 0;
-  let savedVersion = 0;
-
   const ownerLock = yield* Semaphore.make(1);
   let ownerVersion = 0;
   let savedOwnerVersion = 0;
@@ -245,69 +352,9 @@ export const make = Effect.gen(function* () {
     }).pipe(Effect.ignoreCause({ log: true }));
 
   const sight = (current: ReadonlyArray<ServerProvider>) =>
-    Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      for (const provider of current) {
-        // Only a signed-in instance names an account; a signed-out one keeps its last span.
-        if (
-          provider.auth.status !== "authenticated" &&
-          (provider.auth.status === "unauthenticated" ||
-            !provider.usageLimits?.subscriptionKey?.startsWith("copilot:sha256:"))
-        )
-          continue;
-        if (recordSighting(spans, provider.instanceId, usageAccountKey(provider), now)) {
-          version += 1;
-        }
-      }
-      yield* observeOwners(current);
-      yield* saveOwners;
-    });
-
-  const flush = Effect.gen(function* () {
-    if (version === savedVersion) return;
-    const writing = version;
-    pruneSpans(spans, yield* Clock.currentTimeMillis);
-    yield* writeFileStringAtomically({
-      filePath,
-      contents: encodeSpansFile(spans, keptReadings),
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-      Effect.andThen(
-        Effect.sync(() => {
-          savedVersion = writing;
-        }),
-      ),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("could not save usage account spans", { cause }),
-      ),
-    );
-  });
-
-  /** Limit readings of each driver, from the history (14 days). */
-  const readHistoryReadings = Effect.gen(function* () {
-    const byDriver = new Map<string, AccountReading[]>();
-    const limitHistory = yield* history.read({ sinceHours: USAGE_MACHINE_REPORT_HOURLY_DAYS * 24 });
-    for (const series of limitHistory.series) {
-      const list = byDriver.get(series.driver) ?? [];
-      for (const sample of series.samples) {
-        const at = Date.parse(sample.at);
-        if (!Number.isNaN(at)) list.push({ at, accountKey: series.accountKey });
-      }
-      byDriver.set(series.driver, list);
-    }
-    return byDriver;
-  });
-
-  /** Keeps the history's readings past its 14 days. Returns them by driver. */
-  const keepHistoryReadings = Effect.gen(function* () {
-    const byDriver = yield* readHistoryReadings;
-    const now = yield* Clock.currentTimeMillis;
-    for (const [driver, list] of byDriver) {
-      if (keepReadings(keptReadings, driver, list, now)) version += 1;
-    }
-    return byDriver;
-  });
+    resolution
+      .sight(current)
+      .pipe(Effect.andThen(observeOwners(current)), Effect.andThen(saveOwners));
 
   // The registry stream carries changes only, so seed it with what is there now.
   const sightings = yield* Stream.concat(
@@ -324,11 +371,13 @@ export const make = Effect.gen(function* () {
       Effect.andThen(
         Effect.suspend(() =>
           (ticks += 1) % 60 === 1
-            ? keepHistoryReadings.pipe(Effect.asVoid, Effect.ignoreCause({ log: true }))
+            ? resolution.keepHistoryReadings.pipe(Effect.ignoreCause({ log: true }))
             : Effect.void,
         ),
       ),
-      Effect.andThen(flush),
+      // Every minute, so another account's figures leave a new session within a minute.
+      Effect.andThen(publisher.tick),
+      Effect.andThen(resolution.flush),
     ),
   ).pipe(Effect.forkScoped);
   // Stop both writers before retrying outstanding writes, including after sign-out.
@@ -336,7 +385,7 @@ export const make = Effect.gen(function* () {
     Fiber.interrupt(sightings).pipe(
       Effect.andThen(Fiber.interrupt(ticker)),
       Effect.andThen(saveOwners),
-      Effect.andThen(flush),
+      Effect.andThen(resolution.flush),
     ),
   );
 
@@ -418,63 +467,18 @@ export const make = Effect.gen(function* () {
       hourlySinceDay < input.sinceDay ? hourlySinceDay : input.sinceDay
     ) as UsageDay;
 
-    const current = yield* providers.getProviders;
-    yield* sight(current);
+    const named = yield* resolution.snapshot;
+    const current = named.providers;
+    yield* observeOwners(current);
+    yield* saveOwners;
     const instances = new Map(current.map((provider) => [provider.instanceId as string, provider]));
-    const instancesByDriver = new Map<string, ServerProvider[]>();
-    for (const provider of current) {
-      const driver = isDeepSeekUsageSource(provider) ? "deepseek" : provider.driver;
-      const list = instancesByDriver.get(driver) ?? [];
-      list.push(provider);
-      instancesByDriver.set(driver, list);
-    }
     const currentSettings = yield* settings.getSettings.pipe(
       Effect.mapError(failed("Server settings could not be read.")),
     );
     const configured = currentSettings.providerInstances as Readonly<
       Record<string, { readonly driver: string; readonly displayName?: string | undefined }>
     >;
-
-    const signedInKey = (provider: ServerProvider | undefined): string | null =>
-      provider !== undefined &&
-      (provider.auth.status === "authenticated" ||
-        (provider.auth.status !== "unauthenticated" &&
-          provider.usageLimits?.subscriptionKey?.startsWith("copilot:sha256:")))
-        ? usageAccountKey(provider)
-        : null;
-
-    // Limit readings stand in for the time before spans were recorded. Kept
-    // readings outlive the history, so a session they named keeps its account.
-    const readingsByDriver = yield* keepHistoryReadings;
-    // Every live reading counts; kept ones, thinned to one an hour, only reach back before them.
-    for (const [driver, kept] of keptReadings) {
-      const live = readingsByDriver.get(driver) ?? [];
-      const firstLive = live.reduce((first, reading) => Math.min(first, reading.at), Infinity);
-      readingsByDriver.set(driver, [...kept.filter((reading) => reading.at < firstLive), ...live]);
-    }
-    for (const list of readingsByDriver.values()) list.sort((a, b) => a.at - b.at);
-
-    const resolverFor = (
-      driver: string,
-      instanceIds: readonly string[],
-      unknownAccountKey = unknownUsageAccountKey(driver),
-    ) => {
-      const driverInstances = instancesByDriver.get(driver) ?? [];
-      // A folder no instance owns (OpenCode, Antigravity) belongs to the driver's instances.
-      const owners =
-        instanceIds.length > 0 ? instanceIds : driverInstances.map((p) => p.instanceId);
-      const signedIn = owners.flatMap((id) => {
-        const key = signedInKey(instances.get(id));
-        return key === null ? [] : [key];
-      });
-      return makeAccountResolver({
-        spans: owners.map((id): readonly AccountSpan[] => spans.get(id) ?? []),
-        readings: driverInstances.length <= 1 ? (readingsByDriver.get(driver) ?? []) : null,
-        currentAccountKey:
-          driver !== "acpRegistry" && new Set(signedIn).size === 1 ? signedIn[0]! : null,
-        unknownAccountKey,
-      });
-    };
+    const { signedInKey } = named;
 
     // One snapshot for session ownership, project names and recorded turns.
     const scanSinceIso = `${scanSinceDay}T00:00:00.000Z`;
@@ -531,11 +535,15 @@ export const make = Effect.gen(function* () {
       ownedSessions,
     });
 
+    // Read once: the scan and the other accounts' hours see the same files.
+    const split = yield* accountFiles.split(Effect.succeed(new Set(ownedSessions.keys())));
     const claudeSources = new Map<number, string>();
     yield* usage.visitRecords(
       { sinceDay: scanSinceDay, untilDay: input.untilDay, timeZone: input.timeZone },
       {
         recordedTurns: snapshot.turns,
+        split,
+        accounts: named,
         onSource: (index, source) => {
           // Cursor's source is the vendor's account history, the same on every machine.
           if (source.provider === "cursor") return;
@@ -552,61 +560,42 @@ export const make = Effect.gen(function* () {
               volumeId: source.volumeId,
             }),
             provider: source.provider,
-            resolve: resolverFor(driverOfProvider(source.provider), source.instanceIds),
+            resolve: named.forFolder(driverOfProvider(source.provider), source.instanceIds),
           });
         },
         onRecord: (record, sourceIndex, model, costUsd, unpriced) =>
           builder.addRecord(record, sourceIndex, model, costUsd, unpriced),
+        onOtherAccountRecord: (record, sourceIndex, accountId, model, costUsd, unpriced) =>
+          builder.addOtherAccountRecord(record, sourceIndex, accountId, model, costUsd, unpriced),
       },
     );
+    // Another account's provider logins are its own: only those this home knows keep their keys.
+    const knownKeys = named.knownKeys;
+    for (const [accountId, other] of split?.others ?? []) {
+      for (const hour of other.hours) {
+        builder.addOtherAccountHour(accountId, {
+          ...hour,
+          accountKey: otherAccountUsageKey(hour.accountKey, accountId, knownKeys),
+        });
+      }
+    }
 
     // Recorded turns of providers without transcripts, priced from the cached table.
-    const rates: RateTable = yield* fs
-      .readFileString(path.join(config.stateDir, "usage-model-rates.json"))
-      .pipe(
-        Effect.flatMap(decodeRates),
-        Effect.map((cached) => parseRateTable(cached.document)),
-        Effect.orElseSucceed((): RateTable => new Map()),
-      );
-    const priceOverrides = createOverrideRateTable(currentSettings.usagePriceOverrides);
-    const modelAliases = resolveModelAliases(currentSettings.usageModelAliases);
-    const turnResolvers = new Map<string, ReturnType<typeof makeAccountResolver>>();
+    const pricing = yield* pricingFor(currentSettings);
+    const ownHours = new Map<string, MutableHour>();
     for (const row of uniqueTurns(snapshot.turns)) {
-      const instanceId = row.instance;
-      const at = Date.parse(row.at);
-      if (instanceId === null || Number.isNaN(at)) continue;
-      const driver = reportingDriver(
-        currentSettings.providerInstances,
-        instanceId,
-        row.driver ?? instances.get(instanceId)?.driver,
-      );
-      // A second instance of a transcript provider is scanned from its folder.
-      if ((TRANSCRIPT_DRIVERS as readonly string[]).includes(driver)) continue;
-      let resolve = turnResolvers.get(instanceId);
-      if (resolve === undefined) {
-        // With nobody signed in, the instance itself is what the turns share.
-        resolve =
-          driver === "deepseek"
-            ? () => ({ accountKey: `deepseek:instance:${instanceId}`, rule: "unknown" as const })
-            : resolverFor(driver, [instanceId], `${driver}:instance:${instanceId}`);
-        turnResolvers.set(instanceId, resolve);
-      }
-      const turnUsage = Option.getOrUndefined(decodeTurnUsage(row.usage ?? ""));
-      const selected = Option.getOrUndefined(decodeSelection(row.selection ?? ""));
-      const selection = selected?.instanceId === instanceId ? selected : undefined;
-      const totals = totalsForTurn(turnUsage, selection, rates, priceOverrides, modelAliases);
+      const use = turnUse(row, currentSettings, (id) => instances.get(id)?.driver, named, pricing);
+      if (use === null) continue;
       builder.addTurn({
-        atMs: at,
-        account: resolve(at),
-        model:
-          selection === undefined
-            ? "unknown"
-            : (modelAliases.get(selection.model) ?? selection.model),
-        tokens: totals.totalTokens,
-        costUsd: totals.equivalentCostUsd,
+        atMs: use.at,
+        account: use.account,
+        model: use.model,
+        tokens: use.totals.totalTokens,
+        costUsd: use.totals.equivalentCostUsd,
         projectId: row.project ?? null,
         sessionKey: row.thread,
       });
+      if (use.at >= hourlySinceMs) addHour(ownHours, use);
     }
 
     // Claude sessions name their owner; learn which account each owner is.
@@ -680,6 +669,22 @@ export const make = Effect.gen(function* () {
       });
     }
 
+    // Hours past the turns this report read (a past range) are kept from the last write.
+    const turnsUntilMs = Date.parse(input.untilDay + "T00:00:00Z") + 2 * DAY_MS;
+    yield* deepSeekNativeIds(sql, currentSettings.providerInstances).pipe(
+      Effect.flatMap((recorded) =>
+        publisher.publish({
+          sessions: ownedSessions.keys(),
+          recordedSessions: recorded.flatMap(({ native }) => (native ? [native] : [])),
+          hours: [
+            ...ownHours.values(),
+            ...publisher.hours().filter((hour) => hour.hourStartMs >= turnsUntilMs),
+          ],
+        }),
+      ),
+      Effect.ignoreCause({ log: true }),
+    );
+
     const usedProjects = new Set(built.cells.flatMap((cell) => cell.projectId ?? []));
     const readAt = yield* DateTime.now;
     return {
@@ -696,6 +701,14 @@ export const make = Effect.gen(function* () {
       cells: built.cells,
       hourly: built.hourly,
       hourlySinceMs,
+      ...(built.otherAccounts.size === 0
+        ? {}
+        : {
+            otherAccounts: [...built.otherAccounts].map(([accountId, cells]) => {
+              const name = split?.others.get(accountId)?.name?.trim();
+              return { accountId, ...(name ? { name } : {}), cells };
+            }),
+          }),
     } satisfies UsageMachineReportResult;
   });
 
@@ -711,7 +724,9 @@ export const make = Effect.gen(function* () {
   } satisfies UsageMachineReport["Service"];
 });
 
-export const layer = Layer.effect(UsageMachineReport, make);
+export const layer = Layer.effect(UsageMachineReport, make).pipe(
+  Layer.provide(UsageAccountResolution.layer),
+);
 
 export const layerRpcHandlers = WsUsageMachineReportRpcGroup.middleware(RpcInstrumentation).toLayer(
   Effect.gen(function* () {

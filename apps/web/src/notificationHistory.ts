@@ -1,4 +1,6 @@
-const KEY = "specwithcode.notifications.events.v1";
+import { accountScopedName } from "./connection/accountNamespace";
+
+const KEY = accountScopedName("specwithcode.notifications.events.v1");
 const TTL = 7 * 24 * 60 * 60 * 1_000;
 const LIMIT = 2_000;
 const memory = new Map<string, number>();

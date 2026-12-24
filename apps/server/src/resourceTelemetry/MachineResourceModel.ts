@@ -12,6 +12,7 @@ import {
   MACHINE_RESOURCE_TOP_PROJECT_LIMIT,
   MachineResourcesSummaryFrame,
   type MachineProcessRow,
+  type MachineResourceAccountRow,
   type MachineResourceAction,
   type MachineResourceDisk,
   type MachineResourceOwner,
@@ -32,8 +33,10 @@ import {
 } from "@specweave-studio/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+import { type AccountListItem, MAIN_ACCOUNT_ID } from "@specweave-studio/shared/accountHomes";
 
 import type { PreviewRoot } from "../preview/PreviewProcessOwners.ts";
+import { accountBreakdown } from "./MachineResourceAccounts.ts";
 import { processDetailLabel } from "./ProcessLabels.ts";
 import {
   attributeProcesses,
@@ -120,9 +123,11 @@ const processKey = (row: Pick<MachineProcessRow, "pid" | "startTimeMs">) =>
 // ---------------------------------------------------------------------------
 // Inputs and the computed model
 
-/** One line of `ps -axo pid=,pcpu=,rss=,comm=`. */
+/** One line of `ps -axo pid=,uid=,user=,pcpu=,rss=,comm=`. */
 export interface NamedSystemProcess {
   readonly pid: number;
+  readonly uid: number;
+  readonly user: string;
   /** ps %CPU: 100 is one core. */
   readonly cpuPercent: number;
   readonly residentBytes: number;
@@ -137,6 +142,8 @@ export interface MachineResourcesContext extends AttributionContext {
   readonly namedSystem?: ReadonlyMap<number, NamedSystemProcess>;
   /** The last capacity reading of the disk that holds Persi's data. */
   readonly disk?: MachineResourceDisk;
+  /** The Persi accounts on this computer (2005), from the desktop app's list. */
+  readonly accounts?: ReadonlyArray<AccountListItem>;
 }
 
 export interface PreviewTabInfo {
@@ -157,6 +164,8 @@ export interface MachineResourcesModel {
   readonly owners: ReadonlyArray<MachineResourceOwner>;
   /** Every listed process, most CPU first, then most memory. */
   readonly processes: ReadonlyArray<MachineResourceProcess>;
+  /** CPU and memory by account on this computer; undefined with one account and no other user. */
+  readonly byAccount?: ReadonlyArray<MachineResourceAccountRow> | undefined;
   readonly hotOwnerId: string | undefined;
   /** Preview tabs behind each owner's preview actions. */
   readonly ownerTabs: ReadonlyMap<string, ReadonlyArray<PreviewTabInfo>>;
@@ -308,6 +317,9 @@ export function advanceMachineResources(
   const tracked = new Map<number, TrackedProcess>();
   const owners = new Map<string, OwnerAccumulator>();
   let detailRows: ReadonlyArray<MachineResourceProcess> | undefined;
+  let accountRows:
+    | { readonly rows: ReadonlyArray<MachineResourceAccountRow> | undefined }
+    | undefined;
   let readableMemoryBytes = 0;
 
   const ownerOf = (assignment: ProcessOwnerAssignment) => {
@@ -581,6 +593,7 @@ export function advanceMachineResources(
       ...base,
       kind,
       label: truncate(assignment.label, MACHINE_RESOURCES_LABEL_MAX),
+      ...(assignment.accountId === undefined ? {} : { accountId: assignment.accountId }),
       flags: [],
       actions: [],
     });
@@ -633,6 +646,7 @@ export function advanceMachineResources(
     byKind[owner.kind].memoryBytes += owner.memoryBytes;
   }
   const ownedCores = ownerList.reduce((sum, owner) => sum + owner.cpuCores, 0);
+  const cpuCoresBusy = Math.min(cpuCount, Math.max(hostBusyCores ?? 0, ownedCores));
 
   // Hot: above the share in every sample for the hold time.
   const hotSinceMs = new Map<string, number>();
@@ -660,7 +674,7 @@ export function advanceMachineResources(
       hasInterval,
       totals: {
         cpuCount: sample.host.cpuCount,
-        cpuCoresBusy: Math.min(cpuCount, Math.max(hostBusyCores ?? 0, ownedCores)),
+        cpuCoresBusy,
         memoryTotalBytes: sample.host.totalMemoryBytes,
         memoryUsedBytes,
         ...(context.disk === undefined ? {} : { disk: context.disk }),
@@ -669,6 +683,22 @@ export function advanceMachineResources(
       owners: ownerList,
       get processes() {
         return (detailRows ??= processDetails());
+      },
+      // Only full frames carry it.
+      get byAccount() {
+        accountRows ??= {
+          rows: accountBreakdown({
+            owners: ownerList,
+            totalCores: cpuCoresBusy,
+            totalMemoryBytes: memoryUsedBytes,
+            accountId: context.accountId ?? MAIN_ACCOUNT_ID,
+            accounts: context.accounts ?? [],
+            rows: sample.processes,
+            ...(context.namedSystem === undefined ? {} : { otherUsers: context.namedSystem }),
+            platform: context.platform,
+          }),
+        };
+        return accountRows.rows;
       },
       hotOwnerId,
       ownerTabs,
@@ -852,6 +882,9 @@ function snapshotFrame(reading: MachineResourcesReading): MachineResourcesFrame 
       topOwners: summary.topOwners,
       owners: reading.status === "ok" ? reading.model.owners : [],
       processes: reading.status === "ok" ? frameProcesses(reading.model.processes) : [],
+      ...(reading.status === "ok" && reading.model.byAccount !== undefined
+        ? { byAccount: reading.model.byAccount }
+        : {}),
     },
   };
 }
@@ -861,21 +894,25 @@ export const frameFor = (
   reading: MachineResourcesReading,
 ): MachineResourcesFrame => (detail === "full" ? snapshotFrame(reading) : summaryFrame(reading));
 
-/** Parses `ps -axo pid=,pcpu=,rss=,comm=` (rss in KiB). */
+/** Parses `ps -axo pid=,uid=,user=,pcpu=,rss=,comm=` (rss in KiB). */
 export function parsePsOutput(stdout: string): ReadonlyMap<number, NamedSystemProcess> {
   const result = new Map<number, NamedSystemProcess>();
   for (const line of stdout.split("\n")) {
-    const match = /^\s*(\d+)\s+([\d.]+)\s+(\d+)\s+(.*?)\s*$/.exec(line);
+    const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+([\d.]+)\s+(\d+)\s+(.*?)\s*$/.exec(line);
     if (match === null) continue;
     const pid = Number(match[1]);
-    const cpuPercent = Number(match[2]);
-    const residentKiB = Number(match[3]);
+    const uid = Number(match[2]);
+    const cpuPercent = Number(match[4]);
+    const residentKiB = Number(match[5]);
     if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isFinite(cpuPercent)) continue;
+    if (!Number.isSafeInteger(uid)) continue;
     result.set(pid, {
       pid,
+      uid,
+      user: match[3] ?? String(uid),
       cpuPercent,
       residentBytes: Number.isFinite(residentKiB) ? residentKiB * 1024 : 0,
-      command: match[4] ?? "",
+      command: match[6] ?? "",
     });
   }
   return result;

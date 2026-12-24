@@ -1355,3 +1355,68 @@ describe("away shortcut", () => {
     );
   });
 });
+
+describe("account switch shortcuts (2005)", () => {
+  const altGraph = (held: boolean) => (key: string) => key === "AltGraph" && held;
+
+  it("switches with mod+alt+1..5, also where Option changes the typed character", () => {
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "¡", code: "Digit1", metaKey: true, altKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel" },
+      ),
+      "account.switch.1",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({
+          key: "5",
+          code: "Digit5",
+          ctrlKey: true,
+          altKey: true,
+          getModifierState: altGraph(false),
+        }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "Win32" },
+      ),
+      "account.switch.5",
+    );
+    assert.isNull(
+      resolveShortcutCommand(
+        event({ key: "6", code: "Digit6", ctrlKey: true, altKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "Linux" },
+      ),
+    );
+  });
+
+  it("never fires from AltGr on Windows or Linux", () => {
+    for (const platform of ["Win32", "Linux x86_64"]) {
+      assert.isNull(
+        resolveShortcutCommand(
+          event({
+            key: "2",
+            code: "Digit2",
+            ctrlKey: true,
+            altKey: true,
+            getModifierState: altGraph(true),
+          }),
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform },
+        ),
+      );
+    }
+  });
+
+  it("leaves the existing mod+digit thread jumps alone", () => {
+    assert.notStrictEqual(
+      resolveShortcutCommand(
+        event({ key: "1", code: "Digit1", metaKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel" },
+      ),
+      "account.switch.1",
+    );
+  });
+});

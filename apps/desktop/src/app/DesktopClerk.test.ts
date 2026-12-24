@@ -547,6 +547,40 @@ it.effect("a second launch from an installed page's launcher leaves the main win
   );
 });
 
+it.effect("a sign-in coming back through a second launch is left to the window that waits", () => {
+  storageMock.mockReturnValue(storageAdapter);
+  createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+  const listeners = new Map<string, (...args: unknown[]) => void>();
+  const mainWindow = { id: 1 } as Electron.BrowserWindow;
+  const revealed: Electron.BrowserWindow[] = [];
+  const electronApp = {
+    on: (name: string, listener: (...args: unknown[]) => void) =>
+      Effect.sync(() => {
+        listeners.set(name, listener);
+      }),
+  } as unknown as ElectronApp.ElectronApp["Service"];
+  const electronWindow = {
+    currentMainOrFirst: Effect.succeedSome(mainWindow),
+    reveal: (window: Electron.BrowserWindow) => Effect.sync(() => void revealed.push(window)),
+  } as unknown as ElectronWindow.ElectronWindow["Service"];
+  return Effect.gen(function* () {
+    const clerk = yield* DesktopClerk.DesktopClerk;
+    yield* clerk.configure;
+    // Off macOS the callback is a launch argument; the OAuth transport may hand it to another
+    // account's window, so the main one must not come forward over it.
+    listeners.get("second-instance")!({}, ["specweave-studio", "studio-dev://app/?code=x"]);
+    assert.deepEqual(revealed, []);
+    listeners.get("second-instance")!({}, ["specweave-studio"]);
+    assert.deepEqual(revealed, [mainWindow]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(layerDesktopClerk()),
+    Effect.provideService(ElectronApp.ElectronApp, electronApp),
+    Effect.provideService(ElectronWindow.ElectronWindow, electronWindow),
+    Effect.provideService(DesktopWindow.DesktopWindow, desktopWindow),
+  );
+});
+
 it.effect.each(["startup", "open-url"] as const)(
   "receives web client sign-in through the desktop %s handler",
   (entry) =>

@@ -4,6 +4,10 @@
   "license": "MIT",
   "type": "module",
   "exports": {
+    "./accountHomes": {
+      "types": "./src/accountHomes.ts",
+      "import": "./src/accountHomes.ts"
+    },
     "./voiceVocabulary": {
       "types": "./src/voiceVocabulary.ts",
       "import": "./src/voiceVocabulary.ts"
@@ -776,6 +780,10 @@
     "./usageMachineShare": {
       "types": "./src/usageMachineShare.ts",
       "import": "./src/usageMachineShare.ts"
+    },
+    "./usageProviderAccounts": {
+      "types": "./src/usageProviderAccounts.ts",
+      "import": "./src/usageProviderAccounts.ts"
     },
     "./usageMachineShareView": {
       "types": "./src/usageMachineShareView.ts",

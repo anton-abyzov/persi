@@ -54,6 +54,7 @@ vi.mock("../../cloud/managedAuth", () => ({
   ManagedRelayAuthProvider: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("./clerkAppearance", () => ({ clerkAppearance: {}, desktopClerkAppearance: {} }));
+vi.mock("./AccountSignInFlows", () => ({ AccountSignInFlows: () => null }));
 
 import ElectronManagedAuthShell from "./ElectronManagedAuthShell";
 import {
