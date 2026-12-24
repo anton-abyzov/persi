@@ -360,6 +360,10 @@
       "types": "./src/providerFallback.ts",
       "import": "./src/providerFallback.ts"
     },
+    "./providerStatusPatch": {
+      "types": "./src/providerStatusPatch.ts",
+      "import": "./src/providerStatusPatch.ts"
+    },
     "./providerUsageReading": {
       "types": "./src/providerUsageReading.ts",
       "import": "./src/providerUsageReading.ts"
