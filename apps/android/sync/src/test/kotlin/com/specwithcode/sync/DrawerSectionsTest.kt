@@ -57,6 +57,46 @@ class DrawerSectionsTest {
         assertEquals(listOf("auto"), selected.automated.map { it.project.ref.projectId })
     }
 
+    @Test fun aMachineChipKeepsItsProjectsAndChatsAndSaysWhenThereAreNone() {
+        val now = Instant.parse("2026-12-07T15:00:00Z")
+        val studio = MachineSummary("m", "Studio", MachineStatus.Connected)
+        val laptop = MachineSummary("l", "Laptop", MachineStatus.Connected)
+        val desktop = MachineSummary("d", "Desktop", MachineStatus.Offline)
+        // "shared" is on Studio with a copy on Laptop: a Laptop chip keeps it.
+        val shared = project("shared").copy(members = listOf(ProjectMember(ProjectRef("m", "shared"), "Studio", machineOnline = true), ProjectMember(ProjectRef("l", "shared"), "Laptop", machineOnline = true)))
+        val state = AppState(
+            projects = listOf(project("solo"), shared, project("auto", automated = true)),
+            recentThreads = listOf(thread("on-studio", now), thread("on-laptop", now, environmentId = "l")),
+            machines = listOf(studio, laptop, desktop),
+            isLoading = false,
+        )
+        val all = DrawerSections.of(state, now = now, zone = zone)
+        assertEquals(listOf("solo", "shared"), all.projects.map { it.project.ref.projectId })
+        assertEquals(3, all.machines.size)
+        assertNull(all.noProjectsOn)
+
+        val onLaptop = DrawerSections.of(state, now = now, zone = zone, machine = "l")
+        assertEquals(listOf("shared"), onLaptop.projects.map { it.project.ref.projectId })
+        assertNull(onLaptop.automatedFold, "Studio's automated project is not on Laptop")
+        assertEquals(listOf("on-laptop"), onLaptop.recents.flatMap { it.threads }.map { it.ref.threadId })
+        assertTrue(onLaptop.machines.isEmpty(), "The machines section belongs to the whole list")
+
+        val onDesktop = DrawerSections.of(state, now = now, zone = zone, machine = "d")
+        assertEquals("No projects on Desktop", onDesktop.noProjectsOn)
+        assertTrue(onDesktop.projects.isEmpty())
+    }
+
+    @Test fun theMachineChipsShowWithTwoMachinesAndAGoneMachineCountsAsAll() {
+        val one = AppState(machines = listOf(MachineSummary("m", "Studio", MachineStatus.Connected)))
+        val two = AppState(machines = one.machines + MachineSummary("l", "Laptop", MachineStatus.Offline))
+        assertEquals(false, SidebarMachineFilter.showsChips(one))
+        assertEquals(true, SidebarMachineFilter.showsChips(two))
+        assertEquals("l", SidebarMachineFilter.active("l", two))
+        assertNull(SidebarMachineFilter.active("l", one), "One machine: no chips, so no filter")
+        assertNull(SidebarMachineFilter.active("gone", two))
+        assertNull(SidebarMachineFilter.active(null, two))
+    }
+
     @Test fun persiShowsOnlyWhenOnAndOffersSetUpOnlyWithEveryMachineIn() {
         val machines = listOf(MachineSummary("m", "Studio", MachineStatus.Connected), MachineSummary("n", "Laptop", MachineStatus.Offline))
         assertEquals(DrawerSections.Persi.Hidden, DrawerSections.of(AppState(machines = machines, isLoading = false)).persi)

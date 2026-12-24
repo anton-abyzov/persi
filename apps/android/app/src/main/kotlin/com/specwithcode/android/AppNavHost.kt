@@ -273,7 +273,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         val sidebarContent: @Composable () -> Unit = {
             com.specwithcode.android.ui.home.NavigationColumn(
                 root, state, threadCoordinator, besideCoordinator,
-                sidebar = { ProjectSidebar(state, sidebar, sidebarActions, host, selected = navPlace.current) },
+                sidebar = { ProjectSidebar(state, sidebar, sidebarActions, host, selected = navPlace.current, machineChips = true) },
                 coordinator = { target ->
                     val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts, coordinatorPicks = root.picks) }
                     ChatScreen(

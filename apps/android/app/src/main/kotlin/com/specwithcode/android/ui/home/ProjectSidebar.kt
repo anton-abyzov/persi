@@ -3,6 +3,7 @@ package com.specwithcode.android.ui.home
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,9 +80,11 @@ import com.specwithcode.android.ui.components.Banner
 import com.specwithcode.android.ui.components.PersiMark
 import com.specwithcode.android.ui.components.ProjectSummaryAvatar
 import com.specwithcode.android.ui.components.SectionLabel
+import com.specwithcode.android.ui.components.StatusDot
 import com.specwithcode.android.ui.components.Tone
 import com.specwithcode.android.ui.machines.MachineListRow
 import com.specwithcode.android.ui.machines.MachineSwatch
+import com.specwithcode.android.ui.machines.displayTone
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
@@ -94,6 +99,7 @@ import com.specwithcode.sync.PersiMarkTone
 import com.specwithcode.sync.ProjectKind
 import com.specwithcode.sync.ProjectRef
 import com.specwithcode.sync.ProjectSummary
+import com.specwithcode.sync.SidebarMachineFilter
 import com.specwithcode.sync.ThreadContentMatch
 import com.specwithcode.sync.aideRowSubtitle
 import com.specwithcode.sync.aideRowTitle
@@ -109,10 +115,13 @@ import kotlin.coroutines.cancellation.CancellationException
  * which projects are open, the folded sections and the search in progress.
  */
 @Stable
-class SidebarState(expanded: Map<String, Boolean> = emptyMap(), searching: Boolean = false, query: String = "", folds: DrawerFolds = DrawerFolds()) {
+class SidebarState(expanded: Map<String, Boolean> = emptyMap(), searching: Boolean = false, query: String = "", folds: DrawerFolds = DrawerFolds(), machine: String? = null) {
     private val open = mutableStateMapOf<String, Boolean>().apply { putAll(expanded) }
     var searching by mutableStateOf(searching)
     var query by mutableStateOf(query)
+
+    /** The wide list's machine chip; null is "All" ([SidebarMachineFilter]). */
+    var machine by mutableStateOf(machine)
 
     /** "Show all", the Automated and Archived folds and the Recents fold. */
     var folds by mutableStateOf(folds)
@@ -135,13 +144,13 @@ class SidebarState(expanded: Map<String, Boolean> = emptyMap(), searching: Boole
         val Saver = listSaver<SidebarState, Any>(
             save = {
                 val f = it.folds
-                listOf(HashMap(it.open), it.searching, it.query, listOf(f.allProjects, f.allRecents, f.automated, f.archived))
+                listOf(HashMap(it.open), it.searching, it.query, listOf(f.allProjects, f.allRecents, f.automated, f.archived), it.machine.orEmpty())
             },
             restore = {
                 @Suppress("UNCHECKED_CAST")
                 val f = it[3] as List<Boolean>
                 @Suppress("UNCHECKED_CAST")
-                SidebarState(it[0] as Map<String, Boolean>, it[1] as Boolean, it[2] as String, DrawerFolds(f[0], f[1], f[2], f[3]))
+                SidebarState(it[0] as Map<String, Boolean>, it[1] as Boolean, it[2] as String, DrawerFolds(f[0], f[1], f[2], f[3]), (it.getOrNull(4) as? String)?.ifEmpty { null })
             },
         )
     }
@@ -175,7 +184,16 @@ class SidebarActions(
  * [selected] is the chat on screen: the fold holding it opens by itself.
  */
 @Composable
-fun ProjectSidebar(state: AppState, sidebar: SidebarState, actions: SidebarActions, host: RowActionHost?, modifier: Modifier = Modifier, selected: ChatTarget? = null) {
+fun ProjectSidebar(
+    state: AppState,
+    sidebar: SidebarState,
+    actions: SidebarActions,
+    host: RowActionHost?,
+    modifier: Modifier = Modifier,
+    selected: ChatTarget? = null,
+    /** The wide list's machine chips under the header, as the iPhone's `SidebarView`; the phone's drawer has none. */
+    machineChips: Boolean = false,
+) {
     BackHandler(enabled = sidebar.searching) { sidebar.closeSearch() }
     Column(modifier.fillMaxSize()) {
         if (sidebar.searching) {
@@ -196,15 +214,17 @@ fun ProjectSidebar(state: AppState, sidebar: SidebarState, actions: SidebarActio
                     Icon(Icons.Filled.Search, contentDescription = "Search projects and threads")
                 }
             }
-            Box(Modifier.weight(1f)) { ProjectList(state, sidebar, actions, host, selected) }
+            val machine = if (machineChips) SidebarMachineFilter.active(sidebar.machine, state) else null
+            if (machineChips && SidebarMachineFilter.showsChips(state)) MachineChips(state, machine) { sidebar.machine = it }
+            Box(Modifier.weight(1f)) { ProjectList(state, sidebar, actions, host, selected, machine) }
             if (actions.onNewChat != null || actions.onSettings != null) BottomBar(state, actions)
         }
     }
 }
 
 @Composable
-private fun ProjectList(state: AppState, sidebar: SidebarState, actions: SidebarActions, host: RowActionHost?, selected: ChatTarget?) {
-    val sections = remember(state, sidebar.folds, selected) { DrawerSections.of(state, sidebar.folds, { it == selected }) }
+private fun ProjectList(state: AppState, sidebar: SidebarState, actions: SidebarActions, host: RowActionHost?, selected: ChatTarget?, machine: String?) {
+    val sections = remember(state, sidebar.folds, selected, machine) { DrawerSections.of(state, sidebar.folds, { it == selected }, machine = machine) }
     val overview = remember(state) { OverviewUi.from(state) }
     val counts = remember(overview) { (overview.pinned + overview.others + overview.automated).associateBy { it.project.ref } }
     LazyColumn(
@@ -213,6 +233,12 @@ private fun ProjectList(state: AppState, sidebar: SidebarState, actions: Sidebar
         contentPadding = PaddingValues(start = WeaveSpacing.s3, end = WeaveSpacing.s3, bottom = WeaveSpacing.s4),
     ) {
         persiSection(sections.persi, state, actions, host)
+        sections.noProjectsOn?.let { line ->
+            header("Projects")
+            item("noProjectsOn") {
+                Text(line, style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted, modifier = Modifier.padding(horizontal = WeaveSpacing.s2, vertical = WeaveSpacing.s2).testTag("sidebar.no-projects-on-machine"))
+            }
+        }
         if (sections.showsProjects) {
             header("Projects")
             fun rows(list: List<DrawerSections.ProjectRow>) = list.forEach { row ->
@@ -255,6 +281,44 @@ private fun ProjectList(state: AppState, sidebar: SidebarState, actions: Sidebar
                 // The status goes under the name: beside it, the narrow drawer cut one or the other.
                 MachineListRow(machine, machine.statusLabel(now), "drawer.machine.${machine.id}") { actions.onMachine.invoke(machine.id) }
             }
+        }
+    }
+}
+
+/**
+ * "All", then one chip per machine with its status, filtering the list to the projects with a
+ * copy on that machine and the chats there. They scroll sideways when they do not all fit, so no
+ * machine hides past the edge.
+ */
+@Composable
+private fun MachineChips(state: AppState, active: String?, onPick: (String?) -> Unit) {
+    val now = Instant.now()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = WeaveSpacing.s4, vertical = WeaveSpacing.s1)
+            .testTag("sidebar.machine-chips"),
+        horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s1),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FilterChip(
+            selected = active == null,
+            onClick = { onPick(null) },
+            label = { Text(SidebarMachineFilter.ALL) },
+            modifier = Modifier.heightIn(min = WeaveSize.minTap).testTag("sidebar.machine.all"),
+        )
+        for (machine in state.machines) {
+            FilterChip(
+                selected = active == machine.id,
+                onClick = { onPick(machine.id) },
+                label = { Text(machine.displayName, maxLines = 1) },
+                leadingIcon = { StatusDot(machine.displayTone()) },
+                modifier = Modifier
+                    .heightIn(min = WeaveSize.minTap)
+                    .semantics { contentDescription = "${machine.displayName}, ${machine.statusLabel(now)}" }
+                    .testTag("sidebar.machine.${machine.id}"),
+            )
         }
     }
 }

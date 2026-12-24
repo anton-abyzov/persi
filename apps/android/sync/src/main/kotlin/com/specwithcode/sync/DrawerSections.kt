@@ -79,6 +79,8 @@ data class DrawerSections(
     /** "Show all 12 chats" / "Show fewer chats"; null when every chat fits. */
     val recentsFold: Fold?,
     val machines: List<MachineSummary>,
+    /** "No projects on <machine>" when the wide list's machine chip leaves no project. */
+    val noProjectsOn: String? = null,
 ) {
     val showsProjects: Boolean get() = projects.isNotEmpty() || automatedFold != null || archivedFold != null
 
@@ -121,10 +123,20 @@ data class DrawerSections(
          * The drawer for [state]. [selected] tells whether a chat is the one on screen, so the
          * folded section holding it opens by itself.
          */
-        fun of(state: AppState, folds: DrawerFolds = DrawerFolds(), selected: (ChatTarget) -> Boolean = { false }, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): DrawerSections {
-            val projects = state.pinnedProjects + state.otherProjects
-            val automated = state.automatedProjects
-            val archived = state.archivedProjects
+        fun of(
+            state: AppState,
+            folds: DrawerFolds = DrawerFolds(),
+            selected: (ChatTarget) -> Boolean = { false },
+            now: Instant = Instant.now(),
+            zone: ZoneId = ZoneId.systemDefault(),
+            /** The wide list's machine chip ([SidebarMachineFilter.active]); null lists every machine. */
+            machine: String? = null,
+        ): DrawerSections {
+            // A machine chip keeps the projects with a copy on that machine and the chats there.
+            val projects = state.projectsOn(machine, state.pinnedProjects + state.otherProjects)
+            val automated = state.projectsOn(machine, state.automatedProjects)
+            val archived = state.projectsOn(machine, state.archivedProjects)
+            val recentThreads = if (machine == null) state.recentThreads else state.recentThreads.filter { it.ref.environmentId == machine }
             val shared = sharedTitles(projects + automated + archived)
             fun row(project: ProjectSummary): ProjectRow {
                 // With more than one machine, every row says which ones it is on; otherwise the
@@ -140,14 +152,14 @@ data class DrawerSections(
             val automatedOpen = folds.automated || automated.any { selected(ChatTarget.Project(it.ref)) }
             val archivedOpen = folds.archived || archived.any { selected(ChatTarget.Project(it.ref)) }
 
-            val grouped = RecentChatGroups.of(state.recentThreads, now, zone)
+            val grouped = RecentChatGroups.of(recentThreads, now, zone)
             val ordered = grouped.groups.flatMap { it.threads }
             val shownRecents = (if (folds.allRecents) ordered else ordered.take(RECENT_COUNT)).map { it.ref }.toSet()
             val recents = grouped.groups.mapNotNull { group ->
                 group.threads.filter { it.ref in shownRecents }.takeIf { it.isNotEmpty() }?.let { RecentChatGroups.Group(group.label, it) }
             }
-            val recentsFold = if (state.recentThreads.size > RECENT_COUNT) {
-                Fold(if (folds.allRecents) "Show fewer chats" else "Show all ${state.recentThreads.size} chats", folds.allRecents)
+            val recentsFold = if (recentThreads.size > RECENT_COUNT) {
+                Fold(if (folds.allRecents) "Show fewer chats" else "Show all ${recentThreads.size} chats", folds.allRecents)
             } else {
                 null
             }
@@ -163,7 +175,13 @@ data class DrawerSections(
                 recents = recents,
                 recentsDetail = if (state.machines.any { it.isStale }) "Updating" else null,
                 recentsFold = recentsFold,
-                machines = state.machines,
+                // The machines section belongs to the whole list, not to one machine's.
+                machines = if (machine == null) state.machines else emptyList(),
+                noProjectsOn = if (projects.isEmpty() && automated.isEmpty() && archived.isEmpty()) {
+                    machine?.let(state::machine)?.let { noProjectsOn(it.displayName) }
+                } else {
+                    null
+                },
             )
         }
 
@@ -182,6 +200,8 @@ data class DrawerSections(
             }
         }
 
+        fun noProjectsOn(machine: String): String = "No projects on $machine"
+
         /** Titles more than one project shares, lowercased: those rows name their machine. */
         fun sharedTitles(projects: List<ProjectSummary>): Set<String> =
             projects.groupingBy { it.title.lowercase() }.eachCount().filter { it.value > 1 }.keys
@@ -195,6 +215,29 @@ data class DrawerSections(
  */
 val AppState.allMachinesLoaded: Boolean
     get() = !isLoading && allShellsLoaded && machines.isNotEmpty() && machines.all { it.status.isOnline }
+
+/** The projects with a copy on [machine], or all of them for null (the iPhone's `projectsOn`). */
+fun AppState.projectsOn(machine: String?, projects: List<ProjectSummary>): List<ProjectSummary> {
+    if (machine == null) return projects
+    return projects.filter { project -> project.ref.environmentId == machine || project.members.any { it.ref.environmentId == machine } }
+}
+
+/**
+ * The wide list's machine chips, "All" then one per machine, as the iPhone's `SidebarView`: they
+ * show with more than one machine, and a picked machine that is gone counts as "All", so the
+ * list never narrows to nothing with no chip to undo it.
+ */
+object SidebarMachineFilter {
+    const val ALL = "All"
+
+    fun showsChips(state: AppState): Boolean = state.machines.size > 1
+
+    fun active(selected: String?, state: AppState): String? {
+        val machine = selected ?: return null
+        if (state.machines.size <= 1 || state.machine(machine) == null) return null
+        return machine
+    }
+}
 
 /**
  * The lines above and below a project's or Persi's threads, as the iPhone's
