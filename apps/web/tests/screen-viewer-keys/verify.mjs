@@ -225,6 +225,16 @@ for (const theme of ["light", "dark"]) {
     "the two open apps did not fit in the viewer",
   );
   await shortcuts.screenshot({ path: NodePath.join(output, `spaces-bar-${theme}.png`) });
+  const barBox = await shortcuts.boundingBox();
+  const keysBox = await spaces.locator("[data-screen-keys-menu]").boundingBox();
+  await spaces.screenshot({
+    clip: {
+      ...barBox,
+      width: keysBox.x + keysBox.width - barBox.x + 8,
+      height: keysBox.y + keysBox.height - barBox.y + 6,
+    },
+    path: NodePath.join(output, `spaces-shortcuts-${theme}.png`),
+  });
   // A single wheel burst that crosses the threshold on the second event sends one action.
   // Include the tail in the same dispatch turn, so a slow CI machine cannot split the burst.
   const gated = await spaces
