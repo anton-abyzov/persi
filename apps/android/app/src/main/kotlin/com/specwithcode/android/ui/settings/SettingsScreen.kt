@@ -108,7 +108,6 @@ fun SettingsScreen(
     onSampleData: (Boolean) -> Unit,
     onMachines: () -> Unit,
     onLicenses: () -> Unit,
-    onSignOut: () -> Unit,
     /** Opens one machine's page. */
     onOpenMachine: (String) -> Unit = {},
     /** The Machines card's last row: "Add a device or machine" with Persi, else "Pair a machine". */
@@ -121,7 +120,7 @@ fun SettingsScreen(
     phoneSection: @Composable () -> Unit = {},
 ) {
     val uriHandler = LocalUriHandler.current
-    var signingOut by remember { mutableStateOf(false) }
+    var leavingSample by remember { mutableStateOf(false) }
     Scaffold(
         containerColor = Weave.colors.canvas,
         topBar = {
@@ -251,7 +250,7 @@ fun SettingsScreen(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = WeaveSize.minTap)
-                            .clickable(role = Role.Button) { signingOut = true }
+                            .clickable(role = Role.Button) { leavingSample = true }
                             .padding(horizontal = WeaveSpacing.s4)
                             .testTag("settings.sampleData.leave"),
                         verticalAlignment = Alignment.CenterVertically,
@@ -262,17 +261,18 @@ fun SettingsScreen(
             }
         }
     }
-    if (signingOut) {
+    if (leavingSample) {
         AlertDialog(
-            onDismissRequest = { signingOut = false },
+            onDismissRequest = { leavingSample = false },
             title = { Text("Leave sample data?") },
-            text = { Text("You go back to the start, where you can sign in or pair a computer.") },
+            text = { Text("You go back to your own computers, or to the start to sign in or pair one.") },
             confirmButton = {
-                TextButton(onClick = { signingOut = false; onSignOut() }, modifier = Modifier.testTag("settings.sampleData.leave.confirm")) {
+                // Leaves sample data only: a Persi account stays signed in.
+                TextButton(onClick = { leavingSample = false; onSampleData(false) }, modifier = Modifier.testTag("settings.sampleData.leave.confirm")) {
                     Text("Leave", color = Weave.colors.fail)
                 }
             },
-            dismissButton = { TextButton(onClick = { signingOut = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { leavingSample = false }) { Text("Cancel") } },
         )
     }
 }

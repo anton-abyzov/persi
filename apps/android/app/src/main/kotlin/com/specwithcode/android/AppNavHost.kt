@@ -424,7 +424,6 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     onOpenMachine = { nav.navigate(MachineRoute(it)) },
                     onAddMachine = { nav.navigate(if (connectConfigured) AddDeviceRoute else PairRoute()) },
                     onLicenses = { nav.navigate(LicensesRoute) },
-                    onSignOut = app::signOut,
                     machineCards = {
                         MachineDefaultsCard(state.machines, model.engine)
                         val ruled = state.machines.filter { it.teamRules != null }
