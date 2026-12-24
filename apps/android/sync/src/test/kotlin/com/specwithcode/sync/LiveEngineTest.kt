@@ -265,7 +265,10 @@ class LiveEngineTest {
                             deviceState != null -> chunk(webSocket, id, "[$deviceState]")
                             else -> fail(webSocket, id, "Unknown method")
                         }
-                        "orchestration.dispatchCommand" -> exit(webSocket, id, """{"sequence":300}""")
+                        // A held dispatch never answers until its latch opens, as a slow machine's would.
+                        "orchestration.dispatchCommand" -> holdOn[tag]?.let { latch ->
+                            Thread { latch.await(); exit(webSocket, id, """{"sequence":300}""") }.start()
+                        } ?: exit(webSocket, id, """{"sequence":300}""")
                         // A GPT-Live session's downlink stays open until the machine pushes on it.
                         "voice.liveStream" -> liveStreams += this to id
                         "server.updateSettings" -> exit(webSocket, id, updatedSettings)
@@ -1454,6 +1457,34 @@ class LiveEngineTest {
         assertNull(model.cachedSession(kept.id))
         // A new visit starts from nothing.
         assertTrue(model.session(target).value.rows.isEmpty())
+        model.closeSession(session)
+    }
+
+    /**
+     * A send still out when its computer is removed fails afterwards; its cleanup must not draw
+     * the removed computer's transcript back into the chat the screen still holds.
+     */
+    @Test
+    fun aSendThatFailsAfterItsComputerIsRemovedLeavesTheChatForgotten() = runBlocking {
+        val (live, model) = start()
+        eventually { model.value.takeIf { it.recentThreads.isNotEmpty() } }
+        val target = ChatTarget.Thread(ThreadRef("env-1", "thr_1"))
+        val session = model.session(target)
+        model.openSession(session)
+        eventually { session.value.takeIf { it.isLoaded && it.rows.isNotEmpty() } }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        holdOn["orchestration.dispatchCommand"] = latch
+        val send = async(Dispatchers.IO) { runCatching { live.send("Ship it", target = target) } }
+        eventually { payloads("orchestration.dispatchCommand").firstOrNull { (it["type"] as? JsonPrimitive)?.content == "message.dispatch" } }
+        live.removeMachine("env-1")
+        eventually { session.value.takeIf { it.loadError == SyncError.UnknownMachine.message && it.rows.isEmpty() } }
+        assertTrue(withTimeout(10_000) { send.await() }.isFailure, "the send outlived its computer")
+        latch.countDown()
+        delay(200)
+        val after = session.value
+        assertTrue(after.rows.isEmpty(), "rows drawn back after removal: ${after.rows.map { it.id }}")
+        assertEquals("", after.title)
+        assertEquals(SyncError.UnknownMachine.message, after.loadError)
         model.closeSession(session)
     }
 

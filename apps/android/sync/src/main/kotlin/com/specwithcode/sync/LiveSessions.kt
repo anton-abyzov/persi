@@ -140,6 +140,12 @@ internal class SessionHub(private val engine: LiveEngine) {
                 is ChatTarget.Thread -> sync.projection?.thread?.projectId
             }
 
+        /**
+         * Its computer was removed. Work that still holds the controller (a send in flight, a page
+         * loading) draws nothing more into the forgotten chat.
+         */
+        var removed = false
+
         fun cancel() {
             job?.cancel()
             job = null
@@ -644,6 +650,7 @@ internal class SessionHub(private val engine: LiveEngine) {
         retained.keys.removeAll { it.environmentId == environmentId }
         for (controller in controllers.values.filter { it.environmentId == environmentId }) {
             controllers.remove(controller.target)
+            controller.removed = true
             controller.cancel()
             controller.pending.clear()
             controller.loadError = SyncError.UnknownMachine.message
@@ -670,6 +677,7 @@ internal class SessionHub(private val engine: LiveEngine) {
     }
 
     private fun render(controller: Controller) {
+        if (controller.removed) return
         val entry = engine.machines[controller.environmentId]
         val projection = controller.sync.projection
         if (projection != null) reconcilePending(controller)
@@ -958,7 +966,7 @@ internal class SessionHub(private val engine: LiveEngine) {
                     session.suggestion.finish(sendId, accepted = false)
                     session.update { it.copy(promptSuggestion = session.suggestion.visible, lastError = shown ?: it.lastError) }
                 }
-                (controllers[target] ?: controller)?.let {
+                (controllers[target] ?: controller?.takeUnless { it.removed })?.let {
                     it.pending.removeAll { p -> p.messageId == messageId }
                     if (shown != null) it.session.update { state -> state.copy(lastError = shown) }
                     render(it)

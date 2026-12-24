@@ -320,12 +320,17 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
             destination?.hasRoute<DeviceViewerRoute>() == true -> entry?.toRoute<DeviceViewerRoute>()?.machineId
             else -> null
         }
+        // Also a screen that was below Settings when its computer left (sign-out, account
+        // deletion, this phone removed): it closes when Back brings it to the top.
         val machineIds = state.machines.map { it.id }.toSet()
         var listedMachines by remember { mutableStateOf(machineIds) }
-        LaunchedEffect(machineIds) {
+        var removedMachines by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(emptyList<String>()) }
+        LaunchedEffect(machineIds, entry?.id) {
             val before = listedMachines
             listedMachines = machineIds
-            if (RemovedMachineScreens.leaves(machineData, before, machineIds)) nav.goHome()
+            val removed = RemovedMachineScreens.gone(removedMachines.toSet(), before, machineIds)
+            removedMachines = removed.toList()
+            if (RemovedMachineScreens.leaves(machineData, removed)) nav.goHome()
         }
         val banner: (@Composable () -> Unit)? = if (!showsApproval && !showsRequests) null else {
             {

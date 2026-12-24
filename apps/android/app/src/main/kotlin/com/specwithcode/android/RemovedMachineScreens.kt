@@ -14,4 +14,14 @@ object RemovedMachineScreens {
      */
     fun leaves(machineOnScreen: String?, before: Set<String>, now: Set<String>): Boolean =
         machineOnScreen != null && machineOnScreen in before && machineOnScreen !in now
+
+    /**
+     * The computers removed while the app runs: [removed] so far, plus any listed in [before]
+     * and gone from [now], minus any listed again. Account exits run from Settings, so a removed
+     * computer's screen can sit below the top; this set closes it when Back brings it up.
+     */
+    fun gone(removed: Set<String>, before: Set<String>, now: Set<String>): Set<String> = (removed + (before - now)) - now
+
+    /** Whether the screen showing [machineOnScreen] must close, its computer being in [removed]. */
+    fun leaves(machineOnScreen: String?, removed: Set<String>): Boolean = machineOnScreen != null && machineOnScreen in removed
 }
