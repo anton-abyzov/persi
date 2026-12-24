@@ -120,10 +120,20 @@ class AppViewModel(
             val changes = withContext(io) { connect.signedInChanges } ?: return@launch
             changes.drop(1).distinctUntilChanged().collect { signedIn ->
                 // Signed out here or elsewhere (this phone removed): unsent text goes with the account.
-                if (!signedIn) composerDrafts.clearAll()
+                if (!signedIn) forgetAccountDrafts()
                 if (!mutableSignIn.value.busy) refreshSignIn()
             }
         }
+    }
+
+    /**
+     * Unsent text can hold pasted secrets, so every way out of an account (Sign out, account
+     * deletion, a session that ended elsewhere) forgets all of it: every chat's composer and New
+     * thread's words, and a failing start can no longer put its words back.
+     */
+    private fun forgetAccountDrafts() {
+        newThreadDrafts.clear()
+        composerDrafts.clearAll()
     }
 
     private suspend fun readAccountLabel(signedIn: Boolean): String? =
@@ -165,7 +175,7 @@ class AppViewModel(
         mutableSignIn.update { it.copy(busy = true) }
         viewModelScope.launch {
             val result = connect.deleteAccount()
-            if (result.isSuccess) composerDrafts.clearAll()
+            if (result.isSuccess) forgetAccountDrafts()
             val signedIn = readSignedIn()
             mutableSignIn.update {
                 it.copy(busy = false, signedIn = signedIn, accountLabel = readAccountLabel(signedIn), displayName = readDisplayName(signedIn))
@@ -242,8 +252,7 @@ class AppViewModel(
 
     /** Signs out of Connect and leaves sample data, back to the welcome screen. */
     fun signOut() {
-        newThreadDrafts.clear()
-        composerDrafts.clearAll()
+        forgetAccountDrafts()
         viewModelScope.launch {
             connect.signOut()
             mutableSignIn.update { SignInState(signedIn = readSignedIn(), methods = it.methods, wasRemoved = it.wasRemoved) }
