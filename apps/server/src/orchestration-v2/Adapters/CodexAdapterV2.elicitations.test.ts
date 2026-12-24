@@ -224,7 +224,7 @@ const runTurn = (
     );
     const adapter = CodexAdapterV2.makeCodexAdapterV2({
       instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
-      settings: Schema.decodeSync(CodexSettings)({}),
+      settings: yield* Schema.decodeEffect(CodexSettings)({}),
       environment: {},
       clientFactory: {
         open: (openInput) =>
