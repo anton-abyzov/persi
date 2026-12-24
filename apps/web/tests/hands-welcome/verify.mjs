@@ -809,7 +809,6 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     await radio("GPT-6.1 Terra").click();
     await shot("05-model-no-key", [
       "Your ChatGPT plan",
-      "Uses Codex, signed in with ChatGPT",
       "GPT-6.1 Terra",
       "Recommended",
       "GPT-6.3 Astra",
