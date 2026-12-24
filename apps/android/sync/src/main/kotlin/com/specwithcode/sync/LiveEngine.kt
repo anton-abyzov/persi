@@ -80,6 +80,9 @@ class LiveEngine(
     internal val timing: LiveTiming = LiveTiming(),
 ) : AppEngine, LinkedProjectEngine {
     internal val scope = CoroutineScope(SupervisorJob() + engineDispatcher)
+
+    /** One lane for fleet cache writes, so they land in the order the engine made them. */
+    internal val fleetIo: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
     internal lateinit var model: AppModel
     internal val machines = LinkedHashMap<String, MachineEntry>()
     internal val sessions = SessionHub(this)

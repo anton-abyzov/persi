@@ -68,15 +68,17 @@ internal fun LiveEngine.rememberAide(entry: LiveEngine.MachineEntry) {
     val settings = entry.settings ?: return
     val id = entry.environmentId
     if (entry.cachedNicknames != settings.machineNicknames) {
-        entry.cachedNicknames = settings.machineNicknames
-        // Reads the names when it runs, so two quick changes never save the older.
-        fleetCache?.let { cache -> scope.launch(Dispatchers.IO) { cache.setNicknames(entry.cachedNicknames ?: emptyMap(), id) } }
+        val nicknames = settings.machineNicknames
+        entry.cachedNicknames = nicknames
+        // Values are read here on the engine lane; the one fleet lane writes them in this order,
+        // so two quick changes never save the older.
+        fleetCache?.let { cache -> scope.launch(fleetIo) { cache.setNicknames(nicknames, id) } }
     }
     val enabled = settings.aideEnabled
     if (entry.cachedAideEnabled == enabled) return
     entry.cachedAideEnabled = enabled
     val cache = fleetCache ?: return
-    scope.launch(Dispatchers.IO) { cache.setAideEnabled(enabled, id) }
+    scope.launch(fleetIo) { cache.setAideEnabled(enabled, id) }
 }
 
 /**
@@ -104,7 +106,7 @@ internal fun LiveEngine.markSeen(entry: LiveEngine.MachineEntry) {
     val cache = fleetCache ?: return
     val id = entry.environmentId
     val snapshot = entry.snapshot
-    scope.launch(Dispatchers.IO) {
+    scope.launch(fleetIo) {
         cache.setLastSeen(now, id)
         if (snapshot != null) cache.saveSnapshot(snapshot, id)
     }
@@ -140,13 +142,13 @@ internal suspend fun LiveEngine.dismissFromFleet(environmentId: String) {
     fleetHome -= environmentId
     fleetLinkedAt.remove(environmentId)
     val cache = fleetCache ?: return
-    runCatching { withContext(Dispatchers.IO) { cache.dismiss(environmentId) } }
+    runCatching { withContext(fleetIo) { cache.dismiss(environmentId) } }
 }
 
 /** Clears a removal's cached state, after a pairing by hand saved (which cleared the registry's mark). */
 internal suspend fun LiveEngine.undismiss(environmentId: String) {
     fleetRemoved -= environmentId
-    fleetCache?.let { cache -> runCatching { withContext(Dispatchers.IO) { cache.undismiss(environmentId) } } }
+    fleetCache?.let { cache -> runCatching { withContext(fleetIo) { cache.undismiss(environmentId) } } }
 }
 
 /** A new machine paired by hand lists its projects. */
