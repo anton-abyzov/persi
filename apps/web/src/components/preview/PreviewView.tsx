@@ -16,7 +16,12 @@ import {
   PREVIEW_ZOOM_LEVELS,
   type PreviewAdjustInput,
 } from "@specweave-studio/contracts";
+import {
+  previewStreamControlAction,
+  type PreviewStreamControl,
+} from "@specweave-studio/client-runtime/preview/server-browser-stream";
 import { normalizePreviewUrl } from "@specweave-studio/shared/preview";
+import { Maximize2, Minimize2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -44,6 +49,7 @@ import {
   usePreviewMiniPlayerStore,
 } from "~/previewMiniPlayerStore";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
+import { useRightPanelMaximizeStore } from "~/rightPanelMaximizeStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 
 import { previewBridge } from "./previewBridge";
@@ -66,6 +72,7 @@ import { PreviewUnreachable } from "./PreviewUnreachable";
 import { revealInFileExplorerLabel } from "./fileExplorerLabel";
 import { shouldShowPreviewEmptyState } from "./previewEmptyStateLogic";
 import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import { useRendersServerTabNatively } from "~/browser/previewRuntime";
 import { ServerBrowserSurface, type ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
@@ -187,8 +194,13 @@ export function PreviewView({
     observer.observe(element);
     return () => observer.disconnect();
   }, [serverToolbarShown]);
-  const [serverControlledTabId, setServerControlledTabId] = useState<string | null>(null);
-  const serverInputDisabled = isServerTab && serverControlledTabId !== runtimeTabId;
+  const [serverControl, setServerControl] = useState<{
+    readonly tabId: string;
+    readonly control: PreviewStreamControl;
+  } | null>(null);
+  const serverTabControl =
+    isServerTab && serverControl?.tabId === runtimeTabId ? serverControl.control : null;
+  const serverInputDisabled = isServerTab && serverTabControl?.controller !== "you";
   const [serverFrameTabId, setServerFrameTabId] = useState<string | null>(null);
   const desktopOverlay = tabId ? (previewState.desktopByTabId[tabId] ?? null) : null;
   const navStatus = snapshot?.navStatus ?? { _tag: "Idle" as const };
@@ -220,6 +232,7 @@ export function PreviewView({
   const navTitle = navStatus._tag === "Success" ? navStatus.title : null;
   const latestHistoryUrl = recentHistoryEntries[0]?.url;
   const threadKey = scopedThreadKey(threadRef);
+  const fullSize = useRightPanelMaximizeStore((state) => state.maximizedThreadKey === threadKey);
   useEffect(() => {
     if (!navUrl || !navTitle || !latestHistoryUrl) return;
     // Agent-driven pages only enrich an existing requested URL.
@@ -419,6 +432,7 @@ export function PreviewView({
       return;
     }
     usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource(tabId));
+    useRightPanelMaximizeStore.getState().restoreBrowserFullSize(scopedThreadKey(threadRef));
     useRightPanelStore.getState().close(threadRef);
   }, [miniPlayerTabId, tabId, threadRef]);
 
@@ -944,6 +958,22 @@ export function PreviewView({
             </Tooltip>
           ) : null
         }
+        controlActions={
+          isServerTab ? (
+            <ServerTabControls
+              control={serverTabControl}
+              fullSize={fullSize}
+              onTakeOver={(touch) => serverSurfaceRef.current?.takeControl({ touch })}
+              onHandBack={() => {
+                serverSurfaceRef.current?.releaseControl();
+                useRightPanelMaximizeStore.getState().restoreBrowserFullSize(threadKey);
+              }}
+              onToggleFullSize={() =>
+                useRightPanelMaximizeStore.getState().toggleBrowserFullSize(threadKey)
+              }
+            />
+          ) : null
+        }
         trailingActions={
           moreMenuActions ? (
             <PreviewMoreMenu
@@ -1001,8 +1031,10 @@ export function PreviewView({
                 tabId={snapshot.tabId}
                 visible={visible}
                 onFirstFrame={() => setServerFrameTabId(runtimeTabId)}
+                // The address row holds Take over, above anything floating over the page.
+                controlButton={false}
                 onControl={(control) =>
-                  setServerControlledTabId(control?.controller === "you" ? runtimeTabId : null)
+                  setServerControl(control ? { tabId: runtimeTabId, control } : null)
                 }
                 // Stays connected under the empty state so a URL picked there reaches the page.
                 className={cn(
@@ -1064,5 +1096,67 @@ export function PreviewView({
         ) : null}
       </div>
     </div>
+  );
+}
+
+/** Address-row controls of a streamed tab: who drives it, and the full-size view. */
+function ServerTabControls(props: {
+  readonly control: PreviewStreamControl | null;
+  readonly fullSize: boolean;
+  readonly onTakeOver: (touch: boolean) => void;
+  readonly onHandBack: () => void;
+  readonly onToggleFullSize: () => void;
+}) {
+  const { control, fullSize } = props;
+  const pointerTypeRef = useRef<string | null>(null);
+  const action = control?.canOperate ? previewStreamControlAction(control) : null;
+  const fullSizeLabel = fullSize ? "Restore size" : "Full size";
+  return (
+    <>
+      {control && action ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="outline"
+                size="xs"
+                type="button"
+                className="shrink-0"
+                disabled={control.controller === "another-viewer"}
+                onPointerDown={(event) => {
+                  pointerTypeRef.current = event.pointerType;
+                }}
+                onClick={() => {
+                  const touch = pointerTypeRef.current === "touch";
+                  pointerTypeRef.current = null;
+                  if (control.controller === "you") props.onHandBack();
+                  else props.onTakeOver(touch);
+                }}
+              />
+            }
+          >
+            {action.label}
+          </TooltipTrigger>
+          <TooltipPopup>{action.hint}</TooltipPopup>
+        </Tooltip>
+      ) : null}
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant={fullSize ? "secondary" : "ghost"}
+              size="icon-xs"
+              type="button"
+              aria-label={fullSizeLabel}
+              aria-pressed={fullSize ? "true" : "false"}
+              onClick={props.onToggleFullSize}
+            />
+          }
+        >
+          {fullSize ? <Minimize2 /> : <Maximize2 />}
+        </TooltipTrigger>
+        <TooltipPopup>{fullSizeLabel}</TooltipPopup>
+      </Tooltip>
+    </>
   );
 }

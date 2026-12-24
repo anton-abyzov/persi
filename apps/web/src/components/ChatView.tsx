@@ -820,6 +820,7 @@ import {
 } from "../lib/attachmentUploadQueue";
 import { sanitizeThreadErrorMessage } from "~/rpc/transportError";
 import { RightPanelSheet } from "./RightPanelSheet";
+import { useRightPanelMaximizeStore } from "../rightPanelMaximizeStore";
 import { previewEnvironment } from "../state/preview";
 import { clampFileAttachmentUploadBytes } from "@specweave-studio/client-runtime/state/attachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -2425,8 +2426,11 @@ function useChatViewState(props: ChatViewProps) {
   const isRevertingCheckpoint = useComposerDraftStore((store) =>
     store.rewindingThreadKeys.has(routeThreadKey),
   );
-  const [maximizedRightPanelThreadKey, setMaximizedRightPanelThreadKey] = useState<string | null>(
-    null,
+  const maximizedRightPanelThreadKey = useRightPanelMaximizeStore(
+    (state) => state.maximizedThreadKey,
+  );
+  const setMaximizedRightPanelThreadKey = useRightPanelMaximizeStore(
+    (state) => state.setMaximizedThreadKey,
   );
   const userInputResponsesInFlight = useRef(new Set<string>());
   const [respondingRequestIds, setRespondingRequestIds] = useState<RuntimeRequestId[]>([]);
@@ -3079,6 +3083,12 @@ function useChatViewState(props: ChatViewProps) {
   const canMaximizeRightPanel = rightPanelOpen && !shouldUsePlanSidebarSheet;
   const rightPanelMaximized =
     canMaximizeRightPanel && maximizedRightPanelThreadKey === routeThreadKey;
+  // The sheet has no Maximize control; a browser tab's Full size button fills it.
+  const rightPanelSheetMaximized =
+    rightPanelOpen &&
+    shouldUsePlanSidebarSheet &&
+    renderedRightPanelSurface?.kind === "preview" &&
+    maximizedRightPanelThreadKey === routeThreadKey;
   useFileReaderLayoutReport(
     inViewerOverlay ? null : activeThreadTarget,
     workspaceLayoutWidth,
@@ -5690,6 +5700,7 @@ function useChatViewState(props: ChatViewProps) {
     rightPanelControlsAtRoot,
     rightPanelControlsInPanel,
     rightPanelMaximized,
+    rightPanelSheetMaximized,
     rightPanelOpen,
     rightPanelPresent,
     rightPanelState,
@@ -7575,10 +7586,18 @@ function useChatViewActions(
           .getState()
           .open(activeThreadTarget, { kind: "device", ...activeRightPanelSurface.target });
       }
-      setMaximizedRightPanelThreadKey(null);
+      // Another pane's thread may be the maximized one.
+      setMaximizedRightPanelThreadKey((threadKey) =>
+        threadKey === routeThreadKey ? null : threadKey,
+      );
       useRightPanelStore.getState().close(activeThreadTarget);
     }
-  }, [activeRightPanelSurface, activeThreadTarget, setMaximizedRightPanelThreadKey]);
+  }, [
+    activeRightPanelSurface,
+    activeThreadTarget,
+    routeThreadKey,
+    setMaximizedRightPanelThreadKey,
+  ]);
   const togglePreviewPanel = useCallback(() => {
     if (!activeThreadTarget || !browserAvailable) return;
     if (previewPanelOpen) {
@@ -10439,6 +10458,7 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelControlsAtRoot,
     rightPanelControlsInPanel,
     rightPanelMaximized,
+    rightPanelSheetMaximized,
     rightPanelOpen,
     rightPanelPresent,
     routeKind,
@@ -17452,6 +17472,7 @@ export default function ChatView(props: ChatViewProps) {
         <RightPanelSheet
           animationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
           open={rightPanelOpen}
+          maximized={rightPanelSheetMaximized}
           onClose={closePreviewPanel}
         >
           <RightPanelTabs
