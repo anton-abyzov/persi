@@ -125,6 +125,11 @@ fun RootEffects(
     val shownSession = (place.current as? ChatTarget.Aide)?.let { model.cachedSession(it) }
     val shown by (shownSession?.state ?: flowOf(null)).collectAsStateWithLifecycle(null)
     val sending = shown?.rows?.count { (it.kind as? TranscriptRow.Kind.User)?.state == UserMessageState.Sending } ?: 0
+    // The seat pinned beside an open thread is not on top, but a reply running there holds it:
+    // watch its chat too, so a reply starting or ending there settles again.
+    val besideSession = router.chosenBeside?.let { model.cachedSession(ChatTarget.Aide(it)) }
+    val besideChat by (besideSession?.state ?: flowOf(null)).collectAsStateWithLifecycle(null)
+    val besideBusy = besideChat?.let { it.isRunning || it.queuedCount > 0 } == true
     // A send holds the seat a little after it went out, so its reply can start.
     var settling by remember { mutableStateOf(false) }
     var lastSending by remember { mutableIntStateOf(0) }
@@ -157,7 +162,7 @@ fun RootEffects(
     // went offline still moves to the seat that answers.
     val held = router.returnIsHeld(place.current, state, ::holds)
     val toasts = rememberCoroutineScope()
-    LaunchedEffect(active, state.aideSeats, state.aideSeatPicks, state.isLoading, place.current, held) {
+    LaunchedEffect(active, state.aideSeats, state.aideSeatPicks, state.isLoading, place.current, held, besideBusy) {
         val settle = router.settleInFront(active, place.current, place.current is ChatTarget.Thread, state, ::holds) ?: return@LaunchedEffect
         val root = settle.root ?: return@LaunchedEffect
         // Not the person's navigation: the chat changes seats in place.
