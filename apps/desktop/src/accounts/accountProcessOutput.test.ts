@@ -440,6 +440,28 @@ describe("an account process's error output", () => {
     }
   });
 
+  it.each([
+    ['password="'.padEnd(63, "a") + "\\", '"x\nprivate_marker99\nend"\nlast\n'],
+    ['password="'.padEnd(64, "a") + "\n", 'one\nprivate_marker99\nend"\nlast\n'],
+    ["loading\u001b[2K\u001b[1GBearer\n", "private_marker99\nlast\n"],
+  ])("preserves quoting and scheme context across discarded output (%#)", (first, second) => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account.stderr.log");
+    const stream = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { pendingBytes: 64 },
+    }).started(1);
+    stream.write(first);
+    stream.write(second);
+    stream.close();
+    for (const written of [NodeFS.readFileSync(filePath, "utf8"), stream.tail()]) {
+      expect(written).not.toContain("private_marker99");
+      expect(written).toContain("last");
+    }
+  });
+
   it("protects fields outside the shared redactor's space and length limits", () => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
     dirs.push(dir);

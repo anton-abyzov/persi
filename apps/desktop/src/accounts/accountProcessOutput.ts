@@ -42,12 +42,14 @@ const VALUE_HIDDEN = "[line after a field name hidden]";
 // value is on another line.
 const SENSITIVE =
   /token|secret|password|passwd|api[_-]?key|credential|authorization|cookie|session/iu;
-const SCHEME_END = /\b(?:bearer|basic|token)$/iu;
+// A redraw can leave the scheme touching the previous word after control removal.
+const SCHEME_END = /(?:bearer|basic|token)$/iu;
 
 /** What one stream's lines so far mean for the next one. */
 interface RedactState {
   afterFieldName: boolean;
   quote: '"' | "'" | null;
+  escaped: boolean;
 }
 
 // The shared redactor unescapes quotes before matching values. An escaped delimiter
@@ -56,9 +58,11 @@ function ambiguousQuotes(line: string, state: RedactState): boolean {
   let hide = state.quote !== null;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
-    if (c === "\\") {
-      i++;
-      if (line[i] === '"' || line[i] === "'") hide = true;
+    if (state.escaped) {
+      state.escaped = false;
+      if (c === '"' || c === "'") hide = true;
+    } else if (c === "\\") {
+      state.escaped = true;
     } else if (state.quote !== null) {
       if (c === state.quote) state.quote = null;
     } else if (c === '"' || (c === "'" && (i === 0 || !/\w/u.test(line[i - 1] ?? "")))) {
@@ -105,6 +109,7 @@ const redact = (input: string, homeDir: string | null, state: RedactState): stri
         SCHEME_END.test(trimmed);
     }
     const ambiguous = ambiguousQuotes(line, state);
+    state.escaped = false;
     if (line.length >= REDACT_CHUNK) {
       out += `[line of ${line.length} characters hidden]\n`;
       continue;
@@ -184,7 +189,7 @@ export function makeAccountProcessOutput(input: {
     let recent = "";
     let timer: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
-    const redactState: RedactState = { afterFieldName: false, quote: null };
+    const redactState: RedactState = { afterFieldName: false, quote: null, escaped: false };
     // The rest of a line whose start was written as a cut fragment or dropped: it is hidden
     // up to its newline, because redacting it apart from its start could miss a token.
     // A non-null suffix means we are discarding the rest of a line. Keep just enough
@@ -216,6 +221,7 @@ export function makeAccountProcessOutput(input: {
         // A flush on an open stream does not end the discarded line.
         if (lineEnd !== -1) {
           redactState.afterFieldName ||= /[:=]$/u.test(cutSuffix) || SCHEME_END.test(cutSuffix);
+          redactState.escaped = false;
           cutSuffix = null;
         }
         raw = lineEnd === -1 ? "" : raw.slice(lineEnd + 1);
@@ -257,8 +263,9 @@ export function makeAccountProcessOutput(input: {
         if (pendingBytes + text.length > limits.pendingBytes) flush("cut");
         if (text.length > limits.pendingBytes) {
           dropped += text.length;
-          // A lost chunk may end in a field name, a separator, or a partial line.
-          // Do not let its first continuation consume the pending value as well.
+          // A dropped chunk can open or close a multi-line quoted value. Track the
+          // delimiters without retaining the chunk or passing it to the redactor.
+          ambiguousQuotes(text, redactState);
           redactState.afterFieldName = true;
           cutSuffix = text.endsWith("\n") ? null : "";
         } else {
