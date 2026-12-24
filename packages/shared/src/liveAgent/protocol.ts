@@ -5137,16 +5137,21 @@ export interface LiveAgentHandoffRequest {
   readonly session: string;
   readonly requestId: string;
   readonly text: string;
+  /** The assistant's question these words answer (`LiveAgentHandoffStatus.ask`). */
+  readonly ask?: string;
 }
+
+const askId = (value: unknown) => label(value, 300) && value.trim() !== "";
 
 export function parseHandoffRequest(value: unknown): LiveAgentHandoffRequest | null {
   return isRecord(value) &&
-    keys(value, ["session", "requestId", "text"]) &&
+    keys(value, ["session", "requestId", "text"], ["ask"]) &&
     typeof value.session === "string" &&
     SESSION_ID.test(value.session) &&
     typeof value.requestId === "string" &&
     REQUEST_ID.test(value.requestId) &&
-    prose(value.text, LIVE_AGENT_MAX_HANDOFF_TEXT)
+    prose(value.text, LIVE_AGENT_MAX_HANDOFF_TEXT) &&
+    optional(value.ask, askId)
     ? (value as unknown as LiveAgentHandoffRequest)
     : null;
 }
@@ -5174,16 +5179,21 @@ export function parseHandoffQuery(
     : null;
 }
 
-/** The POST answer and the GET answer. `answer` comes only with `done`; it is never a command. */
+/**
+ * The POST answer and the GET answer. `answer` comes only with `done`; it is never a command.
+ * `ask` comes only with `needs-you`, for a plain question the person may answer from the bar. An
+ * approval, a form or a card only the person may answer in the chat has no `ask`.
+ */
 export interface LiveAgentHandoffStatus {
   readonly state: HandoffState;
   readonly answer?: string;
+  readonly ask?: { readonly id: string; readonly text: string };
 }
 
 export function parseHandoffStatus(value: unknown): LiveAgentHandoffStatus | null {
   if (
     !isRecord(value) ||
-    !keys(value, ["state"], ["answer"]) ||
+    !keys(value, ["state"], ["answer", "ask"]) ||
     !oneOf(HANDOFF_STATES, value.state)
   )
     return null;
@@ -5192,6 +5202,16 @@ export function parseHandoffStatus(value: unknown): LiveAgentHandoffStatus | nul
     (value.state !== "done" ||
       !label(value.answer, LIVE_AGENT_MAX_HANDOFF_ANSWER) ||
       value.answer.trim() === "")
+  )
+    return null;
+  if (
+    value.ask !== undefined &&
+    (value.state !== "needs-you" ||
+      !isRecord(value.ask) ||
+      !keys(value.ask, ["id", "text"]) ||
+      !askId(value.ask.id) ||
+      !label(value.ask.text, LIVE_AGENT_MAX_HANDOFF_ANSWER) ||
+      value.ask.text.trim() === "")
   )
     return null;
   return value as unknown as LiveAgentHandoffStatus;
