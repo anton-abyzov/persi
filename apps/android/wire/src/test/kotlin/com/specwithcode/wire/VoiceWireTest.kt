@@ -205,6 +205,17 @@ class VoiceWireTest {
         assertFailsWith<IllegalArgumentException> { decodeJSON<LiveDownlink>("{}") }
     }
 
+    @Test fun extraKeysAndUnitPayloadsDecodeAsOnIPhone() {
+        assertEquals(LiveDownlink.Heard("hi"), decodeJSON<LiveDownlink>("""{"heard":{"text":"hi"},"seq":1}"""))
+        assertEquals(LiveDownlink.SpeechStarted, decodeJSON<LiveDownlink>("""{"speechStarted":null}"""))
+        assertEquals(LiveDownlink.Interrupted, decodeJSON<LiveDownlink>("""{"interrupted":true}"""))
+        assertEquals(LiveUplink.Close, decodeJSON<LiveUplink>("""{"close":null,"sentAt":"now"}"""))
+        // PCM must be padded base64, as on iPhone and the server.
+        assertFailsWith<IllegalArgumentException> { decodeJSON<LiveDownlink>("""{"audio":{"pcm":"AA"}}""") }
+        // A case with fields still needs them.
+        assertFailsWith<IllegalArgumentException> { decodeJSON<LiveDownlink>("""{"heard":null}""") }
+    }
+
     @Test fun turnIdsKeepTheServerShape() {
         assertTrue(LiveSessionRequest.isValidTurnId("turn-7f3a2c10"))
         assertFalse(LiveSessionRequest.isValidTurnId("short"))

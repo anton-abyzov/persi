@@ -22,7 +22,7 @@ import java.util.logging.Level
  * a temporary file and moved into place. Thread-safe; calls do file I/O, so keep them off the
  * main thread.
  */
-class FleetCache(val directory: File) {
+open class FleetCache(val directory: File) {
     data class Cached(
         val snapshot: ShellSnapshot?,
         val lastSeenAt: Instant?,
@@ -76,7 +76,7 @@ class FleetCache(val directory: File) {
 
     // Dismissed machines
 
-    fun dismissed(): Set<String> = synchronized(lock) { load().dismissed }
+    open fun dismissed(): Set<String> = synchronized(lock) { load().dismissed }
 
     /** Forgets everything about a machine the person removed, and keeps it from coming back. */
     fun dismiss(environmentId: String) = synchronized(lock) {
@@ -108,7 +108,8 @@ class FleetCache(val directory: File) {
     fun lastSeen(): Map<String, Instant> = synchronized(lock) { load().lastSeen.mapValues { Instant.ofEpochMilli(it.value) } }
 
     fun setLastSeen(date: Instant, environmentId: String) = synchronized(lock) {
-        change { it.copy(lastSeen = it.lastSeen + (environmentId to date.toEpochMilli())) }
+        // A write queued before a removal keeps nothing of the removed machine.
+        change { if (environmentId in it.dismissed) it else it.copy(lastSeen = it.lastSeen + (environmentId to date.toEpochMilli())) }
     }
 
     fun saveSnapshot(snapshot: ShellSnapshot, environmentId: String) = synchronized(lock) {
@@ -122,11 +123,11 @@ class FleetCache(val directory: File) {
     }
 
     fun setAideEnabled(enabled: Boolean, environmentId: String) = synchronized(lock) {
-        change { it.copy(aide = it.aide + (environmentId to enabled)) }
+        change { if (environmentId in it.dismissed) it else it.copy(aide = it.aide + (environmentId to enabled)) }
     }
 
     fun setNicknames(nicknames: Map<String, MachineNicknameEntry>, environmentId: String) = synchronized(lock) {
-        change { it.copy(nicknames = it.nicknames + (environmentId to nicknames)) }
+        change { if (environmentId in it.dismissed) it else it.copy(nicknames = it.nicknames + (environmentId to nicknames)) }
     }
 
     fun labels(): Map<String, String> = synchronized(lock) { load().labels }

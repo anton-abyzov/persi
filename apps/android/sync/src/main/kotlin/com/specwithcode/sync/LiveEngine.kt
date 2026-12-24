@@ -80,6 +80,9 @@ class LiveEngine(
     internal val timing: LiveTiming = LiveTiming(),
 ) : AppEngine, LinkedProjectEngine {
     internal val scope = CoroutineScope(SupervisorJob() + engineDispatcher)
+
+    /** One lane for fleet cache writes, so they land in the order the engine made them. */
+    internal val fleetIo: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
     internal lateinit var model: AppModel
     internal val machines = LinkedHashMap<String, MachineEntry>()
     internal val sessions = SessionHub(this)
@@ -176,6 +179,9 @@ class LiveEngine(
         /** [settings] came over the current socket. */
         var settingsLive = false
 
+        /** Bumped each time settings are adopted, so a call answered with older ones is dropped. */
+        var settingsGeneration = 0
+
         /**
          * Until then the machine, not connected yet, reads "Connecting" while its first attempt
          * runs. Cleared once it connects or an attempt fails. By [LiveTiming.now].
@@ -238,6 +244,28 @@ class LiveEngine(
         }
 
         fun project(id: String): ProjectShell? = snapshot?.projects?.firstOrNull { it.id == id }
+
+        /** Project settings a save confirmed, by project, kept until the shell's own revision catches up. */
+        val confirmedSettings = mutableMapOf<String, com.specwithcode.wire.ProjectWorkspaceSettings>()
+
+        /**
+         * Keeps an acknowledged edit visible through unrelated shell updates, as on iPhone. The
+         * stream takes over once its revision catches up or the project is gone.
+         */
+        fun reconcileConfirmedSettings() {
+            val current = snapshot ?: return
+            if (confirmedSettings.isEmpty()) return
+            var projects = current.projects
+            for ((id, settings) in confirmedSettings.toMap()) {
+                val index = projects.indexOfFirst { it.id == id && it.deletedAt == null }
+                if (index < 0 || (projects[index].workspaceSettings?.revision ?: -1) >= settings.revision) {
+                    confirmedSettings.remove(id)
+                    continue
+                }
+                projects = projects.toMutableList().also { it[index] = it[index].copy(workspaceSettings = settings) }
+            }
+            if (projects !== current.projects) snapshot = current.copy(projects = projects)
+        }
         fun thread(id: String): ThreadShell? = snapshot?.threads?.firstOrNull { it.id == id }
 
         fun startWatching() {
@@ -274,9 +302,12 @@ class LiveEngine(
                         try {
                             var first = true
                             // A resync restarts the shell stream from its sequence on the same socket.
+                            // Only the socket's first subscription takes the HTTP snapshot; the
+                            // stream never returns on its own, so the flag flips before it runs.
                             shellRestart.collectLatest {
-                                followShell(this@MachineEntry, socket, seed = first)
+                                val seed = first
                                 first = false
+                                followShell(this@MachineEntry, socket, seed = seed)
                             }
                         } finally {
                             settings.cancel()
@@ -310,7 +341,15 @@ class LiveEngine(
                 syncLog.log(Level.WARNING, "Could not read paired machines: ${it.message}")
                 emptyList()
             }
-            for (record in records) addMachine(record)
+            // Names and colours saved on the phone are read before any machine connects: its first
+            // answer builds on them, as on iPhone. Nothing suspends between adding and seeding.
+            val savedNicknames = fleetCache?.let { cache ->
+                runCatching { withContext(Dispatchers.IO) { records.associate { it.environmentId to cache.cached(it.environmentId).nicknames } } }.getOrNull()
+            } ?: emptyMap()
+            for (record in records) {
+                addMachine(record)
+                machines[record.environmentId]?.let { entry -> if (entry.cachedNicknames == null) entry.cachedNicknames = savedNicknames[record.environmentId] }
+            }
             // However long a machine takes, the list stops saying it is loading after this.
             launch {
                 delay(timing.loadingTimeoutMillis)
@@ -579,25 +618,25 @@ class LiveEngine(
     override suspend fun saveMachineSettings(settings: MachineSettings, machineId: String) {
         val entry = withContext(engineDispatcher) { machines[machineId] } ?: throw SyncError.UnknownMachine
         if (!withContext(engineDispatcher) { canOperate(entry) }) throw SyncError.SendBlocked(READ_ONLY_REASON)
-        val current = withContext(engineDispatcher) { entry.settings }
-        val model = settings.defaultModel?.let { slug ->
-            val instance = current?.defaultModelSelection?.instanceId?.takeIf { current.defaultModelSelection?.model == slug }
-                ?: entry.config?.providers?.firstOrNull { p -> p.models.any { it.slug == slug } }?.instanceId
-                ?: throw SyncError.SendBlocked("That model is not available on ${entry.label}.")
-            ModelSelection(instance, slug)
+        val model = withContext(engineDispatcher) {
+            val current = entry.settings
+            settings.defaultModel?.let { slug ->
+                val instance = current?.defaultModelSelection?.instanceId?.takeIf { current.defaultModelSelection?.model == slug }
+                    ?: entry.config?.providers?.firstOrNull { p -> p.models.any { it.slug == slug } }?.instanceId
+                    ?: throw SyncError.SendBlocked("That model is not available on ${entry.label}.")
+                ModelSelection(instance, slug)
+            }
         }
         val patch = ServerSettingsPatch(
             defaultRuntimeMode = settings.defaultRuntimeMode?.let { RuntimeMode(it.rawValue) },
             defaultModelSelection = if (settings.defaultModel == null) null else Nullable.of(model),
         )
         if (patch.isEmpty) return
+        val generation = withContext(engineDispatcher) { entry.settingsGeneration }
         val updated = sessions.withRetry(machineId) { socket ->
             socket.call(RpcMethod.ServerUpdateSettings, UpdateServerSettingsInput(patch), UpdateServerSettingsInput.serializer(), ServerSettings.serializer())
         }
-        withContext(engineDispatcher) {
-            entry.config = entry.config?.copy(settings = updated)
-            publish()
-        }
+        withContext(engineDispatcher) { settingsChanged(entry, updated, generation) }
     }
 
     override suspend fun setReplyStyle(style: ReplyStyle, project: ProjectRef) {
@@ -610,13 +649,26 @@ class LiveEngine(
                 project.projectId to ProjectSettingsOverrideChange(set = ProjectSettingsOverrides(responseStyle = style.rawValue)),
             ),
         )
+        val generation = withContext(engineDispatcher) { entry.settingsGeneration }
         val updated = sessions.withRetry(project.environmentId) { socket ->
             socket.call(RpcMethod.ServerUpdateSettings, UpdateServerSettingsInput(patch), UpdateServerSettingsInput.serializer(), ServerSettings.serializer())
         }
-        withContext(engineDispatcher) {
-            entry.config = entry.config?.copy(settings = updated)
-            publish()
-        }
+        withContext(engineDispatcher) { settingsChanged(entry, updated, generation) }
+    }
+
+    /**
+     * Settings a call answered with, taken as the settings stream's are: names and colours keep
+     * their newest, the phone's copy is saved, and a machine removed meanwhile is left alone.
+     * [generation] is [MachineEntry.settingsGeneration] when the call went out: settings adopted
+     * since (the stream, a new socket's config) are newer, so the answer is dropped. Before any
+     * config the answer is dropped too; the config, read after it, carries settings as new.
+     * Runs on the engine lane.
+     */
+    internal fun settingsChanged(entry: MachineEntry, settings: ServerSettings, generation: Int) {
+        if (machines[entry.environmentId] !== entry || entry.settingsGeneration != generation) return
+        entry.config = entry.config?.copy(settings = adoptSettings(entry, settings))
+        rememberAide(entry)
+        publish()
     }
 
     /**
@@ -748,6 +800,13 @@ class LiveEngine(
             // A new socket (a reconnect) takes a fresh snapshot, so nothing missed while away is lost.
             if (first) seedShell(entry)
             first = false
+            // Without the marker the list is current once the snapshot lands, or at once when
+            // resuming: the stream's own chunks then never mark the catch-up.
+            if (!marker && entry.shell.isSynchronized) {
+                entry.caughtUpAt = Instant.now()
+                entry.answered = true
+                publish()
+            }
             try {
                 val input = WireJson.encodeToJsonElement(
                     SubscribeShellInputSerializer,
@@ -760,6 +819,7 @@ class LiveEngine(
                     // This chunk finished the subscription's catch-up: the list is now current.
                     if (!wasSynchronized && update.isSynchronized) entry.caughtUpAt = Instant.now()
                     entry.snapshot = update.snapshot
+                    entry.reconcileConfirmedSettings()
                     if (update.snapshot != null) entry.cachedSnapshot = null
                     if (update.isSynchronized) {
                         entry.answered = true
@@ -833,6 +893,7 @@ class LiveEngine(
             val snapshot = http.shellSnapshot(auth, route.httpBase)
             entry.shell.seed(snapshot)?.let { update ->
                 entry.snapshot = update.snapshot
+                entry.reconcileConfirmedSettings()
                 entry.cachedSnapshot = null
                 entry.answered = true
                 publish()
@@ -1073,7 +1134,8 @@ class LiveEngine(
                 threadsByProject = output.threadsByProject,
                 recentThreads = output.recentThreads,
                 isLoading = loading,
-                allShellsLoaded = enabled.all { entry -> entry.snapshot != null || entry.cachedSnapshot != null },
+                // A list saved on the phone is not the machine's answer, as [unloadedShells] says.
+                allShellsLoaded = enabled.all { entry -> entry.snapshot != null },
                 unloadedShells = entries.filter { it.snapshot == null }.map { it.environmentId }.toSet(),
                 modelChoices = choices,
                 replyStyles = entries.mapNotNull { entry -> replyStyles(entry)?.let { entry.environmentId to it } }.toMap(),
