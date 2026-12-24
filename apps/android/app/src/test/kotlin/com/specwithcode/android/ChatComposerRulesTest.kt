@@ -7,7 +7,6 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.specwithcode.android.ui.chat.ChatEvent
 import com.specwithcode.android.ui.chat.ChatKindLine
 import com.specwithcode.android.ui.chat.ChatRules
-import com.specwithcode.android.ui.chat.ChatTeamRulesNotice
 import com.specwithcode.android.ui.chat.ChatViewModel
 import com.specwithcode.android.ui.chat.ComposerRules
 import com.specwithcode.android.ui.chat.SpeechEngine
@@ -20,8 +19,6 @@ import com.specwithcode.sync.FixtureEngine
 import com.specwithcode.sync.FixtureScenario
 import com.specwithcode.sync.ProjectKind
 import com.specwithcode.sync.ProjectRef
-import com.specwithcode.sync.RuntimeModeChoice
-import com.specwithcode.sync.TeamRulesInfo
 import com.specwithcode.sync.ThreadAction
 import com.specwithcode.sync.ThreadRef
 import com.specwithcode.sync.TodoStep
@@ -130,19 +127,6 @@ class ChatComposerRulesTest {
         assertEquals(ChatEvent.Leave, ChatRules.after(ThreadAction.Archive))
         assertEquals(ChatEvent.Leave, ChatRules.after(ThreadAction.Delete))
         assertNull(ChatRules.after(ThreadAction.Pin))
-    }
-
-    @Test fun teamRulesNoticePausesOrOffersTheWayDown() {
-        val hold = TeamRulesInfo(isHold = true, owner = null, contact = "ops@example.com", ceiling = null, issues = listOf("Line 3 is not valid."), rows = emptyList())
-        val paused = ChatTeamRulesNotice.make(hold, RuntimeModeChoice.FullAccess, release)!!
-        assertNull(paused.switchTo, "A paused machine has no way down")
-        val limited = TeamRulesInfo(isHold = false, owner = "Acme", contact = null, ceiling = RuntimeModeChoice.AutoAcceptEdits, issues = emptyList(), rows = emptyList())
-        val over = ChatTeamRulesNotice.make(limited, RuntimeModeChoice.FullAccess, release)!!
-        assertEquals(RuntimeModeChoice.AutoAcceptEdits, over.switchTo)
-        assertEquals(release, over.thread)
-        assertNull(ChatTeamRulesNotice.make(limited, RuntimeModeChoice.AutoAcceptEdits, release), "At the limit: nothing to say")
-        assertNull(ChatTeamRulesNotice.make(limited, RuntimeModeChoice.FullAccess, null)?.switchTo, "Without a thread there is nothing to lower")
-        assertNull(ChatTeamRulesNotice.make(null, RuntimeModeChoice.FullAccess, release))
     }
 
     @Test fun aThreadLineGoesBackToItsProjectsCoordinator() {

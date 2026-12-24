@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.specwithcode.android.ui.linked.OrchestratorChoices
 import com.specwithcode.android.ui.machines.AddDeviceCopy
 import com.specwithcode.android.ui.machines.AddDeviceKind
 import com.specwithcode.android.ui.machines.expiryText
@@ -198,13 +197,13 @@ class MachinesAndProjectsUiTest {
             ProjectMember(ProjectRef("box", "p9"), "build box", machineOnline = false, folder = "/work/app"),
             ProjectMember(ProjectRef("m4", "p3"), "M4", machineOnline = true, folder = "/src/app-2"),
         )
-        val choices = OrchestratorChoices.choices(members, current)
+        val choices = com.specwithcode.sync.CoordinatorSwitcher.choices(members, current)
         assertEquals(listOf("box", "m4", "m4"), choices.map { it.ref.environmentId })
         assertEquals(current, choices[1].ref)
-        assertEquals("M4 · app", OrchestratorChoices.title(choices[1], choices))
-        assertEquals("build box", OrchestratorChoices.title(choices[0], choices))
-        assertEquals("Offline", OrchestratorChoices.detail(choices[0]))
-        assertEquals("Online", OrchestratorChoices.detail(choices[1]))
-        assertEquals("Coordinator", OrchestratorChoices.detail(members[0]))
+        assertEquals("M4 · app", com.specwithcode.sync.CoordinatorSwitcher.title(choices[1], choices))
+        assertEquals("build box", com.specwithcode.sync.CoordinatorSwitcher.title(choices[0], choices))
+        assertEquals("Offline", com.specwithcode.sync.CoordinatorSwitcher.detail(choices[0]))
+        assertEquals("Online", com.specwithcode.sync.CoordinatorSwitcher.detail(choices[1]))
+        assertEquals("Coordinator", com.specwithcode.sync.CoordinatorSwitcher.detail(members[0]))
     }
 }

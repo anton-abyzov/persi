@@ -58,7 +58,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import com.specwithcode.android.ui.linked.LinkedCoordinatorBanner
 import com.specwithcode.android.ui.linked.LinkedMachinesPrompt
 import com.specwithcode.android.ui.linked.LinkedProjectState
-import com.specwithcode.android.ui.linked.OrchestratorSwitcher
 import com.specwithcode.android.ui.machines.AddDeviceScreen
 import com.specwithcode.android.ui.machines.MachineDetailScreen
 import com.specwithcode.android.ui.machines.MachinesScreen
@@ -331,7 +330,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     onDispose { ForegroundThread.thread = null }
                 }
                 val appContext = LocalContext.current.applicationContext
-                val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts) }
+                val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts, coordinatorPicks = app.coordinatorPicks) }
                 val chatProject = (target as? ChatTarget.Project)?.project ?: (target as? ChatTarget.Aide)?.project
                 ChatScreen(
                     viewModel = vm,
@@ -343,15 +342,6 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                             ThreadDeviceButton(state.deviceSessions(ref)) { nav.navigate(DeviceViewerRoute(ref.environmentId, it.id)) }
                         }
                         val project = (target as? ChatTarget.Project)?.project ?: (target as? ChatTarget.Aide)?.project
-                        if (target is ChatTarget.Project) {
-                            OrchestratorSwitcher(target.project, state) { member ->
-                                // Only the view changes: the chat shows that machine's coordinator, with the draft.
-                                app.composerDrafts.carry(target, ChatTarget.Project(member))
-                                nav.navigate(ChatRoute("project", member.environmentId, member.projectId)) {
-                                    popUpTo<ChatRoute> { inclusive = true }
-                                }
-                            }
-                        }
                         if (project != null) {
                             IconButton(
                                 onClick = {
@@ -374,10 +364,22 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                         }
                     },
                     onConnectionOptions = { nav.navigate(MachineRoute(target.environmentId)) },
-                    header = {
+                    state = state,
+                    links = com.specwithcode.android.ui.chat.ChatLinks(
+                        // The machine switch only changes the view: that machine's chat shows, with the draft.
+                        replace = { next ->
+                            app.composerDrafts.carry(target, next)
+                            nav.navigate(ChatRoute.of(next)) { popUpTo<ChatRoute> { inclusive = true } }
+                        },
+                        openMachine = { nav.navigate(MachineRoute(it)) },
+                        openMachines = { nav.navigate(MachinesRoute) },
+                        openPersiSettings = if (connectConfigured) { { nav.navigate(SettingsRoute) } } else null,
+                        openOverview = { nav.navigate(ProjectThreadsRoute(it.environmentId, it.projectId)) },
+                    ),
+                    header = { covered ->
                         if (target is ChatTarget.Project) {
                             LinkedCoordinatorBanner(
-                                target.project, state, model.engine,
+                                target.project, state, model.engine, coveredMachine = covered,
                                 onMachines = { nav.navigate(ProjectSettingsRoute(it.environmentId, it.projectId)) },
                                 modifier = Modifier.padding(horizontal = WeaveSpacing.gutter, vertical = WeaveSpacing.s2),
                             )

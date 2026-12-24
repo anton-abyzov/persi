@@ -76,7 +76,7 @@ class PlayScreenshots {
             }
             compose.onNodeWithTag("drawer.projects").performScrollToNode(hasTestTag("drawer.project.verified-skill"))
             compose.onNodeWithTag("drawer.project.verified-skill").performClick()
-            compose.waitUntilExactlyOneExists(hasTestTag("chat.coordinatorModel"), timeoutMillis = 15_000)
+            compose.waitUntilExactlyOneExists(hasTestTag("chat.coordinator"), timeoutMillis = 15_000)
             shot("4-coordinator")
             scenario.back()
 
