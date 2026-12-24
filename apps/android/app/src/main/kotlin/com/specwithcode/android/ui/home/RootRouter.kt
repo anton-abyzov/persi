@@ -251,6 +251,39 @@ class RootRouter(
     fun isRootChat(target: ChatTarget, overHome: Boolean): Boolean =
         live && !landingPending && overHome && target !is ChatTarget.Thread
 
+    /** Where the phone goes once a project is archived from its settings ([afterArchive]). */
+    sealed interface AfterArchive {
+        /** Back to the screen the settings were opened from. */
+        data object Back : AfterArchive
+
+        /** The archived project was the root chat: Home, then [open] over it when there is one. */
+        data class Land(val open: ChatTarget?) : AfterArchive
+    }
+
+    /**
+     * As the iPhone's project settings: archiving the project of the root chat ([under], the chat
+     * the settings were opened over) clears the root, so the default landing shows (Persi, or the
+     * first project); any other screen is simply returned to.
+     */
+    fun afterArchive(archived: ProjectRef, under: ChatTarget?, state: AppState): AfterArchive {
+        val shown = when (under) {
+            is ChatTarget.Project -> under.project
+            is ChatTarget.Aide -> under.project
+            else -> null
+        } ?: return AfterArchive.Back
+        val row = state.project(archived)
+        val same = shown == archived || (row != null && row.contains(shown))
+        if (!same) return AfterArchive.Back
+        if (!live) return AfterArchive.Land(null)
+        val landing = PersiRouting.landing(null, null, state) { opening(it, state) }
+        val landsOnArchived = when (landing) {
+            is ChatTarget.Project -> landing.project == archived || row?.contains(landing.project) == true
+            is ChatTarget.Aide -> landing.project == archived || row?.contains(landing.project) == true
+            else -> false
+        }
+        return AfterArchive.Land(landing.takeUnless { landsOnArchived })
+    }
+
     /**
      * The default landing shown in place of a saved chat whose machine has not listed its chats
      * yet: that chat stays saved while the phone is still here, on the landing or on Home.

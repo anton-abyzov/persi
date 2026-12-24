@@ -409,6 +409,30 @@ class RootRouterTest {
         assertNull(router.chosenBeside)
     }
 
+    /**
+     * As the iPhone's project settings: archiving the root chat's project clears the root, so the
+     * default landing (Persi) opens; archived from anywhere else, the phone goes back.
+     */
+    @Test fun archivingTheRootChatsProjectOpensTheDefaultLanding() = runTest {
+        val (model, _) = fixture(FixtureScenario.Default)
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        router.coldStart(model.value, onHomeOnly = true)
+        val state = model.value
+        val landing = com.specwithcode.sync.PersiRouting.landing(null, null, state)!!
+        val landed = (landing as? ChatTarget.Project)?.project ?: (landing as ChatTarget.Aide).project
+        val project = state.projects.first { !it.isAutomated && !it.contains(landed) }
+        assertEquals(RootRouter.AfterArchive.Land(router.opening(landing, state)), router.afterArchive(project.ref, ChatTarget.Project(project.ref), state))
+        // The landing itself archived: Home.
+        val landedRow = state.project(landed)!!
+        assertEquals(RootRouter.AfterArchive.Land(null), router.afterArchive(landedRow.ref, landing, state))
+        // Archived from a screen over another project's chat, or not over a chat: back.
+        assertEquals(RootRouter.AfterArchive.Back, router.afterArchive(project.ref, landing, state))
+        assertEquals(RootRouter.AfterArchive.Back, router.afterArchive(project.ref, null, state))
+        // Sample data never lands: Home.
+        val sample = RootRouter(MemoryPhonePreferences(), live = false)
+        assertEquals(RootRouter.AfterArchive.Land(null), sample.afterArchive(project.ref, ChatTarget.Project(project.ref), state))
+    }
+
     @Test fun theColumnBesideAThreadUsesThePick() = runTest {
         val (model, engine) = fixture(FixtureScenario.Default)
         val project = model.value.projects.first { it.members.size > 1 && !it.isAutomated }

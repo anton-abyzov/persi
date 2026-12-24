@@ -53,6 +53,7 @@ import com.specwithcode.android.ui.home.ProjectOverviewScreen
 import com.specwithcode.android.ui.home.ProjectSidebar
 import com.specwithcode.android.ui.home.RowActionHost
 import com.specwithcode.android.ui.home.SidebarActions
+import com.specwithcode.android.ui.home.chatTarget
 import com.specwithcode.android.ui.home.rememberSidebarState
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.specwithcode.android.ui.linked.LinkedCoordinatorBanner
@@ -416,7 +417,15 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     state = state,
                     engine = model.engine,
                     onClose = { nav.popBackStack() },
-                    onArchived = { nav.goHome() },
+                    onArchived = {
+                        when (val next = root.afterArchive(project, nav.previousBackStackEntry?.chatTarget(), model.value)) {
+                            com.specwithcode.android.ui.home.RootRouter.AfterArchive.Back -> nav.popBackStack()
+                            is com.specwithcode.android.ui.home.RootRouter.AfterArchive.Land -> {
+                                nav.goHome()
+                                next.open?.let { nav.navigate(ChatRoute.of(it)) }
+                            }
+                        }
+                    },
                 )
             }
             composable<ChatRoute> { entry ->
