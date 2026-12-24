@@ -14,6 +14,7 @@ import {
 } from "@specweave-studio/contracts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { mergeUsage } from "@specweave-studio/shared/usageMerge";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -35,7 +36,7 @@ const LATER_AT = Date.parse("2026-08-01T20:00:00Z");
 function claudeLine(id: number, outputTokens: number, at: number, sessionId: string): string {
   return `${JSON.stringify({
     type: "assistant",
-    timestamp: new Date(at).toISOString(),
+    timestamp: DateTime.formatIso(DateTime.makeUnsafe(at)),
     requestId: `req_${id}`,
     sessionId,
     message: {
@@ -157,7 +158,7 @@ describe("UsageAccountResolution", () => {
               streamChanges: Stream.empty,
             } as unknown as ProviderRegistry["Service"]),
             Effect.provideService(UsageLimitHistory, {
-              read: () => Effect.succeed({ createdAt: new Date(0).toISOString(), series: [] }),
+              read: () => Effect.succeed({ createdAt: "1970-01-01T00:00:00.000Z", series: [] }),
             } as unknown as UsageLimitHistory["Service"]),
           );
           const summary = yield* usage.readSummary({

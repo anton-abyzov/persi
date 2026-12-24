@@ -35,8 +35,9 @@ import * as ServerConfig from "../config.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import {
   type AccountReading,
+  type AccountResolution,
+  type AccountResolver,
   type AccountSpan,
-  type ResolvedAccount,
   USAGE_ACCOUNT_SPANS_FILE,
   decodeReadingsFile,
   decodeSpansFile,
@@ -48,31 +49,6 @@ import {
 } from "./usageAccountSpans.ts";
 import { UsageLimitHistory } from "./UsageLimitHistory.ts";
 import * as UsageService from "./UsageService.ts";
-
-/** Names the account of a record written at a time. */
-export type AccountResolver = (atMs: number) => ResolvedAccount;
-
-/** What this home knows about its accounts at one moment, for one report or scan. */
-export interface AccountResolution {
-  readonly providers: ReadonlyArray<ServerProvider>;
-  /** The account a signed-in instance is on now; null when it is signed out. */
-  readonly signedInKey: (provider: ServerProvider | undefined) => string | null;
-  /**
-   * The resolver for a transcript folder of `driver` that these instances use
-   * as their home; a folder no instance owns belongs to all of the driver's.
-   */
-  readonly forFolder: (
-    driver: string,
-    instanceIds: readonly string[],
-    unknownAccountKey?: string,
-  ) => AccountResolver;
-  /** The resolver for turns Persi recorded on one instance; the same one each call. */
-  readonly forInstance: (driver: string, instanceId: string) => AccountResolver;
-  /** Every account key a span, a limit reading or a sign-in here names. */
-  readonly knownKeys: ReadonlySet<string>;
-  /** The provider account (email or login) a key names, memoised; null when none. */
-  readonly providerAccount: (accountKey: string) => string | null;
-}
 
 export class UsageAccountResolution extends Context.Service<
   UsageAccountResolution,

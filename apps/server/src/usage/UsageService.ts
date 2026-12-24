@@ -86,7 +86,7 @@ import {
   type ScanCache,
 } from "./usageScanCache.ts";
 import type { UsageRecord } from "./usageTranscripts.ts";
-import type { AccountResolution } from "./UsageAccountResolution.ts";
+import type { AccountResolution } from "./usageAccountSpans.ts";
 import {
   type AccountUsageSplit,
   makeAccountUsageFiles,
