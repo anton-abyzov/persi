@@ -150,6 +150,9 @@ fun ChatScreen(
     onOpenProjectSettings: (() -> Unit)? = null,
     /** "Connection options" while nothing has loaded yet. */
     onConnectionOptions: (() -> Unit)? = null,
+    /** A new chat: the field takes focus once, then [onComposerFocused]. Never on a plain open. */
+    focusComposer: Boolean = false,
+    onComposerFocused: () -> Unit = {},
 ) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val chat = ui.chat
@@ -454,6 +457,8 @@ fun ChatScreen(
                 }
                 val pending = ui.pendingAccesses
                 Composer(
+                    focusNow = focusComposer,
+                    onFocusTaken = onComposerFocused,
                     ui = ui,
                     onDraft = { text, edit -> viewModel.setDraft(text, edit) },
                     onSend = {
@@ -833,6 +838,9 @@ fun Composer(
     /** The access request waiting here, answered above the field. */
     access: @Composable () -> Unit = {},
     input: ComposerInputActions = ComposerInputActions(),
+    /** Take focus once, as a new chat opens; [onFocusTaken] says it happened. */
+    focusNow: Boolean = false,
+    onFocusTaken: () -> Unit = {},
 ) {
     val colors = Weave.colors
     val chat = ui.chat
@@ -840,6 +848,13 @@ fun Composer(
     val short = isShortScreen()
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(focusNow) {
+        if (!focusNow) return@LaunchedEffect
+        // After the drawer has closed, as on the iPhone, so the keyboard does not race it.
+        kotlinx.coroutines.delay(350)
+        runCatching { focus.requestFocus() }
+        onFocusTaken()
+    }
     // The field's own value, for the cursor dictation writes at. Replaced only when the draft
     // changes from elsewhere (dictation, a failed send), so typing keeps its IME composition. The
     // cursor stays where it was, as on the iPhone, so dictating in parts continues in place.

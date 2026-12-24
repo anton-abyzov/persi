@@ -1,0 +1,163 @@
+package com.specwithcode.android.ui.home
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import com.specwithcode.android.ui.theme.Weave
+import com.specwithcode.android.ui.theme.WeaveSize
+import com.specwithcode.android.ui.theme.WeaveSpacing
+import com.specwithcode.sync.AppState
+import com.specwithcode.sync.ChatTarget
+
+/**
+ * The wide layout's column, as the iPhone's `NavigationColumn`: beside an open thread it holds the
+ * thread's coordinator ([beside]) under a header to switch to the thread list and back, choose
+ * the panes, or go back to all projects; otherwise the project list ([sidebar]).
+ * [threadCoordinator] is the open thread's coordinator whether or not it is shown.
+ */
+@Composable
+fun NavigationColumn(
+    router: RootRouter,
+    state: AppState,
+    threadCoordinator: ChatTarget?,
+    beside: ChatTarget?,
+    sidebar: @Composable () -> Unit,
+    coordinator: @Composable (ChatTarget) -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        if (threadCoordinator != null && !router.showAllProjects) {
+            ColumnHeader(router, state, threadCoordinator, showsCoordinator = beside != null)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (beside != null) {
+                // Its own view models, dropped when the column shows another chat or the list.
+                ScopedViewModels(beside) { coordinator(beside) }
+            } else {
+                sidebar()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnHeader(router: RootRouter, state: AppState, coordinator: ChatTarget, showsCoordinator: Boolean) {
+    val scope = state.projectOf(coordinator)?.let { state.project(it) }
+    val title = if (coordinator is ChatTarget.Aide) "Persi" else scope?.title
+    val waiting = scope?.let { project -> state.threads(project.ref).count { it.needsAttention } } ?: 0
+    Column(Modifier.fillMaxWidth().padding(horizontal = WeaveSpacing.s2, vertical = WeaveSpacing.s1)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (showsCoordinator) PanesMenu(router)
+            if (title != null) {
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = WeaveSize.minTap)
+                        .clickable(role = Role.Button) { router.showAllProjects = true }
+                        .semantics(mergeDescendants = true) { contentDescription = "Back to all projects from $title" }
+                        .testTag("sidebar.all-projects"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null, tint = Weave.colors.muted)
+                    Text(title, style = MaterialTheme.typography.titleMedium, color = Weave.colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            } else {
+                Text("All projects", style = MaterialTheme.typography.titleMedium, color = Weave.colors.ink, modifier = Modifier.weight(1f).semantics { heading() })
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s1)) {
+            FilterChip(
+                selected = router.coordinatorBeside,
+                onClick = { router.keepCoordinatorBeside(true) },
+                label = { Text("Coordinator") },
+                modifier = Modifier.heightIn(min = WeaveSize.minTap).testTag("column.coordinator"),
+            )
+            FilterChip(
+                selected = !router.coordinatorBeside,
+                onClick = { router.keepCoordinatorBeside(false) },
+                label = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s1), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Threads")
+                        if (waiting > 0) Text("$waiting", style = MaterialTheme.typography.labelSmall, color = Weave.colors.warn)
+                    }
+                },
+                modifier = Modifier
+                    .heightIn(min = WeaveSize.minTap)
+                    .semantics { if (waiting > 0) contentDescription = "Threads, $waiting need you" }
+                    .testTag("column.threads"),
+            )
+        }
+    }
+}
+
+/** Coordinator only, both, or the thread only. Opening another thread brings both back. */
+@Composable
+private fun PanesMenu(router: RootRouter) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag("column.panes")) {
+            Icon(Icons.Filled.MoreVert, contentDescription = "Panes")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            listOf(WidePanes.Column to "Coordinator only", WidePanes.Both to "Coordinator and thread", WidePanes.Detail to "Thread only").forEach { (panes, label) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    leadingIcon = if (router.panes == panes) ({ Icon(Icons.Filled.Check, contentDescription = null) }) else null,
+                    onClick = {
+                        open = false
+                        router.panes = panes
+                    },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Gives [content] its own view models for [key], cleared when the key changes or the content
+ * leaves, so a chat shown beside the screen keeps no session alive after it goes.
+ */
+@Composable
+fun ScopedViewModels(key: Any, content: @Composable () -> Unit) {
+    val owner = remember(key) {
+        object : ViewModelStoreOwner {
+            override val viewModelStore = ViewModelStore()
+        }
+    }
+    DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
+    CompositionLocalProvider(LocalViewModelStoreOwner provides owner) { content() }
+}

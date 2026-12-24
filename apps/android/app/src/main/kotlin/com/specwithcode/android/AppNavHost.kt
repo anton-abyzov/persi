@@ -58,7 +58,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import com.specwithcode.android.ui.linked.LinkedCoordinatorBanner
 import com.specwithcode.android.ui.linked.LinkedMachinesPrompt
 import com.specwithcode.android.ui.linked.LinkedProjectState
-import com.specwithcode.android.ui.linked.OrchestratorSwitcher
 import com.specwithcode.android.ui.machines.AddDeviceScreen
 import com.specwithcode.android.ui.machines.MachineDetailScreen
 import com.specwithcode.android.ui.machines.MachinesScreen
@@ -154,6 +153,10 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         val nav = rememberNavController()
         val start: Any = remember { if (AppViewModel.startsAtHome(model.value, session.isSample, signIn.signedIn)) HomeRoute else WelcomeRoute }
         val deepLink by app.pendingDeepLink.collectAsStateWithLifecycle()
+        // Landing, the last chat after a cold start, coordinator defaults and Persi's seat.
+        val root = com.specwithcode.android.ui.home.rememberRootRouter(session, session.isSample, app.phonePreferences)
+        val navPlace = com.specwithcode.android.ui.home.rememberNavPlace(nav)
+        com.specwithcode.android.ui.home.RootEffects(nav, root, model, state, navPlace, app.composerDrafts, deepLinkWaiting = deepLink != null)
         LaunchedEffect(deepLink) {
             when (val link = deepLink) {
                 is DeepLink.Pair -> nav.navigate(PairRoute(link = link.link)) { launchSingleTop = true }
@@ -193,12 +196,29 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
             popUpTo<HomeRoute>()
             launchSingleTop = route !is NewThreadRoute
         }
+        // "New chat": Persi on the seat the phone talks to, its composer focused once.
+        fun startNewChat() {
+            root.newChat(navPlace.root, model.value)?.let { replaceDetail(ChatRoute.of(it)) }
+        }
         val sidebarActions = SidebarActions(
-            onOpen = { replaceDetail(ChatRoute.of(it)) },
+            onOpen = { replaceDetail(ChatRoute.of(root.opening(it, model.value))) },
             onNewThread = { replaceDetail(NewThreadRoute(it.environmentId, it.projectId)) },
             onProjectThreads = { replaceDetail(ProjectThreadsRoute(it.environmentId, it.projectId)) },
             onEditProject = { replaceDetail(ProjectSettingsRoute(it.environmentId, it.projectId)) },
+            onNewChat = ::startNewChat,
+            onSettings = { nav.navigate(SettingsRoute) },
+            onMachine = { nav.navigate(MachineRoute(it)) },
+            searchContent = model.engine::searchThreadContent,
+            dictationLanguage = { app.phone.value.dictationLanguage },
         )
+        // Beside an open thread on a wide screen, the column holds its coordinator.
+        val threadCoordinator = root.threadCoordinator(navPlace.current, navPlace.previous, state)
+        val besideCoordinator = root.besideCoordinator(navPlace.current, navPlace.previous, state)
+        val appContext = LocalContext.current.applicationContext
+        fun openReplacing(from: ChatTarget, next: ChatTarget) {
+            app.composerDrafts.carry(from, next)
+            nav.navigate(ChatRoute.of(next)) { popUpTo<ChatRoute> { inclusive = true } }
+        }
         // Persi is set up in this build and this is not sample data.
         val connectConfigured = !session.isSample && signIn.methods.isNotEmpty()
         // "Allow this phone" above every screen but Welcome, Pair and a device; Device requests above home.
@@ -232,7 +252,32 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                 }
             }
         }
-        AdaptiveLayout(showsSidebar, sidebar = { ProjectSidebar(state, sidebar, sidebarActions, host) }, banner = banner) { NavHost(nav, startDestination = start) {
+        val sidebarContent: @Composable () -> Unit = {
+            com.specwithcode.android.ui.home.NavigationColumn(
+                root, state, threadCoordinator, besideCoordinator,
+                sidebar = { ProjectSidebar(state, sidebar, sidebarActions, host, selected = navPlace.current) },
+                coordinator = { target ->
+                    val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts) }
+                    ChatScreen(
+                        viewModel = vm,
+                        thread = null,
+                        onBack = { root.showAllProjects = true },
+                        onOpenThread = { replaceDetail(ChatRoute.of(ChatTarget.Thread(it))) },
+                        extraActions = {
+                            com.specwithcode.android.ui.linked.CoordinatorSwitch(target, state, root, model.engine, beside = true, onOpen = {}, onMachine = { nav.navigate(MachineRoute(it)) })
+                        },
+                    )
+                },
+            )
+        }
+        val columnShown = besideCoordinator == null || root.panes != com.specwithcode.android.ui.home.WidePanes.Detail
+        AdaptiveLayout(
+            showsSidebar && columnShown,
+            sidebar = sidebarContent,
+            banner = banner,
+            toast = root.toast,
+            columnOnly = besideCoordinator != null && root.panes == com.specwithcode.android.ui.home.WidePanes.Column,
+        ) { NavHost(nav, startDestination = start) {
             composable<WelcomeRoute> {
                 WelcomeScreen(
                     signIn = signIn,
@@ -247,7 +292,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                 HomeScreen(
                     state = state,
                     isSample = session.isSample,
-                    onOpenChat = { nav.navigate(ChatRoute.of(it)) },
+                    onOpenChat = { nav.navigate(ChatRoute.of(root.opening(it, model.value))) },
                     onNewThread = { nav.navigate(NewThreadRoute(it?.environmentId, it?.projectId)) },
                     onMachines = { nav.navigate(MachinesRoute) },
                     onSettings = { nav.navigate(SettingsRoute) },
@@ -260,6 +305,12 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                         com.specwithcode.android.ui.home.PercySetupRow(state, model.engine, homeScope) { nav.navigate(ChatRoute.of(it)) }
                     },
                     noMachines = if (connectConfigured && signIn.signedIn) { { ConnectNoComputers(signIn, onCheckAgain = app::refreshAccount) } } else null,
+                    onNewChat = ::startNewChat,
+                    onMachine = { nav.navigate(MachineRoute(it)) },
+                    searchContent = model.engine::searchThreadContent,
+                    dictationLanguage = { app.phone.value.dictationLanguage },
+                    onPersi = if (connectConfigured) { { nav.navigate(SettingsRoute) } } else null,
+                    onReconnect = { state.machines.filter { !it.status.isOnline && !it.isDisconnected }.forEach { model.engine.reconnect(it.id) } },
                 )
             }
             composable<PairRoute> { entry ->
@@ -330,7 +381,6 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     ForegroundThread.show(model.engine.shownThread(target))
                     onDispose { ForegroundThread.thread = null }
                 }
-                val appContext = LocalContext.current.applicationContext
                 val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts) }
                 val chatProject = (target as? ChatTarget.Project)?.project ?: (target as? ChatTarget.Aide)?.project
                 ChatScreen(
@@ -343,15 +393,12 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                             ThreadDeviceButton(state.deviceSessions(ref)) { nav.navigate(DeviceViewerRoute(ref.environmentId, it.id)) }
                         }
                         val project = (target as? ChatTarget.Project)?.project ?: (target as? ChatTarget.Aide)?.project
-                        if (target is ChatTarget.Project) {
-                            OrchestratorSwitcher(target.project, state) { member ->
-                                // Only the view changes: the chat shows that machine's coordinator, with the draft.
-                                app.composerDrafts.carry(target, ChatTarget.Project(member))
-                                nav.navigate(ChatRoute("project", member.environmentId, member.projectId)) {
-                                    popUpTo<ChatRoute> { inclusive = true }
-                                }
-                            }
-                        }
+                        // A project's machines, or a linked Persi's "Persi on"; the draft follows a switch.
+                        com.specwithcode.android.ui.linked.CoordinatorSwitch(
+                            target, state, root, model.engine, beside = false,
+                            onOpen = { openReplacing(target, it) },
+                            onMachine = { nav.navigate(MachineRoute(it)) },
+                        )
                         if (project != null) {
                             IconButton(
                                 onClick = {
@@ -374,7 +421,10 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                         }
                     },
                     onConnectionOptions = { nav.navigate(MachineRoute(target.environmentId)) },
+                    focusComposer = root.focuses(target),
+                    onComposerFocused = { root.focusTaken(target) },
                     header = {
+                        com.specwithcode.android.ui.linked.PersiStandInNotice(target, state, Modifier.padding(horizontal = WeaveSpacing.gutter, vertical = WeaveSpacing.s2))
                         if (target is ChatTarget.Project) {
                             LinkedCoordinatorBanner(
                                 target.project, state, model.engine,
@@ -429,6 +479,8 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                         val ruled = state.machines.filter { it.teamRules != null }
                         ruled.forEach { machine -> TeamRulesCard(machine.teamRules, machineName = machine.displayName.takeIf { state.machines.size > 1 }) }
                     },
+                    coordinatorBeside = root.coordinatorBeside,
+                    onCoordinatorBeside = root::keepCoordinatorBeside,
                     phoneSection = {
                         DictationLanguageCard(phone.dictationLanguage, app::setDictationLanguage)
                         DeviceNameField(phone.deviceName, placeholder = DeviceLabel.resolve(null, android.os.Build.MODEL), onName = app::setDeviceName)
@@ -460,6 +512,16 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     host = host,
                     onBack = { nav.popBackStack() },
                     onOpenThread = { nav.navigate(ChatRoute.of(ChatTarget.Thread(it))) },
+                    searchContent = model.engine::searchThreadContent,
+                    dictationLanguage = { app.phone.value.dictationLanguage },
+                    onWake = { ids -> ids.forEach(model.engine::wake) },
+                    coordinatorBanner = {
+                        LinkedCoordinatorBanner(
+                            ProjectRef(route.environmentId, route.projectId), state, model.engine,
+                            onMachines = { nav.navigate(ProjectSettingsRoute(it.environmentId, it.projectId)) },
+                            modifier = Modifier.padding(vertical = WeaveSpacing.s2),
+                        )
+                    },
                 )
             }
         } }
