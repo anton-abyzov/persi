@@ -96,6 +96,8 @@ data class MachineSummary(
     val color: com.specwithcode.wire.MachineColor? = null,
     /** Not connected yet, inside the connecting grace: offline here only means "no socket yet". */
     val isSettling: Boolean = false,
+    /** When the machine's thread list last finished catching up on this connection; null while offline. */
+    val caughtUpAt: Instant? = null,
 )
 
 // MARK: - Projects

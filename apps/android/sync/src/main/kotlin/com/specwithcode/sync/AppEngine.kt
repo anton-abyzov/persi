@@ -208,6 +208,13 @@ interface AppEngine {
      */
     suspend fun reloadCoordinatorSettings(project: ProjectRef): ProjectSettingsDraft = loadProjectSettings(project)
 
+    /** The thread a chat shows: the thread itself, or the project's coordinator thread. */
+    fun shownThread(target: ChatTarget): ThreadRef? = when (target) {
+        is ChatTarget.Thread -> target.thread
+        is ChatTarget.Project -> ThreadRef(target.environmentId, com.specwithcode.wire.ProjectShell.defaultCoordinatorThreadId(target.project.projectId))
+        is ChatTarget.Aide -> ThreadRef(target.environmentId, com.specwithcode.wire.ProjectShell.defaultCoordinatorThreadId(target.project.projectId))
+    }
+
     /** Saves only the coordinator's model and options, with the draft's revision. */
     suspend fun saveCoordinatorModel(draft: ProjectSettingsDraft, project: ProjectRef) = saveProjectSettings(draft, project)
 

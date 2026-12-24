@@ -192,6 +192,9 @@ class LiveEngine(
         /** The attempt whose outcome ends the wait has been seen to start. */
         var verdictArmed = false
         var verdictDeadline: Long? = null
+
+        /** When the shell list last finished a subscription's catch-up: the list was current then. */
+        var caughtUpAt: Instant? = null
         var config: ServerConfig? = null
 
         /** The machine's Team rules, from its config and provider updates. */
@@ -442,6 +445,19 @@ class LiveEngine(
 
     override fun open(session: ChatSession) = sessions.open(session)
 
+    override fun shownThread(target: ChatTarget): ThreadRef? {
+        val project = when (target) {
+            is ChatTarget.Thread -> return target.thread
+            is ChatTarget.Project -> target.project
+            is ChatTarget.Aide -> target.project
+        }
+        return ThreadRef(project.environmentId, coordinatorThreads[project] ?: ProjectShell.defaultCoordinatorThreadId(project.projectId))
+    }
+
+    /** Each listed project's coordinator thread, from the last publish; read off the engine lane. */
+    @Volatile
+    private var coordinatorThreads: Map<ProjectRef, String> = emptyMap()
+
     override fun close(session: ChatSession) = sessions.close(session)
 
     override suspend fun send(text: String, images: List<OutgoingImage>, target: ChatTarget) = sessions.send(text, images, target)
@@ -452,8 +468,15 @@ class LiveEngine(
     override suspend fun send(text: String, utteranceId: String?, spoken: SpokenSend?, target: ChatTarget) =
         sessions.send(text, emptyList(), target, utteranceId = utteranceId, spoken = spoken)
 
-    override suspend fun answerQuestions(answers: Map<String, com.specwithcode.wire.UserInputAnswer>, requestId: String, target: ChatTarget) =
+    override suspend fun answerQuestions(answers: Map<String, com.specwithcode.wire.UserInputAnswer>, requestId: String, target: ChatTarget) {
         sessions.answerQuestions(answers, requestId, target)
+        threadSeen(target)
+    }
+
+    /** An answered or resolved thread's notifications leave the shade. */
+    private fun threadSeen(target: ChatTarget) {
+        if (::model.isInitialized) model.clearDeliveredNotifications(target)
+    }
 
     override suspend fun searchThreadContent(text: String): List<ThreadContentMatch> = sessions.searchThreadContent(text)
 
@@ -481,13 +504,20 @@ class LiveEngine(
 
     override suspend fun stop(target: ChatTarget) = sessions.stop(target)
 
-    override suspend fun respond(requestId: String, target: ChatTarget, decision: ApprovalDecision) =
+    override suspend fun respond(requestId: String, target: ChatTarget, decision: ApprovalDecision) {
         sessions.respond(requestId, target, decision)
+        threadSeen(target)
+    }
 
-    override suspend fun answerAccess(request: AccessRequestRow, target: ChatTarget, answer: AccessAnswer) =
+    override suspend fun answerAccess(request: AccessRequestRow, target: ChatTarget, answer: AccessAnswer) {
         sessions.answerAccess(request, target, answer)
+        threadSeen(target)
+    }
 
-    override suspend fun perform(action: ThreadAction, thread: ThreadRef) = sessions.perform(action, thread)
+    override suspend fun perform(action: ThreadAction, thread: ThreadRef) {
+        sessions.perform(action, thread)
+        if (action == ThreadAction.Resolve) threadSeen(ChatTarget.Thread(thread))
+    }
 
     override suspend fun startThread(request: NewThreadRequest): ThreadRef = sessions.startThread(request)
 
@@ -721,8 +751,11 @@ class LiveEngine(
                     SubscribeShellInput(afterSequence = entry.shell.resumeSequence, requestCompletionMarker = marker.takeIf { it }),
                 )
                 socket.stream(RpcMethod.SubscribeShell.tag, input).collect { values ->
+                    val wasSynchronized = entry.shell.isSynchronized
                     val update = entry.shell.apply(values) ?: return@collect
                     failures = 0
+                    // This chunk finished the subscription's catch-up: the list is now current.
+                    if (!wasSynchronized && update.isSynchronized) entry.caughtUpAt = Instant.now()
                     entry.snapshot = update.snapshot
                     if (update.snapshot != null) entry.cachedSnapshot = null
                     if (update.isSynchronized) {
@@ -931,6 +964,7 @@ class LiveEngine(
                 status.lastError is TransportException.AwaitingApproval,
             color = color,
             isSettling = settling,
+            caughtUpAt = if (entry.online) entry.caughtUpAt else null,
         )
     }
 
@@ -974,6 +1008,13 @@ class LiveEngine(
         if (!::model.isInitialized) return
         val entries = machines.values.toList()
         val nicknameEntries = fleetNicknameEntries
+        coordinatorThreads = buildMap {
+            for (entry in entries) {
+                for (project in (entry.snapshot ?: entry.cachedSnapshot)?.projects.orEmpty()) {
+                    put(ProjectRef(entry.environmentId, project.id), project.coordinatorThreadId)
+                }
+            }
+        }
         val nicknames = nicknameEntries.mapValues { it.value.name }
         val colors = MachineNickname.colors(machines.keys + fleetNames.keys, nicknameEntries)
         val clock = timing.now()
@@ -1030,6 +1071,7 @@ class LiveEngine(
                 recentThreads = output.recentThreads,
                 isLoading = loading,
                 allShellsLoaded = enabled.all { entry -> entry.snapshot != null || entry.cachedSnapshot != null },
+                unloadedShells = entries.filter { it.snapshot == null }.map { it.environmentId }.toSet(),
                 modelChoices = choices,
                 replyStyles = entries.mapNotNull { entry -> replyStyles(entry)?.let { entry.environmentId to it } }.toMap(),
                 thisPhoneName = clientLabel,

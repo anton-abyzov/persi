@@ -22,6 +22,11 @@ data class AppState(
     val isLoading: Boolean = true,
     /** False while a paired machine's projects and threads have not arrived yet. */
     val allShellsLoaded: Boolean = true,
+    /**
+     * Machines whose live projects and threads have not arrived, enabled or not: a thread missing
+     * from one of them may only be missing for now.
+     */
+    val unloadedShells: Set<String> = emptySet(),
     val appearance: AppearancePreference = AppearancePreference.System,
     /** Models each machine offers for new threads, by machine id. Empty until the machine lists them. */
     val modelChoices: Map<String, List<ModelChoice>> = emptyMap(),
@@ -124,6 +129,20 @@ class AppModel(val engine: AppEngine) {
         if (startingCoordinator || sessionViewers[session.id] == null) session.startsCoordinator = startingCoordinator
         sessionViewers[session.id] = (sessionViewers[session.id] ?: 0) + 1
         engine.open(session)
+        clearDeliveredNotifications(session.id)
+    }
+
+    /**
+     * Called with a thread whose notifications should leave the shade: when the person opens it,
+     * answers it or resolves it. The app sets it; the sync layer posts nothing itself.
+     */
+    @Volatile
+    var onThreadSeen: ((ThreadRef) -> Unit)? = null
+
+    /** Removes the thread's notifications from the shade through [onThreadSeen]. */
+    fun clearDeliveredNotifications(target: ChatTarget) {
+        val thread = engine.shownThread(target) ?: return
+        onThreadSeen?.invoke(thread)
     }
 
     /** The engine stops following a chat only when its last viewer goes. */
