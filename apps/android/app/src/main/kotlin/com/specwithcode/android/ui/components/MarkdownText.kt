@@ -38,15 +38,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -120,6 +118,7 @@ class MarkdownLinks(
  * @param streaming The text is still arriving: it is parsed fresh each time and not cached.
  * @param mediaFallback A finished reply that names a picture only by path shows it as a thumbnail.
  * @param selectable False where a long press means something else, such as Copy on a message.
+ * @param surface The colour behind the text, which a collapsed reply fades into.
  */
 @Composable
 fun MarkdownText(
@@ -131,6 +130,7 @@ fun MarkdownText(
     mediaFallback: Boolean = false,
     selectable: Boolean = true,
     links: MarkdownLinks = MarkdownLinks.None,
+    surface: Color = Weave.colors.canvas,
 ) {
     val all = remember(markdown, streaming) { if (streaming) MarkdownParser.parse(markdown) else MarkdownParser.cachedParse(markdown) }
     // Keyed on the text, so a reused row never carries another reply's open state.
@@ -155,11 +155,8 @@ fun MarkdownText(
                         val height = if (isClipped) minOf(placeable.height, capPx) else placeable.height
                         layout(placeable.width, height.coerceIn(constraints.minHeight, constraints.maxHeight)) { placeable.place(0, 0) }
                     }
-                    .graphicsLayer {
-                        clip = isClipped
-                        compositingStrategy = if (fades) CompositingStrategy.Offscreen else CompositingStrategy.Auto
-                    }
-                    .then(if (fades) Modifier.drawWithContent { drawContent(); drawCollapseFade() } else Modifier),
+                    .then(if (isClipped) Modifier.clipToBounds() else Modifier)
+                    .then(if (fades) Modifier.drawWithContent { drawContent(); drawCollapseFade(surface) } else Modifier),
             ) {
                 MarkdownBlocks(opening.blocks, links = links)
             }
@@ -195,26 +192,29 @@ private val CollapseFadeHeight = 64.dp
 /** The bottom stretch that is fully clear, so a line cut by the clip edge never shows. */
 private val CollapseClearHeight = 14.dp
 
-/** Fades out the last [CollapseFadeHeight] of what was drawn, as the iPhone's `CollapseFade` mask. */
-private fun DrawScope.drawCollapseFade() {
+/**
+ * Fades out the last [CollapseFadeHeight] of what was drawn into [surface], as the iPhone's
+ * `CollapseFade` mask. It paints the surface colour over the text rather than masking it, so no
+ * offscreen layer or blend mode is needed.
+ */
+private fun DrawScope.drawCollapseFade(surface: Color) {
     val fade = CollapseFadeHeight.toPx().coerceAtMost(size.height)
     val clear = CollapseClearHeight.toPx().coerceAtMost(fade)
     val top = size.height - fade
     val bottom = size.height - clear
     drawRect(
         brush = Brush.verticalGradient(
-            0f to Color.Black,
-            0.45f to Color.Black.copy(alpha = 0.55f),
-            0.8f to Color.Black.copy(alpha = 0.2f),
-            1f to Color.Transparent,
+            0f to surface.copy(alpha = 0f),
+            0.45f to surface.copy(alpha = 0.45f),
+            0.8f to surface.copy(alpha = 0.8f),
+            1f to surface,
             startY = top,
             endY = bottom,
         ),
         topLeft = Offset(0f, top),
         size = Size(size.width, bottom - top),
-        blendMode = BlendMode.DstIn,
     )
-    drawRect(Color.Black, topLeft = Offset(0f, bottom), size = Size(size.width, clear), blendMode = BlendMode.Clear)
+    drawRect(surface, topLeft = Offset(0f, bottom), size = Size(size.width, clear))
 }
 
 /** Parsed blocks, one after another. Reusable by viewers that parse once and render in pieces. */

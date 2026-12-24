@@ -93,6 +93,7 @@ fun MessageBubble(
                 collapsedHeight = MessageCollapsedHeight,
                 selectable = false,
                 links = links,
+                surface = colors.bubble,
             )
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(
