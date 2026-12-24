@@ -9,8 +9,13 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.sync.AppState
 import com.specwithcode.sync.ChatTarget
@@ -34,6 +39,8 @@ fun RootChatFrame(
     actions: SidebarActions,
     host: RowActionHost?,
     selected: ChatTarget?,
+    /** The drawer began to open over the chat: a focus request still on its way is dropped. */
+    onDrawerOpens: () -> Unit = {},
     content: @Composable (onMenu: (() -> Unit)?) -> Unit,
 ) {
     val activity = LocalActivity.current
@@ -48,6 +55,19 @@ fun RootChatFrame(
     }
     // Widening past the breakpoint with the drawer open would leave its scrim with nothing to close it.
     LaunchedEffect(hasDrawer) { if (!hasDrawer) drawer.snapTo(DrawerValue.Closed) }
+    // The drawer covers the chat; its keyboard must not stay up over the list, and no focus still
+    // on its way may raise it later.
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val latestOnDrawerOpens by rememberUpdatedState(onDrawerOpens)
+    LaunchedEffect(drawer) {
+        snapshotFlow { drawer.targetValue == DrawerValue.Open }.collect { opening ->
+            if (!opening) return@collect
+            latestOnDrawerOpens()
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }
+    }
     // Registered after the Back that leaves the app, so an open drawer closes first.
     BackHandler(enabled = hasDrawer && drawer.isOpen) { closeDrawer() }
     val closing = SidebarActions(

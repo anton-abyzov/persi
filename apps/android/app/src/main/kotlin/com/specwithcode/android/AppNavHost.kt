@@ -482,7 +482,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     if (top?.id == entry.id) below[0] = nav.previousBackStackEntry?.destination?.hasRoute<HomeRoute>() == true
                     val overHome = below[0] == true
                     val isRoot = root.isRootChat(target, overHome)
-                    com.specwithcode.android.ui.home.RootChatFrame(isRoot, state, sidebar, sidebarActions, host, selected = drawerSelected) { onMenu ->
+                    com.specwithcode.android.ui.home.RootChatFrame(isRoot, state, sidebar, sidebarActions, host, selected = drawerSelected, onDrawerOpens = root::dismissFocusRequest) { onMenu ->
                     ChatScreen(
                         onMenu = onMenu,
                         showsBack = !isRoot,

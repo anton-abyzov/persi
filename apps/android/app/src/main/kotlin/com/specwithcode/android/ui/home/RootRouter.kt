@@ -240,6 +240,14 @@ class RootRouter(
     }
 
     /**
+     * The drawer opened over the chat, or the person went to another screen: navigation is for
+     * reading, so no focus still on its way outlives it, as the iPhone's `dismissKeyboards`.
+     */
+    fun dismissFocusRequest() {
+        pendingFocus = null
+    }
+
+    /**
      * The cold start, run while Home is the only screen ([onHomeOnly]): the saved chat once the
      * model backs it, then its thread; otherwise Persi, or the first project. Anything the
      * person opens first ends it and leaves the saved chat for the next launch.

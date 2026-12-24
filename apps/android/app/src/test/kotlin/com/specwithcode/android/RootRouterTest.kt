@@ -220,6 +220,20 @@ class RootRouterTest {
         assertEquals(false, empty.copy(historyCursor = "older").isEmptyConversation)
     }
 
+    /**
+     * As the iPhone's `ChatView` on `isDrawerOpen`: the drawer opening over the chat withdraws a
+     * focus request still on its way, so it cannot raise the keyboard over the list later.
+     */
+    @Test fun theDrawerOpeningWithdrawsAFocusRequest() = runTest {
+        val (model, _) = fixture()
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        val target = router.newChat(null, model.value)!!
+        assertTrue(router.focuses(target))
+        router.dismissFocusRequest()
+        assertFalse(router.focuses(target))
+        assertFalse(router.focusIsFresh(target))
+    }
+
     @Test fun aNewChatGoesToTheSeatThePhoneTalksTo() = runTest {
         val (model, _) = fixture()
         val router = RootRouter(MemoryPhonePreferences(), live = true)
