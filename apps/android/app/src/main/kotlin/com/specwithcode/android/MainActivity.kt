@@ -17,6 +17,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.specwithcode.android.app.AppSessionHolder
 import com.specwithcode.android.app.AppViewModel
+import com.specwithcode.android.app.ComposerDraftStore
 import com.specwithcode.android.app.DeviceLabel
 import com.specwithcode.android.app.SettingsHandoffJournal
 import com.specwithcode.android.app.ConnectSignIn
@@ -171,7 +172,11 @@ class MainActivity : ComponentActivity() {
     private val graph: AppGraph get() = (application as SpecWithCodeApp).graph
 
     private val app: AppViewModel by viewModels {
-        viewModelFactory { initializer { AppViewModel(graph.sessions, graph.settings, graph.connect) } }
+        viewModelFactory {
+            initializer {
+                AppViewModel(graph.sessions, graph.settings, graph.connect, draftStore = ComposerDraftStore(File(applicationContext.noBackupFilesDir, "composer-drafts.json")))
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -225,6 +230,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        app.flushDrafts()
         graph.sessions.setActive(false)
         super.onStop()
     }
