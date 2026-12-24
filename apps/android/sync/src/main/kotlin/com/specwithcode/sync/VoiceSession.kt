@@ -47,6 +47,11 @@ data class VoiceConversation(
     val replyAnswersLatest: Boolean = true,
     /** The picture follows the person's messages ([of]); one that does not cannot bind a reply to a question. */
     val tracksMessages: Boolean = false,
+    /**
+     * A message waits in the queue behind the run that works now: that run answers an earlier
+     * message, so it is not the run a turn's queued words wait for.
+     */
+    val hasQueued: Boolean = false,
 ) {
     companion object {
         /** The longest reply a picture carries (`WatchLimits.reply`). */
@@ -93,6 +98,7 @@ data class VoiceConversation(
                 latestUserId = chat.rows.getOrNull(lastUser)?.id,
                 replyAnswersLatest = lastReply > lastUser,
                 tracksMessages = true,
+                hasQueued = chat.queuedCount > 0,
             )
         }
 
@@ -246,7 +252,8 @@ class VoiceSessionState {
         }
         // A reply only counts as new against a chat that had loaded.
         val newReply = ours && before?.isLoaded == true && update.replyId != before.replyId
-        if (awaitingRun && (update.isRunning || newReply || update.approval != null || update.problem != null)) awaitingRun = false
+        // A run with a message queued behind it answers an earlier one (a stopped turn's, say).
+        if (awaitingRun && ((update.isRunning && !update.hasQueued) || newReply || update.approval != null || update.problem != null)) awaitingRun = false
         if (update.problem != null) {
             problem = update.problem
         } else if ((update.isRunning && !stoppedLooking) || newReply || (before?.problem != null && problem == before.problem)) {
