@@ -57,6 +57,7 @@ class OkHttpTransport(val client: OkHttpClient = defaultClient()) : HttpTranspor
             .followRedirects(false)
             .followSslRedirects(false)
             .retryOnConnectionFailure(false)
+            .addInterceptor(PhoneUserAgent.interceptor)
             .build()
     }
 }
