@@ -1090,7 +1090,8 @@ class LiveEngine(
                 threadsByProject = output.threadsByProject,
                 recentThreads = output.recentThreads,
                 isLoading = loading,
-                allShellsLoaded = enabled.all { entry -> entry.snapshot != null || entry.cachedSnapshot != null },
+                // A list saved on the phone is not the machine's answer, as [unloadedShells] says.
+                allShellsLoaded = enabled.all { entry -> entry.snapshot != null },
                 unloadedShells = entries.filter { it.snapshot == null }.map { it.environmentId }.toSet(),
                 modelChoices = choices,
                 replyStyles = entries.mapNotNull { entry -> replyStyles(entry)?.let { entry.environmentId to it } }.toMap(),

@@ -56,7 +56,7 @@ internal suspend fun LiveEngine.readProjectSettings(project: ProjectRef): Projec
             archived = settings.archived,
             coordinatorModel = saved?.label,
             revision = settings.revision,
-            coordinatorChoices = if (canOperate(entry)) coordinatorChoices(entry, saved) else emptyList(),
+            coordinatorChoices = if (canOperate(entry)) coordinatorChoices(entry) else emptyList(),
             savedCoordinator = saved,
             savedCoordinatorSelection = settings.coordinatorModelSelection,
             inheritedCoordinatorSelection = inherited,
@@ -185,6 +185,8 @@ internal suspend fun LiveEngine.createAide(): ProjectRef {
         val state = model.value
         state.aide?.takeIf { state.aideEnabled }?.let { return@withContext null to it.ref }
         val enabled = machines.values.filter { it.record.enabled }.sortedBy { it.environmentId }
+        // With no machine switched on, every check below would hold vacuously.
+        if (enabled.isEmpty()) throw SyncError.NoMachineConnected
         val settled = enabled.all { it.settings != null }
         if (settled && enabled.none { it.settings?.aideEnabled == true }) throw SyncError.AideDisabled
         if (enabled.none { it.online }) throw SyncError.NoMachineConnected
@@ -205,8 +207,9 @@ internal suspend fun LiveEngine.createAide(): ProjectRef {
     return ProjectRef(environmentId, result.projectId)
 }
 
-/** A model's name as the machine labels it, for a coordinator chat's header. */
-internal fun LiveEngine.modelName(selection: ModelSelection, entry: LiveEngine.MachineEntry): String = choice(selection, entry).label
+/** A model's name as the machine labels it, for a coordinator chat's header; the provider is not named, as on iPhone. */
+internal fun LiveEngine.modelName(selection: ModelSelection, entry: LiveEngine.MachineEntry): String =
+    entry.config?.provider(selection.instanceId)?.modelName(selection.model) ?: selection.model
 
 /** The model a selection names, as the machine labels it. */
 private fun choice(selection: ModelSelection, entry: LiveEngine.MachineEntry): ModelChoice {
@@ -216,12 +219,12 @@ private fun choice(selection: ModelSelection, entry: LiveEngine.MachineEntry): M
     return ModelChoice(selection.instanceId, providerName ?: selection.instanceId, selection.model, name)
 }
 
-/** The machine's ready models that can coordinate, with the saved one kept even when its provider is not ready. */
-private fun coordinatorChoices(entry: LiveEngine.MachineEntry, saved: ModelChoice?): List<ModelChoice> {
-    val ready = ModelChoice.coordinators(entry.config?.providers ?: emptyList())
-    if (saved == null || ready.any { it.instanceId == saved.instanceId && it.model == saved.model }) return ready
-    return listOf(saved) + ready
-}
+/**
+ * The machine's ready models that can coordinate, as on iPhone. A saved model not listed stays
+ * shown through [ProjectSettingsDraft.savedCoordinator] but is not offered: it may lack tools.
+ */
+private fun coordinatorChoices(entry: LiveEngine.MachineEntry): List<ModelChoice> =
+    ModelChoice.coordinators(entry.config?.providers ?: emptyList())
 
 /** The wire form of a chosen icon; [ProjectIcon.None] clears it back to the default. */
 internal fun iconOverride(icon: ProjectIcon): Nullable<ProjectIconOverride> = when (icon) {
