@@ -231,6 +231,9 @@ describe("an account process's error output", () => {
     output.write("loading\u001B[2K\u001B[1GBearer abcdefghijklmnopqr\n");
     output.write("sk-synthetic\u001B[Kexample123456\rdone\r\n");
     output.write("progress 1\u001B[2K\u001B[1Gprogress 2\r\n");
+    // A title takes no column, between an erase that starts a word and the rest of it.
+    output.write("loading\u001B[2K\u001B[1GBea\u001B]0;status\u0007rer abcdefghijklmnopqr\n");
+    output.write("loading\rsk-\u001B[?25lsyntheticexample123456\u001B[?25h\n");
     output.write("before\n\u001B]0;complete title\u009C\nafter the title\n");
     output.write("\u001B]0;a title that never ends\nfatal: final failure");
     const tail = output.tail();
@@ -241,9 +244,35 @@ describe("an account process's error output", () => {
       expect(written).not.toContain("example123456");
       expect(written).not.toContain("abcdefghijklmnopqr");
       expect(written).not.toContain("\u001B");
-      expect(written).toContain("[line with terminal control codes hidden]\n");
-      expect(written).toContain("progress 1  progress 2\n");
-      expect(written).toContain("before\n \nafter the title\n \nfatal: final failure");
+      expect(written).not.toContain("rer ");
+      expect(written).not.toContain("progress");
+      const hidden = "[line with terminal control codes hidden]\n";
+      expect(written).toContain(`before\n${hidden}after the title\n${hidden}fatal: final failure`);
     }
+  });
+  it("ends one process's unfinished last line before the next one's mark and lines", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "account-output-"));
+    dirs.push(dir);
+    const filePath = NodePath.join(dir, "account-n11.stderr.log");
+    const output = makeAccountProcessOutput({
+      filePath,
+      homeDir: null,
+      limits: { flushMs: 60_000 },
+    });
+    const first = output.started(1);
+    first.write("old fatal");
+    const second = output.started(2);
+    second.write("new fatal\n");
+    first.close();
+    second.close();
+    const third = output.started(3);
+    third.write("third fatal");
+    expect(third.tail()).toBe("third fatal");
+    output.started(4);
+    const lines = NodeFS.readFileSync(filePath, "utf8").split("\n");
+    expect(lines).toContain("old fatal");
+    expect(lines).toContain("new fatal");
+    expect(lines).toContain("third fatal");
+    expect(lines.filter((line) => line.startsWith("--- start pid="))).toHaveLength(4);
   });
 });

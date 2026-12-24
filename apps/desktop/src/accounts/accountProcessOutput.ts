@@ -26,28 +26,13 @@ const REDACT_CHUNK = 8_192;
 // one token again and the letter that ends an escape does not sit against it.
 // oxlint-disable-next-line no-control-regex -- The escape character is what is matched.
 const COLOUR_ESCAPES = /(?:\u001B\[|\u009B)[0-9;:]*m/gu;
-// Every other terminal sequence (cursor moves, erasing, titles) and control character. A
-// title ends at BEL, ESC \ or U+009C, and never runs past its own line.
-const OTHER_CONTROLS =
-  // oxlint-disable-next-line no-control-regex -- Control characters are what is matched.
-  /(?:\u001B\]|\u009D)[^\u0007\u001B\u009C\n]*(?:\u0007|\u001B\\|\u009C)?|(?:\u001B\[|\u009B)[0-?]*[ -/]*[@-~]|\u001B[ -/]*[0-~]|[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/gu;
+// Any other terminal sequence or control character (a cursor move, an erase, a title, a
+// carriage return inside the line). What follows one either continues the word before it,
+// starts a new one or takes no column at all, and mixed in one line no single reading is
+// safe to redact: such a line is hidden whole.
+// oxlint-disable-next-line no-control-regex -- Control characters are what is matched.
+const OTHER_CONTROLS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/u;
 const CONTROLS_HIDDEN = "[line with terminal control codes hidden]";
-
-/**
- * A line that redraws itself can be read two ways: what follows a cursor move or an erase
- * either continues the word before it or starts a new one. It is shown, with a space at
- * each such place, only when neither reading holds anything to redact; else it is hidden.
- */
-const redactRedrawnLine = (line: string, homeDir: string | null): string => {
-  const end = line.endsWith("\n") ? "\n" : "";
-  const body = end === "" ? line : line.slice(0, -1);
-  const joined = body.replace(OTHER_CONTROLS, "");
-  const spaced = body.replace(OTHER_CONTROLS, " ");
-  const safe =
-    redactDiagnosticText(joined, homeDir) === joined &&
-    redactDiagnosticText(spaced, homeDir) === spaced;
-  return `${safe ? spaced : CONTROLS_HIDDEN}${end}`;
-};
 
 /**
  * Redacts whole lines only, several per call. A line longer than one call reads cannot be
@@ -71,9 +56,9 @@ const redact = (input: string, homeDir: string | null): string => {
     if (length > REDACT_CHUNK) {
       flushBatch();
       out += `[line of ${length} characters hidden]\n`;
-    } else if (line.search(OTHER_CONTROLS) !== -1) {
+    } else if (OTHER_CONTROLS.test(line)) {
       flushBatch();
-      out += redactRedrawnLine(line, homeDir);
+      out += line.endsWith("\n") ? `${CONTROLS_HIDDEN}\n` : CONTROLS_HIDDEN;
     } else {
       if (batch.length + length > REDACT_CHUNK) flushBatch();
       batch += line;
@@ -191,6 +176,9 @@ export function makeAccountProcessOutput(input: {
       if (dropped > 0) text += `\n[${dropped} bytes dropped]\n`;
       dropped = 0;
       if (text === "") return;
+      // The file is shared with the account's next process: an unfinished last line ends
+      // here, so the next mark or line never continues it.
+      if (!text.endsWith("\n")) text += "\n";
       recent = (recent + text).slice(-limits.tailChars);
       append(text);
     };
