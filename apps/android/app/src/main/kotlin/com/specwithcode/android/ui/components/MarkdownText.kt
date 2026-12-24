@@ -2,6 +2,7 @@ package com.specwithcode.android.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,9 +26,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,6 +37,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -48,6 +65,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.specwithcode.android.ui.components.MarkdownParser.Block
 import com.specwithcode.android.ui.components.MarkdownParser.ListItem
@@ -56,9 +75,11 @@ import com.specwithcode.android.ui.components.markdown.MarkdownChartView
 import com.specwithcode.android.ui.components.markdown.MarkdownImageSource
 import com.specwithcode.android.ui.components.markdown.MarkdownImageView
 import com.specwithcode.android.ui.components.markdown.MarkdownMedia
+import com.specwithcode.android.ui.components.markdown.MarkdownPropertiesView
 import com.specwithcode.android.ui.components.markdown.MarkdownTableView
 import com.specwithcode.android.ui.components.markdown.MarkdownThreadLink
 import com.specwithcode.android.ui.components.markdown.MermaidDiagramView
+import com.specwithcode.android.ui.components.markdown.copyText
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveCodeStyle
 import com.specwithcode.android.ui.theme.WeaveColors
@@ -66,6 +87,7 @@ import com.specwithcode.android.ui.theme.WeaveMono
 import com.specwithcode.android.ui.theme.WeaveRadius
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
+import kotlinx.coroutines.delay
 
 /** Replies longer than this collapse behind "Show more". */
 const val COLLAPSE_THRESHOLD = 1_200
@@ -91,36 +113,107 @@ class MarkdownLinks(
  * Renders Markdown with selectable text, tappable links, scrollable code blocks, tables,
  * pictures and Mermaid diagrams. Reusable anywhere Markdown is shown (replies, plans, documents).
  *
- * @param collapsible Clips long text behind "Show more".
+ * @param collapsible A reply taller than [collapsedHeight] shows only its opening, fading out
+ *   above "Show more". Only its opening is laid out, never the whole reply clipped.
+ * @param collapsedHeight 420 dp for replies, 320 dp for messages and proposed plans.
  * @param streaming The text is still arriving: it is parsed fresh each time and not cached.
  * @param mediaFallback A finished reply that names a picture only by path shows it as a thumbnail.
+ * @param selectable False where a long press means something else, such as Copy on a message.
  */
 @Composable
 fun MarkdownText(
     markdown: String,
     modifier: Modifier = Modifier,
     collapsible: Boolean = false,
+    collapsedHeight: Dp = 420.dp,
     streaming: Boolean = false,
     mediaFallback: Boolean = false,
+    selectable: Boolean = true,
     links: MarkdownLinks = MarkdownLinks.None,
 ) {
-    val blocks = remember(markdown, streaming) { if (streaming) MarkdownParser.parse(markdown) else MarkdownParser.cachedParse(markdown) }
-    var expanded by rememberSaveable(markdown.length > COLLAPSE_THRESHOLD) { mutableStateOf(false) }
+    val all = remember(markdown, streaming) { if (streaming) MarkdownParser.parse(markdown) else MarkdownParser.cachedParse(markdown) }
+    // Keyed on the text, so a reused row never carries another reply's open state.
+    var expanded by rememberSaveable(markdown) { mutableStateOf(false) }
     val collapsed = collapsible && !expanded
+    val opening = remember(all, collapsed) { if (collapsed) MarkdownCollapse.opening(all) else MarkdownCollapse.Opening(all, cut = false) }
+    var fullHeight by remember(markdown) { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val capPx = with(density) { collapsedHeight.roundToPx() }
+    val isLong = collapsible && (opening.cut || fullHeight > with(density) { (collapsedHeight + 80.dp).roundToPx() })
+    // Clipped until measured, so a long reply never lays out at full height first and then shrinks.
+    val isClipped = collapsed && (isLong || fullHeight == 0)
+    val fades = isClipped && isLong
     val fallback = remember(markdown, mediaFallback, streaming) { if (mediaFallback && !streaming) MarkdownMedia.fallbackImage(markdown) else null }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s3)) {
-        SelectionContainer {
-            Column(Modifier.then(if (collapsed) Modifier.heightIn(max = 280.dp).clip(RoundedCornerShape(0.dp)) else Modifier)) {
-                MarkdownBlocks(blocks, links = links)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (collapsed && isLong) 0.dp else WeaveSpacing.s2)) {
+        val content: @Composable () -> Unit = {
+            Column(
+                Modifier
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                        if (collapsible && fullHeight != placeable.height) fullHeight = placeable.height
+                        val height = if (isClipped) minOf(placeable.height, capPx) else placeable.height
+                        layout(placeable.width, height.coerceIn(constraints.minHeight, constraints.maxHeight)) { placeable.place(0, 0) }
+                    }
+                    .graphicsLayer {
+                        clip = isClipped
+                        compositingStrategy = if (fades) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                    }
+                    .then(if (fades) Modifier.drawWithContent { drawContent(); drawCollapseFade() } else Modifier),
+            ) {
+                MarkdownBlocks(opening.blocks, links = links)
             }
         }
-        if (collapsible) {
-            TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Show less" else "Show more") }
+        if (selectable) SelectionContainer { content() } else content()
+        if (isLong) {
+            val label = if (expanded) "Show less" else "Show more"
+            Box(
+                Modifier
+                    .heightIn(min = WeaveSize.minTap)
+                    .clickable(role = Role.Button, onClickLabel = label) { expanded = !expanded }
+                    .testTag("markdown.showMore"),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(label, style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted)
+            }
         }
         if (fallback != null) {
-            MarkdownImageView(fallback.substringAfterLast('/'), MarkdownImageSource.Host(fallback), isFallback = true)
+            MarkdownImageView(
+                fallback.substringAfterLast('/'),
+                MarkdownImageSource.Host(fallback),
+                Modifier.padding(top = if (collapsed && isLong) WeaveSpacing.s2 else 0.dp),
+                isFallback = true,
+                onOpenHost = links.onOpenFile,
+            )
         }
     }
+}
+
+/** How far above "Show more" a collapsed reply starts to fade. */
+private val CollapseFadeHeight = 64.dp
+
+/** The bottom stretch that is fully clear, so a line cut by the clip edge never shows. */
+private val CollapseClearHeight = 14.dp
+
+/** Fades out the last [CollapseFadeHeight] of what was drawn, as the iPhone's `CollapseFade` mask. */
+private fun DrawScope.drawCollapseFade() {
+    val fade = CollapseFadeHeight.toPx().coerceAtMost(size.height)
+    val clear = CollapseClearHeight.toPx().coerceAtMost(fade)
+    val top = size.height - fade
+    val bottom = size.height - clear
+    drawRect(
+        brush = Brush.verticalGradient(
+            0f to Color.Black,
+            0.45f to Color.Black.copy(alpha = 0.55f),
+            0.8f to Color.Black.copy(alpha = 0.2f),
+            1f to Color.Transparent,
+            startY = top,
+            endY = bottom,
+        ),
+        topLeft = Offset(0f, top),
+        size = Size(size.width, bottom - top),
+        blendMode = BlendMode.DstIn,
+    )
+    drawRect(Color.Black, topLeft = Offset(0f, bottom), size = Size(size.width, clear), blendMode = BlendMode.Clear)
 }
 
 /** Parsed blocks, one after another. Reusable by viewers that parse once and render in pieces. */
@@ -138,16 +231,12 @@ private fun MarkdownBlock(block: Block, colors: WeaveColors, links: MarkdownLink
     when (block) {
         is Block.Heading -> Text(
             inlineString(block.text, colors, links),
-            style = when (block.level) {
-                1 -> type.titleLarge
-                2 -> type.titleMedium
-                else -> type.labelLarge
-            },
+            style = if (block.level == 1) type.titleLarge else type.titleMedium,
             color = colors.ink,
-            modifier = Modifier.padding(top = if (isFirst) 0.dp else WeaveSpacing.s1).semantics { heading() },
+            modifier = Modifier.padding(top = if (isFirst) 0.dp else WeaveSpacing.s2).semantics { heading() },
         )
         is Block.Paragraph -> Text(inlineString(block.text, colors, links), style = type.bodyLarge, color = colors.ink)
-        is Block.Image -> MarkdownImageView(block.alt, block.source)
+        is Block.Image -> MarkdownImageView(block.alt, block.source, onOpenHost = links.onOpenFile)
         is Block.ListBlock -> MarkdownList(block.items, colors, links)
         is Block.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(1.5.dp)).background(colors.line))
@@ -160,6 +249,7 @@ private fun MarkdownBlock(block: Block, colors: WeaveColors, links: MarkdownLink
         is Block.Chart -> MarkdownChartView(block.chart)
         is Block.Diagram -> MermaidDiagramView(block.source)
         Block.Rule -> HorizontalDivider(color = colors.line, modifier = Modifier.padding(vertical = WeaveSpacing.s1))
+        is Block.Properties -> MarkdownPropertiesView(block.items, links, Modifier.fillMaxWidth())
     }
 }
 
@@ -168,13 +258,19 @@ private fun MarkdownList(items: List<ListItem>, colors: WeaveColors, links: Mark
     val type = MaterialTheme.typography
     val largest = items.maxOfOrNull { (it.marker as? ListItem.Marker.Number)?.value ?: 0 } ?: 0
     val markerWidth = if (largest >= 100) 34.dp else if (largest >= 10) 26.dp else 18.dp
-    Column(verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s1)) {
+    Column(verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
         for (item in items) {
             Row(Modifier.padding(start = (item.level * 20).dp), horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
                 Box(Modifier.widthIn(min = markerWidth), contentAlignment = Alignment.TopEnd) {
                     when (val marker = item.marker) {
-                        ListItem.Marker.Bullet -> Text(if (item.level == 0) "•" else "◦", style = type.bodyLarge, color = colors.muted)
-                        is ListItem.Marker.Number -> Text("${marker.value}.", style = type.bodyLarge, color = colors.muted)
+                        // A bullet is decoration; TalkBack reads the item alone.
+                        ListItem.Marker.Bullet -> Text(
+                            if (item.level == 0) "•" else "◦",
+                            style = type.bodyLarge,
+                            color = colors.muted,
+                            modifier = Modifier.clearAndSetSemantics {},
+                        )
+                        is ListItem.Marker.Number -> Text("${marker.value}.", style = type.bodyLarge.copy(fontFeatureSettings = "tnum"), color = colors.muted)
                         is ListItem.Marker.Task -> TaskBox(marker.done, colors)
                     }
                 }
@@ -206,43 +302,81 @@ private fun TaskBox(done: Boolean, colors: WeaveColors) {
     }
 }
 
-/** A fenced code block: monospace, scrolls sideways instead of wrapping. */
+/**
+ * A fenced code block: its language (or "Code") over a copy button, then monospace text that
+ * scrolls sideways instead of wrapping. A copy shows a check for two seconds.
+ */
 @Composable
 fun CodeBlock(code: String, modifier: Modifier = Modifier, language: String? = null) {
     val colors = Weave.colors
+    val context = LocalContext.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(2_000)
+            copied = false
+        }
+    }
     Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(WeaveRadius.lg))
-            .background(colors.sunken)
-            .padding(WeaveSpacing.s3),
+            .clip(RoundedCornerShape(WeaveRadius.md))
+            .background(colors.sunken),
     ) {
-        if (!language.isNullOrBlank()) {
-            Text(language, style = MaterialTheme.typography.labelSmall, color = colors.muted)
+        Row(Modifier.fillMaxWidth().padding(start = WeaveSpacing.s3), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                language?.takeIf { it.isNotBlank() } ?: "Code",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.muted,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                Modifier
+                    .size(WeaveSize.minTap)
+                    .clickable(role = Role.Button) {
+                        copyText(context, "Code", code)
+                        copied = true
+                    }
+                    .semantics { contentDescription = "Copy code" }
+                    .testTag("markdown.code.copy"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (copied) Icons.Filled.Check else WeaveGlyphs.ContentCopy,
+                    contentDescription = null,
+                    tint = if (copied) colors.pass else colors.muted,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
         Text(
             code,
             style = WeaveCodeStyle,
             color = colors.ink,
             softWrap = false,
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(start = WeaveSpacing.s3, end = WeaveSpacing.s3, bottom = WeaveSpacing.s3),
         )
     }
 }
 
 /**
- * Inline Markdown as styled text. Web, mail and phone links open in the system; thread links and
+ * Inline Markdown as styled text, ~~struck~~ text included. Web, mail and phone links, written or
+ * bare, open in the system; thread links and
  * host files (linked, or a backticked absolute path) go to [links]; any other target, including the app's own `studio://`, `studio-dev://`
  * and `specwithcode://` links, renders as plain text.
  */
 fun inlineString(text: String, colors: WeaveColors, links: MarkdownLinks = MarkdownLinks.None): AnnotatedString = buildAnnotatedString {
     val linkStyle = TextLinkStyles(SpanStyle(color = colors.iris, textDecoration = TextDecoration.Underline))
-    for (span in MarkdownParser.inline(text)) {
+    // Bare web, mail and phone addresses are tappable too, in replies and in a person's own messages.
+    for (span in MarkdownParser.autolinked(MarkdownParser.inline(text))) {
         val style = SpanStyle(
             fontWeight = if (span.bold) FontWeight.SemiBold else null,
             fontStyle = if (span.italic) FontStyle.Italic else null,
             fontFamily = if (span.code) WeaveMono else null,
-            background = if (span.code) colors.sunken else androidx.compose.ui.graphics.Color.Unspecified,
+            background = if (span.code) colors.sunken else Color.Unspecified,
+            textDecoration = if (span.strike) TextDecoration.LineThrough else null,
         )
         val url = span.url
         val annotation = when {
