@@ -353,4 +353,23 @@ class VoiceTalkTest {
         )
         assertEquals(1, parts.listener.listens)
     }
+
+    /** Stop while the spoken words are still going out: the send that returns later starts no reply wait and no quiet poll. */
+    @Test fun stopWhileTheWordsAreSendingReadsNothingLater() = runTest {
+        val link = FakeLink().apply { sending = CompletableDeferred() }
+        val parts = make(link = link)
+        parts.listener.phrases += "What changed?"
+        backgroundScope.launch { parts.talk.talk() }
+        runCurrent()
+        assertEquals(VoicePhase.Thinking, parts.talk.phase)
+        parts.talk.stop()
+        assertFalse(parts.talk.isRunning)
+        link.sending?.complete(Unit)
+        runCurrent()
+        advanceTimeBy(PersiVoiceController.REPLY_TIMEOUT_MS * 2)
+        runCurrent()
+        assertTrue(parts.speaker.spoken.isEmpty(), "nothing is read after Stop: ${parts.speaker.spoken}")
+        assertFalse(parts.events.contains("audio:Speaking"), "no audio taken after Stop: ${parts.events}")
+        assertEquals(1, parts.events.count { it == "ended" })
+    }
 }

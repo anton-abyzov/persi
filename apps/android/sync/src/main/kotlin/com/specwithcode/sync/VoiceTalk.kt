@@ -153,6 +153,9 @@ class VoiceTalk(
     /** The running turn opens the microphone, so its microphone service was started. */
     private var capturing = false
 
+    /** Bumped each time a turn ends, so a step suspended across the end leaves the next turn alone. */
+    private var ended = 0L
+
     /** The seat that received the turn: the computer whose voice reads the reply. */
     val replyEnvironmentId: String? get() = link?.replyEnvironmentId
 
@@ -194,7 +197,10 @@ class VoiceTalk(
             }
             if (starting !== attempt) return ""
             starting = null
+            val turn = ended
             val words = voice.talk()
+            // Stopped while the phrase was heard or sent: that turn already ended.
+            if (ended != turn) return words
             if (words.isEmpty() && !voice.isBusy) finish() else finishWhenQuiet(voice)
             return words
         } finally {
@@ -377,6 +383,7 @@ class VoiceTalk(
             val phase = controller?.phase ?: VoicePhase.Ready
             controller?.closeTurn()
             capturing = false
+            ended += 1
             mutableState.update { it.copy(isRunning = false, phase = phase, live = null) }
             hooks.ended()
         }
