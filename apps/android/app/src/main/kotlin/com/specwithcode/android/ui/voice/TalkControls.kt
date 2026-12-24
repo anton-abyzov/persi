@@ -4,15 +4,27 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -22,6 +34,7 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -35,6 +48,7 @@ import com.specwithcode.android.ui.components.Tone
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
+import com.specwithcode.sync.VoiceSubstitute
 
 /** Talk for the screens under it; null where there is none (previews, screen tests). */
 val LocalTalk = staticCompositionLocalOf<VoiceTalkHost?> { null }
@@ -115,6 +129,71 @@ fun PersiTalkButton(tag: String, modifier: Modifier = Modifier) {
 }
 
 /**
+ * Persi's voice, one tap from Talk (1886 AC-13): shown with GPT-Live chosen and voices listed. It
+ * warns when the last talk used another voice than the one chosen.
+ */
+@Composable
+fun PersiVoiceMenu(tag: String, modifier: Modifier = Modifier) {
+    val host = LocalTalk.current ?: return
+    val ui = rememberTalkUi() ?: return
+    if (!ui.available || !ui.showsVoiceMenu) return
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        IconButton(
+            onClick = { open = true },
+            modifier = Modifier
+                .size(WeaveSize.minTap)
+                .semantics { contentDescription = VoiceSubstitute.accessibilityLabel(ui.voiceLabel, ui.substitute) }
+                .testTag(tag),
+        ) {
+            Icon(
+                if (ui.substitute == null) TalkIcons.VoiceOver else Icons.Filled.Warning,
+                contentDescription = null,
+                tint = if (ui.substitute == null) Weave.colors.muted else Weave.colors.warn,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.testTag("$tag.menu")) {
+            ui.substitute?.let { used ->
+                Text(
+                    VoiceSubstitute.menuLine(used, ui.voiceLabel),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Weave.colors.muted,
+                    modifier = Modifier
+                        .widthIn(max = 280.dp)
+                        .padding(horizontal = WeaveSpacing.s4, vertical = WeaveSpacing.s2)
+                        .testTag("$tag.substitute"),
+                )
+            }
+            for (group in ui.voiceGroups) {
+                Text(
+                    group.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Weave.colors.muted,
+                    modifier = Modifier.padding(horizontal = WeaveSpacing.s4, vertical = WeaveSpacing.s1).semantics { heading() },
+                )
+                for (voice in group.voices) {
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(voice.name, color = Weave.colors.ink)
+                                voice.description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Weave.colors.muted) }
+                            }
+                        },
+                        trailingIcon = if (voice.id == ui.chosenVoiceId) { { Icon(Icons.Filled.Check, contentDescription = "Chosen", tint = Weave.colors.iris) } } else null,
+                        onClick = {
+                            host.chooseVoice(voice.id)
+                            open = false
+                        },
+                        modifier = Modifier.testTag("$tag.voice.${voice.id}"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
  * The composer's "Talk live with Persi" in every chat while Persi is on. It stops dictation first;
  * while a turn runs it reads "End live talk" and the same tap rules apply.
  */
@@ -184,6 +263,16 @@ internal object TalkIcons {
     /** Material "graphic_eq", the iPhone's waveform. */
     val Waveform: ImageVector by lazy {
         icon("Waveform", "M7,18h2L9,6L7,6v12zM11,22h2L13,2h-2v20zM3,14h2v-4L3,10v4zM15,18h2L17,6h-2v12zM19,10v4h2v-4h-2z")
+    }
+
+    /** Material "record_voice_over", the iPhone's person.wave.2. */
+    val VoiceOver: ImageVector by lazy {
+        icon(
+            "VoiceOver",
+            "M9,13c2.21,0 4,-1.79 4,-4s-1.79,-4 -4,-4 -4,1.79 -4,4 1.79,4 4,4zM9,15c-2.67,0 -8,1.34 -8,4v2h16v-2c0,-2.66 -5.33,-4 -8,-4z" +
+                "M16.76,5.36l-1.68,1.69c0.84,1.18 0.84,2.71 0,3.89l1.68,1.69c2.02,-2.02 2.02,-5.07 0,-7.27zM20.07,2l-1.63,1.63c2.77,3.02 " +
+                "2.77,7.56 0,10.74L20.07,16c3.9,-3.89 3.91,-9.95 0,-14z",
+        )
     }
 
     private fun icon(name: String, path: String): ImageVector =

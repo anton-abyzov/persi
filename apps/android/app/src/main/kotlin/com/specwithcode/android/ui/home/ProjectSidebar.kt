@@ -373,6 +373,7 @@ internal fun PersiSeatRow(seat: ProjectSummary, state: AppState, tagPrefix: Stri
                 )
             }
             if (talks) {
+                com.specwithcode.android.ui.voice.PersiVoiceMenu("$tagPrefix.voice")
                 com.specwithcode.android.ui.voice.PersiTalkButton("$tagPrefix.talk")
             }
         }

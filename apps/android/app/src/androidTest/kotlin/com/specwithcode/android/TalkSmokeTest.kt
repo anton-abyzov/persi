@@ -23,6 +23,7 @@ import com.specwithcode.android.app.voice.TalkMicrophone
 import com.specwithcode.sync.FixtureScenario
 import com.specwithcode.sync.FixtureEngine
 import com.specwithcode.sync.PersiVoiceController
+import com.specwithcode.sync.VoiceEngineChoice
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -120,6 +121,26 @@ class TalkSmokeTest {
         launch("specwithcode://talk/what-needs-me").use {
             compose.waitUntil(timeoutMillis = 20_000) { PersiVoiceController.WHAT_NEEDS_ME in spokenSends() }
             check(PersiVoiceController.FIXTURE_WORDS !in spokenSends()) { "nothing was heard" }
+        }
+    }
+
+    @Test fun persisVoiceMenuShowsOnceGptLiveListsItsVoices() {
+        launch().use {
+            homeTalk()
+            compose.onNodeWithTag("home.percy.voice").assertDoesNotExist()
+            // Chosen on this phone: the computer's voices arrive with the next turn's status read.
+            onMain { app.graph.voice.chooseEngine(VoiceEngineChoice.GptLive) }
+            compose.onNodeWithTag("home.percy.talk").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("home.percy.voice"), timeoutMillis = 15_000)
+            compose.onNodeWithTag("home.percy.voice").assert(hasContentDescription("Persi's voice, Marin"))
+            compose.waitUntil(timeoutMillis = 20_000) { phase("home.percy.talk") == "" }
+            compose.onNodeWithTag("home.percy.voice").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("home.percy.voice.voice.gpt:cedar"), timeoutMillis = 5_000)
+            compose.onNodeWithTag("home.percy.voice.voice.elevenlabs:sample-sarah").assertExists()
+            compose.onNodeWithTag("home.percy.voice.voice.gpt:cedar").performClick()
+            compose.waitUntil(timeoutMillis = 5_000) {
+                compose.onAllNodes(hasTestTag("home.percy.voice").and(hasContentDescription("Persi's voice, Cedar"))).fetchSemanticsNodes().isNotEmpty()
+            }
         }
     }
 
