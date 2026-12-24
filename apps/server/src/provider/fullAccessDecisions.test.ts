@@ -78,7 +78,23 @@ describe("asking the user on a Full access thread (2027)", () => {
     ])
       expect(RULE).toContain(held);
     // Every agent on Full access pays for it on every turn.
-    expect(RULE.length).toBeLessThanOrEqual(1_250);
+    expect(RULE.length).toBeLessThanOrEqual(1_500);
+  });
+
+  it("uses a sign-in the machine already has without a question or a blocker", () => {
+    // "May Unreal use the saved Epic sign-in?" stopped a thread: it read that as an auth change.
+    expect(RULE).toContain(
+      "A sign-in already saved on this machine, used in its own app for the task the user assigned, is not an auth change",
+    );
+    expect(RULE).toContain("use it, with no question, card or **Blockers:** paragraph");
+    expect(RULE).toContain(
+      "New sign-ins, changed credentials or permissions and native permission prompts still need the user",
+    );
+    const ask = OrchestratorToolkit.tools.ask_user.description ?? "";
+    expect(ask).toContain("is not an auth change and needs no card there");
+    expect(ask).toContain(
+      "a new sign-in, changed credentials or permissions, or a native permission prompt does",
+    );
   });
 
   it("applies to Full access outside plan mode only", () => {
