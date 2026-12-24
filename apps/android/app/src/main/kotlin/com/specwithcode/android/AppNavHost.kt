@@ -268,11 +268,12 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                 val vm = viewModel { PairingViewModel({ link, expected -> model.engine.pair(link, expected) }, route.machineId, route.link) }
                 PairingScreen(
                     viewModel = vm,
-                    pairingAgain = route.machineId?.let { model.machine(it)?.displayName },
+                    pairingAgain = route.machineId?.let { model.machine(it)?.label },
                     isSample = session.isSample,
                     onExitSample = app::exitSampleData,
                     onBack = { nav.popBackStack() },
                     onPaired = { nav.goHome() },
+                    connect = connectConfigured,
                 )
             }
             composable<MachinesRoute> {
