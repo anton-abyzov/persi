@@ -20,6 +20,7 @@ on:
       - "native/resource-monitor/**"
       - "native/kde-snap-shot/**"
       - "native/hyprland-snap-shot/**"
+      - "native/linux-screen-broker/**"
       - ".github/workflows/native-cache.yml"
   workflow_dispatch:
 
@@ -68,8 +69,15 @@ jobs:
             native/hyprland-snap-shot/target/${{ matrix.rust_target }}/release/studio-hyprland-snap-shot
           key: linux-capture-helpers-${{ matrix.rust_target }}-glibc2.35-${{ hashFiles('native/kde-snap-shot/Cargo.lock', 'native/kde-snap-shot/Cargo.toml', 'native/kde-snap-shot/src/**', 'native/hyprland-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.toml', 'native/hyprland-snap-shot/src/**', 'native/hyprland-snap-shot/protocols/**') }}
 
+      - name: Cache Linux screen broker
+        id: screen_broker_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/linux-screen-broker/target/${{ matrix.rust_target }}/release/persi-screen-broker
+          key: linux-screen-broker-${{ matrix.rust_target }}-glibc2.35-${{ hashFiles('native/linux-screen-broker/Cargo.lock', 'native/linux-screen-broker/Cargo.toml', 'native/linux-screen-broker/src/**') }}
+
       - name: Setup Rust
-        if: steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.capture_helper_cache.outputs.cache-hit != 'true'
+        if: steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.capture_helper_cache.outputs.cache-hit != 'true' || steps.screen_broker_cache.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
@@ -91,6 +99,13 @@ jobs:
           for backend in kde hyprland; do
             cargo build --locked --release --manifest-path "native/$backend-snap-shot/Cargo.toml" --target ${{ matrix.rust_target }}
           done
+
+      - name: Build Linux screen broker
+        if: steps.screen_broker_cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          cargo test --locked --release --manifest-path native/linux-screen-broker/Cargo.toml --target ${{ matrix.rust_target }}
+          cargo build --locked --release --manifest-path native/linux-screen-broker/Cargo.toml --target ${{ matrix.rust_target }}
 
   windows:
     name: Windows ${{ matrix.arch }} resource monitor

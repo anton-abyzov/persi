@@ -1260,6 +1260,7 @@ describe("release-windows-linux.yml", () => {
     for (const key of [
       "key: resource-monitor-${{ matrix.rust_target }}-glibc2.35-",
       "key: linux-capture-helpers-${{ matrix.rust_target }}-glibc2.35-",
+      "key: linux-screen-broker-${{ matrix.rust_target }}-glibc2.35-",
     ]) {
       expect(linux).toContain(key);
     }
@@ -1275,7 +1276,7 @@ describe("release-windows-linux.yml", () => {
         (match) => `${match[1]}|${match[2]}`,
       );
     const restored = new Set(keys(workflow));
-    expect(restored.size).toBe(3);
+    expect(restored.size).toBe(4);
     expect(new Set(keys(nativeCache))).toEqual(restored);
     for (const target of [
       "x86_64-pc-windows-msvc",
