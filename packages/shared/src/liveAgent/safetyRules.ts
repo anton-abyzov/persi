@@ -2618,8 +2618,12 @@ function clearField(field: SafetyTarget | null, text: string, ctx: SafetyContext
     )
   )
     return false;
-  // A sum for a payment or a transfer, in a field that does not say so.
-  return !(/^[\s\p{Sc}\d.,]*\d[\s\p{Sc}\d.,]*$/u.test(text) && isLoaded(ctx.task));
+  // A sum for a payment or a transfer, in a field that does not say so. A sheet's cell does.
+  return !(
+    /^[\s\p{Sc}\d.,]*\d[\s\p{Sc}\d.,]*$/u.test(text) &&
+    !/^(?:cell )?[a-z]{1,3}\d{1,5}$/.test(name) &&
+    isLoaded(ctx.task)
+  );
 }
 
 /**
@@ -2654,8 +2658,9 @@ export function stepClass(
     case "type":
     case "typeElement": {
       if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(command.text)) return "ambiguous";
-      if (looksSecret(command.text) || looksSecret((ctx.typedSoFar ?? "") + command.text))
-        return "ambiguous";
+      // Keys that follow each other in one field may be one secret; separate fields are not.
+      const run = command.verb === "type" ? (ctx.typedSoFar ?? "") : "";
+      if (looksSecret(command.text) || looksSecret(run + command.text)) return "ambiguous";
       const fields =
         command.verb === "typeElement"
           ? [ctx.target]

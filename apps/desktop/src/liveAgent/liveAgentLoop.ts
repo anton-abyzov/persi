@@ -405,11 +405,11 @@ const POLICY_REFUSALS: ReadonlySet<RefusalCode> = new Set<RefusalCode>([
   "file_manager",
 ]);
 
-/** Every step of the request was refused or stale before it ran: nothing on the screen changed. */
 /** A request ends this long after it last got somewhere, and never runs past the longest one. */
 const taskDeadline = (task: Pick<Task, "startedAt" | "progressAt">) =>
   Math.min(task.progressAt + LIVE_AGENT_MAX_TASK_MS, task.startedAt + LIVE_AGENT_LONGEST_TASK_MS);
 
+/** Every step of the request was refused or stale before it ran: nothing on the screen changed. */
 const notRun = (task: Pick<Task, "steps">) =>
   task.steps.length > 0 && task.steps.every((step) => step === "refused" || step === "failed");
 /** How such a request ends: refused when every step was refused, failed when a target moved. */
