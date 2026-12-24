@@ -148,6 +148,14 @@ class AppGraph(context: Context) {
     /** Clears alerts of threads opened, answered, resolved or no longer waiting. */
     val alerts = AlertSync(appContext, sessions.session)
 
+    /** Talk to Persi: one voice turn at a time, kept going by the microphone service with the screen off. */
+    val voice = com.specwithcode.android.app.voice.VoiceTalkHost(
+        sessions = sessions.session,
+        phonePreferences = phonePreferences,
+        scope = kotlinx.coroutines.MainScope(),
+        platform = { com.specwithcode.android.app.voice.AndroidVoicePlatform(appContext) },
+    )
+
     /** The signed-in account's id, in the `connect` preferences that stay out of backups. */
     private class PrefsSubjectStore(context: Context) : ConnectSubjectStore {
         private val prefs = context.getSharedPreferences("connect", Context.MODE_PRIVATE)
@@ -187,6 +195,8 @@ class SpecWithCodeApp : Application() {
         graph.network.start()
         AgentAlerts.ensureChannel(this)
         graph.alerts.start()
+        graph.voice.start()
+        com.specwithcode.android.app.voice.VoiceTurnService.ensureChannel(this)
         // Also when the system starts the app for a push: the engine learns the current token
         // (or that notifications are off) without waiting for a screen.
         if (FirebasePush.configured) FirebasePush.refresh(this, graph.liveEngine)
@@ -224,7 +234,7 @@ class MainActivity : ComponentActivity() {
             val links = remember(system) {
                 SafeUriHandler(system) { Toast.makeText(applicationContext, SafeUriHandler.FAILURE_MESSAGE, Toast.LENGTH_SHORT).show() }
             }
-            CompositionLocalProvider(LocalUriHandler provides links) {
+            CompositionLocalProvider(LocalUriHandler provides links, com.specwithcode.android.ui.voice.LocalTalk provides graph.voice) {
                 WeaveTheme(appearance = prefs.appearance, dynamicColor = prefs.dynamicColor) {
                     AppNavHost(app, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, onPushPermission = ::refreshPush)
                 }
