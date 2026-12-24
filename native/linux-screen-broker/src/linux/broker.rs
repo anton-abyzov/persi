@@ -563,6 +563,10 @@ impl Broker {
             _ if !self.may_unlock(&reading) => Err(Reason::NotLockScreen),
             _ if self.work.is_some() || self.owed.any() => Err(Reason::Busy),
             (Some(secret), Some(session)) => {
+                if let Some(left) = self.attempts.pause() {
+                    // The pause is for the whole machine. A device that has not failed cannot know.
+                    return self.say(&unlock::paused(left));
+                }
                 // Charged before it is checked, so nothing that happens meanwhile makes it free.
                 let before = self.attempts.charge().ok_or(Reason::Unavailable);
                 before.map(|before| (secret, session, before))

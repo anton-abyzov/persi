@@ -4,9 +4,10 @@ use super::broker::Event;
 use super::gl::Painter;
 use super::kms::{self, Card, Scene};
 use super::link::Link;
-use super::seat::Seat;
+use super::seat::{self, Seat};
+use super::store::DrawnFile;
 use crate::frame;
-use crate::hold::Hold;
+use crate::hold::{Hold, Turn};
 use crate::inbound::PictureAsk;
 use crate::layout::Outputs;
 use crate::picture;
@@ -61,6 +62,7 @@ impl Capture {
                 started,
                 eye: None,
                 hold: Hold::default(),
+                drawn: DrawnFile::open(),
                 outputs: Outputs::default(),
                 told: false,
                 broken: false,
@@ -68,7 +70,6 @@ impl Capture {
                 signature: String::new(),
                 asked: None,
                 switched: started,
-                switches: 0,
                 looked: None,
             };
             thread.run(&inbox);
@@ -130,6 +131,7 @@ struct Thread {
     started: Instant,
     eye: Option<Eye>,
     hold: Hold,
+    drawn: DrawnFile,
     outputs: Outputs,
     /// Whether the outputs were reported once.
     told: bool,
@@ -140,7 +142,6 @@ struct Thread {
     signature: String,
     asked: Option<Instant>,
     switched: Instant,
-    switches: u64,
     looked: Option<Instant>,
 }
 
@@ -175,6 +176,7 @@ fn ms(since: Instant) -> f64 {
 impl Thread {
     fn run(mut self, inbox: &Receiver<Job>) {
         self.refresh();
+        self.resume();
         let mut pixels = Vec::new();
         loop {
             self.beat
@@ -246,23 +248,49 @@ impl Thread {
             self.refresh();
             self.signature = signature;
         }
-        let seat = self.seat.fresh();
-        if seat.switches != self.switches {
-            self.switches = seat.switches;
-            self.switched = Instant::now();
-            self.looked = None;
-        }
-        self.hold.session(seat.switches);
+        let turn = self.seat.turn();
+        let anyone = turn.session.is_some();
+        self.turn(turn);
         let names: Vec<_> = self.outputs.shown.iter().map(|o| o.id.clone()).collect();
         self.hold.only(&names);
+        self.note();
         // Later, the next picture that is asked for looks by itself.
         let soon = self.switched.elapsed() < IDLE;
         let due = self.looked.is_none_or(|at| at.elapsed() >= LOOK);
-        if self.hold.waiting() && soon && due && seat.reading.session.is_some() {
+        if self.hold.waiting() && soon && due && anyone {
             self.looked = Some(Instant::now());
             for name in names {
                 self.look(&name);
             }
+        }
+    }
+
+    /// Goes on from what the service's last run saw, if the same session stayed on the display.
+    fn resume(&mut self) {
+        let turn = self.seat.turn();
+        self.hold.turn(turn.clone());
+        if self.seat.turn() == turn
+            && let (Some(mark), Some(eye)) = (self.drawn.get(), &self.eye)
+        {
+            self.hold.resume(mark, eye.card.name());
+        }
+        self.note();
+    }
+
+    /// Starts over when another turn began.
+    fn turn(&mut self, turn: Turn) {
+        if self.hold.turn(turn) {
+            self.switched = Instant::now();
+            self.looked = None;
+            self.drawn.set(None);
+        }
+    }
+
+    /// Writes down where the session was seen to draw.
+    fn note(&mut self) {
+        // Without an open card nothing was looked at since.
+        if let Some(eye) = &self.eye {
+            self.drawn.set(self.hold.mark(eye.card.name()));
         }
     }
 
@@ -285,12 +313,14 @@ impl Thread {
     /// frame would then look like something new.
     fn look(&mut self, display: &str) -> Option<Scene> {
         for _ in 0..3 {
-            let before = self.seat.fresh().switches;
-            self.hold.session(before);
+            let before = self.seat.turn();
+            self.turn(before.clone());
             let scene = self.open()?.card.scene(display);
-            if self.seat.fresh().switches == before {
+            if self.seat.turn() == before {
                 let framebuffer = scene.as_ref().and_then(Scene::primary);
-                return scene.filter(|_| self.hold.look(display, framebuffer));
+                let shown = self.hold.look(display, framebuffer);
+                self.note();
+                return scene.filter(|_| shown);
             }
         }
         None
@@ -349,7 +379,10 @@ impl Thread {
             self.compare(&ask.display, &scene);
             let size = picture::fit_within(scene.width, scene.height, ask.edge());
             match self.paint(&scene, size, pixels) {
-                Ok(()) => return Some(size),
+                // The framebuffer's number could have gone to another session's meanwhile. Other
+                // switches than one away and back are found by `may_leave`.
+                Ok(()) if self.hold.recorded(seat::record().as_deref()) => return Some(size),
+                Ok(()) => {}
                 Err(error) => {
                     eprintln!("picture: {error}");
                     if let Some(eye) = &mut self.eye {
