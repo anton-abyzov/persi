@@ -604,6 +604,7 @@ fun ChatScreen(
                             onToggleDictation = viewModel::toggleDictation,
                             onDictationDenied = viewModel::dictationDenied,
                             onError = viewModel::showError,
+                            onStopDictation = viewModel::stopDictation,
                         )
                     },
                 )
@@ -1073,6 +1074,7 @@ fun Composer(
         AnimatedVisibility(ui.composerLine != null, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
             ui.composerLine?.let { ComposerLineView(it) }
         }
+        com.specwithcode.android.ui.voice.TalkNotice()
         AnimatedVisibility(ui.suggestion != null, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
             ui.suggestion?.let { suggestion ->
                 SuggestionChip(suggestion) {
@@ -1131,6 +1133,8 @@ fun Composer(
                     disabledIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
                 ),
             )
+            // "Talk live with Persi", in every chat while Persi is on; it stops dictation first.
+            com.specwithcode.android.ui.voice.ComposerTalkButton(onBeforeTalk = input.onStopDictation)
             MicButton(enabled = true, dictating = ui.isDictating, cursor = { field.selection.max }, actions = input)
             AnimatedContent(
                 targetState = ui.showsStop,

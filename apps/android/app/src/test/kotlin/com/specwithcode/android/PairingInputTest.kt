@@ -142,4 +142,14 @@ class PairingInputTest {
         assertEquals(DeepLink.Home, DeepLink.parse("specwithcode://Home"))
         assertEquals(DeepLink.Pair(null), DeepLink.parse("SpecWithCode://PAIR"))
     }
+
+    @Test fun talkLinksStartTalkOrAskWhatNeedsYou() {
+        assertEquals(DeepLink.Talk, DeepLink.parse("specwithcode://talk"))
+        assertEquals(DeepLink.Talk, DeepLink.parse("SpecWithCode://TALK/"))
+        assertEquals(DeepLink.WhatNeedsMe, DeepLink.parse("specwithcode://talk/what-needs-me"))
+        assertEquals(DeepLink.WhatNeedsMe, DeepLink.parse("specwithcode://talk/What-Needs-Me?from=shortcut"))
+        // Only the app's own scheme talks; anything else under talk is not a link.
+        assertNull(DeepLink.parse("studio://talk"))
+        assertNull(DeepLink.parse("specwithcode://talk/somewhere"))
+    }
 }

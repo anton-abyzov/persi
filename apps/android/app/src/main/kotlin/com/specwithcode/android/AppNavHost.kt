@@ -158,8 +158,12 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         val root = com.specwithcode.android.ui.home.rememberRootRouter(session, session.isSample, if (session.isSample) session.samplePreferences else app.phonePreferences)
         val navPlace = com.specwithcode.android.ui.home.rememberNavPlace(nav)
         com.specwithcode.android.ui.home.RootEffects(nav, root, model, state, navPlace, app.composerDrafts, app.sendsInFlight, deepLinkWaiting = deepLink != null)
+        val talk = com.specwithcode.android.ui.voice.rememberTalkStarter()
         LaunchedEffect(deepLink) {
             when (val link = deepLink) {
+                // Talk runs over whatever screen is open, as the iPhone's link does.
+                DeepLink.Talk -> talk?.invoke(com.specwithcode.android.ui.voice.TalkRequest.Talk)
+                DeepLink.WhatNeedsMe -> talk?.invoke(com.specwithcode.android.ui.voice.TalkRequest.WhatNeedsMe)
                 is DeepLink.Pair -> nav.navigate(PairRoute(link = link.link)) { launchSingleTop = true }
                 is DeepLink.Thread -> nav.navigate(ChatRoute("thread", link.environmentId, link.threadId)) { launchSingleTop = true }
                 // A notification about several threads: home, unless still on the welcome screen.

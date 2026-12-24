@@ -69,6 +69,8 @@ class ComposerInputActions(
     val onToggleDictation: (cursor: Int?) -> Unit = {},
     val onDictationDenied: () -> Unit = {},
     val onError: (String) -> Unit = {},
+    /** Stops dictation, before Talk takes the microphone. */
+    val onStopDictation: () -> Unit = {},
 )
 
 /** Glyphs the core icon set lacks, from the Material icon paths (Apache 2.0, as the icon set). */
