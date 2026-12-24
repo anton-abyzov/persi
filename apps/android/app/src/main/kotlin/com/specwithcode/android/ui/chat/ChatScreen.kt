@@ -112,6 +112,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.specwithcode.android.ui.components.markdown.LocalMarkdownImageLoader
 import com.specwithcode.android.ui.components.markdown.MarkdownImageLoader
+import com.specwithcode.android.ui.components.markdown.copyText
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveRadius
 import com.specwithcode.android.ui.theme.WeaveSize
@@ -356,7 +357,7 @@ fun ChatScreen(
                             showsHandoff = !viewModel.isPersonal(),
                             onSheet = { sheet = it },
                             onCopyId = {
-                                copyThreadId(context, thread.ref.threadId)
+                                copyText(context, "Thread ID", thread.ref.threadId)
                                 scope.launch { snackbar.showSnackbar("Copied") }
                             },
                         )
@@ -528,11 +529,6 @@ private fun distanceToEnd(listState: androidx.compose.foundation.lazy.LazyListSt
 @Composable
 private fun isShortScreen(): Boolean = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
 
-private fun copyThreadId(context: android.content.Context, id: String) {
-    context.getSystemService(android.content.ClipboardManager::class.java)
-        ?.setPrimaryClip(android.content.ClipData.newPlainText("Thread ID", id))
-}
-
 /** The chat's title and the line under it. Tapping the title opens details; the line can go back to the coordinator. */
 @Composable
 private fun ChatTitle(
@@ -695,8 +691,9 @@ private fun ThreadMenu(
 ) {
     var open by remember { mutableStateOf(false) }
     var renaming by rememberSaveable { mutableStateOf(false) }
-    var archiving by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf(false) }
+    // Confirm dialogs survive rotation, as the rename dialog does.
+    var archiving by rememberSaveable { mutableStateOf(false) }
+    var deleting by rememberSaveable { mutableStateOf(false) }
     var modes by remember { mutableStateOf(false) }
     IconButton(onClick = { open = true }, modifier = Modifier.testTag("chat.menu")) {
         Icon(Icons.Filled.MoreVert, contentDescription = "Thread actions")
