@@ -404,13 +404,19 @@ jobs:
 
       - name: Check Rust formatting
         run: |
-          for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
+          for crate in resource-monitor kde-snap-shot hyprland-snap-shot linux-screen-broker; do
             cargo fmt --manifest-path "native/$crate/Cargo.toml" -- --check
           done
 
+      # What the screen broker links against.
+      - name: Install screen broker libraries
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install -y --no-install-recommends pkg-config libpam0g-dev libdrm-dev libgbm-dev libegl-dev libgles-dev
+
       - name: Test Rust crates
         run: |
-          for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
+          for crate in resource-monitor kde-snap-shot hyprland-snap-shot linux-screen-broker; do
             cargo test --locked --manifest-path "native/$crate/Cargo.toml"
           done
 

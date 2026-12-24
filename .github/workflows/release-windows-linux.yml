@@ -754,7 +754,8 @@ jobs:
           path: |
             native/kde-snap-shot/target/${{ matrix.rust_target }}/release/studio-kde-snap-shot
             native/hyprland-snap-shot/target/${{ matrix.rust_target }}/release/studio-hyprland-snap-shot
-          key: linux-capture-helpers-${{ matrix.rust_target }}-glibc2.35-${{ hashFiles('native/kde-snap-shot/Cargo.lock', 'native/kde-snap-shot/Cargo.toml', 'native/kde-snap-shot/src/**', 'native/hyprland-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.toml', 'native/hyprland-snap-shot/src/**', 'native/hyprland-snap-shot/protocols/**') }}
+            native/linux-screen-broker/target/${{ matrix.rust_target }}/release/persi-screen-broker
+          key: linux-capture-helpers-${{ matrix.rust_target }}-glibc2.35-${{ hashFiles('native/kde-snap-shot/Cargo.lock', 'native/kde-snap-shot/Cargo.toml', 'native/kde-snap-shot/src/**', 'native/hyprland-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.toml', 'native/hyprland-snap-shot/src/**', 'native/hyprland-snap-shot/protocols/**', 'native/linux-screen-broker/Cargo.lock', 'native/linux-screen-broker/Cargo.toml', 'native/linux-screen-broker/build.rs', 'native/linux-screen-broker/src/**') }}
 
       - name: Setup Rust
         if: steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.capture_helper_cache.outputs.cache-hit != 'true'
@@ -770,7 +771,8 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get install -y --no-install-recommends build-essential cmake libsecret-1-dev pkg-config
+          sudo apt-get install -y --no-install-recommends build-essential cmake libsecret-1-dev pkg-config \
+            libpam0g-dev libdrm-dev libgbm-dev libegl-dev libgles-dev
           # The CLI archive ships libatomic.so.1 and points the executable's RUNPATH at it.
           command -v patchelf > /dev/null 2>&1 || sudo apt-get install -y --no-install-recommends patchelf
           if ! command -v magick > /dev/null 2>&1 && ! command -v convert > /dev/null 2>&1; then

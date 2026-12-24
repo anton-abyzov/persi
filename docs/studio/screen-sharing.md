@@ -1,8 +1,11 @@
 # Screen sharing
 
-See the screen of one of your own machines from another of your own devices, through Persi. The machine being viewed must be a Mac. A device that views it can also ask to control it
-(pointer, scroll and keys), which a person at the Mac allows separately. Windows and Linux machines
+See the screen of one of your own machines from another of your own devices, through Persi. The machine being viewed must be a Mac or a Linux computer. A device that views it can also ask to control it
+(pointer, scroll and keys), which a person at that machine allows separately. Windows machines
 and the phone viewer come in later versions.
+
+This page describes a Mac first. For Linux, start at
+[Share a Linux computer](#share-a-linux-computer).
 
 Screen sharing is off on every machine until a person turns it on at that machine.
 
@@ -165,6 +168,123 @@ yourself if needed.
 
 The session list records grant changes, attempts and outcomes. Viewer receipts omit key
 counts and input timings for lock-screen input.
+
+## Share a Linux computer
+
+A Linux computer can show its screen, be controlled, be unlocked and, if you allow it, be signed in
+to after a restart. A small system service does this, so it also works while the Persi window is
+closed. The parts above about viewing, the 6-digit code, grants and time limits apply here too. This
+section says what is different.
+
+### What it needs
+
+- Persi installed from the [`.deb` package](../user/install.md#linux), on a system with systemd. The
+  AppImage cannot install a system service, so it can only view other machines.
+- A display that is connected. GNOME on Wayland is the desktop this was built and measured on.
+- An administrator password for this computer, typed in the system's own dialog.
+- Persi's [background service](../user/background-service.md), if you want to connect while the Persi
+  app is closed or before anyone has signed in.
+
+### Turn it on (Linux)
+
+1. Install or update the `.deb`, then sign out and in once. The part that shows the prompt and the
+   banner starts when you sign in.
+2. Open Settings > Machines > Screen sharing on that computer and turn on "Screen sharing".
+3. Enter an administrator password in the system's dialog. A click alone never turns it on. If the
+   system would approve without asking anyone, Persi refuses.
+4. From another device, open the view. At the Linux computer, choose **Allow once** or **Always
+   allow**, then authenticate in the system's dialog. It names the device and the permission. Read it.
+
+The package installs this turned off, and an update never turns it on. It works for one user of the
+computer at a time: the one who turned it on.
+
+Each of these is a permission of its own, and each new one needs the system's dialog at the computer:
+view, control, **Can unlock this computer**, and **Can sign in at the login screen**, which is off
+until you turn it on for a device. Removing a permission needs no password and takes effect at once.
+
+### What works in each state
+
+| The Linux computer                        | Picture                                               | Keys and pointer                                    |
+| ----------------------------------------- | ----------------------------------------------------- | --------------------------------------------------- |
+| Unlocked, you are signed in               | Yes, with a banner that names the device and has Stop | Yes, with the control permission                    |
+| Locked                                    | Yes, for a device with **Can unlock this computer**   | Refused. The Unlock panel takes your login password |
+| Display asleep                            | None exists. Opening the view wakes the display       | Yes, once it is awake                               |
+| Login screen                              | Only with **Can sign in at the login screen**         | The same                                            |
+| Another user's session, or a text console | Never                                                 | Never                                               |
+
+**Unlock.** Enter your login password in the viewer's **Locked** panel. The system checks it. Persi
+does not type it into your session, store it or log it. After 3 wrong passwords that device waits 15
+minutes, also if the service restarts. A computer unlocked this way locks again when the session
+ends, also after **Stop** at the computer and after a crash of the service. On a Mac, Stop leaves it
+unlocked; here it locks, because another program could press Stop.
+
+**Login screen.** What you type there goes to the login screen itself, so its keyboard layout counts,
+and it can differ from yours. No banner is possible there: a person at the computer sees what happens
+on the display, but not who is connected. After you sign in, nothing is shown until the banner is up.
+
+**Shortcuts.** Command on a Mac you view from arrives as Control.
+
+### What cannot work
+
+- **A disk passphrase before startup.** A computer that asks for one waits for a person at it. No
+  service runs yet.
+- **No display attached**, or one that is unplugged. There is nothing to show.
+- **Another user's session.** Only the user who turned sharing on.
+- **The AppImage.**
+- **Not proven yet:** NVIDIA graphics, computers with two graphics chips, HDR, several displays,
+  desktops other than GNOME on Wayland, the login screen right after a restart, and a full sign-in
+  there. They may work. Try yours while you are still at the computer.
+
+### How it is protected on Linux
+
+- **Two programs share the work.** A small native one reads the display, acts as a keyboard and
+  pointer, and asks the system for approval. It is the only part with special rights, and it takes no
+  connections from the network. The session rules, the grants, the keys and the session list belong
+  to an account of their own, `persi-screen`, which cannot sign in and has no special rights.
+- **The Persi app only draws.** It can show the prompt, refuse and stop. "Allow" there only opens the
+  system's dialog, and that dialog decides. A program that pretends to be the app gets no picture,
+  sends no keys and changes no grant.
+- **Persi's server only passes sealed bytes on**, as on a Mac. The service proves itself to it with a
+  key that opens nothing else.
+- **No picture and no input without a banner** while your desktop is unlocked. While nobody is
+  viewing, the service takes no pictures.
+- **Only your own session.** The service checks who is signed in before and after each picture and
+  before input. When the session changes, it waits for the new one's first picture, because a display
+  can keep showing the last one's for a few seconds.
+
+### What it does not protect against on Linux
+
+- **A program that can use sudo without a password.** It is an administrator already. It can read the
+  screen, change the grants or replace the service, and no design prevents that. Settings warns when
+  it finds this. Membership of the `docker` or `lxd` group is much the same. Settings does not check
+  for it.
+- **A program of yours that fakes the lock.** The system lets any program you run say that the screen
+  is locked. If one does, a device you already allowed to view and unlock can see your desktop
+  without the banner. The program gains nothing else: while the screen counts as locked, keys and
+  clicks are refused, no password is typed anywhere, and no new device gets in.
+- **A program of yours that imitates a dialog.** It can draw a window that looks like the system's
+  password prompt, as it could without Persi. It can also press Stop or Deny.
+- **GNOME's overview covers the banner.** The banner sits above ordinary and full-screen windows, but
+  while the overview is open GNOME hides it. The session goes on.
+- **A person who approves without reading**, as on a Mac.
+
+### After an update, and how to undo it
+
+Updating the package ends a running session. A computer that was unlocked from another device locks
+first. If sharing was on, the service then starts again with your devices kept.
+
+- **Stop one session:** press Stop on the banner.
+- **Take a permission back:** Settings > Machines > Screen sharing, on that computer. Turn off the
+  permission, or press **Remove** for the device.
+- **Turn sharing off:** turn off "Screen sharing" there, or run
+  `pkexec /usr/lib/specwithcode/persi-screen-broker disable`. The service stops and stays off after a
+  restart.
+- **Remove everything:** `sudo apt remove studio` removes the app and the service, and deletes the
+  allowed devices and keys. The empty `persi-screen` system account stays, as is usual on Debian and
+  Ubuntu; `sudo userdel persi-screen` deletes it. If you install Persi again, sharing starts off.
+
+If the service does not answer, `systemctl status persi-screen` and `journalctl -u persi-screen` say
+why.
 
 ## What the viewer gets
 
@@ -543,11 +663,18 @@ When a display is added or removed on the Mac, the viewer's display list follows
 | The sealed file                           | `apps/desktop/src/screenShare/ScreenShareStore.ts`, `apps/desktop/src/screenShare/screenShareSeal.ts` |
 | Capture, prompt and banner                | `apps/desktop/src/screenShare/ScreenCapture.ts`, `apps/desktop/src/screenShare/ScreenShareWindows.ts` |
 | Control rules and the input helper        | `apps/desktop/src/screenShare/screenControl.logic.ts`, `native/screen-control/main.swift`             |
+| Linux: capture, input, unlock, approval   | `native/linux-screen-broker/`                                                                         |
+| Linux: the service's rules and windows    | `apps/desktop/src/screenShare/linux/`                                                                 |
+| Linux: unit, account, PAM, polkit, udev   | `apps/desktop/resources/linux/screen/`                                                                |
+| Linux: install, update and removal steps  | `apps/desktop/resources/linux/`: `after-install.tpl`, `before-remove.sh`, `after-remove.tpl`          |
 | The viewer and the settings               | `apps/web/src/components/screenShare/`                                                                |
 
 Focused tests:
 `node node_modules/vite-plus/bin/vp test run packages/shared/src/screenShareChannel.test.ts packages/shared/src/desktopBootstrapToken.test.ts apps/server/src/auth/personDevice.test.ts apps/server/src/screenShare/ apps/desktop/src/screenShare/`,
 and from `apps/web`: `node ../../node_modules/vite-plus/bin/vp test run src/components/screenShare/`.
+The Linux package's scripts and contents:
+`node node_modules/vite-plus/bin/vp test run scripts/linux-maintainer-scripts.test.ts scripts/build-desktop-artifact.test.ts`;
+`scripts/linux-update-proof.mjs` checks install, update and removal on clean Ubuntu machines before a release.
 The headless fixture is listed in `docs/operations/checks.md`.
 
 Rules to keep when changing it:
@@ -560,5 +687,7 @@ Rules to keep when changing it:
   product decision, not a refactor.
 - The server stays unable to open a record: it is never given a key.
 - No frame leaves before the banner is up.
+- On Linux, the package never turns the service on, an update never deletes a grant, and nothing is
+  approved by a sudoers file or a polkit rule.
 - No input is posted before the banner says "is controlling" and the session list has it. Every end
   of control lets go of every key and button.

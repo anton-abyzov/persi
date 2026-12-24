@@ -581,6 +581,31 @@ export class LinuxBrowserSecretHostError extends Schema.TaggedError<LinuxBrowser
   }
 }
 
+/** The .deb would otherwise ship a Shared Desktop service that cannot start, or none at all. */
+export class LinuxScreenHostFileMissingError extends Schema.TaggedError<LinuxScreenHostFileMissingError>()(
+  "LinuxScreenHostFileMissingError",
+  {
+    filePath: Schema.String,
+    hint: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `The Linux package needs ${this.filePath} for Shared Desktop hosting, and it is missing. ${this.hint}`;
+  }
+}
+
+export class LinuxScreenHostPlaceholderError extends Schema.TaggedError<LinuxScreenHostPlaceholderError>()(
+  "LinuxScreenHostPlaceholderError",
+  {
+    filePath: Schema.String,
+    placeholder: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `${this.filePath} uses ${this.placeholder}, which the Linux package build does not know. It knows @APP_DIR@ and @APP_EXECUTABLE@.`;
+  }
+}
+
 export class DesktopIconSourceMissingError extends Schema.TaggedError<DesktopIconSourceMissingError>()(
   "DesktopIconSourceMissingError",
   {
@@ -1374,6 +1399,23 @@ export const LINUX_CAPTURE_EXTRA_RESOURCES = [
     to: "gnome-extension",
     filter: gnomeCaptureBundle.files,
   },
+] as const;
+/** The Linux app's file name, linked into /usr/bin by the .deb. */
+export const LINUX_EXECUTABLE_NAME = "specweave-studio-desktop";
+export const LINUX_SCREEN_BROKER_NAME = "persi-screen-broker";
+/** The bundled session rules. The service account runs them, so they cannot sit inside app.asar. */
+export const LINUX_SCREEN_RULES_NAME = "screen-host.cjs";
+/**
+ * Shared Desktop hosting's system files: the source in apps/desktop/resources/linux/screen and where
+ * the .deb installs it. The AppImage cannot install them, so it cannot host.
+ */
+export const LINUX_SCREEN_SYSTEM_FILES = [
+  ["persi-screen.service", "/usr/lib/systemd/system/persi-screen.service"],
+  ["persi-screen.sysusers.conf", "/usr/lib/sysusers.d/persi-screen.conf"],
+  ["70-persi-screen.rules", "/usr/lib/udev/rules.d/70-persi-screen.rules"],
+  ["persi-screen.pam", "/etc/pam.d/persi-screen"],
+  ["dev.persi.screen.policy", "/usr/share/polkit-1/actions/dev.persi.screen.policy"],
+  ["persi-screen-agent.desktop", "/etc/xdg/autostart/persi-screen-agent.desktop"],
 ] as const;
 export const LINUX_BROWSER_SECRET_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/browser-secret", to: "browser-secret" },
@@ -2486,10 +2528,12 @@ export const stageLinuxVoiceHelper = Effect.fn("stageLinuxVoiceHelper")(function
   yield* fs.chmod(destination, 0o755);
 }, Effect.scoped);
 
-export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(function* (input: {
-  readonly backend: "kde" | "hyprland";
+/** Builds one Linux Rust program, or finds the one CI restored, and returns its path. */
+const buildLinuxRustProgram = Effect.fn("buildLinuxRustProgram")(function* (input: {
+  readonly crate: string;
+  readonly binary: string;
+  readonly label: string;
   readonly repoRoot: string;
-  readonly stageResourcesDir: string;
   readonly arch: typeof BuildArch.Type;
   readonly verbose: boolean;
 }) {
@@ -2501,19 +2545,15 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
   const reuseHelpers = yield* Config.Boolean("STUDIO_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS").pipe(
     Config.withDefault(false),
   );
-  const binaryPath = path.join(
-    input.repoRoot,
-    `native/${input.backend}-snap-shot/target`,
-    rustTarget!,
-    `release/studio-${input.backend}-snap-shot`,
-  );
+  const crateDir = path.join(input.repoRoot, "native", input.crate);
+  const binaryPath = path.join(crateDir, "target", rustTarget!, "release", input.binary);
   if (!reuseHelpers) {
     const spawnCommand = yield* resolveSpawnCommand("cargo", [
       "build",
       "--locked",
       "--release",
       "--manifest-path",
-      path.join(input.repoRoot, `native/${input.backend}-snap-shot/Cargo.toml`),
+      path.join(crateDir, "Cargo.toml"),
       "--target",
       rustTarget!,
     ]);
@@ -2523,7 +2563,7 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
         shell: spawnCommand.shell,
       }),
       {
-        label: `cargo build ${input.backend} capture helper (${rustTarget})`,
+        label: `cargo build ${input.label} (${rustTarget})`,
         verbose: input.verbose,
       },
     );
@@ -2535,6 +2575,26 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
       arch: input.arch,
     });
   }
+  return binaryPath;
+});
+
+export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(function* (input: {
+  readonly backend: "kde" | "hyprland";
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const binaryPath = yield* buildLinuxRustProgram({
+    crate: `${input.backend}-snap-shot`,
+    binary: `studio-${input.backend}-snap-shot`,
+    label: `${input.backend} capture helper`,
+    repoRoot: input.repoRoot,
+    arch: input.arch,
+    verbose: input.verbose,
+  });
   const destination = path.join(input.stageResourcesDir, `${input.backend}-capture`);
   yield* fs.makeDirectory(destination, { recursive: true });
   const executable = path.join(destination, `studio-${input.backend}-snap-shot`);
@@ -2547,6 +2607,76 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
       path.join(destination, "protocols"),
     );
   }
+});
+
+/**
+ * Collects everything the Shared Desktop service needs, in one folder outside the app: the broker,
+ * the bundled session rules, and the system files with the app's install path filled in (a nightly
+ * installs to another one). fpm copies each file's mode, so the modes are set here.
+ */
+export const stageLinuxScreenHost = Effect.fn("stageLinuxScreenHost")(function* (input: {
+  readonly repoRoot: string;
+  readonly desktopDistDir: string;
+  readonly destinationDirectory: string;
+  readonly productName: string;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const systemDir = path.join(input.repoRoot, "apps/desktop/resources/linux/screen");
+  const rulesPath = path.join(input.desktopDistDir, LINUX_SCREEN_RULES_NAME);
+  const required = [
+    ...LINUX_SCREEN_SYSTEM_FILES.map(([name]) => ({
+      filePath: path.join(systemDir, name),
+      hint: "It is part of the repository; restore it.",
+    })),
+    {
+      filePath: rulesPath,
+      hint: "Run 'vp run build:desktop' first (apps/desktop/vite.config.ts bundles it).",
+    },
+  ];
+  // Before the Rust build, which takes minutes.
+  for (const file of required) {
+    if (!(yield* fs.exists(file.filePath))) return yield* new LinuxScreenHostFileMissingError(file);
+  }
+
+  const install = Effect.fn("installLinuxScreenHostFile")(function* (
+    source: string,
+    name: string,
+    mode: number,
+  ) {
+    const destination = path.join(input.destinationDirectory, name);
+    yield* fs.copyFile(source, destination);
+    yield* fs.chmod(destination, mode);
+  });
+  yield* fs.makeDirectory(input.destinationDirectory, { recursive: true });
+  yield* install(rulesPath, LINUX_SCREEN_RULES_NAME, 0o644);
+
+  const appDir = `/opt/${input.productName}`;
+  for (const [name] of LINUX_SCREEN_SYSTEM_FILES) {
+    const source = path.join(systemDir, name);
+    const text = (yield* fs.readFileString(source))
+      .replaceAll("@APP_DIR@", appDir)
+      .replaceAll("@APP_EXECUTABLE@", `${appDir}/${LINUX_EXECUTABLE_NAME}`);
+    const placeholder = /@[A-Z][A-Z_]*@/.exec(text)?.[0];
+    if (placeholder !== undefined) {
+      return yield* new LinuxScreenHostPlaceholderError({ filePath: source, placeholder });
+    }
+    const destination = path.join(input.destinationDirectory, name);
+    yield* fs.writeFileString(destination, text);
+    yield* fs.chmod(destination, 0o644);
+  }
+
+  const brokerPath = yield* buildLinuxRustProgram({
+    crate: "linux-screen-broker",
+    binary: LINUX_SCREEN_BROKER_NAME,
+    label: "screen broker",
+    repoRoot: input.repoRoot,
+    arch: input.arch,
+    verbose: input.verbose,
+  });
+  yield* install(brokerPath, LINUX_SCREEN_BROKER_NAME, 0o755);
 });
 
 export const stageMacVoiceHelper = Effect.fn("stageMacVoiceHelper")(function* (input: {
@@ -3325,6 +3455,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   // Windows only: true when stageLiveControlWindows staged the Persi Jarvis helper. Only then
   // does the package list resources/jarvis and sign its two libraries.
   windowsLiveControl = false,
+  // Linux only: the folder stageLinuxScreenHost filled. The .deb installs Shared Desktop hosting
+  // from it.
+  linuxScreenHostDir?: string,
 ) {
   const jarvisHelper = platform === "win" && windowsLiveControl;
   const buildConfig: Record<string, unknown> = {
@@ -3500,7 +3633,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       target: target === "AppImage" ? [target, "deb"] : [target],
       // The .deb links this name into /usr/bin. `specweave-studio` is the CLI,
       // so the desktop app must not claim it on PATH.
-      executableName: "specweave-studio-desktop",
+      executableName: LINUX_EXECUTABLE_NAME,
       icon: "icons",
       category: "Development",
       synopsis: DESKTOP_APP_TAGLINE,
@@ -3527,10 +3660,20 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       // keeps its handler: the type is defined in specwithcode-excalidraw.xml.
       ...(isDefaultOpenerBuild(version) ? { fileAssociations: WHITEBOARD_FILE_ASSOCIATIONS } : {}),
     };
+    const linuxResources = path.join(repoRoot, "apps/desktop/resources/linux");
     buildConfig.deb = {
+      // electron-builder's own scripts with Persi's steps after them; one of ours replaces its default.
+      afterInstall: path.join(linuxResources, "after-install.tpl"),
+      afterRemove: path.join(linuxResources, "after-remove.tpl"),
       // FPM runs outside the staged app directory, so source paths must be absolute.
       // AppStream consumers associate this metadata with our specweave-studio-desktop.desktop entry.
       fpm: [
+        // Options come first: fpm reads everything after the first path mapping as another path.
+        // electron-builder has no setting for a before-remove script.
+        `--before-remove=${path.join(linuxResources, "before-remove.sh")}`,
+        // As a dpkg configuration file, an edited /etc/pam.d/persi-screen would make dpkg stop an
+        // update to ask a question nobody can answer, and would outlive a removal.
+        "--deb-no-default-config-files",
         `${path.join(repoRoot, "apps/desktop/resources/linux/com.specweave.studio.metainfo.xml")}=/usr/share/metainfo/com.specweave.studio.metainfo.xml`,
         `${path.join(repoRoot, "THIRD_PARTY_NOTICES.md")}=/usr/share/doc/specweave-studio/copyright`,
         `${path.join(repoRoot, "LICENSE")}=/usr/share/doc/specweave-studio/LICENSE`,
@@ -3538,6 +3681,16 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         `${path.join(repoRoot, "apps/desktop/resources/linux/update-helper")}=/usr/lib/specwithcode/update-helper`,
         `${path.join(repoRoot, "apps/desktop/resources/linux/update-key.gpg")}=/usr/lib/specwithcode/update-key.gpg`,
         `${path.join(repoRoot, "apps/desktop/resources/linux/com.specwithcode.studio.update.policy")}=/usr/share/polkit-1/actions/com.specwithcode.studio.update.policy`,
+        // Shared Desktop hosting, installed turned off; see docs/studio/screen-sharing.md.
+        ...(linuxScreenHostDir === undefined
+          ? []
+          : [
+              `${path.join(linuxScreenHostDir, LINUX_SCREEN_BROKER_NAME)}=/usr/lib/specwithcode/${LINUX_SCREEN_BROKER_NAME}`,
+              `${path.join(linuxScreenHostDir, LINUX_SCREEN_RULES_NAME)}=/usr/lib/specwithcode/${LINUX_SCREEN_RULES_NAME}`,
+              ...LINUX_SCREEN_SYSTEM_FILES.map(
+                ([name, installed]) => `${path.join(linuxScreenHostDir, name)}=${installed}`,
+              ),
+            ]),
         // Teaches the desktop that `*.excalidraw` is a board, not plain JSON. Only the
         // release build: a nightly or preview package registers nothing, and two packages
         // must not both own the file.
@@ -3563,6 +3716,15 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         "libxss1",
         "libxtst6",
         "xdg-utils",
+      ],
+      // For Shared Desktop hosting, which the app runs without: apt installs these when it can, and an
+      // update never fails because it cannot. The first is electron-builder's default.
+      recommends: [
+        "libappindicator3-1",
+        "libegl1",
+        "libgles2",
+        "pkexec | policykit-1",
+        "polkitd | policykit-1",
       ],
     };
   }
@@ -4428,6 +4590,10 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
 
   yield* Effect.log("[desktop-artifact] Staging release app...");
   yield* fs.copy(distDirs.desktopDist, path.join(stageAppDir, "apps/desktop/dist-electron"));
+  // The Linux package installs the session rules beside app.asar; nothing reads a copy inside it.
+  for (const name of [LINUX_SCREEN_RULES_NAME, `${LINUX_SCREEN_RULES_NAME}.map`]) {
+    yield* fs.remove(path.join(stageAppDir, "apps/desktop/dist-electron", name), { force: true });
+  }
   yield* fs.copy(distDirs.desktopResources, stageResourcesDir);
   if (options.platform === "linux") {
     const extensionDir = path.join(stageAppDir, "apps/desktop/gnome-extension");
@@ -4476,6 +4642,18 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
         arch: options.arch,
         verbose: options.verbose,
       });
+  }
+  const linuxScreenHostDir =
+    options.platform === "linux" ? path.join(stageRoot, "screen-host") : undefined;
+  if (linuxScreenHostDir !== undefined) {
+    yield* stageLinuxScreenHost({
+      repoRoot,
+      desktopDistDir: distDirs.desktopDist,
+      destinationDirectory: linuxScreenHostDir,
+      productName: resolveDesktopProductName(appVersion, "linux"),
+      arch: options.arch,
+      verbose: options.verbose,
+    });
   }
   yield* stageBrowserSecret({
     repoRoot,
@@ -4631,6 +4809,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
       options.arch,
       originRepository,
       windowsLiveControl,
+      linuxScreenHostDir,
     ),
     dependencies: stageDependencies,
     devDependencies: {

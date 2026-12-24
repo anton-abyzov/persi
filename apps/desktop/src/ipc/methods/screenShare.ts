@@ -49,6 +49,8 @@ import * as ElectronSafeStorage from "../../electron/ElectronSafeStorage.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import { currentPermissions } from "../../permissions/currentPermissions.ts";
+import { ScreenShareSettingsClient } from "../../screenShare/linux/settingsClient.ts";
+import { systemSettingsDeps } from "../../screenShare/linux/settingsClient.system.ts";
 import { coalescedProbe } from "../../screenShare/coalescedProbe.ts";
 import { makeScreenCapture, screenRecordingGranted } from "../../screenShare/ScreenCapture.ts";
 import { ScreenCaptureKeys } from "../../screenShare/ScreenCaptureKeys.ts";
@@ -82,6 +84,7 @@ import {
   SCREEN_SHARE_GET_STATE_CHANNEL,
   SCREEN_SHARE_REMOVE_GRANT_CHANNEL,
   SCREEN_SHARE_SET_ENABLED_CHANNEL,
+  SCREEN_SHARE_SET_LOGIN_CHANNEL,
   SCREEN_SHARE_SET_UNLOCK_CHANNEL,
   SCREEN_SHARE_BEGIN_VIEW_CHANNEL,
   SCREEN_SHARE_END_VIEW_CHANNEL,
@@ -157,6 +160,70 @@ const openSocket = (url: string): HostSocket => {
   ws.addEventListener("error", () => done(1006, ""));
   return socket;
 };
+
+/**
+ * 2018: on Linux the screen service of the machine hosts, never this app. Settings here shows
+ * what the service says and passes choices on; the service asks a person before it allows one.
+ */
+const installLinuxSettings = Effect.fn("desktop.ipc.installLinuxScreenShareSettings")(function* (
+  ipc: DesktopIpc.DesktopIpc["Service"],
+) {
+  const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  const client = yield* Effect.acquireRelease(
+    Effect.sync(
+      () =>
+        new ScreenShareSettingsClient(
+          systemSettingsDeps(
+            (detail) =>
+              void runPromise(
+                Effect.logWarning("The screen service was not switched.", { detail }),
+              ),
+          ),
+        ),
+    ),
+    (made) => Effect.sync(() => made.dispose()),
+  );
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SCREEN_SHARE_GET_STATE_CHANNEL,
+      payload: Schema.Undefined,
+      result: ScreenShareLocalState,
+      handler: () => Effect.promise(() => client.getState()),
+    }),
+  );
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SCREEN_SHARE_SET_ENABLED_CHANNEL,
+      payload: Schema.Boolean,
+      result: ScreenShareLocalState,
+      handler: (enabled) => Effect.promise(() => client.setEnabled(enabled)),
+    }),
+  );
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SCREEN_SHARE_REMOVE_GRANT_CHANNEL,
+      payload: Schema.String,
+      result: ScreenShareLocalState,
+      handler: (thumbprint) => Effect.promise(() => client.removeGrant(thumbprint)),
+    }),
+  );
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SCREEN_SHARE_SET_UNLOCK_CHANNEL,
+      payload: Schema.Struct({ thumbprint: Schema.String, on: Schema.Boolean }),
+      result: ScreenShareLocalState,
+      handler: ({ thumbprint, on }) => Effect.promise(() => client.setUnlock(thumbprint, on)),
+    }),
+  );
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: SCREEN_SHARE_SET_LOGIN_CHANNEL,
+      payload: Schema.Struct({ thumbprint: Schema.String, on: Schema.Boolean }),
+      result: ScreenShareLocalState,
+      handler: ({ thumbprint, on }) => Effect.promise(() => client.setLogin(thumbprint, on)),
+    }),
+  );
+});
 
 export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
@@ -417,6 +484,10 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
   );
   yield* Effect.addFinalizer(() => Effect.sync(() => viewerWindows.closeAll()));
 
+  if (environment.platform === "linux") {
+    yield* installLinuxSettings(ipc);
+    return;
+  }
   if (environment.platform !== "darwin") {
     // Other systems cannot show their screen yet. The window still asks, and hears "not here".
     for (const channel of [

@@ -16,7 +16,7 @@ on:
       phases:
         required: false
         type: string
-        default: update,retry,replaced,signed
+        default: update,retry,replaced,signed,hosting
   workflow_dispatch:
     inputs:
       version:
@@ -24,10 +24,10 @@ on:
         required: true
         type: string
       phases:
-        description: update, retry, replaced, signed (retry and replaced need a candidate with #1199)
+        description: update, retry, replaced, signed, hosting (retry and replaced need a candidate with #1199)
         required: false
         type: string
-        default: update,retry,replaced,signed
+        default: update,retry,replaced,signed,hosting
 
 permissions:
   contents: read
@@ -120,7 +120,7 @@ jobs:
           fi
       - name: Prove the update
         env:
-          PHASES: ${{ inputs.phases || 'update,retry,replaced,signed' }}
+          PHASES: ${{ inputs.phases || 'update,retry,replaced,signed,hosting' }}
         # The versioned .deb by name: from 1.0.311 the artifact and the release also carry the
         # version-free SpecWithCode-amd64.deb (and Persi-amd64.deb from the rename on), so a glob on
         # the amd64 suffix matches several files.

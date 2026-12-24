@@ -604,6 +604,8 @@ const UNLOCK_REASONS = {
   caps_lock: true,
   still_locked: true,
   stopping: true,
+  wrong_password: true,
+  unavailable: true,
 } as const satisfies Record<UnlockReason, true>;
 
 /** What a helper line says, or null when it says nothing the app reads. */

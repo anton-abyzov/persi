@@ -24,6 +24,7 @@ import {
   promptHtml,
   promptSize,
   SCREEN_SHARE_BANNER_SIZE,
+  type ScreenShareWords,
 } from "./screenShareWindows.logic.ts";
 
 export interface ScreenShareWindowHandlers {
@@ -73,10 +74,13 @@ export class ScreenShareWindows {
   private readonly onMessage: (event: Electron.IpcMainEvent, message: unknown) => void;
   private readonly preload: string;
   private readonly handlers: ScreenShareWindowHandlers;
+  private readonly words: ScreenShareWords | undefined;
 
-  constructor(preload: string, handlers: ScreenShareWindowHandlers) {
+  /** `words`, 2018: a Linux machine's; a Mac's when absent. */
+  constructor(preload: string, handlers: ScreenShareWindowHandlers, words?: ScreenShareWords) {
     this.preload = preload;
     this.handlers = handlers;
+    this.words = words;
     this.onMessage = (event, message) => {
       const action = parseWindowAction(message);
       if (action === null) return;
@@ -136,7 +140,7 @@ export class ScreenShareWindows {
       window.setSize(size.width, size.height);
     }
     const shown = window;
-    void shown.loadURL(dataUrl(promptHtml(view))).then(
+    void shown.loadURL(dataUrl(promptHtml(view, this.words))).then(
       () => {
         if (!shown.isDestroyed() && this.prompt === shown) shown.showInactive();
       },
@@ -180,7 +184,7 @@ export class ScreenShareWindows {
     this.retiring = same ? up.filter((window) => this.isReady(window)) : [];
     this.banners = [];
     this.destroy(up.filter((window) => !this.retiring.includes(window)));
-    const html = dataUrl(bannerHtml(view));
+    const html = dataUrl(bannerHtml(view, this.words));
     try {
       for (const display of Electron.screen.getAllDisplays()) this.addBanner(display, html);
     } catch {

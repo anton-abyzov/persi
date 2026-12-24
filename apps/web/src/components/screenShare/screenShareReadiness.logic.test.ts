@@ -87,6 +87,35 @@ describe("machineReadinessModel (1519)", () => {
   });
 });
 
+describe("a Linux machine's readiness (2018)", () => {
+  const linux = (
+    readiness: Partial<ScreenShareReadiness> = {},
+    over: Partial<ScreenShareMachineReadiness> = {},
+  ) =>
+    machineReadinessModel(
+      attached(over, { controlList: "", platform: "linux", ...readiness }),
+      "tower",
+    );
+
+  it("shows no macOS step, whatever it lacks", () => {
+    expect(linux().tone).toBe("ready");
+    const models = [
+      linux({}, { enabled: false }),
+      linux({ reason: "service_off" }),
+      linux({ reason: "no_display" }),
+      linux({ control: "login_screen" }),
+      linux({ control: "accessibility", screenRecording: false }),
+      linux({ control: "a_later_reason" }),
+      linux({}, { supported: false }),
+    ];
+    for (const model of models) {
+      expect(model.tone).toBe("missing");
+      const all = [model.summary, ...model.steps].map(fill).join(" ");
+      expect(all).not.toMatch(/System Settings|macOS|Privacy|Accessibility|cannot share its/);
+    }
+  });
+});
+
 describe("askSetupWords (1519)", () => {
   it("says what happened to the ask", () => {
     expect(askSetupWords({ asked: true }, MACHINE).kind).toBe("success");
@@ -100,13 +129,27 @@ describe("askSetupWords (1519)", () => {
 });
 
 describe("readinessWithoutAsking", () => {
-  it("says Windows and Linux cannot share, even from an app older than the capability", () => {
-    for (const os of ["windows", "linux"]) {
+  it("says Windows cannot share, even from an app older than the capability", () => {
+    for (const os of ["windows"]) {
       expect(readinessWithoutAsking({ platform: { os }, capabilities: {} })).toBe("unsupported");
       expect(
         readinessWithoutAsking({ platform: { os }, capabilities: { screenShare: false } }),
       ).toBe("unsupported");
     }
+  });
+
+  it("says how to turn a Linux machine on, and never that it cannot share (2018)", () => {
+    const off = readinessWithoutAsking({
+      platform: { os: "linux" },
+      capabilities: { screenShare: false },
+    });
+    const model = machineReadinessModel(off, "tower", "linux");
+    expect(model.tone).toBe("missing");
+    expect(model.askable).toBe(false);
+    expect(model.steps.map(fill)[0]).toContain("On tower: turn on Screen sharing");
+    expect(readinessWithoutAsking({ platform: { os: "linux" }, capabilities: {} })).toBe("old");
+    const windows = machineReadinessModel("unsupported", "tower", "windows");
+    expect(fill(windows.summary)).toContain("a Mac or a Linux computer");
   });
 
   it("tells a Mac without the capability to update", () => {

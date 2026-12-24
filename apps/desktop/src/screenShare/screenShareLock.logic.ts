@@ -9,8 +9,9 @@ import {
   readScreenShareUnlock,
   type ScreenShareAuditLockEvent,
   type ScreenShareEndReason,
+  type ScreenShareUnlockFailure,
 } from "@specweave-studio/contracts";
-import type { ScreenShareSessionDeps } from "./screenShareSession.deps.ts";
+import type { ScreenShareKeptAttempts, ScreenShareSessionDeps } from "./screenShareSession.deps.ts";
 import type { Session } from "./screenShareSessionState.ts";
 import type {
   ScreenControlGate,
@@ -33,7 +34,11 @@ interface Attempts {
   pausedUntil: number;
   lastUnlock: number;
   generation: number;
+  /** 2018, Linux: why the last Unlock did not go through, told to the viewer. */
+  failure?: ScreenShareUnlockFailure | undefined;
 }
+
+const PAUSE_MS = SCREEN_SHARE_UNLOCK_PAUSE_MS;
 
 interface PendingResult {
   readonly origin: Session;
@@ -53,13 +58,31 @@ export class ScreenShareLock {
   private readonly probes = new WeakMap<Session, symbol>();
   private readonly pending = new Set<PendingResult>();
   private quitting = false;
+  /** 2018: kept attempts that could not be read pause every device this long. */
+  private readonly unreadUntil: number = 0;
+  /** Kept pauses with a timer that ends them here. */
+  private readonly resuming = new WeakSet<Attempts>();
 
   constructor(deps: ScreenShareSessionDeps, host: SessionHost) {
     this.deps = deps;
     this.host = host;
+    if (deps.attempts) {
+      const kept = deps.attempts.load();
+      const latest = deps.now() + PAUSE_MS;
+      if (kept === null) this.unreadUntil = latest;
+      for (const [tp, { failures, pausedUntil }] of Object.entries(kept ?? {}))
+        this.devices.set(tp, {
+          failures,
+          // A clock set back must not make a pause longer than one.
+          pausedUntil: Math.min(pausedUntil, latest),
+          lastUnlock: -Infinity,
+          generation: 0,
+        });
+    }
     this.relock = new ScreenShareRelock({
       after: deps.after,
       track: host.track,
+      ...(deps.system === undefined ? {} : { lockOnStop: true }),
       verifyOrphan: () => deps.control?.relockOrphaned() ?? Promise.resolve(null),
       result: (sid, ok) => {
         this.event(sid, ok ? "relocked" : "relock_failed");
@@ -99,15 +122,52 @@ export class ScreenShareLock {
     const tp = s.device.thumbprint;
     let a = this.devices.get(tp);
     if (!a) {
-      a = { failures: 0, pausedUntil: 0, lastUnlock: -Infinity, generation: 0 };
+      a = { failures: 0, pausedUntil: this.unreadUntil, lastUnlock: -Infinity, generation: 0 };
       this.devices.set(tp, a);
     }
     return a;
   }
 
   private paused(s: Session) {
-    const until = this.devices.get(s.device.thumbprint)?.pausedUntil ?? 0;
+    const until = this.devices.get(s.device.thumbprint)?.pausedUntil ?? this.unreadUntil;
     return until > this.deps.now() ? until : 0;
+  }
+
+  /** 2018: a pause kept from before a restart has no timer yet. */
+  private resumeKept(s: Session) {
+    const a = this.attempts(s);
+    const left = a.pausedUntil - this.deps.now();
+    if (left <= 0 || this.resuming.has(a)) return;
+    this.resuming.add(a);
+    this.endPause(s, a, left);
+  }
+
+  private endPause(s: Session, a: Attempts, ms: number) {
+    const until = a.pausedUntil;
+    this.deps.after(ms, () => {
+      if (a.pausedUntil !== until) return;
+      a.pausedUntil = 0;
+      this.keep();
+      this.refreshDevice(s);
+    });
+  }
+
+  /**
+   * 2018: writes the counts. `trying` counts one more failure for that device than there was: the
+   * password is about to go to the system, and a restart in the middle must not give the try back.
+   */
+  private keep(trying?: Attempts): boolean {
+    const { attempts, now } = this.deps;
+    if (!attempts) return true;
+    const all: Record<string, ScreenShareKeptAttempts> = {};
+    for (const [tp, a] of this.devices) {
+      const failures = a.failures + (a === trying ? 1 : 0);
+      const paused = failures >= SCREEN_SHARE_UNLOCK_FAILURES;
+      const pausedUntil = paused ? now() + PAUSE_MS : a.pausedUntil > now() ? a.pausedUntil : 0;
+      if (failures > 0 || pausedUntil > 0)
+        all[tp] = { failures: paused ? 0 : failures, pausedUntil };
+    }
+    return attempts.save(all);
   }
 
   pictureAllowed(s: Session) {
@@ -126,6 +186,7 @@ export class ScreenShareLock {
 
   // Re-evaluate the current grants and the actual helper version at every boundary.
   sync(s: Session) {
+    if (this.deps.attempts) this.resumeKept(s);
     const link = s.control.link;
     const allowed = this.allowed(s);
     s.lockAllowed = allowed;
@@ -173,6 +234,7 @@ export class ScreenShareLock {
     else if (s.lockAvailable) features.push(SCREEN_SHARE_FEATURES.lockScreenAvailable);
     if (!this.enabled(s)) return {};
     const until = this.paused(s);
+    const failure = until || (s.stillLocked && !s.unlocking) ? this.attempts(s).failure : undefined;
     const relock = s.relockFailed
       ? ("failed" as const)
       : this.relock.armed(s)
@@ -193,6 +255,7 @@ export class ScreenShareLock {
               ...(this.capsLock.has(s) ? { capsLock: true as const } : {}),
               picture: !!s.lockPicture && this.pictureAllowed(s),
               ...(until ? { pausedUntil: until } : {}),
+              ...(failure ? { failure } : {}),
             },
           }
         : {}),
@@ -237,6 +300,8 @@ export class ScreenShareLock {
       if (check.origin.device.thumbprint === s.device.thumbprint) check.finish();
     a.failures = 0;
     a.pausedUntil = 0;
+    a.failure = undefined;
+    this.keep();
     this.event(s.sid, "unlock_ok");
     this.deps.store.touchUnlockGrant(s.device.thumbprint);
   }
@@ -308,11 +373,16 @@ export class ScreenShareLock {
     for (const pending of this.pending) {
       if (thumbprint && pending.owner.device.thumbprint !== thumbprint) continue;
       const end = pending.exit;
-      if (!end || end.leave || end.reason === "stopped_at_machine") continue;
+      if (!end || end.leave || this.left(end.reason)) continue;
       if (graceEnds.has(end.reason)) end.reason = "turned_off";
       if (this.deps.capture.lockState?.() === "unlocked") this.lateSuccess(pending);
     }
     this.relock.force(thumbprint);
+  }
+
+  /** Stop at the machine leaves it unlocked, except on Linux (2018), where any program could press it. */
+  private left(reason: ScreenShareEndReason | undefined) {
+    return reason === "stopped_at_machine" && this.deps.system === undefined;
   }
 
   private lateSuccess(pending: PendingResult) {
@@ -325,7 +395,7 @@ export class ScreenShareLock {
     // Attribute the result to the original session even if the device is back
     // under another session id. A stopped helper cannot own the next deadline.
     this.recordSuccess(origin);
-    if (exit?.reason === "stopped_at_machine" || exit?.leave) return;
+    if (this.left(exit?.reason) || exit?.leave) return;
     if (
       !approved ||
       (exit && !graceEnds.has(exit.reason)) ||
@@ -340,15 +410,12 @@ export class ScreenShareLock {
   private failure(s: Session, a: Attempts) {
     this.event(s.sid, "unlock_failed");
     if (++a.failures >= SCREEN_SHARE_UNLOCK_FAILURES && !this.paused(s)) {
-      a.pausedUntil = this.deps.now() + SCREEN_SHARE_UNLOCK_PAUSE_MS;
+      a.pausedUntil = this.deps.now() + PAUSE_MS;
       a.failures = 0;
-      const until = a.pausedUntil;
-      this.deps.after(SCREEN_SHARE_UNLOCK_PAUSE_MS, () => {
-        if (a.pausedUntil !== until) return;
-        a.pausedUntil = 0;
-        this.refreshDevice(s);
-      });
+      this.resuming.add(a);
+      this.endPause(s, a, PAUSE_MS);
     }
+    this.keep();
     this.refreshDevice(s);
   }
 
@@ -389,7 +456,9 @@ export class ScreenShareLock {
   }
 
   filter(s: Session, events: ReadonlyArray<HelperEvent>) {
-    if (!this.allowed(s) || s.unlocking) return s.control.held.releasesIn(events);
+    // 2018: a claimed lock can be forged on Linux, so nothing is typed or clicked behind one.
+    if (!this.allowed(s) || s.unlocking || this.deps.system !== undefined)
+      return s.control.held.releasesIn(events);
     const out: HelperEvent[] = [];
     for (const e of events) {
       if (e.t === "button" && e.down && !(s.lockConfirmed && s.lockPicture)) continue;
@@ -418,6 +487,13 @@ export class ScreenShareLock {
       ) {
         return this.host.refresh(s);
       }
+      a.failure = undefined;
+      if (!this.keep(a)) {
+        // A try that cannot be counted is not made.
+        a.failure = "unavailable";
+        s.stillLocked = true;
+        return this.host.refresh(s);
+      }
       if (!this.event(s.sid, "unlock_tried")) return this.host.fault(s);
       a.lastUnlock = s.lastHeard;
       this.capsLock.delete(s);
@@ -440,7 +516,7 @@ export class ScreenShareLock {
             if (a.generation !== generation) return;
             const state = this.deps.capture.lockState?.();
             if (state === "unlocked") this.lateSuccess(pending);
-            else if (state === "locked") this.failure(s, a);
+            else if (state === "locked" || this.deps.attempts) this.failure(s, a);
             else this.event(s.sid, "unlock_failed");
           });
           if (this.host.current() === s) this.host.refresh(s);
@@ -453,12 +529,22 @@ export class ScreenShareLock {
         } else if (
           result.reason === "not_lock_screen" ||
           result.reason === "caps_lock" ||
-          result.reason === "busy"
+          result.reason === "busy" ||
+          result.reason === "unavailable"
         ) {
+          // Nothing was tried, so nothing counts.
+          this.keep();
           if (result.reason === "caps_lock" && s.control.link === link) this.capsLock.add(s);
+          if (result.reason === "unavailable") {
+            a.failure = "unavailable";
+            s.stillLocked = true;
+          }
           this.event(s.sid, "unlock_failed");
           if (this.host.current() === s) this.host.refresh(s);
-        } else this.failure(s, a);
+        } else {
+          if (result.reason === "wrong_password") a.failure = "wrong_password";
+          this.failure(s, a);
+        }
       };
       this.host.track(
         link.unlock(bytes).then(finish, () => finish({ ok: false, reason: "stopping" })),

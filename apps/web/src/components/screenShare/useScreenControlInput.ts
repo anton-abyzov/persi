@@ -60,6 +60,8 @@ export function useScreenControlInput(input: {
   readonly heldKeys?: boolean;
   /** The machine reads Fn (`fn`). */
   readonly fn?: boolean;
+  /** 2018: a Linux machine: Command goes as Control, and Option+Tab as Alt+Tab. */
+  readonly linux?: boolean;
   /** Desktop control with `actions`: hovering at the picture's bottom can reveal the Dock. */
   readonly edge?: boolean;
   /**
@@ -92,6 +94,7 @@ export function useScreenControlInput(input: {
   const keys2 = input.keys2 === true;
   const heldKeys = input.heldKeys === true;
   const fn = input.fn === true;
+  const linux = input.linux === true;
   const edge = input.edge === true;
   const characters = input.characters === true;
   const sendRef = useRef(input.send);
@@ -114,6 +117,8 @@ export function useScreenControlInput(input: {
       heldKeys,
       fn,
       capsEachEdge: isMacPlatform(navigator.platform),
+      // Only a keyboard with a Command key: Super on another device's keyboard stays Super.
+      ...(linux ? { chords: false, commandAsControl: isMacPlatform(navigator.platform) } : {}),
     });
     const pacer = new ControlSendPacer();
     let sentAt = performance.now();
@@ -492,6 +497,7 @@ export function useScreenControlInput(input: {
     keys2,
     heldKeys,
     fn,
+    linux,
     edge,
     characters,
     token,

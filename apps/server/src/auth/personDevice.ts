@@ -15,6 +15,9 @@
  *
  * The app on this machine is told apart the other way round (`isOwnApp`): the
  * desktop proof, straight from this machine, never over Connect.
+ *
+ * A Linux machine's screen service (2018) is neither, and has no session at
+ * all: `isSystemHostRequest` says only that its request may be asked to sign.
  */
 import { AuthAccessWriteScope, AuthVoiceConverseScope } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
@@ -274,3 +277,41 @@ export const ownAppStandingHolds = (
     different |= verifier[index]! ^ standing.verifier[index]!;
   return different === 0 && verifier.byteLength > 0;
 };
+
+/**
+ * Whether a request may be the screen service of this Linux machine (2018): over loopback, past
+ * no proxy and not over Connect, and with no credential and no web page behind it. It proves
+ * nothing by itself. The caller must have it sign a fresh nonce before anything it sends counts.
+ */
+export const isSystemHostRequest = (
+  request: HttpServerRequest.HttpServerRequest,
+  /** The URL's query, where a ticket would be. The service's address has none. */
+  query: string,
+): boolean =>
+  query === "" &&
+  request.headers.authorization === undefined &&
+  request.headers.cookie === undefined &&
+  request.headers.origin === undefined &&
+  // No address of this machine's own: only loopback is left.
+  arrivedFromThisMachine(request, []);
+
+/** How long a signature stands. The service signs again every 4 minutes, so one may be missed. */
+export const SYSTEM_HOST_PROOF_MS = 10 * 60_000;
+
+/**
+ * What is kept of a signature that verified. It stands for one socket on the
+ * host route and nothing else: it is no session, holds no scope, and no other
+ * route reads it.
+ */
+export interface SystemHostStanding {
+  readonly kind: "system";
+  /** The text of the key file the signature was checked with. */
+  readonly pem: string;
+  readonly untilMs: number;
+}
+
+/** Whether it still holds: root's key file is unchanged and the service signed lately. */
+export const systemHostStandingHolds = (
+  standing: SystemHostStanding,
+  now: { readonly pem: string | null; readonly nowMs: number },
+): boolean => now.pem === standing.pem && now.nowMs < standing.untilMs;

@@ -17,6 +17,8 @@ interface Deps extends Clock {
   readonly verifyOrphan: () => Promise<boolean | null>;
   readonly result: (sid: string, locked: boolean) => void;
   readonly track: (work: Promise<unknown>) => void;
+  /** 2018: Stop at the machine locks it too. On Linux another program could press Stop. */
+  readonly lockOnStop?: boolean;
 }
 interface Duty {
   sid: string;
@@ -132,7 +134,10 @@ export class ScreenShareRelock {
     const duty = this.duty;
     if (!duty || !this.armed(session)) return false;
     const owns = !!link && duty.link === link;
-    if (reason === "stopped_at_machine" || (reason === "viewer_ended" && leave)) {
+    if (
+      (reason === "stopped_at_machine" && this.deps.lockOnStop !== true) ||
+      (reason === "viewer_ended" && leave)
+    ) {
       this.take();
       if (duty.link) this.deps.track(this.disarm(duty.link));
     } else if (!graceEnds.has(reason)) this.force();

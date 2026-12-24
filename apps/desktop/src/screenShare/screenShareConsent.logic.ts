@@ -1,5 +1,6 @@
 // @effect-diagnostics globalDate:off -- Formatting the injected clock.
 import {
+  SCREEN_SHARE_LOGIN_GRANT_ID_PREFIX,
   SCREEN_SHARE_UNLOCK_GRANT_ID_PREFIX,
   SCREEN_SHARE_CONTROL_ASKS,
   SCREEN_SHARE_PROMPT_MS,
@@ -10,6 +11,7 @@ import {
   type ScreenShareControlState,
   type ScreenShareEndReason,
   type ScreenShareSessionState,
+  type ScreenShareAuditLockEvent,
   type ScreenShareGrant,
 } from "@specweave-studio/contracts";
 import {
@@ -21,7 +23,11 @@ import {
 } from "@specweave-studio/shared/screenShareChannel";
 
 import { namedViewerOf as who, viewerName } from "./screenShareViewerName.logic.ts";
-import type { ScreenShareSessionDeps, ScreenSharePromptView } from "./screenShareSession.deps.ts";
+import type {
+  ScreenShareApproval,
+  ScreenSharePromptView,
+  ScreenShareSessionDeps,
+} from "./screenShareSession.deps.ts";
 import type { ControlPromptView } from "./screenShareWindows.logic.ts";
 import type { Session } from "./screenShareSessionState.ts";
 /** After the system's dialog ended without a person, how long before another may be put up. */
@@ -37,6 +43,10 @@ interface ConsentOwner {
   end(session: Session, reason: ScreenShareEndReason, why?: "locked_no_grant"): void;
   start(session: Session, unlock: boolean): Promise<void>;
   changed(thumbprint: string, on: boolean): void;
+  /** 2018: ends a session that has nothing to show or nobody to ask on the screen now in front. */
+  turnedAway?(session: Session, asks: boolean): boolean;
+  /** 2018: the login permission of a device changed. */
+  loginChanged?(thumbprint: string): void;
 }
 
 /** All choices that can grant access share one system authentication dialog. */
@@ -71,7 +81,10 @@ export class ScreenShareConsent {
    * they are not, when it cannot be asked, or when another such dialog is up:
    * two dialogs at once would let one be answered in place of the other.
    */
-  private async personPresent(reason: string): Promise<"present" | "absent" | "not_asked"> {
+  private async personPresent(
+    reason: string,
+    approval?: ScreenShareApproval,
+  ): Promise<"present" | "absent" | "not_asked"> {
     if (this.asking) return "not_asked";
     // A dialog that was just cancelled or failed is not put straight back up:
     // a click that keeps summoning it gets one dialog every few seconds at most.
@@ -79,7 +92,7 @@ export class ScreenShareConsent {
     this.asking = true;
     let present = false;
     try {
-      present = (await this.deps.authenticate(reason)) === true;
+      present = (await this.deps.authenticate(reason, approval)) === true;
     } catch {
       present = false;
     } finally {
@@ -111,6 +124,7 @@ export class ScreenShareConsent {
       answer === "always"
         ? `always allow "${label}" (${shortId}) to view this Mac's screen without asking again`
         : `allow "${label}" (${shortId}) to view this Mac's screen this once`,
+      { action: "view", label, shortId },
     );
     // The session may have timed out, been denied or ended while the dialog was up:
     // then the answer is for nothing, and is dropped.
@@ -166,7 +180,11 @@ export class ScreenShareConsent {
     const { store } = this.deps;
     const grant = this.unlockOwner(thumbprint);
     const had = store.hasUnlockGrant(thumbprint);
-    if (store.removeGrant(thumbprint) && grant && had) this.auditGrant(grant, false);
+    const hadLogin = store.hasLoginGrant(thumbprint);
+    if (store.removeGrant(thumbprint) && grant && had) {
+      this.auditGrant(grant, false);
+      if (hadLogin) this.auditGrant(grant, false, true);
+    }
     const current = this.owner.current();
     if (current?.device.thumbprint === thumbprint) this.owner.end(current, "grant_removed");
     this.deps.changed();
@@ -215,8 +233,10 @@ export class ScreenShareConsent {
       return this.owner.end(session, "handshake_failed");
     }
     session.cancelStage?.();
+    const granted = !session.firstUse && this.deps.store.hasGrant(session.device.thumbprint);
+    if (this.owner.turnedAway?.(session, !granted) === true) return;
     // A grant counts only for a device this machine has seen through a first use.
-    if (!session.firstUse && this.deps.store.hasGrant(session.device.thumbprint)) {
+    if (granted) {
       session.outcome = "allowed_by_grant";
       return this.owner.goLive(session);
     }
@@ -295,6 +315,7 @@ export class ScreenShareConsent {
     const label = viewerName(session.device);
     const present = await this.personPresent(
       `always allow "${label}" (${shortId}) to control${unlock ? " and unlock" : ""} this Mac, also with nobody at it`,
+      { action: "control", label, shortId, ...(unlock ? { unlock } : {}) },
     );
     // Denied, timed out, ended or asked about again while the dialog was up: the answer is for nothing.
     if (
@@ -345,10 +366,18 @@ export class ScreenShareConsent {
     return this.deps.store.controlGrants.find((grant) => grant.thumbprint === thumbprint);
   }
 
-  private auditGrant(grant: ScreenShareGrant, on: boolean) {
+  private auditGrant(grant: ScreenShareGrant, on: boolean, login = false) {
     const { store, now } = this.deps;
     const at = new Date(now()).toISOString();
-    const base = `${SCREEN_SHARE_UNLOCK_GRANT_ID_PREFIX}${at}`;
+    const prefix = login ? SCREEN_SHARE_LOGIN_GRANT_ID_PREFIX : SCREEN_SHARE_UNLOCK_GRANT_ID_PREFIX;
+    const base = `${prefix}${at}`;
+    const event: ScreenShareAuditLockEvent = login
+      ? on
+        ? "login_grant_added"
+        : "login_grant_removed"
+      : on
+        ? "unlock_grant_added"
+        : "unlock_grant_removed";
     let id = base;
     for (let i = 1; store.audit.some((entry) => entry.id === id); i++) id = `${base}-${i}`;
     store.recordAudit({
@@ -357,7 +386,7 @@ export class ScreenShareConsent {
       ...who(grant),
       mode: "view",
       outcome: on ? "allowed_always" : "refused",
-      lock: [{ event: on ? "unlock_grant_added" : "unlock_grant_removed", at }],
+      lock: [{ event, at }],
     });
   }
 
@@ -395,15 +424,51 @@ export class ScreenShareConsent {
     if (on) {
       const reason = `allow "${viewerName(grant)}" (${grant.shortId}) to unlock this Mac at the lock screen`;
       if (
-        (await this.personPresent(reason)) !== "present" ||
+        (await this.personPresent(reason, {
+          action: "unlock",
+          label: viewerName(grant),
+          shortId: grant.shortId,
+        })) !== "present" ||
         version !== this.version ||
         this.unlockOwner(thumbprint)?.grantedAt !== grant.grantedAt
       )
         return false;
     }
+    const hadLogin = store.hasLoginGrant(thumbprint);
     const saved = on ? store.addUnlockGrant(thumbprint) : store.removeUnlockGrant(thumbprint);
     if (saved) this.auditGrant(grant, on);
+    // 2018: the login screen rests on unlock and went with it.
+    if (saved && !on && hadLogin) this.auditGrant(grant, false, true);
     if (saved || !on) this.owner.changed(thumbprint, on);
+    this.deps.changed();
+    return saved;
+  }
+
+  /** 2018, Linux: the login screen for one device, which must hold a control and an unlock grant. */
+  async setLoginGrant(thumbprint: string, on: boolean): Promise<boolean> {
+    const { store } = this.deps;
+    const version = ++this.version;
+    const grant = this.unlockOwner(thumbprint);
+    if (!grant || this.deps.system === undefined) return false;
+    if (store.hasLoginGrant(thumbprint) === on) return true;
+    if (on) {
+      if (!store.hasUnlockGrant(thumbprint)) return false;
+      const label = viewerName(grant);
+      const { shortId } = grant;
+      if (
+        (await this.personPresent(`allow "${label}" (${shortId}) to use the login screen`, {
+          action: "login",
+          label,
+          shortId,
+        })) !== "present" ||
+        version !== this.version ||
+        this.unlockOwner(thumbprint)?.grantedAt !== grant.grantedAt
+      )
+        return false;
+    }
+    const saved = on ? store.addLoginGrant(thumbprint) : store.removeLoginGrant(thumbprint);
+    if (saved) this.auditGrant(grant, on, true);
+    if (!on) this.owner.loginChanged?.(thumbprint);
     this.deps.changed();
     return saved;
   }

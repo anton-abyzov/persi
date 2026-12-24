@@ -81,6 +81,8 @@ export interface ScreenShareLook {
    * lock screen: a locked Mac is looked at (`lock_frame`) instead of skipped. Never for a hard lock.
    */
   readonly lockScreenView?: true;
+  /** 2018, Linux: the login screen, for a device allowed to use it. Never a desktop or a lock screen. */
+  readonly loginView?: true;
 }
 
 export interface ScreenSharePromptView {
@@ -111,6 +113,38 @@ export interface ScreenShareBannerView {
   readonly unlocked?: boolean;
 }
 
+/** 2018: which screen of this machine is in front. `none`: no session is, as while one starts. */
+export type ScreenShareFront = "desktop" | "lock" | "login" | "other" | "none";
+
+/** 2018: what the system asks a person to approve, for a system whose dialog names it itself. */
+export interface ScreenShareApproval {
+  readonly action: "view" | "control" | "unlock" | "login";
+  readonly label: string;
+  readonly shortId: string;
+  /** With `control`: Can unlock was ticked, so the person approves that as well. */
+  readonly unlock?: true;
+}
+
+/** 2018: what a host that is not a Mac's app does differently. Without it every rule is a Mac's. */
+export interface ScreenShareHostSystem {
+  readonly platform: "linux";
+  /** `login` is acted on only for a device that may use the login screen. */
+  readonly front: () => ScreenShareFront;
+  /** Why nothing can be shown although this machine's own session is in front. */
+  readonly noDisplay: () => boolean;
+  /** How long the banner may take after an unlock or a sign-in; a Mac's has 2 seconds. */
+  readonly bannerWaitMs: () => number;
+  /** Features of the live state beyond viewport, control and control_status that work here. */
+  readonly features: ReadonlyArray<string>;
+}
+
+/** 2018: failed Unlocks of one device, as kept across a restart. */
+export interface ScreenShareKeptAttempts {
+  readonly failures: number;
+  /** Epoch milliseconds; 0 when it is not paused. */
+  readonly pausedUntil: number;
+}
+
 export interface ScreenShareSessionDeps {
   readonly store: ScreenShareStore;
   /** This build can share this system's screen at all. */
@@ -125,7 +159,7 @@ export interface ScreenShareSessionDeps {
   /** Tells the server the session is over, with the reason the viewer reads. */
   readonly close: (sid: string, reason: ScreenShareEndReason) => void;
   /** The system's own check that a person is here: Touch ID or the account password. */
-  readonly authenticate: (reason: string) => Promise<boolean>;
+  readonly authenticate: (reason: string, approval?: ScreenShareApproval) => Promise<boolean>;
   readonly prompt: {
     readonly show: (view: ScreenSharePromptView) => void;
     readonly hide: () => void;
@@ -157,6 +191,18 @@ export interface ScreenShareSessionDeps {
   readonly changed: () => void;
   /** 1519: control of this screen. Absent where it cannot be controlled. */
   readonly control?: ScreenShareControlDeps;
+  /** 2018: absent on a Mac. */
+  readonly system?: ScreenShareHostSystem;
+  /**
+   * 2018: keeps failed Unlocks across a restart. An attempt is counted here before the password
+   * goes to the system, and refused when it cannot be. Absent: counted in memory only.
+   */
+  readonly attempts?: {
+    /** By device thumbprint; null when it cannot be read: every device then waits out a pause. */
+    readonly load: () => Readonly<Record<string, ScreenShareKeptAttempts>> | null;
+    /** False when it was not written. */
+    readonly save: (all: Readonly<Record<string, ScreenShareKeptAttempts>>) => boolean;
+  };
 }
 
 export interface ScreenShareControlDeps {

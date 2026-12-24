@@ -66,6 +66,11 @@ Choose a desktop package for x64 or arm64 with glibc 2.35 or newer. Each link op
   for other distributions: `chmod +x` it and run it. AppImages need FUSE 2 (`libfuse2`, or
   `libfuse2t64` on Ubuntu 24.04).
 
+Only the `.deb` can let your other devices see and control this computer. It installs a system service
+for that, turned off, and you turn it on in Settings > Machines > Screen sharing. See
+[Share a Linux computer](../studio/screen-sharing.md#share-a-linux-computer). Removing the package also
+deletes the devices you allowed there and their keys.
+
 The glibc 2.35 floor applies to releases built after 1.0.132. Releases up to and including 1.0.132
 were built on Ubuntu 24.04 and need glibc 2.39 (Ubuntu 24.04, Debian 13 or later). Even on newer
 releases, two parts that come prebuilt from third-party packages need glibc 2.39 and do not load on
@@ -119,6 +124,9 @@ terminal and source control work as on macOS. These do not:
 
 - [Computer use](./computer-use.md) controls a Mac's screen and is macOS only. Windows and Linux
   apps say so instead of offering it.
+- [Screen sharing](../studio/screen-sharing.md) can show and control a Mac, or a Linux computer with
+  the `.deb` installed. A Windows computer or an AppImage can view other machines, but not show its own
+  screen.
 - Updates: the Windows app, the AppImage and the `.deb` install update themselves from the
   release, as on macOS. The `.deb` updates without a password in your desktop session: it checks
   the release's signature and installs only a newer `studio` package. The first update onto a

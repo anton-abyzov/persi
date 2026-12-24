@@ -33,9 +33,15 @@ export interface HostSocket {
   onClose: ((code: number, reason: string) => void) | null;
 }
 
+/** Where the server's host socket is and what opens it. */
+export type ScreenShareHostTarget =
+  | { readonly url: string; readonly proof: string }
+  /** 2018: a Linux machine's service signs a nonce of the server's instead; null when it cannot. */
+  | { readonly url: string; readonly sign: (nonce: string) => string | null };
+
 export interface ScreenShareHostDeps {
   /** Where the server's host socket is right now and the proof to open it with; null when there is no server yet. */
-  readonly target: () => Promise<{ readonly url: string; readonly proof: string } | null>;
+  readonly target: () => Promise<ScreenShareHostTarget | null>;
   /** A new proof for the link that is already open; null when none can be made right now. */
   readonly proof: () => Promise<string | null>;
   readonly open: (url: string) => HostSocket;
@@ -117,6 +123,8 @@ export class ScreenShareHost {
   private cancelRetry: (() => void) | null = null;
   private cancelRenew: (() => void) | null = null;
   private link: ScreenShareHostLink = "connecting";
+  /** 2018: set on a link that is opened by signing; `asked` while one challenge is owed. */
+  private signer: { readonly sign: (nonce: string) => string | null; asked: boolean } | null = null;
   private readonly deps: ScreenShareHostDeps;
 
   constructor(deps: ScreenShareHostDeps) {
@@ -150,6 +158,10 @@ export class ScreenShareHost {
     this.cancelRenew?.();
     this.cancelRenew = this.deps.after(SCREEN_SHARE_HOST_PROOF_RENEW_MS, () => {
       this.cancelRenew = null;
+      if (this.signer !== null) {
+        this.askChallenge(socket);
+        return this.renewLater(socket);
+      }
       void this.deps
         .proof()
         .catch(() => null)
@@ -162,6 +174,23 @@ export class ScreenShareHost {
           this.renewLater(socket);
         });
     });
+  }
+
+  /** 2018: asks for the one nonce this link signs next. */
+  private askChallenge(socket: HostSocket): void {
+    if (this.signer !== null) this.signer.asked = true;
+    socket.send(JSON.stringify({ t: "system_hello", v: 1 } satisfies ScreenShareHostOutbound));
+  }
+
+  /** 2018: one signature per `system_hello`: the server cannot collect more of them. */
+  private challenged(nonce: unknown): void {
+    const { signer, socket } = this;
+    if (signer === null || socket === null || !signer.asked) return;
+    signer.asked = false;
+    const sig = typeof nonce === "string" ? signer.sign(nonce) : null;
+    // Nothing to answer with: the server drops the link by itself, as with a proof that ran out.
+    if (sig !== null)
+      socket.send(JSON.stringify({ t: "system_proof", sig } satisfies ScreenShareHostOutbound));
   }
 
   /** Bytes for the viewer of `sid`. Dropped when the link is down: the session ends with it. */
@@ -214,14 +243,16 @@ export class ScreenShareHost {
       this.tries += 1;
       return this.retry(HOST_RETRY_MS[Math.min(this.tries, HOST_RETRY_MS.length) - 1]!);
     }
-    const { proof } = target;
     const socket = this.deps.open(target.url);
     this.socket = socket;
     this.attached = false;
+    this.signer = "sign" in target ? { sign: target.sign, asked: false } : null;
     const mine = () => this.socket === socket;
     socket.onOpen = () => {
-      if (mine())
-        socket.send(JSON.stringify({ t: "hello", proof } satisfies ScreenShareHostOutbound));
+      if (!mine()) return;
+      if ("sign" in target) return this.askChallenge(socket);
+      const { proof } = target;
+      socket.send(JSON.stringify({ t: "hello", proof } satisfies ScreenShareHostOutbound));
     };
     socket.onMessage = (data) => {
       if (mine()) this.heard(data);
@@ -275,6 +306,7 @@ export class ScreenShareHost {
       if (this.socket !== null) this.renewLater(this.socket);
       return this.publishStatus();
     }
+    if (message.t === "challenge") return this.challenged(message.nonce);
     // Before the server said `attached` it has not accepted this app: nothing else counts.
     if (!this.attached) return;
     // An ask to set up carries no session: it only puts a notice up here.

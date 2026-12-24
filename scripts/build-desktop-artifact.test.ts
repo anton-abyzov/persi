@@ -74,6 +74,10 @@ import {
   stageDesktopDmgBackground,
   stageResourceMonitor,
   stageLinuxCaptureHelper,
+  stageLinuxScreenHost,
+  LINUX_SCREEN_SYSTEM_FILES,
+  LinuxScreenHostFileMissingError,
+  LinuxScreenHostPlaceholderError,
   stageWslRuntimeArchive,
   bundlesWslRuntime,
   STAGE_INSTALL_ARGS,
@@ -1365,6 +1369,178 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  const screenHostFixture = Effect.fn("screenHostFixture")(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const repoRoot = yield* fs.makeTempDirectoryScoped({ prefix: "studio-screen-host-test-" });
+    const systemDir = path.join(repoRoot, "apps/desktop/resources/linux/screen");
+    const desktopDistDir = path.join(repoRoot, "apps/desktop/dist-electron");
+    yield* fs.makeDirectory(systemDir, { recursive: true });
+    yield* fs.makeDirectory(desktopDistDir, { recursive: true });
+    for (const [name] of LINUX_SCREEN_SYSTEM_FILES) {
+      yield* fs.writeFileString(path.join(systemDir, name), `"@APP_EXECUTABLE@" in "@APP_DIR@"\n`);
+      // A checkout under a strict umask must not reach the package.
+      yield* fs.chmod(path.join(systemDir, name), 0o600);
+    }
+    yield* fs.writeFileString(path.join(desktopDistDir, "screen-host.cjs"), "rules");
+    const cargo: ReadonlyArray<string>[] = [];
+    const spawner = Layer.succeed(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (command._tag !== "StandardCommand" || command.command !== "cargo")
+            return mockProcess(1);
+          cargo.push(command.args);
+          const target = command.args[command.args.indexOf("--target") + 1]!;
+          const release = path.join(
+            repoRoot,
+            "native/linux-screen-broker/target",
+            target,
+            "release",
+          );
+          yield* fs.makeDirectory(release, { recursive: true });
+          yield* fs.writeFileString(path.join(release, "persi-screen-broker"), `broker ${target}`);
+          return mockProcess(0);
+        }),
+      ),
+    );
+    const destinationDirectory = path.join(repoRoot, "stage");
+    const stage = (productName: string) =>
+      stageLinuxScreenHost({
+        repoRoot,
+        desktopDistDir,
+        destinationDirectory,
+        productName,
+        arch: "arm64",
+        verbose: false,
+      }).pipe(Effect.provide(spawner), Effect.provideService(HostProcessPlatform, "linux"));
+    return { systemDir, desktopDistDir, destinationDirectory, cargo, stage };
+  });
+
+  it.effect("stages the Shared Desktop service with this build's install path and safe modes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { destinationDirectory, stage } = yield* screenHostFixture();
+        yield* stage("SpecWithCode (Nightly)");
+        const staged = (name: string) => path.join(destinationDirectory, name);
+        for (const [name] of LINUX_SCREEN_SYSTEM_FILES) {
+          assert.equal(
+            yield* fs.readFileString(staged(name)),
+            '"/opt/SpecWithCode (Nightly)/specweave-studio-desktop" in "/opt/SpecWithCode (Nightly)"\n',
+          );
+        }
+        assert.equal(
+          yield* fs.readFileString(staged("persi-screen-broker")),
+          "broker aarch64-unknown-linux-gnu",
+        );
+        // Windows files carry no execute bits to check.
+        if (HostProcessPlatform.defaultValue() !== "win32") {
+          const mode = Effect.fn(function* (name: string) {
+            return (yield* fs.stat(staged(name))).mode & 0o7777;
+          });
+          assert.equal(yield* mode("persi-screen-broker"), 0o755);
+          assert.equal(yield* mode("screen-host.cjs"), 0o644);
+          for (const [name] of LINUX_SCREEN_SYSTEM_FILES) assert.equal(yield* mode(name), 0o644);
+        }
+      }),
+    ),
+  );
+
+  it.effect("fails the Linux build on a missing service file or an unknown placeholder", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { systemDir, desktopDistDir, cargo, stage } = yield* screenHostFixture();
+        const required = [
+          ...LINUX_SCREEN_SYSTEM_FILES.map(([name]) => path.join(systemDir, name)),
+          path.join(desktopDistDir, "screen-host.cjs"),
+        ];
+        for (const file of required) {
+          yield* fs.rename(file, `${file}.away`);
+          const missing = yield* stage("SpecWithCode").pipe(Effect.flip);
+          assert.instanceOf(missing, LinuxScreenHostFileMissingError);
+          assert.include(missing.message, file);
+          yield* fs.rename(`${file}.away`, file);
+        }
+        const unit = path.join(systemDir, "persi-screen.service");
+        yield* fs.writeFileString(unit, "ExecStart=@APP_PATH@\n");
+        const unknown = yield* stage("SpecWithCode").pipe(Effect.flip);
+        assert.instanceOf(unknown, LinuxScreenHostPlaceholderError);
+        assert.include(unknown.message, "@APP_PATH@");
+        // Both are found before the Rust build, which takes minutes.
+        assert.deepStrictEqual(cargo, []);
+      }),
+    ),
+  );
+
+  it.effect(
+    "installs Shared Desktop hosting from the .deb, with fpm's options before its paths",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* createBuildConfig(
+          "linux",
+          "AppImage",
+          "1.2.3",
+          false,
+          false,
+          undefined,
+          undefined,
+          false,
+          "x64",
+          undefined,
+          false,
+          "/stage/screen-host",
+        );
+        const deb = config.deb as {
+          readonly fpm: ReadonlyArray<string>;
+          readonly afterInstall: string;
+          readonly afterRemove: string;
+        };
+        const installed = new Map(
+          deb.fpm
+            .filter((entry) => !entry.startsWith("--"))
+            .map((entry) => entry.split("=") as [string, string])
+            .map(([source, destination]) => [
+              destination,
+              source.replaceAll(NodePath.win32.sep, "/"),
+            ]),
+        );
+        for (const [destination, name] of [
+          ["/usr/lib/specwithcode/persi-screen-broker", "persi-screen-broker"],
+          ["/usr/lib/specwithcode/screen-host.cjs", "screen-host.cjs"],
+          ["/usr/lib/systemd/system/persi-screen.service", "persi-screen.service"],
+          ["/usr/lib/sysusers.d/persi-screen.conf", "persi-screen.sysusers.conf"],
+          ["/usr/lib/udev/rules.d/70-persi-screen.rules", "70-persi-screen.rules"],
+          ["/etc/pam.d/persi-screen", "persi-screen.pam"],
+          ["/usr/share/polkit-1/actions/dev.persi.screen.policy", "dev.persi.screen.policy"],
+          ["/etc/xdg/autostart/persi-screen-agent.desktop", "persi-screen-agent.desktop"],
+        ] as const) {
+          assert.equal(installed.get(destination), `/stage/screen-host/${name}`);
+        }
+        // fpm takes an option after the first path as one more path, and the build fails or drops it.
+        const firstPath = deb.fpm.findIndex((entry) => !entry.startsWith("--"));
+        const options = deb.fpm.slice(0, firstPath);
+        assert.isFalse(deb.fpm.slice(firstPath).some((entry) => entry.startsWith("--")));
+        assert.include(options, "--deb-no-default-config-files");
+        const beforeRemove = options.find((entry) => entry.startsWith("--before-remove="));
+        for (const script of [
+          beforeRemove!.slice("--before-remove=".length),
+          deb.afterInstall,
+          deb.afterRemove,
+        ]) {
+          assert.isTrue(NodePath.isAbsolute(script) && NodeFS.existsSync(script), script);
+        }
+        // Neither would let a program of the desktop user act as root without a person.
+        assert.notMatch(
+          [...installed.keys()].join("\n"),
+          /sudoers|rules\.d\/.*polkit|polkit-1\/rules/,
+        );
+      }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
+  );
+
   // The fixture's studio.exe is a text placeholder, not an executable. These
   // cases reach the native-load probe, so pin only that host-platform check to
   // Linux. Host-native paths and the real Windows tar/archive checks still run.
@@ -2583,6 +2759,15 @@ it("installs the .deb's update helper, key and one polkit action, and no sudoers
   assert.include(source, 'linux/update-helper")}=/usr/lib/specwithcode/update-helper');
   assert.include(source, 'linux/update-key.gpg")}=/usr/lib/specwithcode/update-key.gpg');
   assert.include(source, "=/usr/share/polkit-1/actions/com.specwithcode.studio.update.policy");
+  // Shared Desktop hosting too: a rules.d file could approve its grants with nobody asked.
   assert.notMatch(source, /=\/etc\/sudoers|polkit-1\/rules\.d/);
+  const linuxResources = NodeFS.readdirSync(
+    new URL("../apps/desktop/resources/linux", import.meta.url),
+    { recursive: true, encoding: "utf8" },
+  );
+  assert.deepStrictEqual(
+    linuxResources.filter((name) => /sudoers|polkit.*\.rules$|\.pkla$/.test(name)),
+    [],
+  );
   assert.include(source, '"gpgv",');
 });

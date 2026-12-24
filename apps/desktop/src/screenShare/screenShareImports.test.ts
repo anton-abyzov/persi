@@ -47,6 +47,19 @@ describe("the screen-share host (1490 AC-10)", () => {
     }
   });
 
+  it("keeps Electron out of the Linux service: it runs as plain Node (2018)", () => {
+    const linux = files.filter((path) => NodePath.basename(NodePath.dirname(path)) === "linux");
+    expect(linux.length).toBeGreaterThan(3);
+    const importing = linux.filter(
+      (path) =>
+        !/Windows?(?:\.|[A-Z])/u.test(NodePath.basename(path)) &&
+        /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)["']electron(?:\/[^"']*)?["']/u.test(
+          NodeFS.readFileSync(path, "utf8"),
+        ),
+    );
+    expect(importing.map((path) => NodePath.basename(path))).toEqual([]);
+  });
+
   it("imports nothing from computerUse", () => {
     expect(files.length).toBeGreaterThan(10);
     const importing = files.filter((file) =>

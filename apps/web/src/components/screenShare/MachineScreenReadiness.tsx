@@ -1,9 +1,9 @@
 /**
- * Another Mac's screen sharing readiness on its card (1519): what it still
+ * Another machine's screen sharing readiness on its card (1519): what it still
  * needs before this device can view and control it, as steps for the person
  * at that machine, and "Ask <machine> to set up", which puts a notice up
  * there. Nothing here can grant or turn anything on: only a person at that
- * Mac can.
+ * machine can.
  */
 import type { EnvironmentId } from "@specweave-studio/contracts";
 import { useEffect, useState } from "react";
@@ -35,18 +35,21 @@ const DOT = {
 export function MachineScreenReadinessView({
   answer,
   machine,
+  os,
   asking,
   onAsk,
 }: {
   /** Undefined while the first read is under way. */
   readonly answer: MachineReadinessAnswer | undefined;
   readonly machine: string;
+  /** The machine's system, for when its answer names none. */
+  readonly os?: string | undefined;
   readonly asking: boolean;
   readonly onAsk: () => void;
 }) {
   const tx = useTx();
   if (answer === undefined) return null;
-  const model = machineReadinessModel(answer, machine);
+  const model = machineReadinessModel(answer, machine, os);
   return (
     <div className="flex min-w-0 flex-col gap-1 text-xs" data-screen-share-readiness={model.tone}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -90,8 +93,9 @@ export function MachineScreenReadiness({
 }) {
   const tx = useTx();
   const configs = useServerConfigs();
-  // true: a Mac that shares. false: another system, which cannot (AC-25). Absent: an app
-  // from before screen sharing; on Windows or Linux it still cannot, on a Mac it needs an update.
+  // true: a Mac, or a Linux machine whose screen service is on (2018). false: Linux with it off,
+  // or a system that cannot share (AC-25). Absent: an app from before screen sharing, which
+  // needs an update on a Mac and on Linux.
   const environment = configs.get(environmentId)?.environment;
   const capability = environment?.capabilities;
   const shares = capability?.screenShare === true;
@@ -135,7 +139,13 @@ export function MachineScreenReadiness({
     if (capability === undefined) return null;
     const known = environment === undefined ? "old" : readinessWithoutAsking(environment);
     return (
-      <MachineScreenReadinessView answer={known} machine={name} asking={false} onAsk={() => {}} />
+      <MachineScreenReadinessView
+        answer={known}
+        machine={name}
+        os={environment?.platform.os}
+        asking={false}
+        onAsk={() => {}}
+      />
     );
   }
   const ask = () => {
@@ -150,7 +160,13 @@ export function MachineScreenReadiness({
   };
   return (
     <>
-      <MachineScreenReadinessView answer={answer} machine={name} asking={asking} onAsk={ask} />
+      <MachineScreenReadinessView
+        answer={answer}
+        machine={name}
+        os={environment?.platform.os}
+        asking={asking}
+        onAsk={ask}
+      />
       {answer !== "refused" && (
         <LastExpiry key={environmentId} environmentId={environmentId} machine={name} />
       )}

@@ -15,6 +15,7 @@ import {
 import {
   approvedNameFrom,
   isOwnApp,
+  isSystemHostRequest,
   ownAppProofKind,
   ownAppStanding,
   ownAppStandingHolds,
@@ -388,5 +389,30 @@ describe("ownAppStanding", () => {
     const late = ownAppStanding({ proof, launchSecret: secret, verifier: null, nowMs: end - 1000 });
     expect(late).toEqual({ kind: "launch", untilMs: end });
     expect(ownAppStanding({ proof, launchSecret: secret, verifier: null, nowMs: end })).toBeNull();
+  });
+});
+
+describe("isSystemHostRequest", () => {
+  it("lets only a bare request over loopback be asked for the service's signature", () => {
+    expect(isSystemHostRequest(request("127.0.0.1", { host: "127.0.0.1:3773" }), "")).toBe(true);
+    expect(isSystemHostRequest(request("::1"), "")).toBe(true);
+    const refused: ReadonlyArray<readonly [string | undefined, Record<string, string>, string]> = [
+      // Another machine, and this machine's own network address.
+      ["203.0.113.9", {}, ""],
+      ["100.64.0.7", {}, ""],
+      [undefined, {}, ""],
+      // Past a proxy on this machine, or over Connect.
+      ["127.0.0.1", { "x-forwarded-for": "203.0.113.9" }, ""],
+      ["127.0.0.1", { forwarded: "for=203.0.113.9" }, ""],
+      ["127.0.0.1", { "tailscale-user-login": "someone" }, ""],
+      ["127.0.0.1", { "cf-ray": "1" }, ""],
+      // A credential goes the ordinary way; a web page is never the service.
+      ["127.0.0.1", {}, "?wsTicket=x"],
+      ["127.0.0.1", { authorization: "Bearer x" }, ""],
+      ["127.0.0.1", { cookie: "session=x" }, ""],
+      ["127.0.0.1", { origin: "http://localhost:3773" }, ""],
+    ];
+    for (const [peer, headers, query] of refused)
+      expect(isSystemHostRequest(request(peer, headers), query)).toBe(false);
   });
 });

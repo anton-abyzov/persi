@@ -49,6 +49,7 @@ import {
   screenViewerLockScreen,
   screenViewerRelease,
 } from "./screenViewerLock.logic";
+import { screenViewerSurface } from "./screenViewerPlatform.logic";
 
 /** A WebSocket, as little of one as a view needs. Binary only on the way out. */
 export interface ScreenViewerSocket {
@@ -270,12 +271,12 @@ export class ScreenViewerSession {
     dropped?: () => void,
   ): void {
     this.inputWaiting += 1;
-    const atLock = screenViewerLockScreen(this.current) !== null;
+    const surface = screenViewerSurface(this.current);
     this.enqueue(async () => {
       try {
         // Do not deliver pending lock-screen keys into a newly unlocked app,
         // or a desktop click into the login window.
-        const crossed = atLock !== (screenViewerLockScreen(this.current) !== null);
+        const crossed = surface !== screenViewerSurface(this.current);
         const input = crossed ? events.filter(screenViewerRelease) : events;
         if (crossed && input.length === 0) return dropped?.();
         const effects = await this.step({

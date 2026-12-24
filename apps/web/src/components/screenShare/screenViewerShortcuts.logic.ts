@@ -82,5 +82,15 @@ const WORDS: Readonly<Record<ScreenViewerShortcutChipCase, string>> = {
   starting: "Mac system shortcuts stay on this Mac",
 };
 
-export const screenViewerShortcutChipWords = (chip: ScreenViewerShortcutChip): string =>
-  WORDS[screenViewerShortcutChipCase(chip)];
+/** 2018: on a Linux machine Command is Control, so Command+Tab is no app switcher there. */
+const LINUX_WORDS: typeof WORDS = {
+  ...WORDS,
+  sent: "Mac shortcuts go to {machine}, with Command as Control",
+  off: "Mac shortcuts stay on this Mac. Click to send them to {machine}, with Command as Control",
+  click_picture: "Click the screen to send Mac shortcuts to {machine}, with Command as Control",
+};
+
+export const screenViewerShortcutChipWords = (
+  chip: ScreenViewerShortcutChip,
+  linux = false,
+): string => (linux ? LINUX_WORDS : WORDS)[screenViewerShortcutChipCase(chip)];

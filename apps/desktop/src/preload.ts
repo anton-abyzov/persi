@@ -235,6 +235,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_REMOVE_GRANT_CHANNEL, thumbprint),
     setUnlock: (thumbprint, on) =>
       ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_SET_UNLOCK_CHANNEL, { thumbprint, on }),
+    // 2018: only a Linux machine has a login-screen permission.
+    ...(clientPlatform === "linux"
+      ? {
+          setLogin: (thumbprint, on) =>
+            ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_SET_LOGIN_CHANNEL, { thumbprint, on }),
+        }
+      : {}),
     beginView: (input) => ipcRenderer.invoke(IpcChannels.SCREEN_SHARE_BEGIN_VIEW_CHANNEL, input),
     endView: (token, receipt) =>
       ipcRenderer.invoke(
