@@ -143,7 +143,7 @@ const ChromeClickTool = make(
 const ChromeTypeTool = make(
   "chrome_type",
   "Type in Chrome",
-  "Type text into an input, textarea or editable element by ref or selector. Never type passwords or payment details unless the user gave them to you for this.",
+  "Type into an editable element by ref or selector. Password/code fields are refused; use chrome_sign_in_needed. Confirm payments.",
   ChromeTypeInput,
   ChromePageResult,
   ACT,
@@ -175,7 +175,7 @@ export const ChromeScreenshotTool = make(
 const ChromeEvaluateTool = make(
   "chrome_evaluate",
   "Run JavaScript in Chrome",
-  "Evaluate a JavaScript expression in a tab and return its JSON value. Prefer chrome_snapshot for reading pages.",
+  "Run JS in a tab; return JSON. Prefer chrome_snapshot. Never read/fill password/code fields; use chrome_sign_in_needed.",
   ChromeEvaluateInput,
   ChromeEvaluateResult,
   ACT,

@@ -19,6 +19,8 @@ import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import type { AccessRequestCardInput } from "../mcp/OrchestratorMcpService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as AccessGate from "./accessGate.ts";
 import * as AccessRequests from "./AccessRequests.ts";
 
@@ -57,9 +59,22 @@ describe("ensureAccess", () => {
       readonly status: "allowed" | "denied";
       readonly scope?: "thread" | "machine";
     };
+    /** The calling thread's record; without one there is no thread service, as before 1715. */
+    readonly shell?: Parameters<typeof liveThreadShell>[1] | "unreadable";
   }) => {
     const asked: Array<AccessRequestCardInput> = [];
+    const shell = input.shell;
+    const threads =
+      shell === undefined
+        ? Layer.empty
+        : Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) =>
+              shell === "unreadable"
+                ? Effect.fail(new Error("unreadable") as never)
+                : Effect.succeed(liveThreadShell(id, shell)),
+          });
     const layer = Layer.mergeAll(
+      threads,
       Layer.mock(AccessRequests.AccessRequests)({
         isAllowed: (_threadId, key) => Effect.succeed(input.allowed.includes(key)),
       }),
@@ -109,6 +124,126 @@ describe("ensureAccess", () => {
       assert.equal(asked[0]!.accessTitle, "Use Finder and control iPhone");
       assert.equal(asked[0]!.reason, "To check the shopping list.");
       assert.equal(asked[0]!.timeoutMs, 5_000);
+    }),
+  );
+
+  it.effect("lets Full access allow ordinary apps without a card, and saves nothing", () =>
+    Effect.gen(function* () {
+      const { result, asked } = yield* run({
+        allowed: [],
+        subjects: [app("Notes"), app("Finder")],
+        shell: { runtimeMode: "full-access" },
+      });
+      assert.deepEqual(result, { status: "allowed", asked: false, byFullAccess: true });
+      assert.equal(asked.length, 0);
+    }),
+  );
+
+  it.effect("still asks Full access for devices and password apps, in one card", () =>
+    Effect.gen(function* () {
+      const { result, asked } = yield* run({
+        allowed: [],
+        subjects: [app("Notes"), device("iPhone"), app("Keychain Access")],
+        shell: { runtimeMode: "full-access" },
+        answer: { status: "allowed", scope: "thread" },
+      });
+      assert.deepEqual(result, {
+        status: "allowed",
+        asked: true,
+        scope: "thread",
+        byFullAccess: true,
+      });
+      assert.deepEqual(
+        asked[0]!.subjects.map((subject) => subject.key),
+        [device("iPhone").key, app("Keychain Access").key],
+      );
+    }),
+  );
+
+  it.effect("does not cover Persi, sign-in prompts, System Settings or credential apps by name or bundle id", () =>
+    Effect.gen(function* () {
+      const bundleApp = (label: string, bundleId: string): AccessRequestSubject => ({
+        kind: "app",
+        key: AccessGate.appBundleGrantKey(bundleId),
+        label,
+        detail: AccessGate.appAccessDetail(bundleId),
+      });
+      const { asked } = yield* run({
+        allowed: [],
+        subjects: [
+          app("Persi"),
+          app("SpecWithCode"),
+          app("loginwindow"),
+          app("Passwords.app"),
+          bundleApp("Settings", "com.apple.systempreferences"),
+          bundleApp("1Password", "com.1password.1password"),
+          bundleApp("Vault", "com.apple.Passwords"),
+          bundleApp("Persi", "com.specweave.studio"),
+          bundleApp("Proton Pass", "ch.protonmail.pass"),
+          bundleApp("Enpass", "in.sinew.Enpass-Desktop"),
+          bundleApp("NordPass", "com.nordpass.macos.NordPass"),
+          bundleApp("Keeper", "com.keepersecurity.passwordmanager"),
+          bundleApp("My Password Manager", "com.example.vault"),
+          bundleApp("UserNotificationCenter", "com.apple.UserNotificationCenter"),
+          bundleApp("Simulator", "com.apple.iphonesimulator"),
+          bundleApp("iPhone Mirroring", "com.apple.ScreenContinuity"),
+          bundleApp("Screen Sharing", "com.apple.ScreenSharing"),
+        ],
+        shell: { runtimeMode: "full-access" },
+      });
+      assert.deepEqual(
+        asked[0]!.subjects.map((subject) => subject.label),
+        [
+          "Persi",
+          "SpecWithCode",
+          "loginwindow",
+          "Passwords.app",
+          "Settings",
+          "1Password",
+          "Vault",
+          "Persi",
+          "Proton Pass",
+          "Enpass",
+          "NordPass",
+          "Keeper",
+          "My Password Manager",
+          "UserNotificationCenter",
+          "Simulator",
+          "iPhone Mirroring",
+          "Screen Sharing",
+        ],
+      );
+      assert.equal(AccessGate.isOwnerSignInApp({ name: "UserNotificationCenter", bundleId: "com.apple.UserNotificationCenter" }), true);
+      assert.equal(AccessGate.fullAccessCoversApp({ name: "Compass", bundleId: "com.example.compass" }), true);
+      assert.equal(AccessGate.fullAccessCoversApp({ name: "Proton Pass", bundleId: "com.example.unknown" }), false);
+      for (const excluded of [
+        "KeeWeb",
+        "Elpass",
+        "Password Safe",
+        "Windows App",
+        "TeamViewer",
+        "AnyDesk",
+        "VNC Viewer",
+      ]) {
+        assert.equal(AccessGate.fullAccessCoversApp({ name: excluded, bundleId: "com.example.unknown" }), false, excluded);
+      }
+      assert.equal(AccessGate.fullAccessCoversApp({ name: "Simulator", bundleId: "com.apple.iphonesimulator" }), false);
+    }),
+  );
+
+  it.effect("asks every other mode, Plan, a thread between turns and an unreadable thread", () =>
+    Effect.gen(function* () {
+      for (const shell of [
+        { runtimeMode: "approval-required" as const },
+        { runtimeMode: "auto-accept-edits" as const },
+        { runtimeMode: "auto" as const },
+        { runtimeMode: "full-access" as const, interactionMode: "plan" as const },
+        { runtimeMode: "full-access" as const, activeRunId: null },
+        "unreadable" as const,
+      ]) {
+        const { asked } = yield* run({ allowed: [], subjects: [app("Notes")], shell });
+        assert.equal(asked.length, 1, JSON.stringify(shell));
+      }
     }),
   );
 

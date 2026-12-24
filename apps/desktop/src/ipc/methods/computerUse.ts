@@ -22,6 +22,7 @@ import {
   resetPermission,
   runComputerUseAction,
 } from "../../computerUse/MacComputerUse.ts";
+import { makeConsoleGuard } from "../../computerUse/consoleGuard.ts";
 import type { MacPermission } from "../../permissions/MacPermission.ts";
 import * as MacPermissions from "../../permissions/MacPermissions.ts";
 import {
@@ -185,6 +186,25 @@ export const installComputerUse = Effect.fn("desktop.ipc.installComputerUse")(fu
   const ipc = yield* DesktopIpc.DesktopIpc;
   const permissions = yield* MacPermissions.MacPermissions;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  // A locked Mac, or a focused password field, is the owner's (1715).
+  const consoleGuard = makeConsoleGuard();
+  yield* Effect.addFinalizer(() => Effect.sync(consoleGuard.dispose));
+  const guarded = async (action: ComputerUseAction) => {
+    const refusal = await consoleGuard.check(action);
+    if (refusal !== null) throw new Error(refusal);
+    if (action.kind === "status") {
+      // The readiness check reports the real lock state (1715 AC-03).
+      const [result, screenLocked] = await Promise.all([
+        runComputerUseAction(action, showHelper),
+        consoleGuard.locked(),
+      ]);
+      return screenLocked === undefined ? result : { ...result, screenLocked };
+    }
+    return runComputerUseAction(action, showHelper, async () => {
+      const postWaitRefusal = await consoleGuard.check(action);
+      if (postWaitRefusal !== null) throw new Error(postWaitRefusal);
+    });
+  };
   // The drag-to-allow helper sits next to System Settings while the action waits.
   const showHelper = (permission: MacPermission) =>
     void runPromise(
@@ -204,12 +224,12 @@ export const installComputerUse = Effect.fn("desktop.ipc.installComputerUse")(fu
           // A person controls this machine from another device (1519): the pointer is theirs.
           try: () =>
             action.kind === "status"
-              ? runComputerUseAction(action, showHelper)
+              ? guarded(action)
               : screenControlled.active
                 ? Promise.reject(new Error(SCREEN_SHARE_CONTROLLED_REFUSAL))
                 : screenViewing.active()
                   ? Promise.reject(new Error(SCREEN_SHARE_VIEWING_REFUSAL))
-                  : liveControlGate.withAgent(() => runComputerUseAction(action, showHelper)),
+                  : liveControlGate.withAgent(() => guarded(action)),
           catch: (error) =>
             new ComputerUseRunFailed({
               reason: error instanceof Error ? error.message : String(error),

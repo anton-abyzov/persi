@@ -317,6 +317,7 @@ import {
 } from "./ComposerCommandMenu";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
+import { ComposerToolReadiness } from "./ComposerToolReadiness";
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { foldedMachineSend } from "./machineSendLabel";
@@ -1343,6 +1344,9 @@ const ComposerFooterModeControls = memo(function ComposerFooterModeControls(prop
   onRuntimeModeChange: (mode: RuntimeMode) => void;
   /** Present while Full access is recommended: the chip is highlighted and the callout shows. */
   accessRecommendation?: Pick<ComposerAccessRecommendation, "accept" | "decline"> | null;
+  /** The thread's machine, for computer use and Chrome readiness beside the access mode. */
+  environmentId: EnvironmentId;
+  projectId?: ProjectId | null | undefined;
 }) {
   const tx = useTx();
   const size = props.size ?? "sm";
@@ -1469,6 +1473,16 @@ const ComposerFooterModeControls = memo(function ComposerFooterModeControls(prop
       ) : (
         runtimeModeControl
       )}
+
+      <ComposerToolReadiness
+        environmentId={props.environmentId}
+        projectId={props.projectId}
+        runtimeMode={props.runtimeMode}
+        planMode={props.interactionMode === "plan"}
+        size={size}
+        hidden={props.hidden}
+        popupProps={composerFloatingLayerProps}
+      />
 
       {interactionModeToggle}
     </>
@@ -6062,6 +6076,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onToggleInteractionMode={toggleInteractionMode}
           onRuntimeModeChange={handleRuntimeModeChange}
           accessRecommendation={accessRecommendation}
+          environmentId={environmentId}
+          projectId={activeThread?.projectId ?? props.activeThreadShell?.projectId ?? null}
         />
       ),
     },
@@ -6281,6 +6297,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             }
             onToggleInteractionMode={toggleInteractionMode}
             onRuntimeModeChange={handleRuntimeModeChange}
+            toolReadinessEnvironmentId={
+              hiddenRestingBlockIds.includes("mode") ? environmentId : undefined
+            }
+            toolReadinessProjectId={
+              activeThread?.projectId ?? props.activeThreadShell?.projectId ?? null
+            }
           />
         </div>
       </>

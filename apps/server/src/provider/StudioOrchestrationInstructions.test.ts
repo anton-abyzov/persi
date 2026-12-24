@@ -118,6 +118,16 @@ describe("Persi orchestration provider instructions", () => {
     assert.notInclude(STUDIO_CODE_ORCHESTRATION_INSTRUCTIONS, ["Settings", "Agents"].join(" > "));
   });
 
+  it("lets Full access cover ordinary apps and keeps the other asks", () => {
+    for (const phrase of [
+      "Full access runs ordinary apps without a card",
+      "for System Settings, password apps, simulators or `permission`",
+      "call `request_access` with a one-sentence reason first",
+      "Deny means stop asking this turn",
+    ])
+      assert.include(STUDIO_CODE_ORCHESTRATION_INSTRUCTIONS, phrase);
+  });
+
   it("gives one route for a file on another machine", () => {
     for (const phrase of [
       "rebuild it when its sources and toolchain are here",
