@@ -510,7 +510,11 @@ data class ProjectSettingsDraft(
     fun restoreCoordinatorEdit(edit: ModelSelection?): ProjectSettingsDraft {
         edit ?: return this
         val landed = ModelChoice.sameSelection(edit, savedCoordinatorSelection ?: inheritedCoordinatorSelection)
-        return copy(pickedCoordinatorSelection = if (landed) null else edit)
+        // The plain pick follows, so the screen and a save never fall back to an older model.
+        return copy(
+            pickedCoordinatorSelection = if (landed) null else edit,
+            pickedCoordinator = if (landed) null else coordinatorChoices.firstOrNull { it.matches(edit) },
+        )
     }
 
     /** Sets one of the coordinator model's options, keeping the person's other saved options as they are. */

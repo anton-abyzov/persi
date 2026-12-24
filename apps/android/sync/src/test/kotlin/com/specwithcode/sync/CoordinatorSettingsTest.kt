@@ -100,6 +100,18 @@ class CoordinatorSettingsTest {
     }
 
     @Test
+    fun anEditThatLandedClearsTheEarlierPickToo() {
+        val saved = ModelSelection("a", "test", listOf(ModelOption("reasoning_effort", ModelOption.Value.Text("high"))))
+        var settings = draft().copy(savedCoordinatorSelection = saved).pickCoordinatorModel(draft().coordinatorChoices[1])
+        assertEquals("b", settings.pickedCoordinator?.instanceId)
+        // A reload finds the saved selection was the edit after all.
+        settings = settings.restoreCoordinatorEdit(saved)
+        assertNull(settings.pickedCoordinatorSelection)
+        assertNull(settings.pickedCoordinator)
+        assertEquals("a", settings.selectedCoordinator?.instanceId)
+    }
+
+    @Test
     fun keepLegacyModelsButExcludeUnreadyProvidersAndModelsWithoutTools() {
         val json = """[{"slug":"new","name":"New","toolCalls":true},{"slug":"old","name":"Old"},{"slug":"chat","name":"Chat","toolCalls":false}]"""
         val models = WireJson.decodeFromString(ListSerializer(ServerProviderModel.serializer()), json)
