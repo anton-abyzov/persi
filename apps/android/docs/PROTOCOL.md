@@ -70,7 +70,7 @@ Errors:
 
 The ticket lasts 5 minutes (`SessionStore.ts:556`). It is a stateless HMAC, so you can reuse it until 30 s before expiry, as Swift does. Never store it.
 
-**Step 6: open the socket.** No headers, cookies, or subprotocol. Open timeout is 15 s.
+**Step 6: open the socket.** No cookies or subprotocol; the only header is the `User-Agent` below. Open timeout is 15 s.
 
 ```
 {wsBase}/ws?wsTicket=<ticket>&orchestrationProtocol=2&clientSurface=mobile&clientAppVersion=<v>&clientDeviceType=phone&clientOs=Android&clientOsMajorVersion=<n>&clientDeviceModel=<m>&connectionMethod=direct
@@ -146,7 +146,7 @@ Rules:
 - **Streams** send zero or more `Chunk`s, then `Exit`. Ignore `value` on a stream's `Exit`; it is presumably `null` from `Schema.Void`, but unsure.
 - **Acks.** After you process each `Chunk`, send `Ack{requestId}`.
 - **Leaving a screen.** Send `Interrupt` for its subscriptions.
-- **Keepalive.** Send `Ping` every 5 s. If a Pong is missing, declare the socket dead after roughly 3 windows (`RpcClient.ts:1221-1242`; Swift uses 5 s and 3 misses).
+- **Keepalive.** As Swift's `RpcSocket` does: a heartbeat every 10 s, skipped when a `Chunk` or `Exit` arrived within the last 5 s. A heartbeat sends `Ping`; with no `Pong` after 2 s it pings once more, and with none 2 s later the socket is closed (`transport/RpcSocket.kt`). A silent peer is noticed within about 14 s, inside the live relay's 20 s grace. Sockets on the default interval share one 10 s phase.
 - **`Defect` frame.** Fail every pending request and reconnect.
 - **Socket drop.** Every in-flight request fails, and the wire does not resume. Reconnect, then re-subscribe with `afterSequence`.
 
@@ -157,7 +157,8 @@ Encoding (`Schema.toCodecJson`):
 - **Sequences** are ints.
 - **Unions** are discriminated by `kind`, `type`, or `_tag`.
 - **Unknown data.** Use `Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }`. Give every sealed union a fallback `Unknown` subclass through a custom `JsonContentPolymorphicSerializer`. Decode each `values[i]` on its own, so one bad item does not kill the stream. Still advance the sequence for unknown events.
-- **Generated ids.** `commandId`, `messageId`, and new `threadId` are client-generated UUIDv4. `commandId` is the idempotency key, so keep it the same when you retry a command.
+- **Generated ids.** `commandId`, `messageId`, and new `threadId` are client-generated UUIDv4. `commandId` is the idempotency key, so keep it the same when you retry a command. A send that carries an utterance id (a voice or notification reply) uses `utterance-<uuid>` as its `commandId` and the lowercased uuid as its `messageId`, so the same utterance delivered twice runs once.
+- **User-Agent.** Every HTTP request and WebSocket handshake that names none of its own sends `SpecWithCode/<x.y.z> (Android; build <code>)` (`transport/PhoneUserAgent.kt`). The server reads the version with `SpecWithCode/(\d+\.\d+\.\d+)`, so the product token is a protocol value. Until the app calls `PhoneUserAgent.install` the value is `SpecWithCode (Android)`.
 
 ## 3. Methods the app calls
 
@@ -188,6 +189,7 @@ Tags are in `packages/contracts/src/rpc.ts:430-700`, `orchestrationV2.ts:3870-38
 | New project | `projects.createNew` | `CreateNewProjectInput` | `CreateNewProjectResult` |
 | Scratch project | `projects.ensureScratch` | `{}` | `{projectId}` |
 | Attach a file | `attachments.createUploadUrl` | `{type,name,mimeType,sizeBytes}` | an upload ticket; the bytes then go to the signed URL over HTTP |
+| Ask about a recorded memo | `attachments.createUploadUrl` | `{type:"audio"\|"video",consent:true,name,mimeType,sizeBytes}`, only after the person agrees | an upload ticket; the reply to the signed upload is `{answer,request}` (`LiveSessions.analyzeRecording`) |
 | Asset link | `assets.createUrl` | `{resource}` | `{relativeUrl}` |
 | Devices | `subscribeDeviceState` (stream) | `{}` | `DeviceServiceState` |
 | Access card | `access.answerRequest` | `AccessAnswerRequestInput{threadId,turnItemId,answer}` | void |
