@@ -186,9 +186,14 @@ class PersiVoiceController(
         return words
     }
 
-    /** Sends words that were not heard here, such as a fixed question, and reads the reply like any other. */
-    suspend fun ask(words: String) {
+    /**
+     * Sends words that were not heard here, such as a fixed question, and reads the reply like any
+     * other. [current] is asked once Persi's chat is open, just before the words go: false (the
+     * turn was stopped meanwhile) sends nothing.
+     */
+    suspend fun ask(words: String, current: () -> Boolean = { true }) {
         if (!openPersi()) return
+        if (!current()) return
         send(words)
     }
 

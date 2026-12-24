@@ -318,4 +318,22 @@ class VoiceTalkTest {
         settle()
         assertEquals(listOf("Two threads finished."), parts.speaker.spoken)
     }
+
+    /** Stop while the model still loads Persi: the queued question is never sent, not even once Persi shows up. */
+    @Test fun stopWhileTheModelLoadsSendsNoQuestion() = runTest {
+        val parts = make()
+        // The sample engine loads first; then the model reads as loading again, as on a cold start.
+        runCurrent()
+        parts.model.update { it.copy(isLoading = true) }
+        backgroundScope.launch { parts.talk.ask(PersiVoiceController.WHAT_NEEDS_ME) }
+        runCurrent()
+        assertTrue(parts.talk.isRunning)
+        parts.talk.stop()
+        assertFalse(parts.talk.isRunning)
+        parts.model.update { it.copy(isLoading = false) }
+        settle()
+        assertTrue(parts.engine.spokenSends.isEmpty(), "nothing was sent after Stop")
+        assertTrue(parts.speaker.spoken.isEmpty())
+        assertEquals(listOf("began", "ended"), parts.events.filter { it == "began" || it == "ended" })
+    }
 }

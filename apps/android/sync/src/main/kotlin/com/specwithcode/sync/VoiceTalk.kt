@@ -142,6 +142,9 @@ class VoiceTalk(
     private var starting: Any? = null
     private var settle: Job? = null
 
+    /** The question [ask] runs, until its words went; Stop cancels it. */
+    private var asking: Job? = null
+
     /** The seat that received the turn: the computer whose voice reads the reply. */
     val replyEnvironmentId: String? get() = link?.replyEnvironmentId
 
@@ -191,18 +194,41 @@ class VoiceTalk(
         }
     }
 
-    /** Asks Persi fixed words, as "What needs me" does, and reads the answer like any other. */
+    /**
+     * Asks Persi fixed words, as "What needs me" does, and reads the answer like any other.
+     * Stop before the words go (the model still loading Persi on a cold start) cancels the
+     * question: nothing is sent.
+     */
     suspend fun ask(words: String) {
-        val voice = controller()
-        begin()
-        waitForModel()
-        voice.ask(words)
-        finishWhenQuiet(voice)
+        val attempt = Any()
+        val job = currentCoroutineContext()[Job]
+        starting = attempt
+        asking = job
+        try {
+            val voice = controller()
+            begin()
+            waitForModel()
+            if (starting !== attempt) return
+            voice.ask(words) { starting === attempt }
+            if (starting !== attempt) {
+                // Stopped while Persi's chat opened: nothing was sent, and the chat goes again.
+                if (!isRunning) voice.closeTurn()
+                return
+            }
+            starting = null
+            finishWhenQuiet(voice)
+        } finally {
+            if (starting === attempt) starting = null
+            if (asking === job) asking = null
+        }
     }
 
     /** Stops listening and speaking now. */
     fun stop() {
         starting = null
+        // A question still waiting for Persi to load is cancelled with the turn.
+        asking?.cancel()
+        asking = null
         // A session still opening lets the microphone go now, so the audio can be given back.
         val opening = openingLive
         openingLive = null
