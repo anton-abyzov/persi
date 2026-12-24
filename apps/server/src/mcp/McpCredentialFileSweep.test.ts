@@ -125,27 +125,35 @@ it.effect("keeps a live credential's file however old, and every other secret", 
   }).pipe(Effect.provide(layerSecretStore())),
 );
 
-it.effect("keeps the old file of a credential a restart restored, and counts a failed removal", () =>
-  Effect.gen(function* () {
-    const store = yield* ServerSecretStore.ServerSecretStore;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const before = yield* makeRegistry(store, () => NOW_MS);
-    const restored = yield* before.issue(request("thread-restored"));
-    const gone = yield* before.issue(request("thread-gone"));
-    yield* before.revokeProviderSession(gone.config.providerSessionId);
-    yield* age(restored.config.credentialFile!, 30 * 24 * HOUR_MS);
-    yield* age(gone.config.credentialFile!, 30 * 24 * HOUR_MS);
+it.effect(
+  "keeps the old file of a credential a restart restored, and counts a failed removal",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ServerSecretStore.ServerSecretStore;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const before = yield* makeRegistry(store, () => NOW_MS);
+      const restored = yield* before.issue(request("thread-restored"));
+      const gone = yield* before.issue(request("thread-gone"));
+      yield* before.revokeProviderSession(gone.config.providerSessionId);
+      yield* age(restored.config.credentialFile!, 30 * 24 * HOUR_MS);
+      yield* age(gone.config.credentialFile!, 30 * 24 * HOUR_MS);
 
-    const refusing = ServerSecretStore.ServerSecretStore.of({
-      ...store,
-      remove: () =>
-        Effect.fail(new ServerSecretStore.SecretStoreRemoveError({ resource: "secret", cause: "x" })),
-    });
-    const after = yield* makeRegistry(refusing, () => NOW_MS);
-    expect(yield* after.sweepOrphanCredentialFiles()).toEqual({ matched: 2, removed: 0, failed: 1 });
-    expect(yield* fileSystem.exists(restored.config.credentialFile!)).toBe(true);
-    expect(yield* fileSystem.exists(gone.config.credentialFile!)).toBe(true);
-  }).pipe(Effect.provide(layerSecretStore())),
+      const refusing = ServerSecretStore.ServerSecretStore.of({
+        ...store,
+        remove: () =>
+          Effect.fail(
+            new ServerSecretStore.SecretStoreRemoveError({ resource: "secret", cause: "x" }),
+          ),
+      });
+      const after = yield* makeRegistry(refusing, () => NOW_MS);
+      expect(yield* after.sweepOrphanCredentialFiles()).toEqual({
+        matched: 2,
+        removed: 0,
+        failed: 1,
+      });
+      expect(yield* fileSystem.exists(restored.config.credentialFile!)).toBe(true);
+      expect(yield* fileSystem.exists(gone.config.credentialFile!)).toBe(true);
+    }).pipe(Effect.provide(layerSecretStore())),
 );
 
 it.effect("removes files left by a credential that expired before a restart", () =>
