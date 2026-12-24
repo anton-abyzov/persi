@@ -317,9 +317,6 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
         effectiveConfig,
         processEnv,
         snapshot.getSnapshot.pipe(Effect.map((value) => value.models)),
-        undefined,
-        // The provider check's cached route reading: no new process per draft.
-        snapshot.getSnapshot.pipe(Effect.map((value) => value.usageLimits)),
       );
       const snapshotForCwd = (cwd: string) =>
         !effectiveConfig.enabled

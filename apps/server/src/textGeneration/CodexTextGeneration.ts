@@ -1,8 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
-import type * as NodeFS from "node:fs";
-import * as NodeFSP from "node:fs/promises";
-import * as NodeOS from "node:os";
-
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -11,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { parse as parseToml, type TomlTable } from "smol-toml";
 
 import {
   type CodexSettings,
@@ -39,95 +35,137 @@ import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 
 const CODEX_TIMEOUT_MS = 180_000;
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const IGNORE_USER_CONFIG_FLAG = "--ignore-user-config";
 
-/** The provider check's cached reading of the Codex route (`usageLimits`). */
-export interface CodexNativeRouteVerdict {
-  readonly nativeRouteVerified?: boolean | undefined;
-  readonly nativeRouteObservedAt?: string | undefined;
-}
+const isTomlTable = (value: unknown): value is TomlTable =>
+  typeof value === "object" && value !== null && !Array.isArray(value) && !(value instanceof Date);
 
-/**
- * Keys in the user's `config.toml` that the flag would drop to looser
- * defaults (a restriction, a profile) or that move the project root the
- * project-config check below relies on. Any of them keeps today's arguments.
- */
-const HELD_USER_CONFIG_KEY =
-  /(?:^|[\s[.])(?:project_root_markers|shell_environment_policy|web_search|tools|profile)\s*[=.\]]/m;
-
-/**
- * When `<CODEX_HOME>/config.toml` last changed: undefined when it is missing.
- * `mv`, `cp -p` and `ln -s` can install a file whose mtime predates the
- * verdict, so the ctime and the link's own times count too.
- */
-const userConfigChangedAt = async (configPath: string): Promise<number | undefined> => {
-  const changedAt = (info: NodeFS.Stats) => Math.max(info.mtimeMs, info.ctimeMs);
-  let link: NodeFS.Stats;
-  try {
-    link = await NodeFSP.lstat(configPath);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return undefined;
-    throw error;
+/** A TOML basic string: quotes, backslashes and control characters escaped. */
+const tomlString = (value: string) => {
+  let quoted = '"';
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    quoted +=
+      char === '"' || char === "\\"
+        ? `\\${char}`
+        : code < 0x20 || code === 0x7f
+          ? `\\u${code.toString(16).padStart(4, "0")}`
+          : char;
   }
-  if (!link.isSymbolicLink()) return changedAt(link);
-  return Math.max(changedAt(link), changedAt(await NodeFSP.stat(configPath)));
+  return `${quoted}"`;
+};
+
+const parseTomlLayer = (text: string): TomlTable | undefined => {
+  try {
+    return parseToml(text);
+  } catch {
+    return undefined;
+  }
 };
 
 /**
- * Whether `codex exec` may skip the user's `config.toml`, so its MCP servers
- * and `notify` command do not start for a draft. Any doubt keeps today's
- * arguments: the cached verdict must say the route is native OpenAI and be
- * newer than `<CODEX_HOME>/config.toml`, that file may set none of
- * {@link HELD_USER_CONFIG_KEY}, and no project `.codex/config.toml` may apply
- * to `cwd`, because the verdict was read without one and the flag would drop
- * a project's provider settings.
+ * `--config` overrides that keep MCP servers and the `notify` command from
+ * starting for one `codex exec` run, while every other key of the user's and
+ * the project's config still applies (provider, login and workspace locks,
+ * privacy and permission settings).
+ *
+ * Codex has no switch that turns configured MCP servers off, so every server a
+ * config layer names gets `enabled = false` next to its own `command` or `url`.
+ * An `enabled`-only entry for a server whose layer Codex did not load (an
+ * untrusted project) fails with "invalid transport"; the mirrored one is valid
+ * either way. The table goes in one value because Codex splits `-c` keys on
+ * every dot, which also drops servers the launch args define.
+ *
+ * Layers read: the system config, `<CODEX_HOME>/config.toml` (a relative
+ * CODEX_HOME resolves against the run's cwd, as in Codex) and each
+ * `.codex/config.toml` from the project root down to cwd, walked from the
+ * given and the real cwd. A file that cannot be read or parsed gives no
+ * overrides: today's arguments.
  */
-const mayIgnoreUserConfig = Effect.fn("mayIgnoreUserConfig")(function* (input: {
-  readonly verdict: CodexNativeRouteVerdict | undefined;
-  readonly codexHome: string;
+const codexMcpAndNotifyOff = Effect.fn("codexMcpAndNotifyOff")(function* (input: {
+  readonly environment: NodeJS.ProcessEnv;
   readonly cwd: string;
 }) {
-  if (input.verdict?.nativeRouteVerified !== true) return false;
-  const observedAt = Date.parse(input.verdict.nativeRouteObservedAt ?? "");
-  if (!Number.isFinite(observedAt)) return false;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const exists = (target: string) =>
-    fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
-  const configPath = path.join(input.codexHome, "config.toml");
-  const userConfig = yield* Effect.tryPromise({
-    try: () => userConfigChangedAt(configPath),
-    catch: () => Number.NaN,
-  }).pipe(Effect.orElseSucceed(() => Number.NaN));
-  if (userConfig !== undefined) {
-    if (!(observedAt >= userConfig)) return false;
-    const text = yield* fileSystem.readFileString(configPath).pipe(Effect.option);
-    if (Option.isNone(text) || HELD_USER_CONFIG_KEY.test(text.value)) return false;
-  }
-  // Codex reads project layers from the git root down to cwd, or cwd alone
-  // outside a repository. A `.git` probe that cannot answer could hide the
-  // real root, so it keeps today's arguments.
-  const start = path.resolve(input.cwd);
-  let folders = [start];
-  for (let folder = start; ;) {
-    const gitRoot = yield* fileSystem.exists(path.join(folder, ".git")).pipe(Effect.option);
-    if (Option.isNone(gitRoot)) return false;
-    if (gitRoot.value) break;
-    const parent = path.dirname(folder);
-    if (parent === folder) {
-      folders = [start];
-      break;
+  const readLayer = Effect.fn("codexMcpAndNotifyOff.readLayer")(function* (file: string) {
+    if (!(yield* fileSystem.exists(file))) return {};
+    return parseTomlLayer(yield* fileSystem.readFileString(file));
+  });
+  const todayArgs: ReadonlyArray<string> = [];
+  const codexHome = input.environment.CODEX_HOME
+    ? path.resolve(input.cwd, input.environment.CODEX_HOME)
+    : path.join(input.environment.HOME || expandHomePath("~"), ".codex");
+  const layers: Array<TomlTable | undefined> = [
+    yield* readLayer(
+      process.platform === "win32"
+        ? path.join(
+            input.environment.ProgramData || "C:\\ProgramData",
+            "OpenAI",
+            "Codex",
+            "config.toml",
+          )
+        : "/etc/codex/config.toml",
+    ),
+    yield* readLayer(path.join(codexHome, "config.toml")),
+  ];
+  let markers: ReadonlyArray<string> = [".git"];
+  for (const layer of layers) {
+    if (layer === undefined) return todayArgs;
+    const value = layer.project_root_markers;
+    if (value === undefined) continue;
+    if (!Array.isArray(value) || !value.every((marker) => typeof marker === "string")) {
+      return todayArgs;
     }
-    folder = parent;
-    folders.push(folder);
+    markers = value;
   }
-  const codexHome = path.resolve(input.codexHome);
-  for (const folder of folders) {
-    const projectLayer = path.join(folder, ".codex");
-    if (projectLayer === codexHome) continue;
-    if (yield* exists(path.join(projectLayer, "config.toml"))) return false;
+  // Project layers run from the nearest folder with a root marker down to
+  // cwd, or cwd alone when no folder has one.
+  const projectFolders = new Set<string>();
+  const givenCwd = path.resolve(input.cwd);
+  for (const start of new Set([givenCwd, yield* fileSystem.realPath(givenCwd)])) {
+    const folders = [start];
+    for (let folder = start; ;) {
+      const found = yield* Effect.forEach(markers, (marker) =>
+        fileSystem.exists(path.join(folder, marker)),
+      );
+      const parent = path.dirname(folder);
+      if (found.includes(true) || parent === folder) {
+        for (const projectFolder of found.includes(true) ? folders : [start]) {
+          projectFolders.add(projectFolder);
+        }
+        break;
+      }
+      folder = parent;
+      folders.push(folder);
+    }
   }
-  return true;
+  for (const folder of projectFolders) {
+    layers.push(yield* readLayer(path.join(folder, ".codex", "config.toml")));
+  }
+  const transports = new Map<string, string>();
+  for (const layer of layers) {
+    if (layer === undefined) return todayArgs;
+    const servers = layer.mcp_servers;
+    if (servers === undefined) continue;
+    if (!isTomlTable(servers)) return todayArgs;
+    for (const [name, server] of Object.entries(servers)) {
+      if (!isTomlTable(server)) return todayArgs;
+      for (const key of ["command", "url"] as const) {
+        const value = server[key];
+        if (value === undefined) continue;
+        const known = transports.get(name);
+        // Both keys would fail in Codex too, unless one layer is not loaded.
+        if (typeof value !== "string" || (known && !known.startsWith(`${key}=`))) {
+          return todayArgs;
+        }
+        transports.set(name, `${key}=${tomlString(value)}`);
+      }
+    }
+  }
+  const servers = [...transports]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([name, transport]) => `${tomlString(name)}={${transport},enabled=false}`);
+  return ["--config", `mcp_servers={${servers.join(",")}}`, "--config", "notify=[]"];
 });
 
 /**
@@ -143,7 +181,6 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     import("@specweave-studio/contracts").ProviderSetupError,
     Scope.Scope
   >,
-  nativeRoute?: Effect.Effect<CodexNativeRouteVerdict | undefined>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -289,105 +326,86 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         getModelSelectionStringOptionValue(modelSelection, "reasoningEffort") ??
         DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
       const serviceTier = resolved ? undefined : getCodexServiceTierOptionValue(modelSelection);
-      const codexHome = effectiveConfig.homePath
-        ? expandHomePath(effectiveConfig.homePath)
-        : undefined;
-      // The managed runtime sets its own provider and home; it runs as before.
-      const ignoreUserConfig =
-        resolved === undefined && nativeRoute !== undefined
-          ? yield* nativeRoute.pipe(
-              Effect.flatMap((verdict) =>
-                mayIgnoreUserConfig({
-                  verdict,
-                  codexHome:
-                    codexHome ||
-                    expandHomePath(effectiveEnvironment.CODEX_HOME || "") ||
-                    path.join(NodeOS.homedir(), ".codex"),
-                  cwd,
-                }),
-              ),
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-              Effect.catchCause(() => Effect.succeed(false)),
-            )
-          : false;
-      const runOnce = Effect.fn("runCodexJson.runOnce")(function* (withoutUserConfig: boolean) {
-        const spawnCommand = yield* resolveSpawnCommand(
-          effectiveConfig.binaryPath || "codex",
-          [
-            "exec",
-            ...codexExecLaunchArgs(launchArgs),
-            // After the launch args, so a user's override cannot turn them back on.
-            ...CODEX_TEXT_GENERATION_FEATURES_OFF,
-            ...(withoutUserConfig ? [IGNORE_USER_CONFIG_FLAG] : []),
-            "--ephemeral",
-            "--skip-git-repo-check",
-            "-s",
-            "read-only",
-            "--model",
-            model,
-            "--config",
-            `model_reasoning_effort="${reasoningEffort}"`,
-            ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
-            "--output-schema",
-            schemaPath,
-            "--output-last-message",
-            outputPath,
-            ...imagePaths.flatMap((imagePath) => ["--image", imagePath]),
-            "-",
-          ],
-          { env: effectiveEnvironment },
-        );
-        const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-          env: withHeadlessBrowserEnvironment({
-            ...effectiveEnvironment,
-            ...(codexHome ? { CODEX_HOME: codexHome } : {}),
-          }),
-          cwd,
-          shell: spawnCommand.shell,
-          stdin: {
-            stream: Stream.encodeText(Stream.make(prompt)),
-          },
-        });
-
-        const child = yield* commandSpawner
-          .spawn(command)
-          .pipe(
-            Effect.mapError((cause) =>
-              normalizeCliError("codex", operation, cause, "Failed to spawn Codex CLI process"),
-            ),
-          );
-
-        const [stdout, stderr, exitCode] = yield* Effect.all(
-          [
-            readStreamAsString(operation, child.stdout),
-            readStreamAsString(operation, child.stderr),
-            child.exitCode.pipe(
-              Effect.mapError((cause) =>
-                normalizeCliError("codex", operation, cause, "Failed to read Codex CLI exit code"),
-              ),
-            ),
-          ],
-          { concurrency: "unbounded" },
-        );
-
-        return { exitCode, stdout, stderr };
+      const childEnvironment = withHeadlessBrowserEnvironment({
+        ...effectiveEnvironment,
+        ...(effectiveConfig.homePath
+          ? { CODEX_HOME: expandHomePath(effectiveConfig.homePath) }
+          : {}),
+      });
+      const mcpAndNotifyOff = yield* codexMcpAndNotifyOff({
+        environment: childEnvironment,
+        cwd,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.catchCause(() => Effect.succeed([])),
+      );
+      const spawnCommand = yield* resolveSpawnCommand(
+        effectiveConfig.binaryPath || "codex",
+        [
+          "exec",
+          ...codexExecLaunchArgs(launchArgs),
+          // After the launch args, so a user's override cannot turn them back on.
+          ...CODEX_TEXT_GENERATION_FEATURES_OFF,
+          ...mcpAndNotifyOff,
+          "--ephemeral",
+          "--skip-git-repo-check",
+          "-s",
+          "read-only",
+          "--model",
+          model,
+          "--config",
+          `model_reasoning_effort="${reasoningEffort}"`,
+          ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
+          "--output-schema",
+          schemaPath,
+          "--output-last-message",
+          outputPath,
+          ...imagePaths.flatMap((imagePath) => ["--image", imagePath]),
+          "-",
+        ],
+        { env: effectiveEnvironment },
+      );
+      const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+        env: childEnvironment,
+        cwd,
+        shell: spawnCommand.shell,
+        stdin: {
+          stream: Stream.encodeText(Stream.make(prompt)),
+        },
       });
 
-      let run = yield* runOnce(ignoreUserConfig);
-      // A keyring sign-in, a stale verdict or an older Codex can reject the
-      // flagged run; run once more with today's arguments.
-      if (ignoreUserConfig && run.exitCode !== 0) run = yield* runOnce(false);
-      if (run.exitCode !== 0) {
-        const stderrDetail = run.stderr.trim();
-        const stdoutDetail = run.stdout.trim();
+      const child = yield* commandSpawner
+        .spawn(command)
+        .pipe(
+          Effect.mapError((cause) =>
+            normalizeCliError("codex", operation, cause, "Failed to spawn Codex CLI process"),
+          ),
+        );
+
+      const [stdout, stderr, exitCode] = yield* Effect.all(
+        [
+          readStreamAsString(operation, child.stdout),
+          readStreamAsString(operation, child.stderr),
+          child.exitCode.pipe(
+            Effect.mapError((cause) =>
+              normalizeCliError("codex", operation, cause, "Failed to read Codex CLI exit code"),
+            ),
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
+
+      if (exitCode !== 0) {
+        const stderrDetail = stderr.trim();
+        const stdoutDetail = stdout.trim();
         const detail = stderrDetail.length > 0 ? stderrDetail : stdoutDetail;
         return yield* new TextGenerationError({
           operation,
           detail:
             detail.length > 0
               ? `Codex CLI command failed: ${detail}`
-              : `Codex CLI command failed with code ${run.exitCode}.`,
+              : `Codex CLI command failed with code ${exitCode}.`,
         });
       }
     });

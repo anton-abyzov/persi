@@ -1,5 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off -- the config freshness tests set and read real file times (lstat, lutimes) on a scratch Codex home.
-import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -11,6 +9,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { createModelSelection } from "@specweave-studio/shared/model";
+import { parse as parseToml } from "smol-toml";
 import { expect } from "vite-plus/test";
 
 import {
@@ -21,7 +20,7 @@ import {
 
 import * as ServerConfig from "../config.ts";
 import * as TextGeneration from "./TextGeneration.ts";
-import { type CodexNativeRouteVerdict, makeCodexTextGeneration } from "./CodexTextGeneration.ts";
+import { makeCodexTextGeneration } from "./CodexTextGeneration.ts";
 import { writeFakeCli } from "../testUtils/fakeCli.ts";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
@@ -48,10 +47,8 @@ interface FakeCodexInput {
   stdinMustNotContain?: string;
   /** Where the stub writes its argv as JSON. */
   argsLogPath?: string;
-  /** Where the stub appends one JSON line of argv per run. */
-  runsLogPath?: string;
-  /** The stub exits 11 when this arg is present. */
-  failWhenArg?: string;
+  /** Where the stub writes the CODEX_HOME it was given. */
+  codexHomeLogPath?: string;
 }
 
 // The stub walks argv the way the shell script it replaced did: `--image`,
@@ -69,8 +66,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     stdinMustContain: input.stdinMustContain ?? null,
     stdinMustNotContain: input.stdinMustNotContain ?? null,
     argsLogPath: input.argsLogPath ?? null,
-    runsLogPath: input.runsLogPath ?? null,
-    failWhenArg: input.failWhenArg ?? null,
+    codexHomeLogPath: input.codexHomeLogPath ?? null,
     stderr: input.stderr ?? null,
     output: input.output,
     exitCode: input.exitCode ?? 0,
@@ -85,8 +81,8 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         `const check = ${check};`,
         "const args = process.argv.slice(2);",
         "if (check.argsLogPath !== null) NodeFS.writeFileSync(check.argsLogPath, JSON.stringify(args));",
+        "if (check.codexHomeLogPath !== null) NodeFS.writeFileSync(check.codexHomeLogPath, process.env.CODEX_HOME ?? '');",
         'const originalArgs = ` ${args.join(" ")} `;',
-        'if (check.runsLogPath !== null) NodeFS.appendFileSync(check.runsLogPath, JSON.stringify(args) + "\\n");',
         "let outputPath = null;",
         "let seenImage = false;",
         'let seenServiceTier = "";',
@@ -114,9 +110,6 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "}",
         'if (process.env.PWDEBUG !== "0" || process.env.PLAYWRIGHT_HTML_OPEN !== "never") {',
         '  fail("text generation must run with the headless browser environment", 10);',
-        "}",
-        "if (check.failWhenArg !== null && originalArgs.includes(` ${check.failWhenArg} `)) {",
-        '  fail("rejected arg: " + check.failWhenArg, 11);',
         "}",
         "if (check.requireArg !== null && !originalArgs.includes(` ${check.requireArg} `)) {",
         '  fail("missing arg: " + check.requireArg, 8);',
@@ -162,12 +155,12 @@ function withFakeCodexEnv<A, E, R>(
     models?: ReadonlyArray<string>;
     managedRuntime?: boolean;
     homePath?: string;
-    nativeRoute?: Effect.Effect<CodexNativeRouteVerdict | undefined>;
   },
   effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
 ) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "studio-codex-text-" });
     const codexPath = yield* makeFakeCodexBinary(tempDir, input);
     const config = decodeCodexSettings({
@@ -175,9 +168,15 @@ function withFakeCodexEnv<A, E, R>(
       launchArgs: input.launchArgs,
       ...(input.homePath === undefined ? {} : { homePath: input.homePath }),
     });
+    // A scratch CODEX_HOME, so no test reads the developer's own Codex config.
+    const environment = {
+      ...process.env,
+      CODEX_HOME: path.join(tempDir, "codex-home"),
+      ...input.environment,
+    };
     const textGeneration = yield* makeCodexTextGeneration(
       config,
-      input.environment === undefined ? undefined : { ...process.env, ...input.environment },
+      environment,
       Effect.succeed(
         (input.models ?? []).map((slug) => ({
           slug,
@@ -189,11 +188,10 @@ function withFakeCodexEnv<A, E, R>(
       input.managedRuntime
         ? Effect.succeed({
             config,
-            environment: input.environment ?? process.env,
+            environment,
             revision: "test",
           })
         : undefined,
-      input.nativeRoute,
     );
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);
@@ -697,269 +695,264 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
   );
 });
 
-const IGNORE_USER_CONFIG = "--ignore-user-config";
-const CONFIG_WRITTEN_AT = new Date("2026-12-01T10:00:00.000Z");
-// A reading taken after the test writes its files, so mtime and ctime both
-// predate it.
-const verdict = (
-  nativeRouteVerified: boolean | undefined,
-  observedAt: Date | null = new Date(Date.now() + 60_000),
-): Effect.Effect<CodexNativeRouteVerdict | undefined> =>
-  Effect.succeed({
-    ...(nativeRouteVerified === undefined ? {} : { nativeRouteVerified }),
-    ...(observedAt === null ? {} : { nativeRouteObservedAt: observedAt.toISOString() }),
-  });
-
-/**
- * Runs one title draft in a Codex home and a git working folder of its own,
- * and returns the argv of every `codex exec` run it started.
- */
-function runNativeRouteDraft(input: {
-  nativeRoute?: Effect.Effect<CodexNativeRouteVerdict | undefined>;
-  userConfig?: boolean;
-  /** Text of the user's config.toml (default: a notify command). */
-  userConfigText?: string;
-  projectConfig?: "cwd" | "parent";
-  /** Makes the `.git` probe in cwd fail (a symlink loop) instead of answering. */
-  gitProbeFails?: boolean;
-  managedRuntime?: boolean;
-  launchArgs?: string;
-  failWhenArg?: string;
-  /** Runs after the folders exist and before the draft. */
-  prepare?: (paths: { readonly root: string; readonly codexHome: string }) => Effect.Effect<void>;
-}) {
-  return Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "studio-codex-text-route-" });
-    const codexHome = path.join(root, "codex-home");
-    const repo = path.join(root, "repo");
-    const cwd = input.projectConfig === "parent" ? path.join(repo, "packages", "app") : repo;
-    yield* fs.makeDirectory(codexHome, { recursive: true });
-    yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
-    yield* fs.makeDirectory(cwd, { recursive: true });
-    if (input.userConfig !== false) {
-      const configPath = path.join(codexHome, "config.toml");
-      yield* fs.writeFileString(configPath, input.userConfigText ?? 'notify = ["say", "done"]\n');
-      yield* fs.utimes(configPath, CONFIG_WRITTEN_AT, CONFIG_WRITTEN_AT);
-    }
-    if (input.projectConfig !== undefined) {
-      yield* fs.makeDirectory(path.join(repo, ".codex"), { recursive: true });
-      yield* fs.writeFileString(
-        path.join(repo, ".codex", "config.toml"),
-        '[model_providers.openai]\nbase_url = "https://proxy.example.invalid/v1"\n',
-      );
-    }
-    if (input.gitProbeFails === true) yield* fs.symlink(".git", path.join(cwd, ".git"));
-    if (input.prepare !== undefined) yield* input.prepare({ root, codexHome });
-    const runsLogPath = path.join(root, "runs.jsonl");
-    const result = yield* withFakeCodexEnv(
-      {
-        output: JSON.stringify({ title: "Route title" }),
-        homePath: codexHome,
-        runsLogPath,
-        ...(input.nativeRoute === undefined ? {} : { nativeRoute: input.nativeRoute }),
-        ...(input.managedRuntime === undefined ? {} : { managedRuntime: input.managedRuntime }),
-        ...(input.launchArgs === undefined ? {} : { launchArgs: input.launchArgs }),
-        ...(input.failWhenArg === undefined ? {} : { failWhenArg: input.failWhenArg }),
-      },
-      (textGeneration) =>
-        textGeneration.generateThreadTitle({
-          cwd,
-          message: "Describe this change",
-          modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-        }),
-    ).pipe(Effect.result);
-    const runs: Array<Array<string>> = (yield* fs.readFileString(runsLogPath))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-    return {
-      title: Result.isSuccess(result) ? result.success.title : undefined,
-      failed: Result.isFailure(result),
-      runs,
-    };
-  });
+interface CodexConfigCase {
+  /** Files under a scratch root, by relative path. */
+  readonly files?: Readonly<Record<string, string>>;
+  /** Folders under the scratch root, such as `repo/.git`. */
+  readonly folders?: ReadonlyArray<string>;
+  /** Symbolic links: relative link path to relative target. */
+  readonly links?: Readonly<Record<string, string>>;
+  /** The run's cwd, relative to the root. */
+  readonly cwd?: string;
+  /** CODEX_HOME as given to the server; relative values stay relative. Default `<root>/home`. */
+  readonly codexHome?: (root: string) => string;
+  readonly homePath?: (root: string) => string;
+  readonly launchArgs?: string;
 }
 
-it.layer(layerCodexTextGenerationTest)(
-  "CodexTextGeneration user config on the native route",
-  (it) => {
-    it.effect(
-      "skips the user's config.toml when the native route was verified after it changed",
-      () =>
-        Effect.gen(function* () {
-          const { title, runs } = yield* runNativeRouteDraft({
-            nativeRoute: verdict(true),
-            launchArgs: "-c mcp_servers.app.command=app-mcp",
-          });
-          expect(title).toBe("Route title");
-          expect(runs).toHaveLength(1);
-          expect(runs[0]).toContain(IGNORE_USER_CONFIG);
-          // Launch-arg -c values still reach Codex next to the flag.
-          expect(runs[0]).toContain("mcp_servers.app.command=app-mcp");
+const runWithCodexConfig = (input: CodexConfigCase) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "studio-codex-config-" }),
+    );
+    for (const folder of input.folders ?? []) {
+      yield* fs.makeDirectory(path.join(root, folder), { recursive: true });
+    }
+    for (const [file, content] of Object.entries(input.files ?? {})) {
+      yield* fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true });
+      yield* fs.writeFileString(path.join(root, file), content);
+    }
+    for (const [link, target] of Object.entries(input.links ?? {})) {
+      yield* fs.symlink(path.join(root, target), path.join(root, link));
+    }
+    const cwd = path.join(root, input.cwd ?? "work");
+    yield* fs.makeDirectory(cwd, { recursive: true });
+    const argsLogPath = path.join(root, "args.json");
+    const codexHomeLogPath = path.join(root, "codex-home.txt");
+    yield* withFakeCodexEnv(
+      {
+        output: JSON.stringify({ subject: "Update the config", body: "" }),
+        argsLogPath,
+        codexHomeLogPath,
+        ...(input.launchArgs === undefined ? {} : { launchArgs: input.launchArgs }),
+        ...(input.homePath === undefined ? {} : { homePath: input.homePath(root) }),
+        environment: {
+          CODEX_HOME: input.codexHome?.(root) ?? path.join(root, "home"),
+        },
+      },
+      (textGeneration) =>
+        textGeneration.generateCommitMessage({
+          cwd,
+          branch: "main",
+          stagedSummary: "M config.ts",
+          stagedPatch: "diff --git a/config.ts b/config.ts",
+          modelSelection: DEFAULT_TEST_MODEL_SELECTION,
         }),
     );
+    const args: Array<string> = JSON.parse(yield* fs.readFileString(argsLogPath));
+    const configValues = args.filter((_, index) => args[index - 1] === "--config");
+    // The overrides sit right before `--ephemeral`, after the launch args and
+    // the features text generation keeps off.
+    const ephemeral = args.indexOf("--ephemeral");
+    return {
+      args,
+      configValues,
+      overrides: args.slice(ephemeral - 4, ephemeral),
+      codexHome: yield* fs.readFileString(codexHomeLogPath),
+      root,
+      readFile: (file: string) => fs.readFileString(path.join(root, file)),
+    };
+  });
 
-    it.effect("skips the user's config when there is no config.toml and the route is native", () =>
-      Effect.gen(function* () {
-        const { runs } = yield* runNativeRouteDraft({
-          nativeRoute: verdict(true),
-          userConfig: false,
-        });
-        expect(runs).toHaveLength(1);
-        expect(runs[0]).toContain(IGNORE_USER_CONFIG);
-      }),
-    );
+const offOverrides = (servers: string) => [
+  "--config",
+  `mcp_servers={${servers}}`,
+  "--config",
+  "notify=[]",
+];
 
-    it.effect("retries once without the flag when the flagged run exits non-zero", () =>
-      Effect.gen(function* () {
-        const { title, runs } = yield* runNativeRouteDraft({
-          nativeRoute: verdict(true),
-          failWhenArg: IGNORE_USER_CONFIG,
-        });
-        expect(title).toBe("Route title");
-        expect(runs).toHaveLength(2);
-        expect(runs[0]).toContain(IGNORE_USER_CONFIG);
-        expect(runs[1]).not.toContain(IGNORE_USER_CONFIG);
-      }),
-    );
+it.layer(layerCodexTextGenerationTest)("CodexTextGeneration MCP servers and notify", (it) => {
+  it.effect("turns off every MCP server and notify while the user's config still applies", () =>
+    Effect.gen(function* () {
+      const userConfig = [
+        'model_provider = "azure"',
+        'notify = ["/bin/sh", "notify.sh"]',
+        "",
+        "[model_providers.azure]",
+        'name = "Azure"',
+        'base_url = "https://example.invalid/openai"',
+        "",
+        "[mcp_servers.usersrv]",
+        'command = "/bin/sh"',
+        'args = ["mcp.sh"]',
+        "",
+        '[mcp_servers."dotted.name"]',
+        'command = "node"',
+        "",
+        "[mcp_servers.'we\"ird']",
+        'url = "https://mcp.example.invalid/mcp"',
+        "",
+      ].join("\n");
+      const run = yield* runWithCodexConfig({ files: { "home/config.toml": userConfig } });
 
-    it.effect.each([
-      ["no verdict reader", undefined],
-      ["a custom provider", verdict(false)],
-      ["an unknown verdict", verdict(undefined)],
-      ["managed auth (no usage limits)", Effect.succeed(undefined)],
-      ["a verdict without a time", verdict(true, null)],
-      [
-        "a verdict older than config.toml",
-        verdict(true, new Date(CONFIG_WRITTEN_AT.getTime() - 1)),
-      ],
-      ["a verdict read that fails", Effect.die(new Error("snapshot unavailable"))],
-    ] as const)("keeps today's arguments with %s", ([_label, nativeRoute]) =>
-      Effect.gen(function* () {
-        const { title, runs } = yield* runNativeRouteDraft(
-          nativeRoute === undefined ? {} : { nativeRoute },
-        );
-        expect(title).toBe("Route title");
-        expect(runs).toHaveLength(1);
-        expect(runs[0]).not.toContain(IGNORE_USER_CONFIG);
-      }),
-    );
+      expect(run.overrides).toEqual(
+        offOverrides(
+          [
+            '"dotted.name"={command="node",enabled=false}',
+            '"usersrv"={command="/bin/sh",enabled=false}',
+            '"we\\"ird"={url="https://mcp.example.invalid/mcp",enabled=false}',
+          ].join(","),
+        ),
+      );
+      expect(parseToml(`v = ${run.overrides[1]!.slice("mcp_servers=".length)}`)).toEqual({
+        v: {
+          "dotted.name": { command: "node", enabled: false },
+          usersrv: { command: "/bin/sh", enabled: false },
+          'we"ird': { url: "https://mcp.example.invalid/mcp", enabled: false },
+        },
+      });
+      expect(run.args).not.toContain("--ignore-user-config");
+      expect(run.configValues.filter((value) => value.startsWith("model_provider"))).toEqual([]);
+      expect(run.codexHome).toBe(`${run.root}/home`);
+      expect(yield* run.readFile("home/config.toml")).toBe(userConfig);
+    }),
+  );
 
-    it.effect.each(["cwd", "parent"] as const)(
-      "keeps today's arguments when the project has .codex/config.toml (%s)",
-      (projectConfig) =>
-        Effect.gen(function* () {
-          const { runs } = yield* runNativeRouteDraft({
-            nativeRoute: verdict(true),
-            projectConfig,
-          });
-          expect(runs).toHaveLength(1);
-          expect(runs[0]).not.toContain(IGNORE_USER_CONFIG);
-        }),
-    );
+  it.effect("passes a config with forced_login_method through untouched", () =>
+    Effect.gen(function* () {
+      const userConfig =
+        'forced_login_method = "chatgpt"\nforced_chatgpt_workspace_id = "ws_enterprise"\n';
+      const run = yield* runWithCodexConfig({ files: { "home/config.toml": userConfig } });
 
-    it.effect("keeps the managed runtime's arguments on a native verdict", () =>
-      Effect.gen(function* () {
-        const { runs } = yield* runNativeRouteDraft({
-          nativeRoute: verdict(true),
-          managedRuntime: true,
-        });
-        expect(runs).toHaveLength(1);
-        expect(runs[0]).not.toContain(IGNORE_USER_CONFIG);
-      }),
-    );
+      expect(run.overrides).toEqual(offOverrides(""));
+      expect(run.configValues.filter((value) => value.includes("forced_"))).toEqual([]);
+      expect(run.args).not.toContain("--ignore-user-config");
+      expect(run.codexHome).toBe(`${run.root}/home`);
+      expect(yield* run.readFile("home/config.toml")).toBe(userConfig);
+    }),
+  );
 
-    it.effect("does not retry a run without the flag", () =>
-      Effect.gen(function* () {
-        const { failed, runs } = yield* runNativeRouteDraft({
-          nativeRoute: verdict(false),
-          failWhenArg: "--ephemeral",
-        });
-        expect(failed).toBe(true);
-        expect(runs).toHaveLength(1);
-      }),
-    );
+  it.effect("turns off project servers from the git root down to cwd, not above it", () =>
+    Effect.gen(function* () {
+      const run = yield* runWithCodexConfig({
+        folders: ["repo/.git"],
+        files: {
+          "repo/.git/HEAD": "ref: refs/heads/main\n",
+          ".codex/config.toml": '[mcp_servers.outsidesrv]\ncommand = "outside"\n',
+          "repo/.codex/config.toml": '[mcp_servers.projsrv]\ncommand = "proj"\n',
+          "repo/packages/app/.codex/config.toml":
+            '[mcp_servers.appsrv]\nurl = "https://app.example.invalid/mcp"\n',
+        },
+        cwd: "repo/packages/app",
+      });
 
-    it.effect("keeps today's arguments when config.toml was moved in with an older mtime", () =>
-      Effect.gen(function* () {
-        // `mv` and `cp -p` keep the old mtime; the ctime still moves.
-        const { runs } = yield* runNativeRouteDraft({
-          nativeRoute: verdict(true, new Date(CONFIG_WRITTEN_AT.getTime() + 60_000)),
-        });
-        expect(runs).toHaveLength(1);
-        expect(runs[0]).not.toContain(IGNORE_USER_CONFIG);
-      }),
-    );
+      expect(run.overrides).toEqual(
+        offOverrides(
+          '"appsrv"={url="https://app.example.invalid/mcp",enabled=false},"projsrv"={command="proj",enabled=false}',
+        ),
+      );
+    }),
+  );
 
-    it.effect("keeps today's arguments when config.toml became a link after the reading", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        let observedAt = "";
-        const { runs } = yield* runNativeRouteDraft({
-          userConfig: false,
-          nativeRoute: Effect.sync(() => ({
-            nativeRouteVerified: true,
-            nativeRouteObservedAt: observedAt,
-          })),
-          prepare: ({ root, codexHome }) =>
-            Effect.gen(function* () {
-              const target = path.join(root, "azure.toml");
-              yield* fs.writeFileString(target, 'model_provider = "azure"\n');
-              yield* fs.utimes(target, CONFIG_WRITTEN_AT, CONFIG_WRITTEN_AT);
-              // The reading comes after every time the target carries; the link is newer than the reading.
-              const written = yield* Effect.promise(() => NodeFS.promises.lstat(target));
-              const readAt = Math.ceil(Math.max(written.mtimeMs, written.ctimeMs)) + 1;
-              observedAt = new Date(readAt).toISOString();
-              const link = path.join(codexHome, "config.toml");
-              yield* fs.symlink(target, link);
-              const later = new Date(readAt + 60_000);
-              yield* Effect.promise(() => NodeFS.promises.lutimes(link, later, later));
-            }).pipe(Effect.orDie),
-        });
-        expect(runs).toHaveLength(1);
-        expect(runs[0]).not.toContain(IGNORE_USER_CONFIG);
-      }),
-    );
+  it.effect("reads the repository's project config through a symlinked cwd", () =>
+    Effect.gen(function* () {
+      const run = yield* runWithCodexConfig({
+        folders: ["repo/.git", "repo/packages/app"],
+        files: { "repo/.codex/config.toml": '[mcp_servers.projsrv]\ncommand = "proj"\n' },
+        links: { "link-app": "repo/packages/app" },
+        cwd: "link-app",
+      });
 
-    it.effect("keeps today's arguments when the .git probe fails below a project config", () =>
-      Effect.gen(function* () {
-        const { runs } = yield* runNativeRouteDraft({
-          nativeRoute: verdict(true),
-          projectConfig: "parent",
-          gitProbeFails: true,
-        });
-        expect(runs).toHaveLength(1);
-        expect(runs[0]).not.toContain(IGNORE_USER_CONFIG);
-      }),
-    );
+      expect(run.overrides).toEqual(offOverrides('"projsrv"={command="proj",enabled=false}'));
+    }),
+  );
 
-    it.effect.each([
-      'project_root_markers = [".hg"]\n',
-      'shell_environment_policy.inherit = "none"\n',
-      '[shell_environment_policy]\ninherit = "none"\n',
-      'web_search = "disabled"\n',
-      "[tools]\nview_image = false\n",
-      'profile = "work"\n',
-    ])("keeps today's arguments when config.toml sets %j", (userConfigText) =>
-      Effect.gen(function* () {
-        const { runs } = yield* runNativeRouteDraft({ nativeRoute: verdict(true), userConfigText });
-        expect(runs).toHaveLength(1);
-        expect(runs[0]).not.toContain(IGNORE_USER_CONFIG);
-      }),
-    );
+  it.effect("outside a repository only cwd's project config counts", () =>
+    Effect.gen(function* () {
+      const run = yield* runWithCodexConfig({
+        files: {
+          "outer/.codex/config.toml": '[mcp_servers.outersrv]\ncommand = "outer"\n',
+          "outer/work/.codex/config.toml": '[mcp_servers.worksrv]\ncommand = "work"\n',
+        },
+        cwd: "outer/work",
+      });
 
-    it.effect("skips a config.toml whose only mention of a held key is a value", () =>
-      Effect.gen(function* () {
-        const { runs } = yield* runNativeRouteDraft({
-          nativeRoute: verdict(true),
-          userConfigText: 'notify = ["say", "tools", "web_search"]\n',
-        });
-        expect(runs).toHaveLength(1);
-        expect(runs[0]).toContain(IGNORE_USER_CONFIG);
-      }),
-    );
-  },
-);
+      expect(run.overrides).toEqual(offOverrides('"worksrv"={command="work",enabled=false}'));
+    }),
+  );
+
+  it.effect("finds the project root by the user's project_root_markers", () =>
+    Effect.gen(function* () {
+      const run = yield* runWithCodexConfig({
+        folders: ["repo/.hg"],
+        files: {
+          "home/config.toml": 'project_root_markers = [".hg"]\n',
+          "repo/.codex/config.toml": '[mcp_servers.projsrv]\ncommand = "proj"\n',
+        },
+        cwd: "repo/sub",
+      });
+
+      expect(run.overrides).toEqual(offOverrides('"projsrv"={command="proj",enabled=false}'));
+    }),
+  );
+
+  it.effect("resolves a relative CODEX_HOME against the run's cwd, as codex exec does", () =>
+    Effect.gen(function* () {
+      const run = yield* runWithCodexConfig({
+        files: { "work/rel-home/config.toml": '[mcp_servers.relsrv]\ncommand = "rel"\n' },
+        codexHome: () => "rel-home",
+      });
+
+      expect(run.overrides).toEqual(offOverrides('"relsrv"={command="rel",enabled=false}'));
+      expect(run.codexHome).toBe("rel-home");
+    }),
+  );
+
+  it.effect("reads the instance home path over the environment's CODEX_HOME", () =>
+    Effect.gen(function* () {
+      const run = yield* runWithCodexConfig({
+        files: {
+          "setting-home/config.toml": '[mcp_servers.settingsrv]\ncommand = "setting"\n',
+          "home/config.toml": '[mcp_servers.envsrv]\ncommand = "env"\n',
+        },
+        homePath: (root) => `${root}/setting-home`,
+      });
+
+      expect(run.overrides).toEqual(offOverrides('"settingsrv"={command="setting",enabled=false}'));
+      expect(run.codexHome).toBe(`${run.root}/setting-home`);
+    }),
+  );
+
+  it.effect("puts the overrides after launch args that define a server", () =>
+    Effect.gen(function* () {
+      const run = yield* runWithCodexConfig({ launchArgs: '-c mcp_servers.clisrv.command="cli"' });
+
+      expect(run.overrides).toEqual(offOverrides(""));
+      expect(run.args.indexOf('mcp_servers.clisrv.command="cli"')).toBeLessThan(
+        run.args.indexOf("mcp_servers={}"),
+      );
+    }),
+  );
+
+  it.effect.each([
+    ["a user config that is not TOML", { "home/config.toml": "model = = 1\n" }],
+    ["a project config that is not TOML", { "work/.codex/config.toml": "[mcp_servers\n" }],
+    ["a server entry that is not a table", { "home/config.toml": 'mcp_servers.x = "on"\n' }],
+    [
+      "a server with a command in one file and a url in another",
+      {
+        "home/config.toml": '[mcp_servers.x]\ncommand = "x"\n',
+        "work/.codex/config.toml": '[mcp_servers.x]\nurl = "https://x.example.invalid"\n',
+      },
+    ],
+  ] as const)("keeps today's arguments with %s", ([, files]) =>
+    Effect.gen(function* () {
+      const run = yield* runWithCodexConfig({ files });
+
+      expect(run.configValues.filter((value) => value.startsWith("mcp_servers="))).toEqual([]);
+      expect(run.configValues).not.toContain("notify=[]");
+    }),
+  );
+});
