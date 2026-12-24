@@ -64,6 +64,27 @@ object RecordedMemo {
     /** A picked video's type: MPEG-4 when the file says so, QuickTime otherwise. */
     fun videoMime(isMpeg4: Boolean): String = if (isMpeg4) VIDEO_MIME else QUICKTIME_MIME
 
+    /**
+     * Whether a video file's first bytes say MPEG-4: an `ftyp` box whose brand is not QuickTime's
+     * `qt  `. A QuickTime movie, or anything else, is sent as QuickTime, as the iPhone does.
+     */
+    fun isMpeg4(header: ByteArray): Boolean {
+        if (header.size < 12) return false
+        val box = String(header, 4, 4, Charsets.US_ASCII)
+        val brand = String(header, 8, 4, Charsets.US_ASCII)
+        return box == "ftyp" && brand != "qt  "
+    }
+
+    /** The type a picked or captured video is sent as, from its first bytes. */
+    fun videoMime(header: ByteArray): String = videoMime(isMpeg4(header))
+
+    /** A file name's ending for the on-device transcription's temporary copy. */
+    fun fileExtension(mime: String): String = when (mime) {
+        AUDIO_MIME -> ".m4a"
+        VIDEO_MIME -> ".mp4"
+        else -> ".mov"
+    }
+
     /** "1.2 MB", as the picked recording's size reads. */
     fun sizeLabel(bytes: Long): String = when {
         bytes < 1_000 -> "$bytes bytes"
@@ -112,4 +133,176 @@ object RecordedMemo {
         }
         return Review(if (local) ON_DEVICE else ASTRA_UNAVAILABLE, words, "")
     }
+}
+
+/** What the "Recorded memo" sheet shows. Port of the iOS `RecordedMemo` view's states. */
+data class MemoSheetState(
+    val stage: Stage = Stage.Choosing,
+    /** The size after a pick, what is happening while working, the review's heading, or an error. */
+    val status: String = "",
+    /** "Send this recording to Astra" was switched on for this recording. */
+    val consent: Boolean = false,
+    /** The request to review, editable before it goes to the chat. */
+    val words: String = "",
+    /** The computer's answer; empty after an on-device transcript. */
+    val reply: String = "",
+) {
+    enum class Stage {
+        /** Record, record a video or choose one. */
+        Choosing,
+
+        /** The voice memo recorder is running. */
+        Recording,
+
+        /** A recording waits to be analysed, transcribed here or discarded. */
+        Picked,
+
+        /** Loading, analysing, transcribing or sending. */
+        Working,
+
+        /** The request and the answer, before they go to the chat. */
+        Reviewing,
+    }
+
+    val canAnalyze: Boolean get() = stage == Stage.Picked && consent
+    val canUseWords: Boolean get() = stage == Stage.Reviewing && words.isNotBlank()
+
+    /** The text "Read aloud" reads: the answer, else the request. */
+    val readAloud: String get() = reply.ifEmpty { words }
+
+    /** Dragging the sheet away must not lose a request being edited; Cancel still closes. */
+    val keepsOpenOnSwipe: Boolean get() = stage == Stage.Reviewing && words.any { !it.isWhitespace() }
+}
+
+/**
+ * The "Recorded memo" sheet's flow apart from the recorder, camera and picker (1810): one
+ * recording at a time, analysed on the computer with consent, transcribed on this phone otherwise
+ * or when that fails, then reviewed before the request goes to the chat. Main thread only.
+ */
+class RecordedMemoFlow(
+    private val remote: suspend (data: ByteArray, mime: String, consent: Boolean) -> RecordingAnalysis,
+    private val onDevice: suspend (data: ByteArray, mime: String) -> String?,
+    private val send: suspend (String) -> Unit,
+) {
+    var state: MemoSheetState = MemoSheetState()
+        private set(value) {
+            field = value
+            onChange(value)
+        }
+
+    var onChange: (MemoSheetState) -> Unit = {}
+
+    private var media: ByteArray? = null
+    private var mime: String = RecordedMemo.AUDIO_MIME
+
+    /** The recording kept for analysis; null before a pick or after a review began. */
+    val recording: ByteArray? get() = media
+
+    fun recordingStarted() {
+        state = state.copy(stage = MemoSheetState.Stage.Recording, status = "")
+    }
+
+    /** The recorder or the picker could not start: say why on the first screen. */
+    fun failed(message: String) {
+        state = MemoSheetState(stage = if (media != null) MemoSheetState.Stage.Picked else MemoSheetState.Stage.Choosing, status = message)
+    }
+
+    fun loading(message: String = RecordedMemo.LOADING_VIDEO) {
+        state = state.copy(stage = MemoSheetState.Stage.Working, status = message)
+    }
+
+    /** A recording arrived: kept when it is a sendable size, else refused with the reason. */
+    fun select(data: ByteArray?, type: String) {
+        val refusal = RecordedMemo.refusal(data?.size ?: 0, type)
+        if (data == null || refusal != null) {
+            state = MemoSheetState(stage = if (media != null) MemoSheetState.Stage.Picked else MemoSheetState.Stage.Choosing, status = refusal ?: RecordedMemo.TOO_LARGE)
+            return
+        }
+        media = data
+        mime = type
+        state = MemoSheetState(stage = MemoSheetState.Stage.Picked, status = RecordedMemo.sizeLabel(data.size.toLong()))
+    }
+
+    fun consent(on: Boolean) {
+        state = state.copy(consent = on)
+    }
+
+    fun discard() {
+        media = null
+        state = MemoSheetState()
+    }
+
+    fun editWords(words: String) {
+        state = state.copy(words = words)
+    }
+
+    /**
+     * Analyses the recording on the computer ([local] false, needs consent), else on this phone.
+     * A review replaces the recording; without words the recording stays for another try.
+     */
+    suspend fun analyze(local: Boolean = false) {
+        val data = media ?: return
+        val consent = state.consent
+        if (!local && !consent) return
+        val type = mime
+        var status = ""
+        val review = RecordedMemo.analyze(
+            local = local,
+            consent = consent,
+            remote = { remote(data, type, consent) },
+            onDevice = { onDevice(data, type) },
+            status = { status = it; state = state.copy(stage = MemoSheetState.Stage.Working, status = it) },
+        )
+        if (review == null) {
+            state = MemoSheetState(stage = MemoSheetState.Stage.Picked, status = status.ifEmpty { RecordedMemo.NO_TRANSCRIPT })
+            return
+        }
+        media = null
+        state = MemoSheetState(stage = MemoSheetState.Stage.Reviewing, status = review.status, words = review.words, reply = review.reply)
+    }
+
+    /** "Send request to chat": true once it went; a failure keeps the review with a warning. */
+    suspend fun sendRequest(): Boolean {
+        val reviewing = state
+        if (!reviewing.canUseWords) return false
+        state = reviewing.copy(stage = MemoSheetState.Stage.Working, status = RecordedMemo.SENDING_REQUEST)
+        return try {
+            send(reviewing.words)
+            state = reviewing
+            true
+        } catch (e: CancellationException) {
+            state = reviewing
+            throw e
+        } catch (_: Exception) {
+            state = reviewing.copy(status = RecordedMemo.CHECK_CHAT)
+            false
+        }
+    }
+}
+
+/** 16-bit PCM helpers for the on-device transcription of a memo. */
+object PcmMix {
+    /** Interleaved 16-bit samples of [channels] channels as one channel, each frame the mean of its channels. */
+    fun mono(samples: ShortArray, channels: Int, length: Int = samples.size): ShortArray {
+        if (channels <= 1) return samples.copyOf(length)
+        val frames = length / channels
+        return ShortArray(frames) { frame ->
+            var sum = 0
+            for (channel in 0 until channels) sum += samples[frame * channels + channel]
+            (sum / channels).toShort()
+        }
+    }
+
+    /** Little-endian bytes of [samples]. */
+    fun bytes(samples: ShortArray): ByteArray {
+        val out = ByteArray(samples.size * 2)
+        for ((index, value) in samples.withIndex()) {
+            out[index * 2] = (value.toInt() and 0xFF).toByte()
+            out[index * 2 + 1] = ((value.toInt() shr 8) and 0xFF).toByte()
+        }
+        return out
+    }
+
+    /** The words of a segmented recognition, in order, as one text. */
+    fun joined(segments: List<String>): String = segments.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
 }

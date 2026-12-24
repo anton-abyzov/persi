@@ -71,7 +71,12 @@ class ComposerInputActions(
     val onError: (String) -> Unit = {},
     /** Stops dictation, before Talk takes the microphone. */
     val onStopDictation: () -> Unit = {},
+    /** Opens "Recorded memo"; null hides "Voice or video memo" in the Attach menu. */
+    val onMemo: (() -> Unit)? = null,
 )
+
+/** The memo sheet's recorder and on-device transcriber; screen tests provide fakes. */
+val LocalMemoParts = androidx.compose.runtime.staticCompositionLocalOf { MemoParts() }
 
 /** Glyphs the core icon set lacks, from the Material icon paths (Apache 2.0, as the icon set). */
 internal object ComposerIcons {
@@ -107,9 +112,10 @@ internal fun openAppSettings(context: Context) {
 }
 
 /**
- * The Attach button. "Choose photos" opens the system photo picker, which runs outside the app
- * and needs no storage permission; "Take photo" opens the camera app where the phone has a
- * camera. Without a camera the picker opens at once.
+ * The Attach button. "Voice or video memo" stops dictation and opens "Recorded memo"; "Choose
+ * photos" opens the system photo picker, which runs outside the app and needs no storage
+ * permission; "Take photo" opens the camera app where the phone has a camera. With neither a
+ * memo nor a camera the picker opens at once.
  */
 @Composable
 internal fun AttachButton(enabled: Boolean, actions: ComposerInputActions) {
@@ -165,7 +171,7 @@ internal fun AttachButton(enabled: Boolean, actions: ComposerInputActions) {
 
     Box {
         IconButton(
-            onClick = { if (hasCamera) choosing = true else pick() },
+            onClick = { if (hasCamera || actions.onMemo != null) choosing = true else pick() },
             enabled = enabled,
             modifier = Modifier.padding(bottom = 4.dp).size(WeaveSize.minTap).testTag("composer.attach"),
             colors = IconButtonDefaults.iconButtonColors(contentColor = Weave.colors.muted),
@@ -173,13 +179,25 @@ internal fun AttachButton(enabled: Boolean, actions: ComposerInputActions) {
             Icon(Icons.Filled.Add, contentDescription = "Attach")
         }
         DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+            actions.onMemo?.let { memo ->
+                DropdownMenuItem(
+                    text = { Text("Voice or video memo") },
+                    leadingIcon = { Icon(ComposerIcons.Mic, contentDescription = null) },
+                    onClick = {
+                        choosing = false
+                        actions.onStopDictation()
+                        memo()
+                    },
+                    modifier = Modifier.testTag("composer.attach.memo"),
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Choose photos") },
                 leadingIcon = { Icon(ComposerIcons.Photo, contentDescription = null) },
                 onClick = { choosing = false; pick() },
                 modifier = Modifier.testTag("composer.attach.library"),
             )
-            DropdownMenuItem(
+            if (hasCamera) DropdownMenuItem(
                 text = { Text("Take photo") },
                 onClick = {
                     choosing = false

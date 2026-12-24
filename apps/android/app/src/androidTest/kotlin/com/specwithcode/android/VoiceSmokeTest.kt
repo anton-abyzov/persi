@@ -1,0 +1,153 @@
+package com.specwithcode.android
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.specwithcode.android.app.EngineMode
+import com.specwithcode.android.app.voice.MemoTranscriber
+import com.specwithcode.android.app.voice.VoiceMemoRecorder
+import com.specwithcode.android.ui.chat.MemoParts
+import com.specwithcode.sync.FixtureScenario
+import com.specwithcode.sync.FixtureVoice
+import com.specwithcode.sync.RecordedMemo
+import org.junit.After
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * The Voice card in Settings and "Recorded memo" on sample data. The memo recorder and the
+ * on-device transcriber are fakes: the test emulator has no audio input, and sample data never
+ * sends a recording anywhere.
+ */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+class VoiceSmokeTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    private val app: SpecWithCodeApp get() = ApplicationProvider.getApplicationContext()
+
+    /** Hands back a small fake voice memo; never touches the microphone. */
+    private class FakeRecorder : VoiceMemoRecorder {
+        var running = false
+        override fun start(onLimit: () -> Unit): Boolean {
+            running = true
+            return true
+        }
+
+        override fun stop(): ByteArray? = if (running) ByteArray(48_000).also { running = false } else null
+        override fun discard() { running = false }
+    }
+
+    private fun onMain(block: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
+
+    private fun launch(): ActivityScenario<MainActivity> {
+        onMain {
+            app.graph.sessions.switchTo(EngineMode.Sample(FixtureScenario.Empty), persist = false)
+            app.graph.memoParts = MemoParts(recorder = { _: Context -> FakeRecorder() }, transcriber = { _: Context -> MemoTranscriber { _, _ -> "Words heard on this phone" } })
+        }
+        // The microphone is granted so the fake recorder starts without a system dialog.
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(app.packageName, android.Manifest.permission.RECORD_AUDIO)
+        return ActivityScenario.launch(Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_FIXTURE, "default"))
+    }
+
+    @After fun restoreParts() = onMain { app.graph.memoParts = MemoParts() }
+
+    @Test fun theVoiceCardSitsAfterDictationAndEditsTheComputersReplyVoice() {
+        launch().use {
+            compose.waitUntilExactlyOneExists(hasTestTag("home.settings"), timeoutMillis = 15_000)
+            compose.onNodeWithTag("home.settings").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("settings.voice"), timeoutMillis = 10_000)
+            compose.onNodeWithTag("settings.voice").performScrollTo()
+            // The status is read on the visit: the sample computer's spend shows.
+            compose.waitUntil(timeoutMillis = 10_000) {
+                compose.onAllNodes(hasText(FixtureVoice.status.spend!!.label)).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("settings.voice.engine").assertIsNotEnabled()
+            compose.onNode(hasText("GPT-Live is not available on this phone yet.")).assertExists()
+            compose.onNodeWithTag("settings.voice.scribe").performScrollTo().assertIsDisplayed().performClick()
+            compose.onNodeWithTag("settings.voice.footer").performScrollTo().assertIsDisplayed()
+            check(compose.onNodeWithTag("settings.voice").fetchSemanticsNode().boundsInRoot.top < compose.onNodeWithTag("settings.deviceName").fetchSemanticsNode().boundsInRoot.top)
+            check(compose.onNodeWithTag("settings.dictationLanguage").fetchSemanticsNode().boundsInRoot.top < compose.onNodeWithTag("settings.voice").fetchSemanticsNode().boundsInRoot.top)
+
+            compose.onNodeWithTag("settings.voice.elevenLabsReplies").performScrollTo().performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("replyVoice.provider.local"), timeoutMillis = 10_000)
+            compose.onNodeWithTag("replyVoice.saved").assertExists()
+            compose.onNodeWithTag("replyVoice.voice").assertExists()
+            compose.onNodeWithTag("replyVoice.provider.local").performClick()
+            compose.waitUntil(timeoutMillis = 10_000) {
+                compose.onAllNodes(hasTestTag("replyVoice.provider.local").and(isSelected())).fetchSemanticsNodes().isNotEmpty()
+            }
+            // Built-in replies: the account voice row stays, since the key is still saved.
+            compose.onNodeWithTag("replyVoice.voice").assertExists()
+            compose.onNodeWithTag("replyVoice.done").performClick()
+        }
+    }
+
+    @Test fun aVoiceMemoIsAnalyzedReviewedAndSentToTheChat() {
+        launch().use {
+            compose.waitUntilExactlyOneExists(hasTestTag("thread.list"), timeoutMillis = 15_000)
+            compose.onNodeWithTag("thread.list").performScrollToNode(hasTestTag("thread.row.t-release"))
+            compose.onNodeWithTag("thread.row.t-release").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("composer.attach"), timeoutMillis = 10_000)
+            compose.onNodeWithTag("composer.attach").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("composer.attach.memo"), timeoutMillis = 5_000)
+            compose.onNodeWithTag("composer.attach.memo").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("memo.recordVoice"), timeoutMillis = 5_000)
+            compose.onNode(hasText(RecordedMemo.LIMITS_FOOTER)).assertExists()
+            compose.onNodeWithTag("memo.recordVoice").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("memo.stop"), timeoutMillis = 5_000)
+            compose.onNodeWithTag("memo.stop").performClick()
+            // Picked: the size, consent first, then the computer's analysis.
+            compose.waitUntilExactlyOneExists(hasTestTag("memo.consent"), timeoutMillis = 5_000)
+            compose.onNode(hasText("48 KB")).assertExists()
+            compose.onNodeWithTag("memo.analyze").assertIsNotEnabled()
+            compose.onNodeWithTag("memo.consent").performClick()
+            compose.onNodeWithTag("memo.analyze").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("memo.reply"), timeoutMillis = 15_000)
+            compose.onNode(hasText(FixtureVoice.memoAnalysis.answer)).assertExists()
+            compose.onNodeWithTag("memo.send").performScrollTo().performClick()
+            compose.waitUntil(timeoutMillis = 10_000) { compose.onAllNodes(hasTestTag("memo.sheet")).fetchSemanticsNodes().isEmpty() }
+            // The request is a plain message in the chat; the recording is not shown.
+            compose.waitUntil(timeoutMillis = 15_000) {
+                compose.onAllNodes(hasText(FixtureVoice.memoAnalysis.request, substring = true)).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+    }
+
+    @Test fun anOnDeviceTranscriptGoesIntoTheDraft() {
+        launch().use {
+            compose.waitUntilExactlyOneExists(hasTestTag("thread.list"), timeoutMillis = 15_000)
+            compose.onNodeWithTag("thread.list").performScrollToNode(hasTestTag("thread.row.t-release"))
+            compose.onNodeWithTag("thread.row.t-release").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("composer.attach"), timeoutMillis = 10_000)
+            compose.onNodeWithTag("composer.attach").performClick()
+            compose.onNodeWithTag("composer.attach.memo").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("memo.recordVoice"), timeoutMillis = 5_000)
+            compose.onNodeWithTag("memo.recordVoice").performClick()
+            compose.onNodeWithTag("memo.stop").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("memo.transcribeHere"), timeoutMillis = 5_000)
+            compose.onNodeWithTag("memo.transcribeHere").performClick()
+            compose.waitUntilExactlyOneExists(hasTestTag("memo.addToDraft"), timeoutMillis = 10_000)
+            compose.onNode(hasText(RecordedMemo.ON_DEVICE, ignoreCase = true)).assertExists()
+            compose.onNodeWithTag("memo.addToDraft").performClick()
+            compose.waitUntil(timeoutMillis = 10_000) {
+                compose.onAllNodes(hasTestTag("composer.input").and(hasText("Words heard on this phone", substring = true))).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+    }
+}

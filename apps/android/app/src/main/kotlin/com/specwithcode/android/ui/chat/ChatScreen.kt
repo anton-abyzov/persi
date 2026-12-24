@@ -230,6 +230,9 @@ fun ChatScreen(
     }
     val actions = remember(baseActions, changeModel != null) { baseActions.withChangeModel(changeModel) }
     val context = LocalContext.current
+    // "Voice or video memo" from the Attach menu: one recording at a time, closed with the sheet.
+    var memo by remember { mutableStateOf<com.specwithcode.sync.RecordedMemoFlow?>(null) }
+    val memoParts = LocalMemoParts.current
     // Toasts and leaving after an action, each once.
     LaunchedEffect(viewModel) {
         viewModel.chatEvents.collect { event ->
@@ -605,6 +608,7 @@ fun ChatScreen(
                             onDictationDenied = viewModel::dictationDenied,
                             onError = viewModel::showError,
                             onStopDictation = viewModel::stopDictation,
+                            onMemo = { memo = viewModel.recordedMemo(memoParts.transcriber(context)) },
                         )
                     },
                 )
@@ -612,6 +616,9 @@ fun ChatScreen(
         }
     }
     ChatSheets(sheet, ui, viewModel, thread, onOpenThread, context, state, links, onToast = { text -> scope.launch { snackbar.showSnackbar(text) } }) { sheet = null }
+    memo?.let { flow ->
+        RecordedMemoSheet(flow, memoParts, onAddToDraft = viewModel::appendToDraft) { memo = null }
+    }
     ChatHostFiles(viewModel, hostFiles, imageLoader, onChange = { hostFiles = it }) { url, label -> viewModel.openThreadLink(url, label, onOpenThread) }
 }
 

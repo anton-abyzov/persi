@@ -5,9 +5,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- To reconnect to computers as soon as the phone's network changes. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Only for scanning the pairing QR code; asked when the scanner opens. -->
+    <!-- For scanning the pairing QR code, "Take photo" and "Record video"; asked when each is used. -->
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- For dictating into the composer and talking to Persi; asked the first time either mic is tapped. -->
+    <!-- For dictating, talking to Persi and recording voice memos; asked the first time each is used. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Keeps a Talk turn going with the screen off, with its phase and a Stop action in a notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -58,7 +58,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Shares a cache file with the camera app for "Take photo"; nothing else is exposed. -->
+        <!-- Shares a cache file with the camera app for "Take photo" and "Record video"; nothing else is exposed. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.attachments"
@@ -131,6 +131,10 @@
         <!-- The camera app, for "Take photo". -->
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <!-- The camera app, for "Record video" in a recorded memo. -->
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
         </intent>
     </queries>
 </manifest>

@@ -156,6 +156,9 @@ class AppGraph(context: Context) {
         platform = { com.specwithcode.android.app.voice.AndroidVoicePlatform(appContext) },
     )
 
+    /** The recorded memo sheet's recorder and on-device transcriber; instrumented tests swap in fakes. */
+    var memoParts = com.specwithcode.android.ui.chat.MemoParts()
+
     /** The signed-in account's id, in the `connect` preferences that stay out of backups. */
     private class PrefsSubjectStore(context: Context) : ConnectSubjectStore {
         private val prefs = context.getSharedPreferences("connect", Context.MODE_PRIVATE)
@@ -234,7 +237,7 @@ class MainActivity : ComponentActivity() {
             val links = remember(system) {
                 SafeUriHandler(system) { Toast.makeText(applicationContext, SafeUriHandler.FAILURE_MESSAGE, Toast.LENGTH_SHORT).show() }
             }
-            CompositionLocalProvider(LocalUriHandler provides links, com.specwithcode.android.ui.voice.LocalTalk provides graph.voice) {
+            CompositionLocalProvider(LocalUriHandler provides links, com.specwithcode.android.ui.voice.LocalTalk provides graph.voice, com.specwithcode.android.ui.chat.LocalMemoParts provides graph.memoParts) {
                 WeaveTheme(appearance = prefs.appearance, dynamicColor = prefs.dynamicColor) {
                     AppNavHost(app, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, onPushPermission = ::refreshPush)
                 }

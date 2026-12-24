@@ -582,6 +582,23 @@ class ChatViewModel(
     /** Stops the mic, as leaving the chat or covering it with another screen does. */
     fun stopDictation() = dictation.stop()
 
+    /** "Add to draft" from a recorded memo: the words go after the draft on a new line, unsent. */
+    fun appendToDraft(words: String) {
+        if (words.isBlank()) return
+        updateDraft { it.copy(text = if (it.text.isEmpty()) words else it.text + "\n" + words) }
+    }
+
+    /**
+     * The "Recorded memo" sheet's flow for this chat (1810): the memo goes to this chat's
+     * machine for analysis, and the reviewed request is sent here as a plain message.
+     */
+    fun recordedMemo(onDevice: com.specwithcode.android.app.voice.MemoTranscriber): com.specwithcode.sync.RecordedMemoFlow =
+        com.specwithcode.sync.RecordedMemoFlow(
+            remote = { data, mime, consent -> model.engine.analyzeRecording(data, mime, target, consent) },
+            onDevice = { data, mime -> onDevice.transcribe(data, mime) },
+            send = { words -> model.engine.send(words, target = target) },
+        )
+
     /** Shows [message] above the composer, as a failed action does. */
     fun showError(message: String) = local.update { it.copy(error = message) }
 
