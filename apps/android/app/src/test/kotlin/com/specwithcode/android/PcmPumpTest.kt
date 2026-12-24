@@ -89,7 +89,9 @@ class PcmPumpTest {
 
         // Called on the main thread in the app: the blocked write must fail at once, not after a wait.
         pump.stop()
-        assertEquals(listOf("sink closed", "source stopped"), events.take(2))
+        // One snapshot under the list's lock: take(2) alone reads the size and copies apart, so
+        // a release landing between them came back as a third element.
+        assertEquals(listOf("sink closed", "source stopped"), synchronized(events) { events.toList() }.take(2))
 
         assertTrue("the pump never released the microphone", microphone.released.await(5, TimeUnit.SECONDS))
         assertNotEquals(Thread.currentThread(), microphone.releasedOn)
