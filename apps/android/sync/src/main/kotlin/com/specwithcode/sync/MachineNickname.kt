@@ -13,9 +13,14 @@ object MachineNickname {
     /** Longest nickname the user can set, in UTF-16 units. */
     const val MAXIMUM_LENGTH = 16
 
-    // Unicode whitespace, as the web and iPhone read it: a macOS host name often holds a no-break space.
-    private val possessive = Regex("(?U)^[^\\s'’]+['’]s\\s+")
-    private val whitespace = Regex("(?U)\\s+")
+    /**
+     * Unicode whitespace, as the web and iPhone read it: a macOS host name often holds a no-break
+     * space. Spelled out because `\s` differs between the JVM and Android's ICU, and ICU refuses
+     * the `(?U)` flag.
+     */
+    private const val SPACES = "\\s\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000"
+    private val possessive = Regex("^[^$SPACES'’]+['’]s[$SPACES]+")
+    private val whitespace = Regex("[$SPACES]+")
 
     /**
      * Every machine's nickname, from the settings of all the machines the phone knows. Mirrors
