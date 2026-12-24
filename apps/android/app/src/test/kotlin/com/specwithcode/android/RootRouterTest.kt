@@ -1,0 +1,207 @@
+package com.specwithcode.android
+
+import com.specwithcode.android.app.CoordinatorBesideSetting
+import com.specwithcode.android.ui.home.CoordinatorDestination
+import com.specwithcode.android.ui.home.LandingStep
+import com.specwithcode.android.ui.home.RootEmpty
+import com.specwithcode.android.ui.home.RootPlace
+import com.specwithcode.android.ui.home.RootRouter
+import com.specwithcode.android.ui.home.SwitcherNav
+import com.specwithcode.sync.AppModel
+import com.specwithcode.sync.AppState
+import com.specwithcode.sync.ChatTarget
+import com.specwithcode.sync.FixtureEngine
+import com.specwithcode.sync.FixtureOnePercy
+import com.specwithcode.sync.FixtureScenario
+import com.specwithcode.sync.MachineStatus
+import com.specwithcode.sync.MachineSummary
+import com.specwithcode.sync.MemoryPhonePreferences
+import com.specwithcode.sync.ThreadRef
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The phone's root navigation on the one-percy sample data, as the iPhone's `AppRouter` tests:
+ * the cold start, the saved place, "New chat" and the coordinator switcher. Studio and Laptop
+ * hold linked seats, Studio runs the routines; Desktop's assistant never joined.
+ */
+class RootRouterTest {
+    private val studio = FixtureOnePercy.studio
+    private val laptop = FixtureOnePercy.laptop
+    private val desktop = FixtureOnePercy.desktop
+    private val link = FixtureOnePercy.LINK
+
+    private fun TestScope.fixture(scenario: FixtureScenario = FixtureScenario.OnePercy): Pair<AppModel, FixtureEngine> {
+        val engine = FixtureEngine(scenario, aideEnabled = true, scope = this)
+        engine.latencyMs = 0
+        engine.streamDelayMs = 0
+        return AppModel(engine) to engine
+    }
+
+    @Test fun aColdStartLandsOnPersiWhereThePhoneTalksTo() = runTest {
+        val (model, _) = fixture()
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        assertEquals(LandingStep.Go(ChatTarget.Aide(studio)), router.coldStart(model.value, onHomeOnly = true))
+        // It lands once.
+        assertEquals(LandingStep.Stay, router.coldStart(model.value, onHomeOnly = true))
+    }
+
+    @Test fun theLastChatAndItsThreadReopenAfterAColdStart() = runTest {
+        val (model, _) = fixture()
+        val preferences = MemoryPhonePreferences()
+        val first = RootRouter(preferences, live = true)
+        first.coldStart(model.value, onHomeOnly = true)
+        val chat = model.threads(laptop).first().ref
+        first.save(RootPlace.of(ChatTarget.Thread(chat), ChatTarget.Aide(laptop)), model.value)
+
+        val relaunch = RootRouter(preferences, live = true)
+        val step = relaunch.coldStart(model.value, onHomeOnly = true)
+        assertIs<LandingStep.Go>(step)
+        assertEquals(chat, step.push)
+        assertIs<ChatTarget.Aide>(step.open)
+    }
+
+    @Test fun aSavedThreadThatIsGoneIsForgottenAndPersiOpens() = runTest {
+        val (model, _) = fixture()
+        val preferences = MemoryPhonePreferences()
+        val first = RootRouter(preferences, live = true)
+        first.coldStart(model.value, onHomeOnly = true)
+        first.save(RootPlace.of(ChatTarget.Thread(ThreadRef(FixtureOnePercy.STUDIO, "t-week")), null), model.value)
+
+        val relaunch = RootRouter(preferences, live = true)
+        val step = relaunch.coldStart(model.value, onHomeOnly = true, exists = { false })
+        assertEquals(LandingStep.Go(ChatTarget.Aide(studio)), step)
+        assertNull(relaunch.saved())
+    }
+
+    @Test fun openingSomethingFirstKeepsTheSavedChatForTheNextLaunch() = runTest {
+        val (model, _) = fixture()
+        val preferences = MemoryPhonePreferences()
+        val first = RootRouter(preferences, live = true)
+        first.coldStart(model.value, onHomeOnly = true)
+        first.save(RootPlace(ChatTarget.Aide(laptop)), model.value)
+        val saved = first.saved()
+
+        val relaunch = RootRouter(preferences, live = true)
+        assertEquals(LandingStep.Stay, relaunch.coldStart(model.value, onHomeOnly = false))
+        assertEquals(saved, relaunch.saved())
+    }
+
+    @Test fun sampleDataNeitherLandsNorSaves() = runTest {
+        val (model, _) = fixture()
+        val preferences = MemoryPhonePreferences()
+        val router = RootRouter(preferences, live = false)
+        assertEquals(LandingStep.Stay, router.coldStart(model.value, onHomeOnly = true))
+        router.save(RootPlace(ChatTarget.Aide(laptop)), model.value)
+        assertNull(router.saved())
+    }
+
+    @Test fun nothingIsSavedWhileTheColdStartWaits() = runTest {
+        val preferences = MemoryPhonePreferences()
+        val router = RootRouter(preferences, live = true)
+        val loading = AppState(isLoading = true, machines = FixtureOnePercy.machines(away = false))
+        assertEquals(LandingStep.Wait, router.coldStart(loading, onHomeOnly = true))
+        router.save(RootPlace(ChatTarget.Aide(laptop)), loading)
+        assertNull(router.saved())
+    }
+
+    @Test fun aNewChatGoesToTheSeatThePhoneTalksTo() = runTest {
+        val (model, _) = fixture()
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        // From a chat that lives on Laptop, a new chat still goes to Studio.
+        val chat = model.threads(laptop).first().ref
+        val target = router.newChat(ChatTarget.Thread(chat), model.value)
+        assertEquals(ChatTarget.Aide(studio), target)
+        // Its composer takes focus once; a plain open never does.
+        assertTrue(router.focuses(ChatTarget.Aide(studio)))
+        router.focusTaken(ChatTarget.Aide(studio))
+        assertFalse(router.focuses(ChatTarget.Aide(studio)))
+        router.opening(ChatTarget.Aide(laptop), model.value)
+        assertNull(router.pendingFocus)
+
+        // The assistant that did not join keeps its new chats.
+        assertEquals(ChatTarget.Aide(desktop), router.newChat(ChatTarget.Aide(desktop), model.value))
+    }
+
+    @Test fun tappingAMachineChoosesIt() = runTest {
+        val (model, engine) = fixture()
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        val nav = router.open(CoordinatorDestination.View(laptop), studio, beside = false, model.value, engine)
+        assertEquals(SwitcherNav.Open(ChatTarget.Aide(laptop)), nav)
+        // The tap is the choice, kept on this phone.
+        assertEquals(laptop, model.value.aideSeatPicks[link])
+        assertEquals(laptop, model.value.aide?.ref)
+        // Its row and a new chat go there.
+        assertEquals(ChatTarget.Aide(laptop), router.opening(ChatTarget.Aide(studio), model.value))
+        assertEquals(ChatTarget.Aide(laptop), router.newChat(null, model.value))
+    }
+
+    @Test fun automaticClearsTheChoiceAndKeepsTheMachineInUse() = runTest {
+        val (model, engine) = fixture()
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        router.open(CoordinatorDestination.MakeDefault(laptop), studio, beside = false, model.value, engine)
+        val nav = router.open(CoordinatorDestination.Automatic, laptop, beside = false, model.value, engine)
+        assertTrue(model.value.aideSeatPicks.isEmpty())
+        assertNull(router.defaultCoordinator(model.value.aide!!, model.value))
+        // Automatic keeps the seat Persi was using: nothing moves.
+        assertEquals(laptop, model.value.aide?.ref)
+        assertEquals(SwitcherNav.Open(ChatTarget.Aide(laptop)), nav)
+    }
+
+    @Test fun aSeatViewedBesideAThreadStaysBesideIt() = runTest {
+        val (model, engine) = fixture()
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        val chat = ChatTarget.Thread(model.threads(studio).first().ref)
+        val nav = router.open(CoordinatorDestination.View(laptop), studio, beside = true, model.value, engine)
+        // The screen keeps the thread; the column shows the seat.
+        assertEquals(SwitcherNav.Stay, nav)
+        assertEquals(ChatTarget.Aide(laptop), router.threadCoordinator(chat, null, model.value))
+        assertEquals(ChatTarget.Aide(laptop), router.besideCoordinator(chat, null, model.value))
+        // "All projects" shows the list instead.
+        router.showAllProjects = true
+        assertNull(router.besideCoordinator(chat, null, model.value))
+    }
+
+    @Test fun theColumnBesideAThreadUsesThePick() = runTest {
+        val (model, engine) = fixture(FixtureScenario.Default)
+        val project = model.value.projects.first { it.members.size > 1 && !it.isAutomated }
+        val other = project.members.first { it.ref != project.ref }.ref
+        val router = RootRouter(MemoryPhonePreferences(), live = true)
+        val thread = ChatTarget.Thread(model.threads(project.ref).first().ref)
+        router.chooseCoordinator(other, beside = true, model.value, engine)
+        assertEquals(ChatTarget.Project(other), router.besideCoordinator(thread, null, model.value))
+    }
+
+    @Test fun theCoordinatorBesideThreadsIsOnUntilTurnedOff() = runTest {
+        val (model, _) = fixture()
+        val preferences = MemoryPhonePreferences()
+        assertTrue(CoordinatorBesideSetting.read(preferences))
+        val router = RootRouter(preferences, live = true)
+        val chat = ChatTarget.Thread(model.threads(studio).first().ref)
+        router.keepCoordinatorBeside(false)
+        assertNull(router.besideCoordinator(chat, null, model.value))
+        // The choice outlives the screen.
+        assertFalse(RootRouter(preferences, live = true).coordinatorBeside)
+    }
+
+    @Test fun aThreadOverAChatKeepsThatChatAsTheRoot() {
+        val thread = ThreadRef(FixtureOnePercy.LAPTOP, "t-flights")
+        assertEquals(RootPlace(ChatTarget.Aide(laptop), thread), RootPlace.of(ChatTarget.Thread(thread), ChatTarget.Aide(laptop)))
+        assertEquals(RootPlace(ChatTarget.Thread(thread)), RootPlace.of(ChatTarget.Thread(thread), null))
+        assertEquals(RootPlace(ChatTarget.Aide(laptop)), RootPlace.of(ChatTarget.Aide(laptop), ChatTarget.Aide(studio)))
+    }
+
+    @Test fun theRootShowsLoadingThenOfflineThenTheSetUpOffer() {
+        val machine = MachineSummary("env-a", "Studio", MachineStatus.Connected, "macOS", "1.1.0", "https://studio.local:3773", 28)
+        assertEquals(RootEmpty.Loading, RootEmpty.of(AppState(isLoading = true)))
+        assertEquals(RootEmpty.None, RootEmpty.of(AppState(isLoading = false)))
+        assertEquals(RootEmpty.Loading, RootEmpty.of(AppState(isLoading = true, machines = listOf(machine))))
+        assertEquals(RootEmpty.Offline, RootEmpty.of(AppState(isLoading = false, machines = listOf(machine.copy(status = MachineStatus.Offline)))))
+    }
+}
