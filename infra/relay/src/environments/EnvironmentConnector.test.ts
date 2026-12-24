@@ -952,4 +952,36 @@ describe("EnvironmentConnector", () => {
       }
     }).pipe(Effect.provide(Layer.merge(TestClock.layer(), layerConnectorTest(execute))));
   });
+
+  // Setup used up the request: the mint request is not sent, and the relay
+  // answers with its own timed-out connect before its deadline.
+  it.effect("does not send a mint request with no time left in the request", () => {
+    let sent = 0;
+    const execute = () =>
+      Effect.sync(() => {
+        sent += 1;
+      }).pipe(Effect.andThen(Effect.never as Effect.Effect<HttpClientResponse.HttpClientResponse>));
+
+    return Effect.gen(function* () {
+      const connector = yield* EnvironmentConnector.EnvironmentConnector;
+      const deadlineAt = (yield* Clock.currentTimeMillis) + RELAY_RESPONSE_MARGIN_MS;
+      const result = yield* connector
+        .connect({
+          userId: "user_123",
+          environmentId: "env-connector-test",
+          clientProofKeyThumbprint: "client-proof-key-thumbprint",
+        })
+        .pipe(Effect.provideService(RelayRequestDeadlineAt, deadlineAt), Effect.result);
+
+      expect(sent).toBe(0);
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(result.failure).toMatchObject({
+          _tag: "EnvironmentMintRequestTimedOut",
+          environmentId: "env-connector-test",
+          timeoutMs: 0,
+        });
+      }
+    }).pipe(Effect.provide(Layer.merge(TestClock.layer(), layerConnectorTest(execute))));
+  });
 });
