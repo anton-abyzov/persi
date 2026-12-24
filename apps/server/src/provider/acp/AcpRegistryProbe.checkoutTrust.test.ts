@@ -144,6 +144,11 @@ for (const [label, settings, name] of [
     { source: "local", commandPath: "/usr/local/bin/cursor-agent" },
     "Cursor",
   ],
+  [
+    "Cursor's agent command",
+    { source: "local", commandPath: "/Users/x/.local/bin/agent", commandArgs: ["acp"] },
+    "Cursor",
+  ],
 ] as const) {
   it.effect(
     `refuses session list, delete and provider calls for ${label} in an untrusted checkout`,

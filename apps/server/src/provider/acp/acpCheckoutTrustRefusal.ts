@@ -12,15 +12,26 @@ const REGISTRY_AGENTS: Readonly<Record<string, string>> = {
 };
 
 // A local command by its program or package name, wherever it sits in the
-// command line: claude-agent-acp, @zed-industries/claude-code-acp, cursor-agent.
+// command line, also inside a shell string: claude-agent-acp,
+// @zed-industries/claude-code-acp, cursor-agent. Cursor's installer names its
+// command `agent` (cursor-agent is an alias), so `agent` counts as Cursor when
+// it is the program or is followed by `acp`.
 const LOCAL_CLAUDE = /(?:^|[\\/@])claude-(?:agent|code)-acp(?:$|[\\/@.])/iu;
 const LOCAL_CURSOR = /(?:^|[\\/])cursor-agent(?:$|[\\/.])/iu;
+const CURSOR_AGENT_PROGRAM = /(?:^|[\\/])agent(?:\.(?:exe|cmd|bat|ps1))?$/iu;
 
 const localAgentName = (settings: AcpRegistrySettings): string | undefined => {
-  const words = [settings.commandPath, ...settings.commandArgs];
+  const program = settings.commandPath.trim();
+  const words = [program, ...settings.commandArgs].flatMap((word) =>
+    word.split(/[\s'"]+/u).filter((token) => token.length > 0),
+  );
   if (words.some((word) => LOCAL_CLAUDE.test(word))) return "Claude Agent";
   if (words.some((word) => LOCAL_CURSOR.test(word))) return "Cursor";
-  return undefined;
+  if (CURSOR_AGENT_PROGRAM.test(program)) return "Cursor";
+  const agentThenAcp = words.some(
+    (word, index) => CURSOR_AGENT_PROGRAM.test(word) && words[index + 1]?.toLowerCase() === "acp",
+  );
+  return agentThenAcp ? "Cursor" : undefined;
 };
 
 /** Why this ACP agent may not start in an untrusted checkout, or null when it may. */

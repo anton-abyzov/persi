@@ -85,6 +85,13 @@ const claudeAndCursor = [
   { source: "local", commandPath: "/usr/local/bin/claude-agent-acp" },
   { source: "local", commandPath: "npx", commandArgs: ["-y", "@zed-industries/claude-code-acp"] },
   { source: "local", commandPath: "/opt/cursor/cursor-agent", commandArgs: ["acp"] },
+  // Cursor's installer names its command `agent` and keeps cursor-agent as an alias.
+  { source: "local", commandPath: "~/.local/bin/agent", commandArgs: ["acp"] },
+  { source: "local", commandPath: "agent", commandArgs: ["acp"] },
+  { source: "local", commandPath: "C:\\Users\\x\\.local\\bin\\agent.exe", commandArgs: ["acp"] },
+  { source: "local", commandPath: "/usr/bin/env", commandArgs: ["agent", "acp"] },
+  { source: "local", commandPath: "/bin/sh", commandArgs: ["-c", "agent acp"] },
+  { source: "local", commandPath: "/bin/sh", commandArgs: ["-c", "exec cursor-agent acp"] },
 ];
 
 it.effect.each(claudeAndCursor)(
@@ -103,6 +110,10 @@ it.effect("starts Claude Agent over ACP in a trusted checkout, and other agents 
       [{ agentId: "claude-acp" }, false],
       [{ agentId: "fixture-agent" }, true],
       [{ source: "local", commandPath: "/usr/local/bin/my-agent" }, true],
+      [
+        { source: "local", commandPath: "/usr/local/bin/my-acp", commandArgs: ["--mode", "agent"] },
+        true,
+      ],
     ] as const) {
       const started = yield* open(settings, untrusted);
       assert.equal(started.failure, null);
