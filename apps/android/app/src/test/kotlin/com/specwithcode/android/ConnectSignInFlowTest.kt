@@ -47,6 +47,9 @@ class ConnectSignInFlowTest {
     private val seen = CopyOnWriteArrayList<RecordedRequest>()
     private val redirect = "clerk://com.specwithcode.android.callback"
 
+    /** What `GET /v1/client` answers: the account's sessions as the account service holds them. */
+    @Volatile private var clientSessions = """[{"id":"sess_1","status":"active"}]"""
+
     @Before
     fun setUp() {
         server.dispatcher = object : Dispatcher() {
@@ -58,9 +61,10 @@ class ConnectSignInFlowTest {
                         """{"response":{"id":"sia_1","status":"needs_first_factor","first_factor_verification":{"status":"unverified","external_verification_redirect_url":"https://accounts.google.com/o/oauth2/auth?x=1"}},"client":{"id":"client_1"}}""",
                     ).setHeader("Authorization", "client-token-1")
                     request.method == "GET" && path == "/v1/client/sign_ins/sia_1" -> json(
-                        """{"response":{"id":"sia_1","status":"complete","created_session_id":"sess_1"},"client":{"id":"client_1","last_active_session_id":"sess_1","sessions":[{"id":"sess_1","user":{"primary_email_address_id":"em_1","email_addresses":[{"id":"em_1","email_address":"anton@example.com"}]}}]}}""",
+                        """{"response":{"id":"sia_1","status":"complete","created_session_id":"sess_1"},"client":{"id":"client_1","last_active_session_id":"sess_1","sessions":[{"id":"sess_1","user":{"first_name":"Ada","last_name":"Lovelace","primary_email_address_id":"em_1","email_addresses":[{"id":"em_1","email_address":"anton@example.com"}]}}]}}""",
                     ).setHeader("Authorization", "client-token-2")
                     request.method == "POST" && path == "/v1/client/sessions/sess_1/tokens/studio-relay" -> json("""{"jwt":"${jwt()}"}""")
+                    request.method == "GET" && path == "/v1/client" -> json("""{"response":{"id":"client_1","sessions":$clientSessions}}""")
                     request.method == "POST" && path == "/v1/client/sessions/sess_1/remove" -> json("""{"response":{"id":"sess_1","status":"removed"}}""")
                     else -> MockResponse().setResponseCode(404).setBody("""{"errors":[{"message":"not found"}]}""")
                 }
@@ -126,6 +130,30 @@ class ConnectSignInFlowTest {
         account.signOut()
         assertFalse(account.isSignedIn())
         assertNull(account.sessionToken(refresh = false))
+    }
+
+    @Test fun aChosenProviderSignsInWithItAndKeepsTheName() = runBlocking {
+        val values = SecureValues(Memory(), PlainBox())
+        val account = account(values) { "$redirect?rotating_token_nonce=nonce-1" }
+        account.signIn("github")
+        val start = seen.first { it.requestUrl!!.encodedPath == "/v1/client/sign_ins" }
+        assertTrue("strategy=oauth_github" in start.body.readUtf8())
+        assertEquals("Ada Lovelace", account.displayName())
+        account.signOut()
+        assertNull(account.displayName())
+    }
+
+    @Test fun aRefusedSessionEndsOnlyWhenTheAccountNoLongerHoldsIt() = runBlocking {
+        val values = SecureValues(Memory(), PlainBox())
+        val account = account(values) { "$redirect?rotating_token_nonce=nonce-1" }
+        account.signIn()
+        // The account still lists the session: the relay refused something else, stay signed in.
+        assertFalse(account.confirmSessionEnded())
+        assertTrue(account.isSignedIn())
+        // Signed out on the web: the session is gone, so this phone signs out too.
+        clientSessions = "[]"
+        assertTrue(account.confirmSessionEnded())
+        assertFalse(account.isSignedIn())
     }
 
     @Test fun frontendApiHostComesFromThePublishableKey() {

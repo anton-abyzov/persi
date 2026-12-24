@@ -113,6 +113,7 @@ class AppGraph(context: Context) {
                     phoneIdentity = phoneIdentity(appContext),
                 ),
                 subjects = PrefsSubjectStore(appContext),
+                flags = com.specwithcode.android.app.connect.PrefsConnectFlagStore(appContext),
                 onSignedOut = { AgentAlerts.clearAll(appContext) },
             ),
         )
