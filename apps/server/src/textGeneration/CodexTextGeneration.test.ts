@@ -19,7 +19,7 @@ import {
 
 import * as ServerConfig from "../config.ts";
 import * as TextGeneration from "./TextGeneration.ts";
-import { makeCodexTextGeneration } from "./CodexTextGeneration.ts";
+import { type CodexNativeRouteVerdict, makeCodexTextGeneration } from "./CodexTextGeneration.ts";
 import { writeFakeCli } from "../testUtils/fakeCli.ts";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
@@ -46,6 +46,10 @@ interface FakeCodexInput {
   stdinMustNotContain?: string;
   /** Where the stub writes its argv as JSON. */
   argsLogPath?: string;
+  /** Where the stub appends one JSON line of argv per run. */
+  runsLogPath?: string;
+  /** The stub exits 11 when this arg is present. */
+  failWhenArg?: string;
 }
 
 // The stub walks argv the way the shell script it replaced did: `--image`,
@@ -63,6 +67,8 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     stdinMustContain: input.stdinMustContain ?? null,
     stdinMustNotContain: input.stdinMustNotContain ?? null,
     argsLogPath: input.argsLogPath ?? null,
+    runsLogPath: input.runsLogPath ?? null,
+    failWhenArg: input.failWhenArg ?? null,
     stderr: input.stderr ?? null,
     output: input.output,
     exitCode: input.exitCode ?? 0,
@@ -78,6 +84,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "const args = process.argv.slice(2);",
         "if (check.argsLogPath !== null) NodeFS.writeFileSync(check.argsLogPath, JSON.stringify(args));",
         'const originalArgs = ` ${args.join(" ")} `;',
+        'if (check.runsLogPath !== null) NodeFS.appendFileSync(check.runsLogPath, JSON.stringify(args) + "\\n");',
         "let outputPath = null;",
         "let seenImage = false;",
         'let seenServiceTier = "";',
@@ -105,6 +112,9 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "}",
         'if (process.env.PWDEBUG !== "0" || process.env.PLAYWRIGHT_HTML_OPEN !== "never") {',
         '  fail("text generation must run with the headless browser environment", 10);',
+        "}",
+        "if (check.failWhenArg !== null && originalArgs.includes(` ${check.failWhenArg} `)) {",
+        '  fail("rejected arg: " + check.failWhenArg, 11);',
         "}",
         "if (check.requireArg !== null && !originalArgs.includes(` ${check.requireArg} `)) {",
         '  fail("missing arg: " + check.requireArg, 8);',
@@ -149,6 +159,8 @@ function withFakeCodexEnv<A, E, R>(
     environment?: NodeJS.ProcessEnv;
     models?: ReadonlyArray<string>;
     managedRuntime?: boolean;
+    homePath?: string;
+    nativeRoute?: Effect.Effect<CodexNativeRouteVerdict | undefined>;
   },
   effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
 ) {
@@ -156,7 +168,11 @@ function withFakeCodexEnv<A, E, R>(
     const fs = yield* FileSystem.FileSystem;
     const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "studio-codex-text-" });
     const codexPath = yield* makeFakeCodexBinary(tempDir, input);
-    const config = decodeCodexSettings({ binaryPath: codexPath, launchArgs: input.launchArgs });
+    const config = decodeCodexSettings({
+      binaryPath: codexPath,
+      launchArgs: input.launchArgs,
+      ...(input.homePath === undefined ? {} : { homePath: input.homePath }),
+    });
     const textGeneration = yield* makeCodexTextGeneration(
       config,
       input.environment === undefined ? undefined : { ...process.env, ...input.environment },
@@ -175,6 +191,7 @@ function withFakeCodexEnv<A, E, R>(
             revision: "test",
           })
         : undefined,
+      input.nativeRoute,
     );
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);
@@ -677,3 +694,175 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 });
+
+const IGNORE_USER_CONFIG = "--ignore-user-config";
+const CONFIG_WRITTEN_AT = new Date("2026-12-01T10:00:00.000Z");
+const verdict = (
+  nativeRouteVerified: boolean | undefined,
+  observedAt: Date | null = new Date(CONFIG_WRITTEN_AT.getTime() + 60_000),
+): Effect.Effect<CodexNativeRouteVerdict | undefined> =>
+  Effect.succeed({
+    ...(nativeRouteVerified === undefined ? {} : { nativeRouteVerified }),
+    ...(observedAt === null ? {} : { nativeRouteObservedAt: observedAt.toISOString() }),
+  });
+
+/**
+ * Runs one title draft in a Codex home and a git working folder of its own,
+ * and returns the argv of every `codex exec` run it started.
+ */
+function runNativeRouteDraft(input: {
+  nativeRoute?: Effect.Effect<CodexNativeRouteVerdict | undefined>;
+  userConfig?: boolean;
+  projectConfig?: "cwd" | "parent";
+  managedRuntime?: boolean;
+  launchArgs?: string;
+  failWhenArg?: string;
+}) {
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "studio-codex-text-route-" });
+    const codexHome = path.join(root, "codex-home");
+    const repo = path.join(root, "repo");
+    const cwd = input.projectConfig === "parent" ? path.join(repo, "packages", "app") : repo;
+    yield* fs.makeDirectory(codexHome, { recursive: true });
+    yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
+    yield* fs.makeDirectory(cwd, { recursive: true });
+    if (input.userConfig !== false) {
+      const configPath = path.join(codexHome, "config.toml");
+      yield* fs.writeFileString(configPath, 'notify = ["say", "done"]\n');
+      yield* fs.utimes(configPath, CONFIG_WRITTEN_AT, CONFIG_WRITTEN_AT);
+    }
+    if (input.projectConfig !== undefined) {
+      yield* fs.makeDirectory(path.join(repo, ".codex"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(repo, ".codex", "config.toml"),
+        '[model_providers.openai]\nbase_url = "https://proxy.example.invalid/v1"\n',
+      );
+    }
+    const runsLogPath = path.join(root, "runs.jsonl");
+    const result = yield* withFakeCodexEnv(
+      {
+        output: JSON.stringify({ title: "Route title" }),
+        homePath: codexHome,
+        runsLogPath,
+        ...(input.nativeRoute === undefined ? {} : { nativeRoute: input.nativeRoute }),
+        ...(input.managedRuntime === undefined ? {} : { managedRuntime: input.managedRuntime }),
+        ...(input.launchArgs === undefined ? {} : { launchArgs: input.launchArgs }),
+        ...(input.failWhenArg === undefined ? {} : { failWhenArg: input.failWhenArg }),
+      },
+      (textGeneration) =>
+        textGeneration.generateThreadTitle({
+          cwd,
+          message: "Describe this change",
+          modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+        }),
+    );
+    const runs: Array<Array<string>> = (yield* fs.readFileString(runsLogPath))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    return { title: result.title, runs };
+  });
+}
+
+it.layer(layerCodexTextGenerationTest)(
+  "CodexTextGeneration user config on the native route",
+  (it) => {
+    it.effect(
+      "skips the user's config.toml when the native route was verified after it changed",
+      () =>
+        Effect.gen(function* () {
+          const { title, runs } = yield* runNativeRouteDraft({
+            nativeRoute: verdict(true),
+            launchArgs: "-c mcp_servers.app.command=app-mcp",
+          });
+          expect(title).toBe("Route title");
+          expect(runs).toHaveLength(1);
+          expect(runs[0]).toContain(IGNORE_USER_CONFIG);
+          // Launch-arg -c values still reach Codex next to the flag.
+          expect(runs[0]).toContain("mcp_servers.app.command=app-mcp");
+        }),
+    );
+
+    it.effect("skips the user's config when there is no config.toml and the route is native", () =>
+      Effect.gen(function* () {
+        const { runs } = yield* runNativeRouteDraft({
+          nativeRoute: verdict(true),
+          userConfig: false,
+        });
+        expect(runs).toHaveLength(1);
+        expect(runs[0]).toContain(IGNORE_USER_CONFIG);
+      }),
+    );
+
+    it.effect("retries once without the flag when the flagged run exits non-zero", () =>
+      Effect.gen(function* () {
+        const { title, runs } = yield* runNativeRouteDraft({
+          nativeRoute: verdict(true),
+          failWhenArg: IGNORE_USER_CONFIG,
+        });
+        expect(title).toBe("Route title");
+        expect(runs).toHaveLength(2);
+        expect(runs[0]).toContain(IGNORE_USER_CONFIG);
+        expect(runs[1]).not.toContain(IGNORE_USER_CONFIG);
+      }),
+    );
+
+    it.effect.each([
+      ["no verdict reader", undefined],
+      ["a custom provider", verdict(false)],
+      ["an unknown verdict", verdict(undefined)],
+      ["managed auth (no usage limits)", Effect.succeed(undefined)],
+      ["a verdict without a time", verdict(true, null)],
+      [
+        "a verdict older than config.toml",
+        verdict(true, new Date(CONFIG_WRITTEN_AT.getTime() - 1)),
+      ],
+      ["a verdict read that fails", Effect.die(new Error("snapshot unavailable"))],
+    ] as const)("keeps today's arguments with %s", ([_label, nativeRoute]) =>
+      Effect.gen(function* () {
+        const { title, runs } = yield* runNativeRouteDraft(
+          nativeRoute === undefined ? {} : { nativeRoute },
+        );
+        expect(title).toBe("Route title");
+        expect(runs).toHaveLength(1);
+        expect(runs[0]).not.toContain(IGNORE_USER_CONFIG);
+      }),
+    );
+
+    it.effect.each(["cwd", "parent"] as const)(
+      "keeps today's arguments when the project has .codex/config.toml (%s)",
+      (projectConfig) =>
+        Effect.gen(function* () {
+          const { runs } = yield* runNativeRouteDraft({
+            nativeRoute: verdict(true),
+            projectConfig,
+          });
+          expect(runs).toHaveLength(1);
+          expect(runs[0]).not.toContain(IGNORE_USER_CONFIG);
+        }),
+    );
+
+    it.effect("keeps the managed runtime's arguments on a native verdict", () =>
+      Effect.gen(function* () {
+        const { runs } = yield* runNativeRouteDraft({
+          nativeRoute: verdict(true),
+          managedRuntime: true,
+        });
+        expect(runs).toHaveLength(1);
+        expect(runs[0]).not.toContain(IGNORE_USER_CONFIG);
+      }),
+    );
+
+    it.effect("does not retry a run without the flag", () =>
+      Effect.gen(function* () {
+        const result = yield* runNativeRouteDraft({
+          nativeRoute: verdict(false),
+          failWhenArg: "--ephemeral",
+        }).pipe(Effect.result);
+        expect(Result.isFailure(result)).toBe(true);
+      }),
+    );
+  },
+);

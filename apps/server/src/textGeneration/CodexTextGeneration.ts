@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeOS from "node:os";
+
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -34,6 +37,64 @@ import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 
 const CODEX_TIMEOUT_MS = 180_000;
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const IGNORE_USER_CONFIG_FLAG = "--ignore-user-config";
+
+/** The provider check's cached reading of the Codex route (`usageLimits`). */
+export interface CodexNativeRouteVerdict {
+  readonly nativeRouteVerified?: boolean | undefined;
+  readonly nativeRouteObservedAt?: string | undefined;
+}
+
+/**
+ * Whether `codex exec` may skip the user's `config.toml`, so its MCP servers
+ * and `notify` command do not start for a draft. Any doubt keeps today's
+ * arguments: the cached verdict must say the route is native OpenAI and be
+ * newer than `<CODEX_HOME>/config.toml`, and no project `.codex/config.toml`
+ * may apply to `cwd`, because the verdict was read without one and the flag
+ * would drop a project's provider settings.
+ */
+const mayIgnoreUserConfig = Effect.fn("mayIgnoreUserConfig")(function* (input: {
+  readonly verdict: CodexNativeRouteVerdict | undefined;
+  readonly codexHome: string;
+  readonly cwd: string;
+}) {
+  if (input.verdict?.nativeRouteVerified !== true) return false;
+  const observedAt = Date.parse(input.verdict.nativeRouteObservedAt ?? "");
+  if (!Number.isFinite(observedAt)) return false;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const exists = (target: string) =>
+    fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
+  const userConfig = yield* fileSystem.stat(path.join(input.codexHome, "config.toml")).pipe(
+    Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime() ?? Number.NaN),
+    Effect.catch((error) =>
+      Effect.succeed(error.reason._tag === "NotFound" ? undefined : Number.NaN),
+    ),
+  );
+  if (userConfig !== undefined && !(observedAt >= userConfig)) return false;
+  // Codex reads project layers from the git root down to cwd, or cwd alone
+  // outside a repository.
+  const start = path.resolve(input.cwd);
+  let folders = [start];
+  for (let folder = start; ;) {
+    if (yield* exists(path.join(folder, ".git"))) break;
+    const parent = path.dirname(folder);
+    if (parent === folder) {
+      folders = [start];
+      break;
+    }
+    folder = parent;
+    folders.push(folder);
+  }
+  const codexHome = path.resolve(input.codexHome);
+  for (const folder of folders) {
+    const projectLayer = path.join(folder, ".codex");
+    if (projectLayer === codexHome) continue;
+    if (yield* exists(path.join(projectLayer, "config.toml"))) return false;
+  }
+  return true;
+});
+
 /**
  * Build a Codex text-generation closure bound to a specific `CodexSettings`
  * payload. See `makeCodexAdapter` for the overall per-instance rationale.
@@ -47,6 +108,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     import("@specweave-studio/contracts").ProviderSetupError,
     Scope.Scope
   >,
+  nativeRoute?: Effect.Effect<CodexNativeRouteVerdict | undefined>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -192,76 +254,105 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         getModelSelectionStringOptionValue(modelSelection, "reasoningEffort") ??
         DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
       const serviceTier = resolved ? undefined : getCodexServiceTierOptionValue(modelSelection);
-      const spawnCommand = yield* resolveSpawnCommand(
-        effectiveConfig.binaryPath || "codex",
-        [
-          "exec",
-          ...codexExecLaunchArgs(launchArgs),
-          // After the launch args, so a user's override cannot turn them back on.
-          ...CODEX_TEXT_GENERATION_FEATURES_OFF,
-          "--ephemeral",
-          "--skip-git-repo-check",
-          "-s",
-          "read-only",
-          "--model",
-          model,
-          "--config",
-          `model_reasoning_effort="${reasoningEffort}"`,
-          ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
-          "--output-schema",
-          schemaPath,
-          "--output-last-message",
-          outputPath,
-          ...imagePaths.flatMap((imagePath) => ["--image", imagePath]),
-          "-",
-        ],
-        { env: effectiveEnvironment },
-      );
-      const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        env: withHeadlessBrowserEnvironment({
-          ...effectiveEnvironment,
-          ...(effectiveConfig.homePath
-            ? { CODEX_HOME: expandHomePath(effectiveConfig.homePath) }
-            : {}),
-        }),
-        cwd,
-        shell: spawnCommand.shell,
-        stdin: {
-          stream: Stream.encodeText(Stream.make(prompt)),
-        },
-      });
+      const codexHome = effectiveConfig.homePath
+        ? expandHomePath(effectiveConfig.homePath)
+        : undefined;
+      // The managed runtime sets its own provider and home; it runs as before.
+      const ignoreUserConfig =
+        resolved === undefined && nativeRoute !== undefined
+          ? yield* nativeRoute.pipe(
+              Effect.flatMap((verdict) =>
+                mayIgnoreUserConfig({
+                  verdict,
+                  codexHome:
+                    codexHome ||
+                    expandHomePath(effectiveEnvironment.CODEX_HOME || "") ||
+                    path.join(NodeOS.homedir(), ".codex"),
+                  cwd,
+                }),
+              ),
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.catchCause(() => Effect.succeed(false)),
+            )
+          : false;
+      const runOnce = Effect.fn("runCodexJson.runOnce")(function* (withoutUserConfig: boolean) {
+        const spawnCommand = yield* resolveSpawnCommand(
+          effectiveConfig.binaryPath || "codex",
+          [
+            "exec",
+            ...codexExecLaunchArgs(launchArgs),
+            // After the launch args, so a user's override cannot turn them back on.
+            ...CODEX_TEXT_GENERATION_FEATURES_OFF,
+            ...(withoutUserConfig ? [IGNORE_USER_CONFIG_FLAG] : []),
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "-s",
+            "read-only",
+            "--model",
+            model,
+            "--config",
+            `model_reasoning_effort="${reasoningEffort}"`,
+            ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
+            "--output-schema",
+            schemaPath,
+            "--output-last-message",
+            outputPath,
+            ...imagePaths.flatMap((imagePath) => ["--image", imagePath]),
+            "-",
+          ],
+          { env: effectiveEnvironment },
+        );
+        const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+          env: withHeadlessBrowserEnvironment({
+            ...effectiveEnvironment,
+            ...(codexHome ? { CODEX_HOME: codexHome } : {}),
+          }),
+          cwd,
+          shell: spawnCommand.shell,
+          stdin: {
+            stream: Stream.encodeText(Stream.make(prompt)),
+          },
+        });
 
-      const child = yield* commandSpawner
-        .spawn(command)
-        .pipe(
-          Effect.mapError((cause) =>
-            normalizeCliError("codex", operation, cause, "Failed to spawn Codex CLI process"),
-          ),
+        const child = yield* commandSpawner
+          .spawn(command)
+          .pipe(
+            Effect.mapError((cause) =>
+              normalizeCliError("codex", operation, cause, "Failed to spawn Codex CLI process"),
+            ),
+          );
+
+        const [stdout, stderr, exitCode] = yield* Effect.all(
+          [
+            readStreamAsString(operation, child.stdout),
+            readStreamAsString(operation, child.stderr),
+            child.exitCode.pipe(
+              Effect.mapError((cause) =>
+                normalizeCliError("codex", operation, cause, "Failed to read Codex CLI exit code"),
+              ),
+            ),
+          ],
+          { concurrency: "unbounded" },
         );
 
-      const [stdout, stderr, exitCode] = yield* Effect.all(
-        [
-          readStreamAsString(operation, child.stdout),
-          readStreamAsString(operation, child.stderr),
-          child.exitCode.pipe(
-            Effect.mapError((cause) =>
-              normalizeCliError("codex", operation, cause, "Failed to read Codex CLI exit code"),
-            ),
-          ),
-        ],
-        { concurrency: "unbounded" },
-      );
+        return { exitCode, stdout, stderr };
+      });
 
-      if (exitCode !== 0) {
-        const stderrDetail = stderr.trim();
-        const stdoutDetail = stdout.trim();
+      let run = yield* runOnce(ignoreUserConfig);
+      // A keyring sign-in, a stale verdict or an older Codex can reject the
+      // flagged run; run once more with today's arguments.
+      if (ignoreUserConfig && run.exitCode !== 0) run = yield* runOnce(false);
+      if (run.exitCode !== 0) {
+        const stderrDetail = run.stderr.trim();
+        const stdoutDetail = run.stdout.trim();
         const detail = stderrDetail.length > 0 ? stderrDetail : stdoutDetail;
         return yield* new TextGenerationError({
           operation,
           detail:
             detail.length > 0
               ? `Codex CLI command failed: ${detail}`
-              : `Codex CLI command failed with code ${exitCode}.`,
+              : `Codex CLI command failed with code ${run.exitCode}.`,
         });
       }
     });
