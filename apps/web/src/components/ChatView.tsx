@@ -7596,7 +7596,12 @@ function useChatViewActions(
       );
       useRightPanelStore.getState().close(activeThreadTarget);
     }
-  }, [activeRightPanelSurface, activeThreadTarget, routeThreadKey, setMaximizedRightPanelThreadKey]);
+  }, [
+    activeRightPanelSurface,
+    activeThreadTarget,
+    routeThreadKey,
+    setMaximizedRightPanelThreadKey,
+  ]);
   const togglePreviewPanel = useCallback(() => {
     if (!activeThreadTarget || !browserAvailable) return;
     if (previewPanelOpen) {
