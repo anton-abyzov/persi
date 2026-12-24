@@ -13,7 +13,7 @@ const steps = {
   link: "Verify the link to {device}.",
   view: "Always allow viewing from {device}.",
   control: "Always allow control from {device}.",
-  unlock: "Turn on Can unlock for {device}.",
+  canUnlock: "Turn on Can unlock for {device}.",
   test: "Lock this Mac and test unlocking from {device}.",
   app: "Check for Persi app updates.",
   service: "Check for Persi service updates.",
@@ -62,7 +62,7 @@ export function awayCard(state: ScreenShareLocalState, grant: ScreenShareGrant, 
   for (const [key, value] of [
     ["view", view],
     ["control", grant],
-    ["unlock", unlock],
+    ["canUnlock", unlock],
   ] as const) {
     const time = value && Date.parse(value.lastUsedAt) + SCREEN_SHARE_GRANT_IDLE_MS;
     if (!time || time <= now) add(key, "fail");

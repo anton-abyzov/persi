@@ -199,7 +199,7 @@ describe("ScreenShareStore", () => {
     expect(
       store.recordAudit({
         id: "refusal",
-        at: new Date(io.now()).toISOString(),
+        at: "2026-11-25T12:00:00Z",
         label: DEVICE.label,
         shortId: DEVICE.shortId,
         mode: "view",
@@ -207,7 +207,12 @@ describe("ScreenShareStore", () => {
       }),
     ).toBe(false);
     expect(file.bytes).toBe(original);
+    expect(store.retryRead()).toBe(false);
     failing = false;
+    expect(store.retryRead()).toBe(true);
+    expect(store.enabled).toBe(true);
+    expect(store.hasGrant("t1")).toBe(true);
+    expect(file.bytes).toBe(original);
     expect(new ScreenShareStore(io).hasGrant("t1")).toBe(true);
     expect(store.setEnabled(true)).toBe(true);
     expect(store.storeHealthy).toBe(true);

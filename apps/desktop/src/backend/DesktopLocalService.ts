@@ -38,7 +38,11 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { DesktopServiceBearerRenewal, renewalDue } from "./desktopServiceBearerRenewal.ts";
+import {
+  bearerRejected,
+  DesktopServiceBearerRenewal,
+  renewalDue,
+} from "./desktopServiceBearerRenewal.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
@@ -1087,6 +1091,16 @@ export const make = Effect.gen(function* () {
                       : yield* Effect.fail(error);
                   }),
               }),
+              Effect.catch((error) =>
+                Effect.gen(function* () {
+                  const response = yield* Ref.get(responseRef);
+                  if (Option.isSome(response) && response.value.status === 401) {
+                    const body = yield* response.value.json.pipe(Effect.orElseSucceed(() => null));
+                    if (bearerRejected(body)) return false;
+                  }
+                  return yield* Effect.fail(error);
+                }),
+              ),
               // Unavailable or structurally malformed state remains retryable:
               // preserve the credential and mint/cache nothing until validation.
               Effect.mapError(

@@ -1,5 +1,5 @@
-import { awayFields, lockedRefusal } from "./screenShareAway.logic.ts";
 // @effect-diagnostics globalDate:off -- A plain class outside any Effect fiber; its clock is handed in and only formatted here.
+import { awayFields, lockedRefusal } from "./screenShareAway.logic.ts";
 /**
  * The rules of a screen sharing session on the machine being viewed (1490).
  * No Electron in here: the windows, the capture, the clock and the system's
@@ -57,6 +57,7 @@ import {
   encodeScreenShareWire,
   type ScreenShareAuditOutcome,
   type ScreenShareControlReason,
+  type ScreenShareControlWhy,
   type ScreenShareControlState,
   type ScreenShareEndReason,
   type ScreenShareHostStatus,
@@ -931,16 +932,6 @@ export class ScreenShareSessions {
   private sendControl(session: Session, state: ScreenShareControlState): void {
     // Only a viewer that asked reads this record; a slice-1 viewer never gets one.
     if (!session.control.requested) return;
-    if (state.mode === "viewing" && state.reason === "unavailable" && !state.why) {
-      state = {
-        ...state,
-        why: !this.deps.store.storeWritable
-          ? "store_unwritable"
-          : this.deps.viewerBusy?.()
-            ? "live_control_busy"
-            : "helper_blocked",
-      };
-    }
     if (
       state.mode === "controlling" &&
       state.blocked === "locked" &&
@@ -998,6 +989,7 @@ export class ScreenShareSessions {
       return this.sendControl(session, {
         mode: "viewing",
         reason: session.controlBlocked === "accessibility" ? "no_permission" : "unavailable",
+        ...(session.controlBlocked === "helper_missing" ? { why: "helper_blocked" as const } : {}),
       });
     const { thumbprint } = session.device;
     if (this.deps.store.hasControlGrant(thumbprint))
@@ -1034,11 +1026,11 @@ export class ScreenShareSessions {
       (...args: A) => {
         if (control.attempt === attempt) run(...args);
       };
-    const backToViewing = (reason: ScreenShareControlReason) => {
+    const backToViewing = (reason: ScreenShareControlReason, why?: ScreenShareControlWhy) => {
       control.mode = "off";
       if (!session.deferredBanner && !this.deps.banner.show(this.bannerView(session, false)))
         return this.end(session, "banner_lost");
-      this.sendControl(session, { mode: "viewing", reason });
+      this.sendControl(session, { mode: "viewing", reason, ...(why ? { why } : {}) });
       this.deps.changed();
     };
     // A window cannot draw over loginwindow. Only an existing grant can start
@@ -1065,7 +1057,7 @@ export class ScreenShareSessions {
     if (!this.auditLive(session)) {
       delete control.outcome;
       delete control.startedAt;
-      return backToViewing("unavailable");
+      return backToViewing("unavailable", "store_unwritable");
     }
     const { thumbprint } = session.device;
     if (
@@ -1129,7 +1121,7 @@ export class ScreenShareSessions {
     current: () => boolean,
     mine: <A extends Array<unknown>>(run: (...args: A) => void) => (...args: A) => void,
     outcome: ScreenShareAuditOutcome,
-    backToViewing: (reason: ScreenShareControlReason) => void,
+    backToViewing: (reason: ScreenShareControlReason, why?: ScreenShareControlWhy) => void,
   ): Promise<void> {
     const control = session.control;
     const deps = this.deps.control!;
@@ -1170,7 +1162,9 @@ export class ScreenShareSessions {
       deps.controlled(false);
       control.endedAt = this.deps.now();
       this.auditLive(session);
-      return backToViewing(started.kind === "no_permission" ? "no_permission" : "unavailable");
+      return started.kind === "no_permission"
+        ? backToViewing("no_permission")
+        : backToViewing("unavailable", started.why ?? "helper_blocked");
     }
     installed = started.link;
     control.link = started.link;
@@ -1418,7 +1412,11 @@ export class ScreenShareSessions {
     if (this.session !== session) return;
     this.auditLive(session);
     if (this.lock.enabled(session)) this.sendLive(session);
-    this.sendControl(session, { mode: "viewing", reason });
+    this.sendControl(session, {
+      mode: "viewing",
+      reason,
+      ...(reason === "unavailable" ? { why: "helper_blocked" as const } : {}),
+    });
     this.deps.changed();
   }
 

@@ -1,11 +1,16 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A private fixture exercises atomic credential replacement.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The fixture uses a native temporary directory.
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import { resolveDesktopServiceBearer } from "./desktopServiceCredential.ts";
-import { DesktopServiceBearerRenewal, renewalDue } from "./desktopServiceBearerRenewal.ts";
+import {
+  bearerRejected,
+  DesktopServiceBearerRenewal,
+  renewalDue,
+} from "./desktopServiceBearerRenewal.ts";
 
 const day = 86_400_000;
 describe("installed desktop bearer", () => {
@@ -75,4 +80,12 @@ it("replaces the rejected encrypted copy and reuses the replacement after restar
   } finally {
     NodeFS.rmSync(home, { recursive: true, force: true });
   }
+});
+
+it("only replaces a stored bearer on an authoritative credential rejection", () => {
+  const invalid = { code: "auth_invalid", reason: "invalid_credential" };
+  expect(bearerRejected(invalid)).toBe(true);
+  expect(bearerRejected({ ...invalid, refusal: "device_not_approved" })).toBe(false);
+  expect(bearerRejected({ ...invalid, reason: "device_reapproval_required" })).toBe(false);
+  expect(bearerRejected("unavailable")).toBe(false);
 });

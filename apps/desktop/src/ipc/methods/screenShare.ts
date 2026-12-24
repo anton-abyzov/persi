@@ -800,6 +800,20 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       ),
   );
 
+  // A temporarily unavailable login keychain must not strand a previously enabled host.
+  if (!store.storeHealthy) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const timer = setInterval(() => {
+          if (store.retryRead()) host.publishStatus();
+          if (store.storeHealthy) clearInterval(timer);
+        }, 30_000);
+        return timer;
+      }),
+      (timer) => Effect.sync(() => clearInterval(timer)),
+    );
+  }
+
   // 1884: the server hears "busy" as soon as Ask Persi starts, and idle again once it ended.
   yield* Effect.acquireRelease(
     Effect.sync(() => liveControlGate.onAgentChange(() => host.publishStatus())),

@@ -85,7 +85,7 @@ describe("Ready while away", () => {
     expect(read({ controlBlocked: "accessibility" }).missing?.check).toBe("access");
     expect(read({ away: { ...state.away, helper: false } }).missing?.check).toBe("helper");
     expect(read({ away: { ...state.away, linked: [] } }).missing?.check).toBe("link");
-    expect(read({ unlockGrants: [] }).missing?.check).toBe("unlock");
+    expect(read({ unlockGrants: [] }).missing?.check).toBe("canUnlock");
     expect(read({ grants: [] }).missing?.check).toBe("view");
   });
   it("distinguishes both update histories and retains unknown probe results", () => {

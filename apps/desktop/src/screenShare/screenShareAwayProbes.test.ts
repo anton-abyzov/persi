@@ -93,6 +93,7 @@ describe("away readiness on the host", () => {
           version: 1,
           devices: [
             { key: "jkt:a", kind: "connect", machine: "environment" },
+            { key: "jkt:new", kind: "future" },
             { key: "jkt:b", kind: "phone", machine: "environment" },
             { key: "jkt:c", kind: "connect", machine: " " },
             { key: "jkt:d", kind: "connect", machine: "different" },

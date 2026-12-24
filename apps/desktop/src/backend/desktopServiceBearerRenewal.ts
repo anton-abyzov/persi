@@ -1,3 +1,16 @@
+/** A malformed service response or an approval hold must preserve the credential. */
+export function bearerRejected(body: unknown): boolean {
+  if (typeof body !== "object" || !body) return false;
+  const error = body as Record<string, unknown>;
+  return (
+    error.code === "auth_invalid" &&
+    error.reason === "invalid_credential" &&
+    !error.refusal &&
+    !error.teamRulesMessage &&
+    !error.dpopFailureReason
+  );
+}
+
 /** One instance per attachment. Access is serialized by the local service mutex. */
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 const RETRY_MS = 60_000;

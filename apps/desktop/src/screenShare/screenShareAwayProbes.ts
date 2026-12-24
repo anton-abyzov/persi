@@ -165,6 +165,7 @@ export function linkedControls(text: string, grants: ScreenShareLocalState["cont
   if (file?.version !== 1 || !Array.isArray(file.devices)) return undefined;
   const keys = new Set<string>();
   for (const device of file.devices) {
+    if (typeof device?.kind === "string" && !["phone", "connect"].includes(device.kind)) continue;
     if (
       typeof device?.key !== "string" ||
       !["phone", "connect"].includes(device.kind) ||

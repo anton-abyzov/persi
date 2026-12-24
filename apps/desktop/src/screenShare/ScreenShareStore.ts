@@ -328,6 +328,23 @@ export class ScreenShareStore {
     return this.state.machineKey;
   }
 
+  /** Recover a previously authenticated state without creating or replacing a file. */
+  retryRead(): boolean {
+    if (this.healthy || !this.io.canSeal()) return false;
+    try {
+      const bytes = this.io.read();
+      if (bytes === null) return false;
+      const stored = parseStored(this.io.unseal(bytes));
+      if (!stored) return false;
+      this.state = stored;
+      this.healthy = true;
+      this.writable = true;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   setEnabled(enabled: boolean): boolean {
     if (this.healthy) return this.save({ ...this.state, enabled });
     // Only the host's authenticated switch-on can recover a failed load. Retry
