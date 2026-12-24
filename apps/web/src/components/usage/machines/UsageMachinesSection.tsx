@@ -48,6 +48,7 @@ export function UsageMachinesSection({
     now,
     range: pageRange,
     period,
+    withHistory: true,
   });
 
   const scopedWindowIds = useMemo(() => {

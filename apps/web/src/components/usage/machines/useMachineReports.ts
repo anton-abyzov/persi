@@ -46,6 +46,7 @@ export function useMachineReports({
   now,
   range: pageRange,
   period,
+  withHistory,
 }: {
   /** Null selects every machine. */
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
@@ -57,6 +58,8 @@ export function useMachineReports({
   readonly range: { readonly sinceDay: string; readonly untilDay: string };
   /** The page range, or each limit's own reset window. */
   readonly period: SharePeriod;
+  /** Also read each machine's limit history, which only Machines shows. */
+  readonly withHistory: boolean;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const identities = useMachineIdentities();
@@ -108,7 +111,7 @@ export function useMachineReports({
     })
     .join("\n");
   const historyKey = machineIds
-    .filter((id) => presentations.get(id)?.connection.phase === "connected")
+    .filter((id) => withHistory && presentations.get(id)?.connection.phase === "connected")
     .join("\n");
 
   useEffect(() => {

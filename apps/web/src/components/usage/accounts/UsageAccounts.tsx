@@ -358,7 +358,7 @@ function AccountRow({
         </ul>
         {account.usePartial && account.use !== null ? (
           <span className="text-muted-foreground">
-            A machine has no current report, so its latest use is missing here.
+            The use of some machines here is not known or not current, so the total may be higher.
           </span>
         ) : null}
         {account.useIncludesApiKey ? (
@@ -411,6 +411,7 @@ function countWords(group: AccountProviderGroup): readonly string[] {
     group.lastSeen > 0 ? `${group.lastSeen} only last seen` : null,
     group.unnamed > 0 ? `${count(group.unnamed, "sign-in")} not named` : null,
     group.apiKeys > 0 ? count(group.apiKeys, "API key") : null,
+    group.local > 0 ? count(group.local, "local setup") : null,
   ].filter((part): part is string => part !== null);
 }
 

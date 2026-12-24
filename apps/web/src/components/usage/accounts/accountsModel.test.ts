@@ -542,14 +542,87 @@ describe("what the reports and snapshots leave open", () => {
     const named = (displayName: string) =>
       provider("acpRegistry", { login: "octo" }, { displayName, iconUrl: undefined });
     const { providers } = overviewOf([
-      { name: "one", providers: [named(`Agent (${A})`)] },
+      {
+        name: "one",
+        providers: [named(`Agent (${A})`), { ...named(`Agent (${A})`), instanceId: "b" as never }],
+      },
       { name: "two", providers: [named(B)] },
     ]);
     const printed = providers.flatMap((group) => [
       group.label,
-      ...group.rows.flatMap((row) => [row.provider, row.noLimits?.message]),
+      ...group.rows.flatMap((row) => [
+        row.provider,
+        row.noLimits?.message,
+        ...row.machines.flatMap((machine) => machine.instances),
+      ]),
     ]);
     expect(printed.join("\n")).not.toMatch(/alex\.rivers|morgan\.lee/);
+  });
+});
+
+describe("doubtful and local sign-ins", () => {
+  it("keeps a login that fits two accounts apart on each machine, unless a key settles it", () => {
+    const key = { subscriptionKey: digest("copilot", "a") };
+    const machines = [
+      {
+        name: "m1",
+        providers: [copilot({ email: A, login: "octo" }, { usageLimits: reading(5, 5, key) })],
+      },
+      { name: "m2", providers: [copilot({ email: B, login: "octo" })] },
+      { name: "m3", providers: [copilot({ login: "octo" }, { usageLimits: reading(90) })] },
+      { name: "m4", providers: [copilot({ login: "octo" }, { usageLimits: reading(10) })] },
+    ];
+    const [group] = overviewOf(machines).providers;
+    expect(group).toMatchObject({ accounts: 2, unnamed: 2, shared: 0 });
+    const left = group!.rows
+      .filter((row) => row.kind === "unnamed")
+      .map((row) => row.limits[0]!.row.windows[0]!.leftPercent);
+    expect(left.toSorted((a, b) => a! - b!)).toEqual([10, 90]);
+    const settled = overviewOf([
+      ...machines.slice(0, 2),
+      { name: "m3", providers: [copilot({ login: "octo" }, { usageLimits: reading(6, 5, key) })] },
+    ]).providers[0]!;
+    expect(settled).toMatchObject({ accounts: 2, unnamed: 0, shared: 1 });
+  });
+
+  it("files use under a doubtful login that is signed in nowhere here as unnamed use", () => {
+    const [group] = overviewOf([
+      { name: "m1", providers: [copilot({ email: A, login: "octo" })] },
+      {
+        name: "m2",
+        providers: [copilot({ email: B, login: "octo" })],
+        tokens: { "acpRegistry:login:octo": 4 },
+      },
+    ]).providers;
+    expect(group!.rows.map((row) => [row.kind, row.use?.tokens ?? null])).toEqual(
+      expect.arrayContaining([["unattributed", 4]]),
+    );
+    expect(group).toMatchObject({ accounts: 2, unnamed: 0 });
+  });
+
+  it("shows the freshest reading of a login, also from a machine now out of reach", () => {
+    const [group] = overviewOf([
+      { name: "m1", providers: [copilot({ login: "octo" }, { usageLimits: reading(10, 180) })] },
+      {
+        name: "m2",
+        connected: false,
+        providers: [copilot({ login: "octo" }, { usageLimits: reading(90, 5) })],
+      },
+    ]).providers;
+    expect(group!.rows[0]!.limits[0]).toMatchObject({ readOn: "m2", old: false });
+  });
+
+  it("counts models that run on a machine apart", () => {
+    const ollama = provider(
+      "claudeAgent",
+      { type: "local" },
+      { openModelPreset: "ollama", instanceId: "ollama" },
+    );
+    const [group] = overviewOf([
+      { name: "m1", providers: [ollama] },
+      { name: "m2", providers: [ollama] },
+    ]).providers;
+    expect(group).toMatchObject({ accounts: 0, apiKeys: 0, local: 2 });
   });
 });
 

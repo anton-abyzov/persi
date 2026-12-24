@@ -43,7 +43,6 @@ import { useFromLastReport } from "../machines/machineUseWords";
 import {
   isOpenModelGroup,
   type ProviderGroupSource,
-  providerDisplayLabel,
   providerGroupOf,
 } from "../subscriptions/providerGroups";
 import { type SubscriptionRow, subscriptionRows } from "../subscriptions/subscriptionRows";
@@ -191,6 +190,7 @@ export interface AccountProviderGroup {
   readonly lastSeen: number;
   readonly unnamed: number;
   readonly apiKeys: number;
+  readonly local: number;
   /** Machines with any sign-in to the provider. */
   readonly machines: number;
   readonly signedOutOn: readonly MachineRef[];
@@ -351,7 +351,7 @@ function seeProvider(machine: AccountMachineSource, provider: ServerProvider): S
       hub: null,
       hubMachineId: null,
       instanceId: String(provider.instanceId),
-      instance: maskedAccountText(provider.displayName) ?? providerDisplayLabel(provider),
+      instance: maskedAccountText(provider.displayName) ?? mark.label,
       status: !machine.connected ? "lastSeen" : confirmed ? "in" : "lastKnown",
       kind: local ? "local" : perToken ? "apiKey" : "account",
       ...who,
@@ -489,14 +489,15 @@ function resolveIdentities(signIns: readonly SignIn[]) {
       return { identity: who ? `api:${who}` : alone, ambiguous: false, named: false };
     }
     const who = named(signIn.email, signIn.login);
-    if (who) return { ...who, named: !who.ambiguous };
+    if (who && !who.ambiguous) return { ...who, named: true };
+    // A login that fits several accounts may be a different one on each machine.
     for (const token of signIn.tokens) {
       const names = namesOfToken.get(token);
       const name = only(names);
       if (name) return { identity: name, ambiguous: false, named: true };
       if (names) return { identity: alone, ambiguous: true, named: false };
     }
-    return { identity: signIn.tokens[0] ?? alone, ambiguous: false, named: false };
+    return { identity: signIn.tokens[0] ?? alone, ambiguous: who !== null, named: false };
   };
   return { identify, named };
 }
@@ -596,7 +597,7 @@ function limitsOf(signIns: readonly SignIn[], now: number): AccountLimits | null
     {},
     now,
   ).toSorted(
-    (a, b) => Number(a.offline) - Number(b.offline) || (b.checkedAt ?? 0) - (a.checkedAt ?? 0),
+    (a, b) => (b.checkedAt ?? 0) - (a.checkedAt ?? 0) || Number(a.offline) - Number(b.offline),
   )[0];
   if (row === undefined) return null;
   const source = signIns.find(
@@ -789,6 +790,7 @@ export function buildAccountsOverview(input: {
     if (name) {
       const email = name.includes("@") ? name : null;
       const who = resolvers.get(providerKey)?.named(email, email ? null : name);
+      if (who?.ambiguous) return draftOf(mark, "unattributed", "unattributed");
       const identity = who?.identity ?? (email ? `email:${name}` : `login:${name}`);
       const known = find(identity) ?? find(`api:${name}`);
       if (known) return known;
@@ -985,6 +987,7 @@ function countsOf(rows: readonly UsageAccount[]) {
     lastSeen: accounts.filter((account) => account.attention.includes("outOfReach")).length,
     unnamed: rows.filter((account) => account.kind === "unnamed").length,
     apiKeys: rows.filter((account) => account.kind === "apiKey").length,
+    local: rows.filter((account) => account.kind === "local").length,
     machines: new Set(
       rows.flatMap((account) =>
         account.machines.flatMap((machine) => (machine.signIn ? [machine.machineId] : [])),

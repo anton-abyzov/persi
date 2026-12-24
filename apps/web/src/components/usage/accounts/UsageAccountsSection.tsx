@@ -44,6 +44,7 @@ export function UsageAccountsSection({
     now,
     range,
     period,
+    withHistory: false,
   });
   const overview = useMemo(
     () =>
