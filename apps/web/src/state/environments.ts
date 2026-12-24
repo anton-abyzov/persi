@@ -103,6 +103,8 @@ export function useEnvironments(
   EnvironmentPresentation | EnvironmentFacts,
   BaseEnvironmentPresentation | BaseEnvironmentFacts
 > {
+  // Kept out of the compiler, which would drop `locale` from the memo keys.
+  "use no memo";
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const networkStatus = useAtomValue(environmentCatalog.networkStatusValueAtom);
   const source: Atom.Atom<

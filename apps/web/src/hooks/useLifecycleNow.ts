@@ -64,6 +64,8 @@ function readReceipts(
 export function useLifecycleNow(
   source?: ReadonlyArray<LifecycleTimestampSource> | LifecycleTimestampSource | null,
 ): number {
+  // Kept out of the compiler, which would drop the tick and the receipts from the clock's memo keys.
+  "use no memo";
   const nowMinute = useNowMinute();
   const [expiryTick, setExpiryTick] = useState(0);
 
