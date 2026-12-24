@@ -21,6 +21,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -156,6 +157,8 @@ class ComposerDraftsTest {
         advanceUntilIdle()
         drafts.update(release) { it.copy(text = "Before the app ends") }
         drafts.flush(null)
+        // The write goes to the disk dispatcher at once, not after the 300 ms debounce.
+        runCurrent()
         assertEquals("Before the app ends", ComposerDraftStore(file()).load().drafts[release])
     }
 

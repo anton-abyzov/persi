@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -122,7 +123,8 @@ class ComposerDraftStore(private val file: File) {
 /**
  * Every chat's unsent composer, for the app's lifetime, keyed by chat. Leaving a chat, switching
  * to another machine's coordinator or the system ending the app keeps what was written. With a
- * [store], text is saved 300 ms after the last change and at once on [flush].
+ * [store], text is saved 300 ms after the last change and at once on [flush]. With a [scope], the
+ * file is read and written off the calling thread, one operation at a time and in call order.
  */
 class ComposerDrafts(
     private val store: ComposerDraftStore? = null,
@@ -141,6 +143,9 @@ class ComposerDrafts(
     private var pendingSave: Job? = null
     private var dirty = false
     private var generation = 0
+
+    /** Reads and writes run here in the order they were asked for, so an older save never lands last. */
+    private val disk: CoroutineDispatcher = io.limitedParallelism(1)
 
     operator fun get(target: ChatTarget): ChatDraft = mutable.value[target] ?: ChatDraft()
 
@@ -183,7 +188,7 @@ class ComposerDrafts(
      */
     fun reset(persist: Boolean) {
         pendingSave?.cancel()
-        if (persisting && dirty) saveNow()
+        if (persisting && dirty) saveSoon()
         synchronized(this) {
             generation++
             mutable.value = emptyMap()
@@ -204,14 +209,14 @@ class ComposerDrafts(
             for (target in unpaired) update(target) { ChatDraft() }
         }
         pendingSave?.cancel()
-        if (dirty) saveNow()
+        if (dirty) saveSoon()
     }
 
     private fun restore() {
         val store = store ?: return
         val started = generation
         val load: suspend () -> Unit = {
-            val saved = withContext(io) { store.load() }
+            val saved = withContext(disk) { store.load() }
             synchronized(this) {
                 if (started == generation && persisting) {
                     // Words typed before the file was read win over the saved ones.
@@ -236,19 +241,25 @@ class ComposerDrafts(
             dirty = true
         }
         pendingSave?.cancel()
-        val scope = scope ?: return saveNow()
+        val scope = scope ?: return saveSoon()
         pendingSave = scope.launch {
             delay(debounceMillis)
-            withContext(io) { saveNow() }
+            saveSoon()
         }
     }
 
-    private fun saveNow() {
+    /**
+     * Takes what to save now, then writes it on [disk]: callers include the main thread (leaving a
+     * chat, the app stopping), which must not touch the file. Without a scope it writes at once.
+     */
+    private fun saveSoon() {
         val store = store ?: return
         val (texts, order) = synchronized(this) {
             dirty = false
             mutable.value.mapValues { it.value.text }.filterValues { it.isNotEmpty() } to recent
         }
-        store.save(texts, order)
+        val scope = scope ?: return store.save(texts, order)
+        // Not cancellable: a save asked for as the app stops must finish even if the scope ends.
+        scope.launch(disk + NonCancellable) { store.save(texts, order) }
     }
 }
