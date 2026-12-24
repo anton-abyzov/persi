@@ -101,6 +101,25 @@ describe("museReadiness", () => {
     );
   });
 
+  it("names the account only for a signed-in subscription", () => {
+    const base = { models: [model("muse-wonder-1.0")], limits: signedIn?.limits };
+    const email = "person@x.dev";
+    expect(museReadiness({ ...base, account: signedIn, apiKey: false, email }).auth.email).toBe(
+      email,
+    );
+    // An API key is another route, a signed-out file is a leftover, and a
+    // list with no word from the command line proves no account.
+    expect(museReadiness({ ...base, account: signedIn, apiKey: true, email }).auth.email).toBe(
+      undefined,
+    );
+    expect(
+      museReadiness({ ...base, account: { signedIn: false }, apiKey: false, email }).auth.email,
+    ).toBe(undefined);
+    expect(museReadiness({ ...base, account: undefined, apiKey: false, email }).auth.email).toBe(
+      undefined,
+    );
+  });
+
   it("is ready with its plan once the models are listed", () => {
     const row = museReadiness({
       models: [model("muse-wonder-1.0")],

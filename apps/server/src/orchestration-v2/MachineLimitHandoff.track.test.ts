@@ -104,10 +104,12 @@ describe("the automatic start when a thread's track is out here (1390 T-13)", ()
         });
         // A Daily thread asks for Daily as its own track, never as a fallback.
         expect(asked.allowDailyFallback).toBeUndefined();
-        // Every pool the track ran out on here, on both providers.
-        expect([...asked.accountFingerprints].sort()).toEqual(
-          [sourcePool, accountFingerprint(accountPoolKey(codex(stoppedAt, 100))!)].sort(),
-        );
+        // Every pool the track ran out on here, on both providers. Both are
+        // keys every version compares, so an older machine is told the same.
+        const pools = [sourcePool, accountFingerprint(accountPoolKey(codex(stoppedAt, 100))!)];
+        expect([...asked.accountFingerprints].sort()).toEqual([...pools].sort());
+        expect([...(asked.accountKeys?.fingerprints ?? [])].sort()).toEqual([...pools].sort());
+        expect(asked.accountKeys?.unnamedDrivers).toEqual([]);
         expect(result.requests).toHaveLength(1);
         expect(result.requests[0]).toMatchObject({
           destinationEnvironmentId: minis,

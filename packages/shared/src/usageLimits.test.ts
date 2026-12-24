@@ -171,6 +171,73 @@ describe("pools", () => {
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
   });
 
+  it("keeps a sign-in that names no account on its own machine, flagged, and pools it once it does", () => {
+    const antigravity = (auth: ServerProvider["auth"], usedPercent: number, at: string) =>
+      provider({
+        driver: ProviderDriverKind.make("antigravity"),
+        instanceId: ProviderInstanceId.make("antigravity"),
+        auth,
+        usageLimits: { checkedAt: at, windows: [{ ...window, usedPercent }] },
+      });
+    const machines = (auth: ServerProvider["auth"]) =>
+      new Map([
+        [
+          EnvironmentId.make("env-a"),
+          { ...laptop, serverConfig: { providers: [antigravity(auth, 10, checkedAt)] } },
+        ],
+        [
+          EnvironmentId.make("env-b"),
+          {
+            entry: { target: { label: "Desktop" } },
+            serverConfig: {
+              providers: [antigravity(auth, 30, "2026-09-03T11:30:00.000Z")],
+            },
+          },
+        ],
+      ]);
+
+    const unnamed = collectLimitAccounts(machines({ status: "authenticated" }));
+    expect(unnamed.map((account) => account.unidentified)).toEqual([true, true]);
+    expect(unnamed.map((account) => account.environments.length)).toEqual([1, 1]);
+
+    const named = collectLimitAccounts(
+      machines({ status: "authenticated", email: "one@example.com" }),
+    );
+    expect(named).toHaveLength(1);
+    expect(named[0]?.unidentified).toBeUndefined();
+    expect(named[0]?.environments.map((environment) => environment.label)).toEqual([
+      "Laptop",
+      "Desktop",
+    ]);
+    // One quota read twice: the newer reading is the one shown, not an average.
+    expect(named[0]?.limits.windows[0]?.usedPercent).toBe(30);
+    expect(collectLimitPools(named, now)[0]?.windows[0]?.members).toHaveLength(1);
+
+    // A named sign-in never absorbs an unnamed one on another machine.
+    const mixed = machines({ status: "authenticated", email: "one@example.com" });
+    mixed.set(EnvironmentId.make("env-b"), {
+      entry: { target: { label: "Desktop" } },
+      serverConfig: { providers: [antigravity({ status: "authenticated" }, 30, checkedAt)] },
+    });
+    const split = collectLimitAccounts(mixed);
+    expect(split).toHaveLength(2);
+    expect(split.map((account) => account.unidentified === true)).toEqual([false, true]);
+  });
+
+  it("does not call an open model an unnamed account", () => {
+    const open = provider({
+      driver: claude,
+      instanceId: ProviderInstanceId.make("claudeAgent_deepseek"),
+      openModelPreset: "deepseek",
+      auth: { status: "authenticated" },
+      usageLimits: { checkedAt, windows: [{ ...window }] },
+    } as Partial<ServerProvider>);
+    const accounts = collectLimitAccounts(
+      new Map([[EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [open] } }]]),
+    );
+    expect(accounts[0]?.unidentified).toBeUndefined();
+  });
+
   it("merges OpenCode Go limits from machines with the same API key", () => {
     const go = provider({
       driver: ProviderDriverKind.make("opencode"),

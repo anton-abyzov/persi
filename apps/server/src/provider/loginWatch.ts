@@ -116,6 +116,18 @@ export function museLoginIdentity(contents: string): string | undefined {
   ]);
 }
 
+/**
+ * The email of the account Muse Code is signed in to, as `auth.json` records
+ * it (`providers.meta.user_email`). Undefined when the file names none.
+ */
+export function museLoginEmail(contents: string): string | undefined {
+  const parsed = parseObject(contents);
+  if (!parsed) return undefined;
+  const email = text(field(field(parsed.providers, "meta"), "user_email"))?.trim();
+  // Only something shaped like an address names an account.
+  return email && /^[^\s@]+@[^\s@]+$/.test(email) ? email : undefined;
+}
+
 /** A 53-bit hash of a text (cyrb53): enough to tell two versions of one small file apart. */
 function textHash(value: string): string {
   let high = 0xdeadbeef;

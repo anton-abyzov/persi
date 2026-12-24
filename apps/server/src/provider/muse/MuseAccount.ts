@@ -94,6 +94,8 @@ export function museReadiness(input: {
   readonly limits: ServerProviderUsageLimits | undefined;
   readonly account: MuseCliAccount | undefined;
   readonly apiKey: boolean;
+  /** The address in Muse Code's login file, read around the account read. */
+  readonly email?: string | undefined;
 }): Pick<ServerProvider, "status" | "auth" | "message"> {
   const { models, limits, account, apiKey } = input;
   // The command line's own word comes first: a list cached from an earlier
@@ -106,6 +108,9 @@ export function museReadiness(input: {
     status: signedIn ? "authenticated" : signedOut ? "unauthenticated" : "unknown",
     type: apiKey ? "api_key" : "subscription",
     ...(plan === undefined ? {} : { label: plan }),
+    // The login file can outlive a sign-out and says nothing about an API key,
+    // so it names the account only while the command line says it is signed in.
+    ...(!apiKey && account?.signedIn === true && input.email ? { email: input.email } : {}),
   };
   if (signedOut) {
     return {
