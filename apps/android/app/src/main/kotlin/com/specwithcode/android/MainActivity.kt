@@ -59,6 +59,9 @@ class AppGraph(context: Context) {
     private val appContext = context.applicationContext
     val settings: SettingsStore = SharedPreferencesSettingsStore(appContext)
 
+    /** Persi's machine, project default coordinators and continuations in flight, shared by the engine and the screens. */
+    val phonePreferences = com.specwithcode.android.app.SharedPhonePreferences(appContext)
+
     /** Credentials and the Connect session, sealed with a Keystore key, in a file kept out of backups. */
     private val secureValues = SecureValues(DataStoreSealedValueFile(appContext), KeystoreSecretBox("specwithcode_credentials"))
     val credentials: CredentialStore = KeystoreCredentialStore(secureValues)
@@ -119,6 +122,7 @@ class AppGraph(context: Context) {
                 flags = com.specwithcode.android.app.connect.PrefsConnectFlagStore(appContext),
                 onSignedOut = { AgentAlerts.clearAll(appContext) },
             ),
+            preferences = phonePreferences,
         )
     }
 
@@ -182,7 +186,7 @@ class MainActivity : ComponentActivity() {
     private val app: AppViewModel by viewModels {
         viewModelFactory {
             initializer {
-                AppViewModel(graph.sessions, graph.settings, graph.connect, draftStore = ComposerDraftStore(File(applicationContext.noBackupFilesDir, "composer-drafts.json")))
+                AppViewModel(graph.sessions, graph.settings, graph.connect, draftStore = ComposerDraftStore(File(applicationContext.noBackupFilesDir, "composer-drafts.json")), phonePreferences = graph.phonePreferences)
             }
         }
     }

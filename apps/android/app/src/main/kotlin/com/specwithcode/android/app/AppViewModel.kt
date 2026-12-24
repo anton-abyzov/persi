@@ -54,7 +54,12 @@ class AppViewModel(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** Where unsent chat text is saved; null keeps drafts in memory only. */
     draftStore: ComposerDraftStore? = null,
+    /** Small values kept between launches; the app passes the one its engine uses. */
+    phonePreferences: com.specwithcode.sync.PhonePreferences = com.specwithcode.sync.MemoryPhonePreferences(),
 ) : ViewModel() {
+    /** Each project's "Default on this phone" coordinator. */
+    val coordinatorPicks = com.specwithcode.sync.CoordinatorPickStore(phonePreferences)
+
     val session: StateFlow<AppSession> = holder.session
 
     private val mutablePrefs = MutableStateFlow(DisplayPrefs(settings.appearance, settings.dynamicColor))
