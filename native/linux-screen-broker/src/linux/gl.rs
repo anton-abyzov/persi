@@ -87,6 +87,7 @@ library!(Gles, "libGLESv2.so.2", {
     glDrawArrays: fn(c_uint, c_int, c_int);
     glReadPixels: fn(c_int, c_int, c_int, c_int, c_uint, c_uint, *mut c_void);
     glGetError: fn() -> c_uint;
+    glGetString: fn(c_uint) -> *const c_char;
 });
 
 type CreateImage = unsafe extern "C" fn(Handle, Handle, c_uint, Handle, *const c_int) -> Handle;
@@ -265,6 +266,13 @@ fn program(gles: &Gles) -> Result<c_uint, String> {
     }
 }
 
+/// What Mesa calls its renderers that need no graphics card.
+fn is_software(renderer: &str) -> bool {
+    ["llvmpipe", "softpipe", "swrast"]
+        .iter()
+        .any(|name| renderer.to_ascii_lowercase().contains(name))
+}
+
 /// The attributes that describe shared memory to EGL.
 fn attributes(shared: &Shared) -> Vec<c_int> {
     let mut list = vec![
@@ -323,6 +331,16 @@ impl Painter {
                 size: (0, 0),
             })
         }
+    }
+
+    /// Whether the processor draws, because the card has no 3D or no driver for it.
+    pub fn is_software(&self) -> bool {
+        // SAFETY: a context is current, and the name stays as long as it does. It is null on failure.
+        let name = unsafe {
+            let name = (self.gles.glGetString)(0x1F01); // GL_RENDERER
+            (!name.is_null()).then(|| CStr::from_ptr(name).to_string_lossy())
+        };
+        name.is_none_or(|name| is_software(&name))
     }
 
     fn resize(&mut self, size: (u32, u32)) -> Result<(), String> {
@@ -451,5 +469,21 @@ impl Painter {
             (self.destroy_image)(self.screen.display, image);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_software;
+
+    #[test]
+    fn tells_a_renderer_without_a_card() {
+        assert!(is_software("llvmpipe (LLVM 21.1.8, 256 bits)"));
+        assert!(is_software("softpipe"));
+        assert!(!is_software("Mesa Intel(R) Graphics (ADL GT2)"));
+        assert!(!is_software("virgl (Mesa Intel(R) Graphics)"));
+        assert!(!is_software(
+            "AMD Radeon 780M Graphics (radeonsi, phoenix, LLVM 21.1.8)"
+        ));
     }
 }
