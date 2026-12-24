@@ -407,8 +407,12 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                 val chatProject = (target as? ChatTarget.Project)?.project ?: (target as? ChatTarget.Aide)?.project
                 // Directly over Home, after the cold start landed, this chat is the iPhone's root
                 // chat: Back leaves the app and the menu opens the drawer (see RootRouter.isRootChat).
-                val stack by nav.currentBackStack.collectAsStateWithLifecycle()
-                val overHome = stack.indexOfFirst { it.id == entry.id }.let { at -> at > 0 && stack[at - 1].destination.hasRoute<HomeRoute>() }
+                // The entry below a chat never changes, so read it while this chat is on top and
+                // keep it through a transition where another screen is.
+                val top by nav.currentBackStackEntryAsState()
+                val below = remember(entry.id) { arrayOfNulls<Boolean>(1) }
+                if (top?.id == entry.id) below[0] = nav.previousBackStackEntry?.destination?.hasRoute<HomeRoute>() == true
+                val overHome = below[0] == true
                 val isRoot = root.isRootChat(target, overHome)
                 com.specwithcode.android.ui.home.RootChatFrame(isRoot, state, sidebar, sidebarActions, host, selected = navPlace.current) { onMenu ->
                 ChatScreen(
