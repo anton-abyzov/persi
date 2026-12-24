@@ -75,6 +75,7 @@ import {
   subagentThreadTitle,
 } from "../SubagentProjection.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import { refuseUntrustedCheckoutSandbox } from "./cursorCheckoutSandbox.ts";
 import {
   cursorRunErrorFailure,
   cursorThrownFailure,
@@ -2186,6 +2187,8 @@ export function makeCursorAdapterV2(
           readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
           readonly agentId?: string;
         }) {
+          const { runtimePolicy } = openInput;
+          yield* refuseUntrustedCheckoutSandbox({ fileSystem, path, runtimePolicy });
           // The SDK replaces its workspace lease (including user and project
           // servers) on a send-time MCP override. Reopen only when the thread's
           // credential changes, e.g. after a change in tool permissions.

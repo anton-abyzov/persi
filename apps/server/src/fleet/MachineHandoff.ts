@@ -37,6 +37,7 @@ import {
   type Project,
   ProjectId,
   ProjectWorkspaceError,
+  projectTrustsCheckoutSettings,
   MessageId,
   ThreadId,
   type CardAnswerProvenance,
@@ -1575,6 +1576,8 @@ const make = Effect.gen(function* () {
                 initialWorkerModelSelection: current.defaultModelSelection,
                 initialLogicalProject: metadata.logicalProject,
                 initialCoordinatorBinding: incomingBinding,
+                // A copy of an untrusted checkout stays untrusted.
+                untrustedCheckout: !projectTrustsCheckoutSettings(current.workspaceSettings),
               }),
               "launch_failed",
             );

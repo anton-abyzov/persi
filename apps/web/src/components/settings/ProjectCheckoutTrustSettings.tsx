@@ -27,6 +27,14 @@ export function checkoutTrustValue(
   return values.has(false) ? "off" : "on";
 }
 
+/**
+ * What a click saves. A mixed switch turns trust off everywhere, unlike other
+ * mixed switches: a person turns it on again for every copy with one more click.
+ */
+export function checkoutTrustChoice(value: "on" | "off" | "mixed", checked: boolean): boolean {
+  return value === "mixed" ? false : checked;
+}
+
 /** One settings patch per machine's copy, each at that copy's own revision. */
 export function checkoutTrustUpdates(
   members: ReadonlyArray<CheckoutTrustMember>,
@@ -80,8 +88,7 @@ export function ProjectCheckoutTrustSettingsView(props: ProjectCheckoutTrustSett
             mixedWords={words}
             checked={value === "on"}
             disabled={props.pending}
-            // A mixed switch turns trust on everywhere, as other mixed switches do.
-            onCheckedChange={(checked) => props.onChange(value === "mixed" ? true : checked)}
+            onCheckedChange={(checked) => props.onChange(checkoutTrustChoice(value, checked))}
           />
         }
       />

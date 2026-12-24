@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   ProjectCheckoutTrustSettingsView,
+  checkoutTrustChoice,
   checkoutTrustUpdates,
   checkoutTrustValue,
   type CheckoutTrustMember,
@@ -34,6 +35,15 @@ describe("checkout trust value", () => {
     expect(checkoutTrustValue([member("m4", "a", true), member("m1", "b")])).toBe("on");
     expect(checkoutTrustValue([member("m4", "a", false)])).toBe("off");
     expect(checkoutTrustValue([member("m4", "a", false), member("m1", "b")])).toBe("mixed");
+  });
+});
+
+describe("checkout trust choice", () => {
+  it("turns a mixed switch off everywhere, and otherwise takes the click", () => {
+    expect(checkoutTrustChoice("mixed", true)).toBe(false);
+    expect(checkoutTrustChoice("mixed", false)).toBe(false);
+    expect(checkoutTrustChoice("off", true)).toBe(true);
+    expect(checkoutTrustChoice("on", false)).toBe(false);
   });
 });
 

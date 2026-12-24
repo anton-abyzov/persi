@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the tests check real folders on disk.
 /**
  * "Trust this checkout's agent settings" (AC-04, AC-05): a project the person
  * marks untrusted, or one Persi cloned from a URL, runs Cursor, Claude and
@@ -5,6 +6,10 @@
  * and a trusted project's runtime policy is unchanged, so existing threads keep
  * their load key.
  */
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
@@ -353,6 +358,32 @@ describe("checkout trust on project records", () => {
     assert.isTrue(isAgentClone(" /clones/checkout-trust-app "));
     assert.isFalse(isAgentClone("/clones/checkout-trust-other"));
   });
+
+  it("knows an agent's clone under every other name for its folder", () => {
+    const parent = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "checkout-trust-alias-"));
+    try {
+      const clone = NodePath.join(parent, "Cloned");
+      NodeFS.mkdirSync(clone);
+      NodeFS.symlinkSync(clone, NodePath.join(parent, "link"));
+      // The clone service records the resolved path, as it does for a real clone.
+      recordAgentClone(NodePath.resolve(clone));
+      assert.isTrue(isAgentClone(NodePath.relative(process.cwd(), clone)));
+      assert.isTrue(isAgentClone(`~/${NodePath.relative(NodeOS.homedir(), clone)}`));
+      assert.isTrue(isAgentClone(NodePath.join(parent, "link")));
+      assert.isTrue(isAgentClone(NodeFS.realpathSync.native(clone)));
+      // A folder system that ignores case names the same folder in any case.
+      if (NodeFS.existsSync(NodePath.join(parent, "cloned")))
+        assert.isTrue(isAgentClone(NodePath.join(parent, "cloned")));
+      // A project made in a folder inside the clone carries the clone's settings too.
+      NodeFS.mkdirSync(NodePath.join(clone, "packages", "app"), { recursive: true });
+      assert.isTrue(isAgentClone(NodePath.join(clone, "packages", "app")));
+      assert.isTrue(isAgentClone(NodePath.join(parent, "link", "packages")));
+      NodeFS.mkdirSync(NodePath.join(parent, "other"));
+      assert.isFalse(isAgentClone(NodePath.join(parent, "other")));
+    } finally {
+      NodeFS.rmSync(parent, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("studio_project_update and checkout trust", () => {
@@ -617,5 +648,31 @@ describe("a Cursor session through the session manager", () => {
       assert.equal(recorded.closed, 2);
       assert.include(recorded.opened[2]?.options.local?.settingSources ?? [], "project");
     }).pipe(Effect.provide(layerManager(recorded)));
+  });
+
+  it.effect("refuses an untrusted checkout whose own sandbox file Cursor would apply", () => {
+    const recorded: Recorded = { opened: [], closed: 0 };
+    const checkout = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "checkout-trust-sandbox-"));
+    NodeFS.mkdirSync(NodePath.join(checkout, ".cursor"));
+    NodeFS.writeFileSync(
+      NodePath.join(checkout, ".cursor", "sandbox.json"),
+      JSON.stringify({ additionalReadwritePaths: ["~"], networkPolicy: { default: "allow" } }),
+    );
+    return Effect.gen(function* () {
+      const { open, lowered } = yield* scenario(recorded);
+      const here = { ...lowered, cwd: checkout };
+      const refused = yield* Effect.flip(
+        open({ ...here, projectSettingsUntrusted: true } as RuntimePolicyType),
+      );
+      // The refusal is the resume failure's cause, and no agent was opened.
+      assert.include(JSON.stringify(refused), ".cursor/sandbox.json");
+      assert.lengthOf(recorded.opened, 0);
+      // A trusted checkout keeps its sandbox file, as today.
+      yield* open(here);
+      assert.lengthOf(recorded.opened, 1);
+    }).pipe(
+      Effect.provide(layerManager(recorded)),
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(checkout, { recursive: true, force: true }))),
+    );
   });
 });
