@@ -62,7 +62,7 @@ class AndroidLiveAudio(
     /** Bumped on every start and stop: a batch from an older capture is dropped on the main thread. */
     private val captureGeneration = AtomicInteger()
 
-    private var track: AudioTrack? = null
+    @Volatile private var track: AudioTrack? = null
     private var writer: Thread? = null
     private val pieces = LinkedBlockingQueue<ByteArray>()
     private val queuedBytes = AtomicLong()
