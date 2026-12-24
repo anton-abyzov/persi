@@ -96,7 +96,12 @@ export function materializeReplayTranscriptWorkspace(
 /** Adds current runtime context to legacy prompt expectations, keeping outbound matching exact. */
 export function materializeReplayTranscriptRuntimeInstructions(
   transcript: ProviderReplayTranscript,
-  runtime: { readonly driver: ProviderDriverKind; readonly model: string },
+  runtime: {
+    readonly driver: ProviderDriverKind;
+    readonly model: string;
+    /** `takesRecommendedOptions` for the replayed thread's modes. */
+    readonly fullAccessDecisions: boolean;
+  },
 ): ProviderReplayTranscript {
   const harness =
     runtime.driver === "cursor"
@@ -107,7 +112,11 @@ export function materializeReplayTranscriptRuntimeInstructions(
           ? "acpRegistry"
           : undefined;
   if (harness === undefined) return transcript;
-  const instructions = buildRuntimeInstructions({ harness, model: runtime.model });
+  const instructions = buildRuntimeInstructions({
+    harness,
+    model: runtime.model,
+    fullAccessDecisions: runtime.fullAccessDecisions,
+  });
 
   return {
     ...transcript,

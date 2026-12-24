@@ -434,6 +434,7 @@ describe("OpenCode2 adapter", () => {
         harness: "OpenCode",
         model: bigPickle.model,
         responseStyle: "detailed",
+        fullAccessDecisions: true,
       });
       assert.include(instructions, '<response_style mode="detailed">');
       // The replay matches the instructions entry exactly, so a dropped style fails here.
@@ -489,6 +490,7 @@ describe("OpenCode2 adapter", () => {
             buildRuntimeInstructions({
               harness: "OpenCode",
               model: bigPickle.model,
+              fullAccessDecisions: true,
               advisorGuidance,
             }),
             studioOrchestrationSystemPrompt(true),
@@ -565,7 +567,11 @@ describe("OpenCode2 adapter", () => {
         out("session.instructions.entry.put", {
           sessionID: SESSION,
           key: "studio-code",
-          value: buildRuntimeInstructions({ harness: "OpenCode", model: bigPickle.model }),
+          value: buildRuntimeInstructions({
+            harness: "OpenCode",
+            model: bigPickle.model,
+            fullAccessDecisions: true,
+          }),
         }),
         reply("session.instructions.entry.put", null),
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
