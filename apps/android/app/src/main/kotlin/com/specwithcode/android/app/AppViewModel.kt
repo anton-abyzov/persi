@@ -40,6 +40,8 @@ class AppViewModel(
     private val connect: ConnectSignIn,
     /** Where sign-in state is read: it touches encrypted storage, so never the main thread. */
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Where unsent chat text is saved; null keeps drafts in memory only. */
+    draftStore: ComposerDraftStore? = null,
 ) : ViewModel() {
     val session: StateFlow<AppSession> = holder.session
 
@@ -68,10 +70,15 @@ class AppViewModel(
     val recentModels = RecentModels(settings)
     val newThreadDrafts = NewThreadDrafts()
 
+    /** Every chat's unsent composer. Text is saved for real machines, never for sample data. */
+    val composerDrafts = ComposerDrafts(draftStore, viewModelScope, io)
+
     private val mutableSignIn = MutableStateFlow(SignInState(known = false))
     val signIn: StateFlow<SignInState> = mutableSignIn.asStateFlow()
 
     init {
+        // Drafts belong to the data they were written against: a new session starts them over.
+        viewModelScope.launch { holder.session.collect { composerDrafts.reset(persist = !it.isSample) } }
         viewModelScope.launch {
             val signedIn = readSignedIn()
             mutableSignIn.update { it.copy(signedIn = signedIn, known = true, accountLabel = readAccountLabel(signedIn)) }
@@ -175,6 +182,12 @@ class AppViewModel(
             mutableSignIn.value = SignInState(signedIn = readSignedIn())
             if (holder.current.isSample) exitSampleData()
         }
+    }
+
+    /** Writes unsent chat text now, as the app leaves the foreground; drafts of machines no longer paired go. */
+    fun flushDrafts() {
+        val state = holder.current.model.value
+        composerDrafts.flush(if (state.isLoading) null else state.machines.map { it.id }.toSet())
     }
 
     fun removeMachine(id: String) = holder.current.model.engine.removeMachine(id)

@@ -293,7 +293,8 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     onDispose { ForegroundThread.thread = null }
                 }
                 val appContext = LocalContext.current.applicationContext
-                val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }) }
+                val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts) }
+                val chatProject = (target as? ChatTarget.Project)?.project ?: (target as? ChatTarget.Aide)?.project
                 ChatScreen(
                     viewModel = vm,
                     thread = (target as? ChatTarget.Thread)?.let { state.thread(it.thread) },
@@ -306,7 +307,8 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                         val project = (target as? ChatTarget.Project)?.project ?: (target as? ChatTarget.Aide)?.project
                         if (target is ChatTarget.Project) {
                             OrchestratorSwitcher(target.project, state) { member ->
-                                // Only the view changes: the chat shows that machine's coordinator.
+                                // Only the view changes: the chat shows that machine's coordinator, with the draft.
+                                app.composerDrafts.carry(target, ChatTarget.Project(member))
                                 nav.navigate(ChatRoute("project", member.environmentId, member.projectId)) {
                                     popUpTo<ChatRoute> { inclusive = true }
                                 }
@@ -322,6 +324,18 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                             ) { Icon(Icons.Filled.Settings, contentDescription = "Project settings") }
                         }
                     },
+                    onLeave = { nav.popBackStack() },
+                    onOpenCoordinator = { coordinator ->
+                        val route = ChatRoute.of(coordinator)
+                        if (!nav.popBackStack(route, inclusive = false)) nav.navigate(route)
+                    },
+                    onOpenProjectSettings = chatProject?.let { project ->
+                        {
+                            val opened = LinkedProjectState.settingsTarget(project, model.engine, state)
+                            nav.navigate(ProjectSettingsRoute(opened.environmentId, opened.projectId))
+                        }
+                    },
+                    onConnectionOptions = { nav.navigate(MachineRoute(target.environmentId)) },
                     header = {
                         if (target is ChatTarget.Project) {
                             LinkedCoordinatorBanner(

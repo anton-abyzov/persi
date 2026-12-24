@@ -117,8 +117,9 @@ class ViewModelTest {
         val vm = make(ChatViewModel::class) { ChatViewModel(model, ChatTarget.Thread(release)) }
         advanceUntilIdle()
         assertTrue(vm.ui.value.showsStop)
-        assertTrue(vm.ui.value.canStop)
         vm.setDraft("Also update the changelog")
+        advanceUntilIdle()
+        assertFalse(vm.ui.value.showsStop, "Typing turns Stop back into Send, which queues")
         vm.send()
         advanceUntilIdle()
         val queued = vm.ui.value.chat.rows.last { it.kind is Kind.User }.kind as Kind.User
@@ -138,7 +139,10 @@ class ViewModelTest {
         advanceUntilIdle()
         assertNotNull(vm.ui.value.chat.sendBlockedReason)
         assertFalse(vm.ui.value.canSend)
-        assertEquals(vm.ui.value.chat.sendBlockedReason, vm.ui.value.notice)
+        assertFalse(vm.ui.value.canAttach)
+        // Typing stays on: the draft is kept and the reason shows above the field.
+        assertEquals("hello", vm.ui.value.draft)
+        assertNotNull(vm.ui.value.composerLine)
     }
 
     @Test fun pairingBuildsTheManualLink() = runTest(dispatcher) {

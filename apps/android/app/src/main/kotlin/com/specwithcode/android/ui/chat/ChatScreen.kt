@@ -1,16 +1,30 @@
 package com.specwithcode.android.ui.chat
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -22,10 +36,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -36,10 +53,11 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -48,23 +66,39 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlin.coroutines.cancellation.CancellationException
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -72,10 +106,10 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.specwithcode.android.ui.components.Banner
-import com.specwithcode.android.ui.components.StatusChip
-import com.specwithcode.android.ui.components.Tone
 import com.specwithcode.android.ui.components.markdown.LocalMarkdownImageLoader
 import com.specwithcode.android.ui.components.markdown.MarkdownImageLoader
 import com.specwithcode.android.ui.theme.Weave
@@ -83,13 +117,18 @@ import com.specwithcode.android.ui.theme.WeaveRadius
 import com.specwithcode.android.ui.theme.WeaveSize
 import com.specwithcode.android.ui.theme.WeaveSpacing
 import com.specwithcode.sync.ChatTarget
+import com.specwithcode.sync.CoordinatorRecovery
 import com.specwithcode.sync.HistoryReveal
-import com.specwithcode.sync.TimelineDetail
+import com.specwithcode.sync.ProjectKind
 import com.specwithcode.sync.RuntimeModeChoice
 import com.specwithcode.sync.ThreadAction
 import com.specwithcode.sync.ThreadRef
 import com.specwithcode.sync.ThreadSummary
-import com.specwithcode.sync.TranscriptRow
+import com.specwithcode.sync.TimelineDetail
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlin.coroutines.cancellation.CancellationException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,13 +141,37 @@ fun ChatScreen(
     extraActions: @Composable () -> Unit = {},
     /** Shown above the transcript, e.g. a linked project's unreachable coordinator. */
     header: @Composable () -> Unit = {},
+    /** Leaves the chat once its thread is archived or deleted. */
+    onLeave: () -> Unit = onBack,
+    /** "Thread in <project>" goes back to that project's coordinator; null leaves the line as text. */
+    onOpenCoordinator: ((ChatTarget) -> Unit)? = null,
+    /** A tap on a coordinator's or Persi's title opens the project's settings. */
+    onOpenProjectSettings: (() -> Unit)? = null,
+    /** "Connection options" while nothing has loaded yet. */
+    onConnectionOptions: (() -> Unit)? = null,
 ) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val chat = ui.chat
     val listState = rememberLazyListState()
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    // The composer's focus, hoisted so a focused send can keep the reader's place.
+    var composerFocused by remember { mutableStateOf(false) }
+    fun hideKeyboard() {
+        if (!composerFocused) return
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
     // Files a reply linked to, open in the viewer: the top one shows, the ones below keep their place.
     var hostFiles by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    val actions = remember(viewModel) {
+    // The open sheet: the model picker, its options, handoff, the increment or thread info.
+    var sheet by rememberSaveable { mutableStateOf<ChatSheet?>(null) }
+    val changeModel: (() -> Unit)? = if (ui.canChangeModel) {
+        { sheet = if (viewModel.coordinatorProject != null) ChatSheet.CoordinatorModel else ChatSheet.ModelPicker }
+    } else null
+    val baseActions = remember(viewModel) {
         RowActions(
             onDecision = viewModel::respond,
             onAccess = viewModel::answerAccess,
@@ -119,9 +182,37 @@ fun ChatScreen(
             onOpenFile = { path -> hostFiles = hostFiles + path },
         )
     }
-    // The open sheet: the model picker, its options, handoff, the increment or thread info.
-    var sheet by rememberSaveable { mutableStateOf<ChatSheet?>(null) }
+    val actions = remember(baseActions, changeModel != null) { baseActions.withChangeModel(changeModel) }
     val context = LocalContext.current
+    // Toasts and leaving after an action, each once.
+    LaunchedEffect(viewModel) {
+        viewModel.chatEvents.collect { event ->
+            when (event) {
+                is ChatEvent.Toast -> scope.launch { snackbar.showSnackbar(event.text) }
+                ChatEvent.Leave -> onLeave()
+            }
+        }
+    }
+    // Leaving the chat, or another screen covering it, stops the mic, puts the keyboard away so
+    // navigation never brings it back over a hidden composer, and writes the draft.
+    DisposableEffect(viewModel) {
+        onDispose {
+            focusManager.clearFocus()
+            viewModel.stopDictation()
+            viewModel.flushDrafts()
+        }
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                viewModel.stopDictation()
+                viewModel.flushDrafts()
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     // Pictures in replies load through URLs this chat's machine signs; a reconnect retries them.
     val imageLoader = remember(viewModel, chat.machineOnline) {
         MarkdownImageLoader("${viewModel.target.environmentId}-${chat.machineOnline}") { path, thumbnail -> viewModel.hostFileURL(path, thumbnail) }
@@ -135,17 +226,18 @@ fun ChatScreen(
     // tail, not the row count, so opening a fold further up does not jump to the end.
     val rows = ui.rows
     val window = TranscriptWindow.shown(rows, rowLimit)
+    val typing = ui.showsTyping
     // "Show earlier messages" sits above the rows while any are hidden.
     val leading = if (window.hidden > 0 || chat.hasMoreHistory) 1 else 0
     val lastRow = rows.lastOrNull()
     // Follow the tail only while the reader is at it (as on iPhone). Any scroll the screen did
     // not make itself (a drag, a fling, TalkBack, "Show earlier") stops following once it leaves
-    // the end; reaching the very end resumes it; the reader's own message always does. Following
-    // pins the end of the last row, so a reply taller than the screen stays on its newest line,
-    // and a smaller viewport (the keyboard opening) pins it again.
+    // the end; reaching the very end resumes it; sending does too, unless the reader is scrolled
+    // up with the keyboard open. Following pins the end of the last row, so a reply taller than
+    // the screen stays on its newest line, and a smaller viewport (the keyboard opening) pins it again.
     var following by remember { mutableStateOf(true) }
     val pinning = remember { intArrayOf(0) }
-    val tailIndex by rememberUpdatedState(window.rows.lastIndex + leading)
+    val tailIndex by rememberUpdatedState(window.rows.lastIndex + leading + if (typing) 1 else 0)
     suspend fun pin() {
         if (tailIndex < 0) return
         pinning[0]++
@@ -168,14 +260,25 @@ fun ChatScreen(
     LaunchedEffect(listState) {
         snapshotFlow { listState.layoutInfo.viewportSize }.collect { if (following) pin() }
     }
-    LaunchedEffect(lastRow?.id, lastRow?.tailSignature()) {
+    LaunchedEffect(lastRow?.id, lastRow?.tailSignature(), typing) {
         if (rows.isEmpty()) return@LaunchedEffect
-        if (lastRow?.kind is TranscriptRow.Kind.User) following = true
         if (following) pin()
+    }
+    // How far the newest line is below the screen; "Scroll to latest" shows past 200 dp and goes under 80.
+    val density = LocalDensity.current
+    var nearBottom by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        snapshotFlow { distanceToEnd(listState) }.collect { px ->
+            nearBottom = ChatRules.nearBottom(nearBottom, with(density) { px.toDp().value })
+        }
     }
     LaunchedEffect(listState, reveal) {
         listState.interactionSource.interactions.collect {
-            if (it is DragInteraction.Start) reveal?.onReaderDrag()
+            if (it is DragInteraction.Start) {
+                reveal?.onReaderDrag()
+                // Dragging the conversation puts the keyboard away.
+                hideKeyboard()
+            }
         }
     }
     // Loading is serialized by the session. Only a completed page changes
@@ -199,8 +302,29 @@ fun ChatScreen(
             reveal = null
         }
     }
+    // The checklist chip: lay out enough rows for the plan, then scroll it to the top.
+    var scrollTarget by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(scrollTarget, window.rows.size) {
+        val id = scrollTarget ?: return@LaunchedEffect
+        val index = window.rows.indexOfFirst { it.id == id }
+        if (index < 0) return@LaunchedEffect
+        scrollTarget = null
+        try {
+            listState.animateScrollToItem(index + leading)
+        } catch (lost: CancellationException) {
+            currentCoroutineContext().ensureActive()
+        }
+    }
+    val kindLine = ChatKindLine.make(
+        viewModel.target,
+        chat.machineLabel,
+        thread?.projectTitle ?: chat.projectTitle,
+        thread?.projectRef,
+        if (viewModel.isPersonal()) ProjectKind.Personal else null,
+    )
     Scaffold(
         containerColor = Weave.colors.canvas,
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Weave.colors.canvas),
@@ -210,74 +334,258 @@ fun ChatScreen(
                     }
                 },
                 title = {
-                    Column(Modifier.semantics(mergeDescendants = true) {}) {
-                        Text(chat.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("chat.title"))
-                        Text(chat.subtitle, style = MaterialTheme.typography.bodySmall, color = Weave.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    ChatTitle(
+                        title = chat.title,
+                        line = kindLine?.text ?: chat.subtitle,
+                        isThread = viewModel.target is ChatTarget.Thread,
+                        onTitle = if (viewModel.target is ChatTarget.Thread) {
+                            if (thread != null) ({ sheet = ChatSheet.Info }) else null
+                        } else onOpenProjectSettings,
+                        lineHint = kindLine?.hint.takeIf { onOpenCoordinator != null },
+                        onLine = kindLine?.coordinator?.takeIf { onOpenCoordinator != null }?.let { coordinator -> { onOpenCoordinator?.invoke(coordinator) } },
+                    )
                 },
                 actions = {
                     extraActions()
                     ShowMenu(ui, viewModel::setDetail, viewModel::setDetailForThisThread, viewModel::setReplyStyle)
                     if (viewModel.target is ChatTarget.Thread && thread != null) {
-                        ThreadMenu(thread, viewModel::perform, showsHandoff = !viewModel.isPersonal(), onSheet = { sheet = it })
+                        ThreadMenu(
+                            thread,
+                            machine = chat.machineLabel,
+                            onAction = viewModel::perform,
+                            showsHandoff = !viewModel.isPersonal(),
+                            onSheet = { sheet = it },
+                            onCopyId = {
+                                copyThreadId(context, thread.ref.threadId)
+                                scope.launch { snackbar.showSnackbar("Copied") }
+                            },
+                        )
                     }
                 },
             )
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
-            header()
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                when {
-                    chat.loadError != null -> Column(Modifier.padding(WeaveSpacing.gutter)) {
-                        Banner(chat.loadError!!, Tone.Fail, title = "Couldn't load this chat", actionLabel = "Try again", onAction = viewModel::reload)
-                    }
-                    !chat.isLoaded -> Text("Loading…", color = Weave.colors.muted, modifier = Modifier.padding(WeaveSpacing.s8))
-                    else -> CompositionLocalProvider(LocalMarkdownImageLoader provides imageLoader) {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize().widthIn(max = WeaveSize.readableColumn).testTag("chat.transcript"),
-                            contentPadding = PaddingValues(horizontal = WeaveSpacing.gutter, vertical = WeaveSpacing.s4),
-                            verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s3),
-                        ) {
-                            if (window.hidden > 0 || chat.hasMoreHistory) {
-                                item(key = "chat.showEarlier") {
-                                    // Rows held on the phone first, then older pages from the machine.
-                                    ShowEarlierButton(window.hidden, loading = chat.loadingEarlier, error = chat.earlierError) {
-                                        following = false
-                                        reveal = HistoryReveal(rows, window.hidden, if (concise) 24 else 1, chat.historyPin)
-                                        rowLimit += TranscriptWindow.STEP
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding).imePadding()) {
+            // The room between the header and the keyboard; the access card takes at most 45% of it.
+            val accessMax = maxHeight * 0.45f
+            Column(Modifier.fillMaxSize()) {
+                header()
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        // A tap on the conversation puts the keyboard away, even when there is too
+                        // little to scroll. It watches without taking the tap, so rows and links still get it.
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                if (waitForUpOrCancellation(PointerEventPass.Initial) != null) hideKeyboard()
+                            }
+                        },
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    val failed = chat.loadError
+                    when {
+                        failed != null -> Column(Modifier.widthIn(max = WeaveSize.readableColumn).padding(WeaveSpacing.gutter)) {
+                            if (CoordinatorRecovery.limitMessage(failed, false, null) != null) {
+                                ChatErrorBanner(failed, changeModel = changeModel)
+                            } else {
+                                LoadFailedTranscript(failed, viewModel::reload)
+                            }
+                        }
+                        !chat.isLoaded -> LoadingTranscript(onConnectionOptions)
+                        rows.isEmpty() && chat.historyCursor == null -> {
+                            val (title, message) = emptyTranscriptText(viewModel.target, chat.title, chat.machineLabel)
+                            EmptyTranscript(title, message)
+                        }
+                        else -> CompositionLocalProvider(LocalMarkdownImageLoader provides imageLoader) {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize().widthIn(max = WeaveSize.readableColumn).testTag("chat.transcript"),
+                                contentPadding = PaddingValues(horizontal = WeaveSpacing.gutter, vertical = WeaveSpacing.s4),
+                                verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s3),
+                            ) {
+                                if (window.hidden > 0 || chat.hasMoreHistory) {
+                                    item(key = "chat.showEarlier") {
+                                        // Rows held on the phone first, then older pages from the machine.
+                                        ShowEarlierButton(window.hidden, loading = chat.loadingEarlier, error = chat.earlierError, stale = chat.isStale) {
+                                            following = false
+                                            reveal = HistoryReveal(rows, window.hidden, if (concise) 24 else 1, chat.historyPin)
+                                            rowLimit += TranscriptWindow.STEP
+                                        }
                                     }
                                 }
+                                items(window.rows, key = { it.id }) { row ->
+                                    ProvideAttachmentSource(viewModel.attachmentSource, chat.machineOnline) { TranscriptRowView(row, ui.busyRequests, actions, withheld = ui.withheld[row.id]) }
+                                }
+                                if (typing) {
+                                    item(key = "typing-indicator") { TypingIndicator(Modifier.padding(start = WeaveSpacing.s2)) }
+                                }
                             }
-                            items(window.rows, key = { it.id }) { row ->
-                                ProvideAttachmentSource(viewModel.attachmentSource, chat.machineOnline) { TranscriptRowView(row, ui.busyRequests, actions, withheld = ui.withheld[row.id]) }
+                        }
+                    }
+                    // Over the transcript, not in the composer, so the composer's height never moves it.
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !nearBottom && chat.isLoaded && rows.isNotEmpty(),
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .widthIn(max = WeaveSize.readableColumn)
+                            .fillMaxWidth()
+                            .padding(horizontal = WeaveSpacing.gutter)
+                            .padding(bottom = WeaveSpacing.s2),
+                    ) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                            ScrollToLatestButton {
+                                following = true
+                                scope.launch {
+                                    try {
+                                        if (tailIndex >= 0) listState.animateScrollToItem(tailIndex, Int.MAX_VALUE / 4)
+                                    } catch (lost: CancellationException) {
+                                        currentCoroutineContext().ensureActive()
+                                    }
+                                    pin()
+                                }
                             }
                         }
                     }
                 }
+                val pending = ui.pendingAccesses
+                Composer(
+                    ui = ui,
+                    onDraft = { text, edit -> viewModel.setDraft(text, edit) },
+                    onSend = {
+                        following = ComposerRules.followsSend(following, composerFocused)
+                        viewModel.send()
+                    },
+                    onStop = viewModel::stop,
+                    onDismissError = viewModel::dismissError,
+                    onFocusChanged = { composerFocused = it },
+                    controls = { ComposerControls(ui, onSheet = { sheet = it }) },
+                    onPlan = {
+                        ChatRules.lastPlanId(rows)?.let { id ->
+                            following = false
+                            rowLimit = TranscriptWindow.limitRevealing(id, rows, rowLimit)
+                            scrollTarget = id
+                        }
+                    },
+                    notices = {
+                        ui.teamRulesNotice?.let { notice ->
+                            ChatBanner(
+                                notice.message,
+                                ChatBannerKind.Warn,
+                                Modifier.testTag("composer.teamRules"),
+                                title = notice.title,
+                                actionLabel = notice.switchTitle,
+                                onAction = if (notice.switchTo != null) ({ viewModel.lowerMode(notice) }) else null,
+                                maxLines = if (isShortScreen()) 2 else Int.MAX_VALUE,
+                            )
+                        }
+                        chat.lastError?.let { error ->
+                            ChatErrorBanner(error, Modifier.testTag("composer.lastError"), changeModel = changeModel, dismiss = viewModel::dismissLastError)
+                        }
+                    },
+                    access = {
+                        // Answering the newest brings up the next one, moving in from the bottom.
+                        AnimatedContent(
+                            targetState = pending.lastOrNull(),
+                            contentKey = { it?.itemId },
+                            transitionSpec = { (slideInVertically { it / 2 } + fadeIn()) togetherWith fadeOut() },
+                            label = "access",
+                        ) { request ->
+                            if (request != null) {
+                                PendingAccessCard(request, pending.size, request.itemId in ui.busyRequests, accessMax) { viewModel.answerAccess(request, it) }
+                            }
+                        }
+                    },
+                    input = remember(viewModel) {
+                        ComposerInputActions(
+                            onAddPhotos = viewModel::addPhotos,
+                            onRemovePhoto = viewModel::removePhoto,
+                            onToggleDictation = viewModel::toggleDictation,
+                            onDictationDenied = viewModel::dictationDenied,
+                            onError = viewModel::showError,
+                        )
+                    },
+                )
             }
-            Composer(
-                ui = ui,
-                onDraft = { text, edit -> viewModel.setDraft(text, edit) },
-                onSend = viewModel::send,
-                onStop = viewModel::stop,
-                onDismissError = viewModel::dismissError,
-                controls = { ComposerControls(ui, onSheet = { sheet = it }) },
-                input = remember(viewModel) {
-                    ComposerInputActions(
-                        onAddPhotos = viewModel::addPhotos,
-                        onRemovePhoto = viewModel::removePhoto,
-                        onToggleDictation = viewModel::toggleDictation,
-                        onDictationDenied = viewModel::dictationDenied,
-                        onError = viewModel::showError,
-                    )
-                },
-            )
         }
     }
     ChatSheets(sheet, ui, viewModel, thread, onOpenThread, context) { sheet = null }
     ChatHostFiles(viewModel, hostFiles, imageLoader, onChange = { hostFiles = it }) { url, label -> viewModel.openThreadLink(url, label, onOpenThread) }
+}
+
+/** How far the end of the last row is below the visible bottom, in pixels; far when it is not laid out. */
+private fun distanceToEnd(listState: androidx.compose.foundation.lazy.LazyListState): Int {
+    val info = listState.layoutInfo
+    val last = info.visibleItemsInfo.lastOrNull() ?: return 0
+    if (last.index < info.totalItemsCount - 1) return 100_000
+    return maxOf(0, last.offset + last.size - (info.viewportEndOffset - info.afterContentPadding))
+}
+
+/** A landscape phone: little height, so the composer stays small. */
+@Composable
+private fun isShortScreen(): Boolean = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
+
+private fun copyThreadId(context: android.content.Context, id: String) {
+    context.getSystemService(android.content.ClipboardManager::class.java)
+        ?.setPrimaryClip(android.content.ClipData.newPlainText("Thread ID", id))
+}
+
+/** The chat's title and the line under it. Tapping the title opens details; the line can go back to the coordinator. */
+@Composable
+private fun ChatTitle(
+    title: String,
+    line: String,
+    isThread: Boolean,
+    onTitle: (() -> Unit)?,
+    lineHint: String?,
+    onLine: (() -> Unit)?,
+) {
+    Column {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .then(
+                    if (onTitle != null) {
+                        Modifier.clickable(role = Role.Button, onClickLabel = if (isThread) "Shows thread details" else "Opens project settings", onClick = onTitle)
+                    } else Modifier,
+                )
+                .testTag("chat.title"),
+        )
+        if (line.isNotEmpty()) {
+            Text(
+                line,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (onLine != null) Weave.colors.iris else Weave.colors.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .then(if (onLine != null) Modifier.clickable(role = Role.Button, onClickLabel = lineHint, onClick = onLine) else Modifier)
+                    .testTag("chat.kind"),
+            )
+        }
+    }
+}
+
+/** Back to the newest line, once the reader is well above it. */
+@Composable
+private fun ScrollToLatestButton(onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(WeaveSize.minTap)
+            .clip(CircleShape)
+            .background(Weave.colors.panel)
+            .border(0.5.dp, Weave.colors.line, CircleShape)
+            .testTag("chat.scrollToLatest"),
+    ) {
+        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Scroll to latest", tint = Weave.colors.ink)
+    }
 }
 
 /** The sheets a thread opens over its chat. */
@@ -358,58 +666,67 @@ private fun ChatSheets(
 }
 
 @Composable
-private fun ShowEarlierButton(hidden: Int, loading: Boolean = false, error: String? = null, onClick: () -> Unit) {
+private fun ShowEarlierButton(hidden: Int, loading: Boolean = false, error: String? = null, stale: Boolean = false, onClick: () -> Unit) {
     androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()) {
         error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Weave.colors.muted, modifier = Modifier.testTag("chat.earlierError")) }
         TextButton(
             onClick = onClick,
-            enabled = !loading,
+            // Cached content with nothing held here would need the machine, which is not live.
+            enabled = ChatRules.earlierEnabled(loading, hidden, stale),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = WeaveSize.minTap)
-                .semantics { stateDescription = if (hidden > 0) "$hidden earlier messages" else "Older messages on the machine" }
+                .semantics { stateDescription = if (hidden > 0) "$hidden earlier messages" else "Load from the machine" }
                 .testTag("chat.showEarlier"),
         ) {
-            Text(if (loading) "Loading earlier messages…" else "Show earlier messages", style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted)
+            Text(ChatRules.earlierLabel(loading, error), style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted)
         }
     }
 }
 
-/** What changes at the tail as it grows in place: a streaming reply's length, a fold's count and state. */
-internal fun TranscriptRow.tailSignature(): Int = when (val kind = kind) {
-    is TranscriptRow.Kind.Assistant -> kind.markdown.length
-    is TranscriptRow.Kind.Fold -> listOf(kind.summary, kind.expanded, kind.running, kind.failures).hashCode()
-    is TranscriptRow.Kind.Tool -> kind.status.ordinal
-    else -> 0
-}
-
 @Composable
-private fun ThreadMenu(thread: ThreadSummary, onAction: (ThreadAction) -> Unit, showsHandoff: Boolean, onSheet: (ChatSheet) -> Unit) {
+private fun ThreadMenu(
+    thread: ThreadSummary,
+    machine: String,
+    onAction: (ThreadAction) -> Unit,
+    showsHandoff: Boolean,
+    onSheet: (ChatSheet) -> Unit,
+    onCopyId: () -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     var renaming by rememberSaveable { mutableStateOf(false) }
     var archiving by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
     var modes by remember { mutableStateOf(false) }
     IconButton(onClick = { open = true }, modifier = Modifier.testTag("chat.menu")) {
         Icon(Icons.Filled.MoreVert, contentDescription = "Thread actions")
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-        MenuItem(if (thread.isPinned) "Unpin" else "Pin", "chat.menu.pin") {
-            open = false
-            onAction(if (thread.isPinned) ThreadAction.Unpin else ThreadAction.Pin)
-        }
-        MenuItem(if (thread.isResolved) "Mark unresolved" else "Mark resolved", "chat.menu.resolve") {
-            open = false
-            onAction(if (thread.isResolved) ThreadAction.Unresolve else ThreadAction.Resolve)
-        }
-        MenuItem("Rename", "chat.menu.rename") { open = false; renaming = true }
-        MenuItem("Change runtime mode", "chat.menu.mode") { open = false; modes = true }
-        MenuItem("Mark unread", "chat.menu.unread") { open = false; onAction(ThreadAction.MarkUnread) }
-        HorizontalDivider()
+        // A Persi thread stays on its machine, so it offers no handoff.
         if (showsHandoff) MenuItem("Check handoff options…", "chat.menu.handoff") { open = false; onSheet(ChatSheet.Handoff) }
         MenuItem("SpecWeave increment", "chat.menu.increment") { open = false; onSheet(ChatSheet.Increment) }
         MenuItem("Thread info", "chat.menu.info") { open = false; onSheet(ChatSheet.Info) }
         HorizontalDivider()
+        MenuItem(if (thread.isPinned) "Unpin" else "Pin", "chat.menu.pin") {
+            open = false
+            onAction(if (thread.isPinned) ThreadAction.Unpin else ThreadAction.Pin)
+        }
+        MenuItem("Copy ID", "chat.menu.copyId") { open = false; onCopyId() }
+        HorizontalDivider()
+        MenuItem("Rename…", "chat.menu.rename") { open = false; renaming = true }
+        MenuItem(if (thread.isResolved) "Reopen" else "Resolve", "chat.menu.resolve") {
+            open = false
+            onAction(if (thread.isResolved) ThreadAction.Unresolve else ThreadAction.Resolve)
+        }
+        MenuItem("Mark unread", "chat.menu.unread") { open = false; onAction(ThreadAction.MarkUnread) }
+        MenuItem("Change runtime mode", "chat.menu.mode") { open = false; modes = true }
+        HorizontalDivider()
         MenuItem("Archive", "chat.menu.archive") { open = false; archiving = true }
+        DropdownMenuItem(
+            text = { Text("Delete", color = Weave.colors.fail) },
+            onClick = { open = false; deleting = true },
+            modifier = Modifier.testTag("chat.menu.delete"),
+        )
     }
     if (renaming) {
         var title by rememberSaveable { mutableStateOf(thread.title) }
@@ -418,7 +735,15 @@ private fun ThreadMenu(thread: ThreadSummary, onAction: (ThreadAction) -> Unit, 
             title = { Text("Rename thread") },
             text = { OutlinedTextField(title, { title = it }, singleLine = true, label = { Text("Name") }, modifier = Modifier.testTag("rename.input")) },
             confirmButton = {
-                TextButton(onClick = { renaming = false; onAction(ThreadAction.Rename(title)) }, enabled = title.isNotBlank()) { Text("Save") }
+                TextButton(
+                    onClick = {
+                        renaming = false
+                        val name = title.trim()
+                        if (name.isNotEmpty()) onAction(ThreadAction.Rename(name))
+                    },
+                    enabled = title.isNotBlank(),
+                    modifier = Modifier.testTag("rename.confirm"),
+                ) { Text("Rename") }
             },
             dismissButton = { TextButton(onClick = { renaming = false }) { Text("Cancel") } },
         )
@@ -444,9 +769,24 @@ private fun ThreadMenu(thread: ThreadSummary, onAction: (ThreadAction) -> Unit, 
         AlertDialog(
             onDismissRequest = { archiving = false },
             title = { Text("Archive this thread?") },
-            text = { Text("It leaves your lists. You can find it again on your computer.") },
-            confirmButton = { TextButton(onClick = { archiving = false; onAction(ThreadAction.Archive) }) { Text("Archive") } },
+            text = { Text("It leaves your lists. You can find it again in Persi on $machine.") },
+            confirmButton = {
+                TextButton(onClick = { archiving = false; onAction(ThreadAction.Archive) }, modifier = Modifier.testTag("archive.confirm")) { Text("Archive thread") }
+            },
             dismissButton = { TextButton(onClick = { archiving = false }) { Text("Cancel") } },
+        )
+    }
+    if (deleting) {
+        AlertDialog(
+            onDismissRequest = { deleting = false },
+            title = { Text("Delete this thread?") },
+            text = { Text("This removes the thread and its history from $machine. It can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = { deleting = false; onAction(ThreadAction.Delete) }, modifier = Modifier.testTag("delete.confirm")) {
+                    Text("Delete thread", color = Weave.colors.fail)
+                }
+            },
+            dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } },
         )
     }
 }
@@ -473,7 +813,11 @@ internal class FieldDraftSync(private var edits: Long) {
     fun nextEdit(): Long = ++edits
 }
 
-/** The message box with Attach, the mic, send and stop. */
+/**
+ * The message box with Attach, the mic and one trailing button: Send, or Stop while a run works
+ * and the field is empty. Typing and the mic stay on while sending is blocked; the reason shows
+ * above the field and the draft is kept.
+ */
 @Composable
 fun Composer(
     ui: ChatUi,
@@ -481,13 +825,24 @@ fun Composer(
     onSend: () -> Unit,
     onStop: () -> Unit,
     onDismissError: () -> Unit,
+    /** The field gained or lost focus. */
+    onFocusChanged: (Boolean) -> Unit = {},
     /** The increment pill and model chip, beside the plan chip. */
     controls: @Composable RowScope.() -> Unit = {},
+    /** The checklist chip scrolls to the plan. */
+    onPlan: () -> Unit = {},
+    /** Notices stacked above the field: Team rules, then a failed send. */
+    notices: @Composable () -> Unit = {},
+    /** The access request waiting here, answered above the field. */
+    access: @Composable () -> Unit = {},
     input: ComposerInputActions = ComposerInputActions(),
 ) {
     val colors = Weave.colors
     val chat = ui.chat
     val context = androidx.compose.ui.platform.LocalContext.current
+    val short = isShortScreen()
+    val focus = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
     // The field's own value, for the cursor dictation writes at. Replaced only when the draft
     // changes from elsewhere (dictation, a failed send), so typing keeps its IME composition. The
     // cursor stays where it was, as on the iPhone, so dictating in parts continues in place.
@@ -498,6 +853,12 @@ fun Composer(
     sync.reconcile(field.text, ui.draft, ui.draftEdit)?.let { text ->
         field = TextFieldValue(text, TextRange(field.selection.max.coerceAtMost(text.length)))
     }
+    fun send() {
+        // Empty the field with the send, so a keystroke landing before the view
+        // model's clear starts a new draft instead of extending the sent one.
+        if (ui.canSend) field = TextFieldValue("")
+        onSend()
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -506,36 +867,52 @@ fun Composer(
             .padding(horizontal = WeaveSpacing.gutter, vertical = WeaveSpacing.s2),
         verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s2),
     ) {
+        // Landscape phones are short: while typing the increment row steps aside.
+        if (!(short && focused)) {
+            // Scrolls sideways when the pill, the model chip and the plan chip do not fit.
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s2),
+            ) {
+                controls()
+                chat.plan?.let { plan ->
+                    TextButton(onClick = onPlan, modifier = Modifier.heightIn(min = WeaveSize.minTap).testTag("chat.plan")) {
+                        Text(ChatRules.planChip(plan.completed, plan.total), style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                    }
+                }
+            }
+        }
+        notices()
         ui.notice?.let { notice ->
             val denied = ui.error == null && ui.microphoneDenied
-            Banner(
-                notice,
-                if (ui.noticeDismissable || chat.lastError != null) Tone.Fail else Tone.Warn,
-                Modifier.testTag("composer.notice"),
-                actionLabel = when {
-                    denied -> "Open settings"
-                    ui.noticeDismissable -> "Dismiss"
-                    else -> null
-                },
-                onAction = when {
-                    denied -> { { onDismissError(); openAppSettings(context) } }
-                    ui.noticeDismissable -> onDismissError
-                    else -> null
-                },
-            )
+            if (denied) {
+                ChatBanner(
+                    notice,
+                    ChatBannerKind.Fail,
+                    Modifier.testTag("composer.notice"),
+                    actionLabel = "Open settings",
+                    onAction = { onDismissError(); openAppSettings(context) },
+                    onDismiss = onDismissError,
+                )
+            } else {
+                ChatErrorBanner(notice, Modifier.testTag("composer.notice"), dismiss = onDismissError)
+            }
         }
+        access()
         if (ui.photos.isNotEmpty() || ui.preparingPhotos > 0) {
             ComposerPhotoStrip(ui.photos, ui.preparingPhotos, input.onRemovePhoto)
         }
-        // Scrolls sideways when the pill, the model chip and the plan chip do not fit.
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s2),
-        ) {
-            controls()
-            chat.plan?.let { plan ->
-                StatusChip("Plan ${plan.completed} of ${plan.total}", if (plan.completed == plan.total) Tone.Pass else Tone.Accent)
+        AnimatedVisibility(ui.composerLine != null, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
+            ui.composerLine?.let { ComposerLineView(it) }
+        }
+        AnimatedVisibility(ui.suggestion != null, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
+            ui.suggestion?.let { suggestion ->
+                SuggestionChip(suggestion) {
+                    onDraft(suggestion, sync.nextEdit())
+                    field = TextFieldValue(suggestion, TextRange(suggestion.length))
+                    focus.requestFocus()
+                }
             }
         }
         Row(
@@ -544,20 +921,40 @@ fun Composer(
                 .clip(RoundedCornerShape(26.dp))
                 .background(colors.panel)
                 .border(0.5.dp, colors.line, RoundedCornerShape(26.dp))
+                // The whole capsule is the field's touch target.
+                .pointerInput(Unit) { detectTapGestures { focus.requestFocus() } }
                 .padding(start = WeaveSpacing.s1, end = WeaveSpacing.s1),
             verticalAlignment = Alignment.Bottom,
         ) {
-            AttachButton(enabled = ui.canCompose && !ui.sending, actions = input)
+            AttachButton(enabled = ui.canAttach, actions = input)
             TextField(
                 value = field,
                 onValueChange = {
                     if (it.text != field.text) onDraft(it.text, sync.nextEdit())
                     field = it
                 },
-                modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("composer.input"),
-                placeholder = { Text(chat.sendBlockedReason?.let { "Sending is paused" } ?: if (ui.isDictating) "Listening…" else ui.composerHint) },
-                enabled = chat.sendBlockedReason == null && chat.loadError == null,
-                maxLines = 6,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 52.dp)
+                    .focusRequester(focus)
+                    .onFocusChanged { state ->
+                        focused = state.isFocused
+                        onFocusChanged(state.isFocused)
+                    }
+                    // Ctrl+Enter (or Meta+Enter) sends from a hardware keyboard; plain Enter is a new line.
+                    .onPreviewKeyEvent { event ->
+                        val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                        if (event.type == KeyEventType.KeyDown && ComposerRules.sendsOnKey(enter, event.isCtrlPressed, event.isMetaPressed)) {
+                            if (ui.canSend) send()
+                            true
+                        } else false
+                    }
+                    .testTag("composer.input"),
+                placeholder = { Text(if (ui.isDictating) "Listening…" else ui.composerHint) },
+                // Typing stays on while sending is blocked: turning the field off would close the
+                // keyboard and cut dictation off mid-sentence.
+                enabled = chat.loadError == null,
+                maxLines = if (short) 3 else 6,
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = colors.panel,
                     unfocusedContainerColor = colors.panel,
@@ -567,30 +964,46 @@ fun Composer(
                     disabledIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
                 ),
             )
-            MicButton(enabled = ui.canCompose, dictating = ui.isDictating, cursor = { field.selection.max }, actions = input)
-            if (ui.showsStop) {
-                FilledIconButton(
-                    onClick = onStop,
-                    enabled = ui.canStop,
-                    modifier = Modifier.padding(bottom = 4.dp).size(WeaveSize.minTap).testTag("composer.stop"),
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.ink, contentColor = colors.panel),
-                ) {
-                    Box(Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)).background(colors.panel).semantics { contentDescription = "Stop" })
+            MicButton(enabled = true, dictating = ui.isDictating, cursor = { field.selection.max }, actions = input)
+            AnimatedContent(
+                targetState = ui.showsStop,
+                transitionSpec = { (scaleIn(tween(150)) + fadeIn(tween(150))) togetherWith (scaleOut(tween(150)) + fadeOut(tween(150))) },
+                label = "trailing",
+            ) { stop ->
+                if (stop) {
+                    StopButton(enabled = ui.composerLine == null, onStop = onStop)
+                } else {
+                    FilledIconButton(
+                        onClick = ::send,
+                        enabled = ui.canSend,
+                        modifier = Modifier.padding(bottom = 4.dp).size(WeaveSize.minTap).testTag("composer.send"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = if (ui.showsRunning) "Queue message" else "Send")
+                    }
                 }
             }
-            FilledIconButton(
-                onClick = {
-                    // Empty the field with the send, so a keystroke landing before the view
-                    // model's clear starts a new draft instead of extending the sent one.
-                    if (ui.canSend) field = TextFieldValue("")
-                    onSend()
-                },
-                enabled = ui.canSend,
-                modifier = Modifier.padding(bottom = 4.dp).size(WeaveSize.minTap).testTag("composer.send"),
-            ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = if (chat.isRunning) "Queue message" else "Send")
-            }
         }
+    }
+}
+
+/** Stops the agent's current turn. The turning ring ties it to the reply still running. */
+@Composable
+private fun StopButton(enabled: Boolean, onStop: () -> Unit) {
+    val colors = Weave.colors
+    Box(Modifier.padding(bottom = 4.dp).size(WeaveSize.minTap), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(WeaveSize.innerControl)
+                .clip(CircleShape)
+                .background(colors.sunken)
+                .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Stops the agent's current turn", onClick = onStop)
+                .semantics { contentDescription = "Stop reply" }
+                .testTag("composer.stop"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(if (enabled) colors.ink else colors.control))
+        }
+        RunningRing(Modifier.size(WeaveSize.innerControl))
     }
 }
 
