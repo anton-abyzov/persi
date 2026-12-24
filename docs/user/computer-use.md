@@ -453,11 +453,11 @@ model, access, voice and the summary. Nothing opens Settings.
    named System Settings link. If macOS needs a restart of the app, choose
    **Quit and reopen**. Agreement to share data is a separate step.
 
-6. Choose **Agree and listen once**. When the bar says **Listening**, say or type
-   one request. The microphone turns off when the Mac recognizes it, when you start
-   typing or after eight seconds without speech. **Mic off** means the bar is
-   ready for another request. Press your shortcut to speak once more, or click
-   the mic to keep listening between requests. Press Esc once to turn it off.
+6. Choose **Agree and keep the mic on** (or **Keep the mic on** if you
+   already agreed). The mic stays on between requests, including while you
+   type. You can answer a follow-up without pressing anything. To turn the
+   mic off, click it, press **Esc** once or use the talk shortcut while
+   listening. After 2 minutes of inactivity, the mic turns off on its own.
    If access changes while setup is open, restore it in System Settings and
    return to setup, or choose to type instead. Without voice access, choose
    **Agree and start with typing**. Press **Return** to send a typed request.
@@ -635,21 +635,22 @@ the next start.
 
 Start a session with the Persi Jarvis icon beside your account, **File → Persi Jarvis…**, the shortcut
 (**Control+Option+H** unless you change it in settings) or **Start** in
-settings. Presses during startup share one session. A later press brings the
-running session to the front. If Live Control, a project call or a computer
-action is using the screen, wait for it to finish and press the shortcut again.
+settings. Presses during startup share one session.
+If Live Control, a project call or a computer action is using the screen, wait
+for it to finish and press the shortcut again.
 
 The **Persi mark** floats above the current action and the Stop button.
-Press the shortcut for one request. The mic then turns off, and the bar says
-**Mic off** with a ringed microphone: press the shortcut again for one more
-request. To keep listening between requests, click the **microphone** beside
-Stop. **Mic stays on** means you can speak again without the shortcut, until
-you turn it off or the session ends. Click it again to turn the mic off and keep
-typing. Pressing **Esc** once also turns the mic off. After a timeout or error,
-the same button retries one request. Pressing the shortcut while Persi speaks a
-reply ends the reply and then listens. With the mic off, a click on the
-microphone also ends the reply, then keeps the mic on. **Stop** ends the action
-and session.
+The talk shortcut or a click on the **microphone** turns the mic on.
+**Mic stays on** means you can keep talking between requests. Listening
+pauses while Persi speaks and resumes after the reply. Press the shortcut
+during a reply to interrupt it and listen again.
+
+While listening, press the shortcut, click the **microphone** or press
+**Esc** once to turn off the mic. You can still type when the bar says
+**Mic off**. **Stop** or **Esc** twice ends the whole session. If the mic
+turns off because it lost access, the input failed or cloud speech hit a
+limit, the bar explains why. Once the issue clears, click the mic to retry.
+
 For audio replies, turn on **Speak replies** in **Settings → Persi Jarvis** before
 starting. To type, click the mark or the text field. The field takes the
 keyboard only after that click, so words typed anywhere else go to the app in
@@ -1026,19 +1027,21 @@ keeps it.
 
 If you move the pointer, click, scroll or type, Persi Jarvis pauses, also in
 the middle of a step. It looks at the screen again and acts only after 1.5
-seconds without your input. A session
-ends after 2 minutes without a request.
+seconds without your input. After 2 minutes of inactivity with the mic on,
+Persi turns off the mic and leaves the session open. A task in progress
+keeps the mic on. With the mic off, 2 minutes of inactivity ends the session.
 
 ### Permissions
 
 On first start, allow **Device Control and Data Access** (called
 **Accessibility** on older macOS versions) and **Screen Recording**.
 
-You can type a request as soon as those permissions are ready. Each session
-starts with the microphone off. To speak, select the microphone. The first
-time, allow **Microphone** and **Speech Recognition**.
-Select **Keep typing** to continue without voice. Revoking microphone or speech
-access turns off listening and keeps typed commands available. Losing screen,
+You can type a request as soon as those permissions are ready. Starting from
+the menu or sidebar leaves the mic off. Starting with voice in setup or
+using the talk shortcut turns it on for this and later requests. Allow
+**Microphone** for voice and **Speech Recognition** for Apple speech.
+Select **Keep typing** to continue without voice. Revoking a required voice
+permission turns off listening and keeps typed commands available. Losing screen,
 required control or the key watch ends the session.
 
 A session also needs the key watch that hears Esc twice while another app is
@@ -1153,7 +1156,9 @@ as on a Mac, and any change asks you to agree again.
 ### Talk shortcut on a PC
 
 The talk shortcut on a PC is **Control+Alt+H**. Press it on the voice page
-of setup to test it, then press it to speak one request, as on a Mac.
+of setup to test it. After setup, press it to start listening. The mic stays
+on between requests. Press the shortcut again while listening or click the
+mic to turn it off.
 
 On many keyboard layouts, such as German, French or Polish, Windows treats
 Control+Alt as AltGr, the key that types extra characters. If Control+Alt+H

@@ -525,6 +525,7 @@ const defaults: Record<HelperReplyOp, Answer> = {
 function loopRig(
   mode: LiveAgentMode,
   options: {
+    speak?: boolean;
     answers?: Partial<Record<HelperReplyOp, Answer>>;
     turns?: TurnScript[];
     grants?: (clock: { now: number }) => LoopGrants;
@@ -597,7 +598,7 @@ function loopRig(
       ...(options.followUp ? { followUp: options.followUp } : {}),
       ...(options.files ? { files: options.files } : {}),
       grants: options.grants?.(clock) ?? { grant, check: async () => true },
-      speak: false,
+      speak: options.speak ?? false,
       confirmSeconds: 8,
       now: () => clock.now,
       ...(options.wallClock ? { wallClock: () => options.wallClock!(clock.now) } : {}),
@@ -11210,30 +11211,62 @@ describe("opening by name and the progress rule (t80)", () => {
   const said = (r: ReturnType<typeof loopRig>) =>
     r.sent.flatMap((body) => (body.op === "say" ? [body.text] : []));
 
-  it.each(["stable", "quiet"])(
-    "keeps a %s mic check local through the final (M3-12)",
-    async (trigger) => {
-      const r = loopRig("act");
-      const partial = { utterance: 1, revision: 1, text: "Can you hear me" };
-      r.loop.handle({ event: "partial", ...partial });
+  it.each([
+    ["quiet", "Can you hear", "Can you hear me?"],
+    ["stable", "Can you hear", "Can you hear me?"],
+    ["stable", "Can you hear me", "Can you hear me"],
+    ["quiet", "Can you hear me", "Can you hear me."],
+    ["quiet", "Hey Persi, do you hear", "Hey Persi, do you hear me?"],
+    ["quiet", "Is the mic", "Is the microphone on?"],
+    ["quiet", "Are you li", "Are you listening?"],
+  ] as const)(
+    "keeps a %s mic check local through the final: %s (M3-12)",
+    async (trigger, text, final) => {
+      const planWarm = vi.fn(async () => ({ ok: true, value: { warm: "warming" } }));
+      const r = loopRig("act", {
+        grants: () => ({ grant: { ...grant, provider: "codex-plan" }, check: async () => true }),
+        server: (base) => ({ ...base, planWarm }),
+      });
+      r.loop.handle({ event: "partial", utterance: 1, revision: 1, text });
       if (trigger === "stable") r.advance(360);
       else r.loop.handle({ event: "quiet", utterance: 1, revision: 1 });
       await flush();
       expect(r.count("observe")).toBe(0);
-      expect(r.turnRequests).toHaveLength(0);
-      r.loop.handle({
-        event: "final",
-        utterance: 1,
-        revision: 2,
-        text: trigger === "stable" ? partial.text : "Can you hear me.",
-      });
+      expect(r.server.turn).not.toHaveBeenCalled();
+      r.loop.handle({ event: "final", utterance: 1, revision: 2, text: final });
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
       expect(said(r)).toEqual(["Yes, I can hear you."]);
       expect(r.count("observe")).toBe(0);
-      expect(r.turnRequests).toHaveLength(0);
+      expect(r.server.turn).not.toHaveBeenCalled();
+      expect(planWarm).not.toHaveBeenCalled();
       r.loop.close();
     },
   );
+
+  it("plans a different request once it diverges from a mic check", async () => {
+    const planWarm = vi.fn(async () => ({ ok: true, value: { warm: "warming" } }));
+    const r = loopRig("act", {
+      grants: () => ({ grant: { ...grant, provider: "codex-plan" }, check: async () => true }),
+      server: (base) => ({ ...base, planWarm }),
+      turns: [stream('say "Which video?"\ndone\n')],
+    });
+    r.loop.handle({ event: "partial", utterance: 1, revision: 1, text: "Can you hear" });
+    r.loop.handle({ event: "quiet", utterance: 1, revision: 1 });
+    await flush();
+    expect(r.count("observe")).toBe(0);
+    expect(planWarm).not.toHaveBeenCalled();
+    const words = { utterance: 1, revision: 2, text: "Can you hear the video" };
+    r.loop.handle({ event: "partial", ...words });
+    r.loop.handle({ event: "quiet", utterance: 1, revision: 2 });
+    await vi.waitFor(() => expect(r.turnRequests).toHaveLength(1));
+    expect(planWarm).toHaveBeenCalledTimes(1);
+    expect(r.turnRequests[0]).toMatchObject({ task: words.text, speculative: true });
+    r.loop.handle({ event: "final", ...words, revision: 3 });
+    await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+    expect(said(r)).toEqual(["Which video?"]);
+    expect(r.turnRequests).toHaveLength(1);
+    r.loop.close();
+  });
 
   it("answers a mic check at once, with no screenshot and no model (M3-12)", async () => {
     const r = loopRig("act");
@@ -11254,7 +11287,10 @@ describe("opening by name and the progress rule (t80)", () => {
   });
 
   it("says a talk-only answer once, and still says what a step did (M3-12)", async () => {
-    const talk = loopRig("act", { turns: [stream('say "Yes."\ndone "Confirmed mic"\n')] });
+    const talk = loopRig("act", {
+      speak: true,
+      turns: [stream('say "Yes."\nsay "Yes."\ndone "Confirmed mic"\n')],
+    });
     talk.typed("is this the settings page");
     await vi.waitFor(() => expect(talk.rows).toHaveLength(1));
     expect(said(talk)).toEqual(["Yes."]);
@@ -11308,6 +11344,7 @@ describe("opening by name and the progress rule (t80)", () => {
 
     it("shows the card once for a Send the planner asked about in words", async () => {
       const r = loopRig("act", {
+        speak: true,
         capabilities: ["confirmNote"],
         answers: { observe: mail },
         turns: [stream('say "Should I send it?"\npress #2\n'), stream("done\n")],
@@ -11315,6 +11352,7 @@ describe("opening by name and the progress rule (t80)", () => {
       r.typed("send the reply to Anna");
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
       const cards = r.sent.filter((body) => body.op === "confirm");
+      expect(said(r)).not.toContain("Should I send it?");
       expect(cards).toHaveLength(1);
       expect(cards[0]).toMatchObject({
         text: "Press \u201cSend\u201d in Safari",
@@ -11396,8 +11434,21 @@ describe("opening by name and the progress rule (t80)", () => {
       },
     );
 
-    it("still shows the card when a spoken yes answers a question in words", async () => {
+    it("keeps a clarification about the target separate from approval", async () => {
       const r = loopRig("act", {
+        speak: true,
+        turns: [stream('say "Which file should I delete?"\n')],
+      });
+      r.typed("delete that file");
+      await vi.waitFor(() => expect(r.rows).toHaveLength(1));
+      expect(said(r)).toEqual(["Which file should I delete?"]);
+      expect(acts(r)).toEqual([]);
+      r.loop.close();
+    });
+
+    it("keeps approval on the card even when the planner asks in words and hears yes", async () => {
+      const r = loopRig("act", {
+        speak: true,
         answers: { observe: mail, confirm: () => ({ answer: "cancel" }) },
         turns: [stream('say "Should I send it to Anna?"\n'), stream("press #2\n")],
       });
@@ -11405,9 +11456,10 @@ describe("opening by name and the progress rule (t80)", () => {
       await vi.waitFor(() => expect(r.rows).toHaveLength(1));
       expect(r.rows[0]).toMatchObject({ outcome: "asked" });
       expect(r.count("confirm")).toBe(0);
+      expect(said(r)).toEqual(["Only a click on Approve can confirm that step."]);
       r.loop.handle({ event: "final", utterance: 1, revision: 1, text: "yes" });
       await vi.waitFor(() => expect(r.rows).toHaveLength(2));
-      // The yes answered the question. The Send itself still waits for a click on Approve.
+      // Even if the planner proposes Send after hearing yes, it still needs a click.
       expect(r.count("confirm")).toBe(1);
       expect(acts(r)).toEqual([]);
       expect(r.rows[1]).toMatchObject({ outcome: "stopped" });

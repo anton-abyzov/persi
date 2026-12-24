@@ -224,6 +224,7 @@ import {
 } from "@specweave-studio/shared/liveAgent/safetyRules";
 import {
   asksAboutMic,
+  couldBeMicCheck,
   frontAppAnswer,
   HEARING_TYPED_TEXT,
   quickAnswer,
@@ -420,6 +421,10 @@ export const NOTHING_DONE_FEEDBACK =
 /** A line that only claims the step happened: no answer when nothing was done. */
 const ACK_ONLY =
   /^(?:done|all done|ok|okay|sure|got it|finished|all set|there you go|here you go|it's done|that's done)[.!]*$/i;
+// A direct request for approval belongs on the card. Keep clarifications such as
+// "Who should I send it to?" and "Which file should I delete?" intact.
+const APPROVAL_QUESTION =
+  /(?:^|[.!?]\s+)(?:(?:should|shall|can|could|may) (?:i|we)|(?:do you want|would you like) me to) (?:go ahead and )?(?:send|post|pay|purchase|buy|delete|remove|transfer|share|invite)\b/i;
 /** A line that only promises an answer: the answer is still to come, in the summary. */
 const STALLING =
   /^(?:(?:ok(?:ay)?|sure|alright)[, ]+)?(?:let['’]s see|i['’]ll check(?: (?:that|this|it))?|wait a second|sure thing|on it|let me (?:check(?: (?:that|this|it))?|see|look|think|find out)|one (?:moment|second|sec)|just a (?:moment|second|sec)|hold on|checking|looking|here (?:it is|you go)|here['’]s what i found)[\s,.!?…:–—-]*$/i;
@@ -1801,7 +1806,7 @@ export class LiveAgentLoop {
   /** Requests that ended in this panel session, oldest first; memory only, never written. */
   readonly #recent: LiveAgentRecentRequest[] = [];
   /** When the newest utterance was first heard. */
-  #opened: { readonly utterance: number; readonly at: number } | null = null;
+  #opened: { readonly utterance: number; readonly at: number; warmPending: boolean } | null = null;
   /**
    * A plan on partial speech that was not started because the speech may finish the waiting
    * request: the final decides, and the waiting request goes on if the speech is dropped.
@@ -1979,9 +1984,21 @@ export class LiveAgentLoop {
         const before = this.#voice.utterance;
         const actions = this.#voice.onPartial(event.utterance, event.revision, event.text, now);
         const open = this.#voice.utterance;
-        if (open !== null && open !== before) {
-          this.#opened = { utterance: open, at: now };
-          if (!this.#windowChoice && !showBar(event.text) && !windowRequest(event.text))
+        if (open !== null && open !== before)
+          this.#opened = { utterance: open, at: now, warmPending: true };
+        // "Can you" can still become a screen request. Warm once when the accepted
+        // words rule out a mic check, even if that takes several revisions.
+        if (
+          open === event.utterance &&
+          this.#opened?.warmPending &&
+          !couldBeMicCheck(this.#voice.heard)
+        ) {
+          this.#opened.warmPending = false;
+          if (
+            !this.#windowChoice &&
+            !showBar(this.#voice.heard) &&
+            !windowRequest(this.#voice.heard)
+          )
             this.#warmPlan();
         }
         this.#voiceActions(actions);
@@ -2227,6 +2244,8 @@ export class LiveAgentLoop {
             jarvisIntent(action.text) !== null ||
             this.#jarvisAssistantIntent(action.text) !== null ||
             showBar(action.text) ||
+            // Even the first quiet can trigger a screenshot before the final words arrive.
+            couldBeMicCheck(action.text) ||
             this.#localAnswer(action.text) !== null ||
             isSpeedCue(action.text) ||
             speedInstruction(action.text) !== null ||
@@ -6109,7 +6128,7 @@ export class LiveAgentLoop {
         if (this.#mode !== "guide") {
           // Even a leading line may claim success for a later, refused command.
           // Wait until the complete turn and its effects are known.
-          turn.held.push(line.text);
+          if (!turn.held.includes(line.text)) turn.held.push(line.text);
           return;
         }
         if (this.#mode === "guide") turn.step.push({ kind: "say", text: line.text });
@@ -6312,8 +6331,15 @@ export class LiveAgentLoop {
     gen?: number,
     windowQuestion = false,
   ): Promise<number | null> {
-    const line = toSayText(text);
+    let line = toSayText(text);
     if (!line || this.#closed || (gen !== undefined && this.#stale(gen))) return null;
+    // A planner can still ask in a say line or summary. A real step has its own
+    // verdict. Without a step, explain the rule without asking for a spoken yes.
+    if (APPROVAL_QUESTION.test(line)) {
+      if (this.#task?.steps.length) return null;
+      kind = "exact";
+      line = "Only a click on Approve can confirm that step.";
+    }
     this.#task?.said.push(line);
     // Only the native synthesizer knows whether this line actually plays.
     const reply = await this.#deps.helper.request(

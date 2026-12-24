@@ -94,7 +94,7 @@ const PLAN_STATES = {
 const LOCAL_NOT_PUBLISHED =
   "This model is no longer published where the app expects it. Update Persi to download it.";
 const START =
-  /^(Continue|Agree and listen once|Listen once|(?:Agree and start|Start) with typing)$/;
+  /^(Continue|Agree and keep the mic on|Keep the mic on|(?:Agree and start|Start) with typing)$/;
 const failures = [];
 const notes = [];
 const timings = [];
@@ -933,7 +933,9 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
       "Text replies only",
       "Billed to your OpenAI API account",
       "types a password or submits a sign-in",
-      "Agree and listen once",
+      "Agree and keep the mic on",
+      "The mic stays on between requests.",
+      "2 minutes of inactivity",
     ]);
     await page.keyboard.press("Control+Alt+KeyK");
     await checkTestOnly();
@@ -1094,7 +1096,7 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     await toReview();
     await shot("26-review-jev-key", [
       "OpenRouter gets your request and each step as text",
-      "Agree and listen once",
+      "Agree and keep the mic on",
     ]);
 
     // Probe the summary itself, including a grant revoked after the access step.
@@ -1106,10 +1108,16 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
         window.dispatchEvent(new Event("focus"));
       }, value);
     const checkStart = async (name, disabled) => {
-      if ((await button(/^Agree and (listen once|start with typing)$/).isDisabled()) !== disabled)
+      if (
+        (await button(/^Agree and (keep the mic on|start with typing)$/).isDisabled()) !== disabled
+      )
         failures.push(`${name} ${pass} ${width}: incorrect Start availability`);
     };
-    await shot("26a-granted", ["Agree and listen once"], ["Allow access", "Open System Settings"]);
+    await shot(
+      "26a-granted",
+      ["Agree and keep the mic on"],
+      ["Allow access", "Open System Settings"],
+    );
     await checkStart("granted", false);
     for (const [change, expected] of [
       ["denied", ["Screen Recording", "Open System Settings"]],
@@ -1269,7 +1277,7 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
     await dialog.getByText("Talk to Persi Jarvis").waitFor();
     await button("Continue").click();
     await dialog.getByText("Ready when you are").waitFor();
-    await shot("37-review-plan-new-model", ["Your ChatGPT plan", "Agree and listen once"]);
+    await shot("37-review-plan-new-model", ["Your ChatGPT plan", "Agree and keep the mic on"]);
 
     // Check again picks up a sign-in made in Terminal.
     await open("fresh", "&plan=signed_out&planfix=1");
@@ -1348,7 +1356,7 @@ for (const pass of ["light", "dark", "reduced"].filter((p) => !only[0] || only.i
           if (await tabTo("Continue")) {
             await page.keyboard.press("Enter");
             await dialog.getByText("Ready when you are").waitFor();
-            await tabTo("Agree and listen once");
+            await tabTo("Agree and keep the mic on");
             await shot("43-keyboard-review", ["GPT-6.3 Astra"]);
           }
         }
