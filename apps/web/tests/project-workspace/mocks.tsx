@@ -1520,6 +1520,7 @@ export const usePrimaryEnvironmentId = () => (fallbackFixture ? "this-mac" : "ho
 // One stable array, as the real atom gives, so effects keyed on it do not re-run.
 const FIXTURE_ENVIRONMENT_IDS = ["host"];
 export const useEnvironmentIds = () => FIXTURE_ENVIRONMENT_IDS;
+export const useEnvironmentIdentities = () => useEnvironments().environments;
 export const usePrimaryEnvironment = () => ({ environmentId: "host" });
 export const useServerConfigs = () => new Map();
 export const environmentProjects = fixtureAnything("environmentProjects");

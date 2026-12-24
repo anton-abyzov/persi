@@ -359,6 +359,13 @@ vi.mock("../../state/environments", () => ({
       },
     ],
   }),
+  useEnvironmentIdentities: () => [
+    ...[...state.recoveryHosts, ...state.pairedHosts].map((environmentId) => ({
+      environmentId,
+      label: environmentId,
+    })),
+    { environmentId: "host", label: "Test host" },
+  ],
   usePrimaryEnvironmentId: () => (state.primaryRegistered ? "primary" : null),
   usePrimaryEnvironment: () =>
     state.primaryRegistered

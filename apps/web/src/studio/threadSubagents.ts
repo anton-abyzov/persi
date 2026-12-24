@@ -15,9 +15,11 @@ import {
   type SubagentExecutionStatus,
 } from "@specweave-studio/client-runtime/state/models";
 import {
+  NO_THREAD_DELEGATION,
   threadDelegationState,
   type ThreadDelegationState,
 } from "@specweave-studio/client-runtime/state/thread-delegation";
+import { threadKeyOf } from "@specweave-studio/client-runtime/state/thread-status-engine";
 import type {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2Subagent,
@@ -390,13 +392,15 @@ export function listedThreadDelegation(input: {
   for (const parent of input.threads) {
     const { children } = lineageIndex(input.shells, parent.environmentId, input.coordinatorIds);
     states.set(
-      `${parent.environmentId}:${parent.id}`,
-      threadDelegationState({
-        parent,
-        childrenOf: (id) => children.get(id) ?? [],
-        unreachable: input.unreachable,
-        nowMs: input.nowMs,
-      }),
+      threadKeyOf(parent),
+      children.has(parent.id)
+        ? threadDelegationState({
+            parent,
+            childrenOf: (id) => children.get(id) ?? [],
+            unreachable: input.unreachable,
+            nowMs: input.nowMs,
+          })
+        : NO_THREAD_DELEGATION,
     );
   }
   return states;

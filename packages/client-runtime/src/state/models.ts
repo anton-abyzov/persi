@@ -105,15 +105,8 @@ export function subagentExecutionStatus(input: {
   readonly unreachable?: ReadonlySet<string> | undefined;
 }): SubagentExecutionStatus {
   const record = input.record?.status ?? input.thread?.source?.nativeSubagentStatus ?? null;
-  const receiptAt = input.record?.completedAt ?? input.thread?.source?.nativeSubagentCompletedAt;
-  const ended = DateTime.isDateTime(receiptAt)
-    ? DateTime.toEpochMillis(receiptAt)
-    : Date.parse(String(receiptAt));
-  const started = Date.parse(
-    input.thread?.runtime?.activityStartedAt ?? input.thread?.latestRun?.startedAt ?? "",
-  );
-  const resumedAfterReceipt = Number.isFinite(ended) && Number.isFinite(started) && started > ended;
-  if (record !== null && TERMINAL_SUBAGENT_STATUSES.has(record) && !resumedAfterReceipt)
+  // Lists ask for every thread, and few carry a receipt: its dates are read only for those.
+  if (record !== null && TERMINAL_SUBAGENT_STATUSES.has(record) && !resumedAfterReceipt(input))
     return record;
   const thread = input.thread ?? null;
   if (thread === null) return record ?? "pending";
@@ -135,6 +128,20 @@ export function subagentExecutionStatus(input: {
   if (run !== undefined && terminalRunStatus(run)) return "completed";
   if (record === "running" || record === "waiting") return "interrupted";
   return record ?? "completed";
+}
+
+/** Whether the thread started again after its parent recorded it as over. */
+function resumedAfterReceipt(
+  input: Pick<Parameters<typeof subagentExecutionStatus>[0], "record" | "thread">,
+): boolean {
+  const receiptAt = input.record?.completedAt ?? input.thread?.source?.nativeSubagentCompletedAt;
+  const ended = DateTime.isDateTime(receiptAt)
+    ? DateTime.toEpochMillis(receiptAt)
+    : Date.parse(String(receiptAt));
+  const started = Date.parse(
+    input.thread?.runtime?.activityStartedAt ?? input.thread?.latestRun?.startedAt ?? "",
+  );
+  return Number.isFinite(ended) && Number.isFinite(started) && started > ended;
 }
 
 type SubagentThreadShell = Pick<

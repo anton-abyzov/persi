@@ -126,6 +126,28 @@ describe("resolveThreadCurrentPullRequest", () => {
     expect(parsed).toBe(0);
   });
 
+  it("resolves one links array once, however many list passes ask", () => {
+    let parsed = 0;
+    const counted = (number: number) => {
+      const merged = link(number, { snapshot: snapshot({ state: "merged" }) });
+      return Object.defineProperty({ ...merged }, "url", {
+        enumerable: true,
+        get: () => {
+          parsed++;
+          return merged.url;
+        },
+      });
+    };
+    const links = [counted(1), counted(2)];
+    const first = resolveThreadCurrentPullRequest(links);
+    const once = parsed;
+    expect(resolveThreadCurrentPullRequest(links)).toBe(first);
+    expect(parsed).toBe(once);
+    // Making a link's key reads its URL twice, and the chain walk makes each key once.
+    expect(once).toBeLessThanOrEqual(links.length * 2);
+    expect(resolveThreadCurrentPullRequest([...links])).toEqual(first);
+  });
+
   it("treats an unsynced link as open", () => {
     expect(resolveThreadCurrentPullRequest([link(1)])).toMatchObject({
       kind: "single",

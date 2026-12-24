@@ -34,6 +34,7 @@ import { BOARD_CARD_THREADS, boardThreadOrder } from "../../../studio/projectBoa
 import { threadAttentionNote } from "../../../studio/projectWorkspaceModel";
 import {
   THREAD_TONE_LABELS,
+  attentionRootOf,
   threadStatusWord,
   threadTone,
   type ThreadTone,
@@ -331,10 +332,7 @@ export function useBoardThreads(input: {
         leadId === null ? undefined : threadByKey.get(`${thread.environmentId}\u0000${leadId}`);
       const coordinatorThreadId = leadId !== null && coordinatorIds?.has(leadId) ? leadId : null;
       const key = `${thread.environmentId}:${thread.id}`;
-      const attentionRoot = attention?.roots.find(
-        (root) =>
-          root.thread.id === thread.id && root.thread.environmentId === thread.environmentId,
-      );
+      const attentionRoot = attentionRootOf(attention, thread);
       const statusContext = {
         lead,
         coordinatorThreadId,

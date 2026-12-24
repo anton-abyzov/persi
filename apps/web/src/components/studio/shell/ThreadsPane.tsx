@@ -7,8 +7,8 @@ import type { StudioFleetRemoteWorker } from "@specweave-studio/contracts/studio
 import type { EnvironmentThreadShell } from "@specweave-studio/client-runtime/state/shell";
 import {
   buildThreadDependencyGraph,
-  classifyCanonicalThreadStatus,
   resolveIdleReason,
+  threadKeyOf,
   type CanonicalThreadStatus,
   type DependencyNodeStatus,
   type ThreadDependencyNode,
@@ -52,7 +52,7 @@ import { useLifecycleNow } from "../../../hooks/useLifecycleNow";
 import { sessionStateSince } from "../../../studio/overviewModel";
 import { threadAttentionNote } from "../../../studio/projectWorkspaceModel";
 import { paneWords, withPinnedTopics } from "../../../studio/assistantTerms";
-import { threadLocation } from "../../../studio/threadLocation";
+import { threadLocations } from "../../../studio/threadLocation";
 import { paneAsks } from "../../../studio/threadsPaneAsks";
 import { ThreadsPaneAskPills } from "./ThreadsPaneAskPills";
 import { ThreadsPaneSummary } from "./ThreadsPaneSummary";
@@ -73,9 +73,11 @@ import {
 import { useMachineNicknames } from "../../../studio/machineNickname";
 import { useMachineIdentities } from "../../../studio/machineIdentity";
 import { type ListedDelegation, withRunningSubagents } from "../../../studio/threadSubagents";
-import { useEnvironments, usePrimaryEnvironmentId } from "../../../state/environments";
+import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../../../state/environments";
 import {
+  attentionRootOf,
   buildThreadPaneGroups,
+  paneThreadStatus,
   threadToneShowsDot,
   compactAge,
   modelLabel,
@@ -238,6 +240,31 @@ function threadPullRequest(thread: EnvironmentThreadShell) {
   return { number: link.number, state, ...PULL_REQUEST_STATE_PRESENTATION[state] };
 }
 
+interface PaneAgent {
+  readonly name: string;
+  readonly entry: ProviderInstanceEntry | null;
+  readonly instanceId: string;
+}
+
+/** Names the agent behind a thread. It depends on the provider instance alone, not on the model. */
+function agentReader(
+  entriesByEnvironment: ReadonlyMap<string, ReadonlyMap<string, ProviderInstanceEntry>>,
+) {
+  const known = new Map<string, Map<string, PaneAgent>>();
+  return (thread: EnvironmentThreadShell): PaneAgent => {
+    const { instanceId, model } = thread.modelIdentity?.current ?? thread.modelSelection;
+    let agents = known.get(thread.environmentId);
+    if (agents === undefined) known.set(thread.environmentId, (agents = new Map()));
+    let agent = agents.get(instanceId);
+    if (agent === undefined) {
+      const entry = entriesByEnvironment.get(thread.environmentId)?.get(instanceId) ?? null;
+      agent = { name: modelLabel(entry, instanceId, model).provider, entry, instanceId };
+      agents.set(instanceId, agent);
+    }
+    return agent;
+  };
+}
+
 export function ThreadsPane({
   findRef,
   threads: allThreads,
@@ -384,7 +411,7 @@ export function ThreadsPane({
   const hostReach = useHostReachStates();
   const identityMismatched = useIdentityMismatchedHosts();
   const hostNotes = useHostDownNotes();
-  const { environments } = useEnvironments();
+  const environments = useEnvironmentIdentities();
   const nickname = useMachineNicknames();
   const machineIdentity = useMachineIdentities();
   // A row names where a thread lives and runs ("M4", "M4 → Minis") by nickname; the
@@ -407,14 +434,13 @@ export function ThreadsPane({
         labels.get(environmentId) ?? fallbackLabel ?? name(environmentId),
     };
   }, [environments, props.machineLabels, nickname]);
-  const locate = (thread: EnvironmentThreadShell) =>
-    threadLocation({
-      summary: thread.source,
-      servingEnvironmentId: thread.environmentId,
-      name: machineNames.name,
-      fullName: machineNames.fullName,
-      unreachable,
-    });
+  // Each thread's place, read once until a name or a machine's reach changes.
+  const locate = useMemo(
+    () => threadLocations({ ...machineNames, unreachable }),
+    [machineNames, unreachable],
+  );
+  // Each instance's agent, read once per provider list.
+  const agentOf = useMemo(() => agentReader(entriesByEnvironment), [entriesByEnvironment]);
   // Remote workers whose thread is not already in `allThreads` still run on another
   // machine, so they belong in the machine filter bar and counts without double-counting.
   const extraRemoteWorkers = useMemo(
@@ -434,13 +460,7 @@ export function ThreadsPane({
     () =>
       mergeMachineFilterOptions(
         machineFilterOptions(allThreads, (thread) => {
-          const location = threadLocation({
-            summary: thread.source,
-            servingEnvironmentId: thread.environmentId,
-            name: machineNames.name,
-            fullName: machineNames.fullName,
-            unreachable,
-          });
+          const location = locate(thread);
           return {
             machineId: location.executionMachineId,
             label: location.label.split(" → ").at(-1)!,
@@ -451,7 +471,7 @@ export function ThreadsPane({
           label: machineNames.name(worker.environmentId, worker.machineLabel),
         })),
       ),
-    [allThreads, props.remoteWorkers, machineNames, unreachable],
+    [allThreads, props.remoteWorkers, machineNames, locate],
   );
   const filterKey = `${props.environmentId}:${props.projectId}`;
   const [machineFilters, setMachineFilters] = useLocalStorage<
@@ -496,40 +516,25 @@ export function ThreadsPane({
   const threadFacts = useMemo(() => {
     const facts = new Map<string, ThreadPaneFacts>();
     for (const thread of allThreads) {
-      const current = thread.modelIdentity?.current ?? thread.modelSelection;
       const pullRequest = threadPullRequest(thread);
-      facts.set(`${thread.environmentId}:${thread.id}`, {
-        machine: threadLocation({
-          summary: thread.source,
-          servingEnvironmentId: thread.environmentId,
-          name: machineNames.name,
-          unreachable,
-        }).executionMachineId,
-        agent: modelLabel(
-          entriesByEnvironment.get(thread.environmentId)?.get(current.instanceId) ?? null,
-          current.instanceId,
-          current.model,
-        ).provider,
+      facts.set(threadKeyOf(thread), {
+        machine: locate(thread).executionMachineId,
+        agent: agentOf(thread).name,
         openPullRequest: pullRequest?.state === "open" || pullRequest?.state === "draft",
         open: thread.archivedAt === null && thread.settledOverride !== "settled",
       });
     }
     return facts;
-  }, [allThreads, machineNames, unreachable, entriesByEnvironment]);
+  }, [allThreads, locate, agentOf]);
   // Each agent's mark for the Agent filter: the instance of the first thread that names it.
   const agentMarks = useMemo(() => {
-    const marks = new Map<
-      string,
-      { readonly entry: ProviderInstanceEntry | null; readonly instanceId: string }
-    >();
+    const marks = new Map<string, PaneAgent>();
     for (const thread of allThreads) {
-      const current = thread.modelIdentity?.current ?? thread.modelSelection;
-      const entry = entriesByEnvironment.get(thread.environmentId)?.get(current.instanceId) ?? null;
-      const agent = modelLabel(entry, current.instanceId, current.model).provider;
-      if (!marks.has(agent)) marks.set(agent, { entry, instanceId: current.instanceId });
+      const agent = agentOf(thread);
+      if (!marks.has(agent.name)) marks.set(agent.name, agent);
     }
     return marks;
-  }, [allThreads, entriesByEnvironment]);
+  }, [allThreads, agentOf]);
   const agentMark = (agent: string) => {
     const mark = agentMarks.get(agent);
     return mark === undefined ? null : (
@@ -582,12 +587,14 @@ export function ThreadsPane({
     updatePaneFilters(NO_PANE_FILTERS);
   };
   // Sized by what the rows show, so "→ Minis" fits as well as "M4".
-  const machineCh = machineColumnCh(
-    allThreads.flatMap((thread) => {
+  const machineCh = useMemo(() => {
+    const labels = new Set<string>();
+    for (const thread of allThreads) {
       const location = locate(thread);
-      return multiMachine || location.moved ? [machineColumnLabel(location)] : [];
-    }),
-  );
+      if (multiMachine || location.moved) labels.add(machineColumnLabel(location));
+    }
+    return machineColumnCh([...labels]);
+  }, [allThreads, locate, multiMachine]);
   const {
     progress: incrementProgress,
     unplanned,
@@ -641,6 +648,19 @@ export function ThreadsPane({
         nowMs: now,
       }),
     [props.dependencies, allThreads, props.allShells, props.coordinatorIds, unreachable, now],
+  );
+  // The status a thread is listed under. Asked per thread where it is shown: only the
+  // timeline shows every thread at once.
+  const statusContext = useMemo(
+    () => ({
+      unreachable,
+      attention: props.attention,
+      runningSubagents: props.runningSubagents,
+      delegation,
+      dependencies,
+      nowMs: now,
+    }),
+    [unreachable, props.attention, props.runningSubagents, delegation, dependencies, now],
   );
   // The list and the hidden waiting counts use the same unfiltered ordering.
   const grouped = useMemo(
@@ -748,19 +768,15 @@ export function ThreadsPane({
     let ready = 0;
     let unverified = 0;
     for (const thread of finishedGroupThreads) {
-      const reason = resolveIdleReason(
-        thread,
-        delegation?.get(`${thread.environmentId}:${thread.id}`),
-        now,
-      );
-      if (reason.kind === "ready_to_resolve") {
+      // A Finished thread's status carries its idle reason.
+      if (paneThreadStatus(thread, statusContext).idleReason?.kind === "ready_to_resolve") {
         ready += 1;
       } else {
         unverified += 1;
       }
     }
     return { ready, unverified };
-  }, [finishedGroupThreads, delegation, now]);
+  }, [finishedGroupThreads, statusContext]);
   useEffect(() => {
     if (idleTriage === "ready" && idleTriageAvailability.ready === 0) {
       setIdleTriage("all");
@@ -793,37 +809,13 @@ export function ThreadsPane({
     () => shownGroups.flatMap((entry) => entry.threads),
     [shownGroups],
   );
-  const canonicalStatuses = useMemo(() => {
+  const timelineStatuses = useMemo(() => {
     const map = new Map<string, CanonicalThreadStatus>();
-    for (const thread of timelineThreads) {
-      const key = `${thread.environmentId}:${thread.id}`;
-      const root = props.attention?.roots.find(
-        (entry) =>
-          entry.thread.id === thread.id && entry.thread.environmentId === thread.environmentId,
-      );
-      map.set(
-        key,
-        classifyCanonicalThreadStatus({
-          thread,
-          hostOffline: unreachable.has(thread.environmentId),
-          attentionRoot: root,
-          delegation: delegation?.get(key),
-          runningSubagents: props.runningSubagents?.get(key),
-          dependencies: dependencies.get(key),
-          nowMs: now,
-        }),
-      );
-    }
+    if (viewMode !== "timeline") return map;
+    for (const thread of timelineThreads)
+      map.set(threadKeyOf(thread), paneThreadStatus(thread, statusContext));
     return map;
-  }, [
-    timelineThreads,
-    props.attention,
-    unreachable,
-    delegation,
-    props.runningSubagents,
-    dependencies,
-    now,
-  ]);
+  }, [viewMode, timelineThreads, statusContext]);
   const matchingRemoteWorkers =
     activeMenuFilters === 0
       ? (props.remoteWorkers ?? []).filter(
@@ -1342,7 +1334,7 @@ export function ThreadsPane({
         {!offerStarters && viewMode === "timeline" ? (
           <ThreadDependencyTimeline
             threads={timelineThreads}
-            statuses={canonicalStatuses}
+            statuses={timelineStatuses}
             dependencies={dependencies}
             nowMs={now}
             onOpen={props.onOpen}
@@ -1358,17 +1350,12 @@ export function ThreadsPane({
             group === "Finished"
               ? threads.map((thread) => ({
                   thread,
-                  reason: resolveIdleReason(
-                    thread,
-                    delegation?.get(`${thread.environmentId}:${thread.id}`),
-                    now,
-                  ),
+                  ready:
+                    paneThreadStatus(thread, statusContext).idleReason?.kind === "ready_to_resolve",
                 }))
               : null;
-          const finishedReadyCount =
-            finishedMeta?.filter(({ reason }) => reason.kind === "ready_to_resolve").length ?? 0;
-          const finishedUnverifiedCount =
-            finishedMeta?.filter(({ reason }) => reason.kind !== "ready_to_resolve").length ?? 0;
+          const finishedReadyCount = finishedMeta?.filter(({ ready }) => ready).length ?? 0;
+          const finishedUnverifiedCount = finishedMeta?.filter(({ ready }) => !ready).length ?? 0;
           const showIdleTriage =
             group === "Finished" &&
             threads.length > 1 &&
@@ -1384,11 +1371,7 @@ export function ThreadsPane({
           const visibleThreads =
             group === "Finished" && finishedMeta && activeIdleTriage !== "all"
               ? finishedMeta
-                  .filter(({ reason }) =>
-                    activeIdleTriage === "ready"
-                      ? reason.kind === "ready_to_resolve"
-                      : reason.kind !== "ready_to_resolve",
-                  )
+                  .filter(({ ready }) => ready === (activeIdleTriage === "ready"))
                   .map(({ thread }) => thread)
               : threads;
           const limit = openEverything ? visibleThreads.length : (limits[key] ?? THREAD_GROUP_PAGE);
@@ -1476,25 +1459,21 @@ export function ThreadsPane({
                   ) : null}
                   <div className="sws-thread-list" id={listId}>
                     {rows.map((thread) => {
-                      const rowKey = `${thread.environmentId}:${thread.id}`;
+                      const rowKey = threadKeyOf(thread);
                       const subagentsWorking = props.runningSubagents?.get(rowKey) ?? 0;
                       const hostOffline = unreachable.has(thread.environmentId);
-                      const attentionRoot = props.attention?.roots.find(
-                        (entry) =>
-                          entry.thread.id === thread.id &&
-                          entry.thread.environmentId === thread.environmentId,
-                      );
+                      const attentionRoot = attentionRootOf(props.attention, thread);
                       const rowDelegation = delegation?.get(rowKey);
                       const rowDependencies = dependencies.get(rowKey);
-                      const statusContext = {
+                      const rowContext = {
                         attentionRoot,
                         delegation: rowDelegation,
                         runningSubagents: subagentsWorking,
                         dependencies: rowDependencies,
                         nowMs: now,
                       };
-                      const canonical = canonicalStatuses.get(rowKey);
-                      const ownTone = threadTone(thread, hostOffline, statusContext);
+                      const canonical = paneThreadStatus(thread, statusContext, attentionRoot);
+                      const ownTone = threadTone(thread, hostOffline, rowContext);
                       // A quiet thread says what its children leave (waiting on, stalled, unread);
                       // else a subagent's question puts its parent here and the row says which one.
                       const lead = threadRowLead(
@@ -1507,7 +1486,7 @@ export function ThreadsPane({
                         dependencies,
                       );
                       const idleReason =
-                        canonical?.idleReason ??
+                        canonical.idleReason ??
                         (group === "Finished" || group === "Failed" || group === "Stopped"
                           ? resolveIdleReason(thread, rowDelegation, now)
                           : null);
@@ -1548,7 +1527,7 @@ export function ThreadsPane({
                                 hostReach.get(thread.environmentId),
                                 identityMismatched.has(thread.environmentId),
                                 hostNotes.get(thread.environmentId) ?? null,
-                                statusContext,
+                                rowContext,
                               ),
                               subagentsWorking,
                             ));
@@ -1610,7 +1589,7 @@ export function ThreadsPane({
                                           const blocker =
                                             lead.tip ??
                                             threadAttentionNote(thread) ??
-                                            canonical?.detail ??
+                                            canonical.detail ??
                                             (idleReason?.kind === "failed" ||
                                             idleReason?.kind === "stopped"
                                               ? idleReason.detail
@@ -1734,7 +1713,7 @@ export function ThreadsPane({
                                 ,{" "}
                                 {lead.spoken ??
                                   rowStatus ??
-                                  canonical?.label ??
+                                  canonical.label ??
                                   THREAD_TONE_LABELS[tone]}
                                 , {label.full}, updated
                               </span>

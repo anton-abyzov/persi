@@ -10,6 +10,7 @@ vi.mock("@tanstack/react-router", () => ({ useRouter: () => ({ navigate: vi.fn()
 vi.mock("../../../env", () => ({ isElectron: false }));
 vi.mock("../../../state/environments", () => ({
   useEnvironments: () => ({ environments: [] }),
+  useEnvironmentIdentities: () => [],
   usePrimaryEnvironmentId: () => "host",
 }));
 vi.mock("../../../studio/machineNickname", () => ({
@@ -1321,4 +1322,35 @@ describe("a row's own menu and pin", () => {
       ]);
     });
   });
+});
+
+it("reads each attention root a few times per render, not once for every thread listed", () => {
+  const threads = Array.from({ length: 120 }, (_, index) => thread(`t${index}`, `Thread ${index}`));
+  const attention = aggregateProjectAttention({
+    members: [
+      {
+        environmentId: "host",
+        projectId: "aide",
+        coordinatorThreadId: "coordinator",
+        freshness: "live",
+        includeUserRoots: true,
+      },
+    ],
+    roots: threads,
+    threads,
+  } as never);
+  let reads = 0;
+  const roots = attention.roots.map((entry) =>
+    Object.defineProperty({ ...entry }, "thread", {
+      enumerable: true,
+      get: () => {
+        reads++;
+        return entry.thread;
+      },
+    }),
+  );
+  expect(roots).toHaveLength(threads.length);
+  render(false, threads, false, { attention: { ...attention, roots } });
+  expect(container.querySelectorAll("[data-thread-id]").length).toBeGreaterThan(0);
+  expect(reads).toBeLessThanOrEqual(roots.length * 10);
 });
