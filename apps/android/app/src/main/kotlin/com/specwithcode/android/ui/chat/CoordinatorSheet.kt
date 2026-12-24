@@ -249,6 +249,11 @@ internal fun CoordinatorSheet(
     // Swiping the sheet away is refused while an edit is staged or saving.
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != androidx.compose.material3.SheetValue.Hidden || !(viewModel.coordinatorEdit.value.dirty || ui.savingModel) })
     var pickingModel by rememberSaveable { mutableStateOf(false) }
+    // A save that goes through closes the sheet, also one that ends after a rotation.
+    val savesAtOpen = rememberSaveable(viewModel) { viewModel.coordinatorSaves.value }
+    val saves by viewModel.coordinatorSaves.collectAsStateWithLifecycle()
+    val dismiss by androidx.compose.runtime.rememberUpdatedState(onDismiss)
+    LaunchedEffect(saves) { if (saves > savesAtOpen) dismiss() }
     LaunchedEffect(viewModel, editable) {
         if (editable && viewModel.coordinatorEdit.value.draft == null) viewModel.loadCoordinator()
     }
@@ -282,7 +287,7 @@ internal fun CoordinatorSheet(
                 when {
                     saving -> CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = "Saving" }, strokeWidth = 2.dp)
                     dirty -> TextButton(
-                        onClick = { viewModel.saveCoordinator(onSaved = onDismiss) },
+                        onClick = viewModel::saveCoordinator,
                         enabled = edit.canSave(editable, saving),
                         modifier = Modifier.testTag("coordinator.save"),
                     ) { Text("Save") }

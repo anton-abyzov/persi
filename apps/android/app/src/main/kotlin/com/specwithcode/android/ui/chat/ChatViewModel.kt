@@ -776,11 +776,20 @@ class ChatViewModel(
     /** Stages one of the coordinator model's options. */
     fun setCoordinatorOption(id: String, value: ModelOption.Value) = mutableCoordinatorEdit.update { edit -> edit.copy(draft = edit.draft?.setCoordinatorOption(id, value)) }
 
+    private val mutableCoordinatorSaves = MutableStateFlow(0)
+
+    /**
+     * How many coordinator saves went through. The sheet closes when it moves past the count it
+     * opened with, so a save that ends after a rotation closes the sheet on screen then, not a
+     * sheet of the screen that is gone.
+     */
+    val coordinatorSaves: StateFlow<Int> = mutableCoordinatorSaves
+
     /**
      * Saves the staged model and options against the revision read. A project changed elsewhere
-     * meanwhile asks for a reload that keeps the edit. [onSaved] closes the sheet.
+     * meanwhile asks for a reload that keeps the edit. Success counts in [coordinatorSaves].
      */
-    fun saveCoordinator(onSaved: () -> Unit) {
+    fun saveCoordinator() {
         val project = coordinatorProject ?: return
         val edit = mutableCoordinatorEdit.value
         val draft = edit.draft ?: return
@@ -792,7 +801,7 @@ class ChatViewModel(
                 val name = draft.selectedChoice?.name ?: draft.pickedCoordinatorSelection?.model
                 session.update { it.copy(coordinatorModel = name) }
                 mutableCoordinatorEdit.value = CoordinatorEdit()
-                onSaved()
+                mutableCoordinatorSaves.update { it + 1 }
             } catch (conflict: SyncError.ProjectConflict) {
                 mutableCoordinatorEdit.update { it.copy(needsReload = true, problem = CoordinatorButtonLabel.CONFLICT) }
             } catch (error: Exception) {

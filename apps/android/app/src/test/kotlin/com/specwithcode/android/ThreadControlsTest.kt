@@ -274,10 +274,11 @@ class ThreadControlsTest {
         vm.pickCoordinatorModel(other)
         assertTrue(vm.coordinatorEdit.value.dirty, "A pick waits for Save")
         assertEquals(settings.selectedCoordinator, model.engine.loadProjectSettings(project).savedCoordinator, "Nothing is saved before Save")
-        var closed = false
-        vm.saveCoordinator { closed = true }
+        val savesBefore = vm.coordinatorSaves.value
+        vm.saveCoordinator()
         advanceUntilIdle()
-        assertTrue(closed)
+        // The sheet closes on the count moving on, whichever screen shows it by then.
+        assertEquals(savesBefore + 1, vm.coordinatorSaves.value)
         assertEquals(other, model.engine.loadProjectSettings(project).savedCoordinator)
         assertEquals(other.name, vm.ui.value.chat.coordinatorModel)
     }
