@@ -97,9 +97,13 @@ class ComposerInputTest {
         assertEquals(listOf("a"), vm.ui.value.photos.map { it.id })
         assertEquals(1, vm.ui.value.preparingPhotos)
         assertFalse(vm.ui.value.canSend)
+        // A photo still being prepared holds a linked Persi's chat on the seat it shows.
+        assertEquals(1, vm.ui.value.seatHold.photoBatches)
+        assertTrue(vm.ui.value.seatHold.holds)
         gate.complete(Unit)
         advanceUntilIdle()
         assertEquals(listOf("a", "b"), vm.ui.value.photos.map { it.id })
+        assertEquals(0, vm.ui.value.seatHold.photoBatches)
         assertEquals(listOf(1, 2), indexes)
         assertTrue(vm.ui.value.canSend, "Photos alone can be sent")
         vm.removePhoto("a")

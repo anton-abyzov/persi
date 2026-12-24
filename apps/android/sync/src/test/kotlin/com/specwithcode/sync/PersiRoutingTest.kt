@@ -34,8 +34,13 @@ class PersiRoutingTest {
         var toast: String? = null
         val drafts = mutableMapOf<ChatTarget, String>()
         var sendsInFlight = 0
+        var photoBatches = 0
 
-        fun holds(seat: ProjectRef) = PersiRouting.SeatHold(draft = drafts[ChatTarget.Aide(seat)], sendsInFlight = if (seat == bravo) sendsInFlight else 0).holds
+        fun holds(seat: ProjectRef) = PersiRouting.SeatHold(
+            draft = drafts[ChatTarget.Aide(seat)],
+            sendsInFlight = if (seat == bravo) sendsInFlight else 0,
+            photoBatches = if (seat == bravo) photoBatches else 0,
+        ).holds
 
         fun publish(seats: List<ProjectRef>, offline: Set<ProjectRef> = emptySet(), awaiting: Set<ProjectRef> = emptySet()): ProjectSummary {
             val machines = seats.map { ref ->
@@ -120,6 +125,22 @@ class PersiRoutingTest {
         assertFalse(PersiRouting.aideReturnIsHeld(phone.root, phone.chosen, phone.state, phone::holds))
         phone.settle()
         assertEquals(ChatTarget.Aide(alpha), phone.root)
+    }
+
+    @Test fun picturesBeingReadHoldTheReturn() {
+        val seats = listOf(alpha, bravo, zulu)
+        val phone = chosen(seats)
+        phone.publish(seats, offline = setOf(alpha))
+        // Photos still being prepared on the stand-in: no draft, no attachment yet.
+        phone.photoBatches = 1
+        phone.publish(seats)
+        assertEquals(ChatTarget.Aide(bravo), phone.root)
+        assertTrue(PersiRouting.aideReturnIsHeld(phone.root, phone.chosen, phone.state, phone::holds))
+        phone.toast = null
+        phone.photoBatches = 0
+        phone.settle()
+        assertEquals(ChatTarget.Aide(alpha), phone.root)
+        assertEquals(PersiRouting.backOnToast("Alpha"), phone.toast)
     }
 
     @Test fun aDeadStandInWaitsForTheChoicesAttempt() {
