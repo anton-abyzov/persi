@@ -102,6 +102,20 @@ const ALLOWED: ReadonlyArray<{ readonly file: string; readonly text: string }> =
   { file: "apps/desktop/src/preview/BrowserImport/Sources.ts", text: '"lock"' },
   // Remote control's "Lock screen" action, a name on the wire, never drawn as an icon.
   { file: "apps/web/src/components/screenShare/screenViewer.logic.ts", text: '"lock"' },
+  // Remote desktop on Linux (2018): the screen in front, a grant, a message or a key shortcut, never drawn as icons.
+  { file: "apps/web/src/components/screenShare/ScreenShareSettings.tsx", text: '"unlock"' },
+  { file: "apps/web/src/components/screenShare/screenViewerPlatform.logic.ts", text: '"lock"' },
+  { file: "apps/desktop/src/screenShare/linux/brokerControl.ts", text: '"unlock"' },
+  { file: "apps/desktop/src/screenShare/linux/brokerControl.ts", text: '"lock_state"' },
+  { file: "apps/desktop/src/screenShare/linux/brokerMessages.ts", text: '"lock"' },
+  { file: "apps/desktop/src/screenShare/linux/brokerMessages.ts", text: '"unlock"' },
+  { file: "apps/desktop/src/screenShare/linux/brokerQuestions.ts", text: '"unlock"' },
+  { file: "apps/desktop/src/screenShare/linux/brokerScreen.ts", text: '"lock"' },
+  { file: "apps/desktop/src/screenShare/linux/desktopPrograms.ts", text: '"lock"' },
+  { file: "apps/desktop/src/screenShare/screenShareConsent.logic.ts", text: '"unlock"' },
+  { file: "apps/desktop/src/screenShare/screenShareSession.deps.ts", text: '"lock"' },
+  { file: "apps/desktop/src/screenShare/screenShareSession.deps.ts", text: '"unlock"' },
+  { file: "apps/desktop/src/screenShare/screenShareSession.logic.ts", text: '"lock"' },
   // The update check's reason after an Electron "unlock-screen" event.
   { file: "apps/desktop/src/app/DesktopApp.ts", text: '"unlock"' },
   // Saved project icon names, drawn as a lightbulb, a CPU and a shield.
@@ -114,7 +128,7 @@ const ALLOWED: ReadonlyArray<{ readonly file: string; readonly text: string }> =
 ];
 
 const isTestFile = (file: string) =>
-  /\.test\.[cm]?[jt]sx?$/.test(file) || /\/(?:Tests|UITests|__tests__)\//.test(file);
+  /\.test(?:kit)?\.[cm]?[jt]sx?$/.test(file) || /\/(?:Tests|UITests|__tests__)\//.test(file);
 
 function walk(directory: string, files: string[]): string[] {
   if (!NodeFS.existsSync(directory)) return files;
