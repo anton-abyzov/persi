@@ -5,11 +5,15 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
+import { ScreenShareHost, type HostSocket } from "../screenShare/ScreenShareHost.ts";
 import { resolveDesktopServiceBearer } from "./desktopServiceCredential.ts";
 import {
   bearerRejected,
   DesktopServiceBearerRenewal,
   renewalDue,
+  requestDesktopServiceTicket,
+  startBearerRenewal,
 } from "./desktopServiceBearerRenewal.ts";
 
 const day = 86_400_000;
@@ -88,4 +92,99 @@ it("only replaces a stored bearer on an authoritative credential rejection", () 
   expect(bearerRejected({ ...invalid, refusal: "device_not_approved" })).toBe(false);
   expect(bearerRejected({ ...invalid, reason: "device_reapproval_required" })).toBe(false);
   expect(bearerRejected("unavailable")).toBe(false);
+});
+
+it("renews an idle bearer on the first timer tick inside the seven-day window", async () => {
+  const cache = new DesktopServiceBearerRenewal();
+  let minted = 0;
+  cache.remember("initial", 6 * day, 0);
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* startBearerRenewal(Effect.void, (now) =>
+        Effect.sync(() => {
+          if (!cache.due(now)) return;
+          expect(cache.lookup(now).kind).toBe("resolve");
+          minted++;
+          cache.remember("replacement", now + 30 * day, now);
+        }),
+      );
+      yield* TestClock.adjust("5 minutes");
+      expect(minted).toBe(1);
+      yield* TestClock.adjust("5 minutes");
+      expect(minted).toBe(1);
+      expect(cache.lookup(600_000)).toEqual({ kind: "cached", token: "replacement" });
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+});
+
+it("reattaches the host after a rejected ticket without a restart", async () => {
+  const cache = new DesktopServiceBearerRenewal();
+  cache.remember("first", 30 * day, 0);
+  const sent: string[] = [];
+  const retries: Array<() => void> = [];
+  const socket: HostSocket = {
+    send: () => {},
+    close: () => {},
+    onMessage: null,
+    onOpen: null,
+    onClose: null,
+  };
+  const host = new ScreenShareHost({
+    target: async () => {
+      const found = cache.lookup(1);
+      const token = found.kind === "cached" ? found.token : "second";
+      if (found.kind === "resolve") cache.remember(token, 30 * day, 1);
+      const ticket = await requestDesktopServiceTicket(
+        new URL("http://service.test"),
+        token,
+        async (_url, options) => {
+          sent.push(new Headers(options.headers).get("authorization")!);
+          return sent.length === 1
+            ? new Response(null, { status: 401 })
+            : Response.json({ ticket: "ok" });
+        },
+      );
+      if (!ticket) {
+        cache.reject(token);
+        return null;
+      }
+      return { url: "ws://service.test/?wsTicket=" + ticket, proof: "proof" };
+    },
+    proof: async () => "proof",
+    open: () => socket,
+    after: (_delay, run) => {
+      retries.push(run);
+      return () => {};
+    },
+    sessions: {
+      status: () => ({ enabled: true, supported: true, busy: false }),
+      opened: () => {},
+      received: () => {},
+      closed: () => {},
+      disconnected: () => {},
+    },
+    onLink: () => {},
+  });
+  const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+  host.start();
+  await turn();
+  expect(retries).toHaveLength(1);
+  retries.shift()!();
+  await turn();
+  socket.onOpen?.();
+  socket.onMessage?.(JSON.stringify({ t: "attached" }));
+  expect(host.state).toBe("attached");
+  expect(sent).toEqual(["Bearer first", "Bearer second"]);
+  host.stop();
+});
+
+it("does not refresh a ticket blocked by a device approval hold", async () => {
+  await expect(
+    requestDesktopServiceTicket(new URL("http://service.test"), "test", async () =>
+      Response.json(
+        { code: "auth_invalid", reason: "invalid_credential", refusal: "device_not_approved" },
+        { status: 401 },
+      ),
+    ),
+  ).rejects.toThrow("ticket 401");
 });
