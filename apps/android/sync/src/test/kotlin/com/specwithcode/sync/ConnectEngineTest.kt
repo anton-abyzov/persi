@@ -497,6 +497,26 @@ class ConnectEngineTest {
         Unit
     }
 
+    /**
+     * A machine list the relay did not give is asked for again at the next return to the front,
+     * as on the iPhone, where `lastRefresh` is set only once `environments()` answered.
+     */
+    @Test
+    fun aFailedMachineListIsAskedForAgainOnTheNextReturn() = runBlocking {
+        environments = { json("""{"code":"internal"}""", 500) }
+        val (live, _) = start()
+        fun lists() = requests.count { it.first == "GET /v1/environments" }
+        eventually { lists().takeIf { it >= 1 } }
+        for (wanted in 2..3) withTimeout(10_000) {
+            while (lists() < wanted) {
+                live.setActive(false)
+                live.setActive(true)
+                delay(100)
+            }
+        }
+        Unit
+    }
+
     /** A session that ended while the app was away is noticed as soon as it is back in front, not five minutes later. */
     @Test
     fun aDroppedSessionIsNoticedWhenTheAppComesBack() = runBlocking {

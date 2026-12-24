@@ -370,15 +370,24 @@ class LiveEngine(
             runCatching { loadFleetCache() }.onFailure { syncLog.log(Level.WARNING, "Could not read the fleet cache: ${it.message}") }
             // Counted before anything suspends: a [setActive] running while this start reads the
             // device key must not see a refresh that is long overdue and start a second one.
-            if (connect != null) lastConnectRefresh = System.currentTimeMillis()
+            val startedListing = System.currentTimeMillis()
+            if (connect != null) lastConnectRefresh = startedListing
             started = true
             publish()
             if (connect != null) {
                 thisPhoneShortId = loadThisPhoneShortId()
                 publish()
             }
-            if (connect != null) refreshConnect()
+            if (connect != null) listConnect(startedListing, 0L)
         }
+    }
+
+    /**
+     * Lists the Connect computers counted at [stamp]. A list the relay did not give is not counted,
+     * so the next return to the front asks again, as on the iPhone; a later count is left alone.
+     */
+    private suspend fun listConnect(stamp: Long, previous: Long) {
+        if (!refreshConnect() && lastConnectRefresh == stamp) lastConnectRefresh = previous
     }
 
     override fun setActive(active: Boolean) {
@@ -410,8 +419,9 @@ class LiveEngine(
             // Connect account after a minute, and notices at once a session that ended meanwhile.
             val now = System.currentTimeMillis()
             if (active && started && connect != null && connectForegroundRefreshDue(lastConnectRefresh, now)) {
+                val previous = lastConnectRefresh
                 lastConnectRefresh = now
-                refreshConnect()
+                listConnect(now, previous)
             }
         }
     }

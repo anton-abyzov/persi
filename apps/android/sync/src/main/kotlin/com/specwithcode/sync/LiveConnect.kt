@@ -159,16 +159,18 @@ suspend fun LiveEngine.connectSignOut() {
 
 /**
  * Lists the account's machines and adopts each one: the registry keeps its Connect route, and a
- * new machine gets a connection. Signed out, it does nothing.
+ * new machine gets a connection. Signed out, it does nothing. Returns false when the relay did
+ * not list the machines, so the next return to the front asks again (the iPhone sets
+ * `lastRefresh` only once `environments()` answered).
  */
-suspend fun LiveEngine.refreshConnect(throwing: Boolean = false) {
-    val runtime = connect ?: return
-    if (runtime.push.signingOut) return
+suspend fun LiveEngine.refreshConnect(throwing: Boolean = false): Boolean {
+    val runtime = connect ?: return true
+    if (runtime.push.signingOut) return true
     runtime.refreshSignedIn()
     if (!runtime.isSignedIn()) {
         connectFinishEndedSession()
         withContext(engineDispatcher) { publish() }
-        return
+        return true
     }
     runtime.session.flags.wasSignedIn = true
     val generation = runtime.push.generation
@@ -185,12 +187,12 @@ suspend fun LiveEngine.refreshConnect(throwing: Boolean = false) {
         if (isSessionRefused(e)) connectSessionRejected()
         if (!runtime.isSignedIn()) connectFinishEndedSession()
         if (throwing) throw SyncError.wrap(e)
-        return
+        return false
     }
     runtime.session.setNotice(null)
     // A sign-out or account deletion since the list was asked for: its machines stay gone.
     runtime.push.applyLock.withLock {
-        if (generation != runtime.push.generation || runtime.push.signingOut || !runtime.account.isSignedIn()) return
+        if (generation != runtime.push.generation || runtime.push.signingOut || !runtime.account.isSignedIn()) return true
         applyConnectEnvironments(environments)
     }
     // A sign-in after a sign-out has a new proof key, so a new short ID.
@@ -203,6 +205,7 @@ suspend fun LiveEngine.refreshConnect(throwing: Boolean = false) {
     connectRegisterThisPhone()
     // Offline rows say when the relay last checked; a computer it sees online connects now.
     refreshConnectStatuses(environments.map { it.environmentId })
+    return true
 }
 
 /**
