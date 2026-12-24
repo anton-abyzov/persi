@@ -1,6 +1,7 @@
 package com.specwithcode.android.ui.voice
 
 import android.Manifest
+import androidx.compose.animation.core.animateFloat
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -130,14 +131,55 @@ fun PersiTalkButton(tag: String, modifier: Modifier = Modifier) {
             }
             .testTag(tag),
     ) {
-        Icon(
-            if (ui.isRunning) TalkIcons.Waveform else TalkIcons.Mic,
-            contentDescription = null,
-            tint = if (ui.isRunning) Weave.colors.iris else Weave.colors.muted,
-            modifier = Modifier.size(20.dp),
-        )
+        if (ui.isRunning) {
+            ListeningWaveform(Weave.colors.iris, animating = ui.animatesWaveform, modifier = Modifier.size(20.dp))
+        } else {
+            Icon(TalkIcons.Mic, contentDescription = null, tint = Weave.colors.muted, modifier = Modifier.size(20.dp))
+        }
     }
 }
+
+/**
+ * The waveform glyph. While [animating] its bars light one after another, as the iPhone's
+ * `.symbolEffect(.variableColor.iterative)`; still with animations off, as Reduce Motion keeps it.
+ * Drawn bar by bar through the colour's alpha, so no layer is composited offscreen.
+ */
+@Composable
+internal fun ListeningWaveform(color: androidx.compose.ui.graphics.Color, animating: Boolean, modifier: Modifier = Modifier) {
+    val still = com.specwithcode.android.ui.chat.animationsOff()
+    val lit = if (animating && !still) {
+        val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "waveform")
+        val step by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = WAVEFORM_BARS.size.toFloat(),
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                androidx.compose.animation.core.tween(WAVEFORM_BARS.size * 180, easing = androidx.compose.animation.core.LinearEasing),
+            ),
+            label = "waveformStep",
+        )
+        step.toInt().coerceAtMost(WAVEFORM_BARS.size - 1)
+    } else null
+    androidx.compose.foundation.Canvas(modifier) {
+        val unit = size.minDimension / 24f
+        WAVEFORM_BARS.forEachIndexed { index, (x, top, bottom) ->
+            val alpha = if (lit == null || index == lit) 1f else 0.35f
+            drawRect(
+                color = color.copy(alpha = color.alpha * alpha),
+                topLeft = androidx.compose.ui.geometry.Offset(x * unit, top * unit),
+                size = androidx.compose.ui.geometry.Size(2f * unit, (bottom - top) * unit),
+            )
+        }
+    }
+}
+
+/** The bars of [TalkIcons.Waveform] on its 24-unit grid: left edge, top, bottom. */
+private val WAVEFORM_BARS = listOf(
+    Triple(3f, 10f, 14f),
+    Triple(7f, 6f, 18f),
+    Triple(11f, 2f, 22f),
+    Triple(15f, 6f, 18f),
+    Triple(19f, 10f, 14f),
+)
 
 /**
  * Persi's voice, one tap from Talk (1886 AC-13): shown with GPT-Live chosen and voices listed. It

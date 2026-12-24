@@ -334,4 +334,11 @@ class TalkTest {
         assertEquals(2, stops, "a screen that went away is not asked")
         settle()
     }
+
+    /** As the iPhone's drawer Talk button: the waveform animates only while Persi listens. */
+    @Test fun theWaveformAnimatesOnlyWhileListening() {
+        assertTrue(TalkUi(isRunning = true, phase = VoicePhase.Listening).animatesWaveform)
+        assertFalse(TalkUi(isRunning = true, phase = VoicePhase.Thinking).animatesWaveform)
+        assertFalse(TalkUi(isRunning = false, phase = VoicePhase.Listening).animatesWaveform)
+    }
 }

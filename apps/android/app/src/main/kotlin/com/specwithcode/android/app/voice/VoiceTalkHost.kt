@@ -63,6 +63,9 @@ data class TalkUi(
 ) {
     /** The Talk button's state description: the phase while a turn runs. */
     val phaseLabel: String get() = if (isRunning) phase.label else ""
+
+    /** The waveform's bars light in turn while Persi listens, as the iPhone's `variableColor.iterative`. */
+    val animatesWaveform: Boolean get() = isRunning && phase == VoicePhase.Listening
 }
 
 /** What the Voice card in Settings shows (1690 AC-08), in the iPhone's order. */
