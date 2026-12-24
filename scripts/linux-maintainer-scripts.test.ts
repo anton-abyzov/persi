@@ -9,6 +9,8 @@ import * as NodeURL from "node:url";
 import { HostProcessPlatform } from "@specweave-studio/shared/hostProcess";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { LINUX_SCREEN_SYSTEM_FILES } from "./build-desktop-artifact.ts";
+
 const RESOURCES = NodeURL.fileURLToPath(
   new URL("../apps/desktop/resources/linux/", import.meta.url),
 );
@@ -37,6 +39,32 @@ describe("the .deb's maintainer scripts", () => {
       expect(own.slice(upstream.length)).not.toMatch(/\$\{[a-zA-Z]+\}/);
     },
   );
+});
+
+describe("the names the package and the native broker share (2018)", () => {
+  const root = new URL("../", import.meta.url);
+  const file = (path: string) => NodeFS.readFileSync(new URL(path, root), "utf8");
+
+  it("are the same in the broker, the scripts and the unit", () => {
+    const unit = /pub const UNIT: &str = "([^"]+)"/.exec(
+      file("native/linux-screen-broker/src/linux/systemd.rs"),
+    )?.[1];
+    expect(unit).toBeDefined();
+    expect(LINUX_SCREEN_SYSTEM_FILES.map(([, to]) => to)).toContain(
+      `/usr/lib/systemd/system/${unit}`,
+    );
+    expect(read("before-remove.sh")).toContain(`UNIT=${unit}\n`);
+    for (const name of ["after-install.tpl", "after-remove.tpl"])
+      expect(read(name)).toContain(unit);
+    const service = read(`screen/${unit}`);
+    expect(service).toContain(
+      '/usr/lib/specwithcode/persi-screen-broker run "@APP_DIR@/@APP_EXECUTABLE@" "/usr/lib/specwithcode/screen-host.cjs"',
+    );
+  });
+
+  it("are files of the repository", () => {
+    for (const [name] of LINUX_SCREEN_SYSTEM_FILES) expect(read(`screen/${name}`)).not.toBe("");
+  });
 });
 
 // The scripts run with every absolute path moved into a temporary root and with a PATH that holds
