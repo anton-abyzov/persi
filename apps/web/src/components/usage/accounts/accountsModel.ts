@@ -502,8 +502,59 @@ function resolveIdentities(signIns: readonly SignIn[]) {
   return { identify, named };
 }
 
+/** "ChatGPT Pro Subscription" and "Pro 5x" name one plan; "Max" and "Team" are two. */
+const PLAN_NOISE = new Set(["claude", "chatgpt", "codex", "subscription", "plan", "account"]);
+const planWords = (plan: string) =>
+  new Set(
+    plan
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((word) => word !== "" && !PLAN_NOISE.has(word)),
+  );
+const oneInOther = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
+  [...a].every((word) => b.has(word)) || [...b].every((word) => a.has(word));
+
 /** Groups an account's sign-ins by subscription, so two quotas are never read as one. */
 function splitSubscriptions(signIns: readonly SignIn[], now: number) {
+  type Group = readonly SignIn[];
+  const weeklyResets = (group: Group) =>
+    group.flatMap((signIn) =>
+      (signIn.limits?.windows ?? []).flatMap((window) => {
+        const at = window.kind === "weekly" ? timeOf(window.resetsAt) : null;
+        return at !== null && at > now
+          ? [{ id: window.id, at, used: (window.usedPercent ?? 0) > 0 }]
+          : [];
+      }),
+    );
+  const close = (a: { readonly at: number }, b: { readonly at: number }) =>
+    Math.abs(a.at - b.at) <= SAME_RESET_MS;
+  const sameReset = (a: Group, b: Group) =>
+    weeklyResets(a).some((x) => weeklyResets(b).some((y) => x.id === y.id && close(x, y)));
+  // An unused limit can report a reset that moves with the clock, so it proves nothing.
+  const otherReset = (a: Group, b: Group) =>
+    !sameReset(a, b) &&
+    weeklyResets(a).some((x) => weeklyResets(b).some((y) => x.id === y.id && x.used && y.used));
+  // A Codex pool is the workspace itself, so two of them are never one subscription.
+  const poolsOf = (group: Group) =>
+    new Set(group.flatMap((signIn) => signIn.limits?.quotaPoolId ?? []));
+  const otherPool = (a: Group, b: Group) => {
+    const [left, right] = [poolsOf(a), poolsOf(b)];
+    return left.size > 0 && right.size > 0 && ![...left].some((pool) => right.has(pool));
+  };
+  // A machine out of reach with no reading may only remember an earlier plan.
+  const plansOf = (group: Group) =>
+    group.flatMap((signIn) => {
+      const known = signIn.status === "in" || (signIn.limits?.windows.length ?? 0) > 0;
+      const words = planWords((known && signIn.plan) || "");
+      return words.size > 0 ? [words] : [];
+    });
+  const samePlan = (a: Group, b: Group) =>
+    plansOf(a).some((x) => plansOf(b).some((y) => oneInOther(x, y)));
+  const otherPlan = (a: Group, b: Group) =>
+    plansOf(a).length > 0 && plansOf(b).length > 0 && !samePlan(a, b);
+  const otherSubscription = (a: Group, b: Group) => otherPool(a, b) || otherPlan(a, b);
+  const apartFrom = (a: Group, b: Group) => otherSubscription(a, b) || otherReset(a, b);
+
   const byKey = new Map<string, SignIn[]>();
   const unkeyed: SignIn[] = [];
   for (const signIn of signIns) {
@@ -512,48 +563,48 @@ function splitSubscriptions(signIns: readonly SignIn[], now: number) {
     else byKey.set(key, [...(byKey.get(key) ?? []), signIn]);
   }
   // Two versions of a CLI can describe one subscription differently. A weekly limit
-  // that turns over at the same moment is the same limit.
-  const weeklyResets = (group: readonly SignIn[]) =>
-    group.flatMap((signIn) =>
-      (signIn.limits?.windows ?? []).flatMap((window) => {
-        const at = window.kind === "weekly" ? timeOf(window.resetsAt) : null;
-        return at !== null && at > now ? [{ id: window.id, at }] : [];
-      }),
-    );
-  const sameReset = (a: readonly SignIn[], b: readonly SignIn[]) => {
-    const resets = weeklyResets(b);
-    return weeklyResets(a).some((seen) =>
-      resets.some((reset) => reset.id === seen.id && Math.abs(reset.at - seen.at) <= SAME_RESET_MS),
-    );
-  };
-  // A Codex pool is the workspace itself, so two of them are never one subscription.
-  const poolsOf = (group: readonly SignIn[]) =>
-    new Set(group.flatMap((signIn) => signIn.limits?.quotaPoolId ?? []));
-  const otherPool = (a: readonly SignIn[], b: readonly SignIn[]) => {
-    const [left, right] = [poolsOf(a), poolsOf(b)];
-    return left.size > 0 && right.size > 0 && ![...left].some((pool) => right.has(pool));
-  };
-  const groups: SignIn[][] = [];
+  // that turns over at the same moment is the same limit, unless the plans differ.
+  const keyed: SignIn[][] = [];
   for (const candidate of byKey.values()) {
-    const same = groups.find(
-      (group) => !otherPool(group, candidate) && sameReset(group, candidate),
+    const same = keyed.find(
+      (group) => !otherSubscription(group, candidate) && sameReset(group, candidate),
     );
     if (same) same.push(...candidate);
-    else groups.push([...candidate]);
+    else keyed.push([...candidate]);
   }
-  if (groups.length === 0) return { groups: [unkeyed], subscriptions: 1 };
-  if (groups.length === 1) return { groups: [[...groups[0]!, ...unkeyed]], subscriptions: 1 };
-  // One that turns over with exactly one of them read that one. Which subscription the
-  // others read is not known, so they stay apart and uncounted.
-  const apart: SignIn[] = [];
-  const joined = unkeyed.map((signIn) => {
-    const matches = groups.filter((group) => sameReset(group, [signIn]));
-    return { signIn, group: matches.length === 1 ? matches[0]! : apart };
-  });
-  for (const { signIn, group } of joined) group.push(signIn);
+  // Usage hubs and failed reads carry no key. Each joins the one subscription it fits;
+  // one that fits none is shown apart, and one that fits several is not guessed.
+  const others: SignIn[][] = [];
+  const unsure: SignIn[] = [];
+  const readFirst = unkeyed.toSorted(
+    (a, b) =>
+      weeklyResets([b]).length - weeklyResets([a]).length ||
+      plansOf([b]).length - plansOf([a]).length,
+  );
+  for (const signIn of readFirst) {
+    const one = [signIn];
+    const fits = [...keyed, ...others].filter((group) => !apartFrom(group, one));
+    const exact = fits.filter((group) => sameReset(group, one));
+    const planned = fits.filter((group) => samePlan(group, one));
+    const home =
+      exact.length === 1
+        ? exact[0]
+        : planned.length === 1
+          ? planned[0]
+          : fits.length === 1 && keyed.length + others.length === 1
+            ? fits[0]
+            : undefined;
+    if (home) home.push(signIn);
+    else if (fits.length === 0) others.push(one);
+    else unsure.push(signIn);
+  }
+  // A reset alone does not prove a second subscription: a limit can be reset early.
+  const counted: SignIn[][] = [...keyed];
+  for (const group of others)
+    if (counted.every((seen) => otherSubscription(seen, group))) counted.push(group);
   return {
-    groups: apart.length > 0 ? [...groups, apart] : groups,
-    subscriptions: groups.length,
+    groups: [...keyed, ...others, ...(unsure.length > 0 ? [unsure] : [])],
+    subscriptions: Math.max(1, counted.length),
   };
 }
 
@@ -891,6 +942,7 @@ export function buildAccountsOverview(input: {
     if (kind === "unnamed") attention.push("notNamed");
     const plans = unique([
       ...limits.map((entry) => entry.row.plan),
+      ...missing.map((entry) => entry.plan),
       // A plan only an unread sign-in names still shows, unless a reading already names one.
       ...(limits.some((entry) => entry.row.plan) ? [] : draft.signIns.map((signIn) => signIn.plan)),
     ]).flatMap((plan) => maskedAccountText(plan) ?? []);

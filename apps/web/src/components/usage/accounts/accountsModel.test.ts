@@ -560,6 +560,103 @@ describe("what the reports and snapshots leave open", () => {
   });
 });
 
+describe("two plans at one address", () => {
+  const hubOf = (...accounts: readonly (readonly [string, object])[]) =>
+    [
+      {
+        id: "cliproxy-hub",
+        label: "Hub",
+        accounts: accounts.map(([plan, usageLimits], index) => ({
+          id: `h${index}`,
+          driver: "codex",
+          email: A,
+          plan,
+          usageLimits,
+        })),
+      },
+    ] as unknown as AccountMachineSource["usageLimitSources"];
+  const codex = (label: string, usageLimits: object) =>
+    provider("codex", { email: A, label }, { usageLimits });
+  const pool = { quotaPoolId: digest("codex", "a") };
+  const only = (machines: readonly Machine[]) => overviewOf(machines).providers[0]!.rows[0]!;
+  const left = (row: ReturnType<typeof only>) =>
+    row.limits.map((entry) => entry.row.windows[0]!.leftPercent);
+
+  it("keeps a spent plan beside another plan that a hub reads without a key", () => {
+    const row = only([
+      {
+        name: "one",
+        providers: [codex("ChatGPT Plus Subscription", reading(100, 10, pool, 20))],
+        hubs: hubOf(["Team", reading(10, 1, {}, 90)]),
+      },
+    ]);
+    expect(row).toMatchObject({ subscriptions: 2, attention: ["atLimit"] });
+    expect(left(row)).toEqual([0, 90]);
+    const hubOnly = only([
+      {
+        name: "one",
+        providers: [],
+        hubs: hubOf(["Plus", reading(100, 10, {}, 20)], ["Team", reading(10, 1, {}, 90)]),
+      },
+    ]);
+    expect(hubOnly.subscriptions).toBe(2);
+    expect(hubOnly.attention).toContain("atLimit");
+  });
+
+  it("still reads one plan once when a hub reads it too", () => {
+    const row = only([
+      {
+        name: "one",
+        providers: [codex("ChatGPT Plus Subscription", reading(40, 10, pool, 20))],
+        hubs: hubOf(["Plus", reading(45, 1, {}, 20)]),
+      },
+    ]);
+    expect(row.subscriptions).toBe(1);
+    expect(left(row)).toEqual([55]);
+  });
+
+  it("names a plan whose first read failed, without a key", () => {
+    const failed = {
+      checkedAt: minutesAgo(5),
+      windows: [],
+      unavailable: { reason: "probeFailed", message: "Could not read limits." },
+    };
+    const signedIn = (label: string, usageLimits: object) =>
+      provider("claudeAgent", { email: A, label }, { usageLimits });
+    const key = { subscriptionKey: digest("claude", "a") };
+    const max = signedIn("Claude Max Subscription", reading(10, 5, key));
+    const row = only([
+      { name: "one", providers: [max] },
+      { name: "two", providers: [signedIn("Claude Team Subscription", failed)] },
+    ]);
+    expect(row).toMatchObject({ subscriptions: 2, attention: ["noReading"] });
+    expect(row.unread).toMatchObject([
+      { plan: "Claude Team Subscription", machines: ["two"], message: "Could not read limits." },
+    ]);
+    // The same plan is covered by the reading the other machine has.
+    const same = only([
+      { name: "one", providers: [max] },
+      { name: "two", providers: [signedIn("Claude Max Subscription", failed)] },
+    ]);
+    expect(same).toMatchObject({ subscriptions: 1, unread: [], attention: [] });
+  });
+
+  it("keeps two plans apart that turn over at the same moment", () => {
+    const signedIn = (label: string, usedPercent: number, fill: string) =>
+      provider(
+        "claudeAgent",
+        { email: A, label },
+        { usageLimits: reading(usedPercent, 5, { subscriptionKey: digest("claude", fill) }) },
+      );
+    const row = only([
+      { name: "one", providers: [signedIn("Claude Max Subscription", 100, "a")] },
+      { name: "two", providers: [signedIn("Claude Team Subscription", 10, "b")] },
+    ]);
+    expect(row).toMatchObject({ subscriptions: 2, attention: ["atLimit"] });
+    expect(left(row)).toEqual([0, 90]);
+  });
+});
+
 describe("doubtful and local sign-ins", () => {
   it("keeps a login that fits two accounts apart on each machine, unless a key settles it", () => {
     const key = { subscriptionKey: digest("copilot", "a") };

@@ -330,8 +330,8 @@ function AccountRow({
         {account.limits.map((limits) => (
           <LimitsBlock key={limits.row.key} limits={limits} account={account} now={now} />
         ))}
-        {account.unread.map((unread) => (
-          <UnreadBlock key={`${unread.plan ?? ""} ${unread.machines.join(" ")}`} unread={unread} />
+        {account.unread.map((unread, index) => (
+          <UnreadBlock key={`${index} ${unread.machines.join(" ")}`} unread={unread} />
         ))}
         {account.noLimits ? (
           <span className="text-muted-foreground [overflow-wrap:anywhere]" data-no-limits>
