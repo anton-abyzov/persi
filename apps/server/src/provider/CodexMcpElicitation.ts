@@ -6,10 +6,15 @@ import type * as EffectCodexSchema from "@specweave-studio/effect-codex-app-serv
 /** The name Persi's MCP server is attached under in every Codex thread. */
 const STUDIO_MCP_SERVER_NAME = "studio-code";
 
+/** Subagent task states that still belong to the parent turn that spawned them. */
+const WORKING_SUBAGENT_STATUSES: ReadonlySet<string> = new Set(["pending", "running", "waiting"]);
+
 /**
  * The active turn that owns an MCP prompt Codex sent without a turn id: the
- * thread's own, else the nearest ancestor's for a native subagent thread,
- * whose prompts are asked on the parent anyway.
+ * thread's own, else the nearest ancestor's for a native subagent thread that
+ * is still working, whose prompts are asked on the parent anyway. A subagent
+ * that is idle or has ended stops the walk, so a later parent turn (perhaps in
+ * another mode) never answers for it.
  */
 export function codexElicitationTurnWithoutTurnId<
   Turn extends {
@@ -20,7 +25,10 @@ export function codexElicitationTurnWithoutTurnId<
 >(
   nativeThreadId: string,
   activeTurns: Iterable<Turn>,
-  subagentThreads: ReadonlyMap<string, { readonly parentContext: NoInfer<Turn> }>,
+  subagentThreads: ReadonlyMap<
+    string,
+    { readonly parentContext: NoInfer<Turn>; readonly task: { readonly status: string } }
+  >,
 ): Turn | undefined {
   const turns = Array.from(activeTurns);
   const seen = new Set<string>();
@@ -30,9 +38,11 @@ export function codexElicitationTurnWithoutTurnId<
     const current: string = threadId;
     const turn = turns.find((each) => each.providerThread.nativeThreadRef?.nativeId === current);
     if (turn !== undefined) return turn;
+    const subagent = subagentThreads.get(current);
     threadId =
-      subagentThreads.get(current)?.parentContext.providerThread.nativeThreadRef?.nativeId ??
-      undefined;
+      subagent !== undefined && WORKING_SUBAGENT_STATUSES.has(subagent.task.status)
+        ? (subagent.parentContext.providerThread.nativeThreadRef?.nativeId ?? undefined)
+        : undefined;
   }
   return undefined;
 }

@@ -447,6 +447,46 @@ describe("Codex access prompts in a Supervised turn", () => {
     }),
   );
 
+  it.effect("answers cancel for a finished subagent's prompt without a turn id", () =>
+    Effect.gen(function* () {
+      const scenario = "access-subagent-ended";
+      const childThreadId = `${scenario}-child-thread`;
+      const activity = (kind: "started" | "completed", completedAtMs: number) =>
+        inbound({
+          method: "item/completed",
+          params: {
+            item: {
+              type: "subAgentActivity",
+              id: `${scenario}-subagent-call`,
+              kind,
+              agentThreadId: childThreadId,
+              agentPath: "/root/browse",
+            },
+            threadId: `${scenario}-thread`,
+            turnId: `${scenario}-turn`,
+            completedAtMs,
+          },
+        });
+      const result = yield* runTurn(
+        transcript({
+          scenario,
+          before: [activity("started", 1782622441000), activity("completed", 1782622442000)],
+          request: {
+            // The subagent has finished; the parent's turn must not answer for it.
+            threadId: childThreadId,
+            turnId: null,
+            serverName: "browser",
+            mode: "form",
+            message: "Allow access to example.com?",
+            requestedSchema: accessForm,
+          },
+          answer: { action: "cancel" },
+        }),
+      );
+      assert.deepEqual(result.statuses, ["completed"]);
+    }),
+  );
+
   it.effect("answers cancel, not decline, when no turn can own the prompt", () =>
     Effect.gen(function* () {
       const result = yield* runTurn(

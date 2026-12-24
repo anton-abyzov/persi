@@ -21,9 +21,10 @@ const turn = (name: string, nativeThreadId: string): Turn => ({
 describe("the turn an MCP prompt without a turn id belongs to", () => {
   const rootTurn = turn("root", "root-thread");
   const childTurn = turn("child", "child-thread");
+  const live = { status: "running" } as const;
   const subagents = new Map([
-    ["child-thread", { parentContext: rootTurn }],
-    ["grandchild-thread", { parentContext: childTurn }],
+    ["child-thread", { parentContext: rootTurn, task: live }],
+    ["grandchild-thread", { parentContext: childTurn, task: live }],
   ]);
 
   it("is the thread's own active turn", () => {
@@ -58,10 +59,40 @@ describe("the turn an MCP prompt without a turn id belongs to", () => {
     );
   });
 
+  it("never reaches a parent's turn from a subagent that is no longer working", () => {
+    // A finished or idle subagent's MCP server can still ask; the parent's
+    // later turn (perhaps in Full access) must not answer for it (2026 review round 2).
+    for (const status of ["idle", "completed", "failed", "cancelled", "interrupted"] as const) {
+      const ended = new Map([["child-thread", { parentContext: rootTurn, task: { status } }]]);
+      NodeAssert.equal(
+        codexElicitationTurnWithoutTurnId("child-thread", [rootTurn], ended),
+        undefined,
+        status,
+      );
+    }
+    for (const status of ["pending", "running", "waiting"] as const) {
+      const working = new Map([["child-thread", { parentContext: rootTurn, task: { status } }]]);
+      NodeAssert.equal(
+        codexElicitationTurnWithoutTurnId("child-thread", [rootTurn], working),
+        rootTurn,
+        status,
+      );
+    }
+    // An ended subagent in the middle of the chain stops the walk too.
+    const midEnded = new Map([
+      ["child-thread", { parentContext: rootTurn, task: { status: "completed" as const } }],
+      ["grandchild-thread", { parentContext: childTurn, task: live }],
+    ]);
+    NodeAssert.equal(
+      codexElicitationTurnWithoutTurnId("grandchild-thread", [rootTurn], midEnded),
+      undefined,
+    );
+  });
+
   it("stops on a subagent map that loops", () => {
     const looped = new Map([
-      ["a-thread", { parentContext: turn("a", "b-thread") }],
-      ["b-thread", { parentContext: turn("b", "a-thread") }],
+      ["a-thread", { parentContext: turn("a", "b-thread"), task: live }],
+      ["b-thread", { parentContext: turn("b", "a-thread"), task: live }],
     ]);
     NodeAssert.equal(
       codexElicitationTurnWithoutTurnId("a-thread", new Array<Turn>(), looped),
