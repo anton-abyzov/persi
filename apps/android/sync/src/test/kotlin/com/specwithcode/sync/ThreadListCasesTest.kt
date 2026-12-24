@@ -132,4 +132,13 @@ class ThreadListCasesTest {
             assertEquals(input.text("group") == "Needs you", row.needsAttention, "$name: needs you")
         }
     }
+
+    @Test fun importedSessionTitlesMatchTheServer() {
+        for (entry in file.getValue("titles").jsonArray.map { it.jsonObject }) {
+            val title = entry.getValue("title").jsonPrimitive.content
+            assertEquals(entry.flag("markup"), ThreadTitle.isHarnessMarkup(title), title)
+        }
+        assertEquals("Imported session", ThreadTitle.shown("  <environment_context>"))
+        assertEquals("New thread", ThreadTitle.shown("  "))
+    }
 }

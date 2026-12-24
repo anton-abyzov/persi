@@ -655,7 +655,7 @@ import { environmentShell } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { createPageScrollController, type PageScrollKey } from "./chat/pageScrollController";
 import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";
-import { startSwitchComposerFocus } from "./chat/switchComposerFocus";
+import { canTakeSwitchComposerFocus, startSwitchComposerFocus } from "./chat/switchComposerFocus";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { fallbackModelState } from "./chat/ModelStateTag";
 import { DraftMachinePicker } from "./chat/DraftMachinePicker";
@@ -8644,14 +8644,17 @@ function useChatViewActions(
   // progress. Never from a dialog, menu, search field or anything else that
   // takes typing, never into a thread that leaves its input alone (review,
   // transcript, behind the viewer overlay), and it ends at the first input
-  // from the person. It writes nothing: the composer places the new thread's
-  // caret itself.
-  const canTakeSwitchFocus = useEffectEvent(
-    () =>
-      !terminalUiState.terminalOpen &&
-      !inViewerOverlay &&
-      !suspendChatInput &&
-      shouldRefocusComposerOnWindowFocus(document.activeElement),
+  // from the person. Never on a phone keyboard, where it would raise it over
+  // the thread opened to read. It writes nothing: the composer places the new
+  // thread's caret itself.
+  const canTakeSwitchFocus = useEffectEvent(() =>
+    canTakeSwitchComposerFocus({
+      isPhoneKeyboard,
+      terminalOpen: terminalUiState.terminalOpen,
+      inViewerOverlay,
+      inputSuspended: suspendChatInput,
+      focusIsFree: shouldRefocusComposerOnWindowFocus(document.activeElement),
+    }),
   );
   const takeSwitchFocus = useEffectEvent(() => composerRef.current?.takeFocus() === true);
   const activeThreadIdForFocus = activeThread?.id;

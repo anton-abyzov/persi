@@ -5,6 +5,27 @@ export const SWITCH_FOCUS_MAX_FRAMES = 15;
 const USER_INPUT_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
 
 /**
+ * Whether opening a thread may put focus in its composer. Never on a phone
+ * keyboard: focus there raises it over the thread the person opened to read.
+ */
+export function canTakeSwitchComposerFocus(input: {
+  readonly isPhoneKeyboard: boolean;
+  readonly terminalOpen: boolean;
+  readonly inViewerOverlay: boolean;
+  readonly inputSuspended: boolean;
+  /** Nothing that takes typing (a field, dialog, menu or terminal) holds focus. */
+  readonly focusIsFree: boolean;
+}): boolean {
+  return (
+    !input.isPhoneKeyboard &&
+    !input.terminalOpen &&
+    !input.inViewerOverlay &&
+    !input.inputSuspended &&
+    input.focusIsFree
+  );
+}
+
+/**
  * Puts focus in the composer when a thread opens: at once, inside the commit
  * that shows the thread, so keys typed right after the click land in it, then
  * once a frame while the editor is not ready yet (Tiptap can replace a late

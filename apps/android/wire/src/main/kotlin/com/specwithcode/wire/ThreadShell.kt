@@ -296,6 +296,30 @@ data class ActiveWork(
     val waitThreadId: String? = null,
     /** `command`, `tool`, `subagent`, `thread` or `task`; absent from older servers, kept open. */
     @Serializable(with = LenientString::class) val kind: String? = null,
+) {
+    /**
+     * The step in plain words: "Running a command". The label is a command line or a prompt,
+     * never shown on a row. Mirrors the shared `activeWorkPhrase`: an older machine's fixed
+     * labels still name their kind, and a kind this build does not know falls back to them.
+     */
+    val phrase: String
+        get() = when (kind?.takeIf { it in activeWorkKinds } ?: activeWorkFixedLabels[label]) {
+            "command" -> "Running a command"
+            "subagent" -> "Waiting on a subagent"
+            "thread" -> "Waiting on another thread"
+            "task" -> "Waiting on a delegated task"
+            else -> "Using a tool"
+        }
+}
+
+private val activeWorkKinds = setOf("command", "tool", "subagent", "thread", "task")
+
+/** The labels older machines sent in place of a kind. */
+private val activeWorkFixedLabels = mapOf(
+    "another thread" to "thread",
+    "a delegated task" to "task",
+    "a subagent" to "subagent",
+    "a tool" to "tool",
 )
 
 /**

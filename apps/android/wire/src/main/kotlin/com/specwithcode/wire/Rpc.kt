@@ -4,6 +4,9 @@ import kotlinx.serialization.Serializable
 
 /** RPC method tags the app calls. Payload and result types are noted on each entry. */
 enum class RpcMethod(val tag: String) {
+    /** `SearchThreadsInput` -> `SearchThreadsResult`: threads whose own messages match, on that machine only. */
+    OrchestrationSearchThreads("orchestration.searchThreads"),
+
     /** `EmptyInput` -> the machine's archived threads. */
     OrchestrationGetArchivedShellSnapshot("orchestration.getArchivedShellSnapshot"),
 
@@ -192,3 +195,51 @@ data class DispatchResult(val sequence: Int)
 /** Result of `projects.ensureScratch`. */
 @Serializable
 data class EnsureScratchResult(val projectId: String)
+
+/**
+ * `orchestration.searchThreads`: finds this machine's threads by the words in their messages.
+ * Build the query with [query] so it keeps the server's bounds.
+ */
+@Serializable
+data class SearchThreadsInput(val query: String, val limit: Int = LIMIT) {
+    companion object {
+        /** Matches asked of each machine. */
+        const val LIMIT = 30
+
+        /** The server's bounds: 2 to 200 characters after trimming; null when too short. */
+        fun query(text: String): String? {
+            val trimmed = text.trim()
+            if (trimmed.length < 2) return null
+            // Never cut a surrogate pair in half.
+            val end = if (trimmed.length > 200 && trimmed[199].isHighSurrogate()) 199 else 200
+            // Cutting can leave trailing space to trim, so the bound is checked again after.
+            return trimmed.take(end).trim().takeIf { it.length >= 2 }
+        }
+    }
+}
+
+/** Result of `orchestration.searchThreads`. A match this build cannot read is dropped, not the whole answer. */
+@Serializable(with = SearchThreadsResultSerializer::class)
+data class SearchThreadsResult(val matches: List<Match> = emptyList()) {
+    @Serializable
+    data class Match(
+        val threadId: String,
+        /** Up to 240 characters around the match. */
+        val snippet: String,
+        @Serializable(with = LenientInstant::class) val messageCreatedAt: java.time.Instant? = null,
+    )
+}
+
+object SearchThreadsResultSerializer : ObjectSerializer<SearchThreadsResult>("SearchThreadsResult") {
+    override fun JsonReader.read() = SearchThreadsResult(
+        try {
+            lossyList("matches", SearchThreadsResult.Match.serializer())
+        } catch (_: IllegalArgumentException) {
+            emptyList()
+        },
+    )
+
+    override fun JsonWriter.write(value: SearchThreadsResult) {
+        put("matches", value.matches)
+    }
+}

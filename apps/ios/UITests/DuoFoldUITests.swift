@@ -60,6 +60,25 @@ final class DuoFoldUITests: SWCUITestCase {
     }
   }
 
+  /// A fold moves the coordinator between the main stack and the column. A
+  /// keyboard the person opened goes with it; one that was down stays down.
+  func testFoldKeepsTheCoordinatorsKeyboardAsThePersonLeftIt() throws {
+    launch(coordinatorBeside: true)
+    try pose("closed")
+    let input = field("Message")
+    waitForHittable(input)
+    for target in ["open", "closed"] {
+      try pose(target)
+      XCTAssertFalse(app.keyboards.firstMatch.exists, "The keyboard came up by itself after \(target)")
+    }
+    tap(input)
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: timeout), "Keyboard did not appear")
+    for target in ["open", "closed"] {
+      try pose(target)
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: timeout), "The keyboard the person opened was lost after \(target)")
+    }
+  }
+
   // MARK: Helpers
 
   /// Asks the host script for a pose and waits until the scene has it.

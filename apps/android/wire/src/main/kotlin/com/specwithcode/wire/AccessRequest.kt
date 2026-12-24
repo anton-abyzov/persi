@@ -34,7 +34,10 @@ object LenientAccessScope : LenientSerializer<AccessRequestScope>(AccessRequestS
 @Serializable
 data class AccessRequestSubject(
     val kind: AccessRequestSubjectKind,
-    /** The grant this subject is recorded under, e.g. `app:activity monitor`. */
+    /**
+     * The grant this subject is recorded under, e.g. `app-bundle:com.apple.activitymonitor`
+     * for an app (keyed by its bundle id) or `device:local/<udid>`.
+     */
     val key: String,
     /** Its name, e.g. "Activity Monitor" or "iPhone 17 Pro". */
     val label: String,
