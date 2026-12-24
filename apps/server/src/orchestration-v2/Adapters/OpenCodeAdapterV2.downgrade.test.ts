@@ -73,7 +73,10 @@ const openLowering = Effect.fn("openLowering")(function* (input: {
   readonly suffix: string;
   readonly sessionRules: PermissionRuleset | undefined;
   readonly turnPolicy: ProviderAdapterV2RuntimePolicy;
-  readonly children?: ReadonlyArray<string>;
+  /** Task children of the old session, by id or with the rules they hold. */
+  readonly children?: ReadonlyArray<
+    string | { readonly id: string; readonly permission: PermissionRuleset }
+  >;
   readonly abortFails?: boolean;
   /** The old session has one user message, so a rewind to thread start forks it. */
   readonly history?: boolean;
@@ -129,7 +132,11 @@ const openLowering = Effect.fn("openLowering")(function* (input: {
       children: async ({ sessionID }: { sessionID: string }) => ({
         data:
           sessionID === OLD_SESSION
-            ? (input.children ?? []).map((id) => ({ id, time: { created: 1, updated: 1 } }))
+            ? (input.children ?? []).map((child) =>
+                typeof child === "string"
+                  ? { id: child, time: { created: 1, updated: 1 } }
+                  : { ...child, time: { created: 1, updated: 1 } },
+              )
             : [],
       }),
       abort: async ({ sessionID }: { sessionID: string }) => {
@@ -570,7 +577,11 @@ describe("OpenCode 1.x session after its thread's mode changes", () => {
         const forkId = rewound.providerThread.nativeThreadRef?.nativeId;
         assert.equal(forkId, "ses_fork_1");
         assert.deepEqual(harness.calls.abort, [OLD_SESSION, "ses_task_child"]);
+        // The old sessions get the turn's rules too: the fork's history holds
+        // the child's task_id, which OpenCode's task tool can resume.
         assert.deepEqual(harness.calls.update, [
+          { sessionID: OLD_SESSION, permission: rulesOf("approval-required") },
+          { sessionID: "ses_task_child", permission: rulesOf("approval-required") },
           { sessionID: forkId, permission: rulesOf("approval-required") },
         ]);
         // The fork holds the turn's rules: the next turn resumes it.
@@ -678,6 +689,55 @@ describe("OpenCode 1.x session after its thread's mode changes", () => {
       });
       assert.equal(resumed.nativeThreadRef?.nativeId, fork.nativeThreadRef?.nativeId);
       assert.deepEqual(harness.calls.abort, []);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+  it.effect("stops a Full access Task child when a raised thread is lowered again", () =>
+    Effect.gen(function* () {
+      // A raise keeps the root's Supervised rules; a Task child started during
+      // the Full access turns holds Full access rules.
+      const harness = yield* openLowering({
+        suffix: "raised-child",
+        sessionRules: rulesOf("approval-required"),
+        turnPolicy: policy("approval-required"),
+        children: [{ id: "ses_full_child", permission: rulesOf("full-access") }],
+      });
+      const resumed = yield* harness.resume();
+      assert.equal(resumed.nativeThreadRef?.nativeId, OLD_SESSION);
+      assert.deepEqual(harness.calls.create, []);
+      assert.deepEqual(harness.calls.abort, ["ses_full_child"]);
+      assert.deepEqual(harness.calls.update, [
+        { sessionID: "ses_full_child", permission: rulesOf("approval-required") },
+      ]);
+      assert.deepEqual(yield* harness.noticesOfTurn(resumed, 1), [
+        "Background tasks that held wider permissions than Supervised were stopped and now have Supervised permissions.",
+      ]);
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("refuses a rewind that cannot stop the lowered session it forks away from", () =>
+    Effect.gen(function* () {
+      const harness = yield* openLowering({
+        suffix: "rewind-abort-fails",
+        sessionRules: rulesOf("full-access"),
+        turnPolicy: policy("approval-required"),
+        history: true,
+        abortFails: true,
+      });
+      const rewound = yield* Effect.exit(
+        harness.runtime.rollbackThread({
+          providerThread: harness.row,
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("cp-0"),
+            appRunOrdinal: 0,
+          },
+          providerThreadTurns: [],
+        }),
+      );
+      // No fork: the old session stays the thread's, and its next turn
+      // refuses it again and retries the stop.
+      assert.isTrue(Exit.isFailure(rewound));
+      assert.equal(harness.calls.fork, 0);
     }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 });

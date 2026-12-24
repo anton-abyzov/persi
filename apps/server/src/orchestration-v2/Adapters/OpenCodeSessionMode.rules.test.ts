@@ -232,6 +232,22 @@ describe("OpenCode 1.x rules: edge rulesets against a Supervised turn", () => {
   });
 });
 
+describe("OpenCode 1.x rules: a session allow that overlaps a turn's exception", () => {
+  // Each allow is wider only on inputs that also match the turn's `.env`
+  // asks or denies, e.g. `.env.local~` or `config/.env.d/settings`.
+  const cases: ReadonlyArray<readonly [Turn, string]> = [
+    ["approval-required", "*~"],
+    ["approval-required", "*_bak"],
+    ["approval-required", "config/*/settings"],
+    ["read-only", "*q"],
+  ];
+  for (const [turn, pattern] of cases) {
+    it(`replaces a ${turn} session that also allows reading ${pattern}`, () => {
+      assert.isNotNull(lowered([...rulesOf(turn), rule("read", pattern, "allow")], turn));
+    });
+  }
+});
+
 describe("OpenCode 1.x rules: the tier a notice names", () => {
   const tiers: ReadonlyArray<readonly [string, PermissionRuleset | undefined, string]> = [
     ["Full access rules", rulesOf("full-access"), "full-access"],

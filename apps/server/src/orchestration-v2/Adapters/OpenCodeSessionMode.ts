@@ -72,6 +72,15 @@ export class OpenCodeSessionLoweredError extends Schema.TaggedError<OpenCodeSess
   }
 }
 
+export class OpenCodeSessionNotStoppedError extends Schema.TaggedError<OpenCodeSessionNotStoppedError>()(
+  "OpenCodeSessionNotStoppedError",
+  { to: Schema.String },
+) {
+  override get message(): string {
+    return `OpenCode could not stop the old session, which holds wider permissions than ${this.to}. The rewind was not applied; try it again.`;
+  }
+}
+
 /** Whether an adapter error is a resume refused by `OpenCodeSessionLoweredError`. */
 export const isOpenCodeSessionLowered = (error: unknown): boolean =>
   typeof error === "object" &&
@@ -110,6 +119,22 @@ export const openCodeLoweredNotice = (
   }`;
 };
 
+/** The note for a kept session whose Task children held wider rules than the turn's. */
+export const openCodeWiderTasksNotice = (
+  to: RuntimeMode,
+  outcome: "stopped" | "failed" | "unchecked",
+) => {
+  const label = teamRulesModeLabel(to);
+  if (outcome === "unchecked")
+    return `OpenCode could not check this session's background tasks, so any started with wider permissions than ${label} may still be running.`;
+  return outcome === "stopped"
+    ? `Background tasks that held wider permissions than ${label} were stopped and now have ${label} permissions.`
+    : `Background tasks that held wider permissions than ${label} could not be stopped and may still be running.`;
+};
+
+/** A session as OpenCode returns it: its id and the rules it holds. */
+type OpenCodeSession = { readonly id: string; readonly permission?: PermissionRuleset };
+
 /** A turn that starts on a session: the fields its note needs. */
 interface OpenCodeNoticeTurn {
   readonly threadId: ThreadId;
@@ -131,6 +156,15 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
   readonly rulesFor: (policy: ProviderAdapterV2RuntimePolicy) => PermissionRuleset;
   /** Aborts the session and every session below it. */
   readonly abortSessionTree: (rootId: string) => Effect.Effect<void, AbortError>;
+  /** The sessions directly below a session, with their rules. */
+  readonly listChildren: (
+    sessionId: string,
+  ) => Effect.Effect<ReadonlyArray<OpenCodeSession>, AbortError>;
+  /** Appends rules to a session's; OpenCode's last match makes them win. */
+  readonly narrowSession: (
+    sessionId: string,
+    rules: PermissionRuleset,
+  ) => Effect.Effect<void, AbortError>;
   /** Whether a session.get failure means OpenCode no longer has the session. */
   readonly isNotFound: (cause: unknown) => boolean;
   readonly turnItemId: (input: {
@@ -147,14 +181,118 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
     readonly rulesUnread: boolean;
   }
   const pending = new Map<string, Pending>();
+  // Kept sessions whose wider Task children were stopped, by provider thread.
+  const taskNotices = new Map<string, string>();
   // Rules this adapter wrote, for a server that omits them on session.get:
   // without them its own replacement would read as wider and loop.
   const written = new Map<string, PermissionRuleset>();
-  type Session = { readonly id: string; readonly permission?: PermissionRuleset };
+  type Session = OpenCodeSession;
+  const rulesOf = (session: Session) =>
+    session.permission === undefined || session.permission.length === 0
+      ? written.get(session.id)
+      : session.permission;
+  /** Runs a stop step: true when it finished, false (logged) when it failed or timed out. */
+  const attempt = <E>(step: Effect.Effect<unknown, E>) =>
+    step.pipe(
+      Effect.timeout("15 seconds"),
+      Effect.as(true),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("OpenCode could not stop a session with wider permissions", {
+          cause,
+        }).pipe(Effect.as(false)),
+      ),
+    );
+  /**
+   * The sessions below a root whose rules grant more than the turn's, in
+   * breadth-first order; `under` marks one below another wider one.
+   * OpenCode's task tool resumes any session by its task_id with the rules
+   * it holds, so a stopped session must not keep wider ones.
+   */
+  const widerBelow = (rootId: string, turnRules: PermissionRuleset) =>
+    Effect.gen(function* () {
+      const visited = new Set([rootId]);
+      const found: Array<{ readonly id: string; readonly under: boolean }> = [];
+      let level: ReadonlyArray<{ readonly id: string; readonly under: boolean }> = [
+        { id: rootId, under: false },
+      ];
+      while (level.length > 0) {
+        const listed = yield* Effect.forEach(
+          level,
+          (node) =>
+            options.listChildren(node.id).pipe(Effect.map((children) => ({ node, children }))),
+          { concurrency: 8 },
+        );
+        const next: Array<{ readonly id: string; readonly under: boolean }> = [];
+        for (const { node, children } of listed) {
+          for (const child of children) {
+            if (visited.has(child.id)) continue;
+            visited.add(child.id);
+            const wider = openCodeRulesWider(rulesOf(child), turnRules);
+            if (wider) found.push({ id: child.id, under: node.under });
+            next.push({ id: child.id, under: node.under || wider });
+          }
+        }
+        level = next;
+      }
+      return found;
+    });
+  const narrowAll = (ids: ReadonlyArray<string>, turnRules: PermissionRuleset) =>
+    Effect.forEach(ids, (id) => options.narrowSession(id, turnRules), { discard: true });
+  /**
+   * Stops and narrows the Task children of a session that stays (or is left
+   * without a lowering) when they hold wider rules than the turn's: a raise
+   * keeps the root's rules but gives new children the raised ones. Nothing
+   * is wider than rules that allow everything, so those list nothing.
+   */
+  const stopWiderTasks = (
+    providerThreadId: string,
+    rootId: string,
+    policy: ProviderAdapterV2RuntimePolicy,
+  ) =>
+    Effect.gen(function* () {
+      const turnRules = options.rulesFor(policy);
+      if (!openCodeRulesWider(undefined, turnRules)) return true;
+      const to =
+        policy.runtimeMode === "full-access" ? openCodeSessionTier(turnRules) : policy.runtimeMode;
+      const listed = yield* widerBelow(rootId, turnRules).pipe(
+        Effect.timeout("15 seconds"),
+        Effect.result,
+      );
+      if (listed._tag === "Failure") {
+        yield* Effect.logWarning("OpenCode could not list a session's background tasks", {
+          cause: listed.failure,
+        });
+        taskNotices.set(providerThreadId, openCodeWiderTasksNotice(to, "unchecked"));
+        return false;
+      }
+      const found = listed.success;
+      if (found.length === 0) return true;
+      const aborted = yield* attempt(
+        Effect.forEach(
+          found.filter((node) => !node.under),
+          (node) => options.abortSessionTree(node.id),
+          { discard: true },
+        ),
+      );
+      const narrowed = yield* attempt(
+        narrowAll(
+          found.map((node) => node.id),
+          turnRules,
+        ),
+      );
+      const stopped = aborted && narrowed;
+      taskNotices.set(
+        providerThreadId,
+        openCodeWiderTasksNotice(to, stopped ? "stopped" : "failed"),
+      );
+      return stopped;
+    });
   /**
    * Stops a lowered session and its Task children, which hold the same
-   * rules, and remembers the note. Returns the lowering, or null when there
-   * is none. A session whose rules could not be read counts as allowing all.
+   * rules, narrows them all to the turn's rules, and remembers the note.
+   * A session whose rules could not be read counts as allowing all. A kept
+   * session has its wider Task children stopped instead. Returns the
+   * lowering (or null) and whether everything wider was stopped.
    */
   const windDown = (
     providerThreadId: string,
@@ -164,24 +302,26 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
     rulesUnread = false,
   ) =>
     Effect.gen(function* () {
+      const turnRules = options.rulesFor(policy);
       const lowering = openCodeSessionLowering({
-        sessionRules: rulesUnread
-          ? undefined
-          : session.permission === undefined || session.permission.length === 0
-            ? written.get(session.id)
-            : session.permission,
-        turnRules: options.rulesFor(policy),
+        sessionRules: rulesUnread ? undefined : rulesOf(session),
+        turnRules,
         runtimeMode: policy.runtimeMode,
       });
-      if (lowering === null) return null;
-      const tasksStopped = yield* options.abortSessionTree(session.id).pipe(
-        Effect.as(true),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("OpenCode could not stop a lowered session", { cause }).pipe(
-            Effect.as(false),
+      if (lowering === null)
+        return {
+          lowering,
+          stopped: yield* stopWiderTasks(providerThreadId, session.id, policy),
+        };
+      const aborted = yield* attempt(options.abortSessionTree(session.id));
+      const narrowed = yield* attempt(
+        widerBelow(session.id, turnRules).pipe(
+          Effect.flatMap((found) =>
+            narrowAll([session.id, ...found.map((node) => node.id)], turnRules),
           ),
         ),
       );
+      const tasksStopped = aborted && narrowed;
       pending.set(providerThreadId, {
         oldSessionId: session.id,
         lowering,
@@ -189,13 +329,13 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
         history,
         rulesUnread,
       });
-      return lowering;
+      return { lowering, stopped: tasksStopped };
     });
   /**
    * Reads a session a new one replaces and winds it down. Never fails: a
    * session OpenCode no longer has is left alone, and one it could not read
    * in time is wound down as if it allowed all, so it never keeps running
-   * unnoticed.
+   * unnoticed. Returns the wind-down, or null when nothing was left to stop.
    */
   const readAndWindDown = <E>(input: {
     readonly providerThreadId: string;
@@ -212,7 +352,9 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
         onFailure: (cause) => {
           const error = Cause.findErrorOption(cause);
           if (error._tag === "Some" && options.isNotFound(error.value))
-            return Effect.logDebug("OpenCode no longer has the session it replaces");
+            return Effect.logDebug("OpenCode no longer has the session it replaces").pipe(
+              Effect.as(null),
+            );
           return Effect.logWarning("OpenCode could not read the session it replaces", {
             cause,
           }).pipe(
@@ -228,9 +370,10 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
           );
         },
       }),
-      Effect.asVoid,
       Effect.catchCause((cause) =>
-        Effect.logWarning("OpenCode could not wind down the session it replaces", { cause }),
+        Effect.logWarning("OpenCode could not wind down the session it replaces", { cause }).pipe(
+          Effect.as({ lowering: null, stopped: false }),
+        ),
       ),
     );
   return {
@@ -250,7 +393,7 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
     }) =>
       Effect.gen(function* () {
         if (input.runtimePolicy === undefined) return;
-        const lowering = yield* windDown(
+        const { lowering } = yield* windDown(
           input.providerThreadId,
           input.session,
           input.runtimePolicy,
@@ -271,17 +414,41 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
     }) =>
       pending.get(input.providerThreadId)?.oldSessionId === input.replacedSessionId
         ? Effect.void
-        : readAndWindDown({ ...input, sessionId: input.replacedSessionId, history: "summary" }),
+        : readAndWindDown({
+            ...input,
+            sessionId: input.replacedSessionId,
+            history: "summary",
+          }).pipe(Effect.asVoid),
     /**
      * Winds down the session a rewind forks away from: the fork gets the
-     * turn's rules, so a wider old session must stop. Never fails.
+     * turn's rules, so a wider old session must stop. Fails, before any
+     * fork, when it could not: the rewind then is not applied, the old
+     * session stays the thread's and its next turn refuses it again, so
+     * neither the session nor the warning is left behind with this runtime.
      */
     windDownRewound: <E>(input: {
       readonly providerThreadId: string;
       readonly sessionId: string;
       readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
       readonly getSession: (sessionId: string) => Effect.Effect<Session, E>;
-    }) => readAndWindDown({ ...input, history: "rewind" }),
+    }) =>
+      readAndWindDown({ ...input, history: "rewind" }).pipe(
+        Effect.flatMap((result) => {
+          if (result === null || result.stopped) return Effect.void;
+          pending.delete(input.providerThreadId);
+          taskNotices.delete(input.providerThreadId);
+          const turnRules = options.rulesFor(input.runtimePolicy);
+          return Effect.fail(
+            new OpenCodeSessionNotStoppedError({
+              to: teamRulesModeLabel(
+                input.runtimePolicy.runtimeMode === "full-access"
+                  ? openCodeSessionTier(turnRules)
+                  : input.runtimePolicy.runtimeMode,
+              ),
+            }),
+          );
+        }),
+      ),
     /**
      * Runs a resume for `ensureThread` and yields null when it refused a
      * lowered session, so a new one is created. No summary reaches that
@@ -299,17 +466,21 @@ export function makeOpenCodeSessionLowering<Turn extends OpenCodeNoticeTurn, Abo
       ),
     /** The note's event for the first turn on a replacement session, once. */
     takeNotice: (turn: Turn, sessionId: string): ProviderAdapterV2Event | undefined => {
+      const tasks = taskNotices.get(turn.providerThreadId);
+      taskNotices.delete(turn.providerThreadId);
       const entry = pending.get(turn.providerThreadId);
-      if (entry === undefined) return undefined;
-      // A turn on the refused session itself means no replacement followed.
       pending.delete(turn.providerThreadId);
-      if (entry.oldSessionId === sessionId) return undefined;
-      const notice = openCodeLoweredNotice(
-        entry.lowering,
-        entry.tasksStopped,
-        entry.history,
-        entry.rulesUnread,
-      );
+      // A turn on the refused session itself means no replacement followed.
+      const notice =
+        entry !== undefined && entry.oldSessionId !== sessionId
+          ? openCodeLoweredNotice(
+              entry.lowering,
+              entry.tasksStopped,
+              entry.history,
+              entry.rulesUnread,
+            )
+          : tasks;
+      if (notice === undefined) return undefined;
       const nativeItemId = `${turn.providerTurnId}:permissions-lowered`;
       return {
         type: "turn_item.updated",

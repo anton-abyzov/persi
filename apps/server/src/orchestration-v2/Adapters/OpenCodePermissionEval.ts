@@ -36,6 +36,10 @@ const compiled = (pattern: string): readonly [RegExp, RegExp] => {
 const matches = (input: string, pattern: string, windows: boolean) =>
   compiled(pattern)[windows ? 1 : 0].test(input.replaceAll("\\", "/"));
 
+/** OpenCode's `Wildcard.match`, read the POSIX way (case-sensitive, so never wider). */
+export const openCodeWildcardMatches = (input: string, pattern: string): boolean =>
+  matches(input, pattern, false);
+
 /** OpenCode's `evaluate` without its fallback: the last matching rule's action. */
 export const openCodeRuleAction = (
   rules: PermissionRuleset,
@@ -136,14 +140,35 @@ const concrete = (pattern: string): ReadonlyArray<string> => {
   return [...variants, ...variants.map((variant) => variant.trim())];
 };
 
+/**
+ * Strings in the overlap of two wildcard patterns: each pattern with its
+ * stars filled by another pattern's own text (its stars made `x`), so a
+ * session allow like `*~` meets a turn ask like `*.env.*` at `x.env.x~`.
+ */
+const crossed = (patterns: ReadonlySet<string>): ReadonlyArray<string> => {
+  const fills = new Set(
+    [...patterns].map((pattern) => pattern.replaceAll("?", "x").replaceAll("*", "x")),
+  );
+  return [...patterns]
+    .filter((pattern) => pattern.includes("*"))
+    .flatMap((pattern) => [...fills].map((fill) => pattern.replaceAll("*", fill)));
+};
+
 /** Every (permission, input) call worth checking for two rulesets. */
 const probes = (left: PermissionRuleset, right: PermissionRuleset) => {
   const rules = [...left, ...right];
+  const permissionPatterns = new Set(rules.map((rule) => rule.permission));
+  const inputPatterns = new Set(rules.map((rule) => rule.pattern));
   const permissions = new Set([
     ...KNOWN_PERMISSIONS,
-    ...rules.flatMap((rule) => concrete(rule.permission)),
+    ...[...permissionPatterns].flatMap((pattern) => concrete(pattern)),
+    ...crossed(permissionPatterns),
   ]);
-  const inputs = new Set([...SAMPLE_INPUTS, ...rules.flatMap((rule) => concrete(rule.pattern))]);
+  const inputs = new Set([
+    ...SAMPLE_INPUTS,
+    ...[...inputPatterns].flatMap((pattern) => concrete(pattern)),
+    ...crossed(inputPatterns),
+  ]);
   return { permissions: [...permissions], inputs: [...inputs] };
 };
 

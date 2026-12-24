@@ -197,11 +197,26 @@ describe("OpenCode 1.x lowering notice", () => {
     providerTurnId: ProviderTurnId.make("provider-turn-notice"),
     startedAt: DateTime.makeUnsafe(0),
   };
-  const make = (abortSessionTree: (rootId: string) => Effect.Effect<void, string>) =>
+  type Session = { readonly id: string; readonly permission?: ReturnType<typeof rules> };
+  const make = (
+    abortSessionTree: (rootId: string) => Effect.Effect<void, string>,
+    tree: {
+      readonly children?: Readonly<Record<string, ReadonlyArray<Session>>>;
+      readonly narrowed?: Array<readonly [string, ReturnType<typeof rules>]>;
+      readonly listed?: Array<string>;
+    } = {},
+  ) =>
     makeOpenCodeSessionLowering({
       driver: ProviderDriverKind.make("opencode"),
       rulesFor: openCodePermissionRules,
       abortSessionTree,
+      listChildren: (sessionId: string) =>
+        Effect.sync(() => {
+          tree.listed?.push(sessionId);
+          return tree.children?.[sessionId] ?? [];
+        }),
+      narrowSession: (sessionId: string, permission: ReturnType<typeof rules>) =>
+        Effect.sync(() => void tree.narrowed?.push([sessionId, permission])),
       isNotFound: (cause) => cause === "404",
       turnItemId: ({ nativeItemId }) => TurnItemId.make(nativeItemId),
       itemOrdinal: () => 0,
@@ -312,7 +327,16 @@ describe("OpenCode 1.x lowering notice", () => {
     it.effect(`warns when a ${path} session could be neither read nor stopped`, () =>
       Effect.gen(function* () {
         const lowering = make(() => Effect.fail("session.abort 502"));
-        yield* unreadable(lowering, () => Effect.fail("session.get 502"), path);
+        const exit = yield* Effect.exit(
+          unreadable(lowering, () => Effect.fail("session.get 502"), path),
+        );
+        if (path === "rewound") {
+          // The rewind is refused at once, so the warning is never lost and
+          // the old session stays the thread's, to be stopped on its next turn.
+          assert.isTrue(Exit.isFailure(exit));
+          assert.isUndefined(lowering.takeNotice(turn, "ses_new"));
+          return;
+        }
         const notice = message(lowering.takeNotice(turn, "ses_new"));
         assert.include(notice, "could not read the old session's permissions");
         assert.include(notice, "could not be stopped and may still be running");
@@ -361,6 +385,102 @@ describe("OpenCode 1.x lowering notice", () => {
       });
       assert.deepEqual(aborted, []);
       assert.isUndefined(lowering.takeNotice(turn, "ses_new"));
+    }),
+  );
+  it.effect("narrows a lowered session and its Task children to the turn's rules", () =>
+    Effect.gen(function* () {
+      // OpenCode's task tool resumes any session by its task_id with the
+      // rules it holds, so a stopped wider session must not keep them.
+      const narrowed: Array<readonly [string, ReturnType<typeof rules>]> = [];
+      const lowering = make(() => Effect.void, {
+        children: { ses_old: [{ id: "ses_task" }] },
+        narrowed,
+      });
+      yield* refuse(lowering);
+      assert.deepEqual(narrowed, [
+        ["ses_old", rules("approval-required")],
+        ["ses_task", rules("approval-required")],
+      ]);
+    }),
+  );
+
+  const keptRoot = (lowering: ReturnType<typeof make>) =>
+    Effect.exit(
+      lowering.refuseWiderSession({
+        providerThreadId,
+        session: { id: "ses_root", permission: rules("approval-required") },
+        runtimePolicy: supervisedPolicy,
+      }),
+    );
+
+  it.effect("stops and narrows a Task child wider than the turn when the root is kept", () =>
+    Effect.gen(function* () {
+      // Raised to Full access, then lowered: the root kept its Supervised
+      // rules, a Task child got Full access rules.
+      const aborted: Array<string> = [];
+      const narrowed: Array<readonly [string, ReturnType<typeof rules>]> = [];
+      const lowering = make((rootId) => Effect.sync(() => void aborted.push(rootId)), {
+        children: {
+          ses_root: [
+            { id: "ses_full_child", permission: rules("full-access") },
+            { id: "ses_supervised_child", permission: rules("approval-required") },
+          ],
+          ses_full_child: [{ id: "ses_grandchild", permission: rules("full-access") }],
+        },
+        narrowed,
+      });
+      assert.isTrue(Exit.isSuccess(yield* keptRoot(lowering)));
+      assert.deepEqual(aborted, ["ses_full_child"]);
+      assert.deepEqual(narrowed, [
+        ["ses_full_child", rules("approval-required")],
+        ["ses_grandchild", rules("approval-required")],
+      ]);
+      assert.equal(
+        message(lowering.takeNotice(turn, "ses_root")),
+        "Background tasks that held wider permissions than Supervised were stopped and now have Supervised permissions.",
+      );
+      assert.isUndefined(lowering.takeNotice(turn, "ses_root"));
+    }),
+  );
+
+  it.effect("warns when a wider Task child of a kept root could not be stopped", () =>
+    Effect.gen(function* () {
+      const lowering = make(() => Effect.fail("session.abort 502"), {
+        children: { ses_root: [{ id: "ses_full_child", permission: rules("full-access") }] },
+      });
+      assert.isTrue(Exit.isSuccess(yield* keptRoot(lowering)));
+      assert.equal(
+        message(lowering.takeNotice(turn, "ses_root")),
+        "Background tasks that held wider permissions than Supervised could not be stopped and may still be running.",
+      );
+    }),
+  );
+
+  it.effect("leaves a kept root's Task children alone when none is wider", () =>
+    Effect.gen(function* () {
+      const aborted: Array<string> = [];
+      const listed: Array<string> = [];
+      const lowering = make((rootId) => Effect.sync(() => void aborted.push(rootId)), {
+        children: { ses_root: [{ id: "ses_child", permission: rules("approval-required") }] },
+        listed,
+      });
+      assert.isTrue(Exit.isSuccess(yield* keptRoot(lowering)));
+      assert.deepEqual(aborted, []);
+      assert.deepEqual(listed, ["ses_root", "ses_child"]);
+      assert.isUndefined(lowering.takeNotice(turn, "ses_root"));
+      // Nothing is wider than Full access, so a Full access turn lists nothing.
+      const full: Array<string> = [];
+      const raised = make(() => Effect.void, { listed: full });
+      yield* raised.refuseWiderSession({
+        providerThreadId,
+        session: { id: "ses_root", permission: rules("approval-required") },
+        runtimePolicy: ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: "/workspace",
+        }),
+      });
+      assert.deepEqual(full, []);
     }),
   );
 });

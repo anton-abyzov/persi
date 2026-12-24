@@ -87,6 +87,7 @@ import {
 } from "../ProviderAdapterDriver.ts";
 import { makeSubagentChildThread, subagentThreadTitle } from "../SubagentProjection.ts";
 import { openCodeToolTurnItem } from "./OpenCodeToolItems.ts";
+import { makeOpenCodeSessionGrants } from "./OpenCodeSessionGrants.ts";
 import * as SessionMode from "./OpenCodeSessionMode.ts";
 
 export { openCodeToolProjectionKind } from "./OpenCodeToolItems.ts";
@@ -1173,6 +1174,14 @@ export function makeOpenCodeAdapterV2(
           driver: OPENCODE_PROVIDER,
           rulesFor: openCodePermissionRules,
           abortSessionTree: (rootId) => abortDescendants(rootId, true),
+          listChildren: (sessionID) =>
+            sdkCall("session.children", { sessionID }, (signal) =>
+              client.session.children({ sessionID }, { signal }),
+            ).pipe(Effect.map((response) => response.data ?? [])),
+          narrowSession: (sessionID, permission) =>
+            sdkCall("session.update", { sessionID, permission }, () =>
+              client.session.update({ sessionID, permission }),
+            ).pipe(Effect.asVoid),
           isNotFound: isOpenCodeNotFound,
           turnItemId: idAllocator.derive.turnItemFromProviderItem,
           itemOrdinal: (turn: ActiveOpenCodeTurn, id: string) => itemOrdinal(turn, id),
@@ -2074,6 +2083,11 @@ export function makeOpenCodeAdapterV2(
           return undefined;
         });
 
+        const grants = makeOpenCodeSessionGrants((requestID) =>
+          sdkCall("permission.reply", { requestID, reply: "once" }, (signal) =>
+            client.permission.reply({ requestID, reply: "once" }, { signal }),
+          ).pipe(Effect.tap(() => Effect.sync(() => rememberSettledRequest(requestID)))),
+        );
         /** Every request is asked on the top-level thread and its active turn,
          *  under the subagent that leads to the asking session, because native
          *  subagent threads are hidden from the sidebar. A child's request can
@@ -2100,6 +2114,9 @@ export function makeOpenCodeAdapterV2(
             const state = yield* resolveSessionOwner(sessionId);
             const owner = state === undefined ? undefined : topLevelRequestOwner(state);
             if (owner === undefined) return false;
+            if (request.type === "permission")
+              if (yield* grants.answer(owner.state.nativeSessionId, request.value, nativeRequestId))
+                return true;
             yield* emitRuntimeRequest(owner, nativeRequestId, request);
             return true;
           });
@@ -3677,6 +3694,12 @@ export function makeOpenCodeAdapterV2(
                     { signal },
                   ),
               ).pipe(Effect.timeout("10 seconds"));
+              yield* grants.afterReply(
+                requestInput.decision,
+                pending.state.nativeSessionId,
+                pending.permission,
+                Array.from(pendingRequests.values()).filter((other) => other !== pending),
+              );
             }).pipe(
               Effect.mapError(
                 (cause) =>
