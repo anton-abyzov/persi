@@ -441,6 +441,31 @@ class FixtureEngine(
         }
     }
 
+    private fun personalSample(route: PersonalContinuationRoute): Pair<PersonalContinuationPreview, List<TranscriptRow>> {
+        val model = model
+        val current = model?.let { runCatching { PersonalContinuation.route(it.value, route.target, route.destination, shownThread(route.target)) }.getOrNull() }
+        if (!scenario.isOnePercy || current != route || route.target in running || (queued[route.target] ?: 0) > 0) {
+            throw FixtureFailure("Wait for the current reply to finish and check the machines again.")
+        }
+        return FixtureOnePercy.preview(route, transcripts[route.target] ?: initialTranscript(route.target))
+    }
+
+    override suspend fun previewPersonalContinuation(route: PersonalContinuationRoute): PersonalContinuationPreview = personalSample(route).first
+
+    override suspend fun sendPersonalContinuation(route: PersonalContinuationRoute, preview: PersonalContinuationPreview, requestId: String): PersonalContinuationReceipt {
+        val (current, rows) = personalSample(route)
+        if (current.plan != preview.plan) throw SyncError.SendBlocked("The sample conversation changed. Check it again.")
+        val next = preview.plan.expectedThread(requestId)
+        val model = requireModel()
+        val reused = model.thread(next) != null
+        if (!reused) {
+            FixtureOnePercy.addTopic(next, route, model, clock())
+            transcripts[ChatTarget.Thread(next)] = rows.map { row("copied", it.kind) }.toMutableList()
+            recompute()
+        }
+        return PersonalContinuationReceipt(next.environmentId, next.threadId, reused)
+    }
+
     override suspend fun handoffOptions(thread: ThreadRef): HandoffOptions {
         val model = requireModel()
         val summary = model.thread(thread) ?: return HandoffOptions(null, emptyList(), listOf("Sample data has no linked destination for this thread."))

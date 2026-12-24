@@ -284,7 +284,7 @@ class ChatSession(val id: ChatTarget, title: String, subtitle: String, machineLa
     val sendBlockedReason: String? get() = value.sendBlockedReason
 
     companion object {
-        /** The line under a thread's title. Each machine has its own Persi, so a Persi thread names its machine. */
+        /** The line under a thread's title. A chat with Persi stays on the machine it was started on, so it names that machine. */
         fun threadSubtitle(projectTitle: String, machine: String, isPersonal: Boolean): String =
             if (isPersonal && machine.isNotEmpty()) "$projectTitle · $machine" else projectTitle
     }

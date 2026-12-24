@@ -125,4 +125,32 @@ object FixtureOnePercy {
             """.trimIndent(),
         )
     }
+
+    /** What continuing a sample chat would copy: sent messages and finished replies. */
+    fun preview(route: PersonalContinuationRoute, rows: List<TranscriptRow>): Pair<PersonalContinuationPreview, List<TranscriptRow>> {
+        val copied = rows.filter {
+            val kind = it.kind
+            (kind is TranscriptRow.Kind.User && kind.state == UserMessageState.Sent) || (kind is TranscriptRow.Kind.Assistant && !kind.streaming)
+        }
+        val attachments = copied.sumOf { (it.kind as? TranscriptRow.Kind.User)?.attachments?.size ?: 0 }
+        val contents = copied.joinToString("\n") { it.kind.toString() }
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(contents.toByteArray()).joinToString("") { "%02x".format(it) }
+        return PersonalContinuationPreview(route.plan(digest), copied.size, attachments, rows.size - copied.size) to copied
+    }
+
+    /** The new topic on the destination seat, listed under every seat of the linked row. */
+    fun addTopic(next: ThreadRef, route: PersonalContinuationRoute, model: AppModel, now: Instant) {
+        val project = model.project(route.destination) ?: throw SyncError.ProjectNotFound
+        val machine = model.machine(route.destination.environmentId) ?: throw SyncError.ProjectNotFound
+        val summary = ThreadSummary(
+            ref = next, projectRef = route.destination, projectTitle = project.title,
+            title = model.thread(route.thread)?.title ?: "Morning plans", state = CanonicalState.Stopped,
+            updatedAt = now, machineLabel = machine.displayName, machineOnline = true,
+        )
+        model.update { state ->
+            val lists = state.threadsByProject.toMutableMap()
+            for (ref in (listOf(project.ref) + project.members.map { it.ref }).distinct()) lists[ref] = listOf(summary) + (lists[ref] ?: emptyList())
+            state.copy(threadsByProject = lists)
+        }
+    }
 }

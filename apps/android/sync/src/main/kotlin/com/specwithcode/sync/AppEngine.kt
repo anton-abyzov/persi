@@ -82,6 +82,17 @@ interface AppEngine {
      */
     fun chooseAideSeat(seat: ProjectRef?, link: String) {}
 
+    /** Continuations whose answer may have been lost, by snapshot; the live engine keeps them on the phone. */
+    val personalContinuationRequests: PersonalContinuationRequests get() = sharedContinuationRequests
+
+    /** What continuing a linked Persi's conversation on another machine would copy (1872). */
+    suspend fun previewPersonalContinuation(route: PersonalContinuationRoute): PersonalContinuationPreview =
+        throw SyncError.SendBlocked(PersonalContinuation.UPDATE_BOTH)
+
+    /** Copies the conversation into a new topic on the route's destination, under [requestId]. */
+    suspend fun sendPersonalContinuation(route: PersonalContinuationRoute, preview: PersonalContinuationPreview, requestId: String): PersonalContinuationReceipt =
+        throw SyncError.SendBlocked(PersonalContinuation.UPDATE_BOTH)
+
     suspend fun loadProjectSettings(project: ProjectRef): ProjectSettingsDraft
 
     suspend fun saveProjectSettings(draft: ProjectSettingsDraft, project: ProjectRef)
@@ -229,3 +240,5 @@ interface AppEngine {
     // archivedThreadLinkMachines, connectSignIn / connectSignOut / connectPhones and the rest of
     // Persi.
 }
+
+private val sharedContinuationRequests = PersonalContinuationRequests()
