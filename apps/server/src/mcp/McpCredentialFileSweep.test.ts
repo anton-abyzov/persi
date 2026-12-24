@@ -14,7 +14,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 
 const HOUR_MS = 60 * 60 * 1_000;
-const NOW_MS = Date.UTC(2026, 0, 2);
+const NOW_MS = 1_767_312_000_000;
 const LIVENESS_WINDOW_MS = HOUR_MS;
 
 const fakeHttpServer = HttpServer.HttpServer.of({
@@ -52,7 +52,8 @@ const request = (thread: string) => ({
 const age = (filePath: string, ageMs: number) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-    const at = new Date(NOW_MS - ageMs);
+    // Seconds, as utimes takes a number.
+    const at = (NOW_MS - ageMs) / 1_000;
     yield* fileSystem.utimes(filePath, at, at);
   });
 
