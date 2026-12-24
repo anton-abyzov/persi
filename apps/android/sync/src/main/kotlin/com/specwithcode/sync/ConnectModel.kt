@@ -49,6 +49,8 @@ data class ConnectPhone(
     fun settingsSubtitle(now: Instant = Instant.now()): String? {
         val parts = mutableListOf<String>()
         knownModel?.let { if (it != title) parts += it }
+        // An old iPhone build could only say "iPhone"; its model shows once it updates.
+        if (knownModel == null && label == "iPhone") parts += "Model shows after the app updates"
         systemVersion?.let { parts += it }
         appVersion?.let { parts += if (isDevBuild) "App $it (dev build)" else "App $it" }
         if (!isThisPhone) lastSeen?.let { seen ->
@@ -223,6 +225,76 @@ object ApprovalBlock {
     /** The one row the block keeps after Hide. */
     fun collapsedLine(count: Int): String =
         if (count == 1) "1 machine is waiting · Show codes" else "$count machines are waiting · Show codes"
+
+    /** A Hide stops counting after this long, so the block opens by itself again. */
+    val HIDE_LIFETIME: Duration = Duration.ofDays(30)
+
+    /**
+     * True when the block stays one row: every machine waiting now was hidden less than 30 days
+     * ago. A new code, a reconnect or a restart keeps it hidden; a machine that was not waiting at
+     * its Hide opens it again.
+     */
+    fun isCollapsed(waiting: List<String>, hide: ApprovalBlockHide?, now: Instant): Boolean {
+        if (hide == null || waiting.isEmpty()) return false
+        return waiting.all { id -> hide.hiddenAt[id]?.let { Duration.between(it, now) < HIDE_LIFETIME } ?: false }
+    }
+
+    /**
+     * The record a Hide writes: each machine waiting now is hidden from now; machines an earlier
+     * Hide covered keep their own time, so their 30 days are never stretched, and expired ones
+     * are dropped.
+     */
+    fun hide(waiting: List<String>, previous: ApprovalBlockHide?, now: Instant): ApprovalBlockHide {
+        val times = previous?.hiddenAt.orEmpty().filterValues { Duration.between(it, now) < HIDE_LIFETIME }.toMutableMap()
+        for (id in waiting) if (id !in times) times[id] = now
+        return ApprovalBlockHide(times)
+    }
+}
+
+/** When the person hid each machine's row. Machine ids and times only: a code is never stored. */
+data class ApprovalBlockHide(val hiddenAt: Map<String, Instant>) {
+    /** `id=epochMillis` lines, for a preference value. */
+    fun encode(): String = hiddenAt.entries.joinToString("\n") { "${it.key}=${it.value.toEpochMilli()}" }
+
+    companion object {
+        /** Reads [encode]'s form; unreadable lines are skipped, and nothing readable is null. */
+        fun decode(raw: String?): ApprovalBlockHide? {
+            val times = raw.orEmpty().lines().mapNotNull { line ->
+                val id = line.substringBeforeLast('=', "").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                val millis = line.substringAfterLast('=').toLongOrNull() ?: return@mapNotNull null
+                id to Instant.ofEpochMilli(millis)
+            }.toMap()
+            return times.takeIf { it.isNotEmpty() }?.let(::ApprovalBlockHide)
+        }
+
+        const val KEY_PREFIX = "approvalBlock.hidden."
+
+        /** One record per phone short ID, so a phone that pairs again under a new ID starts with the block open. */
+        fun key(shortId: String?): String = KEY_PREFIX + (shortId?.trim()?.takeIf { it.isNotEmpty() } ?: "unknown")
+    }
+}
+
+/**
+ * Keeps the Hide, one record per phone short ID. A Hide made before the short ID was known counts
+ * for it too; saving under the short ID retires that one. [read] and [write] are the preference
+ * file (or memory, for sample data and tests).
+ */
+class ApprovalBlockHideStore(private val read: (String) -> String?, private val write: (String, String?) -> Unit) {
+    fun load(shortId: String?): ApprovalBlockHide? =
+        ApprovalBlockHide.decode(read(ApprovalBlockHide.key(shortId))) ?: ApprovalBlockHide.decode(read(ApprovalBlockHide.key(null)))
+
+    fun save(hide: ApprovalBlockHide?, shortId: String?) {
+        val key = ApprovalBlockHide.key(shortId)
+        if (key != ApprovalBlockHide.key(null)) write(ApprovalBlockHide.key(null), null)
+        write(key, hide?.encode())
+    }
+
+    companion object {
+        fun inMemory(): ApprovalBlockHideStore {
+            val values = java.util.concurrent.ConcurrentHashMap<String, String>()
+            return ApprovalBlockHideStore({ values[it] }, { key, value -> if (value == null) values.remove(key) else values[key] = value })
+        }
+    }
 }
 
 /** This phone as a waiting machine's approval screen names it: "This phone: Pixel 9 · ID 7KQ2". */
