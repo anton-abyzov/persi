@@ -94,8 +94,8 @@ describe("the windows program", () => {
   });
 
   it("reports only the banner last asked for as ready, and never a lost one", async () => {
-    await tell({ t: "banner", id: 1, displays: 1, view });
-    await tell({ t: "banner", id: 2, displays: 1, view: { ...view, controlling: true } });
+    await tell({ t: "banner", id: 1, displays: 1, set: 1, view });
+    await tell({ t: "banner", id: 2, displays: 1, set: 1, view: { ...view, controlling: true } });
     for (const ready of waits.splice(0)) ready(true);
     await settled();
     // Painted is not yet on screen: the first banner waits for the desktop to show it.
@@ -104,7 +104,7 @@ describe("the windows program", () => {
     await settle();
     expect(heard.slice(1)).toEqual([{ t: "banner_ready", id: 2 }]);
 
-    await tell({ t: "banner", id: 3, displays: 1, view });
+    await tell({ t: "banner", id: 3, displays: 1, set: 1, view });
     handlers.bannerLost();
     handlers.bannerLost();
     for (const ready of waits.splice(0)) ready(true);
@@ -112,13 +112,13 @@ describe("the windows program", () => {
     expect(heard.slice(2)).toEqual([{ t: "banner_lost", id: 3 }]);
 
     canShow = false;
-    await tell({ t: "banner", id: 4, displays: 1, view });
+    await tell({ t: "banner", id: 4, displays: 1, set: 1, view });
     expect(heard.slice(3)).toEqual([{ t: "banner_lost", id: 4 }]);
   });
 
-  it("waits again after the banner was gone or a display came, not for new words", async () => {
-    const show = async (id: number, displays: number) => {
-      await tell({ t: "banner", id, displays, view });
+  it("waits again after the banner was gone or the displays changed, not for new words", async () => {
+    const show = async (id: number, set: number) => {
+      await tell({ t: "banner", id, displays: 1, set, view });
       for (const ready of waits.splice(0)) ready(true);
       await settled();
       const waited = settles.length > 0;
@@ -134,12 +134,32 @@ describe("the windows program", () => {
 
     // One taken down while it waits is never reported.
     await tell({ t: "banner_gone" });
-    await tell({ t: "banner", id: 5, displays: 2, view });
+    await tell({ t: "banner", id: 5, displays: 2, set: 2, view });
     for (const ready of waits.splice(0)) ready(true);
     await settled();
     await tell({ t: "banner_gone" });
     await settle();
     expect(heard.at(-1)).toEqual({ t: "banner_ready", id: 4 });
+  });
+
+  it("waits from the start when the displays change under a banner not reported yet", async () => {
+    await tell({ t: "banner", id: 1, displays: 1, set: 1, view });
+    for (const ready of waits.splice(0)) ready(true);
+    await settled();
+    handlers.bannerMoved?.();
+    await settle();
+    expect(heard.slice(1)).toEqual([]);
+    for (const ready of waits.splice(0)) ready(true);
+    await settled();
+    expect(settles.map(({ ms }) => ms)).toEqual([BANNER_SETTLE_MS]);
+    await settle();
+    expect(heard.slice(1)).toEqual([{ t: "banner_ready", id: 1 }]);
+    // Under one already reported, the next banner waits too, even for the same displays.
+    handlers.bannerMoved?.();
+    await tell({ t: "banner", id: 2, displays: 1, set: 1, view });
+    for (const ready of waits.splice(0)) ready(true);
+    await settled();
+    expect(settles).toHaveLength(1);
   });
 
   it.each([

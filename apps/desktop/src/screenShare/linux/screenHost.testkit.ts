@@ -114,6 +114,11 @@ export class FakeBroker {
     this.tell({ t: "displays", displays: [DISPLAY, second], reason: null });
   }
 
+  /** Another display in place of the first. */
+  swapDisplay(): void {
+    this.tell({ t: "displays", displays: [{ ...DISPLAY, id: "card1-DP-2" }], reason: null });
+  }
+
   crash(): void {
     this.stream.destroy();
   }

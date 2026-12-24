@@ -9,6 +9,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeDevice as anyDevice, SID, SID2, type Device } from "../screenShareSession.testkit.ts";
+import { parseToWindows } from "./desktopSocket.ts";
 import { PASSWORD, screenHost, type ScreenHost } from "./screenHost.testkit.ts";
 
 const LOCK_VIEW = { width: 1280, height: 720, picture: "auto", lockScreen: true };
@@ -228,6 +229,31 @@ describe("the Linux screen service (2018)", () => {
     expect(asked()).toHaveLength(count);
     await h.advance(2_000);
     expect(h.broker.captures.length).toBeGreaterThan(looks);
+    expect(h.closes).toEqual([]);
+  });
+
+  it("numbers the displays anew when one takes another's place, not for new words", async () => {
+    const device = await makeDevice();
+    const h = await screenHost({ grants: { device } });
+    const { windows } = await h.desktop();
+    const viewer = (await h.view(device))!;
+    await h.advance(1_000);
+    await viewer.tell(R.frameReceived, { seq: 1 });
+    const last = () => {
+      const message = parseToWindows(h.broker.told(windows, "banner").at(-1));
+      if (message?.t !== "banner") throw new Error("not a banner the windows program takes");
+      return message;
+    };
+    const first = last();
+    h.broker.swapDisplay();
+    await h.settle();
+    const second = last();
+    expect(second.id).toBeGreaterThan(first.id);
+    expect(second.displays).toBe(first.displays);
+    expect(second.set).not.toBe(first.set);
+    h.broker.swapDisplay();
+    await h.settle();
+    expect(last()).toEqual(second);
     expect(h.closes).toEqual([]);
   });
 

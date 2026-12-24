@@ -32,6 +32,8 @@ export class BrokerScreen {
   private readonly link: Pick<BrokerLink, "send">;
   private readonly after: (ms: number, run: () => void) => () => void;
   private shown: Displays = { displays: [], reason: null };
+  /** From 1: the windows program takes no other number, and a banner can come before any display. */
+  private set = 1;
   private session: BrokerSessionState = {
     generation: 0,
     session: "none",
@@ -121,17 +123,20 @@ export class BrokerScreen {
 
   readonly keepAwake = (on: boolean): void => this.link.send({ t: "awake", on });
 
-  /** Whether the banners there are no longer the ones needed: other displays, or joined ones now mirrored. */
+  /** Another number each time a display came, went, moved or changed its size. */
+  readonly displaySet = (): number => this.set;
+
+  /** Whether the banners there may no longer be where they are needed. */
   heardDisplays(displays: Displays): boolean {
-    const places = this.places();
-    const ids = (from: Displays) =>
+    const layout = (from: Displays) =>
       from.displays
-        .map(({ id }) => id)
+        .map(({ id, x, y, width, height }) => [id, x, y, width, height].join(" "))
         .toSorted()
         .join("\n");
-    const others = ids(displays) !== ids(this.shown);
+    const changed = layout(displays) !== layout(this.shown);
     this.shown = displays;
-    return others || this.places() !== places;
+    if (changed) this.set += 1;
+    return changed;
   }
 
   heardSession(session: BrokerSessionState): void {

@@ -88,6 +88,15 @@ type FakeWindow = NodeEvents.EventEmitter & {
 };
 
 const view = { label: "Work laptop", shortId: "Q4MX", startedAt: 0 };
+/** Where the banners up now are, left to right. */
+const spots = () =>
+  mocks.windows
+    .filter((window) => !(window as FakeWindow).isDestroyed())
+    .map((window) => (window as { options: { x: number } }).options.x)
+    .toSorted((a, b) => a - b);
+const sayAll = () => {
+  for (const window of mocks.windows) say(window as FakeWindow, "ready");
+};
 const say = (window: FakeWindow, action: "ready" | "stop", frame?: unknown) => {
   for (const listener of mocks.listeners)
     listener(
@@ -204,10 +213,13 @@ describe("banner readiness", () => {
     mocks.displays.push(display(2, 1512, 2560));
     mocks.heard["display-added"]?.();
     expect(windows.ready()).toBe(false);
-    say(mocks.windows[1] as FakeWindow, "ready");
-    expect(windows.ready()).toBe(false);
+    // Both are drawn again: the one under way may have been moved by the system.
+    expect((mocks.windows[1] as FakeWindow).isDestroyed()).toBe(true);
     say(mocks.windows[2] as FakeWindow, "ready");
+    expect(windows.ready()).toBe(false);
+    say(mocks.windows[3] as FakeWindow, "ready");
     expect(windows.ready()).toBe(true);
+    expect(spots()).toEqual([446, 2482]);
   });
 });
 
@@ -234,6 +246,9 @@ describe("banners for displays known elsewhere first (2018)", () => {
     mocks.heard["display-added"]?.();
     say(mocks.windows[1] as FakeWindow, "ready");
     await vi.advanceTimersByTimeAsync(0);
+    expect(ready).toBeUndefined();
+    say(mocks.windows[2] as FakeWindow, "ready");
+    await vi.advanceTimersByTimeAsync(0);
     expect(ready).toBe(true);
     windows.dispose();
     vi.useRealTimers();
@@ -253,30 +268,91 @@ describe("displays that mirror each other (2018)", () => {
   });
   afterEach(() => windows.dispose());
 
+  const joined = () => [display(1, 0, 3840), display(2, 0, 1920)];
+  const apart = () => [display(1, 0, 3840), display(2, 3840, 1920)];
+
   it("share one banner on the narrower, and get their own once they are apart", () => {
-    mocks.displays = [display(1, 0, 3840), display(2, 0, 1920)];
+    mocks.displays = joined();
     windows.showBanner(view, 1);
-    expect(mocks.windows).toHaveLength(1);
-    expect((mocks.windows[0] as { options: { x: number } }).options.x).toBeLessThan(960);
-    say(mocks.windows[0] as FakeWindow, "ready");
+    expect(spots()).toEqual([650]);
+    sayAll();
     expect(windows.ready()).toBe(true);
     // The service hears that they are apart before Electron does.
     windows.showBanner(view, 2);
-    say(mocks.windows[1] as FakeWindow, "ready");
+    sayAll();
     expect(windows.ready()).toBe(false);
-    mocks.displays = [display(1, 0, 3840), display(2, 3840, 1920)];
+    mocks.displays = apart();
     mocks.heard["display-metrics-changed"]?.();
-    expect(mocks.windows).toHaveLength(3);
-    say(mocks.windows[2] as FakeWindow, "ready");
+    expect(windows.ready()).toBe(false);
+    sayAll();
     expect(windows.ready()).toBe(true);
+    // One on each, and none left where they were joined.
+    expect(spots()).toEqual([1610, 4490]);
   });
 
-  it("a new main display that moves the first one still gets a banner", () => {
+  it("get their own on a Mac too, where nobody says how many are needed", () => {
+    mocks.displays = joined();
     windows.showBanner(view);
-    say(mocks.windows[0] as FakeWindow, "ready");
+    sayAll();
+    mocks.displays = apart();
+    mocks.heard["display-metrics-changed"]?.();
+    expect(windows.ready()).toBe(false);
+    sayAll();
+    expect(windows.ready()).toBe(true);
+    expect(spots()).toEqual([1610, 4490]);
+  });
+
+  it("go back to one banner that fits both, also when the service hears it first", () => {
+    mocks.displays = apart();
+    windows.showBanner(view, 2);
+    sayAll();
+    windows.showBanner(view, 1);
+    sayAll();
+    mocks.displays = joined();
+    mocks.heard["display-metrics-changed"]?.();
+    sayAll();
+    expect(windows.ready()).toBe(true);
+    expect(spots()).toEqual([650]);
+  });
+
+  it("a new main display that moves the first one leaves neither without a banner", () => {
+    windows.showBanner(view);
+    sayAll();
     mocks.displays = [display(1, 2560, 1512), display(2, 0, 2560)];
     mocks.heard["display-added"]?.();
+    expect(windows.ready()).toBe(false);
+    sayAll();
+    expect(windows.ready()).toBe(true);
+    expect(spots()).toEqual([970, 3006]);
+  });
+
+  it("one that left and came back gets a new banner; a change that moves nothing draws none", () => {
+    mocks.displays = apart();
+    windows.showBanner(view);
+    sayAll();
+    mocks.heard["display-metrics-changed"]?.();
     expect(mocks.windows).toHaveLength(2);
+    mocks.displays = [display(1, 0, 3840)];
+    mocks.heard["display-removed"]?.();
+    sayAll();
+    expect(spots()).toEqual([1610]);
+    mocks.displays = [];
+    mocks.heard["display-removed"]?.();
+    expect(spots()).toEqual([1610]);
+    mocks.displays = apart();
+    mocks.heard["display-added"]?.();
+    expect(windows.ready()).toBe(false);
+    sayAll();
+    expect(spots()).toEqual([1610, 4490]);
+  });
+
+  it("the old banner keeps its Stop but covers nothing after the displays changed", () => {
+    windows.showBanner(view);
+    sayAll();
+    mocks.displays = [display(1, 1920, 1512)];
+    mocks.heard["display-metrics-changed"]?.();
+    expect((mocks.windows[0] as FakeWindow).isDestroyed()).toBe(false);
+    windows.showBanner({ ...view, controlling: true });
     expect(windows.ready()).toBe(false);
   });
 });

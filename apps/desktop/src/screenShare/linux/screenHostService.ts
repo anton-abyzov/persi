@@ -158,7 +158,7 @@ export class ScreenHostService {
     });
     const programs: DesktopPrograms = new DesktopPrograms(
       link,
-      { after, now, front: screen.front, places: screen.places },
+      { after, now, front: screen.front, places: screen.places, displaySet: screen.displaySet },
       {
         answer: (sid, answer, unlock) => void sessions.answerPrompt(sid, answer, unlock),
         stop: () => sessions.stop(),

@@ -51,6 +51,8 @@ export type ToWindowsMessage =
       readonly id: number;
       /** Ready only once this many displays have a drawn banner. */
       readonly displays: number;
+      /** Another number once the displays changed: a banner drawn before says nothing about these. */
+      readonly set: number;
       readonly view: ScreenShareBannerView;
     }
   | { readonly t: "banner_gone" };
@@ -264,9 +266,10 @@ export const parseToWindows = (value: unknown): ToWindowsMessage | null => {
       const view = readBannerView(fields.view);
       return view === null ||
         !isNumber(fields.id) ||
+        !isNumber(fields.set) ||
         !isWhole(fields.displays, 1, BROKER_MAX_DISPLAYS)
         ? null
-        : { t: "banner", id: fields.id, displays: fields.displays, view };
+        : { t: "banner", id: fields.id, displays: fields.displays, set: fields.set, view };
     }
     case "banner_gone":
       return { t: "banner_gone" };

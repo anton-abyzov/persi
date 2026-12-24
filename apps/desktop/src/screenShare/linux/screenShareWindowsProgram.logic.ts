@@ -15,7 +15,8 @@ export type ProgramWindows = Pick<
 
 /**
  * A painted banner reaches the screen only with the desktop's next picture, and a desktop that is
- * still starting was measured to take 0.8 s. A banner that replaces one already up needs no wait.
+ * still starting was measured to take 0.8 s. A banner that replaces one already up on
+ * the same displays needs no wait.
  */
 export const BANNER_SETTLE_MS = 1_500;
 
@@ -28,13 +29,19 @@ export const runWindowsProgram = (input: {
 }): (() => void) => {
   /** The banner the service waits for or counts on. A lost one is never ready again. */
   let banner: number | undefined;
-  /** How many displays had a banner when the last one was reported; 0 while none is up. */
-  let shown = 0;
+  /** The displays the last reported banner was drawn for; none while no banner is up there. */
+  let shown: number | undefined;
+  /** The banner not reported yet, and the displays it is for. */
+  let waiting: { readonly id: number; readonly set: number } | undefined;
   let cancelSettle = () => {};
   let over = false;
-  const lost = () => {
-    shown = 0;
+  const forget = () => {
+    shown = undefined;
+    waiting = undefined;
     cancelSettle();
+  };
+  const lost = () => {
+    forget();
     if (banner === undefined) return;
     connection.send({ t: "banner_lost", id: banner });
     banner = undefined;
@@ -43,12 +50,34 @@ export const runWindowsProgram = (input: {
     answer: (sid, answer, unlock) => connection.send({ t: "answer", sid, answer, unlock }),
     stop: () => connection.send({ t: "stop" }),
     bannerLost: lost,
+    // Drawn again for displays that changed under it: what was painted before counts no more.
+    bannerMoved: () => {
+      shown = undefined;
+      if (waiting !== undefined) report(waiting.id, waiting.set);
+    },
   });
+  /** Tells the service once every banner is painted and the desktop had time to show it. */
+  const report = (id: number, set: number) => {
+    const mine = { id, set };
+    waiting = mine;
+    cancelSettle();
+    void windows.whenReady().then((ready) => {
+      // Only for the banner last asked for: the wait for a replaced one ends with it.
+      if (!ready || waiting !== mine) return;
+      const done = () => {
+        shown = set;
+        waiting = undefined;
+        connection.send({ t: "banner_ready", id });
+      };
+      if (shown === set) done();
+      else cancelSettle = input.after(BANNER_SETTLE_MS, done);
+    });
+  };
   const finish = () => {
     if (over) return;
     over = true;
     banner = undefined;
-    cancelSettle();
+    forget();
     connection.close();
     windows.dispose();
     input.quit();
@@ -62,27 +91,13 @@ export const runWindowsProgram = (input: {
           return windows.showPrompt(message.view);
         case "prompt_gone":
           return windows.hidePrompt();
-        case "banner": {
-          const { id, displays } = message;
-          banner = id;
-          cancelSettle();
+        case "banner":
+          banner = message.id;
           if (!windows.showBanner(message.view, message.displays)) return lost();
-          void windows.whenReady().then((ready) => {
-            // Only for the banner last asked for: the wait for a replaced one ends with it.
-            if (!ready || banner !== id) return;
-            const report = () => {
-              shown = displays;
-              connection.send({ t: "banner_ready", id });
-            };
-            if (shown === displays) report();
-            else cancelSettle = input.after(BANNER_SETTLE_MS, report);
-          });
-          return;
-        }
+          return report(message.id, message.set);
         case "banner_gone":
           banner = undefined;
-          shown = 0;
-          cancelSettle();
+          forget();
           return windows.hideBanner();
       }
     },

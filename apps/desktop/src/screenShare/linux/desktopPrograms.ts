@@ -76,6 +76,8 @@ export class DesktopPrograms {
     readonly front: () => ScreenShareFront;
     /** How many banners cover the displays there are now. */
     readonly places: () => number;
+    /** Another number once those displays changed. */
+    readonly displaySet: () => number;
   };
   private readonly handlers: Handlers;
   private readonly roles = new Map<number, DesktopRole>();
@@ -155,7 +157,8 @@ export class DesktopPrograms {
     Math.max(BANNER_WAIT_MS, this.signedInAt + BANNER_AFTER_SIGN_IN_MS - this.deps.now());
 
   private bannerMessage({ id, view }: Banner): ToWindowsMessage {
-    return { t: "banner", id, displays: this.deps.places(), view };
+    const { places, displaySet } = this.deps;
+    return { t: "banner", id, displays: places(), set: displaySet(), view };
   }
 
   private dropBanner(): void {

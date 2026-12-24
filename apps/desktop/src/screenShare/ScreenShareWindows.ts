@@ -33,6 +33,8 @@ export interface ScreenShareWindowHandlers {
   readonly stop: () => void;
   /** A banner went away without this code closing it. */
   readonly bannerLost: () => void;
+  /** 2018: the displays changed under the banners, and new ones are being drawn. */
+  readonly bannerMoved?: () => void;
 }
 
 /**
@@ -43,6 +45,23 @@ export const BANNER_READY_MS = 5_000;
 
 /** Displays that mirror each other are in one place, and share a banner. */
 const placeOf = ({ bounds }: Electron.Display) => `${bounds.x}:${bounds.y}`;
+
+/** The displays that get a banner. The narrowest of mirrored ones shows all of it, so it is the one. */
+const bannerDisplays = (): ReadonlyArray<Electron.Display> => {
+  const places = new Map<string, Electron.Display>();
+  for (const display of Electron.screen
+    .getAllDisplays()
+    .toSorted((a, b) => a.workArea.width - b.workArea.width || a.id - b.id))
+    if (!places.has(placeOf(display))) places.set(placeOf(display), display);
+  return [...places.values()];
+};
+
+/** Changes when a banner drawn before may no longer be on the display it was drawn for. */
+const layoutOf = (displays: ReadonlyArray<Electron.Display>): string =>
+  displays
+    .map((display) => `${display.id}:${placeOf(display)}:${display.bounds.width}`)
+    .toSorted()
+    .join(" ");
 
 const dataUrl = (html: string) => `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 
@@ -68,12 +87,14 @@ export class ScreenShareWindows {
     { ready: boolean; timer: ReturnType<typeof setTimeout> | undefined }
   >();
   private readyWaiters: Array<(ready: boolean) => void> = [];
-  /** Which display each banner covers. */
+  /** Which display each banner covers; none for one drawn before the displays changed. */
   private readonly displayOf = new Map<Electron.BrowserWindow, number>();
   /** The session the banners up now belong to (its viewer and start); another's never retire into it. */
   private owner: string | undefined;
   /** The banner's page while banners are up, for a display that arrives later. */
   private bannerUrl: string | undefined;
+  /** 2018: how the displays were when `banners` were put up. */
+  private layout = "";
   /** 2018: how many displays must have a banner; one more may be known elsewhere than here yet. */
   private displaysNeeded = 1;
   private readonly onMessage: (event: Electron.IpcMainEvent, message: unknown) => void;
@@ -166,23 +187,43 @@ export class ScreenShareWindows {
     if (window !== undefined && !window.isDestroyed()) window.destroy();
   }
 
-  /** A display plugged in while the screen is viewed gets its banner too. */
-  private readonly onDisplayAdded = (): void => this.cover();
-
-  /** 2018: displays that no longer mirror each other, known elsewhere before here. */
-  private readonly onDisplayMoved = (): void => {
-    if (this.banners.length < this.displaysNeeded) this.cover();
-  };
-
-  /** A banner for each place that has none. */
-  private cover(): void {
+  /**
+   * A display came, went, moved, or began or stopped mirroring another while the screen is viewed.
+   * The system may or may not have moved a banner along with its display, so all are drawn again.
+   * The old ones stay, with their Stop, until the new ones are ready, but cover nothing.
+   */
+  private readonly onDisplaysChanged = (): void => {
     const html = this.bannerUrl;
     if (html === undefined) return;
+    const layout = layoutOf(bannerDisplays());
+    // None at all: there is nothing to see, and nowhere to put a banner.
+    if (layout === "" || layout === this.layout) return;
+    this.retire(true);
     try {
       this.addBanners(html);
     } catch {
-      this.handlers.bannerLost();
+      return this.handlers.bannerLost();
     }
+    this.handlers.bannerMoved?.();
+  };
+
+  private listen(on: boolean): void {
+    const { screen } = Electron;
+    screen.removeListener("display-added", this.onDisplaysChanged);
+    screen.removeListener("display-removed", this.onDisplaysChanged);
+    screen.removeListener("display-metrics-changed", this.onDisplaysChanged);
+    if (!on) return;
+    screen.on("display-added", this.onDisplaysChanged);
+    screen.on("display-removed", this.onDisplaysChanged);
+    screen.on("display-metrics-changed", this.onDisplaysChanged);
+  }
+
+  /** Makes room for new banners. The ready ones stay up when `keep`; one that never got ready goes. */
+  private retire(keep: boolean): void {
+    const up = [...this.retiring, ...this.banners];
+    this.retiring = keep ? up.filter((window) => this.isReady(window)) : [];
+    this.banners = [];
+    this.destroy(up.filter((window) => !this.retiring.includes(window)));
   }
 
   /**
@@ -202,10 +243,7 @@ export class ScreenShareWindows {
     const owner = `${view.shortId}:${view.startedAt}`;
     const same = this.owner === owner;
     this.owner = owner;
-    const up = [...this.retiring, ...this.banners];
-    this.retiring = same ? up.filter((window) => this.isReady(window)) : [];
-    this.banners = [];
-    this.destroy(up.filter((window) => !this.retiring.includes(window)));
+    this.retire(same);
     const html = dataUrl(bannerHtml(view, this.words));
     try {
       this.addBanners(html);
@@ -218,10 +256,7 @@ export class ScreenShareWindows {
       return false;
     }
     this.bannerUrl = html;
-    Electron.screen.removeListener("display-added", this.onDisplayAdded);
-    Electron.screen.on("display-added", this.onDisplayAdded);
-    Electron.screen.removeListener("display-metrics-changed", this.onDisplayMoved);
-    Electron.screen.on("display-metrics-changed", this.onDisplayMoved);
+    this.listen(true);
     return true;
   }
 
@@ -293,19 +328,11 @@ export class ScreenShareWindows {
   }
 
   private addBanners(html: string): void {
-    const has = new Set(this.banners.map((window) => this.displayOf.get(window)));
-    // The narrowest of mirrored displays shows the whole banner, so it goes first.
-    const displays = Electron.screen
-      .getAllDisplays()
-      .toSorted((a, b) => a.workArea.width - b.workArea.width);
-    // Read from where the displays are now: a new one can move the others.
-    const covered = new Set(displays.filter(({ id }) => has.has(id)).map(placeOf));
-    for (const display of displays) {
-      const place = placeOf(display);
-      if (covered.has(place)) continue;
-      covered.add(place);
-      this.addBanner(display, html);
-    }
+    const displays = bannerDisplays();
+    const layout = layoutOf(displays);
+    if (layout !== this.layout) for (const old of this.retiring) this.displayOf.delete(old);
+    this.layout = layout;
+    for (const display of displays) this.addBanner(display, html);
   }
 
   private addBanner(display: Electron.Display, html: string): void {
@@ -352,8 +379,7 @@ export class ScreenShareWindows {
   hideBanner(): void {
     this.bannerUrl = undefined;
     this.owner = undefined;
-    Electron.screen.removeListener("display-added", this.onDisplayAdded);
-    Electron.screen.removeListener("display-metrics-changed", this.onDisplayMoved);
+    this.listen(false);
     const windows = [...this.banners, ...this.retiring];
     // Emptied first, so their closing is not taken for a lost banner.
     this.banners = [];
