@@ -218,6 +218,9 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         val threadCoordinator = root.threadCoordinator(navPlace.current, navPlace.previous, state)
         val besideCoordinator = root.besideCoordinator(navPlace.current, navPlace.previous, state, navPlace.overHome)
         val threadsBeside = root.threadsBeside(navPlace.current, navPlace.previous, state, navPlace.overHome)
+        // The drawer marks the root chat on screen, as the iPhone's `drawerSelection`: nothing
+        // while a thread is open over a chat.
+        val drawerSelected = navPlace.current?.takeIf { navPlace.previous == null }
         val appContext = LocalContext.current.applicationContext
         // Only "Continue on <machine>'s coordinator" takes the draft along ([carriesDraft]); a
         // choice in the coordinator sheet leaves it where it was typed, as on the iPhone.
@@ -298,7 +301,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         val sidebarContent: @Composable () -> Unit = {
             com.specwithcode.android.ui.home.NavigationColumn(
                 root, state, threadCoordinator, besideCoordinator,
-                sidebar = { ProjectSidebar(state, sidebar, sidebarActions, host, selected = navPlace.current, machineChips = true) },
+                sidebar = { ProjectSidebar(state, sidebar, sidebarActions, host, selected = drawerSelected, machineChips = true) },
                 coordinator = { target ->
                     val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts, coordinatorPicks = root.picks) }
                     ChatScreen(
@@ -471,7 +474,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     if (top?.id == entry.id) below[0] = nav.previousBackStackEntry?.destination?.hasRoute<HomeRoute>() == true
                     val overHome = below[0] == true
                     val isRoot = root.isRootChat(target, overHome)
-                    com.specwithcode.android.ui.home.RootChatFrame(isRoot, state, sidebar, sidebarActions, host, selected = navPlace.current) { onMenu ->
+                    com.specwithcode.android.ui.home.RootChatFrame(isRoot, state, sidebar, sidebarActions, host, selected = drawerSelected) { onMenu ->
                     ChatScreen(
                         onMenu = onMenu,
                         showsBack = !isRoot,

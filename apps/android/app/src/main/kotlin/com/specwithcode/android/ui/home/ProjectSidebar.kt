@@ -232,7 +232,7 @@ private fun ProjectList(state: AppState, sidebar: SidebarState, actions: Sidebar
         state = rememberLazyListState(),
         contentPadding = PaddingValues(start = WeaveSpacing.s3, end = WeaveSpacing.s3, bottom = WeaveSpacing.s4),
     ) {
-        persiSection(sections.persi, state, actions, host)
+        persiSection(sections.persi, state, actions, host, selected)
         sections.noProjectsOn?.let { line ->
             header("Projects")
             item("noProjectsOn") {
@@ -242,7 +242,7 @@ private fun ProjectList(state: AppState, sidebar: SidebarState, actions: Sidebar
         if (sections.showsProjects) {
             header("Projects")
             fun rows(list: List<DrawerSections.ProjectRow>) = list.forEach { row ->
-                drawerProjectRow(row, counts[row.project.ref] ?: OverviewUi.section(state, row.project), state, sidebar, actions, host)
+                drawerProjectRow(row, counts[row.project.ref] ?: OverviewUi.section(state, row.project), state, sidebar, actions, host, selected)
             }
             rows(sections.projects)
             sections.projectsFold?.let { fold -> item("fold/projects") { FoldButton(fold, "drawer.fold.projects") { sidebar.folds = sidebar.folds.copy(allProjects = !fold.open) } } }
@@ -267,7 +267,7 @@ private fun ProjectList(state: AppState, sidebar: SidebarState, actions: Sidebar
                     )
                 }
                 items(group.threads, key = { "r/${it.ref.environmentId}/${it.ref.threadId}" }) { thread ->
-                    ActionThreadRow(thread, host, showProject = true, tagPrefix = "drawer.recent", machineColor = thread.placement.ownerColor) {
+                    ActionThreadRow(thread, host, showProject = true, tagPrefix = "drawer.recent", machineColor = thread.placement.ownerColor, selected = selected == ChatTarget.Thread(thread.ref)) {
                         actions.onOpen(ChatTarget.Thread(thread.ref))
                     }
                 }
@@ -324,11 +324,13 @@ private fun MachineChips(state: AppState, active: String?, onPick: (String?) -> 
 }
 
 /** Persi's rows: one for the machines linked, one per assistant that did not join; or the set-up offer or the wait. */
-private fun LazyListScope.persiSection(persi: DrawerSections.Persi, state: AppState, actions: SidebarActions, host: RowActionHost?) {
+private fun LazyListScope.persiSection(persi: DrawerSections.Persi, state: AppState, actions: SidebarActions, host: RowActionHost?, selected: ChatTarget?) {
     when (persi) {
         is DrawerSections.Persi.Rows -> for (row in persi.rows) {
             item("percy/${row.seat.ref.environmentId}/${row.seat.ref.projectId}") {
-                PersiSeatRow(row.seat, state, tagPrefix = "drawer.percy") { actions.onOpen(ChatTarget.Aide(row.seat.ref)) }
+                // Persi's row stays marked on whichever seat its chat is on.
+                val shown = (selected as? ChatTarget.Aide)?.let { row.seat.contains(it.project) } == true
+                PersiSeatRow(row.seat, state, tagPrefix = "drawer.percy", selected = shown) { actions.onOpen(ChatTarget.Aide(row.seat.ref)) }
             }
         }
         DrawerSections.Persi.SetUp -> item("percy/setup") { SetUpPersiRow(host, actions) }
@@ -350,7 +352,7 @@ private fun LazyListScope.persiSection(persi: DrawerSections.Persi, state: AppSt
  * "Persi on <machine>" with "not joined" beside it for an assistant that did not join.
  */
 @Composable
-internal fun PersiSeatRow(seat: ProjectSummary, state: AppState, tagPrefix: String, onOpen: () -> Unit) {
+internal fun PersiSeatRow(seat: ProjectSummary, state: AppState, tagPrefix: String, selected: Boolean = false, onOpen: () -> Unit) {
     val section = remember(state, seat) { OverviewUi.section(state, seat) }
     ProjectRow(
         section,
@@ -361,6 +363,7 @@ internal fun PersiSeatRow(seat: ProjectSummary, state: AppState, tagPrefix: Stri
         subtitle = seat.aideRowSubtitle,
         tag = "$tagPrefix.${seat.ref.environmentId}",
         spoken = listOfNotNull(seat.aideRowSubtitle, OverviewLines.spoken(seat).ifEmpty { null }).joinToString(", "),
+        selected = selected,
     )
 }
 
@@ -415,6 +418,7 @@ private fun LazyListScope.drawerProjectRow(
     sidebar: SidebarState,
     actions: SidebarActions,
     host: RowActionHost?,
+    selected: ChatTarget?,
 ) {
     val ref = row.project.ref
     val isOpen = sidebar.isExpanded(ref, section.pendingCount > 0)
@@ -430,11 +434,12 @@ private fun LazyListScope.drawerProjectRow(
             onEdit = actions.onEditProject?.let { edit -> { edit(ref) } },
             machines = row.machines,
             subtitle = row.subtitle,
+            selected = selected == ChatTarget.Project(ref),
         )
     }
     if (isOpen) {
         items(section.threads, key = { "t/${it.ref.environmentId}/${it.ref.threadId}" }) { thread ->
-            ActionThreadRow(thread, host, showProject = false, indent = true, tagPrefix = "drawer.thread") {
+            ActionThreadRow(thread, host, showProject = false, indent = true, tagPrefix = "drawer.thread", selected = selected == ChatTarget.Thread(thread.ref)) {
                 actions.onOpen(ChatTarget.Thread(thread.ref))
             }
         }

@@ -1,5 +1,6 @@
 package com.specwithcode.android.ui.home
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -103,6 +105,8 @@ internal fun ProjectRow(
     tag: String = "$tagPrefix.${section.project.ref.projectId}",
     /** What the row says to accessibility after its name; null builds it from the counts. */
     spoken: String? = null,
+    /** The drawer row of the chat on screen. */
+    selected: Boolean = false,
 ) {
     val project = section.project
     val colors = Weave.colors
@@ -111,6 +115,7 @@ internal fun ProjectRow(
         Row(
             Modifier
                 .fillMaxWidth()
+                .drawerSelection(selected)
                 .heightIn(min = 56.dp)
                 .combinedClickable(
                     role = Role.Button,
@@ -266,15 +271,29 @@ internal fun ActionThreadRow(
     indent: Boolean = false,
     tagPrefix: String = "thread.row",
     machineColor: com.specwithcode.wire.MachineColor? = null,
+    /** The drawer row of the chat on screen. */
+    selected: Boolean = false,
     onOpen: () -> Unit,
 ) {
-    if (host == null) {
-        ThreadRow(thread, showProject, Modifier.combinedClickableButton(onOpen), indent, tagPrefix, machineColor)
-    } else {
-        ThreadRowActions(thread, host, onOpen, "$tagPrefix.${thread.ref.threadId}") { modifier ->
-            ThreadRow(thread, showProject, modifier, indent, tagPrefix, machineColor)
+    Box(Modifier.drawerSelection(selected)) {
+        if (host == null) {
+            ThreadRow(thread, showProject, Modifier.combinedClickableButton(onOpen), indent, tagPrefix, machineColor)
+        } else {
+            ThreadRowActions(thread, host, onOpen, "$tagPrefix.${thread.ref.threadId}") { modifier ->
+                ThreadRow(thread, showProject, modifier, indent, tagPrefix, machineColor)
+            }
         }
     }
+}
+
+/** Marks the drawer row of the chat on screen, as the iPhone's `drawerSelection`. */
+@Composable
+internal fun Modifier.drawerSelection(selected: Boolean): Modifier {
+    if (!selected) return this
+    val panel = Weave.colors.panel
+    return this
+        .background(panel, androidx.compose.foundation.shape.RoundedCornerShape(com.specwithcode.android.ui.theme.WeaveRadius.lg))
+        .semantics { this.selected = true }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
