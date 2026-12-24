@@ -43,3 +43,22 @@ export function lockedRefusal(
   if (mode === "off") return "helper_blocked";
   return mode === "available" ? "locked_no_grant" : "not_opted_in";
 }
+
+/** Only the host's authenticated device record can vouch for a linked app. */
+export function renewOnView(
+  store: ScreenShareStore,
+  device: Viewer,
+  viewedAt: number,
+  after: (ms: number, task: () => void) => unknown,
+  changed: () => void,
+) {
+  if (
+    device.kind !== "connect" ||
+    device.linked !== true ||
+    !store.hasControlGrant(device.thumbprint)
+  )
+    return;
+  after(0, () => {
+    if (store.touchDeviceGrants(device.thumbprint, viewedAt)) changed();
+  });
+}

@@ -394,7 +394,7 @@ export class ScreenShareStore {
   /**
    * The device opened again: its grants show the name it has now, on both
    * lists. Nothing else about a grant changes, least of all when it was last
-   * used: viewing does not keep a control grant alive. True when nothing
+   * used. Grant renewal is handled separately. True when nothing
    * needed writing or it was written.
    */
   refreshGrantNames(thumbprint: string, device: KeptViewer): boolean {
@@ -463,6 +463,30 @@ export class ScreenShareStore {
       unlockGrants: this.liveUnlockGrants(controlGrants).filter(
         (grant) => grant.thumbprint !== device.thumbprint,
       ),
+    });
+  }
+
+  /** One atomic write, after the authenticated view starts. Never recreate a removed grant. */
+  touchDeviceGrants(thumbprint: string, viewedAt: number): boolean {
+    const same = (g: { thumbprint: string }) => g.thumbprint === thumbprint;
+    const control = this.liveControlGrants();
+    const unlock = this.liveUnlockGrants(control);
+    const held = control.find(same);
+    if (!held || !this.hasGrant(thumbprint) || Date.parse(held.grantedAt) > viewedAt) return false;
+    const canUnlock = unlock.find(same);
+    const due = (grant: ScreenShareUnlockGrant) =>
+      Date.parse(grant.grantedAt) <= viewedAt && viewedAt - Date.parse(grant.lastUsedAt) >= 60_000;
+    if (!due(held) && !(canUnlock && due(canUnlock))) return false;
+    const renew = <T extends ScreenShareUnlockGrant>(grant: T): T =>
+      same(grant) &&
+      Date.parse(grant.lastUsedAt) < viewedAt &&
+      Date.parse(grant.grantedAt) <= viewedAt
+        ? { ...grant, lastUsedAt: new Date(viewedAt).toISOString() }
+        : grant;
+    return this.save({
+      ...this.state,
+      controlGrants: control.map(renew),
+      unlockGrants: unlock.map(renew),
     });
   }
 

@@ -37,6 +37,7 @@ import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopState from "../../app/DesktopState.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "../../backend/DesktopLocalEnvironmentAuth.ts";
+import { requestDesktopServiceTicket } from "../../backend/desktopServiceBearerRenewal.ts";
 import * as DesktopLocalService from "../../backend/DesktopLocalService.ts";
 import {
   DESKTOP_SERVICE_CREDENTIAL_FILE,
@@ -528,18 +529,9 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
     if (found === null) return null;
     const { httpBaseUrl } = found;
     const bearer = yield* localAuth.getBearerToken;
-    const ticket = yield* Effect.tryPromise(async () => {
-      const response = await fetch(new URL("/api/auth/websocket-ticket", httpBaseUrl), {
-        method: "POST",
-        headers: { authorization: `Bearer ${bearer}` },
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (response.status === 401) return null;
-      if (!response.ok) throw new Error(`ticket ${response.status}`);
-      const body = (await response.json()) as { readonly ticket?: unknown };
-      if (typeof body.ticket !== "string") throw new Error("no ticket");
-      return body.ticket;
-    });
+    const ticket = yield* Effect.tryPromise(() =>
+      requestDesktopServiceTicket(httpBaseUrl, bearer, fetch),
+    );
     if (ticket === null) {
       yield* localService.rejectBearerToken?.(bearer) ?? Effect.void;
       return null;
@@ -730,6 +722,10 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
                 ? (attached.stateDir ?? environment.path.join(attached.baseDir, "userdata"))
                 : environment.stateDir,
               helper: controlDeps.lockScreen,
+              loginItem: () =>
+                environment.isPackaged && localService.usesDefaultHome
+                  ? Electron.app.getLoginItemSettings().status
+                  : undefined,
               app,
               service: () =>
                 controllerForAttachedService(environment, attached ?? null).readState(),

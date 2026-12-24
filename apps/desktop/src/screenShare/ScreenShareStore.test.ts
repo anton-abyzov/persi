@@ -897,3 +897,64 @@ describe("ScreenShareStore and Can unlock (1958, AC-75)", () => {
     expect(store.appendLockEvent("missing", "relocked", "2026-11-25T12:11:00.000Z")).toBe(false);
   });
 });
+
+describe("view renewal for an approved device", () => {
+  const day = 86_400_000;
+  function setup() {
+    const d = disk();
+    let writes = 0;
+    const store = new ScreenShareStore({
+      ...d.io,
+      write: (bytes) => {
+        writes++;
+        d.io.write(bytes);
+      },
+    });
+    store.addGrant(DEVICE);
+    return { ...d, store, writes: () => writes };
+  }
+  it("renews only this device's control and unlock together on day 29 through day 58", () => {
+    const { store, advance, io, writes } = setup();
+    for (const thumbprint of ["t1", "other"]) {
+      store.addControlGrant({ ...DEVICE, thumbprint });
+      store.addUnlockGrant(thumbprint);
+    }
+    const before = writes();
+    advance(29 * day);
+    store.touchGrant("t1");
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(true);
+    expect(writes()).toBe(before + 2);
+    advance(59_999);
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(false);
+    expect(writes()).toBe(before + 2);
+    advance(29 * day);
+    const reopened = new ScreenShareStore(io);
+    expect(reopened.controlGrants.map((g) => g.thumbprint)).toEqual(["t1"]);
+    expect(reopened.unlockGrants.map((g) => g.thumbprint)).toEqual(["t1"]);
+  });
+  it("never revives a missing, expired or removed control grant", () => {
+    const { store, advance, io } = setup();
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(false);
+    store.addControlGrant(DEVICE);
+    store.addUnlockGrant("t1");
+    advance(31 * day);
+    store.addGrant(DEVICE);
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(false);
+    expect(store.hasUnlockGrant("t1")).toBe(false);
+    store.addControlGrant(DEVICE);
+    advance(day);
+    store.removeGrant("t1");
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(false);
+  });
+  it("renews live control without reviving an expired unlock", () => {
+    const { store, advance, io } = setup();
+    store.addControlGrant(DEVICE);
+    store.addUnlockGrant("t1");
+    advance(20 * day);
+    store.touchControlGrant("t1");
+    store.touchGrant("t1");
+    advance(11 * day);
+    expect(store.touchDeviceGrants("t1", io.now())).toBe(true);
+    expect(store.hasUnlockGrant("t1")).toBe(false);
+  });
+});
