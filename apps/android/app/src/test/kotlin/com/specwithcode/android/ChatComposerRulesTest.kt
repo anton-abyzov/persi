@@ -14,6 +14,7 @@ import com.specwithcode.android.ui.chat.ComposerRules
 import com.specwithcode.android.ui.chat.SpeechEngine
 import com.specwithcode.android.ui.chat.SpeechEvent
 import com.specwithcode.android.ui.chat.tailSignature
+import com.specwithcode.android.ui.chat.toolLabel
 import com.specwithcode.android.ui.chat.toolShownDetail
 import com.specwithcode.sync.AppModel
 import com.specwithcode.sync.ChatTarget
@@ -123,6 +124,16 @@ class ChatComposerRulesTest {
         assertEquals("Exit 1", toolShownDetail(failed, expanded = false))
         val bare = Kind.Tool("Ran tests", "Tool: shell", "terminal", ToolStatus.Failed)
         assertEquals("Tool: shell", toolShownDetail(bare, expanded = false))
+    }
+
+    /** As the iPhone's `ToolRow` VoiceOver label: title, shown detail, capitalised state, no category. */
+    @Test fun aToolRowReadsItsTitleDetailAndState() {
+        val ok = Kind.Tool("Ran ls", "ls\nTool: shell", "terminal", ToolStatus.Completed)
+        assertEquals("Ran ls, Done", toolLabel(ok, toolShownDetail(ok, expanded = false)))
+        val failed = Kind.Tool("Ran tests", "Exit 1\nTool: shell", "terminal", ToolStatus.Failed)
+        assertEquals("Ran tests, Exit 1, Failed", toolLabel(failed, toolShownDetail(failed, expanded = false)))
+        val running = Kind.Tool("Searching", null, "magnifyingglass", ToolStatus.Running)
+        assertEquals("Searching, Running", toolLabel(running, toolShownDetail(running, expanded = false)))
     }
 
     @Test fun earlierMessagesNeedTheMachineOnlyWhenNothingIsHeldHere() {
