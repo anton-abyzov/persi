@@ -164,7 +164,8 @@ export class BrokerControl {
 
   private owe(answer: string, run: ControlRun | null): void {
     const waiting = this.owed.get(answer);
-    if (waiting === undefined) this.owed.set(answer, [run]);
+    // The broker does not answer a leave it may not grant, so an earlier one is not waited for.
+    if (waiting === undefined || answer === "left_unlocked") this.owed.set(answer, [run]);
     else waiting.push(run);
   }
 

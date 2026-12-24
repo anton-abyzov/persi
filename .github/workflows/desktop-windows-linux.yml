@@ -219,13 +219,13 @@ jobs:
         if: env.RELEASE_TAG == ''
         run: |
           set -euo pipefail
-          systemd-analyze verify --recursive-errors=no /usr/lib/systemd/system/persi-screen.service
-          udevadm verify /usr/lib/udev/rules.d/70-persi-screen.rules
+          systemd-analyze verify --recursive-errors=no /usr/lib/systemd/system/persi-screen-host.service
+          udevadm verify /usr/lib/udev/rules.d/71-persi-screen.rules
           getent passwd persi-screen
-          state="$(systemctl is-enabled persi-screen.service || true)"
-          [ "$state" = disabled ] || { echo "::error::persi-screen.service is $state after an install"; exit 1; }
-          state="$(systemctl is-active persi-screen.service || true)"
-          [ "$state" = inactive ] || { echo "::error::persi-screen.service is $state after an install"; exit 1; }
+          state="$(systemctl is-enabled persi-screen-host.service || true)"
+          [ "$state" = disabled ] || { echo "::error::persi-screen-host.service is $state after an install"; exit 1; }
+          state="$(systemctl is-active persi-screen-host.service || true)"
+          [ "$state" = inactive ] || { echo "::error::persi-screen-host.service is $state after an install"; exit 1; }
 
       # "Install command-line tool" with the app's own code against the installed .deb, in a
       # throwaway home: install, a new login shell runs specwithcode --version, launch repair, Remove.
