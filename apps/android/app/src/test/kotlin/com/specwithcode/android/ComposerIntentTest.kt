@@ -1,7 +1,10 @@
 package com.specwithcode.android
 
+import com.specwithcode.android.ui.chat.ComposerKey
+import com.specwithcode.android.ui.chat.ComposerKeyAction
 import com.specwithcode.android.ui.chat.ComposerRules
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -23,5 +26,25 @@ class ComposerIntentTest {
         assertTrue(ComposerRules.micIsMain(hasMic = true, held = held, empty = true, showsStop = true), "a reply started")
         assertFalse(ComposerRules.micHeld(listening = true, micIsMain = false), "begun beside Send")
         assertFalse(ComposerRules.micHeld(listening = false, micIsMain = true), "stopped")
+    }
+
+    /**
+     * A hardware keyboard: Enter sends, Shift+Enter adds a line, Ctrl or Meta+Enter is the
+     * iPhone's Command+Return, other chords are left to the field, and Escape leaves the field. A
+     * software keyboard's Enter adds a line.
+     */
+    @Test fun hardwareEnterSendsAndEscapeLeavesTheField() {
+        fun enter(shift: Boolean = false, ctrl: Boolean = false, alt: Boolean = false, meta: Boolean = false, soft: Boolean = false) =
+            ComposerRules.keyAction(ComposerKey.Enter, shift, ctrl, alt, meta, soft)
+        assertEquals(ComposerKeyAction.Send, enter())
+        assertEquals(ComposerKeyAction.None, enter(shift = true))
+        assertEquals(ComposerKeyAction.Send, enter(ctrl = true))
+        assertEquals(ComposerKeyAction.Send, enter(meta = true))
+        assertEquals(ComposerKeyAction.None, enter(alt = true), "Option+Return is not a chord the iPhone sends on")
+        assertEquals(ComposerKeyAction.None, enter(ctrl = true, shift = true))
+        assertEquals(ComposerKeyAction.None, enter(ctrl = true, meta = true))
+        assertEquals(ComposerKeyAction.None, enter(soft = true), "the software Enter adds a line")
+        assertEquals(ComposerKeyAction.LeaveField, ComposerRules.keyAction(ComposerKey.Escape, shift = false, ctrl = false, alt = false, meta = false))
+        assertEquals(ComposerKeyAction.None, ComposerRules.keyAction(ComposerKey.Other, shift = false, ctrl = false, alt = false, meta = false))
     }
 }

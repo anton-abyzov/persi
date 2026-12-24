@@ -259,9 +259,32 @@ internal object ComposerRules {
     /** A reader scrolled up keeps their place when sending with the keyboard up. */
     fun followsSend(nearBottom: Boolean, composerFocused: Boolean): Boolean = nearBottom || !composerFocused
 
-    /** Whether Ctrl+Enter (or Meta+Enter on ChromeOS and Mac keyboards) sends. Plain Enter stays a newline. */
-    fun sendsOnKey(enter: Boolean, ctrl: Boolean, meta: Boolean): Boolean = enter && (ctrl || meta)
+    /**
+     * What a key pressed in the field does, as the iPhone's `ComposerBar`. Only a hardware
+     * keyboard reports key presses there: its Enter sends and Shift+Enter adds a line. Ctrl+Enter,
+     * or Meta+Enter on ChromeOS and Mac keyboards, is the iPhone's Command+Return and sends too.
+     * Any other chord is left to the field. Escape takes focus out of the field. A key a software
+     * keyboard sends ([soft]) is left to the field, so its Enter adds a line.
+     */
+    fun keyAction(key: ComposerKey, shift: Boolean, ctrl: Boolean, alt: Boolean, meta: Boolean, soft: Boolean = false): ComposerKeyAction {
+        if (soft) return ComposerKeyAction.None
+        return when (key) {
+            ComposerKey.Escape -> ComposerKeyAction.LeaveField
+            ComposerKey.Enter -> {
+                val command = ctrl != meta
+                val chord = shift || alt || ctrl || meta
+                if (!chord || (command && !shift && !alt)) ComposerKeyAction.Send else ComposerKeyAction.None
+            }
+            ComposerKey.Other -> ComposerKeyAction.None
+        }
+    }
 }
+
+/** The keys the composer's field answers itself. */
+enum class ComposerKey { Enter, Escape, Other }
+
+/** What a key in the composer's field does: send (when there is something to send), leave the field, or nothing. */
+enum class ComposerKeyAction { Send, LeaveField, None }
 
 /** A withheld tool output the person asked to see. */
 sealed interface WithheldView {

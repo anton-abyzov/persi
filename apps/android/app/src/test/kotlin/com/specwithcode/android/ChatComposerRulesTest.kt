@@ -8,6 +8,8 @@ import com.specwithcode.android.ui.chat.ChatEvent
 import com.specwithcode.android.ui.chat.ChatKindLine
 import com.specwithcode.android.ui.chat.ChatRules
 import com.specwithcode.android.ui.chat.ChatViewModel
+import com.specwithcode.android.ui.chat.ComposerKey
+import com.specwithcode.android.ui.chat.ComposerKeyAction
 import com.specwithcode.android.ui.chat.ComposerRules
 import com.specwithcode.android.ui.chat.SpeechEngine
 import com.specwithcode.android.ui.chat.SpeechEvent
@@ -85,11 +87,18 @@ class ChatComposerRulesTest {
         assertFalse(ComposerRules.followsSend(nearBottom = false, composerFocused = true))
     }
 
-    @Test fun onlyCtrlOrMetaEnterSends() {
-        assertTrue(ComposerRules.sendsOnKey(enter = true, ctrl = true, meta = false))
-        assertTrue(ComposerRules.sendsOnKey(enter = true, ctrl = false, meta = true))
-        assertFalse(ComposerRules.sendsOnKey(enter = true, ctrl = false, meta = false), "Plain Enter is a new line")
-        assertFalse(ComposerRules.sendsOnKey(enter = false, ctrl = true, meta = false))
+    /**
+     * The iPhone's hardware Return sends since #1987 (`ComposerBar.onKeyPress(.return)`), so plain
+     * Enter now sends where it used to add a line; Ctrl or Meta+Enter still sends.
+     */
+    @Test fun enterAndCtrlOrMetaEnterSend() {
+        fun action(shift: Boolean = false, ctrl: Boolean = false, alt: Boolean = false, meta: Boolean = false) =
+            ComposerRules.keyAction(ComposerKey.Enter, shift, ctrl, alt, meta)
+        assertEquals(ComposerKeyAction.Send, action(ctrl = true))
+        assertEquals(ComposerKeyAction.Send, action(meta = true))
+        assertEquals(ComposerKeyAction.Send, action(), "Plain hardware Enter sends")
+        assertEquals(ComposerKeyAction.None, action(shift = true), "Shift+Enter adds a line")
+        assertEquals(ComposerKeyAction.None, ComposerRules.keyAction(ComposerKey.Other, shift = false, ctrl = true, alt = false, meta = false))
     }
 
     @Test fun scrollToLatestHasHysteresis() {

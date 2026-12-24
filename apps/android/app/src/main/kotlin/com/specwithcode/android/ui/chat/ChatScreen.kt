@@ -86,8 +86,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -1015,6 +1017,7 @@ fun Composer(
     val context = androidx.compose.ui.platform.LocalContext.current
     val short = isShortScreen()
     val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
     val latestUi by rememberUpdatedState(ui)
     val latestGrants by rememberUpdatedState(grantsFocus)
@@ -1136,13 +1139,24 @@ fun Composer(
                         focused = state.isFocused
                         onFocusChanged(state.isFocused)
                     }
-                    // Ctrl+Enter (or Meta+Enter) sends from a hardware keyboard; plain Enter is a new line.
+                    // A hardware keyboard's Enter sends and Shift+Enter adds a line; Escape leaves the field.
                     .onPreviewKeyEvent { event ->
-                        val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
-                        if (event.type == KeyEventType.KeyDown && ComposerRules.sendsOnKey(enter, event.isCtrlPressed, event.isMetaPressed)) {
-                            if (ui.canSend) send()
-                            true
-                        } else false
+                        val key = when (event.key) {
+                            Key.Enter, Key.NumPadEnter -> ComposerKey.Enter
+                            Key.Escape -> ComposerKey.Escape
+                            else -> ComposerKey.Other
+                        }
+                        val soft = (event.nativeKeyEvent.flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD) != 0
+                        val action = ComposerRules.keyAction(key, event.isShiftPressed, event.isCtrlPressed, event.isAltPressed, event.isMetaPressed, soft)
+                        if (action == ComposerKeyAction.None) return@onPreviewKeyEvent false
+                        // The key's release is used up with its press, so it never reaches the field.
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                        when (action) {
+                            ComposerKeyAction.Send -> if (ui.canSend) send()
+                            ComposerKeyAction.LeaveField -> focusManager.clearFocus()
+                            ComposerKeyAction.None -> Unit
+                        }
+                        true
                     }
                     .testTag("composer.input"),
                 placeholder = { Text(if (ui.isDictating) "Listening…" else ui.composerHint) },
