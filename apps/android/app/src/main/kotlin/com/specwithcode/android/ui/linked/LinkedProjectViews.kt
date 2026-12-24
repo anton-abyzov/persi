@@ -47,9 +47,15 @@ import com.specwithcode.sync.AppState
 import com.specwithcode.sync.LinkedProjectEngine
 import com.specwithcode.sync.LinkedProjectResolver
 import com.specwithcode.sync.ProjectKind
-import com.specwithcode.sync.ProjectMember
 import com.specwithcode.sync.ProjectRef
-import java.time.Instant
+import com.specwithcode.sync.ProjectSummary
+import com.specwithcode.sync.ChatTarget
+import com.specwithcode.sync.CoordinatorSwitcher
+import com.specwithcode.sync.isLinkedAide
+import com.specwithcode.android.ui.home.CoordinatorDestination
+import com.specwithcode.android.ui.machines.MachineSwatch
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.semantics.heading
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -185,94 +191,177 @@ fun LinkedMachinesPrompt(project: ProjectRef, state: AppState, engine: AppEngine
 
 private const val PROMPT_PREFS = "linked-projects"
 
-/** The rules behind the coordinator switcher, kept pure for tests. */
-object OrchestratorChoices {
-    /**
-     * One entry per folder on each machine: the viewed copy, else the coordinator copy, else a
-     * linked copy, else the lowest project id. Sorted by machine name.
-     */
-    fun choices(members: List<ProjectMember>, current: ProjectRef): List<ProjectMember> {
-        fun rank(member: ProjectMember): Int = when {
-            member.ref == current -> 0
-            member.isCoordinator -> 1
-            member.isLinked -> 2
-            else -> 3
-        }
-        val best = LinkedHashMap<String, ProjectMember>()
-        for (member in members) {
-            val place = "${member.ref.environmentId}\n${member.folder.orEmpty()}"
-            val kept = best[place]
-            if (kept != null && compareValuesBy(kept, member, { rank(it) }, { it.ref.projectId }) <= 0) continue
-            best[place] = member
-        }
-        return best.values.sortedWith(
-            compareBy<ProjectMember, String>(String.CASE_INSENSITIVE_ORDER) { it.machineLabel }
-                .thenBy { it.ref.environmentId }.thenBy { it.folder.orEmpty() }.thenBy { it.ref.projectId },
-        )
-    }
-
-    /** The machine, and the folder's name when the machine holds several checkouts. */
-    fun title(member: ProjectMember, among: List<ProjectMember>): String {
-        val sameMachine = among.count { it.ref.environmentId == member.ref.environmentId }
-        val folder = member.folder?.split('/')?.lastOrNull { it.isNotEmpty() }
-        return if (sameMachine > 1 && folder != null) "${member.machineLabel} · $folder" else member.machineLabel
-    }
-
-    /** "Coordinator", "Offline · last seen 2:05 PM", or "Online". */
-    fun detail(member: ProjectMember, now: Instant = Instant.now()): String {
-        val parts = mutableListOf<String>()
-        if (member.isCoordinator) parts += "Coordinator"
-        when {
-            member.machineOnline -> if (parts.isEmpty()) parts += "Online"
-            member.lastSeenAt != null -> parts += "Offline · last seen ${LinkedProjectResolver.seenTime(member.lastSeenAt!!, now)}"
-            else -> parts += "Offline"
-        }
-        return parts.joinToString(" · ")
-    }
-}
-
 /**
- * Picks which machine's coordinator a project on several machines shows. Switching only changes
- * the view: messages then go to that machine's coordinator, and no thread moves.
+ * Picks which machine's coordinator a project on several machines shows, or which machine a
+ * linked Persi uses, as the iPhone's `OrchestratorSwitcher`. A project's view switch is
+ * temporary: only "Default on this phone" changes what its row opens. For a linked Persi a tap on
+ * a machine is the choice itself ("Persi on"), kept on this phone; an offline seat can be chosen,
+ * one not reached yet opens its connection. A separate linked project in the same repository is
+ * offered below. Rules and words come from [CoordinatorSwitcher].
  */
 @Composable
-fun OrchestratorSwitcher(current: ProjectRef, state: AppState, onChoose: (ProjectRef) -> Unit) {
-    val members = OrchestratorChoices.choices(state.project(current)?.members ?: emptyList(), current)
-    if (members.size < 2) return
-    val viewing = members.firstOrNull { it.ref == current }
-    val label = viewing?.machineLabel ?: "Machine"
+fun OrchestratorSwitcher(
+    current: ProjectRef,
+    state: AppState,
+    /** The phone's default for the row: `RootRouter.defaultCoordinator`. */
+    preferred: ProjectRef?,
+    /** The default of a linked alternative, for its "Open <title> on <machine>". */
+    defaultOf: (ProjectSummary) -> ProjectRef? = { null },
+    onDestination: (CoordinatorDestination) -> Unit,
+) {
+    val row = state.project(current) ?: return
+    // Only a linked Persi and projects offer it: an assistant on its own has nowhere to switch.
+    if (row.kind == ProjectKind.Personal && !row.isLinkedAide) return
+    val content = CoordinatorSwitcher.content(
+        row, current, state.projects, preferred,
+        approvalCode = { id -> state.machine(id)?.deviceApprovalCode },
+        machineName = { id -> state.machine(id)?.displayName },
+        defaultOf = defaultOf,
+    )
+    if (!content.showsMembers && content.linked.isEmpty()) return
+    val viewing = content.members.firstOrNull { it.isCurrent }
+    val label = viewing?.title ?: row.machineLabel.ifEmpty { "Machine" }
+    val online = viewing?.member?.machineOnline ?: row.machineOnline
     var open by remember { mutableStateOf(false) }
+    fun go(destination: CoordinatorDestination) {
+        open = false
+        onDestination(destination)
+    }
     Box {
         TextButton(
             onClick = { open = true },
-            modifier = Modifier.testTag("orchestrator.switcher").semantics { contentDescription = "Viewing $label" },
+            modifier = Modifier.testTag("orchestrator.switcher").semantics {
+                contentDescription = if (content.persi) "${content.header} $label" else "Viewing $label"
+            },
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s1)) {
-                StatusDot(if (viewing?.machineOnline == false) Tone.Neutral else Tone.Pass)
+                StatusDot(if (online) Tone.Pass else Tone.Neutral)
                 Text(label, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.widthIn(max = 120.dp),
-                    color = if (viewing?.machineOnline == false) Weave.colors.muted else Weave.colors.ink)
+                    color = if (online) Weave.colors.ink else Weave.colors.muted)
                 Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = Weave.colors.muted)
             }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            Text("Coordinator runs on", style = MaterialTheme.typography.labelMedium, color = Weave.colors.muted,
-                modifier = Modifier.padding(horizontal = WeaveSpacing.s4, vertical = WeaveSpacing.s2))
-            members.forEach { member ->
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(OrchestratorChoices.title(member, members))
-                            Text(OrchestratorChoices.detail(member), style = MaterialTheme.typography.bodySmall, color = Weave.colors.muted)
-                        }
-                    },
-                    leadingIcon = if (member.ref == current) ({ Icon(Icons.Filled.Check, contentDescription = "Viewing") }) else null,
-                    modifier = Modifier.testTag("orchestrator.member.${member.ref.environmentId}"),
-                    onClick = {
-                        open = false
-                        if (member.ref != current) onChoose(member.ref)
-                    },
-                )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(max = 320.dp)) {
+            if (content.showsMembers) {
+                MenuNote(content.header, heading = true)
+                content.members.forEach { member ->
+                    val action = member.action
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    MachineSwatch(member.member.machineColor ?: state.machineColors[member.member.ref.environmentId], Modifier.padding(end = 6.dp))
+                                    Text(member.title)
+                                }
+                                Text(member.detail, style = MaterialTheme.typography.bodySmall, color = Weave.colors.muted)
+                            }
+                        },
+                        leadingIcon = if (member.isCurrent) ({ Icon(Icons.Filled.Check, contentDescription = null) }) else null,
+                        modifier = Modifier
+                            .semantics { contentDescription = member.accessibilityLabel(content.persi) }
+                            .testTag("orchestrator.member.${member.member.ref.environmentId}"),
+                        onClick = {
+                            when (action) {
+                                is CoordinatorSwitcher.Action.View -> go(CoordinatorDestination.View(action.ref))
+                                is CoordinatorSwitcher.Action.Connection -> go(CoordinatorDestination.Connection(action.environmentId))
+                                CoordinatorSwitcher.Action.None -> open = false
+                            }
+                        },
+                    )
+                }
+                content.missing.forEach { missing ->
+                    DropdownMenuItem(
+                        text = { Text(missing.title) },
+                        enabled = missing.paired,
+                        modifier = Modifier.testTag("orchestrator.missing.${missing.environmentId}"),
+                        onClick = { go(CoordinatorDestination.Connection(missing.environmentId)) },
+                    )
+                }
+                MenuNote(content.footer)
             }
+            content.default?.let { default ->
+                HorizontalDivider(color = Weave.colors.line)
+                MenuNote("${default.title}: ${default.value}", heading = true)
+                DropdownMenuItem(
+                    text = { Text(default.automatic) },
+                    leadingIcon = if (default.automaticSelected) ({ Icon(Icons.Filled.Check, contentDescription = null) }) else null,
+                    modifier = Modifier.testTag("orchestrator.default.automatic"),
+                    onClick = { go(CoordinatorDestination.Automatic) },
+                )
+                default.choices.forEach { choice ->
+                    DropdownMenuItem(
+                        text = { Text(choice.title) },
+                        enabled = choice.enabled,
+                        leadingIcon = if (choice.selected) ({ Icon(Icons.Filled.Check, contentDescription = null) }) else null,
+                        modifier = Modifier.testTag("orchestrator.default.${choice.ref.environmentId}"),
+                        onClick = { go(CoordinatorDestination.MakeDefault(choice.ref)) },
+                    )
+                }
+            }
+            if (content.linked.isNotEmpty()) {
+                HorizontalDivider(color = Weave.colors.line)
+                MenuNote(CoordinatorSwitcher.LINKED_HEADER, heading = true)
+                content.linked.forEach { linked ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(linked.title)
+                                Text(linked.machines, style = MaterialTheme.typography.bodySmall, color = Weave.colors.muted)
+                            }
+                        },
+                        modifier = Modifier.testTag("coordinator.open-linked"),
+                        onClick = { go(CoordinatorDestination.Linked(linked.project.ref)) },
+                    )
+                }
+                MenuNote(CoordinatorSwitcher.LINKED_FOOTER)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuNote(text: String, heading: Boolean = false) {
+    Text(
+        text,
+        style = if (heading) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall,
+        color = Weave.colors.muted,
+        modifier = Modifier.padding(horizontal = WeaveSpacing.s4, vertical = WeaveSpacing.s2).semantics { if (heading) heading() },
+    )
+}
+
+/** "<chosen> is offline, Persi is answering from <answering>", above Persi's chat while a machine stands in. */
+@Composable
+fun PersiStandInNotice(target: ChatTarget, state: AppState, modifier: Modifier = Modifier) {
+    val line = state.aideStandInLine(target) ?: return
+    Banner(line, Tone.Neutral, modifier.testTag("chat.standIn"))
+}
+
+/**
+ * The switcher of a coordinator's or Persi's chat ([target]), with what a tap does: the choice
+ * is kept through [router], then [onOpen] replaces the chat or [onMachine] opens a machine. In
+ * the wide column ([beside]) a choice changes the column only.
+ */
+@Composable
+fun CoordinatorSwitch(
+    target: ChatTarget,
+    state: AppState,
+    router: com.specwithcode.android.ui.home.RootRouter,
+    engine: AppEngine,
+    beside: Boolean,
+    onOpen: (ChatTarget) -> Unit,
+    onMachine: (String) -> Unit,
+) {
+    val project = when (target) {
+        is ChatTarget.Project -> target.project
+        is ChatTarget.Aide -> target.project
+        is ChatTarget.Thread -> return
+    }
+    val row = state.project(project) ?: return
+    OrchestratorSwitcher(project, state, preferred = router.defaultCoordinator(row, state), defaultOf = { router.defaultCoordinator(it, state) }) { destination ->
+        when (val next = router.open(destination, project, beside, state, engine)) {
+            is com.specwithcode.android.ui.home.SwitcherNav.Open -> onOpen(next.target)
+            is com.specwithcode.android.ui.home.SwitcherNav.Machine -> onMachine(next.environmentId)
+            com.specwithcode.android.ui.home.SwitcherNav.Stay -> Unit
         }
     }
 }
