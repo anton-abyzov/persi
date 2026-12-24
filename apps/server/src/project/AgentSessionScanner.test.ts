@@ -3212,32 +3212,23 @@ describe("parseAgentSessionTranscript", () => {
     expect(thread).toBeNull();
   });
 
-  it("titles a response-only Codex session by its typed prompt and drops the setup message", () => {
+  it("titles a response-only Codex session by its typed prompt and drops setup and the app's context", () => {
     const context = "<environment_context>\n<cwd>/tmp/project</cwd>\n</environment_context>";
+    // The app's project context: alone when restored, then in front of a turn's text.
+    const appContext =
+      "Project context (mcp:p1) — current snapshot. These sections replace earlier values with the same name.\n[goal]\nShip";
+    const typed = `${appContext}\n\nCurrent user message:\nInitialize Git and add a README.`;
+    const userItem = (text: string) =>
+      encodeTranscriptRecord({
+        type: "response_item",
+        payload: { type: "message", role: "user", content: [{ type: "input_text", text }] },
+      });
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
         encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
-        encodeTranscriptRecord({
-          type: "response_item",
-          payload: {
-            type: "message",
-            role: "user",
-            content: [
-              {
-                type: "input_text",
-                text: context,
-              },
-            ],
-          },
-        }),
-        encodeTranscriptRecord({
-          type: "response_item",
-          payload: {
-            type: "message",
-            role: "user",
-            content: [{ type: "input_text", text: "Initialize Git and add a README." }],
-          },
-        }),
+        userItem(context),
+        userItem(appContext),
+        userItem(typed),
       ].join("\n"),
       source: "codex",
       providerInstanceId: ProviderInstanceId.make("codex"),
@@ -3246,9 +3237,7 @@ describe("parseAgentSessionTranscript", () => {
     });
 
     expect(thread?.title).toBe("Initialize Git and add a README.");
-    expect(thread?.messages.map((message) => message.text)).toEqual([
-      "Initialize Git and add a README.",
-    ]);
+    expect(thread?.messages.map((message) => message.text)).toEqual([typed]);
   });
 
   it("titles a canonical Codex event that starts with context markup by what follows it", () => {
