@@ -190,7 +190,6 @@ jobs:
       fail-fast: false
       matrix:
         api-level: [34, 35]
-        rep: [1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -222,45 +221,6 @@ jobs:
       - name: Build test APKs
         run: ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
 
-      - name: TEMP diagnostics sampler
-        working-directory: .
-        run: |
-          D="$RUNNER_TEMP/diag"; mkdir -p "$D"
-          command -v gdb || { sudo apt-get update -qq >/dev/null 2>&1; sudo apt-get install -y -qq gdb >/dev/null 2>&1; }
-          echo "gdb: $(command -v gdb)" | tee "$D/tools.txt"
-          cat /proc/sys/kernel/core_pattern | tee "$D/core-pattern-orig.txt"
-          sudo mkdir -p /mnt/cores && sudo chmod 777 /mnt/cores
-          printf '#!/bin/sh\ncat > /mnt/cores/core.$1.$2\n' | sudo tee /usr/local/bin/coresave >/dev/null
-          sudo chmod 755 /usr/local/bin/coresave
-          echo '|/usr/local/bin/coresave %p %I' | sudo tee /proc/sys/kernel/core_pattern
-          cat > "$D/watch.sh" <<'SH'
-          #!/usr/bin/env bash
-          D=$1; ADB=/usr/local/lib/android/sdk/platform-tools/adb
-          seen=0; bad=0; dumped=0; lc=0
-          while true; do
-            pid=$(pgrep -f qemu-system-x86_64 | head -1)
-            { echo "=== $(date -u +%T.%N) pid=$pid"; cat /proc/loadavg; free -m | sed -n 2p
-              [ -n "$pid" ] && ps -L -o tid,stat,pcpu,rss,comm,wchan:28 -p "$pid" --sort=-pcpu | head -12
-              [ -n "$pid" ] && top -H -b -n 1 -d 0.5 -p "$pid" | sed -n '7,16p'; } >> "$D/host-samples.txt" 2>&1
-            if [ -n "$pid" ] && timeout 4 $ADB -s emulator-5554 shell echo ok 2>/dev/null | grep -q ok; then
-              seen=1; bad=0; st=ok
-              if [ $lc = 0 ]; then nohup $ADB -s emulator-5554 logcat -v threadtime -b main,system,crash,events > "$D/logcat-all.txt" 2>&1 & lc=1; fi
-            else st=fail; [ $seen = 1 ] && [ -n "$pid" ] && bad=$((bad+1)); fi
-            echo "$(date -u +%T) shell=$st bad=$bad" >> "$D/adb-state.txt"
-            if [ $bad -ge 2 ] && [ $dumped -lt 4 ] && [ -n "$pid" ]; then
-              dumped=$((dumped+1))
-              { echo "##### dump $dumped $(date -u +%T.%N)"; for t in /proc/$pid/task/*; do echo "--- $(basename $t) $(cat $t/comm) $(awk '{print "state="$3" utime="$14" stime="$15}' $t/stat) wchan=$(cat $t/wchan)"; sudo cat $t/stack; done; } >> "$D/qemu-threads.txt" 2>&1
-              { echo "##### dump $dumped $(date -u +%T.%N)"; sudo timeout 60 gdb -p "$pid" -batch -ex "set pagination off" -ex "info threads" -ex "thread apply all bt 30"; } >> "$D/qemu-gdb.txt" 2>&1
-              sudo cat /proc/$pid/smaps_rollup >> "$D/qemu-threads.txt" 2>&1
-              sudo cat /proc/$pid/maps > "$D/qemu-maps-$dumped.txt" 2>&1
-              echo "dumped $dumped at $(date -u +%T)" >> "$D/adb-state.txt"
-            fi
-            sleep 1
-          done
-          SH
-          nohup bash "$D/watch.sh" "$D" > "$D/watch.out" 2>&1 &
-          echo started
-
       - name: Run smoke test
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -279,35 +239,11 @@ jobs:
             adb wait-for-device shell 'for i in $(seq 1 90); do pm path android >/dev/null 2>&1 && exit 0; sleep 2; done; exit 1'
             ./gradlew --console=plain :app:connectedDebugAndroidTest
 
-      - name: TEMP diagnostics collect
-        if: always()
-        working-directory: .
-        run: |
-          D=apps/android/app/build/outputs/androidTest-results/diag
-          mkdir -p "$D"
-          sleep 20
-          cp "$RUNNER_TEMP"/diag/*.txt "$RUNNER_TEMP"/diag/watch.out "$D/" || true
-          sudo tar czf "$D/emu-crash.tgz" /tmp/android-runner/emu-crash-* 2>/dev/null || true
-          sudo chmod -R a+r "$D" || true
-          sudo dmesg -T | tail -300 > "$D/dmesg.txt" || true
-          for i in $(seq 1 30); do pgrep -f coresave >/dev/null || break; sleep 5; done
-          ls -la /mnt/cores > "$D/cores.txt" 2>&1
-          Q=/usr/local/lib/android/sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64
-          for c in /mnt/cores/core.*; do
-            [ -f "$c" ] || continue
-            sudo timeout 600 gdb -batch -ex "set pagination off" -ex "info threads" -ex "bt 60" -ex "info registers" -ex "x/8i \$pc-16" -ex "info sharedlibrary" -ex "thread apply all bt 12" "$Q" "$c" > "$D/core-bt.txt" 2>&1
-          done
-          sudo chmod -R a+r "$D" || true
-          ls -la /tmp/android-runner/ > "$D/runner-tmp.txt" 2>&1 || true
-          ls -laR ~/.android/ 2>/dev/null | head -200 > "$D/android-home.txt" || true
-          tail -60 "$D/host-samples.txt" || true
-          grep -iE 'oom|killed|emulator|qemu|segfault' "$D/dmesg.txt" || true
-
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-smoke-api-${{ matrix.api-level }}-${{ matrix.rep }}
+          name: android-smoke-api-${{ matrix.api-level }}
           path: |
             apps/android/app/build/outputs/androidTest-results/
             apps/android/app/build/reports/androidTests/
