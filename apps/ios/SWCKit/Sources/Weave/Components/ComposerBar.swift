@@ -108,7 +108,8 @@ public struct ComposerBar: View {
   private var canSend: Bool { !isEmpty && !isBlocked }
   private var showsStop: Bool { isRunning && isEmpty && onStop != nil }
   /// The mic stands where send does while there is nothing to send.
-  private var micIsMain: Bool { onMic != nil && !showsStop && (isEmpty || micHeld) }
+  /// A dictation that began there keeps it, even if a reply starts meanwhile.
+  private var micIsMain: Bool { onMic != nil && (micHeld || (isEmpty && !showsStop)) }
   private var shownSuggestion: String? {
     guard onAcceptSuggestion != nil, isEmpty, !isRunning, !isBlocked else { return nil }
     return suggestion
@@ -167,7 +168,10 @@ public struct ComposerBar: View {
           // Only a hardware keyboard reports key presses: its Return sends
           // and Shift+Return adds a line. The software Return adds a line.
           .onKeyPress(.return, phases: .down) { press in
-            guard press.modifiers.isEmpty else { return .ignored }
+            // Caps Lock and the number pad are modifiers too, but not chords.
+            let chord = press.modifiers.intersection([.shift, .control, .option, .command])
+            // Send carries the Command+Return shortcut, and is away while the mic holds its slot.
+            guard chord.isEmpty || (chord == .command && micIsMain) else { return .ignored }
             if canSend { onSend() }
             return .handled
           }
@@ -193,11 +197,11 @@ public struct ComposerBar: View {
             .accessibilityIdentifier("composer.mic")
         }
         if let onMic, micIsMain {
-          // Drawn at the full 44 pt target, which reaches into the capsule's
-          // own padding: what the finger sees is what it can hit.
+          // Drawn at the full 44 pt target in a slot as wide; its height
+          // reaches into the capsule's own padding.
           WeaveIconButton(isDictating ? "mic.fill" : "mic", label: isDictating ? "Stop dictation" : "Dictate", style: .filled, size: WeaveSize.minTap, action: onMic)
             .symbolEffect(.pulse, isActive: isDictating)
-            .frame(width: WeaveSize.innerControl, height: WeaveSize.innerControl)
+            .frame(width: WeaveSize.minTap, height: WeaveSize.innerControl)
             .accessibilityIdentifier("composer.mic")
             .transition(.scale.combined(with: .opacity))
         } else {

@@ -35,6 +35,9 @@ nonisolated enum ComposerFocusPolicy {
   static let awayLimit: TimeInterval = 60
   /// How long a request stays good while its chat is not on screen yet.
   static let requestLife: TimeInterval = 3
+  /// How long a chat that left the screen keeps the keyboard on offer to the
+  /// pane a fold mounts in its place.
+  static let handoffLife: Duration = .seconds(1)
   /// How long a request waits to learn whether the conversation has history.
   static let historyWait: Duration = .seconds(2)
 

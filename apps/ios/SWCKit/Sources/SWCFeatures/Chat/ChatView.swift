@@ -50,7 +50,6 @@ private struct ChatScreen: View {
 
   @FocusState private var composerFocused: Bool
   /// When the app went to the background, for `ComposerFocusPolicy.resignsOnReturn`.
-  @State private var leftAt: Date?
   @State private var presence = ChatPresence()
   @State private var position = ScrollPosition(edge: .bottom)
   @State private var isNearBottom = true
@@ -179,6 +178,7 @@ private struct ChatScreen: View {
       }
       .onDisappear {
         presence.onScreen = false
+        releaseKeyboard()
         openingLink?.cancel()
         // Navigation must not restore a keyboard over a hidden safe-area bar.
         // The draft belongs to the router and survives losing focus.
@@ -192,7 +192,7 @@ private struct ChatScreen: View {
       .onChange(of: scenePhase) { _, phase in
         if phase == .background {
           router.sentModels[target] = nil
-          if leftAt == nil { leftAt = Date() }
+          if router.leftAt == nil { router.leftAt = Date() }
         }
         if phase == .active { returned() }
       }
@@ -206,7 +206,9 @@ private struct ChatScreen: View {
       }
       // The drawer covers the chat; its keyboard must not stay up over the list.
       .onChange(of: router.isDrawerOpen) { _, open in
-        if open, composerFocused { composerFocused = false }
+        guard open else { return }
+        if router.composerFocusRequest?.target == target { router.composerFocusRequest = nil }
+        if composerFocused { composerFocused = false }
       }
       .onChange(of: HardwareKeyboard.shared.isConnected) { _, connected in
         if !connected, composerFocused, ComposerFocusPolicy.resignsOnDisconnect(hasDraft: hasDraft) { composerFocused = false }
@@ -938,8 +940,10 @@ private struct ChatScreen: View {
   /// reading. A short one keeps the keyboard, as a dictation keyboard's trip
   /// to its own app must.
   private func returned() {
-    guard let left = leftAt else { return }
-    leftAt = nil
+    guard let left = router.leftAt else { return }
+    // Every chat on screen reads the same absence before it is forgotten.
+    let router = router
+    Task { if router.leftAt == left { router.leftAt = nil } }
     guard composerFocused else { return }
     let limit = UserDefaults.standard.double(forKey: "SWCAwayLimit")
     if ComposerFocusPolicy.resignsOnReturn(away: Date().timeIntervalSince(left), hasDraft: hasDraft, hardwareKeyboard: HardwareKeyboard.shared.isConnected, limit: limit > 0 ? limit : ComposerFocusPolicy.awayLimit) {
@@ -963,19 +967,35 @@ private struct ChatScreen: View {
     }
   }
 
+  /// A chat that leaves the screen holding the keyboard offers it to the pane
+  /// a fold puts in its place, which mounts at once. Left unclaimed, as when
+  /// the person hides the column, the offer ends.
+  private func releaseKeyboard() {
+    let mine = KeyboardOwner(target: target, inColumn: isBesideCoordinator)
+    guard router.keyboardOwner == mine else { return }
+    let router = router
+    Task {
+      try? await Task.sleep(for: ComposerFocusPolicy.handoffLife)
+      if router.keyboardOwner == mine { router.keyboardOwner = nil }
+    }
+  }
+
+  /// Nothing may cover the chat when its composer takes focus by itself.
+  private var isUncovered: Bool { !router.isDrawerOpen && router.sheet == nil }
+
   /// A coordinator that a fold moved between the main stack and the column
   /// keeps the keyboard the person opened. Otherwise only a hardware keyboard
   /// focuses a chat as it opens.
   private func focusOnOpen() async {
     if let owner = router.keyboardOwner, owner.target == target, owner.inColumn != isBesideCoordinator {
       await Task.yield()
-      guard !Task.isCancelled, router.keyboardOwner == owner else { return }
+      guard !Task.isCancelled, router.keyboardOwner == owner, isUncovered else { return }
       composerFocused = true
       return
     }
     guard ComposerFocusPolicy.focusesOnOpen(hardwareKeyboard: HardwareKeyboard.shared.isConnected, inColumn: isBesideCoordinator, threadBeside: !router.showsThreadsBeside(in: model)) else { return }
     await waitForDrawer()
-    guard !Task.isCancelled, HardwareKeyboard.shared.isConnected else { return }
+    guard !Task.isCancelled, HardwareKeyboard.shared.isConnected, isUncovered else { return }
     composerFocused = true
   }
 
@@ -992,7 +1012,7 @@ private struct ChatScreen: View {
     guard !Task.isCancelled, router.composerFocusRequest == request else { return }
     router.composerFocusRequest = nil
     // One made for a chat that only now came on screen is too old to act on.
-    guard ComposerFocusPolicy.isFresh(request) else { return }
+    guard ComposerFocusPolicy.isFresh(request), isUncovered else { return }
     if ComposerFocusPolicy.grants(request.reason, isEmpty: session.isEmptyConversation, wide: wide, hardwareKeyboard: HardwareKeyboard.shared.isConnected) {
       composerFocused = true
     }

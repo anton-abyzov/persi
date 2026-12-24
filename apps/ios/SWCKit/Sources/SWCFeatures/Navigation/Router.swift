@@ -278,6 +278,9 @@ final class AppRouter {
   private(set) var keyboardResign = 0
   /// The chat whose composer the person focused; see `KeyboardOwner`.
   @ObservationIgnored var keyboardOwner: KeyboardOwner?
+  /// When the app went to the background. On the router, since a fold while
+  /// away replaces the chat that would have remembered it.
+  @ObservationIgnored var leftAt: Date?
 
   /// Navigation is for reading: no keyboard, and no focus still on its way,
   /// outlives it.
@@ -465,6 +468,7 @@ final class AppRouter {
     guard let coordinator = coordinator(returningFrom: ref, in: model) else { return }
     if wide, nav === main, besideCoordinator(in: model) == coordinator {
       if widePanes == .detail { choosePanes(.both, in: model) }
+      dismissKeyboards()
       composerFocusRequest = ComposerFocusRequest(target: coordinator, reason: .threadLine)
       return
     }
@@ -482,7 +486,10 @@ final class AppRouter {
   /// Opens a thread from a chat, unless it is already the one on screen: a
   /// coordinator's transcript now sits beside the threads it links to.
   func pushThread(_ ref: ThreadRef, on nav: StackNavigator, in model: AppModel) {
-    if nav === main, sidebarSelection(in: model) == .chat(.thread(ref)) { return }
+    if nav === main, sidebarSelection(in: model) == .chat(.thread(ref)) {
+      dismissKeyboards()
+      return
+    }
     if nav === main {
       sidebarShowsAllProjects = false
       isDetailCollapsed = false
@@ -580,7 +587,10 @@ final class AppRouter {
   /// unless one of its chats is already there.
   func showProject(_ project: ProjectRef, in model: AppModel) {
     sidebarShowsAllProjects = false
-    guard followedProject(in: model) != project else { return }
+    guard followedProject(in: model) != project else {
+      dismissKeyboards()
+      return
+    }
     open(.project(project))
   }
 
@@ -811,6 +821,8 @@ final class AppRouter {
   private func openLink(to ref: ThreadRef) {
     sidebarShowsAllProjects = false
     linkedThread = ref
+    // The path may already be this thread, which reports no change.
+    dismissKeyboards()
     main.path = [.chat(.thread(ref))]
   }
 
