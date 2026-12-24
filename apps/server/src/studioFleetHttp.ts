@@ -714,7 +714,7 @@ export const layer = HttpApiBuilder.group(
               .verifyRequestProof(request)
               .pipe(Effect.catch(failed));
             const redeemed = yield* environmentAuth
-              .consumeFleetRedemption(payload.credential)
+              .consumeFleetRedemption(payload.credential, thumbprint)
               .pipe(Effect.catch(failed));
             const forwarded = arrivedOverConnect(request)
               ? request.headers["cf-connecting-ip"]?.trim()
@@ -742,7 +742,11 @@ export const layer = HttpApiBuilder.group(
                 // A revoke-all since the line was spent refuses the session.
                 revocationEpoch: redeemed.revocationEpoch,
               })
-              .pipe(Effect.mapError(internal));
+              .pipe(
+                Effect.catch((error) =>
+                  failed(EnvironmentAuth.verificationIssue(error.cause) ?? error),
+                ),
+              );
             // A leaked line can be redeemed by someone else's key: leave a
             // trace the owner can match against the client list.
             yield* Effect.logInfo("Redeemed a fleet invitation for a main machine.", {

@@ -1,3 +1,4 @@
+import { ConnectDeviceTrust } from "../fleet/ConnectDeviceTrust.ts";
 import * as Clock from "effect/Clock";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ArtifactSnapshotId } from "@specweave-studio/contracts";
@@ -10,7 +11,11 @@ import { layerBrowserApiCors } from "../http.ts";
 import { SnapshotStore } from "./SnapshotStore.ts";
 import { layer, mintView } from "./SnapshotViewHttp.ts";
 
-it("serves verified bytes only on a signed, framed inner request", async () => {
+it.live("serves verified bytes only on a signed, framed inner request", () =>
+  Clock.currentTimeMillis.pipe(Effect.flatMap((now) => Effect.promise(() => checkView(now)))),
+);
+
+async function checkView(now: number) {
   const id = ArtifactSnapshotId.make("a".repeat(32));
   const page = "<script>alert(1)</script>";
   let reads = 0;
@@ -39,7 +44,20 @@ it("serves verified bytes only on a signed, framed inner request", async () => {
         };
       }),
   });
+  const verification = { enabled: false, approved: true };
+  const trust = Layer.effect(
+    ConnectDeviceTrust,
+    Effect.map(ConnectDeviceTrust, (defaultTrust) => ({
+      ...defaultTrust,
+      requiresBoundTransfer: Effect.sync(() => verification.enabled),
+      checkBinding: (binding) =>
+        verification.approved && binding.key === "jkt:test" && binding.approval === "approved"
+          ? Effect.succeed({ _tag: "allowed" as const })
+          : defaultTrust.checkBinding(binding),
+    })),
+  );
   const app = Layer.merge(layer, layerBrowserApiCors).pipe(
+    Layer.provide(trust),
     Layer.provide(Layer.succeed(SnapshotStore, store)),
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "snapshot-http-" })),
     Layer.provide(NodeServices.layer),
@@ -58,7 +76,6 @@ it("serves verified bytes only on a signed, framed inner request", async () => {
       }),
     );
   try {
-    const now = await Effect.runPromise(Clock.currentTimeMillis);
     const wrapper = mintView(id, false, now).relativeUrl;
     const inner = wrapper.replace("/snapshot.html", "/page/snapshot.html");
     expect((await request(wrapper, "iframe", "HEAD")).status).toBe(405);
@@ -87,7 +104,21 @@ it("serves verified bytes only on a signed, framed inner request", async () => {
     expect(response.headers.has("access-control-allow-origin")).toBe(false);
     expect(await response.text()).toBe(page);
     expect(reads).toBe(2);
+    verification.enabled = true;
+    expect((await request(wrapper, "iframe")).status).toBe(404);
+    expect((await request(inner, "iframe")).status).toBe(404);
+    const bound = mintView(id, false, now, {
+      key: "jkt:test",
+      approval: "approved",
+    }).relativeUrl;
+    expect((await request(bound, "iframe")).status).toBe(200);
+    verification.approved = false;
+    expect((await request(bound, "iframe")).status).toBe(404);
+    expect(
+      (await request(bound.replace("/snapshot.html", "/page/snapshot.html"), "iframe")).status,
+    ).toBe(404);
+    expect(reads).toBe(3);
   } finally {
     await dispose();
   }
-});
+}

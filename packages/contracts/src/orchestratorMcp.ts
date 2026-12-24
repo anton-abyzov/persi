@@ -1160,6 +1160,8 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   providers: Schema.Array(OrchestratorMcpProviderCapability),
   /** This machine's operating system and whether it can run iOS Simulators. Older machines omit it. */
   platform: Schema.optional(OrchestratorMcpMachinePlatform),
+  /** Destination policy at probe time. Omitted if unsupported or unavailable. */
+  independentVerification: Schema.optionalKey(Schema.Literals(["off", "blocked", "active"])),
   /** Static hardware profile of this machine. Older machines omit it. */
   hardware: Schema.optionalKey(OrchestratorMcpMachineHardware),
   /** Raw live resource utilization sample on this machine. Older machines omit it. */
@@ -1265,6 +1267,8 @@ export const OrchestratorMcpMachine = Schema.Struct({
   handoffReviewLock: Schema.optional(Schema.Boolean),
   /** Its operating system and iOS Simulator support, when it answered and reported them. */
   platform: Schema.optional(OrchestratorMcpMachinePlatform),
+  /** Destination policy at probe time. Omitted if unsupported or unavailable. */
+  independentVerification: Schema.optionalKey(Schema.Literals(["off", "blocked", "active"])),
   /** Static hardware profile from the capability probe or persisted peer cache. */
   hardware: Schema.optionalKey(OrchestratorMcpMachineHardware),
   /** Receiver-evaluated live load from a fresh capability probe. */
@@ -1273,6 +1277,9 @@ export const OrchestratorMcpMachine = Schema.Struct({
 export type OrchestratorMcpMachine = typeof OrchestratorMcpMachine.Type;
 
 export const OrchestratorMcpMachineListInput = Schema.Struct({
+  fresh: Schema.optional(
+    Schema.Boolean.annotate({ description: "Request new probes instead of cached results." }),
+  ),
   projectId: Schema.optional(
     ProjectId.annotate({
       description:
@@ -1297,6 +1304,8 @@ export const OrchestratorMcpMachineListResult = Schema.Struct({
     label: Schema.String,
     environmentId: EnvironmentId,
     platform: Schema.optional(OrchestratorMcpMachinePlatform),
+    /** Destination policy at probe time. Omitted if unsupported or unavailable. */
+    independentVerification: Schema.optionalKey(Schema.Literals(["off", "blocked", "active"])),
     hardware: Schema.optionalKey(OrchestratorMcpMachineHardware),
     load: Schema.optionalKey(OrchestratorMcpMachineLoad),
   }),

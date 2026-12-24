@@ -4,6 +4,8 @@ import {
   WS_METHODS,
   WsShareBundlesRpcGroup,
 } from "@specweave-studio/contracts";
+import { ConnectDeviceTrust } from "../fleet/ConnectDeviceTrust.ts";
+import { requestDeviceClaim } from "../fleet/deviceBoundTransfers.ts";
 import * as Clock from "effect/Clock";
 import { receiveLink } from "./ReceiveLink.ts";
 import { mintView } from "./BundleViewHttp.ts";
@@ -79,6 +81,7 @@ export const layerRpcHandlers = (session: Effect.Effect<CardAnswerProvenance | u
               local.origin,
               input.runScripts === true,
               yield* Clock.currentTimeMillis,
+              yield* requestDeviceClaim(yield* ConnectDeviceTrust),
             );
           }),
         [WS_METHODS.shareBundlesPreview]: (input) =>

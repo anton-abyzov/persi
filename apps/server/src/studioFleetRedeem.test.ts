@@ -32,6 +32,7 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { ChildProcessSpawner } from "effect/process";
 
+import { VerificationReader } from "./auth/ConnectVerification.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as CredentialFailureLimiter from "./auth/CredentialFailureLimiter.ts";
 import { makeTestDpopKey, type TestDpopKey } from "./auth/dpopProof.testkit.ts";
@@ -116,9 +117,9 @@ const layerSpendHook = Layer.effect(
   EnvironmentAuth.EnvironmentAuth,
   Effect.map(EnvironmentAuth.EnvironmentAuth, (auth) => ({
     ...auth,
-    consumeFleetRedemption: (credential: string) =>
+    consumeFleetRedemption: (credential: string, thumbprint?: string) =>
       auth
-        .consumeFleetRedemption(credential)
+        .consumeFleetRedemption(credential, thumbprint)
         .pipe(
           Effect.tap(() => (afterFleetSpend === undefined ? Effect.void : afterFleetSpend(auth))),
         ),
@@ -209,17 +210,24 @@ const withRoutes = <A, E>(
     handler: Handler,
     auth: EnvironmentAuth.EnvironmentAuth["Service"],
     trust: ConnectDeviceTrust.ConnectDeviceTrustShape,
+    send: (request: Request) => Promise<Response>,
   ) => Effect.Effect<A, E>,
+  verification?: () => "off" | "blocked",
 ) =>
   Effect.gen(function* () {
     const crypto = yield* Crypto.Crypto;
     const context = Context.make(Crypto.Crypto, crypto);
     let routerAuth: EnvironmentAuth.EnvironmentAuth["Service"] | undefined;
     let routerTrust: ConnectDeviceTrust.ConnectDeviceTrustShape | undefined;
-    const layerRoutes = makeLayerRoutes((auth, trust) => {
+    const baseRoutes = makeLayerRoutes((auth, trust) => {
       routerAuth = auth;
       routerTrust = trust;
     });
+    const layerRoutes = verification
+      ? baseRoutes.pipe(
+          Layer.provide(Layer.succeed(VerificationReader, () => async () => verification())),
+        )
+      : baseRoutes;
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: true })),
       (web) =>
@@ -227,7 +235,9 @@ const withRoutes = <A, E>(
           const handler: Handler = (request) => Effect.promise(() => web.handler(request, context));
           // The router builds its layer on first request.
           yield* handler(at("/api/auth/session", "local"));
-          return yield* use(handler, routerAuth!, routerTrust!);
+          return yield* use(handler, routerAuth!, routerTrust!, (request) =>
+            web.handler(request, context),
+          );
         }),
       (web) => Effect.promise(() => web.dispose()),
     );
@@ -727,7 +737,7 @@ it.live("blocks a client after 30 failed credentials, and only that client", () 
  * plain bearer.
  */
 it.live("invite over Connect, add and pair through the tunnel, never a bearer on the wire", () =>
-  withRoutes((handler, auth) =>
+  withRoutes((handler, auth, _trust, send) =>
     Effect.gen(function* () {
       const calls: Array<{ url: string; authorization: string | null }> = [];
       const tunnel = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -745,14 +755,12 @@ it.live("invite over Connect, add and pair through the tunnel, never a bearer on
             orchestrationProtocolVersion: 2,
             capabilities: { repositoryIdentity: true },
           });
-        return Effect.runPromise(
-          handler(
-            at(`${url.pathname}${url.search}`, "connect", {
-              method: init?.method ?? "GET",
-              headers,
-              ...(init?.body === undefined ? {} : { body: init.body }),
-            }),
-          ),
+        return send(
+          at(`${url.pathname}${url.search}`, "connect", {
+            method: init?.method ?? "GET",
+            headers,
+            ...(init?.body === undefined ? {} : { body: init.body }),
+          }),
         );
       }) as typeof fetch;
 
@@ -863,3 +871,31 @@ it.live("invite over Connect, add and pair through the tunnel, never a bearer on
     }),
   ),
 );
+
+it.live("returns 401 before spending a blocked invitation and on a late policy change", () => {
+  let state: "off" | "blocked" = "blocked";
+  return withRoutes(
+    (handler, auth) =>
+      Effect.gen(function* () {
+        const key = makeTestDpopKey();
+        const credential = yield* redeemCredential(auth);
+        expect((yield* redeem(handler, key, credential)).status).toBe(401);
+        state = "off";
+        expect((yield* redeem(handler, key, credential)).status).toBe(200);
+        const late = yield* redeemCredential(auth);
+        afterFleetSpend = () =>
+          Effect.sync(() => {
+            state = "blocked";
+          });
+        const response = yield* redeem(handler, key, late).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              afterFleetSpend = undefined;
+            }),
+          ),
+        );
+        expect(response.status).toBe(401);
+      }),
+    () => state,
+  );
+});

@@ -398,6 +398,7 @@ export class RelayAuthInvalidError extends Schema.TaggedError<RelayAuthInvalidEr
   {
     code: Schema.Literal("auth_invalid"),
     reason: RelayAuthInvalidReason,
+    independentVerificationRequired: Schema.optionalKey(Schema.Literal(true)),
     // Older relays do not send a DPoP failure category.
     dpopFailureReason: Schema.optionalKey(RelayDpopFailureReason),
     // A machine's own credential, after its owner deregistered the machine:
@@ -741,6 +742,8 @@ export type RelayManagedTunnelPolicy = typeof RelayManagedTunnelPolicy.Type;
 export const RelayListEnvironmentsResponse = Schema.Struct({
   environments: Schema.Array(RelayClientEnvironmentRecord),
   managedTunnelPolicy: Schema.optional(RelayManagedTunnelPolicy),
+  /** Only for the caller's protected account. Absence says nothing about a destination. */
+  independentVerification: Schema.optionalKey(Schema.Literals(["active", "blocked"])),
 });
 export type RelayListEnvironmentsResponse = typeof RelayListEnvironmentsResponse.Type;
 

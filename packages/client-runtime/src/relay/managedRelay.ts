@@ -162,6 +162,8 @@ export class ManagedRelayRequestFailedError extends Schema.TaggedError<ManagedRe
     transportFailed: Schema.optionalKey(Schema.Boolean),
     cause: Schema.Defect(),
     relayError: Schema.optional(RelayProtectedError),
+    /** The local public fingerprint, never a key suggested by the relay. */
+    candidateThumbprint: Schema.optionalKey(Schema.String),
     traceId: Schema.optional(Schema.String),
   },
 ) {
@@ -336,7 +338,7 @@ export class ManagedRelayClient extends Context.Service<
 
 const isRelayProtectedError = Schema.is(RelayProtectedError);
 
-function relayRequestError(action: ManagedRelayRequestAction) {
+function relayRequestError(action: ManagedRelayRequestAction, localThumbprint?: string) {
   return (cause: RelayHttpRequestError): ManagedRelayClientError =>
     new ManagedRelayRequestFailedError({
       action,
@@ -344,6 +346,11 @@ function relayRequestError(action: ManagedRelayRequestAction) {
         HttpClientError.isHttpClientError(cause) && cause.reason._tag === "TransportError",
       cause,
       ...(isRelayProtectedError(cause) ? { relayError: cause, traceId: cause.traceId } : {}),
+      ...(localThumbprint &&
+      cause._tag === "RelayAuthInvalidError" &&
+      cause.independentVerificationRequired
+        ? { candidateThumbprint: localThumbprint }
+        : {}),
     });
 }
 
@@ -369,6 +376,11 @@ export function managedRelayFailureDetail(error: ManagedRelayClientError): {
   if (error._tag !== "ManagedRelayRequestFailedError") {
     const traceId = error._tag === "ManagedRelayRequestTimeoutError" ? error.traceId : null;
     return { detail: error.message, ...(traceId ? { traceId } : {}) };
+  }
+  if (error.candidateThumbprint && /^[A-Za-z0-9_-]{43}$/u.test(error.candidateThumbprint)) {
+    return {
+      detail: `Approve this device with your independent Persi signer. Compare its public fingerprint in person. ${error.candidateThumbprint}`,
+    };
   }
   if (error.relayError) {
     return {
@@ -554,6 +566,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
   const exchangeAccessToken = Effect.fn("clientRuntime.managedRelay.exchangeAccessToken")(
     function* (input: {
       readonly clerkToken: string;
+      readonly thumbprint: string;
       readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
     }) {
       yield* Effect.annotateCurrentSpan({
@@ -581,7 +594,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           },
         })
         .pipe(
-          Effect.mapError(relayRequestError("exchange relay DPoP access token")),
+          Effect.mapError(relayRequestError("exchange relay DPoP access token", input.thumbprint)),
           timeoutRelayRequest("Relay DPoP access token exchange"),
         );
       if (!oauthScopeSetEquals(response.scope, input.scopes)) {
@@ -915,7 +928,9 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
                 params: { environmentId: input.environmentId },
               })
               .pipe(
-                Effect.mapError(relayRequestError("get relay environment status")),
+                Effect.mapError(
+                  relayRequestError("get relay environment status", authorization.thumbprint),
+                ),
                 timeoutRelayRequest("Relay environment status request"),
               ),
         );
@@ -946,7 +961,9 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
                 payload,
               })
               .pipe(
-                Effect.mapError(relayRequestError("connect relay environment")),
+                Effect.mapError(
+                  relayRequestError("connect relay environment", authorization.thumbprint),
+                ),
                 timeoutRelayRequest("Relay environment connection"),
               );
           },

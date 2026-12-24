@@ -14,6 +14,8 @@ import {
   shareBundlePath,
   SHARE_BUNDLE_MAX_PATH_BYTES,
 } from "@specweave-studio/shared/shareBundlePath";
+import { ConnectDeviceTrust, type DeviceBinding } from "../fleet/ConnectDeviceTrust.ts";
+import { viewClaimSuffix, viewRefused } from "../fleet/deviceBoundTransfers.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -50,10 +52,13 @@ export function mintView(
   origin: ShareBundleOrigin,
   runScripts: boolean,
   now: number,
+  binding?: DeviceBinding,
 ) {
   const scripts = origin === "own" || runScripts;
   const expiresAt = now + 12 * 60 * 60 * 1000;
-  const claim = [manifest.id, manifest.rootHash, origin, Number(scripts), expiresAt].join(".");
+  const claim =
+    [manifest.id, manifest.rootHash, origin, Number(scripts), expiresAt].join(".") +
+    viewClaimSuffix(binding);
   return { relativeUrl: prefix + "/" + claim + "." + sign(claim) + "/", scripts, expiresAt };
 }
 
@@ -63,11 +68,11 @@ function parseTarget(target: string, now: number) {
   const path = query < 0 ? target : target.slice(0, query);
   if (!path.startsWith(prefix + "/")) return null;
   const match =
-    /^(([a-f0-9]{32})\.([a-f0-9]{64})\.(own|received)\.([01])\.(\d{13}))\.([a-f0-9]{64})\/(.*)$/.exec(
+    /^(([a-f0-9]{32})\.([a-f0-9]{64})\.(own|received)\.([01])\.(\d{13})(?:\.([A-Za-z0-9_-]+))?)\.([a-f0-9]{64})\/(.*)$/.exec(
       path.slice(prefix.length + 1),
     );
   if (!match) return null;
-  const [, claim, id, rootHash, origin, flag, expiry, mac, tail] = match;
+  const [, claim, id, rootHash, origin, flag, expiry, segment, mac, tail] = match;
   if (
     !claim ||
     !mac ||
@@ -80,6 +85,7 @@ function parseTarget(target: string, now: number) {
   const resource = parseResource(tail, query < 0 ? "" : target.slice(query));
   if (!resource) return null;
   return {
+    segment,
     id: id as ShareBundleId,
     rootHash,
     origin,
@@ -197,6 +203,7 @@ export const makeLayer = (now: Effect.Effect<number>) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const store = yield* BundleStore;
+      const trust = yield* ConnectDeviceTrust;
       const config = yield* ServerConfig.ServerConfig;
       const { root, blobPath } = yield* Effect.promise(() =>
         canonicalBlobStore(config.shareBundlesDir, store.blobPath),
@@ -208,7 +215,13 @@ export const makeLayer = (now: Effect.Effect<number>) =>
         Effect.gen(function* () {
           if (request.method !== "GET" && request.method !== "HEAD") return unavailable(405);
           const parsed = parseTarget(request.url, yield* now);
-          if (!parsed) return unavailable();
+          if (
+            !parsed ||
+            (yield* viewRefused(trust, parsed.segment).pipe(
+              Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+            ))
+          )
+            return unavailable();
           const url = HttpServerRequest.toURL(request);
           if (
             Option.isNone(url) ||

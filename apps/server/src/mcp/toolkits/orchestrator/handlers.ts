@@ -1,3 +1,4 @@
+import { currentVerificationFields } from "../../../auth/SessionStore.ts";
 import { listFederatedProjectThreads } from "./federatedProjectThreads.ts";
 import { continueHere, listHandoffReady } from "./continueHere.ts";
 import { migrateThreads } from "./migrate.ts";
@@ -168,6 +169,7 @@ const handlers = {
       // Another machine places simulator, Xcode, and load-aware work by what this one reports here.
       const capabilities = {
         ...(yield* service.capabilities(scope, input)),
+        ...(yield* currentVerificationFields),
         ...(platform === undefined ? {} : { platform }),
         hardware,
         ...(load === undefined ? {} : { load }),

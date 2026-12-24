@@ -22,6 +22,9 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import { hasVerification } from "@specweave-studio/shared/connectVerification";
+import * as Option from "effect/Option";
+import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as PhoneRemovals from "../agentActivity/PhoneRemovals.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
@@ -32,7 +35,7 @@ import {
 } from "../http/ClerkBearer.ts";
 import { currentTraceId } from "../http/mapErrorTags.ts";
 import * as PhoneRemovalApi from "../http/PhoneRemovalApi.ts";
-import { readHttpAuthorizationCredential } from "../http/requestCredentials.ts";
+import { readHttpAuthorizationCredential, requireDpopProof } from "../http/requestCredentials.ts";
 import * as AdminIdentities from "./AdminIdentities.ts";
 import * as AdminSignUps from "./AdminSignUps.ts";
 import * as ConnectAdminQueries from "./ConnectAdminQueries.ts";
@@ -70,6 +73,7 @@ export const layerAdminAuth = Layer.effect(
     const config = yield* RelayConfiguration.RelayConfiguration;
     const removals = yield* PhoneRemovals.PhoneRemovals;
     const owners = new Set(config.adminUserIds ?? []);
+    const replay = yield* Effect.serviceOption(DpopProofs.DpopProofReplay);
     /** The owner a token belongs to, or null. Any doubt or failure is "not an owner". */
     const ownerOf = Effect.fnUntraced(
       function* (token: string) {
@@ -84,6 +88,23 @@ export const layerAdminAuth = Layer.effect(
           !hasExpectedClerkAudience(verified.aud, config.clerkJwtAudience)
         ) {
           return null;
+        }
+        const policy = config.connectVerification;
+        if (policy && policy.userId === verified.sub) {
+          if (Option.isNone(replay)) return null;
+          const key = yield* requireDpopProof({ expectedAccessToken: token }).pipe(
+            Effect.provideService(DpopProofs.DpopProofReplay, replay.value),
+          );
+          if (
+            !hasVerification(
+              policy,
+              (yield* DateTime.now).epochMilliseconds / 1000,
+              "admin",
+              key,
+              "relay",
+            )
+          )
+            return null;
         }
         // A deleted owner is refused for as long as the token is valid. A token
         // that names its Clerk session is also refused when that session was
