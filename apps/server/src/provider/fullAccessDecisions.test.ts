@@ -1,0 +1,158 @@
+// @effect-diagnostics nodeBuiltinImport:off - a structural test that reads server source files.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+import { describe, expect, it } from "vite-plus/test";
+
+import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
+import { cursorRuntimeInstructions } from "../orchestration-v2/Adapters/CursorAdapterV2.ts";
+import { openCodeSystemPrompt } from "../orchestration-v2/Adapters/OpenCodeAdapterV2.ts";
+import { ProviderAdapterV2RuntimePolicy } from "../orchestration-v2/ProviderAdapter.ts";
+import { compileClaudeWorkflowPolicy } from "./ClaudeWorkflowPolicy.ts";
+import {
+  buildCodexAdditionalContext,
+  buildCodexDeveloperInstructions,
+} from "./CodexDeveloperInstructions.ts";
+import {
+  buildRuntimeInstructions,
+  STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS,
+  takesRecommendedOptions,
+} from "./RuntimeInstructions.ts";
+import { studioOrchestrationInstructionsForRole } from "./StudioOrchestrationInstructions.ts";
+
+const RULE = STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS;
+const adapters = NodePath.resolve(
+  NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+  "../orchestration-v2/Adapters",
+);
+
+const policy = (
+  runtimeMode: ProviderAdapterV2RuntimePolicy["runtimeMode"],
+  interactionMode: ProviderAdapterV2RuntimePolicy["interactionMode"] = "default",
+) => ProviderAdapterV2RuntimePolicy.make({ runtimeMode, interactionMode, cwd: "/workspace" });
+
+/** What each provider's own prompt builder sends for a policy. */
+const promptsFor = (runtimePolicy: ProviderAdapterV2RuntimePolicy) => {
+  const fullAccessDecisions = takesRecommendedOptions(runtimePolicy);
+  return {
+    claude: compileClaudeWorkflowPolicy({ fullAccessDecisions, environment: {} }).instructions,
+    codex: buildCodexAdditionalContext({
+      model: "gpt-6.3-astra",
+      reasoningEffort: "medium",
+      fullAccessDecisions,
+    }).studio_code_runtime!.value,
+    cursor: cursorRuntimeInstructions({ model: "composer", runtimePolicy, hasStudioMcp: true }),
+    openCode: openCodeSystemPrompt({ model: "model", runtimePolicy, hasStudioMcp: true }),
+  };
+};
+
+describe("asking the user on a Full access thread (2027)", () => {
+  it("takes the recommended option and keeps going", () => {
+    expect(RULE).toContain("asking the user is the exception");
+    expect(RULE).toContain("take it, say in one line what you chose, and keep going");
+    expect(RULE).toContain(
+      "Do not ask whether to start, continue, fix, test, merge, restart or close",
+    );
+    expect(RULE).toContain("do it with your own tools");
+  });
+
+  it("reports input that blocks nothing as a follow-up, and finishes the rest before asking", () => {
+    expect(RULE).toContain("rotating a password");
+    expect(RULE).toContain("never a question or a blocker");
+    expect(RULE).toContain("**Recommended follow-ups:**");
+    expect(RULE).toContain("finish every other part first, then ask once");
+  });
+
+  it("keeps every approval the user holds", () => {
+    for (const held of [
+      "a public post or a message to someone",
+      "new spend",
+      "a data migration",
+      "an auth or payment change",
+      "discarding work that exists nowhere else",
+      "deleting a cloud project, account, billing account, domain or OAuth app",
+      "another person's device",
+      "Approval rules in the user's instructions still apply",
+      "Stop and a declined request stay final",
+    ])
+      expect(RULE).toContain(held);
+    // Every agent on Full access pays for it on every turn.
+    expect(RULE.length).toBeLessThanOrEqual(1_250);
+  });
+
+  it("applies to Full access outside plan mode only", () => {
+    expect(takesRecommendedOptions(policy("full-access"))).toBe(true);
+    expect(takesRecommendedOptions(policy("full-access", "plan"))).toBe(false);
+    for (const mode of ["approval-required", "auto-accept-edits", "auto"] as const)
+      expect(takesRecommendedOptions(policy(mode))).toBe(false);
+    expect(buildRuntimeInstructions({ harness: "Codex" })).not.toContain("<decisions>");
+  });
+
+  it("reaches each provider on Full access and none in the other modes", () => {
+    for (const [provider, text] of Object.entries(promptsFor(policy("full-access"))))
+      expect(text, provider).toContain(RULE);
+    for (const other of [
+      policy("approval-required"),
+      policy("auto-accept-edits"),
+      policy("auto"),
+      policy("full-access", "plan"),
+    ])
+      for (const [provider, text] of Object.entries(promptsFor(other)))
+        expect(text, `${provider} ${other.runtimeMode}`).not.toContain("<decisions>");
+  });
+
+  it("is passed by every adapter that builds the shared prompt", () => {
+    // A new adapter, or one that drops the argument, would ask as before.
+    const missing = NodeFS.readdirSync(adapters)
+      .filter((name) => name.endsWith("AdapterV2.ts"))
+      .filter((name) => {
+        const source = NodeFS.readFileSync(NodePath.join(adapters, name), "utf8");
+        return (
+          /buildRuntimeInstructions\(|buildCodexAdditionalContext\(|compileClaudeWorkflowPolicy\(/u.test(
+            source,
+          ) && !source.includes("fullAccessDecisions: takesRecommendedOptions(")
+        );
+      });
+    expect(missing).toEqual([]);
+    // Claude passes it twice: to the query, and to the key that reopens a session whose mode changed.
+    const claude = NodeFS.readFileSync(NodePath.join(adapters, "ClaudeAdapterV2.ts"), "utf8");
+    expect(
+      claude.split("fullAccessDecisions: takesRecommendedOptions(turnInput.runtimePolicy)"),
+    ).toHaveLength(3);
+    const pi = NodeFS.readFileSync(NodePath.join(adapters, "PiAdapterV2.ts"), "utf8");
+    expect(pi).toContain("fullAccessDecisions: takesRecommendedOptions(input.runtimePolicy)");
+  });
+
+  it("says the same on the question card tool", () => {
+    const ask = OrchestratorToolkit.tools.ask_user.description ?? "";
+    expect(ask).toContain("On a Full access thread also take the recommended option");
+    expect(ask).toContain("finish everything that does not need the answer before asking");
+    expect(ask).toContain("rotating a password, in the final report as a recommended follow-up");
+    // The approvals the user holds are still named there.
+    for (const held of [
+      "spending money",
+      "a public post",
+      "a payment flow",
+      "an auth change",
+      "a data migration",
+      "discarding work that exists nowhere else",
+      "deleting or shutting down a cloud project, account, billing account, domain or OAuth app",
+      "a physical check only they can do",
+    ])
+      expect(ask).toContain(held);
+  });
+
+  it("has no text that tells an agent to seek approval for ordinary work", () => {
+    const texts = {
+      ...promptsFor(policy("full-access")),
+      worker: studioOrchestrationInstructionsForRole(false),
+      coordinator: studioOrchestrationInstructionsForRole(true),
+      codexDefault: buildCodexDeveloperInstructions("default"),
+    };
+    for (const [name, text] of Object.entries(texts))
+      expect(text, name).not.toMatch(
+        /(?:wait for|get|request) (?:the user's )?(?:approval|confirmation) before (?:starting|continuing|merging|editing|each)|ask the user (?:before|whether to) (?:start|continu|merg|proceed)|confirm (?:each step|the plan) with the user|ask the user directly/iu,
+      );
+  });
+});

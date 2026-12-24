@@ -125,6 +125,7 @@ import {
 } from "../../provider/StudioOrchestrationInstructions.ts";
 import {
   buildRuntimeInstructions,
+  takesRecommendedOptions,
   specweaveAgentEnvironment,
 } from "../../provider/RuntimeInstructions.ts";
 import { manualWorktreeGuardPath } from "../../provider/ManualWorktreeGuard.ts";
@@ -7665,6 +7666,7 @@ export function makeAcpAdapterV2(
               harness: flavor.runtimeHarness ?? driver,
               model: turnInput.modelSelection.model,
               responseStyle: turnInput.runtimePolicy.responseStyle,
+              fullAccessDecisions: takesRecommendedOptions(turnInput.runtimePolicy),
               agentInstructions: turnInput.runtimePolicy.agentInstructions,
               // The guidance names the studio-code `advisor` tool, so only a
               // session that has those tools is told to consult.

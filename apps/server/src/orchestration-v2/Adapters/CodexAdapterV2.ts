@@ -167,6 +167,8 @@ import {
   withHeadlessBrowserEnvironment,
   codexShellEnvironmentArgs,
   responseStyleInstructions,
+  STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS,
+  takesRecommendedOptions,
   codexThreadShellEnvironmentConfig,
   withSpecweaveAgentEnvironment,
 } from "../../provider/RuntimeInstructions.ts";
@@ -844,6 +846,7 @@ export function buildCodexTurnStartParams(input: {
               model: input.modelSelection.model,
               reasoningEffort: effort ?? "medium",
               responseStyle: input.runtimePolicy.responseStyle,
+              fullAccessDecisions: takesRecommendedOptions(input.runtimePolicy),
               agentInstructions: input.runtimePolicy.agentInstructions,
               advisorGuidance: input.runtimePolicy.advisorGuidance,
               isCoordinator: input.runtimePolicy.isCoordinator,
@@ -853,12 +856,18 @@ export function buildCodexTurnStartParams(input: {
               device: input.deviceToolsAvailable ?? false,
             },
           )
-        : input.runtimePolicy.responseStyle === undefined
+        : // RuntimePolicy.resolve always sets a style, so a live turn never skips this.
+          input.runtimePolicy.responseStyle === undefined
           ? undefined
           : {
               studio_code_runtime: {
                 kind: "application" as const,
-                value: responseStyleInstructions(input.runtimePolicy.responseStyle),
+                value: [
+                  responseStyleInstructions(input.runtimePolicy.responseStyle),
+                  ...(takesRecommendedOptions(input.runtimePolicy)
+                    ? [STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS]
+                    : []),
+                ].join("\n\n"),
               },
             };
     const collaborationMode: CodexSchema.ClientRequest__CollaborationMode | undefined =

@@ -38,7 +38,10 @@ import * as ProviderContinuationRequests from "../src/orchestration-v2/ProviderC
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import { provideDeterministicTestRuntime } from "../src/orchestration-v2/testkit/DeterministicRuntime.ts";
 import { ORCHESTRATOR_REPLAY_FIXTURES } from "../src/orchestration-v2/testkit/fixtures/index.ts";
-import { materializeFixtureInput } from "../src/orchestration-v2/testkit/fixtures/shared.ts";
+import {
+  fixtureTakesRecommendedOptions,
+  materializeFixtureInput,
+} from "../src/orchestration-v2/testkit/fixtures/shared.ts";
 import { runOrchestratorV2Scenario } from "../src/orchestration-v2/testkit/OrchestratorScenario.ts";
 import { makeReplayServerConfig } from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as ProviderReplayHarness from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
@@ -225,7 +228,8 @@ function wireToEntries(wire: ReadonlyArray<WireMessage>): {
   return { entries, droppedFrames };
 }
 
-const STUDIO_INSTRUCTIONS_BODY = /<studio_code_instructions>\n[\s\S]*?\n<\/studio_code_instructions>/u;
+const STUDIO_INSTRUCTIONS_BODY =
+  /<studio_code_instructions>\n[\s\S]*?\n<\/studio_code_instructions>/u;
 
 /** Replaces Studio-owned request content so prompt wording changes do not invalidate recordings. */
 function normalizeOutboundFrame(frame: Record<string, unknown>, runtimeInstructions: string) {
@@ -579,6 +583,7 @@ const recordScenario = Effect.fn("recordGrokScenario")(function* (fixtureName: s
         runtimeInstructions: buildRuntimeInstructions({
           harness: "Grok",
           model: variant.modelSelection.model,
+          fullAccessDecisions: fixtureTakesRecommendedOptions(fixtureInput),
         }),
       }),
       { type: "runtime_exit", status: closedCleanly ? "success" : "cancelled" } as const,

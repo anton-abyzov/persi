@@ -18,6 +18,12 @@ and modes you choose in a draft keep their permissions.
 Approve or reject requests in the conversation to let the agent continue. Permission modes do
 not prevent the agent from asking questions about the task.
 
+On **Full access**, agents are told to take the recommended option, say what they chose and keep
+going. They still ask before public posts, new spend, data migrations, sign-in or payment changes,
+discarding unique work and deleting cloud resources, and for steps only you can do. Input the work
+can finish without, such as rotating a password, is listed in the final report as a recommended
+follow-up. The other modes, and plan mode, ask as before.
+
 Providers take a new mode on their next turn. On **Full access**, Persi approves the
 command, file and permission requests a turn still sends, including ones left from before the
 thread was raised, and MCP server requests that only ask you to confirm. It checks again every two
