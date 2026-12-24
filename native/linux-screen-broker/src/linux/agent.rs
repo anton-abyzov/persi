@@ -236,13 +236,12 @@ pub fn become_windows(app: &Path, agent: u32) -> io::Error {
     }
     // At a sign-out the display goes first, and the windows program aborts on that. That is not a
     // fault to report to the person. The kernel starts no crash handler for 1; it does for 0.
+    // Where this may not be set, a report is all that follows.
     let quiet = rustix::process::Rlimit {
         current: Some(1),
         maximum: Some(1),
     };
-    if let Err(error) = rustix::process::setrlimit(rustix::process::Resource::Core, quiet) {
-        return error.into();
-    }
+    let _ = rustix::process::setrlimit(rustix::process::Resource::Core, quiet);
     Command::new(app)
         .args(["--screen-share-windows", "--ozone-platform=x11"])
         .env_remove("ELECTRON_RUN_AS_NODE")
