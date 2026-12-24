@@ -64,8 +64,11 @@ const {
   ENDING_FALLBACK,
   endingText,
   ANSWER_KEPT_TEXT,
+  ANSWER_LONG_TEXT,
   ASSISTANT_ASK_TTL_MS,
   HANDOFF_ASKS_TEXT,
+  HANDOFF_MAX_MS,
+  HANDOFF_LATE_TEXT,
   HANDOFF_POLL_MS,
   LiveAgentLoop,
   MOMENTARY_RETRY_MS,
@@ -2687,11 +2690,59 @@ describe("the turn loop", () => {
       text: "no, only April",
     });
 
+    // Muted before the words were final: nothing said then is sent or shown.
+    const muted = await asked();
+    muted.r.loop.handle({ event: "partial", utterance: 1, revision: 1, text: "no" });
+    muted.r.loop.handle({ event: "mute", on: true });
+    muted.r.loop.handle({ event: "final", utterance: 1, revision: 2, text: "no, only April" });
+    await flush();
+    expect(muted.r.count("handoff")).toBe(1);
+
+    // After the question expired, or with another stop word, "no" only stops.
+    for (const [wait, text] of [
+      [ASSISTANT_ASK_TTL_MS, "no, don't close that tab"],
+      [0, "no, stop"],
+    ] as const) {
+      const late = await asked();
+      late.r.advance(wait);
+      await flush();
+      late.r.typed(text);
+      late.r.loop.handle({ event: "final", utterance: 1, revision: 1, text });
+      await flush();
+      expect(late.r.count("handoff"), text).toBe(1);
+      expect(late.r.turnRequests, text).toHaveLength(1);
+    }
+
     // A correction of the request that runs is never the answer.
     const busy = await asked(() => new Promise<never>(() => {}));
     busy.r.typed("no, click Save instead");
     await vi.waitFor(() => expect(busy.r.turnRequests).toHaveLength(3));
     expect(busy.r.count("handoff")).toBe(1);
+  });
+
+  it("says that an answer is too long for the bar instead of cutting it", async () => {
+    const { r, said, poll } = askingRig(() => ({ answer: "send", text: "Compare my invoices" }));
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    r.typed("March and April. ".repeat(150));
+    await vi.waitFor(() => expect(said()).toContain(ANSWER_LONG_TEXT));
+    expect(r.count("handoff")).toBe(1);
+  });
+
+  it("stops asking for the answer after the time limit when every status read fails", async () => {
+    const { r, said, poll } = askingRig(() => ({ answer: "send", text: "Compare my invoices" }));
+    vi.mocked(r.server.handoffStatus).mockResolvedValue({ ok: false } as never);
+    r.typed("compare my invoices");
+    await vi.waitFor(() => expect(r.server.handoff).toHaveBeenCalledTimes(1));
+    await poll();
+    r.advance(HANDOFF_MAX_MS);
+    await flush();
+    await poll();
+    expect(said()).toContain(HANDOFF_LATE_TEXT);
+    const reads = vi.mocked(r.server.handoffStatus).mock.calls.length;
+    await poll();
+    expect(r.server.handoffStatus).toHaveBeenCalledTimes(reads);
   });
 
   it("waits past the request's time limit while the person edits the answer", async () => {

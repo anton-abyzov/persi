@@ -243,6 +243,7 @@ import {
   endsOpen,
   finishesSentence,
   lessonCommand,
+  opensWithNo,
   stopPhrase,
   VOICE_CONTINUE_MS,
   VoiceIntent,
@@ -1886,8 +1887,6 @@ export class LiveAgentLoop {
   readonly #handoffs = new Set<() => void>();
   /** The assistant's question last said: the next request of new words may answer it. */
   #assistantAsk: AssistantAsk | null = null;
-  /** The question a stop word closed while nothing ran: "no" may be its answer, not a stop. */
-  #askAtStop: AssistantAsk | null = null;
   /**
    * A plan on partial speech that could not go on (no frame, a broken answer): dropped without a
    * word, and run again from the start when its final promotes it (H-10).
@@ -2030,7 +2029,6 @@ export class LiveAgentLoop {
     for (const cancel of this.#handoffs) cancel();
     this.#handoffs.clear();
     this.#assistantAsk = null;
-    this.#askAtStop = null;
     this.#invalidate(false);
     const task = this.#task;
     if (task) this.#finish(task, "stopped");
@@ -2077,7 +2075,13 @@ export class LiveAgentLoop {
           if (event.utterance <= this.#confirmHeard) return;
         }
         const before = this.#voice.utterance;
-        const actions = this.#voice.onPartial(event.utterance, event.revision, event.text, now);
+        const actions = this.#voice.onPartial(
+          event.utterance,
+          event.revision,
+          event.text,
+          now,
+          this.#noIsAnswer(event.text),
+        );
         const open = this.#voice.utterance;
         if (open !== null && open !== before)
           this.#opened = { utterance: open, at: now, warmPending: true };
@@ -2157,9 +2161,15 @@ export class LiveAgentLoop {
         };
         this.#finalSpeechMs = Object.keys(speechMs).length > 0 ? speechMs : undefined;
         try {
-          this.#voiceActions(this.#voice.onFinal(event.utterance, event.revision, event.text, now));
-          if (this.#answersNo(event.text))
-            void this.#request(event.text, null, null, event.utterance, this.#finalAudioEnd);
+          this.#voiceActions(
+            this.#voice.onFinal(
+              event.utterance,
+              event.revision,
+              event.text,
+              now,
+              this.#noIsAnswer(event.text),
+            ),
+          );
         } finally {
           this.#finalAudioEnd = null;
           this.#voiceMs = undefined;
@@ -2200,10 +2210,10 @@ export class LiveAgentLoop {
         // t98: a typed line that opens with a stop word and goes on ("no, d4 instead") is a
         // correction. t101: it always stops the running request first, and only an explicit
         // correction shape then starts a new one; any other words after a stop only stop.
-        if (stopPhrase(event.text) !== null) {
+        if (stopPhrase(event.text) !== null && !this.#noIsAnswer(event.text)) {
           const correction = correctionAfterStop(event.text);
           this.#stopTask();
-          if (!this.#answersNo(event.text) && correction === null) return;
+          if (correction === null) return;
         }
         void this.#request(event.text, null, null, null, now);
         return;
@@ -2345,7 +2355,7 @@ export class LiveAgentLoop {
           // Wait for final words before spending a faster tier or interrupting a live task.
           if (
             this.#windowChoice !== null ||
-            this.#assistantAsk !== null ||
+            this.#openAsk(action.text) !== null ||
             (this.#can("windowTargets") && windowRequest(action.text) !== null) ||
             this.#isLocalJarvisRequest(action.text) ||
             showBar(action.text) ||
@@ -2599,20 +2609,21 @@ export class LiveAgentLoop {
     return this.#closed || gen !== this.#generation;
   }
 
-  /** Whether "no" and what follows it answers the question the stop word just closed. */
-  #answersNo(text: string): boolean {
-    const asked = this.#askAtStop;
-    this.#askAtStop = null;
-    if (!asked || this.#task || !/^\s*no(?![\p{L}\p{N}])/iu.test(text)) return false;
-    this.#assistantAsk = asked;
-    return true;
+  /** Whether "no" opens the answer to a question from the assistant: only while nothing runs. */
+  #noIsAnswer(text: string): boolean {
+    return (
+      (!this.#task || this.#task.finished) &&
+      !this.#finalCapped &&
+      !this.#confirmOpen() &&
+      opensWithNo(text) &&
+      this.#openAsk(text) !== null
+    );
   }
 
   #stopTask(): void {
     this.#expireWindow();
     const task = this.#task;
     // A stop closes the question too: what comes next is an ordinary request.
-    this.#askAtStop = task && !task.finished ? null : (this.#assistantAsk ?? this.#askAtStop);
     this.#assistantAsk = null;
     this.#retry = null;
     this.#parked = null;
@@ -6907,25 +6918,24 @@ export class LiveAgentLoop {
     return sent.value.state !== "failed";
   }
 
-  /** The question these new words answer, taken once; a request only this Mac handles is none. */
-  #takeAssistantAsk(text: string): AssistantAsk | null {
+  /** The question these words may answer now; a request only this Mac handles answers none. */
+  #openAsk(text: string): AssistantAsk | null {
     const asked = this.#assistantAsk;
-    if (!asked) return null;
-    if (
-      this.#deps.now() - asked.at >= ASSISTANT_ASK_TTL_MS ||
-      this.#deps.grants.grant?.session !== asked.session
-    ) {
-      this.#assistantAsk = null;
-      return null;
-    }
-    if (
-      this.#isLocalJarvisRequest(text) ||
-      showBar(text) ||
-      parseRunTests(text) !== null ||
-      (this.#can("windowTargets") && windowRequest(text) !== null)
-    )
-      return null;
-    this.#assistantAsk = null;
+    return asked &&
+      this.#deps.now() - asked.at < ASSISTANT_ASK_TTL_MS &&
+      this.#deps.grants.grant?.session === asked.session &&
+      !this.#isLocalJarvisRequest(text) &&
+      !showBar(text) &&
+      parseRunTests(text) === null &&
+      !(this.#can("windowTargets") && windowRequest(text) !== null)
+      ? asked
+      : null;
+  }
+
+  /** The question these new words answer, taken once. */
+  #takeAssistantAsk(text: string): AssistantAsk | null {
+    const asked = this.#openAsk(text);
+    if (asked) this.#assistantAsk = null;
     return asked;
   }
 
