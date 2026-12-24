@@ -55,6 +55,7 @@ import com.specwithcode.android.ui.components.Banner
 import com.specwithcode.android.ui.components.COLLAPSE_THRESHOLD
 import com.specwithcode.android.ui.components.MarkdownLinks
 import com.specwithcode.android.ui.components.MarkdownText
+import com.specwithcode.android.ui.components.MessageBubble
 import com.specwithcode.android.ui.components.StatusChip
 import com.specwithcode.android.ui.components.Tone
 import com.specwithcode.android.ui.components.inlineString
@@ -174,25 +175,12 @@ internal fun UserMessageState.footnote(): String? = when (this) {
 
 @Composable
 private fun UserBubble(kind: Kind.User, actions: RowActions) {
-    val colors = Weave.colors
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
         if (kind.attachments.isNotEmpty()) MessageAttachments(kind.attachments)
-        if (kind.text.isNotEmpty()) {
-            SelectionContainer {
-                Text(
-                    inlineString(kind.text, colors, actions.links(kind.text)),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = colors.ink,
-                    modifier = Modifier
-                        .widthIn(max = 320.dp)
-                        .clip(RoundedCornerShape(WeaveRadius.bubble))
-                        .background(colors.bubble)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                )
-            }
-        }
-        kind.state.footnote()?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = colors.muted, modifier = Modifier.padding(top = 2.dp, end = 4.dp))
+        if (kind.text.isNotEmpty() || kind.attachments.isEmpty()) {
+            MessageBubble(kind.text, footnote = kind.state.footnote(), isPending = kind.state != UserMessageState.Sent, links = actions.links(kind.text))
+        } else {
+            kind.state.footnote()?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted) }
         }
     }
 }
