@@ -38,28 +38,21 @@ describe("Full access runs without prompts on every provider", () => {
     assert.equal(providerRuntimeMode("full-access", GROK_SUPPORTED_RUNTIME_MODES), "full-access");
   });
 
-  it.effect("Codex: only MCP access prompts reach the app, with the full-access sandbox", () =>
+  it.effect("Codex: approval policy never with the full-access sandbox", () =>
     Effect.gen(function* () {
-      const build = (runtimeMode: RuntimeMode, approvalPolicy?: "never") =>
+      const build = (runtimeMode: RuntimeMode) =>
         buildCodexTurnStartParams({
           nativeThreadId: `native-${runtimeMode}`,
           codexInput: [{ type: "text", text: "cat AGENTS.md" }],
-          runtimePolicy: { ...policy(runtimeMode), ...(approvalPolicy ? { approvalPolicy } : {}) },
+          runtimePolicy: policy(runtimeMode),
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" },
           hasStudioMcp: true,
         });
       const fullAccess = yield* build("full-access");
-      assert.deepEqual(fullAccess.approvalPolicy, {
-        granular: {
-          mcp_elicitations: true,
-          request_permissions: false,
-          rules: false,
-          sandbox_approval: false,
-          skill_approval: false,
-        },
-      });
-      // An advisor child's policy sets "never" itself and keeps it.
-      assert.equal((yield* build("full-access", "never")).approvalPolicy, "never");
+      // Not a granular policy: in Codex rust-v0.180.0 it asks about a dangerous
+      // command (exec_policy.rs:449-460, 897-903) and runs PermissionRequest
+      // hooks and Guardian first (tools/approvals.rs:628-650, 719), where "never" forbids it.
+      assert.equal(fullAccess.approvalPolicy, "never");
       assert.deepEqual(fullAccess.sandboxPolicy, { type: "dangerFullAccess" });
       // What a Supervised turn sends; the October 17 worker ran a turn like this.
       const supervised = yield* build("approval-required");

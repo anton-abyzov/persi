@@ -177,25 +177,6 @@ function normalizeContextHandoffText(value: string): string {
   return `${value.slice(0, headerEndIndex + 2)}<dynamic-summary>${value.slice(userMessageIndex)}`;
 }
 
-/**
- * Full access's granular policy, which replaced "never": recordings made with
- * either replay against both. Any other granular policy still has to match.
- */
-function isFullAccessGranularPolicy(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false;
-  const granular = (value as { readonly granular?: unknown }).granular;
-  if (typeof granular !== "object" || granular === null) return false;
-  const flags = granular as Record<string, unknown>;
-  return (
-    Object.keys(flags).length === 5 &&
-    flags.mcp_elicitations === true &&
-    flags.request_permissions === false &&
-    flags.rules === false &&
-    flags.sandbox_approval === false &&
-    flags.skill_approval === false
-  );
-}
-
 function normalizeReplayFrame(value: unknown): unknown {
   if (typeof value === "string") {
     return normalizeContextHandoffText(value);
@@ -235,7 +216,7 @@ function normalizeReplayFrame(value: unknown): unknown {
     normalized.params !== null
   ) {
     const params = { ...(normalized.params as Record<string, unknown>) };
-    if (params.approvalPolicy === "never" || isFullAccessGranularPolicy(params.approvalPolicy)) {
+    if (params.approvalPolicy === "never") {
       delete params.approvalPolicy;
     }
     if (

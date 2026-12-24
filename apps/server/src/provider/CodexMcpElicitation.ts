@@ -1,63 +1,10 @@
 import type { ProviderApprovalDecision, ProviderApprovalOption } from "@specweave-studio/contracts";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as EffectCodexSchema from "@specweave-studio/effect-codex-app-server/schema";
 
 /** The name Persi's MCP server is attached under in every Codex thread. */
 const STUDIO_MCP_SERVER_NAME = "studio-code";
-
-/**
- * Codex's approval policy for a Full access turn. MCP access prompts (browser
- * and app access) reach the app, where the shared yes-or-no rule answers them
- * and every form becomes a card; under "never" Codex refused them before the
- * app saw them. Codex rejects each category set to `false` instead of asking
- * (codex-rs `GranularApprovalConfig`), so rule, sandbox, skill and permission
- * prompts stay refused. Two things "never" did that this policy does not, the
- * adapter does itself (see `codexTurnUsesFullAccessPolicy`): it refuses a
- * command Codex flags as dangerous, which Codex now asks about, and it accepts
- * a fieldless prompt, which Codex accepted itself. An advisor keeps "never".
- */
-export const CODEX_FULL_ACCESS_APPROVAL_POLICY = {
-  granular: {
-    mcp_elicitations: true,
-    request_permissions: false,
-    rules: false,
-    sandbox_approval: false,
-    skill_approval: false,
-  },
-} as const satisfies EffectCodexSchema.V2TurnStartParams__AskForApproval;
-
-/**
- * Whether Codex runs the turn under `CODEX_FULL_ACCESS_APPROVAL_POLICY`: a
- * Full access turn that sets no policy of its own, as an advisor does. In such
- * a turn every command, file change and permission prompt is refused without
- * the app, as "never" refused them: Codex still asks about a command it flags
- * as dangerous (`rm -rf`, `sudo rm`), and Full access would accept it.
- */
-export function codexTurnUsesFullAccessPolicy(runtimePolicy: {
-  readonly runtimeMode: string;
-  readonly approvalPolicy?: unknown;
-}): boolean {
-  return runtimePolicy.runtimeMode === "full-access" && runtimePolicy.approvalPolicy === undefined;
-}
-
-/**
- * Codex's own answer under "never" with full disk access, which a Full access
- * turn keeps: a form with no fields (Codex's approval before a third-party MCP
- * tool runs, or a server's bare confirmation) is accepted with empty content,
- * without the app. Anything else returns undefined and reaches the app.
- */
-export function codexFullAccessFieldlessElicitationResponse(
-  payload: EffectCodexSchema.McpServerElicitationRequestParams,
-): EffectCodexSchema.McpServerElicitationRequestResponse | undefined {
-  if (payload.mode !== "form" || hasRequestedFields(payload)) return undefined;
-  const schema: unknown = payload.requestedSchema;
-  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return undefined;
-  const { properties } = schema as Record<string, unknown>;
-  // As Codex checked: an empty `properties` object, not a missing one.
-  if (typeof properties !== "object" || properties === null || Array.isArray(properties))
-    return undefined;
-  return { action: "accept", content: {} };
-}
 
 /**
  * The active turn that owns an MCP prompt Codex sent without a turn id: the
@@ -89,6 +36,23 @@ export function codexElicitationTurnWithoutTurnId<
   }
   return undefined;
 }
+
+/**
+ * The turn for a prompt without a turn id. While the thread's turn is still
+ * starting (Codex can ask before it answers `turn/start`), it waits for the
+ * turn, as the adapter waits for a turn id it does not know yet; then none.
+ */
+export const awaitCodexElicitationTurn = <Turn>(
+  find: Effect.Effect<Turn | undefined>,
+  turnStarting: Effect.Effect<boolean>,
+  attemptsRemaining = 1_000,
+): Effect.Effect<Turn | undefined> =>
+  Effect.gen(function* () {
+    const turn = yield* find;
+    if (turn !== undefined || attemptsRemaining <= 0 || !(yield* turnStarting)) return turn;
+    yield* Effect.yieldNow;
+    return yield* awaitCodexElicitationTurn(find, turnStarting, attemptsRemaining - 1);
+  });
 
 const NullableMcpElicitationString = Schema.NullOr(Schema.String);
 const McpElicitationMetadata = Schema.Struct({

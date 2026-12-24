@@ -133,10 +133,8 @@ import {
   buildCodexDeveloperInstructions,
 } from "../../provider/CodexDeveloperInstructions.ts";
 import {
-  CODEX_FULL_ACCESS_APPROVAL_POLICY,
+  awaitCodexElicitationTurn,
   codexElicitationTurnWithoutTurnId,
-  codexFullAccessFieldlessElicitationResponse,
-  codexTurnUsesFullAccessPolicy,
   describeMcpElicitation,
   studioMcpToolApprovalAutoResponse,
   toMcpElicitationResponse,
@@ -782,7 +780,7 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
       };
     case "full-access":
       return {
-        approvalPolicy: CODEX_FULL_ACCESS_APPROVAL_POLICY,
+        approvalPolicy: "never",
         approvalsReviewer: "user",
         sandboxPolicy: {
           type: "dangerFullAccess",
@@ -1447,10 +1445,6 @@ const approvalOwnerCodexTurn = (
   }
   return { owner, subagent };
 };
-
-/** Refuses what "never" refused, without the app (see codexTurnUsesFullAccessPolicy). */
-const refusedLikeNever = (context: ActiveCodexTurnContext) =>
-  codexTurnUsesFullAccessPolicy(approvalOwnerCodexTurn(context).owner.input.runtimePolicy);
 
 const isDescendantCodexTurn = (
   candidate: ActiveCodexTurnContext,
@@ -5952,7 +5946,6 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 payload,
               );
             }
-            if (refusedLikeNever(context)) return { decision: "decline" as const };
 
             const nativeRequestId = payload.approvalId ?? payload.itemId;
             const prompt = codexCommandApprovalPrompt(payload);
@@ -6023,7 +6016,6 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 payload,
               );
             }
-            if (refusedLikeNever(context)) return { decision: "decline" as const };
 
             const fileChangeRevision = fileChangeApprovalGuard.revision(payload);
             if (fileChangeRevision === null) {
@@ -6102,7 +6094,6 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 payload,
               );
             }
-            if (refusedLikeNever(context)) return { permissions: {}, scope: "turn" as const };
 
             const requestKind = providerRequestKindFromPermissions(payload.permissions);
             const artifacts = yield* buildApprovalRequestArtifacts({
@@ -6201,10 +6192,19 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
             if (studioToolResponse !== undefined) return studioToolResponse;
             const context =
               payload.turnId === undefined || payload.turnId === null
-                ? codexElicitationTurnWithoutTurnId(
-                    payload.threadId,
-                    (yield* Ref.get(activeTurns)).values(),
-                    yield* Ref.get(subagentThreads),
+                ? yield* awaitCodexElicitationTurn(
+                    Effect.map(
+                      Effect.all([Ref.get(activeTurns), Ref.get(subagentThreads)]),
+                      (all) =>
+                        codexElicitationTurnWithoutTurnId(
+                          payload.threadId,
+                          all[0].values(),
+                          all[1],
+                        ),
+                    ),
+                    Effect.map(Ref.get(pendingRootTurns), (pending) =>
+                      pending.has(payload.threadId),
+                    ),
                   )
                 : yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
@@ -6215,8 +6215,6 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               );
               return { action: "cancel" } satisfies CodexSchema.McpServerElicitationRequestResponse;
             }
-            const fieldless = codexFullAccessFieldlessElicitationResponse(payload);
-            if (fieldless !== undefined && refusedLikeNever(context)) return fieldless;
 
             // Forms with a required field and no default, and links, use the
             // shipped cards; what cannot be shown is answered with a notice (1520).
@@ -6350,8 +6348,6 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 payload,
               );
             }
-            const legacyDecline = approvalDecisionToLegacyReviewDecision("decline");
-            if (refusedLikeNever(context)) return { decision: legacyDecline };
 
             const nativeRequestId = payload.approvalId ?? payload.callId;
             const prompt = codexCommandApprovalPrompt({
@@ -6426,8 +6422,6 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
                 payload,
               );
             }
-            const legacyDecline = approvalDecisionToLegacyReviewDecision("decline");
-            if (refusedLikeNever(context)) return { decision: legacyDecline };
 
             yield* emitFileChangeArtifacts(context, {
               type: "fileChange",

@@ -1,12 +1,11 @@
 import * as NodeAssert from "node:assert/strict";
 
+import * as Effect from "effect/Effect";
 import { describe, it } from "vite-plus/test";
 
 import {
-  CODEX_FULL_ACCESS_APPROVAL_POLICY,
+  awaitCodexElicitationTurn,
   codexElicitationTurnWithoutTurnId,
-  codexFullAccessFieldlessElicitationResponse,
-  codexTurnUsesFullAccessPolicy,
 } from "./CodexMcpElicitation.ts";
 
 interface Turn {
@@ -71,81 +70,41 @@ describe("the turn an MCP prompt without a turn id belongs to", () => {
   });
 });
 
-describe("Codex Full access approval policy", () => {
-  it("lets MCP access prompts reach the app; Codex rejects the other categories", () => {
-    // Codex reads `false` as "rejected instead of shown to the user"
-    // (codex-rs protocol GranularApprovalConfig). It still asks about a
-    // command it flags as dangerous, which "never" forbids: the adapter
-    // refuses those itself (see codexTurnUsesFullAccessPolicy).
-    NodeAssert.deepStrictEqual(CODEX_FULL_ACCESS_APPROVAL_POLICY, {
-      granular: {
-        mcp_elicitations: true,
-        request_permissions: false,
-        rules: false,
-        sandbox_approval: false,
-        skill_approval: false,
-      },
+describe("waiting for the turn of a prompt without a turn id", () => {
+  /** A turn found on the `foundOn`th look (never when undefined), and how often it looked. */
+  const lookups = (foundOn: number | undefined) => {
+    let looks = 0;
+    const find = Effect.sync(() => {
+      looks += 1;
+      return foundOn !== undefined && looks >= foundOn ? "turn" : undefined;
     });
-  });
-});
+    return { find, looks: () => looks };
+  };
 
-describe("the turns that run under Full access's granular policy", () => {
-  it("is a Full access turn without its own policy", () => {
-    NodeAssert.equal(codexTurnUsesFullAccessPolicy({ runtimeMode: "full-access" }), true);
-  });
-
-  it("is not an advisor's turn, which sends its own never", () => {
+  it("waits while the thread's turn is starting", async () => {
+    const turn = lookups(3);
     NodeAssert.equal(
-      codexTurnUsesFullAccessPolicy({ runtimeMode: "full-access", approvalPolicy: "never" }),
-      false,
+      await Effect.runPromise(awaitCodexElicitationTurn(turn.find, Effect.succeed(true))),
+      "turn",
     );
+    NodeAssert.equal(turn.looks(), 3);
   });
 
-  it("is no turn in another mode", () => {
-    for (const runtimeMode of ["approval-required", "auto-accept-edits", "auto"] as const)
-      NodeAssert.equal(codexTurnUsesFullAccessPolicy({ runtimeMode }), false);
-  });
-});
-
-describe("a fieldless MCP prompt in a Full access turn", () => {
-  const form = (requestedSchema: unknown, meta?: unknown) =>
-    ({
-      threadId: "thread",
-      turnId: "turn",
-      serverName: "github",
-      mode: "form",
-      message: 'Allow the github MCP server to run tool "create_issue"?',
-      ...(meta === undefined ? {} : { _meta: meta }),
-      requestedSchema,
-    }) as unknown as Parameters<typeof codexFullAccessFieldlessElicitationResponse>[0];
-
-  it("is accepted with empty content, as Codex itself did under never", () => {
-    NodeAssert.deepStrictEqual(
-      codexFullAccessFieldlessElicitationResponse(
-        form({ type: "object", properties: {} }, { codex_approval_kind: "mcp_tool_call" }),
-      ),
-      { action: "accept", content: {} },
+  it("does not wait when no turn is starting", async () => {
+    const turn = lookups(3);
+    NodeAssert.equal(
+      await Effect.runPromise(awaitCodexElicitationTurn(turn.find, Effect.succeed(false))),
+      undefined,
     );
+    NodeAssert.equal(turn.looks(), 1);
   });
 
-  it("is never a form with a field, a required key, a schema it cannot read, or a link", () => {
-    for (const payload of [
-      form({ type: "object", properties: { allow: { type: "boolean" } } }),
-      form({ type: "object", properties: {}, required: ["allow"] }),
-      form(null),
-      form("object"),
-      form({ type: "object" }),
-      form([]),
-      {
-        threadId: "thread",
-        turnId: "turn",
-        serverName: "github",
-        mode: "url",
-        message: "Sign in",
-        url: "https://example.com",
-        elicitationId: "link",
-      } as unknown as Parameters<typeof codexFullAccessFieldlessElicitationResponse>[0],
-    ])
-      NodeAssert.equal(codexFullAccessFieldlessElicitationResponse(payload), undefined);
+  it("gives up after a bounded number of looks", async () => {
+    const turn = lookups(undefined);
+    NodeAssert.equal(
+      await Effect.runPromise(awaitCodexElicitationTurn(turn.find, Effect.succeed(true), 5)),
+      undefined,
+    );
+    NodeAssert.equal(turn.looks(), 6);
   });
 });
