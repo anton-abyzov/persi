@@ -221,6 +221,13 @@ jobs:
       - name: Build test APKs
         run: ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest
 
+      - name: TEMP diagnostics sampler
+        working-directory: .
+        run: |
+          mkdir -p "$RUNNER_TEMP/diag"
+          nohup bash -c 'while true; do echo "=== $(date -u +%T.%N)"; cat /proc/loadavg; free -m; ps -eo pid,rss,vsz,pcpu,comm --sort=-rss | head -8; df -h / | tail -1; sleep 1; done' > "$RUNNER_TEMP/diag/host-samples.txt" 2>&1 &
+          echo started
+
       - name: Run smoke test
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -238,6 +245,19 @@ jobs:
           script: |
             adb wait-for-device shell 'for i in $(seq 1 90); do pm path android >/dev/null 2>&1 && exit 0; sleep 2; done; exit 1'
             ./gradlew --console=plain :app:connectedDebugAndroidTest
+
+      - name: TEMP diagnostics collect
+        if: always()
+        working-directory: .
+        run: |
+          D=apps/android/app/build/outputs/androidTest-results/diag
+          mkdir -p "$D"
+          cp "$RUNNER_TEMP/diag/host-samples.txt" "$D/" || true
+          sudo dmesg -T | tail -300 > "$D/dmesg.txt" || true
+          ls -la /tmp/android-runner/ > "$D/runner-tmp.txt" 2>&1 || true
+          ls -laR ~/.android/ 2>/dev/null | head -200 > "$D/android-home.txt" || true
+          tail -60 "$D/host-samples.txt" || true
+          grep -iE 'oom|killed|emulator|qemu|segfault' "$D/dmesg.txt" || true
 
       - name: Upload test results
         if: always()
