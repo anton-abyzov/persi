@@ -1,0 +1,57 @@
+# Shares this machine's own display with devices its user approved. Off until the user turns it on:
+# then /etc/persi/screen-host.conf names that user. The package replaces @APP_DIR@ and
+# @APP_EXECUTABLE@.
+[Unit]
+Description=Persi shared desktop
+ConditionPathExists=/etc/persi/screen-host.conf
+After=dbus.socket systemd-logind.service systemd-udevd.service
+# The rules may end it at any time to start over. It must come back each time.
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/lib/specwithcode/persi-screen-broker run "@APP_DIR@/@APP_EXECUTABLE@" "@APP_DIR@/resources/screen-host.cjs"
+# Locks what was unlocked from another device, however the service ended.
+ExecStopPost=/usr/lib/specwithcode/persi-screen-broker relock-if-armed
+Restart=on-failure
+RestartSec=3
+WatchdogSec=30
+TimeoutStopSec=40
+RuntimeDirectory=persi-screen
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+UMask=0077
+LimitCORE=0
+MemorySwapMax=0
+Environment=MESA_SHADER_CACHE_DISABLE=true
+
+# Reading the display needs CAP_SYS_ADMIN. The others start and stop the rules under their own user.
+SupplementaryGroups=video render
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETUID CAP_SETGID CAP_KILL
+NoNewPrivileges=yes
+DevicePolicy=closed
+DeviceAllow=char-drm rw
+DeviceAllow=/dev/uinput rw
+ProtectSystem=strict
+ReadWritePaths=-/etc/persi -/var/lib/persi-screen
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=localhost
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=graphical.target
