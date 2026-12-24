@@ -7,8 +7,21 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TextGenerationError } from "@specweave-studio/contracts";
 import { resolveSpawnCommand } from "@specweave-studio/shared/shell";
 
-/** How long one `codex mcp list` may take; it answers in about 20 ms. */
+/**
+ * How long one `codex mcp list` may take; it answers in about 20 ms once
+ * {@link MCP_LIST_OAUTH_STORE_OFF} keeps it off the network.
+ */
 export const CODEX_MCP_LIST_TIMEOUT = "30 seconds";
+
+/**
+ * Without this, `codex mcp list` probes every enabled HTTP server that has no
+ * bearer token, Authorization header or stored login for OAuth: 8 GETs sent
+ * with the server's configured headers, each waiting up to 5 s. With OAuth
+ * storage off, Codex reports such a server's auth as unsupported without a
+ * request or a keyring read, and lists the same servers. It goes after the
+ * launch args because the last `-c` for a key wins; exec keeps the user's value.
+ */
+const MCP_LIST_OAUTH_STORE_OFF = ["--config", 'mcp_oauth_credentials_store="disabled"'];
 
 /**
  * Names that may go on the command line: the names Codex accepts
@@ -80,7 +93,14 @@ export const codexMcpAndNotifyOff = Effect.fn("codexMcpAndNotifyOff")(function* 
     Effect.gen(function* () {
       const spawnCommand = yield* resolveSpawnCommand(
         input.binaryPath,
-        ["mcp", "list", "--json", ...mcpListFlags(input.execFlags), ...overrides],
+        [
+          "mcp",
+          "list",
+          "--json",
+          ...mcpListFlags(input.execFlags),
+          ...MCP_LIST_OAUTH_STORE_OFF,
+          ...overrides,
+        ],
         { env: input.spawnEnvironment },
       );
       const child = yield* spawner.spawn(

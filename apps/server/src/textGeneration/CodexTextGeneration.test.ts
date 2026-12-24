@@ -845,6 +845,8 @@ const offOverrides = (...names: ReadonlyArray<string>) => [
   "notify=[]",
 ];
 const LIST = ["mcp", "list", "--json"];
+// The list calls skip OAuth discovery, so they send no request to an HTTP server.
+const OAUTH_STORE_OFF = ["--config", 'mcp_oauth_credentials_store="disabled"'];
 
 const expectFailedClosed = (run: Effect.Success<ReturnType<typeof runWithCodexConfig>>) => {
   expect(run.exec).toBeUndefined();
@@ -883,8 +885,8 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration MCP servers and noti
       // `codex mcp list` takes every flag exec gets but `--strict-config`.
       const listFlags = run.flags.filter((arg) => arg !== "--strict-config");
       expect(run.lists.map((call) => call.args)).toEqual([
-        [...LIST, ...listFlags],
-        [...LIST, ...listFlags, ...run.overrides],
+        [...LIST, ...listFlags, ...OAUTH_STORE_OFF],
+        [...LIST, ...listFlags, ...OAUTH_STORE_OFF, ...run.overrides],
       ]);
       for (const list of run.lists) {
         expect(list.cwd).toBe(run.exec?.cwd);
@@ -967,6 +969,28 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration MCP servers and noti
       expect(run.execArgs.indexOf('mcp_servers.clisrv.command="cli"')).toBeLessThan(
         run.execArgs.indexOf('mcp_servers={"clisrv"={enabled=false}}'),
       );
+    }),
+  );
+
+  // Round 5: `codex mcp list` probes each enabled HTTP server for OAuth
+  // (8 GETs with its configured headers, up to 5 s) unless OAuth storage is
+  // off. The last `-c` for a key wins, so the list's value goes after the
+  // launch args; exec keeps the user's own setting.
+  it.effect("keeps codex mcp list from probing HTTP servers, whatever the launch args set", () =>
+    Effect.gen(function* () {
+      const userStore = 'mcp_oauth_credentials_store="keyring"';
+      const run = yield* runWithCodexConfig({
+        launchArgs: `-c '${userStore}'`,
+        mcpServers: [{ name: "hosted" }],
+      });
+
+      const storeSettings = (args: ReadonlyArray<string>) =>
+        args.filter((arg) => arg.startsWith("mcp_oauth_credentials_store="));
+      expect(run.lists).toHaveLength(2);
+      for (const list of run.lists) {
+        expect(storeSettings(list.args)).toEqual([userStore, OAUTH_STORE_OFF[1]]);
+      }
+      expect(storeSettings(run.execArgs)).toEqual([userStore]);
     }),
   );
 
@@ -1120,6 +1144,9 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration MCP servers and noti
         expect(list.cwd).toBe(run.exec?.cwd);
         expect(list.env).toEqual(run.exec?.env);
         expect(list.args.slice(LIST.length, LIST.length + run.flags.length)).toEqual(run.flags);
+        expect(list.args.slice(LIST.length + run.flags.length).slice(0, 2)).toEqual(
+          OAUTH_STORE_OFF,
+        );
       }
     }),
   );
