@@ -34,6 +34,9 @@ export function useCanOpenSettingsFor(environmentId: EnvironmentId | null): bool
   );
 }
 
+/** The app's own bundle under its current and earlier names, with any channel suffix. */
+const OWN_APP_NAME = /^(?:Persi|SpecWithCode)(?: \(|$)/;
+
 /**
  * What System Settings should offer to drag: whatever macOS holds responsible
  * for the agents. Persi itself needs no path: the window knows its own
@@ -43,8 +46,7 @@ export function useCanOpenSettingsFor(environmentId: EnvironmentId | null): bool
 export function settingsRequestFor(access: PrivacyAccess | null) {
   const host = access?.agentHost;
   if (host === undefined || host === null) return "full-disk-access" as const;
-  if (host.kind === "app" && host.name.startsWith("SpecWithCode"))
-    return "full-disk-access" as const;
+  if (host.kind === "app" && OWN_APP_NAME.test(host.name)) return "full-disk-access" as const;
   return { pane: "full-disk-access" as const, agentHost: { path: host.path, name: host.name } };
 }
 

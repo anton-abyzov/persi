@@ -99,6 +99,24 @@ it("asks System Settings to offer the agents' executable, or the app itself", ()
     pane: "full-disk-access",
     agentHost: { path: "/System/Applications/Utilities/Terminal.app", name: "Terminal" },
   });
+  // A second account's service runs inside the app, whatever the channel is called.
+  for (const name of ["Persi", "Persi (Nightly)", "SpecWithCode (Dev)"]) {
+    expect(
+      settingsRequestFor(
+        access({ agentHost: { kind: "app", path: `/Applications/${name}.app`, name } }),
+      ),
+    ).toBe("full-disk-access");
+  }
+  expect(
+    settingsRequestFor(
+      access({
+        agentHost: { kind: "app", path: "/Applications/Persist.app", name: "Persist" },
+      }),
+    ),
+  ).toEqual({
+    pane: "full-disk-access",
+    agentHost: { path: "/Applications/Persist.app", name: "Persist" },
+  });
 });
 
 it("shows an off row with the risk and an Open System Settings button on this Mac", async () => {

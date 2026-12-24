@@ -12,6 +12,7 @@ import { MAC_PERMISSION_HELPER_CHANNEL } from "../ipc/channels.ts";
 const mocks = vi.hoisted(() => ({
   granted: false,
   createFromPath: vi.fn(),
+  getFileIcon: vi.fn(),
   startDrag: vi.fn(),
   showItemInFolder: vi.fn(),
   send: vi.fn(),
@@ -69,6 +70,7 @@ vi.mock("electron", async () => {
   return {
     app: {
       getPath: () => "/Applications/SpecWeave Studio (Nightly).app/Contents/MacOS/SpecWeave Studio",
+      getFileIcon: mocks.getFileIcon,
     },
     nativeImage: { createFromPath: mocks.createFromPath },
     BrowserWindow: class extends MockWindow {},
@@ -148,6 +150,24 @@ describe("macAppBundlePath", () => {
       macAppBundlePath("/Applications/SpecWeave Studio.app/other/MacOS/SpecWeave Studio"),
     ).toBeUndefined();
   });
+});
+it("never asks Electron for a large file icon, which aborts the app on macOS", async () => {
+  const icon = { toDataURL: () => "data:image/png;base64,abc" };
+  mocks.getFileIcon.mockResolvedValue({ isEmpty: () => false, resize: () => icon });
+  const show = (path: string) =>
+    helper.show("full-disk-access", "/bundle/preload.cjs", null, iconPaths, () => false, {
+      path,
+      name: "node",
+    });
+  await show("/opt/node/bin/node");
+  expect(mocks.getFileIcon.mock.calls).toEqual([["/opt/node/bin/node", { size: "normal" }]]);
+  expect(windows).toHaveLength(1);
+
+  // The app's own bundle keeps its packaged icon; Finder's lookup is not asked.
+  mocks.getFileIcon.mockClear();
+  await show("/Applications/SpecWeave Studio (Nightly).app");
+  expect(mocks.getFileIcon).not.toHaveBeenCalled();
+  expect(windows).toHaveLength(2);
 });
 it("drags the running app bundle only for the helper's own renderer", async () => {
   await open();
