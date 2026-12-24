@@ -26,7 +26,7 @@ import kotlin.test.fail
  *   is not running holds none of them.
  */
 class VoiceTalkInterleavingTest {
-    enum class Running { OpeningBuiltIn, Listening, Sending, Thinking, Speaking, LiveOpening, LiveRunning, AskWaiting, AskThinking }
+    enum class Running { OpeningBuiltIn, Listening, ListeningWithCard, Sending, Thinking, Speaking, LiveOpening, LiveRunning, AskWaiting, AskThinking }
 
     enum class Event { Stop, TapBuiltIn, TapLive, Ask, RelayEnded, SendFailsLate, SendSucceedsLate, OldReplyLate, ServiceRefused }
 
@@ -42,6 +42,9 @@ class VoiceTalkInterleavingTest {
 
     /** The texts R's own turn may read: its answer and its refusals. */
     private val ownTexts = setOf(R_REPLY, R_LATE_REPLY, R_REFUSAL, LATE_REFUSAL)
+
+    /** Where a Talk tap only stops the turn (1886 AC-03): listening, still opening, or live. */
+    private val stopsOnTap = setOf(Running.OpeningBuiltIn, Running.Listening, Running.ListeningWithCard, Running.LiveOpening, Running.LiveRunning)
 
     /** Whether [event] in [running] ends R: Stop, anything new, or the relay ending a live R. */
     private fun ends(running: Running, event: Event): Boolean = when (event) {
@@ -84,6 +87,11 @@ class VoiceTalkInterleavingTest {
                 backgroundScope.launch { talk.talk() }
             }
             Running.Listening -> backgroundScope.launch { talk.talk() }
+            // Persi's chat has an open card, so the phase reads "needs you" while the microphone listens.
+            Running.ListeningWithCard -> {
+                link.approval = VoiceApproval("req-card", "Allow the command?")
+                backgroundScope.launch { talk.talk() }
+            }
             Running.Sending -> {
                 link.socket = CompletableDeferred()
                 parts.recognizer.phrases += R_WORDS
@@ -118,6 +126,7 @@ class VoiceTalkInterleavingTest {
         val oldFeeds = parts.devices.flatMap { it.feeds }
         val oldRelays = parts.relays.toList()
         val audioBefore = oldRelays.sumOf { relay -> relay.sent.count { it is LiveUplink.Audio } }
+        val listensBefore = parts.recognizer.listens
         when (case.event) {
             Event.Stop -> talk.stop()
             Event.TapBuiltIn -> {
@@ -150,6 +159,11 @@ class VoiceTalkInterleavingTest {
         runCurrent()
         talk.hooks = normalHooks
         check("after the event")
+        // The tap rule: a tap while R listens, opens or runs live only stops it; nothing new listens.
+        if ((case.event == Event.TapBuiltIn || case.event == Event.TapLive) && case.running in stopsOnTap) {
+            if (talk.isRunning) case.problems += "a tap while ${case.running} started a new turn instead of stopping"
+            if (parts.recognizer.listens != listensBefore) case.problems += "a tap while ${case.running} listened again"
+        }
         val rEnded = ends(case.running, case.event)
         if (rEnded && case.event == Event.Stop && talk.isRunning) case.problems += "still running after Stop"
 

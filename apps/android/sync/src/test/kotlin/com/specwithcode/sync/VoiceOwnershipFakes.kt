@@ -63,6 +63,9 @@ class SocketLink : PersiVoiceLink {
      * drawn after the message it answers.
      */
     var tracks = false
+
+    /** An open approval or question card in Persi's chat, drawn in every picture while set. */
+    var approval: VoiceApproval? = null
     val rows = mutableListOf<Pair<String, String>>()
     private var latest: Triple<String?, String, String>? = null
     private var revision = 1
@@ -80,6 +83,7 @@ class SocketLink : PersiVoiceLink {
             latestUserId = rows.lastOrNull()?.first,
             replyAnswersLatest = if (reply == null) rows.isEmpty() else reply.first == rows.lastOrNull()?.first,
             tracksMessages = true,
+            approval = approval,
         )
     }
 

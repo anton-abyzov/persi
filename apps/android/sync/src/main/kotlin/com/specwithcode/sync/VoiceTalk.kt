@@ -223,7 +223,7 @@ class VoiceTalk(
             live.interrupt()
             return ""
         }
-        if (running != null && (phase == VoicePhase.Listening || live != null || openingLive != null || running.starting)) {
+        if (running != null && (listening || live != null || openingLive != null || running.starting)) {
             stop()
             return ""
         }
@@ -291,6 +291,13 @@ class VoiceTalk(
             throw e
         }
     }
+
+    /**
+     * The owner's microphone is open: the phase says so, or the recognizer still hears a phrase
+     * while an open card in Persi's chat shows "needs you" as the phase.
+     */
+    private val listening: Boolean
+        get() = phase == VoicePhase.Listening || controller?.audioUse == VoiceAudioUse.Listening
 
     /** Stops listening and speaking now: the turn that owns the phone ends, with everything it holds. */
     fun stop() = endTurn()

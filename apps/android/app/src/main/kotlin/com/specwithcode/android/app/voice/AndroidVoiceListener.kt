@@ -62,7 +62,12 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
         return suspendCancellableCoroutine { continuation ->
             waiting = continuation
             phrase = VoicePhrase(SystemClock.elapsedRealtime())
-            continuation.invokeOnCancellation { main.post { release() } }
+            // The phrase owns the recognizer only while it is the one waiting (VoiceTalk's rule):
+            // a cancel lets go of its own recognizer, at once on the main thread where turns end,
+            // and never of a phrase that a new turn started meanwhile.
+            continuation.invokeOnCancellation {
+                if (Looper.myLooper() == Looper.getMainLooper()) letGo(continuation) else main.post { letGo(continuation) }
+            }
             start(locale, hints)
         }
     }
@@ -152,6 +157,13 @@ class AndroidVoiceListener(private val context: Context, private val capture: Sc
         waiting = null
         release()
         if (continuation.isActive) continuation.resumeWithException(VoiceListenException(reason))
+    }
+
+    /** Releases the recognizer of [phrase], a cancelled phrase, only while it is still the one waiting. */
+    private fun letGo(phrase: CancellableContinuation<String>) {
+        if (waiting !== phrase) return
+        waiting = null
+        release()
     }
 
     private fun release() {
