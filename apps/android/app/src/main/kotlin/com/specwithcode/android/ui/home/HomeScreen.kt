@@ -81,8 +81,10 @@ fun HomeScreen(
     onReconnect: () -> Unit = {},
 ) {
     val overview = remember(state) { OverviewUi.from(state) }
-    // Beside a persistent sidebar the drawer and its button go away.
-    val besideSidebar = LocalSidebarVisible.current
+    // Beside a persistent sidebar the drawer and its button go away; with the wide column hidden
+    // the button brings the column back instead.
+    val showSidebar = LocalShowSidebar.current
+    val besideSidebar = LocalSidebarVisible.current || showSidebar != null
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     fun closeDrawer() {
@@ -125,7 +127,9 @@ fun HomeScreen(
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Weave.colors.canvas),
                     navigationIcon = {
-                        if (!besideSidebar) {
+                        if (showSidebar != null) {
+                            ShowSidebarButton()
+                        } else if (!besideSidebar) {
                             IconButton(onClick = { scope.launch { drawer.open() } }, modifier = Modifier.testTag("home.drawer")) {
                                 Icon(Icons.Filled.Menu, contentDescription = if (overview.totalPending > 0) "Projects, ${overview.totalPending} need you" else "Projects")
                             }

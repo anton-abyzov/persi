@@ -305,7 +305,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
         val sidebarContent: @Composable () -> Unit = {
             com.specwithcode.android.ui.home.NavigationColumn(
                 root, state, threadCoordinator, besideCoordinator,
-                sidebar = { ProjectSidebar(state, sidebar, sidebarActions, host, selected = drawerSelected, machineChips = true) },
+                sidebar = { onHide -> ProjectSidebar(state, sidebar, sidebarActions, host, selected = drawerSelected, machineChips = true, onHide = onHide) },
                 coordinator = { target ->
                     val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts, coordinatorPicks = root.picks, sendsInFlight = app.sendsInFlight) }
                     ChatScreen(
@@ -323,13 +323,17 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                 },
             )
         }
-        val columnShown = besideCoordinator == null || root.panes != com.specwithcode.android.ui.home.WidePanes.Detail
+        // A hidden column ("Hide sidebar", "Thread only") stays hidden on every screen until the
+        // screen's "Show sidebar" brings it back.
+        val showSidebar = remember(root) { { root.showSidebar() } }
         AdaptiveLayout(
-            showsSidebar && columnShown,
+            showsSidebar,
             sidebar = sidebarContent,
             banner = banner,
             toast = root.toast,
             columnOnly = besideCoordinator != null && root.panes == com.specwithcode.android.ui.home.WidePanes.Column,
+            collapsed = root.sidebarCollapsed,
+            onShowSidebar = showSidebar,
         ) { NavHost(nav, startDestination = start) {
             composable<WelcomeRoute> {
                 WelcomeScreen(

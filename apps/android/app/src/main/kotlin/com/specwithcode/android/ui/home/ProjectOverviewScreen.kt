@@ -129,9 +129,11 @@ fun ProjectOverviewScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Weave.colors.canvas),
                 navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack, modifier = Modifier.testTag("overview.back")) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    LeadingWithSidebar {
+                        if (onBack != null) {
+                            IconButton(onClick = onBack, modifier = Modifier.testTag("overview.back")) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            }
                         }
                     }
                 },

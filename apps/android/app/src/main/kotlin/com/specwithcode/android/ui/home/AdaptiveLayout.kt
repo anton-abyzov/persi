@@ -84,10 +84,16 @@ fun AdaptiveLayout(
     toast: SnackbarHostState? = null,
     /** On a wide screen, the column takes the whole width ("Coordinator only"); [content] stays composed. */
     columnOnly: Boolean = false,
+    /** The person hid the column ("Hide sidebar"): a wide screen shows [content] alone. */
+    collapsed: Boolean = false,
+    /** Brings the hidden column back; offered to [content] through [LocalShowSidebar]. */
+    onShowSidebar: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val visible = showsSidebar && WeaveLayoutClass.of(maxWidth) == WeaveLayoutClass.Wide
+        val wide = showsSidebar && WeaveLayoutClass.of(maxWidth) == WeaveLayoutClass.Wide
+        val visible = wide && !collapsed
+        val showSidebar = if (wide && collapsed) onShowSidebar else null
         val wholeWidth = visible && columnOnly
         Row(Modifier.fillMaxSize()) {
             if (visible) {
@@ -105,7 +111,7 @@ fun AdaptiveLayout(
                 // Under a banner the status bar is already cleared: screens below skip it.
                 val below = if (banner != null) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier
                 Box(Modifier.weight(1f).fillMaxWidth().then(below)) {
-                    CompositionLocalProvider(LocalSidebarVisible provides visible) { content() }
+                    CompositionLocalProvider(LocalSidebarVisible provides visible, LocalShowSidebar provides showSidebar) { content() }
                     toast?.let { SnackbarHost(it, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding()) }
                 }
             }

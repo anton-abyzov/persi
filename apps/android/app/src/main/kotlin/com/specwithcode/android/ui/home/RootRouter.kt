@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 import com.specwithcode.android.app.CoordinatorBesideSetting
+import com.specwithcode.android.app.SidebarCollapsedSetting
 import com.specwithcode.android.ui.chat.CoordinatorDestination
 import com.specwithcode.android.ui.chat.CoordinatorDestinations
 import com.specwithcode.sync.AppEngine
@@ -41,7 +42,10 @@ data class RootPlace(val root: ChatTarget, val threadOnTop: ThreadRef? = null) {
     }
 }
 
-/** What the wide layout shows: the column with the coordinator, the screen beside it, or both. */
+/**
+ * What the wide layout shows: the column with the coordinator, the screen beside it, or both.
+ * [Detail] is the column hidden, beside a coordinator or not ([RootRouter.sidebarCollapsed]).
+ */
 enum class WidePanes { Both, Column, Detail }
 
 /** Where a switcher tap leads once its choice is kept. */
@@ -108,7 +112,42 @@ class RootRouter(
     /** The column shows every project instead of the coordinator ("All projects"). */
     var showAllProjects by mutableStateOf(false)
 
-    var panes by mutableStateOf(WidePanes.Both)
+    /**
+     * The person hid the wide layout's column, as the iPhone's `isSidebarCollapsed`: "Hide sidebar"
+     * in the column's header, or "Thread only" beside a coordinator. Remembered across launches in
+     * [preferences], so it also outlives a rotation; "Show sidebar" in the screen's chrome ends it.
+     * Opening a thread leaves it as it is.
+     */
+    var sidebarCollapsed by mutableStateOf(SidebarCollapsedSetting.read(preferences))
+        private set
+
+    /** The coordinator took the whole width ("Coordinator only"), until a thread opens. */
+    private var detailCollapsed by mutableStateOf(false)
+
+    /** The pane choice, over [sidebarCollapsed] and "Coordinator only", as the iPhone's `widePanes`. */
+    var panes: WidePanes
+        get() = if (sidebarCollapsed) WidePanes.Detail else if (detailCollapsed) WidePanes.Column else WidePanes.Both
+        set(value) {
+            collapseSidebar(value == WidePanes.Detail)
+            detailCollapsed = value == WidePanes.Column
+        }
+
+    /** Hides ([collapsed]) or brings back the wide column. Hiding it ends "Coordinator only". */
+    fun collapseSidebar(collapsed: Boolean = true) {
+        if (collapsed) detailCollapsed = false
+        if (sidebarCollapsed == collapsed) return
+        sidebarCollapsed = collapsed
+        SidebarCollapsedSetting.write(preferences, collapsed)
+    }
+
+    /** "Show sidebar": the column comes back beside the screen. */
+    fun showSidebar() = collapseSidebar(false)
+
+    /** Another thread opened: back from "All projects", and the screen beside the coordinator shows again. */
+    fun threadOpened() {
+        showAllProjects = false
+        detailCollapsed = false
+    }
 
     /** "Persi is back on Studio" and the like, over every screen. */
     val toast = SnackbarHostState()
@@ -133,10 +172,10 @@ class RootRouter(
     /**
      * What survives a rotation or the process being stopped in the background: whether the cold
      * start already landed (so Home is not left again for Persi), the column's choices and
-     * Persi's seat beside a thread. The rest is read again from [preferences].
+     * Persi's seat beside a thread. The rest, the hidden column too, is read again from [preferences].
      */
     private fun snapshot(): ArrayList<Any?> = arrayListOf(
-        landingPending, pendingRestore == null, showAllProjects, panes.name,
+        landingPending, pendingRestore == null, showAllProjects, if (detailCollapsed) WidePanes.Column.name else WidePanes.Both.name,
         chosenBeside?.environmentId, chosenBeside?.projectId,
         keptUntilMoved?.let { LastOpenedStore.encode(LastOpened(it, null)) },
     )
@@ -145,7 +184,8 @@ class RootRouter(
         landingPending = saved.getOrNull(0) as? Boolean ?: landingPending
         if (saved.getOrNull(1) == true) pendingRestore = null
         showAllProjects = saved.getOrNull(2) as? Boolean ?: false
-        panes = (saved.getOrNull(3) as? String)?.let { name -> WidePanes.entries.firstOrNull { it.name == name } } ?: WidePanes.Both
+        // The hidden column is the phone's preference, read when the router was made.
+        detailCollapsed = !sidebarCollapsed && saved.getOrNull(3) == WidePanes.Column.name
         val environment = saved.getOrNull(4) as? String
         val project = saved.getOrNull(5) as? String
         chosenBeside = if (environment != null && project != null) ProjectRef(environment, project) else null

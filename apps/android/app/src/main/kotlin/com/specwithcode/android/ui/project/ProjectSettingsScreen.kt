@@ -99,8 +99,10 @@ fun ProjectSettingsScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Weave.colors.canvas),
                 navigationIcon = {
-                    IconButton(onClick = ::close, enabled = !ui.saving, modifier = Modifier.testTag("projectSettings.close")) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close")
+                    com.specwithcode.android.ui.home.LeadingWithSidebar {
+                        IconButton(onClick = ::close, enabled = !ui.saving, modifier = Modifier.testTag("projectSettings.close")) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close")
+                        }
                     }
                 },
                 title = { Text("Settings") },

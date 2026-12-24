@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
@@ -65,6 +66,9 @@ class ConnectSessionState(internal val flags: ConnectFlagStore) {
     internal val checkedAt = ConcurrentHashMap<String, Instant>()
 
     @Volatile internal var handlingRemoval = false
+
+    /** Held while the relay is asked whether a session that ended here was a removal ([connectSessionEnded]). */
+    internal val endedCheck = Mutex()
     @Volatile internal var sessionEndedElsewhere = false
     @Volatile internal var rejectingSession = false
 
@@ -132,7 +136,8 @@ internal suspend fun LiveEngine.connectSessionEnded(): Boolean? {
     val session = runtime.session
     if (session.flags.wasRemoved) return true
     if (!session.flags.wasSignedIn) return false
-    // Cleared first so overlapping callers ask once.
+    // Cleared first, so a check cut off midway is not taken for a session still held. Callers
+    // come one at a time ([ConnectSessionState.endedCheck]).
     session.flags.wasSignedIn = false
     session.sessionEndedElsewhere = true
     val removed = try {

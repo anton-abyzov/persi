@@ -116,7 +116,9 @@ import com.specwithcode.android.ui.components.ProjectSummaryAvatar
 import com.specwithcode.android.ui.components.markdown.LocalMarkdownImageLoader
 import com.specwithcode.android.ui.components.markdown.MarkdownImageLoader
 import com.specwithcode.android.ui.components.markdown.copyText
+import com.specwithcode.android.ui.home.LeadingWithSidebar
 import com.specwithcode.android.ui.home.LocalSidebarVisible
+import com.specwithcode.android.ui.home.ShowSidebarButton
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveRadius
 import com.specwithcode.android.ui.theme.WeaveSize
@@ -390,9 +392,14 @@ fun ChatScreen(
                             Icon(Icons.Filled.Menu, contentDescription = "Projects")
                         }
                     } else if (showsBack) {
-                        IconButton(onClick = onBack, modifier = Modifier.testTag("chat.back")) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        // A hidden column must come back from any chat, not only the root one.
+                        LeadingWithSidebar {
+                            IconButton(onClick = onBack, modifier = Modifier.testTag("chat.back")) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            }
                         }
+                    } else {
+                        ShowSidebarButton()
                     }
                 },
                 title = {

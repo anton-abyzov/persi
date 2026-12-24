@@ -213,7 +213,9 @@ internal suspend fun LiveEngine.connectFinishEndedSession() {
     val runtime = connect ?: return
     if (runtime.push.signingOut) return
     // Asked before the sign-out drops this phone's key. Unanswered: finish on a later refresh.
-    val removed = connectSessionEnded() ?: return
+    // One check at a time: a refresh overlapping one still waiting for the relay waits for its
+    // answer, rather than reading the cleared flag as "nothing to ask" and signing out without one.
+    val removed = runtime.session.endedCheck.withLock { connectSessionEnded() } ?: return
     // One step under the lock, so two refreshes that both see the session end sign out once.
     val claimed = runtime.push.applyLock.withLock {
         if (runtime.push.signingOut || (runtime.push.userId == null && runtime.subjects.read() == null)) return@withLock false
