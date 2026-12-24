@@ -223,7 +223,7 @@ fun ComposerTalkButton(onBeforeTalk: () -> Unit, modifier: Modifier = Modifier) 
 
 /** Why Talk could not start (the microphone refused), with a way to Settings. */
 @Composable
-fun TalkNotice(modifier: Modifier = Modifier) {
+fun TalkNotice(tag: String, modifier: Modifier = Modifier) {
     val host = LocalTalk.current ?: return
     val ui = rememberTalkUi() ?: return
     val notice = ui.notice ?: return
@@ -231,7 +231,7 @@ fun TalkNotice(modifier: Modifier = Modifier) {
     Banner(
         notice,
         Tone.Warn,
-        modifier.padding(vertical = WeaveSpacing.s1).testTag("talk.notice"),
+        modifier.padding(vertical = WeaveSpacing.s1).testTag(tag),
         actionLabel = TalkMicrophone.OPEN_SETTINGS,
         onAction = {
             host.dismissNotice()

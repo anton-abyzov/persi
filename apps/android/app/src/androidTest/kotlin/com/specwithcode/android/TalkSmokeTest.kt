@@ -99,7 +99,7 @@ class TalkSmokeTest {
             compose.onNodeWithTag("thread.row.t-release").performClick()
             compose.waitUntilExactlyOneExists(hasTestTag("composer.talk"), timeoutMillis = 10_000)
             compose.onNodeWithTag("composer.talk").assertIsDisplayed()
-            compose.onNode(hasTestTag("composer.talk").and(hasContentDescription("Talk live with Persi")), useUnmergedTree = true).assertExists()
+            compose.onNode(hasTestTag("composer.talk").and(hasContentDescription("Talk live with Persi"))).assertExists()
             compose.onNodeWithTag("composer.talk").performClick()
             compose.waitUntil(timeoutMillis = 10_000) {
                 compose.onAllNodes(hasContentDescription("End live talk"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
@@ -148,13 +148,13 @@ class TalkSmokeTest {
         launch().use {
             homeTalk()
             onMain { app.graph.voice.microphoneDenied() }
-            compose.waitUntilExactlyOneExists(hasTestTag("talk.notice"), timeoutMillis = 5_000)
-            compose.onNode(hasTestTag("talk.notice").and(SemanticsMatcher("says why") { node ->
+            compose.waitUntilExactlyOneExists(hasTestTag("home.percy.talkNotice"), timeoutMillis = 5_000)
+            compose.onNode(hasTestTag("home.percy.talkNotice").and(SemanticsMatcher("says why") { node ->
                 node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { TalkMicrophone.DENIED in it } ||
                     node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { TalkMicrophone.DENIED in it.text }
             }), useUnmergedTree = false).assertExists()
             onMain { app.graph.voice.dismissNotice() }
-            compose.waitUntilDoesNotExist(hasTestTag("talk.notice"), timeoutMillis = 5_000)
+            compose.waitUntilDoesNotExist(hasTestTag("home.percy.talkNotice"), timeoutMillis = 5_000)
         }
     }
 }

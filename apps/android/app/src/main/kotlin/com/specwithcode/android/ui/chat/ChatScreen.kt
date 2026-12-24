@@ -1074,7 +1074,7 @@ fun Composer(
         AnimatedVisibility(ui.composerLine != null, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
             ui.composerLine?.let { ComposerLineView(it) }
         }
-        com.specwithcode.android.ui.voice.TalkNotice()
+        com.specwithcode.android.ui.voice.TalkNotice("composer.talkNotice")
         AnimatedVisibility(ui.suggestion != null, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
             ui.suggestion?.let { suggestion ->
                 SuggestionChip(suggestion) {
