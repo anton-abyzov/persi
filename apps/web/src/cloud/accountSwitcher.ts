@@ -134,7 +134,9 @@ function createStore<T>(initial: T) {
     get: () => value,
     set: (next: T) => {
       value = next;
-      for (const listener of listeners) listener();
+      // A copy: a listener that subscribes again while being told is told next time, not
+      // in this pass (a Set also visits what is added while it is walked, without end).
+      for (const listener of [...listeners]) listener();
     },
     subscribe: (listener: () => void) => {
       listeners.add(listener);

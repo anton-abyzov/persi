@@ -43,7 +43,15 @@ const sameMaps = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>
 export const sameComputerAccountsAtom = Atom.make((get): ReadonlyMap<string, string> => {
   const switcher = getAccountSwitcher();
   if (switcher === null || switcher.kind !== "desktop") return NONE;
-  get.addFinalizer(switcher.subscribe(() => get.refreshSelf()));
+  // Each read subscribes anew and the refresh runs at once, so only the latest one acts.
+  let live = true;
+  const unsubscribe = switcher.subscribe(() => {
+    if (live) get.refreshSelf();
+  });
+  get.addFinalizer(() => {
+    live = false;
+    unsubscribe();
+  });
   const next = sameComputerAccounts(switcher.getState());
   const previous = Option.getOrNull(get.self<ReadonlyMap<string, string>>());
   return previous !== null && sameMaps(previous, next) ? previous : next;
