@@ -26,11 +26,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -51,8 +49,6 @@ import com.specwithcode.sync.PersonalContinuationPreview
 import com.specwithcode.sync.PersonalConversationDraft
 import com.specwithcode.sync.ProjectMember
 import com.specwithcode.sync.ThreadRef
-import kotlinx.coroutines.launch
-import kotlin.coroutines.cancellation.CancellationException
 
 /** The rules of the iPhone `PersonalContinuationSheet`, kept apart from Compose so they can be tested. */
 internal object PersonalContinuationRules {
@@ -91,43 +87,36 @@ internal fun PersonalContinuationSheet(
     onContinue: (ThreadRef, String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    var selection by remember { mutableStateOf<Triple<ProjectMember, PersonalContinuationPreview, PersonalConversationDraft>?>(null) }
-    var progress by remember { mutableStateOf<String?>(null) }
-    var problem by remember { mutableStateOf<String?>(null) }
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || progress == null })
+    val step by viewModel.personal.collectAsStateWithLifecycle()
+    val progress = step.progress
+    val problem = step.problem
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || viewModel.personal.value.progress == null })
     val source = state.machine(viewModel.target.environmentId)?.displayName ?: ui.chat.machineLabel
     val unavailable = viewModel.personalUnavailable(source)
-    fun run(message: String, action: suspend () -> Unit) {
-        if (progress != null) return
-        problem = null
-        progress = message
-        scope.launch {
-            try {
-                action()
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                selection = null
-                problem = error.readable()
-            } finally {
-                progress = null
-            }
-        }
+    fun dismiss() {
+        viewModel.closePersonal()
+        onDismiss()
     }
-    ModalBottomSheet(onDismissRequest = { if (progress == null) onDismiss() }, sheetState = sheet, containerColor = Weave.colors.canvas, modifier = Modifier.testTag("personal.sheet")) {
+    // The copy finished, here or before a rotation: open the new topic once.
+    LaunchedEffect(step.done) {
+        val (next, toast) = step.done ?: return@LaunchedEffect
+        dismiss()
+        onContinue(next, toast)
+    }
+    ModalBottomSheet(onDismissRequest = { if (progress == null) dismiss() }, sheetState = sheet, containerColor = Weave.colors.canvas, modifier = Modifier.testTag("personal.sheet")) {
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = WeaveSpacing.gutter),
             verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s4),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onDismiss, enabled = progress == null, modifier = Modifier.testTag("personal.cancel")) { Text("Cancel") }
+                TextButton(onClick = ::dismiss, enabled = progress == null, modifier = Modifier.testTag("personal.cancel")) { Text("Cancel") }
                 Text(PersonalContinuationRules.TITLE, style = MaterialTheme.typography.titleMedium, color = Weave.colors.ink, modifier = Modifier.weight(1f).padding(horizontal = WeaveSpacing.s2))
             }
             Column(verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s1), modifier = Modifier.padding(horizontal = WeaveSpacing.s2)) {
                 Text("Original stays on $source", style = MaterialTheme.typography.titleSmall, color = Weave.colors.ink)
                 Text(PersonalContinuationRules.INTRO, style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted)
             }
-            val chosen = selection
+            val chosen = step.selection
             when {
                 unavailable != null -> GroupedCard {
                     Row(Modifier.padding(WeaveSpacing.s4), horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s3)) {
@@ -135,19 +124,11 @@ internal fun PersonalContinuationSheet(
                         Text(unavailable, style = MaterialTheme.typography.bodyMedium, color = Weave.colors.ink, modifier = Modifier.testTag("personal.unavailable"))
                     }
                 }
-                chosen != null -> Confirmation(chosen.first, chosen.second, chosen.third, source, enabled = progress == null, onConfirm = {
-                    run("Copying to ${chosen.first.machineLabel}…") {
-                        val (next, toast) = viewModel.continuePersonal(chosen.first, chosen.second, chosen.third, source)
-                        onDismiss()
-                        onContinue(next, toast)
-                    }
-                }, onBack = { selection = null })
+                chosen != null -> Confirmation(chosen.machine, chosen.preview, chosen.draft, source, enabled = progress == null, onConfirm = {
+                    viewModel.confirmPersonal(source)
+                }, onBack = viewModel::personalBack)
                 else -> Destinations(viewModel.personalDestinations(), state, enabled = progress == null) { peer ->
-                    run("Checking ${peer.machineLabel}…") {
-                        val draft = viewModel.personalDraft()
-                        val preview = viewModel.previewPersonal(peer.ref)
-                        selection = Triple(peer, preview, draft)
-                    }
+                    viewModel.checkPersonal(peer)
                 }
             }
             progress?.let { message ->

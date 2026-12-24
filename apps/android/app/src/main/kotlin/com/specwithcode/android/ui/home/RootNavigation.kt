@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -54,10 +55,15 @@ fun rememberNavPlace(nav: NavHostController): NavPlace {
     return NavPlace(top?.chatTarget(), previous?.chatTarget(), onHome, onHome && previous == null, top != null)
 }
 
-/** The router for one session: the live engine's choices on this phone, sample data's in memory. */
+/**
+ * The router for one session: the live engine's choices on this phone, sample data's in memory.
+ * Kept through a rotation, so a cold start that already landed does not land again.
+ */
 @Composable
-fun rememberRootRouter(session: Any, isSample: Boolean, livePreferences: PhonePreferences): RootRouter =
-    remember(session) { RootRouter(if (isSample) com.specwithcode.sync.MemoryPhonePreferences() else livePreferences, live = !isSample) }
+fun rememberRootRouter(session: Any, isSample: Boolean, livePreferences: PhonePreferences): RootRouter {
+    val preferences = if (isSample) remember(session) { com.specwithcode.sync.MemoryPhonePreferences() } else livePreferences
+    return rememberSaveable(session, saver = RootRouter.saver(preferences, live = !isSample)) { RootRouter(preferences, live = !isSample) }
+}
 
 /**
  * What the router does on its own as the model and navigation change, as the iPhone's

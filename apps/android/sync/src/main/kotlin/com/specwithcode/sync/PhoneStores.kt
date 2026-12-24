@@ -60,13 +60,17 @@ private fun JsonObject.refsObject(refs: Map<String, ProjectRef>): JsonObject = J
  * from its own lane.
  */
 class AideSeatStore(private val preferences: PhonePreferences?) {
-    var choice: AideLink.Choice = load(preferences)
-        private set
+    // Read on first use, on the engine's thread: the engine is built on the main thread at app
+    // start, and the first read of a preferences file waits for it to load from disk.
+    private var loaded: AideLink.Choice? = null
+
+    val choice: AideLink.Choice
+        get() = loaded ?: load(preferences).also { loaded = it }
 
     /** Writes only a change, so a publish that settles nothing costs nothing. */
     fun save(next: AideLink.Choice) {
         if (next == choice) return
-        choice = next
+        loaded = next
         preferences?.setString(KEY, encode(next))
     }
 

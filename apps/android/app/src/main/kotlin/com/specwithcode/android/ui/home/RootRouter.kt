@@ -5,6 +5,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 import com.specwithcode.android.app.CoordinatorBesideSetting
 import com.specwithcode.android.ui.chat.CoordinatorDestination
@@ -111,6 +112,33 @@ class RootRouter(val preferences: PhonePreferences, val live: Boolean) {
 
     /** Whether the chat on screen for [target] says it holds its seat. */
     fun chatHolds(target: ChatTarget): Boolean = seatHolds[target] == true
+
+    /**
+     * What survives a rotation or the process being stopped in the background: whether the cold
+     * start already landed (so Home is not left again for Persi), the column's choices and
+     * Persi's seat beside a thread. The rest is read again from [preferences].
+     */
+    private fun snapshot(): ArrayList<Any?> = arrayListOf(
+        landingPending, pendingRestore == null, showAllProjects, panes.name,
+        chosenBeside?.environmentId, chosenBeside?.projectId,
+    )
+
+    private fun restore(saved: List<Any?>) {
+        landingPending = saved.getOrNull(0) as? Boolean ?: landingPending
+        if (saved.getOrNull(1) == true) pendingRestore = null
+        showAllProjects = saved.getOrNull(2) as? Boolean ?: false
+        panes = (saved.getOrNull(3) as? String)?.let { name -> WidePanes.entries.firstOrNull { it.name == name } } ?: WidePanes.Both
+        val environment = saved.getOrNull(4) as? String
+        val project = saved.getOrNull(5) as? String
+        chosenBeside = if (environment != null && project != null) ProjectRef(environment, project) else null
+    }
+
+    companion object {
+        fun saver(preferences: PhonePreferences, live: Boolean): Saver<RootRouter, ArrayList<Any?>> = Saver(
+            save = { it.snapshot() },
+            restore = { saved -> RootRouter(preferences, live).apply { restore(saved) } },
+        )
+    }
 
     fun keepCoordinatorBeside(on: Boolean) {
         coordinatorBeside = on

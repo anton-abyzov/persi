@@ -114,6 +114,16 @@ Tests:
 - Projects without an icon show the desktop's initials and colour; Project settings picks a colour, a glyph or an emoji (`ui/project/ProjectIconPicker.kt`). Lucide icon names map to the nearest Material icon (`ui/components/ProjectIdentity.kt`), else a folder.
 - `PendingLiveEngine` and `ConnectSignInUnavailable` remain for tests and builds without the live engine.
 
+## Persi and coordinators
+
+- A Persi linked across machines is one row in the drawer and on Home (`sync/AideLink.kt`, `DrawerSections`). Its chat opens on the machine chosen on this phone, else the last machine it talked to, else the machine that runs routines. While the chosen machine is offline another seat answers, and the connection notice says so. `RootEffects` (`ui/home/RootNavigation.kt`) moves the chat back with "Persi is back on <machine>" once that machine is reachable, the app is in front and nothing holds the chat: a draft, photos (also while they are being prepared), a send and the 3 s after it, or a running or queued reply.
+- The coordinator button beside the composer shows machine and model. It opens `ui/chat/CoordinatorSheet`, which has the model and its options (Save and Cancel), the machines (for a linked Persi a tap chooses the machine), "Default on this phone" and a linked project in the same repository. Every choice goes through `ui/home/RootRouter`, so the drawer, the wide column and the sheet read the same defaults.
+- This phone's choices are stored in the `phone` SharedPreferences file (`app/PhonePreferencesStore.kt`): Persi's machine (`swc.aideSeats`), project default coordinators (`swc.coordinatorMachines`), the last opened chat (`swc.lastOpened`), "Coordinator beside threads" and personal continuations in flight. The engine and the screens share one instance. The file is loaded off the main thread before the first screen draws, and sample data keeps its choices in memory.
+- A cold start on live data opens Persi, or the chat and thread open last time, pushed over Home. A thread that no longer exists is forgotten. The router keeps the landing through rotation, so Home is not left again.
+- "New chat" opens Persi on the machine the phone talks to and focuses the composer once. Drawer search ranks threads by meaning (`sync/MeaningSearch.kt`), then asks the machines for matching content 350 ms after the last keystroke and drops stale answers (`FinderSearch`). The search field has a mic.
+- On a wide screen the column keeps the open thread's coordinator beside it, with its own sheet. There, a machine choice changes only the column. Settings > Appearance > "Coordinator beside threads" turns this off.
+- "Continue on another machine…" in a Persi chat copies the conversation to a new topic on another linked machine (`PersonalContinuationSheet`). The draft follows only if it did not change. The preview and a copy in flight live in the chat's view model, so they survive rotation.
+
 ## Thread status and groups
 
 A thread's status is the desktop's canonical state, worked out on the phone from the machine's shells by a port of the desktop's engine (`classifyCanonicalThreadStatus` in `packages/client-runtime/src/state/threadStatusEngine.ts`). `sync/ThreadStatusEngine.kt` runs it over every shell a machine holds, so a subagent's question or stall reaches its lead. The states are Needs you, Failed, Working, Waiting, Stopped, Planned, Paused, Unknown, Finished and Resolved.
@@ -176,4 +186,5 @@ A file linked from a report opens on top and Close returns to the report; a thre
 
 - Push delivery (alerts and the activity card) to a real phone has not been tried; it needs the owner's Firebase project. The promoted card and its status bar chip are requested through notification extras (this build uses `androidx.core` 1.16); whether Android 16 promotes it is unverified on a device.
 - File viewer: PDFs show page by page without pinch zoom; a page, text, sheet, whiteboard or PDF whose signed URL redirects is refused, not followed (pictures load through the image loader, which follows redirects); a page's pictures, styles and scripts from other hosts do not load (the iPhone loads them).
+- Persi seat return, the cold-start restore, personal continuation and the wide column are covered by JVM tests against the sample data and the fake machine only. They have not been tried with real linked machines or on an unfolded device.
 - The device viewer has been checked on sample data only; a stream from a real machine's simulator or emulator has not been watched on Android yet.

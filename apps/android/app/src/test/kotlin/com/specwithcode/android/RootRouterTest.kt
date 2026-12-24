@@ -1,5 +1,6 @@
 package com.specwithcode.android
 
+import androidx.compose.runtime.saveable.SaverScope
 import com.specwithcode.android.app.CoordinatorBesideSetting
 import com.specwithcode.android.ui.chat.CoordinatorDestination
 import com.specwithcode.android.ui.home.LandingStep
@@ -50,6 +51,19 @@ class RootRouterTest {
         assertEquals(LandingStep.Go(ChatTarget.Aide(studio)), router.coldStart(model.value, onHomeOnly = true))
         // It lands once.
         assertEquals(LandingStep.Stay, router.coldStart(model.value, onHomeOnly = true))
+    }
+
+    @Test fun aRotationAfterTheLandingStaysOnHome() = runTest {
+        val (model, _) = fixture()
+        val preferences = MemoryPhonePreferences()
+        val saver = RootRouter.saver(preferences, live = true)
+        val router = RootRouter(preferences, live = true)
+        assertIs<LandingStep.Go>(router.coldStart(model.value, onHomeOnly = true))
+        router.save(null, model.value)
+        // Back on Home, the phone turns: the activity starts over with the router it saved.
+        val saved = with(saver) { SaverScope { true }.save(router) }!!
+        val rotated = saver.restore(saved)!!
+        assertEquals(LandingStep.Stay, rotated.coldStart(model.value, onHomeOnly = true))
     }
 
     @Test fun theLastChatAndItsThreadReopenAfterAColdStart() = runTest {

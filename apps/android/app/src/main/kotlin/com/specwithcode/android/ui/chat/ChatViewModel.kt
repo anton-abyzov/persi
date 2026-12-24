@@ -262,6 +262,22 @@ sealed interface WithheldView {
  * One open conversation. Opens its [ChatSession] for as long as the screen lives and turns
  * composer and card actions into engine calls.
  */
+/** A machine checked for "Continue on another machine": what would be copied, and the draft then. */
+data class PersonalSelection(
+    val machine: ProjectMember,
+    val preview: com.specwithcode.sync.PersonalContinuationPreview,
+    val draft: com.specwithcode.sync.PersonalConversationDraft,
+)
+
+/** The continuation sheet's step: a checked machine, the work in progress, a problem, or the topic it made. */
+data class PersonalStep(
+    val selection: PersonalSelection? = null,
+    val progress: String? = null,
+    val problem: String? = null,
+    /** The new topic and a toast; the sheet opens it once. */
+    val done: Pair<ThreadRef, String?>? = null,
+)
+
 class ChatViewModel(
     private val model: AppModel,
     val target: ChatTarget,
@@ -864,6 +880,50 @@ class ChatViewModel(
             if (error is CancellationException) throw error
             next to "Topic created. The original draft stayed on $source because a draft changed."
         }
+    }
+
+    private val mutablePersonal = MutableStateFlow(PersonalStep())
+
+    /** Where the "Continue on another machine" sheet is. Kept here, so a rotation keeps a preview and a copy in flight. */
+    val personal: StateFlow<PersonalStep> = mutablePersonal
+
+    private fun runPersonal(message: String, action: suspend () -> Unit) {
+        if (mutablePersonal.value.progress != null) return
+        mutablePersonal.update { it.copy(problem = null, progress = message) }
+        viewModelScope.launch {
+            try {
+                action()
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                mutablePersonal.update { it.copy(selection = null, problem = error.readable()) }
+            } finally {
+                mutablePersonal.update { it.copy(progress = null) }
+            }
+        }
+    }
+
+    /** Checks what would go to [peer], for the confirmation. */
+    fun checkPersonal(peer: ProjectMember) = runPersonal("Checking ${peer.machineLabel}…") {
+        val draft = personalDraft()
+        val preview = previewPersonal(peer.ref)
+        mutablePersonal.update { it.copy(selection = PersonalSelection(peer, preview, draft)) }
+    }
+
+    /** Copies to the machine checked last; [PersonalStep.done] then names the new topic. */
+    fun confirmPersonal(source: String) {
+        val chosen = mutablePersonal.value.selection ?: return
+        runPersonal("Copying to ${chosen.machine.machineLabel}…") {
+            val done = continuePersonal(chosen.machine, chosen.preview, chosen.draft, source)
+            mutablePersonal.update { it.copy(done = done) }
+        }
+    }
+
+    fun personalBack() = mutablePersonal.update { it.copy(selection = null) }
+
+    /** The sheet closed or opened the new topic. A copy in flight keeps going and its sheet stays. */
+    fun closePersonal() {
+        val step = mutablePersonal.value
+        if (step.progress == null || step.done != null) mutablePersonal.value = PersonalStep()
     }
 
     /** A URL this chat's machine signs for a picture a reply names by absolute path. */

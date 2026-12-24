@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -65,9 +66,10 @@ class HomeLayoutSmokeTest {
             openDrawer()
             compose.onNodeWithTag("drawer.search").performClick()
             compose.waitUntilExactlyOneExists(hasTestTag("drawer.searchField"), timeoutMillis = 5_000)
-            // Blank: the prompt shows above every project.
-            compose.waitUntilExactlyOneExists(hasTestTag("drawer.searchHint") and hasText("Type a project or thread name."), timeoutMillis = 5_000)
+            // Blank: every project is listed and no prompt shows, as on the iPhone; the prompt
+            // only stands in for an empty list.
             compose.waitUntilAtLeastOneExists(hasTestTag("search.project.specweave"), timeoutMillis = 5_000)
+            compose.onAllNodes(hasTestTag("drawer.searchHint")).assertCountEquals(0)
             compose.onNodeWithTag("drawer.searchField").performTextInput("zzz-nothing")
             compose.waitUntilExactlyOneExists(hasTestTag("drawer.searchHint") and hasText("No matches for “zzz-nothing”."), timeoutMillis = 5_000)
             compose.onNodeWithTag("drawer.searchCancel").performClick()
@@ -153,18 +155,26 @@ class HomeLayoutSmokeTest {
                 compose.onNodeWithTag("home.newThread").performClick()
                 compose.waitUntilExactlyOneExists(hasTestTag("newThread.input"), timeoutMillis = 5_000)
                 compose.onNodeWithTag("newThread.input").performTextInput("Unsent draft")
+                // Beside an open thread the column holds its coordinator; "All projects" brings the list back.
+                fun showProjects() {
+                    if (compose.onAllNodes(hasTestTag("sidebar.all-projects")).fetchSemanticsNodes().isNotEmpty()) compose.onNodeWithTag("sidebar.all-projects").performClick()
+                    compose.waitUntilDoesNotExist(hasTestTag("sidebar.all-projects"), timeoutMillis = 5_000)
+                }
                 fun openFromSidebar(query: String, id: String) {
+                    showProjects()
                     if (compose.onAllNodes(hasTestTag("drawer.searchField")).fetchSemanticsNodes().isEmpty()) compose.onNodeWithTag("drawer.search").performClick()
                     compose.waitUntilExactlyOneExists(hasTestTag("drawer.searchField"), timeoutMillis = 5_000)
                     compose.onNodeWithTag("drawer.searchField").performTextClearance()
                     compose.onNodeWithTag("drawer.searchField").performTextInput(query)
                     compose.waitUntilExactlyOneExists(hasTestTag("search.thread.$id"), timeoutMillis = 5_000)
                     compose.onNodeWithTag("search.thread.$id").performClick()
-                    compose.waitUntilExactlyOneExists(hasTestTag("chat.transcript"), timeoutMillis = 10_000)
+                    // The thread, and its coordinator's chat in the column when it has one.
+                    compose.waitUntilAtLeastOneExists(hasTestTag("chat.transcript"), timeoutMillis = 10_000)
                 }
                 openFromSidebar("release", "t-release")
                 openFromSidebar("ledger", "t-ledger")
                 // The chats replaced the new thread's screen; opening it again brings its words back.
+                showProjects()
                 compose.onNodeWithTag("drawer.searchCancel").performClick()
                 compose.waitUntilDoesNotExist(hasTestTag("drawer.searchField"), timeoutMillis = 5_000)
                 compose.waitForIdle()

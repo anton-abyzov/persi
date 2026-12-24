@@ -164,7 +164,12 @@ class AppViewModel(
         }
     }
 
-    private suspend fun readSignedIn(): Boolean = withContext(io) { connect.isSignedIn }
+    private suspend fun readSignedIn(): Boolean = withContext(io) {
+        // The screens read this phone's choices (Persi's machine, coordinator defaults, the last
+        // chat) as they compose, and wait for sign-in first: load that file here, off the main thread.
+        phonePreferences.string(com.specwithcode.sync.AideSeatStore.KEY)
+        connect.isSignedIn
+    }
 
     private val mutableDeepLink = MutableStateFlow<DeepLink?>(null)
 
