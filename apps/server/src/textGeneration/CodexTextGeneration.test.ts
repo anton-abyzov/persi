@@ -697,9 +697,11 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
 
 const IGNORE_USER_CONFIG = "--ignore-user-config";
 const CONFIG_WRITTEN_AT = new Date("2026-12-01T10:00:00.000Z");
+// A reading taken after the test writes its files, so mtime and ctime both
+// predate it.
 const verdict = (
   nativeRouteVerified: boolean | undefined,
-  observedAt: Date | null = new Date(CONFIG_WRITTEN_AT.getTime() + 60_000),
+  observedAt: Date | null = new Date(Date.now() + 60_000),
 ): Effect.Effect<CodexNativeRouteVerdict | undefined> =>
   Effect.succeed({
     ...(nativeRouteVerified === undefined ? {} : { nativeRouteVerified }),
@@ -713,10 +715,16 @@ const verdict = (
 function runNativeRouteDraft(input: {
   nativeRoute?: Effect.Effect<CodexNativeRouteVerdict | undefined>;
   userConfig?: boolean;
+  /** Text of the user's config.toml (default: a notify command). */
+  userConfigText?: string;
   projectConfig?: "cwd" | "parent";
+  /** Makes the `.git` probe in cwd fail (a symlink loop) instead of answering. */
+  gitProbeFails?: boolean;
   managedRuntime?: boolean;
   launchArgs?: string;
   failWhenArg?: string;
+  /** Runs after the folders exist and before the draft. */
+  prepare?: (paths: { readonly root: string; readonly codexHome: string }) => Effect.Effect<void>;
 }) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -730,7 +738,7 @@ function runNativeRouteDraft(input: {
     yield* fs.makeDirectory(cwd, { recursive: true });
     if (input.userConfig !== false) {
       const configPath = path.join(codexHome, "config.toml");
-      yield* fs.writeFileString(configPath, 'notify = ["say", "done"]\n');
+      yield* fs.writeFileString(configPath, input.userConfigText ?? 'notify = ["say", "done"]\n');
       yield* fs.utimes(configPath, CONFIG_WRITTEN_AT, CONFIG_WRITTEN_AT);
     }
     if (input.projectConfig !== undefined) {
@@ -740,6 +748,8 @@ function runNativeRouteDraft(input: {
         '[model_providers.openai]\nbase_url = "https://proxy.example.invalid/v1"\n',
       );
     }
+    if (input.gitProbeFails === true) yield* fs.symlink(".git", path.join(cwd, ".git"));
+    if (input.prepare !== undefined) yield* input.prepare({ root, codexHome });
     const runsLogPath = path.join(root, "runs.jsonl");
     const result = yield* withFakeCodexEnv(
       {
@@ -757,12 +767,16 @@ function runNativeRouteDraft(input: {
           message: "Describe this change",
           modelSelection: DEFAULT_TEST_MODEL_SELECTION,
         }),
-    );
+    ).pipe(Effect.result);
     const runs: Array<Array<string>> = (yield* fs.readFileString(runsLogPath))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-    return { title: result.title, runs };
+    return {
+      title: Result.isSuccess(result) ? result.success.title : undefined,
+      failed: Result.isFailure(result),
+      runs,
+    };
   });
 }
 
@@ -857,11 +871,89 @@ it.layer(layerCodexTextGenerationTest)(
 
     it.effect("does not retry a run without the flag", () =>
       Effect.gen(function* () {
-        const result = yield* runNativeRouteDraft({
+        const { failed, runs } = yield* runNativeRouteDraft({
           nativeRoute: verdict(false),
           failWhenArg: "--ephemeral",
-        }).pipe(Effect.result);
-        expect(Result.isFailure(result)).toBe(true);
+        });
+        expect(failed).toBe(true);
+        expect(runs).toHaveLength(1);
+      }),
+    );
+
+    it.effect("keeps today's arguments when config.toml was moved in with an older mtime", () =>
+      Effect.gen(function* () {
+        // `mv` and `cp -p` keep the old mtime; the ctime still moves.
+        const { runs } = yield* runNativeRouteDraft({
+          nativeRoute: verdict(true, new Date(CONFIG_WRITTEN_AT.getTime() + 60_000)),
+        });
+        expect(runs).toHaveLength(1);
+        expect(runs[0]).not.toContain(IGNORE_USER_CONFIG);
+      }),
+    );
+
+    it.effect("keeps today's arguments when config.toml became a link after the reading", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const pause = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)));
+        let observedAt = "";
+        const { runs } = yield* runNativeRouteDraft({
+          userConfig: false,
+          nativeRoute: Effect.sync(() => ({
+            nativeRouteVerified: true,
+            nativeRouteObservedAt: observedAt,
+          })),
+          prepare: ({ root, codexHome }) =>
+            Effect.gen(function* () {
+              const target = path.join(root, "azure.toml");
+              yield* fs.writeFileString(target, 'model_provider = "azure"\n');
+              yield* fs.utimes(target, CONFIG_WRITTEN_AT, CONFIG_WRITTEN_AT);
+              yield* pause;
+              observedAt = new Date().toISOString();
+              yield* pause;
+              yield* fs.symlink(target, path.join(codexHome, "config.toml"));
+            }).pipe(Effect.orDie),
+        });
+        expect(runs).toHaveLength(1);
+        expect(runs[0]).not.toContain(IGNORE_USER_CONFIG);
+      }),
+    );
+
+    it.effect("keeps today's arguments when the .git probe fails below a project config", () =>
+      Effect.gen(function* () {
+        const { runs } = yield* runNativeRouteDraft({
+          nativeRoute: verdict(true),
+          projectConfig: "parent",
+          gitProbeFails: true,
+        });
+        expect(runs).toHaveLength(1);
+        expect(runs[0]).not.toContain(IGNORE_USER_CONFIG);
+      }),
+    );
+
+    it.effect.each([
+      'project_root_markers = [".hg"]\n',
+      'shell_environment_policy.inherit = "none"\n',
+      '[shell_environment_policy]\ninherit = "none"\n',
+      'web_search = "disabled"\n',
+      "[tools]\nview_image = false\n",
+      'profile = "work"\n',
+    ])("keeps today's arguments when config.toml sets %j", (userConfigText) =>
+      Effect.gen(function* () {
+        const { runs } = yield* runNativeRouteDraft({ nativeRoute: verdict(true), userConfigText });
+        expect(runs).toHaveLength(1);
+        expect(runs[0]).not.toContain(IGNORE_USER_CONFIG);
+      }),
+    );
+
+    it.effect("skips a config.toml whose only mention of a held key is a value", () =>
+      Effect.gen(function* () {
+        const { runs } = yield* runNativeRouteDraft({
+          nativeRoute: verdict(true),
+          userConfigText: 'notify = ["say", "tools", "web_search"]\n',
+        });
+        expect(runs).toHaveLength(1);
+        expect(runs[0]).toContain(IGNORE_USER_CONFIG);
       }),
     );
   },

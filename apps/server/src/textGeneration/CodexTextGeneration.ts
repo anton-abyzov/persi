@@ -1,4 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import type * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 
 import * as Effect from "effect/Effect";
@@ -46,12 +48,39 @@ export interface CodexNativeRouteVerdict {
 }
 
 /**
+ * Keys in the user's `config.toml` that the flag would drop to looser
+ * defaults (a restriction, a profile) or that move the project root the
+ * project-config check below relies on. Any of them keeps today's arguments.
+ */
+const HELD_USER_CONFIG_KEY =
+  /(?:^|[\s[.])(?:project_root_markers|shell_environment_policy|web_search|tools|profile)\s*[=.\]]/m;
+
+/**
+ * When `<CODEX_HOME>/config.toml` last changed: undefined when it is missing.
+ * `mv`, `cp -p` and `ln -s` can install a file whose mtime predates the
+ * verdict, so the ctime and the link's own times count too.
+ */
+const userConfigChangedAt = async (configPath: string): Promise<number | undefined> => {
+  const changedAt = (info: NodeFS.Stats) => Math.max(info.mtimeMs, info.ctimeMs);
+  let link: NodeFS.Stats;
+  try {
+    link = await NodeFSP.lstat(configPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return undefined;
+    throw error;
+  }
+  if (!link.isSymbolicLink()) return changedAt(link);
+  return Math.max(changedAt(link), changedAt(await NodeFSP.stat(configPath)));
+};
+
+/**
  * Whether `codex exec` may skip the user's `config.toml`, so its MCP servers
  * and `notify` command do not start for a draft. Any doubt keeps today's
  * arguments: the cached verdict must say the route is native OpenAI and be
- * newer than `<CODEX_HOME>/config.toml`, and no project `.codex/config.toml`
- * may apply to `cwd`, because the verdict was read without one and the flag
- * would drop a project's provider settings.
+ * newer than `<CODEX_HOME>/config.toml`, that file may set none of
+ * {@link HELD_USER_CONFIG_KEY}, and no project `.codex/config.toml` may apply
+ * to `cwd`, because the verdict was read without one and the flag would drop
+ * a project's provider settings.
  */
 const mayIgnoreUserConfig = Effect.fn("mayIgnoreUserConfig")(function* (input: {
   readonly verdict: CodexNativeRouteVerdict | undefined;
@@ -65,19 +94,25 @@ const mayIgnoreUserConfig = Effect.fn("mayIgnoreUserConfig")(function* (input: {
   const path = yield* Path.Path;
   const exists = (target: string) =>
     fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
-  const userConfig = yield* fileSystem.stat(path.join(input.codexHome, "config.toml")).pipe(
-    Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime() ?? Number.NaN),
-    Effect.catch((error) =>
-      Effect.succeed(error.reason._tag === "NotFound" ? undefined : Number.NaN),
-    ),
-  );
-  if (userConfig !== undefined && !(observedAt >= userConfig)) return false;
+  const configPath = path.join(input.codexHome, "config.toml");
+  const userConfig = yield* Effect.tryPromise({
+    try: () => userConfigChangedAt(configPath),
+    catch: () => Number.NaN,
+  }).pipe(Effect.orElseSucceed(() => Number.NaN));
+  if (userConfig !== undefined) {
+    if (!(observedAt >= userConfig)) return false;
+    const text = yield* fileSystem.readFileString(configPath).pipe(Effect.option);
+    if (Option.isNone(text) || HELD_USER_CONFIG_KEY.test(text.value)) return false;
+  }
   // Codex reads project layers from the git root down to cwd, or cwd alone
-  // outside a repository.
+  // outside a repository. A `.git` probe that cannot answer could hide the
+  // real root, so it keeps today's arguments.
   const start = path.resolve(input.cwd);
   let folders = [start];
   for (let folder = start; ;) {
-    if (yield* exists(path.join(folder, ".git"))) break;
+    const gitRoot = yield* fileSystem.exists(path.join(folder, ".git")).pipe(Effect.option);
+    if (Option.isNone(gitRoot)) return false;
+    if (gitRoot.value) break;
     const parent = path.dirname(folder);
     if (parent === folder) {
       folders = [start];
