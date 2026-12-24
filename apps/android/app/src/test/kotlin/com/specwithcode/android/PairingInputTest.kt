@@ -142,4 +142,30 @@ class PairingInputTest {
         assertEquals(DeepLink.Home, DeepLink.parse("specwithcode://Home"))
         assertEquals(DeepLink.Pair(null), DeepLink.parse("SpecWithCode://PAIR"))
     }
+
+    @Test fun talkLinksStartTalkOrAskWhatNeedsYou() {
+        assertEquals(DeepLink.Talk, DeepLink.parse("specwithcode://talk"))
+        assertEquals(DeepLink.Talk, DeepLink.parse("SpecWithCode://TALK/"))
+        assertEquals(DeepLink.WhatNeedsMe, DeepLink.parse("specwithcode://talk/what-needs-me"))
+        assertEquals(DeepLink.WhatNeedsMe, DeepLink.parse("specwithcode://talk/What-Needs-Me?from=shortcut"))
+        // Only the app's own scheme talks; anything else under talk is not a link.
+        assertNull(DeepLink.parse("studio://talk"))
+        assertNull(DeepLink.parse("specwithcode://talk/somewhere"))
+    }
+
+    /** Talk links run only where a person asked for them: never from Recents or a web page, and "What needs me" only from the shortcut. */
+    @Test fun talkLinksRunOnlyFromWhereAPersonAsked() {
+        fun allowed(link: DeepLink, shortcut: Boolean = false, browser: Boolean = false, history: Boolean = false) =
+            DeepLink.allowed(link, shortcut, browser, history)
+        assertTrue(allowed(DeepLink.Talk, shortcut = true))
+        assertTrue(allowed(DeepLink.Talk), "another app may start Talk, as on the iPhone")
+        assertFalse(allowed(DeepLink.Talk, browser = true), "a web page cannot open the microphone")
+        assertFalse(allowed(DeepLink.Talk, shortcut = true, history = true), "reopened from Recents")
+        assertTrue(allowed(DeepLink.WhatNeedsMe, shortcut = true))
+        assertFalse(allowed(DeepLink.WhatNeedsMe), "another app cannot have the phone read what needs you")
+        assertFalse(allowed(DeepLink.WhatNeedsMe, browser = true))
+        assertFalse(allowed(DeepLink.WhatNeedsMe, shortcut = true, history = true))
+        assertTrue(allowed(DeepLink.Home, browser = true, history = true))
+        assertTrue(allowed(DeepLink.Pair("studio://pair?x=1"), browser = true))
+    }
 }

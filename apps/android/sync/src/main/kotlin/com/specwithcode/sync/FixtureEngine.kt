@@ -441,6 +441,65 @@ class FixtureEngine(
         }
     }
 
+    // MARK: Voice
+
+    /** Words said aloud and how each went: what the machine would store, and where they were said. */
+    data class SpokenSendRecord(val text: String, val utteranceId: String?, val origin: com.specwithcode.wire.SpokenOrigin?, val target: ChatTarget)
+
+    /** Every spoken send, in order; an utterance said again is not sent twice. */
+    val spokenSends = mutableListOf<SpokenSendRecord>()
+    private val replyVoices = mutableMapOf<String, com.specwithcode.wire.ReplyVoiceSettings>()
+
+    override suspend fun send(text: String, utteranceId: String?, spoken: SpokenSend?, target: ChatTarget) {
+        val words = text.trim()
+        if (words.isEmpty()) throw SyncError.EmptyMessage
+        if (utteranceId != null && spokenSends.any { it.utteranceId == utteranceId }) return
+        // The sample machines know spoken sends: a coordinator takes the words alone, a thread the note.
+        val origin = if (target is ChatTarget.Thread) null else spoken?.origin
+        val body = if (origin == null) spoken?.written(words) ?: words else words
+        spokenSends += SpokenSendRecord(body, utteranceId, origin, target)
+        send(body, target = target)
+    }
+
+    override suspend fun voiceStatus(environmentId: String): VoiceStatusAnswer {
+        pause(latencyMs / 3)
+        if (requireModel().machine(environmentId)?.status?.isOnline != true) return VoiceStatusAnswer.None
+        return VoiceStatusAnswer.Answered(FixtureVoice.status)
+    }
+
+    /** Sample machines read replies in the system voice. */
+    override suspend fun synthesizeReply(text: String, environmentId: String): ByteArray? = null
+
+    override suspend fun transcribe(request: com.specwithcode.wire.VoiceTranscribeRequest, environmentId: String): String? {
+        pause(latencyMs / 3)
+        return PersiVoiceController.FIXTURE_WORDS
+    }
+
+    override suspend fun loadReplyVoice(machineId: String): com.specwithcode.wire.ReplyVoiceSettings {
+        pause(latencyMs / 3)
+        val machine = requireModel().machine(machineId)
+        if (machine?.status?.isOnline != true) throw FixtureFailure(ReplyVoiceText.readFailed(machine?.label ?: ""))
+        return replyVoices[machineId] ?: FixtureVoice.replyVoice
+    }
+
+    override suspend fun saveReplyVoice(edit: com.specwithcode.wire.ReplyVoiceEdit, machineId: String): com.specwithcode.wire.ReplyVoiceSettings {
+        val current = loadReplyVoice(machineId)
+        val saved = when (edit) {
+            is com.specwithcode.wire.ReplyVoiceEdit.Provider -> current.copy(provider = edit.provider)
+            is com.specwithcode.wire.ReplyVoiceEdit.Voice -> current.copy(elevenLabsVoiceId = edit.elevenLabsVoiceId)
+            is com.specwithcode.wire.ReplyVoiceEdit.Key -> current.copy(hasKey = edit.elevenLabsApiKey.isNotEmpty())
+        }
+        replyVoices[machineId] = saved
+        return saved
+    }
+
+    override suspend fun analyzeRecording(data: ByteArray, mime: String, target: ChatTarget, consent: Boolean): RecordingAnalysis {
+        if (!consent) throw SyncError.SendBlocked("Allow the recording to be sent first.")
+        RecordedMemo.refusal(data.size, mime)?.let { throw FixtureFailure(it) }
+        pause(latencyMs * 2)
+        return FixtureVoice.memoAnalysis
+    }
+
     private fun personalSample(route: PersonalContinuationRoute): Pair<PersonalContinuationPreview, List<TranscriptRow>> {
         val model = model
         val current = model?.let { runCatching { PersonalContinuation.route(it.value, route.target, route.destination, shownThread(route.target)) }.getOrNull() }

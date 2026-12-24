@@ -232,6 +232,16 @@ fun ChatScreen(
     }
     val actions = remember(baseActions, changeModel != null) { baseActions.withChangeModel(changeModel) }
     val context = LocalContext.current
+    // "Voice or video memo" from the Attach menu: one recording at a time, closed with the sheet.
+    // Held by the view model, so the sheet and its camera result survive a rotation.
+    val memo by viewModel.memo.collectAsStateWithLifecycle()
+    val memoParts = LocalMemoParts.current
+    // Talk started from anywhere (the sidebar, a shortcut) stops this chat's dictation first.
+    val talkHost = com.specwithcode.android.ui.voice.LocalTalk.current
+    DisposableEffect(talkHost, viewModel) {
+        val unregister = talkHost?.stopsDictation(viewModel::stopDictation)
+        onDispose { unregister?.invoke() }
+    }
     // Toasts and leaving after an action, each once.
     LaunchedEffect(viewModel) {
         viewModel.chatEvents.collect { event ->
@@ -611,6 +621,8 @@ fun ChatScreen(
                             onToggleDictation = viewModel::toggleDictation,
                             onDictationDenied = viewModel::dictationDenied,
                             onError = viewModel::showError,
+                            onStopDictation = viewModel::stopDictation,
+                            onMemo = { viewModel.openMemo(memoParts.transcriber(context.applicationContext)) },
                         )
                     },
                 )
@@ -618,6 +630,9 @@ fun ChatScreen(
         }
     }
     ChatSheets(sheet, ui, viewModel, thread, onOpenThread, context, state, links, onToast = { text -> scope.launch { snackbar.showSnackbar(text) } }) { sheet = null }
+    memo?.let { flow ->
+        RecordedMemoSheet(flow, memoParts, onAddToDraft = viewModel::appendToDraft) { viewModel.closeMemo() }
+    }
     ChatHostFiles(viewModel, hostFiles, imageLoader, onChange = { hostFiles = it }) { url, label -> viewModel.openThreadLink(url, label, onOpenThread) }
 }
 
@@ -1080,6 +1095,7 @@ fun Composer(
         AnimatedVisibility(ui.composerLine != null, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
             ui.composerLine?.let { ComposerLineView(it) }
         }
+        com.specwithcode.android.ui.voice.TalkNotice("composer.talkNotice")
         AnimatedVisibility(ui.suggestion != null, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
             ui.suggestion?.let { suggestion ->
                 SuggestionChip(suggestion) {
@@ -1138,6 +1154,8 @@ fun Composer(
                     disabledIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
                 ),
             )
+            // "Talk live with Persi", in every chat while Persi is on; it stops dictation first.
+            com.specwithcode.android.ui.voice.ComposerTalkButton(onBeforeTalk = input.onStopDictation)
             MicButton(enabled = true, dictating = ui.isDictating, cursor = { field.selection.max }, actions = input)
             AnimatedContent(
                 targetState = ui.showsStop,

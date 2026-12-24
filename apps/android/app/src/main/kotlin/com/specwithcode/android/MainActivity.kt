@@ -148,6 +148,17 @@ class AppGraph(context: Context) {
     /** Clears alerts of threads opened, answered, resolved or no longer waiting. */
     val alerts = AlertSync(appContext, sessions.session)
 
+    /** Talk to Persi: one voice turn at a time, kept going by the microphone service with the screen off. */
+    val voice = com.specwithcode.android.app.voice.VoiceTalkHost(
+        sessions = sessions.session,
+        phonePreferences = phonePreferences,
+        scope = kotlinx.coroutines.MainScope(),
+        platform = { com.specwithcode.android.app.voice.AndroidVoicePlatform(appContext) },
+    )
+
+    /** The recorded memo sheet's recorder and on-device transcriber; instrumented tests swap in fakes. */
+    var memoParts = com.specwithcode.android.ui.chat.MemoParts()
+
     /** The signed-in account's id, in the `connect` preferences that stay out of backups. */
     private class PrefsSubjectStore(context: Context) : ConnectSubjectStore {
         private val prefs = context.getSharedPreferences("connect", Context.MODE_PRIVATE)
@@ -187,6 +198,8 @@ class SpecWithCodeApp : Application() {
         graph.network.start()
         AgentAlerts.ensureChannel(this)
         graph.alerts.start()
+        graph.voice.start()
+        com.specwithcode.android.app.voice.VoiceTurnService.ensureChannel(this)
         // Also when the system starts the app for a push: the engine learns the current token
         // (or that notifications are off) without waiting for a screen.
         if (FirebasePush.configured) FirebasePush.refresh(this, graph.liveEngine)
@@ -217,14 +230,14 @@ class MainActivity : ComponentActivity() {
                 graph.sessions.switchTo(EngineMode.Sample(FixtureScenario.fromRaw(raw), linked), persist = false)
             }
         }
-        if (savedInstanceState == null) app.handleDeepLink(intent.dataString)
+        if (savedInstanceState == null) handleLink(intent)
         setContent {
             val prefs by app.prefs.collectAsStateWithLifecycle()
             val system = LocalUriHandler.current
             val links = remember(system) {
                 SafeUriHandler(system) { Toast.makeText(applicationContext, SafeUriHandler.FAILURE_MESSAGE, Toast.LENGTH_SHORT).show() }
             }
-            CompositionLocalProvider(LocalUriHandler provides links) {
+            CompositionLocalProvider(LocalUriHandler provides links, com.specwithcode.android.ui.voice.LocalTalk provides graph.voice, com.specwithcode.android.ui.chat.LocalMemoParts provides graph.memoParts) {
                 WeaveTheme(appearance = prefs.appearance, dynamicColor = prefs.dynamicColor) {
                     AppNavHost(app, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, onPushPermission = ::refreshPush)
                 }
@@ -234,7 +247,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        app.handleDeepLink(intent.dataString)
+        handleLink(intent)
+    }
+
+    /** A link, with where it came from: the launcher shortcut, a web page, or Recents reopening the app. */
+    private fun handleLink(intent: Intent) {
+        app.handleDeepLink(
+            intent.dataString,
+            fromShortcut = intent.component?.className == com.specwithcode.android.app.DeepLink.SHORTCUT_ACTIVITY,
+            fromBrowser = intent.hasCategory(Intent.CATEGORY_BROWSABLE),
+            fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0,
+        )
     }
 
     override fun onStart() {

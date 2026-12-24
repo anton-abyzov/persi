@@ -33,17 +33,8 @@ data class SpokenSend(
         /** Whether this machine takes the words alone with `origin` beside them. */
         fun understood(capabilities: EnvironmentCapabilities?): Boolean = capabilities?.spokenCoordinatorSend == true
 
-        /** The same phrases as `asksForDetail` in the server's `spokenTurnNote.ts`. */
-        private val detailPhrases = listOf(
-            "tell me more", "more detail", "in detail", "full answer", "whole answer", "explain", "elaborate",
-            "подробнее", "подробно", "расскажи больше", "объясни", "полный ответ",
-        )
-
         /** Words that ask for the full answer: such a message goes without the listening note. */
-        fun asksForDetail(text: String): Boolean {
-            val lowered = text.lowercase()
-            return detailPhrases.any { it in lowered }
-        }
+        fun asksForDetail(text: String): Boolean = SpokenText.asksForDetail(text)
     }
 }
 

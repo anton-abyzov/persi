@@ -357,17 +357,31 @@ private fun LazyListScope.persiSection(persi: DrawerSections.Persi, state: AppSt
 @Composable
 internal fun PersiSeatRow(seat: ProjectSummary, state: AppState, tagPrefix: String, selected: Boolean = false, onOpen: () -> Unit) {
     val section = remember(state, seat) { OverviewUi.section(state, seat) }
-    ProjectRow(
-        section,
-        expanded = null,
-        onToggle = {},
-        onOpen = onOpen,
-        title = seat.aideRowTitle,
-        subtitle = seat.aideRowSubtitle,
-        tag = "$tagPrefix.${seat.ref.environmentId}",
-        spoken = listOfNotNull(seat.aideRowSubtitle, OverviewLines.spoken(seat).ifEmpty { null }).joinToString(", "),
-        selected = selected,
-    )
+    // Talk sits beside the row, never inside its button, and only on the Persi voice talks to:
+    // the seat chosen on this phone.
+    val talks = seat.ref == state.aide?.ref
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                ProjectRow(
+                    section,
+                    expanded = null,
+                    onToggle = {},
+                    onOpen = onOpen,
+                    title = seat.aideRowTitle,
+                    subtitle = seat.aideRowSubtitle,
+                    tag = "$tagPrefix.${seat.ref.environmentId}",
+                    spoken = listOfNotNull(seat.aideRowSubtitle, OverviewLines.spoken(seat).ifEmpty { null }).joinToString(", "),
+                    selected = selected,
+                )
+            }
+            if (talks) {
+                com.specwithcode.android.ui.voice.PersiVoiceMenu("$tagPrefix.voice")
+                com.specwithcode.android.ui.voice.PersiTalkButton("$tagPrefix.talk")
+            }
+        }
+        if (talks) com.specwithcode.android.ui.voice.TalkNotice("$tagPrefix.talkNotice")
+    }
 }
 
 @Composable

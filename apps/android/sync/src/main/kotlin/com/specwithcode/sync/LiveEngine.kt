@@ -536,6 +536,18 @@ class LiveEngine(
     override suspend fun analyzeRecording(data: ByteArray, mime: String, target: ChatTarget, consent: Boolean): RecordingAnalysis =
         sessions.analyzeRecording(data, mime, target, consent)
 
+    override suspend fun voiceStatus(environmentId: String): VoiceStatusAnswer = readVoiceStatus(environmentId)
+
+    override suspend fun synthesizeReply(text: String, environmentId: String): ByteArray? = synthesizeOn(text, environmentId)
+
+    override suspend fun transcribe(request: com.specwithcode.wire.VoiceTranscribeRequest, environmentId: String): String? =
+        transcribeOn(request, environmentId)
+
+    override suspend fun loadReplyVoice(machineId: String): com.specwithcode.wire.ReplyVoiceSettings = readReplyVoice(machineId)
+
+    override suspend fun saveReplyVoice(edit: com.specwithcode.wire.ReplyVoiceEdit, machineId: String): com.specwithcode.wire.ReplyVoiceSettings =
+        writeReplyVoice(edit, machineId)
+
     override suspend fun reloadCoordinatorSettings(project: ProjectRef): ProjectSettingsDraft = reloadProjectCatalog(project)
 
     override suspend fun saveCoordinatorModel(draft: ProjectSettingsDraft, project: ProjectRef) = writeCoordinatorModel(draft, project)
