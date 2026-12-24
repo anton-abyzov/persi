@@ -8,7 +8,7 @@ What the 1.1.0 release asks Android for, and why. Taken from `app/src/main/Andro
 | --- | --- | --- |
 | `INTERNET` | No | Everything that reaches the user's computers, the Persi relay and the Connect sign-in service. |
 | `ACCESS_NETWORK_STATE` | No | Reconnecting to computers as soon as the phone's network changes. |
-| `CAMERA` | Yes, when first used | Scanning the pairing QR code (CameraX and ML Kit). "Take photo" and "Record video" hand off to the camera app. |
+| `CAMERA` | Yes, when first used | Scanning the pairing QR code (CameraX and ML Kit), "Take photo" in the composer and "Record video" for a video memo. The photo and the video are taken by the camera app, but Android refuses to open it for an app that declares `CAMERA` without holding it, so Persi asks for `CAMERA` before handing off. |
 | `RECORD_AUDIO` | Yes, when first used | Dictation, Talk (built-in turns, Scribe with "Transcribe with ElevenLabs", GPT-Live turns) and voice memos. |
 | `MODIFY_AUDIO_SETTINGS` | No | GPT-Live Talk turns: switching this phone to the communication audio mode (so the voice path cancels Persi's own echo) and routing Persi's reply to the speaker or a Bluetooth headset. Without it Android ignores the audio mode, speaker and Bluetooth calls. |
 | `FOREGROUND_SERVICE` | No | Starting the Talk foreground service below. |
