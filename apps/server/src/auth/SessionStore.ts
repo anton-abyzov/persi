@@ -470,6 +470,10 @@ export class SessionStore extends Context.Service<
   SessionStore,
   {
     readonly connectVerification: Effect.Effect<MachineVerification>;
+    readonly transferSessionActive: (
+      sessionId: AuthSessionId,
+      kind: "owner" | "worker",
+    ) => Effect.Effect<boolean>;
     readonly setPrincipalRevoked: (
       principal: AuthPrincipal,
       revoked: boolean,
@@ -1611,6 +1615,22 @@ export const make = Effect.gen(function* () {
 
   return SessionStore.of({
     connectVerification,
+    transferSessionActive: (sessionId, kind) =>
+      Effect.gen(function* () {
+        const row = yield* getSessionRow({ sessionId });
+        if (
+          Option.isNone(row) ||
+          row.value.revokedAt !== null ||
+          row.value.expiresAt.epochMilliseconds <= (yield* DateTime.now).epochMilliseconds ||
+          row.value.subject !== (kind === "owner" ? "desktop-bootstrap" : "mcp-client")
+        )
+          return false;
+        const state = yield* connectVerification;
+        return (
+          state.status === "active" &&
+          verifiedSession(state, row.value, inMemorySessions.has(sessionId))
+        );
+      }).pipe(Effect.orElseSucceed(() => false)),
     setPrincipalRevoked,
     cookieName,
     legacyCookieName,

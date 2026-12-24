@@ -1,5 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
+import { EnvironmentId } from "@specweave-studio/contracts";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import { verifyToken } from "@clerk/backend";
 import { describe, expect, it } from "@effect/vitest";
@@ -180,6 +181,17 @@ const makeRelay = Effect.gen(function* () {
       notify: (input) => Effect.sync(() => void notified.push(input)),
     }),
     Layer.mock(EnvironmentConnector.EnvironmentConnector, {
+      status: ({ environmentId }) =>
+        Effect.succeed({
+          environmentId: EnvironmentId.make(environmentId),
+          endpoint: {
+            httpBaseUrl: "https://env-1.example.test/",
+            wsBaseUrl: "wss://env-1.example.test/ws",
+            providerKind: "cloudflare_tunnel" as const,
+          },
+          checkedAt: "2026-10-31T00:00:00.000Z",
+          status: "online" as const,
+        }),
       connect: (input) =>
         Effect.sync(() => {
           connects.push({
@@ -200,7 +212,19 @@ const makeRelay = Effect.gen(function* () {
         }),
     }),
     Layer.mock(EnvironmentLinks.EnvironmentLinks, {
-      listForUser: () => Effect.succeed([]),
+      listForUser: () =>
+        Effect.succeed([
+          {
+            environmentId: EnvironmentId.make("env-1"),
+            label: "Test machine",
+            endpoint: {
+              httpBaseUrl: "https://env-1.example.test/",
+              wsBaseUrl: "wss://env-1.example.test/ws",
+              providerKind: "cloudflare_tunnel" as const,
+            },
+            linkedAt: "2026-10-31T00:00:00.000Z",
+          },
+        ]),
       findActiveManagedForEnvironment: (input) =>
         Effect.succeed(
           input.environmentId === "env-mac" && input.environmentPublicKey === "mac-key"
@@ -530,14 +554,32 @@ describe("independent verification over HTTP", () => {
           ...gated,
           grants: [{ ...grant, destination: "env-2" }],
         };
-        expect((yield* relay.connect(previous)).status).toBe(401);
+        for (const check of [relay.connect(previous), relay.status(previous)]) {
+          expect(yield* check).toMatchObject({
+            status: 401,
+            body: { reason: "not_authorized", independentVerificationRequired: true },
+          });
+        }
         expect(relay.connects).toHaveLength(0);
-        relay.policy.connectVerification = gated;
         const policyStatus = () =>
           relay
             .clientRequest("GET", "/v1/environments", "sess_web")
             .pipe(Effect.map((r) => r.body.independentVerification));
+        expect(yield* policyStatus()).toBe("blocked");
+        relay.policy.connectVerification = {
+          ...gated,
+          grants: [{ ...grant, purpose: "admin", destination: "relay" }],
+        };
+        expect(yield* policyStatus()).toBe("blocked");
+        expect(
+          yield* relay.clientRequest("DELETE", "/v1/client/environment-links/env-1", "sess_web"),
+        ).toMatchObject({
+          status: 401,
+          body: { independentVerificationRequired: true },
+        });
+        relay.policy.connectVerification = gated;
         expect(yield* policyStatus()).toBe("active");
+        expect((yield* relay.status(previous)).status).toBe(200);
         expect((yield* relay.exchange(phone)).status).toBe(200);
         expect((yield* relay.register(previous)).status).toBe(200);
         expect((yield* relay.connect(previous)).status).toBe(200);

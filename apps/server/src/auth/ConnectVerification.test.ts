@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off -- only temporary policy fixtures.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeOS from "node:os";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@specweave-studio/contracts";
 import type { ConnectVerification } from "@specweave-studio/shared/connectVerification";
@@ -12,9 +16,18 @@ import * as ServerConfig from "../config.ts";
 import { CLOUD_LINKED_USER_ID } from "../cloud/config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { bindingRefused } from "../fleet/deviceBoundTransfers.ts";
+import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
+import {
+  bindingRefused,
+  requestDeviceBinding,
+  requestDeviceClaim,
+} from "../fleet/deviceBoundTransfers.ts";
 import * as ConnectDeviceTrust from "../fleet/ConnectDeviceTrust.ts";
-import { VerificationReader } from "./ConnectVerification.ts";
+import {
+  VerificationReader,
+  readPolicyDirectory,
+  verificationDirectory,
+} from "./ConnectVerification.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as SessionStore from "./SessionStore.ts";
@@ -223,3 +236,120 @@ it.effect("activation closes an older remote desktop socket and retains the loca
     expect(local.pollUnsafe()).toBeUndefined();
   }).pipe(Effect.provide(machine(() => policy)), Effect.scoped);
 });
+
+it("canonicalizes state aliases and latches an invalid first opt-in", async () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "verification-policy-"));
+  try {
+    const real = NodePath.join(dir, "state");
+    const alias = NodePath.join(dir, "alias");
+    NodeFS.mkdirSync(real);
+    NodeFS.symlinkSync(real, alias, "junction");
+    expect(verificationDirectory(real, "darwin")).toBe(verificationDirectory(alias, "darwin"));
+    const marker = NodePath.join(dir, "marker");
+    const read = readPolicyDirectory(marker, "darwin");
+    expect(await read()).toBe("off");
+    NodeFS.writeFileSync(marker, "invalid");
+    expect(await read()).toBe("blocked");
+    NodeFS.unlinkSync(marker);
+    expect(await read()).toBe("blocked");
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.effect("protected copies and worker URLs require their original live session on every use", () =>
+  Effect.gen(function* () {
+    yield* setAccount(account);
+    const store = yield* SessionStore.SessionStore;
+    const trust = yield* ConnectDeviceTrust.ConnectDeviceTrust;
+    const owner = yield* store.issue({
+      subject: "desktop-bootstrap",
+      client: { deviceType: "desktop" },
+      method: "bearer-access-token",
+    });
+    const worker = yield* store.issue({
+      subject: "mcp-client",
+      proofKeyThumbprint: "worker",
+      method: "dpop-access-token",
+    });
+    const copy = yield* requestDeviceBinding(trust).pipe(
+      Effect.provideService(ConnectDeviceTrust.RequestTransferSession, {
+        kind: "owner",
+        sessionId: owner.sessionId,
+      }),
+    );
+    const url = yield* requestDeviceClaim(trust).pipe(
+      Effect.provideService(McpInvocationContext, {
+        environmentId: destination,
+        capabilities: new Set<never>(),
+        issuedAt: 0,
+        requestNamespace: "test",
+        thread: undefined,
+        client: { sessionId: worker.sessionId, access: "read-only", label: "test" },
+      }),
+    );
+    if (!copy || !url) throw new Error("missing session binding");
+    expect(yield* bindingRefused(trust, undefined)).toBe(true);
+    expect(yield* bindingRefused(trust, copy)).toBe(false);
+    expect(yield* bindingRefused(trust, url)).toBe(false);
+    expect(
+      yield* requestDeviceBinding(trust).pipe(
+        Effect.provideService(ConnectDeviceTrust.RequestTransferSession, {
+          kind: "worker",
+          sessionId: owner.sessionId,
+        }),
+      ),
+    ).toBeNull();
+    yield* store.revoke(owner.sessionId);
+    expect(yield* bindingRefused(trust, copy)).toBe(true);
+    yield* TestClock.adjust("31 seconds");
+    expect(yield* bindingRefused(trust, url)).toBe(true);
+  }).pipe(
+    Effect.provide(
+      machine(() => ({
+        userId: account,
+        issuedAt: 0,
+        expiresAt: 30,
+        grants: [{ purpose: "worker", key: "worker", destination }],
+      })),
+    ),
+  ),
+);
+
+it.effect(
+  "denied browser and token requests leave a one-time code usable by the approved key",
+  () => {
+    const key = makeTestDpopKey();
+    const grant = { purpose: "device", key: key.thumbprint, destination } as const;
+    return Effect.gen(function* () {
+      yield* setAccount(account);
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const pairing = yield* auth.createPairingLink({
+        subject: "cloud-connect",
+        proofKeyThumbprint: key.thumbprint,
+      });
+      const client = { deviceType: "desktop" } as const;
+      expect((yield* Effect.flip(auth.createBrowserSession(pairing.credential, client)))._tag).toBe(
+        "ServerAuthInvalidCredentialError",
+      );
+      const exchange = (proofKeyThumbprint: string) =>
+        auth.exchangeBootstrapCredentialForAccessToken(pairing.credential, undefined, client, {
+          proofKeyThumbprint,
+        });
+      expect((yield* Effect.flip(exchange("unapproved")))._tag).toBe(
+        "ServerAuthInvalidCredentialError",
+      );
+      expect((yield* exchange(key.thumbprint)).token_type).toBe("DPoP");
+      expect(yield* Effect.isFailure(exchange(key.thumbprint))).toBe(true);
+    }).pipe(
+      Effect.provide(
+        machine(() => ({
+          userId: account,
+          issuedAt: 0,
+          expiresAt: 30,
+          grants: [grant],
+        })),
+      ),
+    );
+  },
+);

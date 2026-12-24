@@ -59,3 +59,9 @@ On an isolated canary, exercise **both** signed policies. Prove an authorized si
 5. On a signer Mac, repeat approval before expiry. Replace each installed policy and redeploy the relay. Removing a key from the policy stops its next use. Revoke any lost device or worker through the existing revocation controls too. Never restore an older signed policy that reauthorizes a removed key.
 
 If a signer is lost, use the tested recovery Mac and local administrator access to provision a replacement. If both are lost, keep remote access blocked and repeat supervised setup through independent local administrator and deployment controls. Never disable the policy to recover through email.
+
+## Reading relay status and unlinking
+
+The relay reports `active` when an unexpired policy grants a device access to at least one linked environment. Check each destination separately. Connection and status requests both require a current grant for the selected machine.
+
+On an enrolled account, `specweave-studio connect unlink` disables local access. Its bearer token cannot revoke a protected relay link. Use a client with an independently approved `admin` grant for `relay` and a DPoP proof bound to the request and access token to revoke the link. Signing in again or repeating the CLI command cannot supply that proof.

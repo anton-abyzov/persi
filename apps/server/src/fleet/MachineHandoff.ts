@@ -658,7 +658,8 @@ const make = Effect.gen(function* () {
         // A device's offer carries its approval on the record (1327): a device
         // this machine does not approve gets nothing to hand out.
         const device = yield* requestDeviceBinding(deviceTrust);
-        if (device === null) return yield* new FolderCopyError({ code: "refused" });
+        if (device === null || (device === undefined && (yield* deviceTrust.requiresBoundTransfer)))
+          return yield* new FolderCopyError({ code: "refused" });
         const { sourceUrl, sourceConnectUrl } = yield* sourceAddressesNow;
         const sourceMachine = yield* ownMachineName(sourceEnvironmentId);
         const offered = yield* attempt(() =>
@@ -1113,9 +1114,10 @@ const make = Effect.gen(function* () {
                 manifest: saved.bundle.manifest,
               })
               .pipe(
-                Effect.catchTag("HandoffGitError", (error) =>
-                  Effect.logWarning("Git sync move did not publish its commits", error.reason),
-                ),
+                Effect.catchTags({
+                  HandoffGitError: (error) =>
+                    Effect.logWarning("Git sync move did not publish its commits", error.reason),
+                }),
               );
           const { digest: _oldDigest, ...value } = {
             ...saved.bundle,

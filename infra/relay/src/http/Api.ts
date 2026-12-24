@@ -384,10 +384,11 @@ export const layerClientAuth = Layer.effect(
               request.url.split("?")[0] ?? "",
             );
           if (request.method !== "GET" && !link) {
-            if (Option.isNone(replay)) return yield* relayAuthInvalidError("not_authorized");
+            if (Option.isNone(replay))
+              return yield* relayAuthInvalidError("not_authorized", false, true);
             const key = yield* requireDpopProof({ expectedAccessToken: token }).pipe(
               Effect.provideService(DpopProofs.DpopProofReplay, replay.value),
-              Effect.catch(() => relayAuthInvalidError("not_authorized")),
+              Effect.catch(() => relayAuthInvalidError("not_authorized", false, true)),
             );
             if (
               !hasVerification(
@@ -398,7 +399,7 @@ export const layerClientAuth = Layer.effect(
                 "relay",
               )
             )
-              return yield* relayAuthInvalidError("not_authorized");
+              return yield* relayAuthInvalidError("not_authorized", false, true);
           }
         }
         // A removed phone's Clerk session is refused even before Clerk ends it,
@@ -698,7 +699,15 @@ export const layerClientApi = HttpApiBuilder.group(
             environments,
             managedTunnelPolicy,
             independentVerification:
-              now >= policy.issuedAt && now < policy.expiresAt && policy.grants.length > 0
+              now >= policy.issuedAt &&
+              now < policy.expiresAt &&
+              policy.grants.some(
+                (grant) =>
+                  grant.purpose === "device" &&
+                  environments.some(
+                    (environment) => environment.environmentId === grant.destination,
+                  ),
+              )
                 ? ("active" as const)
                 : ("blocked" as const),
           };
@@ -1011,6 +1020,25 @@ export const layerDpopClientApi = HttpApiBuilder.group(
     const config = yield* RelayConfiguration.RelayConfiguration;
     const dpopProofs = yield* DpopProofs.DpopProofReplay;
     const devices = yield* Devices.Devices;
+    const requireVerifiedDestination = Effect.fnUntraced(function* (
+      userId: string,
+      proofKeyThumbprint: string,
+      destination: string,
+    ) {
+      const policy = config.connectVerification;
+      if (
+        policy &&
+        policy.userId === userId &&
+        !hasVerification(
+          policy,
+          (yield* DateTime.now).epochMilliseconds / 1000,
+          "device",
+          proofKeyThumbprint,
+          destination,
+        )
+      )
+        return yield* relayAuthInvalidError("not_authorized", false, true);
+    });
     return handlers
       .handle(
         "connectEnvironment",
@@ -1021,19 +1049,6 @@ export const layerDpopClientApi = HttpApiBuilder.group(
             const { userId, token, clerkSessionId } = yield* RelayClientPrincipal;
             const scope = payload.scope ?? "environment:connect"; // voice:converse mints voice only
             const proofKeyThumbprint = yield* requireDpopPrincipalScope(scope, payload);
-            const policy = config.connectVerification;
-            if (
-              policy &&
-              policy.userId === userId &&
-              !hasVerification(
-                policy,
-                (yield* DateTime.now).epochMilliseconds / 1000,
-                "device",
-                proofKeyThumbprint,
-                params.environmentId,
-              )
-            )
-              return yield* new HttpApiError.Unauthorized({});
             const requestedThumbprint = resolveConnectClientKeyThumbprint(payload);
             if (!requestedThumbprint || requestedThumbprint !== proofKeyThumbprint) {
               return yield* new HttpApiError.Unauthorized({});
@@ -1041,6 +1056,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
             const clientProofKeyThumbprint = yield* requireDpopThumbprint(proofKeyThumbprint, {
               expectedAccessToken: token,
             }).pipe(Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs));
+            yield* requireVerifiedDestination(userId, proofKeyThumbprint, params.environmentId);
             if (payload.deviceId) {
               // Best effort: "Your phones" shows when it was last used.
               yield* devices
@@ -1093,6 +1109,7 @@ export const layerDpopClientApi = HttpApiBuilder.group(
             yield* requireDpopThumbprint(proofKeyThumbprint, {
               expectedAccessToken: token,
             }).pipe(Effect.provideService(DpopProofs.DpopProofReplay, dpopProofs));
+            yield* requireVerifiedDestination(userId, proofKeyThumbprint, params.environmentId);
             return yield* connector.status({
               userId,
               environmentId: params.environmentId,

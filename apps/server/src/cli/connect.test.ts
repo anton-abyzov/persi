@@ -179,3 +179,25 @@ it.effect("keeps disconnect causes in structured logs and out of console warning
     ),
   );
 });
+
+it.effect("explains admin proof when the CLI cannot revoke a protected link", () => {
+  const warnings: string[] = [];
+  return reportCloudDisconnectResults({
+    clearAuthorization: false,
+    liveResult: { status: "succeeded" },
+    relayResult: Exit.succeed({ status: "admin-proof-required" }),
+  }).pipe(
+    Effect.provideService(Console.Console, {
+      ...globalThis.console,
+      warn: (...args) => {
+        warnings.push(args.join(" "));
+      },
+    }),
+    Effect.tap(() =>
+      Effect.sync(() => {
+        assert.include(warnings.join(" "), "relay admin key");
+        assert.notInclude(warnings.join(" "), "again");
+      }),
+    ),
+  );
+});

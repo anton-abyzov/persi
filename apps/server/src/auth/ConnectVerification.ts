@@ -30,7 +30,14 @@ const blocked: MachineVerification = { status: "blocked", allows: () => false };
 /** Stable across relinking and a lost environment id. Separate OS accounts
  * and independent installations on one host must never inherit one another's policy. */
 export function verificationDirectory(stateDir: string, platform: NodeJS.Platform) {
-  const instance = NodeCrypto.createHash("sha256").update(NodePath.resolve(stateDir)).digest("hex");
+  let canonical: string;
+  try {
+    canonical = NodeFS.realpathSync(stateDir);
+  } catch (cause) {
+    if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT")) throw cause;
+    canonical = NodePath.resolve(stateDir);
+  }
+  const instance = NodeCrypto.createHash("sha256").update(canonical).digest("hex");
   return NodePath.join(NodePath.dirname(teamRulesMachinePath(platform)), "connect-" + instance);
 }
 
@@ -49,7 +56,14 @@ function trustedEntry(target: string, directory: boolean, platform: NodeJS.Platf
  * wrong ownership, invalid approval or an unreadable policy never turns it off.
  * On Windows the administrator provisions the ProgramData ACL. */
 export function policyReader(stateDir: string, platform: NodeJS.Platform): Reader {
-  const dir = verificationDirectory(stateDir, platform);
+  try {
+    return readPolicyDirectory(verificationDirectory(stateDir, platform), platform);
+  } catch {
+    return async () => "blocked";
+  }
+}
+
+export function readPolicyDirectory(dir: string, platform: NodeJS.Platform): Reader {
   const file = NodePath.join(dir, "policy.json");
   let enabled = false;
   let previous: { text: string; policy: Promise<Source> } | undefined;
@@ -66,6 +80,8 @@ export function policyReader(stateDir: string, platform: NodeJS.Platform): Reade
       }
       return await previous.policy;
     } catch {
+      // An invalid first entry is still an opt-in. Removing it cannot restore remote access.
+      enabled = true;
       return "blocked";
     }
   };

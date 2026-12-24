@@ -15,6 +15,7 @@ export class RelayRequestError extends Schema.TaggedError<RelayRequestError>()(
   {
     rejection: Schema.Literals(["unauthorized", "forbidden", "rejected", "unavailable"]),
     description: Schema.String,
+    independentVerificationRequired: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {
   override get message(): string {
@@ -44,6 +45,8 @@ function recoveryHint(error: RelayProtectedError): string {
         ? "Persi is at capacity and is not accepting new machines right now. Try again later; machines already linked keep working."
         : `This account allows ${error.maxTunnels} linked machines. Unlink an unused environment in Persi, then restart Persi on this machine.`;
     case "RelayAuthInvalidError":
+      if (error.independentVerificationRequired)
+        return "Use an independently approved key for this operation.";
       return "Run `specweave-studio connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `specweave-studio connect logout`, then run `specweave-studio connect` again. Restart Persi after signing in.";
     case "RelayEnvironmentLinkProofExpiredError":
     case "RelayEnvironmentLinkProofInvalidError":
@@ -68,7 +71,15 @@ export const filterRelayResponse = Effect.fn("cloud.filter_relay_response")(func
     : `Persi relay returned HTTP ${response.status} without a recognized error response. Check relay access and any proxy or firewall restrictions, then restart Persi.${requestId}`;
 
   if (response.status === 401) {
-    return yield* new RelayRequestError({ rejection: "unauthorized", description });
+    return yield* new RelayRequestError({
+      rejection: "unauthorized",
+      description,
+      ...(Option.isSome(decoded) &&
+      decoded.value._tag === "RelayAuthInvalidError" &&
+      decoded.value.independentVerificationRequired
+        ? { independentVerificationRequired: true as const }
+        : {}),
+    });
   }
   if (response.status === 403) {
     return yield* new RelayRequestError({ rejection: "forbidden", description });

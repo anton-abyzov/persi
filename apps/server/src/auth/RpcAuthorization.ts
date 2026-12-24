@@ -760,12 +760,19 @@ export const layer = (
    * Absent means no.
    */
   ownAppHere?: boolean,
+  transferSession?: { readonly sessionId: string; readonly kind: "owner" | "worker" } | undefined,
 ) =>
   Layer.succeed(RpcScopeAuthorization)((call, { rpc, payload }) => {
+    const scoped =
+      transferSession && (transferSession.kind === "worker" || ownAppHere === true)
+        ? call.pipe(
+            Effect.provideService(ConnectDeviceTrust.RequestTransferSession, transferSession),
+          )
+        : call;
     const effect =
       deviceKey === undefined
-        ? call
-        : call.pipe(Effect.provideService(ConnectDeviceTrust.RequestDevice, deviceKey));
+        ? scoped
+        : scoped.pipe(Effect.provideService(ConnectDeviceTrust.RequestDevice, deviceKey));
     const canRetry = ownAppHere === true && !principal && deviceKey === undefined;
     if (
       refusesOwnerOnlyRpc(rpc._tag, principal) ||

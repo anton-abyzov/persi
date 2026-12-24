@@ -4225,6 +4225,11 @@ const inferredWebSocketLayer = Layer.unwrap(
                   session.deviceKey,
                   deviceTrust,
                   ownAppHere,
+                  ownAppHere
+                    ? { kind: "owner", sessionId: session.sessionId }
+                    : session.subject === "mcp-client"
+                      ? { kind: "worker", sessionId: session.sessionId }
+                      : undefined,
                 ),
                 rpcDeadlineLayer,
                 rpcInstrumentationLayer,

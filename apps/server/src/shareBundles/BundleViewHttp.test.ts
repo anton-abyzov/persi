@@ -16,6 +16,7 @@ import {
 } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { ConnectDeviceTrust } from "../fleet/ConnectDeviceTrust.ts";
 import * as Clock from "effect/Clock";
 import { HttpRouter } from "effect/http";
 import * as Media from "../assets/MediaFile.ts";
@@ -172,11 +173,24 @@ async function fixture(now: number) {
       return blobPath(hash);
     },
   });
+  const verification = { enabled: false, approved: true };
+  const trust = Layer.effect(
+    ConnectDeviceTrust,
+    Effect.map(ConnectDeviceTrust, (defaultTrust) => ({
+      ...defaultTrust,
+      requiresBoundTransfer: Effect.sync(() => verification.enabled),
+      checkBinding: (binding) =>
+        verification.approved && binding.key === "jkt:test" && binding.approval === "approved"
+          ? Effect.succeed({ _tag: "allowed" as const })
+          : defaultTrust.checkBinding(binding),
+    })),
+  );
   const app = Layer.mergeAll(
     makeLayer(Effect.sync(() => state.now)),
     layerBrowserApiCors,
     layerHttpCompression,
   ).pipe(
+    Layer.provide(trust),
     Layer.provide(Layer.succeed(BundleStore, store)),
     Layer.provide(ServerConfig.layerTest(dir, dir)),
     Layer.provideMerge(NodeHttpPlatform.layer),
@@ -200,6 +214,7 @@ async function fixture(now: number) {
     );
   return {
     manifest,
+    verification,
     base,
     enabled,
     state,
@@ -544,5 +559,24 @@ it.live(
       expect(await response.text()).toBe("a.mp4" + payload);
     }
     await empty(await request(entry), 403);
+  }),
+);
+
+it.live(
+  "checks bundle approval for the wrapper, each file and download before lookup",
+  check(async ({ verification, base, request, manifest, now, state }) => {
+    const bound = mintView(manifest, "received", false, now, {
+      key: "jkt:test",
+      approval: "approved",
+    }).relativeUrl;
+    verification.enabled = true;
+    await empty(await request(base), 404);
+    expect(state.lookups).toBe(0);
+    expect((await request(bound, dest)).status).toBe(200);
+    verification.approved = false;
+    const before = state.lookups;
+    for (const suffix of ["", "f/index.html", "zip"])
+      await empty(await request(bound + suffix, dest), 404);
+    expect(state.lookups).toBe(before);
   }),
 );

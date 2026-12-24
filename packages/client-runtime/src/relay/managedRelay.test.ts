@@ -600,25 +600,35 @@ describe("ManagedRelayClient", () => {
     }).pipe(Effect.provide(layerManagedRelayTest(fetchFn)));
   });
 
-  it.effect(
-    "offers only the local public fingerprint on an independent verification challenge",
-    () => {
+  it.effect.each(["exchange", "destination"])(
+    "offers only the local public fingerprint on an independent verification challenge at %s",
+    (stage) => {
       const local = "a".repeat(43);
       const remote = "b".repeat(43);
-      const fetchFn = (() =>
-        Promise.resolve(
-          Response.json(
-            {
-              _tag: "RelayAuthInvalidError",
-              code: "auth_invalid",
-              reason: "not_authorized",
-              traceId: "trace",
-              independentVerificationRequired: true,
-              candidateThumbprint: remote,
-            },
-            { status: 401 },
-          ),
-        )) satisfies typeof globalThis.fetch;
+      const fetchFn = ((input) =>
+        stage === "destination" && String(input).endsWith("/v1/client/dpop-token")
+          ? Promise.resolve(
+              Response.json({
+                access_token: "status-token",
+                token_type: "DPoP",
+                issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+                expires_in: 60,
+                scope: RelayEnvironmentStatusScope,
+              }),
+            )
+          : Promise.resolve(
+              Response.json(
+                {
+                  _tag: "RelayAuthInvalidError",
+                  code: "auth_invalid",
+                  reason: "not_authorized",
+                  traceId: "trace",
+                  independentVerificationRequired: true,
+                  candidateThumbprint: remote,
+                },
+                { status: 401 },
+              ),
+            )) satisfies typeof globalThis.fetch;
       return Effect.gen(function* () {
         const client = yield* ManagedRelay.ManagedRelayClient;
         const failure = yield* Effect.flip(

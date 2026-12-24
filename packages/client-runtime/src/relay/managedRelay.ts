@@ -928,7 +928,9 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
                 params: { environmentId: input.environmentId },
               })
               .pipe(
-                Effect.mapError(relayRequestError("get relay environment status")),
+                Effect.mapError(
+                  relayRequestError("get relay environment status", authorization.thumbprint),
+                ),
                 timeoutRelayRequest("Relay environment status request"),
               ),
         );
@@ -959,7 +961,9 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
                 payload,
               })
               .pipe(
-                Effect.mapError(relayRequestError("connect relay environment")),
+                Effect.mapError(
+                  relayRequestError("connect relay environment", authorization.thumbprint),
+                ),
                 timeoutRelayRequest("Relay environment connection"),
               );
           },

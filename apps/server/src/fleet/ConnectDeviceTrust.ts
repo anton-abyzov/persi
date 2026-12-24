@@ -438,6 +438,7 @@ export class DeviceTrustError extends Schema.TaggedError<DeviceTrustError>()("De
 
 export interface ConnectDeviceTrustShape {
   /** Remote transfers without a device binding require refusal once opted in. */
+  readonly transferSessionActive: SessionStore.SessionStore["Service"]["transferSessionActive"];
   readonly requiresBoundTransfer: Effect.Effect<boolean>;
   /**
    * Whether a gated device may go on. Other sessions are allowed unless they
@@ -511,6 +512,7 @@ const refusedUnwired: TrustVerdict = {
 
 /** Without the store a gated device is refused: failing closed is the point of the gate. */
 const unwired: ConnectDeviceTrustShape = {
+  transferSessionActive: () => Effect.succeed(false),
   requiresBoundTransfer: Effect.succeed(false),
   check: (session) =>
     Effect.succeed(gatedDevice(session) === null ? { _tag: "allowed" } : refusedUnwired),
@@ -541,6 +543,11 @@ export const ConnectDeviceTrust = Context.Reference<ConnectDeviceTrustShape>(
  * The approved device behind the current request, when there is one: set per
  * RPC from its connection's session, so what the request mints can be bound.
  */
+export const RequestTransferSession = Context.Reference<{
+  readonly sessionId: string;
+  readonly kind: "owner" | "worker";
+} | null>("studio/fleet/RequestTransferSession", { defaultValue: () => null });
+
 export const RequestDevice = Context.Reference<string | null>(
   "studio/fleet/ConnectDeviceTrust/RequestDevice",
   { defaultValue: () => null },
@@ -1241,6 +1248,7 @@ export const makeWith = (options: MakeOptions = {}) =>
     yield* withLock(load);
 
     return {
+      transferSessionActive: sessions.transferSessionActive,
       requiresBoundTransfer: sessions.connectVerification.pipe(
         Effect.map((state) => state.status !== "off"),
       ),

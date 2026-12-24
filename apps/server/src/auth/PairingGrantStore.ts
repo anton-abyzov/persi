@@ -1,6 +1,7 @@
 import {
   type AuthPrincipal,
   AuthAdministrativeScopes,
+  AuthAccessWriteScope,
   AuthStandardClientScopes,
   type AuthEnvironmentScope,
   type AuthPairingLink,
@@ -248,6 +249,7 @@ export class PairingGrantStore extends Context.Service<
       | {
           readonly subject: string;
           readonly coordinator: boolean;
+          readonly desktopOwnerEligible?: boolean;
         }
       | undefined,
       BootstrapCredentialInternalError
@@ -554,6 +556,12 @@ export const make = Effect.gen(function* () {
       return {
         subject: matching.value.subject,
         coordinator: matching.value.principal?.kind === "coordinator",
+        desktopOwnerEligible:
+          matching.value.method === "one-time-token" &&
+          matching.value.subject === "one-time-token" &&
+          matching.value.principal?.kind === "device" &&
+          matching.value.creatorDevice == null &&
+          matching.value.scopes.includes(AuthAccessWriteScope),
       };
     },
   );

@@ -305,6 +305,7 @@ const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* () {
 
 type RelayUnlinkResult =
   | { readonly status: "not-authenticated" }
+  | { readonly status: "admin-proof-required" }
   | { readonly status: "revoked" }
   | { readonly status: "not-linked" };
 
@@ -341,8 +342,13 @@ const unlinkRelayEnvironment = Effect.fn("cloud.cli.unlink_relay_environment")(f
     httpClient.execute,
     Effect.flatMap(filterRelayResponse),
     Effect.flatMap(HttpClientResponse.schemaBodyJson(RelayOkResponse)),
+    Effect.catchTags({
+      RelayRequestError: (error) =>
+        error.independentVerificationRequired ? Effect.succeed(null) : Effect.fail(error),
+    }),
     withRelayClientTracing,
   );
+  if (response === null) return { status: "admin-proof-required" } satisfies RelayUnlinkResult;
   return response.ok
     ? ({ status: "revoked" } satisfies RelayUnlinkResult)
     : ({ status: "not-linked" } satisfies RelayUnlinkResult);
@@ -377,6 +383,10 @@ export const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconne
         input.clearAuthorization
           ? "Could not revoke the relay-side environment record before signing out.\nThe stored CLI authorization was still removed locally."
           : "Could not revoke the relay-side environment record yet.\nRun `specweave-studio connect unlink` again when the relay is reachable.",
+      );
+    } else if (input.relayResult.value.status === "admin-proof-required") {
+      yield* Console.warn(
+        "The relay link remains active. Revoke it with an independently approved relay admin key. This CLI only sends a sign-in token.",
       );
     } else if (input.relayResult.value.status === "revoked") {
       yield* Console.log("Revoked the relay-side environment record.");
