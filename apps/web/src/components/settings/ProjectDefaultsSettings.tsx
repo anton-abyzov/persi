@@ -1038,7 +1038,8 @@ export function UseWorktreesSetting({
           member.id === target?.projectId && member.environmentId === target.environmentId,
       ) ?? null)
     : null;
-  const folderLayout = useProjectFolderCheck(folderProject)?.layout;
+  const folderCheck = useProjectFolderCheck(folderProject);
+  const folderLayout = folderCheck?.layout;
   const worktreesRecommendation = folderLayout
     ? worktreesSettingRecommendation(folderLayout)
     : null;
@@ -1067,6 +1068,11 @@ export function UseWorktreesSetting({
                   Repositories
                 </button>
               ) : null}
+            </span>
+          ) : null}
+          {(folderCheck?.otherAccounts?.using ?? 0) > 0 ? (
+            <span className="mt-1 block text-foreground" data-shared-folder="">
+              {tx("Another Persi account on this computer uses this folder")}
             </span>
           ) : null}
           {worktreesRecommendation ? (

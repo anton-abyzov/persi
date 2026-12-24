@@ -34,6 +34,7 @@ import { anotherAccountRu } from "./anotherAccount/ru";
 import { serverListRu } from "./serverList/ru";
 import { storageReclaimRu } from "./storageReclaim/ru";
 import { accountSwitcherRu } from "./accountSwitcher/ru";
+import { sharedFolderRu } from "./sharedFolder/ru";
 import { usageAccountsRu } from "./usageAccounts/ru";
 
 /** Russian Settings titles and labels. "тред" for thread, as in the message catalog. */
@@ -61,6 +62,7 @@ export const ru: PhraseCatalog = {
   ...serverListRu,
   ...storageReclaimRu,
   ...accountSwitcherRu,
+  ...sharedFolderRu,
   ...usageAccountsRu,
   ...handoffRu,
   ...iphoneRu,

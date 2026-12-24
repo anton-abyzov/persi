@@ -34,6 +34,7 @@ import { anotherAccountEs } from "./anotherAccount/es";
 import { serverListEs } from "./serverList/es";
 import { storageReclaimEs } from "./storageReclaim/es";
 import { accountSwitcherEs } from "./accountSwitcher/es";
+import { sharedFolderEs } from "./sharedFolder/es";
 import { usageAccountsEs } from "./usageAccounts/es";
 
 /** Spanish Settings titles and labels. "hilo" for thread, as in the message catalog. */
@@ -61,6 +62,7 @@ export const es: PhraseCatalog = {
   ...serverListEs,
   ...storageReclaimEs,
   ...accountSwitcherEs,
+  ...sharedFolderEs,
   ...usageAccountsEs,
   ...handoffEs,
   ...iphoneEs,

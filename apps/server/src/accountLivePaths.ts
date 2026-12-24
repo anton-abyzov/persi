@@ -163,31 +163,60 @@ function homeHoldsNothing(root: string, id: string): boolean {
   return !database && !homeServerMayRun(root, id);
 }
 
+type HomeLivePaths =
+  | {
+      readonly state: "ok";
+      readonly writtenAtMs: number;
+      readonly livePaths: ReadonlyArray<ScratchLivePath>;
+    }
+  | { readonly state: "empty" }
+  | { readonly state: "missing"; readonly file: string }
+  | { readonly state: "unreadable"; readonly file: string };
+
+/** One other home's file, its owners labelled `account <id>: `. "empty" is a home that holds nothing. */
+function readHomeLivePaths(root: string, id: string): HomeLivePaths {
+  const file = livePathsFile(root, id);
+  let text: string;
+  try {
+    text = NodeFS.readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT" && homeHoldsNothing(root, id))
+      return { state: "empty" };
+    return { state: "missing", file };
+  }
+  const decoded = decodeLivePaths(text);
+  if (decoded === null) return { state: "unreadable", file };
+  return {
+    state: "ok",
+    writtenAtMs: decoded.writtenAtMs,
+    livePaths: decoded.livePaths.map((entry) => ({
+      paths: entry.paths,
+      owner: `account ${id}: ${entry.owner}`,
+    })),
+  };
+}
+
 /** What the other homes keep; not ok when a running one has not said so recently. */
 export function readOtherHomesLivePaths(baseDir: string, nowMs: number): OtherHomesLivePaths {
   const { root } = accountsOnComputer(baseDir);
   const livePaths: ScratchLivePath[] = [];
   for (const id of otherAccountHomes(baseDir)) {
-    const file = livePathsFile(root, id);
-    let text: string;
-    try {
-      text = NodeFS.readFileSync(file, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT" && homeHoldsNothing(root, id))
-        continue;
-      return { ok: false, reason: `account ${id} has not published the folders it uses (${file})` };
+    const home = readHomeLivePaths(root, id);
+    if (home.state === "empty") continue;
+    if (home.state === "missing") {
+      return {
+        ok: false,
+        reason: `account ${id} has not published the folders it uses (${home.file})`,
+      };
     }
-    const decoded = decodeLivePaths(text);
-    if (decoded === null) return { ok: false, reason: `cannot read ${file}` };
-    if (!(nowMs - decoded.writtenAtMs < LIVE_PATHS_STALE_MS) && homeServerMayRun(root, id)) {
+    if (home.state === "unreadable") return { ok: false, reason: `cannot read ${home.file}` };
+    if (!(nowMs - home.writtenAtMs < LIVE_PATHS_STALE_MS) && homeServerMayRun(root, id)) {
       return {
         ok: false,
         reason: `the folders account ${id} uses were last published too long ago`,
       };
     }
-    for (const entry of decoded.livePaths) {
-      livePaths.push({ paths: entry.paths, owner: `account ${id}: ${entry.owner}` });
-    }
+    livePaths.push(...home.livePaths);
   }
   return { ok: true, livePaths };
 }
@@ -230,3 +259,48 @@ export const otherHomeUses = (
         (!PROJECT_OWNER.test(owner) && pathInside(live, folder, foldCase)),
     ),
   );
+
+/**
+ * The other homes with a project at, inside or around one of `folderSpellings` (a nested
+ * repository and its umbrella share one checkout), and those whose file is missing or cannot
+ * be read. A stale file still counts: projects outlive the hourly publish. An account taken off
+ * the menu does not. Only homes are returned, never what else they keep.
+ */
+export function otherHomesUsingFolder(
+  baseDir: string,
+  folderSpellings: ReadonlyArray<string>,
+  foldCase: boolean,
+): { readonly using: ReadonlyArray<string>; readonly unknown: ReadonlyArray<string> } {
+  const { root } = accountsOnComputer(baseDir);
+  const using: string[] = [];
+  const unknown: string[] = [];
+  // An account taken off the menu keeps its file for the sweeps, but nobody works in it.
+  let removed: ReadonlySet<string> = new Set();
+  try {
+    const accounts = readAccountList(NodeFS.readFileSync(accountListPath(root), "utf8"));
+    removed = new Set(accounts.filter((account) => account.removed).map(({ id }) => id));
+  } catch {
+    // No readable list: every home counts.
+  }
+  for (const id of otherAccountHomes(baseDir)) {
+    if (removed.has(id)) continue;
+    const home = readHomeLivePaths(root, id);
+    if (home.state === "empty") continue;
+    if (home.state !== "ok") {
+      unknown.push(id);
+      continue;
+    }
+    const shares = home.livePaths.some(
+      ({ paths, owner }) =>
+        PROJECT_OWNER.test(owner) &&
+        paths.some((project) =>
+          folderSpellings.some(
+            (folder) =>
+              pathInside(folder, project, foldCase) || pathInside(project, folder, foldCase),
+          ),
+        ),
+    );
+    if (shares) using.push(id);
+  }
+  return { using, unknown };
+}
