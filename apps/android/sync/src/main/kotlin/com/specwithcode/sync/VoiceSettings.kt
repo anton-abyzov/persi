@@ -38,8 +38,9 @@ sealed interface VoiceStatusAnswer {
 class VoiceSettings(
     private val preferences: PhonePreferences,
     /**
-     * This phone can run GPT-Live. False on Android until GPT-Live is ported: a ready computer
-     * then never chooses it for an engine nobody chose, so turns stay built-in without a notice.
+     * This phone can run GPT-Live (it has the live audio parts). False on sample data and where
+     * the app has no live audio: a ready computer then never chooses it for an engine nobody
+     * chose, so turns stay built-in without a notice.
      */
     val liveSupported: Boolean = true,
 ) {
@@ -103,6 +104,11 @@ class VoiceSettings(
     fun apply(status: VoiceStatus) {
         this.status = status
         if (!engineChosen && liveSupported && status.gptLiveReady) engine = VoiceEngineChoice.GptLive
+    }
+
+    /** A live session said what this month's GPT-Live cost so far, as the Voice card shows it. */
+    fun spent(usedUsd: Double, capUsd: Double) {
+        status = status.copy(monthlySpentUsd = usedUsd, monthlyCapUsd = capUsd)
     }
 
     /** Takes one answer to a status read: a failed call reads as unavailable; offline keeps everything. */
