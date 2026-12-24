@@ -5,6 +5,8 @@ import { describe, it } from "vite-plus/test";
 import {
   CODEX_FULL_ACCESS_APPROVAL_POLICY,
   codexElicitationTurnWithoutTurnId,
+  codexFullAccessFieldlessElicitationResponse,
+  codexTurnUsesFullAccessPolicy,
 } from "./CodexMcpElicitation.ts";
 
 interface Turn {
@@ -70,9 +72,11 @@ describe("the turn an MCP prompt without a turn id belongs to", () => {
 });
 
 describe("Codex Full access approval policy", () => {
-  it("lets only MCP access prompts reach the app; Codex refuses every other category", () => {
-    // Codex reads `false` as "rejected instead of shown to the user", as with
-    // "never" (codex-rs protocol GranularApprovalConfig).
+  it("lets MCP access prompts reach the app; Codex rejects the other categories", () => {
+    // Codex reads `false` as "rejected instead of shown to the user"
+    // (codex-rs protocol GranularApprovalConfig). It still asks about a
+    // command it flags as dangerous, which "never" forbids: the adapter
+    // refuses those itself (see codexTurnUsesFullAccessPolicy).
     NodeAssert.deepStrictEqual(CODEX_FULL_ACCESS_APPROVAL_POLICY, {
       granular: {
         mcp_elicitations: true,
@@ -82,5 +86,66 @@ describe("Codex Full access approval policy", () => {
         skill_approval: false,
       },
     });
+  });
+});
+
+describe("the turns that run under Full access's granular policy", () => {
+  it("is a Full access turn without its own policy", () => {
+    NodeAssert.equal(codexTurnUsesFullAccessPolicy({ runtimeMode: "full-access" }), true);
+  });
+
+  it("is not an advisor's turn, which sends its own never", () => {
+    NodeAssert.equal(
+      codexTurnUsesFullAccessPolicy({ runtimeMode: "full-access", approvalPolicy: "never" }),
+      false,
+    );
+  });
+
+  it("is no turn in another mode", () => {
+    for (const runtimeMode of ["approval-required", "auto-accept-edits", "auto"] as const)
+      NodeAssert.equal(codexTurnUsesFullAccessPolicy({ runtimeMode }), false);
+  });
+});
+
+describe("a fieldless MCP prompt in a Full access turn", () => {
+  const form = (requestedSchema: unknown, meta?: unknown) =>
+    ({
+      threadId: "thread",
+      turnId: "turn",
+      serverName: "github",
+      mode: "form",
+      message: 'Allow the github MCP server to run tool "create_issue"?',
+      ...(meta === undefined ? {} : { _meta: meta }),
+      requestedSchema,
+    }) as unknown as Parameters<typeof codexFullAccessFieldlessElicitationResponse>[0];
+
+  it("is accepted with empty content, as Codex itself did under never", () => {
+    NodeAssert.deepStrictEqual(
+      codexFullAccessFieldlessElicitationResponse(
+        form({ type: "object", properties: {} }, { codex_approval_kind: "mcp_tool_call" }),
+      ),
+      { action: "accept", content: {} },
+    );
+  });
+
+  it("is never a form with a field, a required key, a schema it cannot read, or a link", () => {
+    for (const payload of [
+      form({ type: "object", properties: { allow: { type: "boolean" } } }),
+      form({ type: "object", properties: {}, required: ["allow"] }),
+      form(null),
+      form("object"),
+      form({ type: "object" }),
+      form([]),
+      {
+        threadId: "thread",
+        turnId: "turn",
+        serverName: "github",
+        mode: "url",
+        message: "Sign in",
+        url: "https://example.com",
+        elicitationId: "link",
+      } as unknown as Parameters<typeof codexFullAccessFieldlessElicitationResponse>[0],
+    ])
+      NodeAssert.equal(codexFullAccessFieldlessElicitationResponse(payload), undefined);
   });
 });

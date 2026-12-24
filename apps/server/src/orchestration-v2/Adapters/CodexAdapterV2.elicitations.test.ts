@@ -2,6 +2,8 @@
  * MCP access prompts (`mcpServer/elicitation/request`) in a Codex Full access
  * turn, replayed through the real adapter: who owns a prompt without a turn
  * id, what Codex gets when nobody can answer, and what goes on the wire.
+ * Also what Full access keeps from "never": the prompts Codex refused or
+ * answered itself under it get the same answer here, without the app.
  * The recorded `turn/start` frames carry `"never"`, as recordings made before
  * the granular Full access policy do, so they also pin that those replay.
  */
@@ -172,6 +174,7 @@ function preamble(nativeThreadId: string, nativeTurnId: string, prompt: string) 
 const transcript = (input: {
   readonly scenario: string;
   readonly before?: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>;
+  readonly method?: string;
   readonly request: Record<string, unknown>;
   readonly answer: Record<string, unknown>;
 }): CodexReplay.CodexAppServerReplayTranscript => {
@@ -185,7 +188,11 @@ const transcript = (input: {
     entries: [
       ...preamble(nativeThreadId, nativeTurnId, input.scenario),
       ...(input.before ?? []),
-      inbound({ id: 0, method: "mcpServer/elicitation/request", params: input.request }),
+      inbound({
+        id: 0,
+        method: input.method ?? "mcpServer/elicitation/request",
+        params: input.request,
+      }),
       { type: "expect_outbound", frame: { id: 0, result: input.answer } },
       inbound({
         method: "turn/completed",
@@ -195,7 +202,7 @@ const transcript = (input: {
   };
 };
 
-/** Runs the transcript's turn; a pending approval gets `decision`. */
+/** Runs the transcript's turn; a pending approval gets `decision`, and without one fails the run. */
 const runTurn = (
   replay: CodexReplay.CodexAppServerReplayTranscript,
   decision?: ProviderApprovalDecision,
@@ -320,7 +327,10 @@ const runTurn = (
       request = yield* Effect.raceFirst(Queue.take(pending), replayFailure);
       yield* runtime.respondToRuntimeRequest({ requestId: request.id, decision });
     }
-    yield* Effect.raceFirst(Deferred.await(terminal), replayFailure);
+    const unexpectedPrompt = Queue.take(pending).pipe(
+      Effect.flatMap((asked) => Effect.die(`The app was asked: ${asked.kind} prompt`)),
+    );
+    yield* Effect.raceAllFirst([Deferred.await(terminal), replayFailure, unexpectedPrompt]);
     return { request, statuses };
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer)));
 
@@ -465,6 +475,140 @@ describe("Codex access prompts in a Full access turn", () => {
         "acceptForSession",
       );
       assert.equal(result.request?.kind, "mcp-elicitation");
+      assert.deepEqual(result.statuses, ["completed"]);
+    }),
+  );
+});
+
+describe('Codex Full access keeps what "never" did', () => {
+  const nativeIds = (scenario: string) => ({
+    threadId: `${scenario}-thread`,
+    turnId: `${scenario}-turn`,
+  });
+  const refused = [
+    {
+      // Under "never" Codex forbids a command it flags as dangerous; under the
+      // granular policy it asks instead, and Full access would accept it.
+      scenario: "refuse-dangerous-command",
+      method: "item/commandExecution/requestApproval",
+      request: (scenario: string) => ({
+        ...nativeIds(scenario),
+        itemId: "native-command",
+        startedAtMs: 1782622441000,
+        command: "rm -rf /workspace/build",
+        cwd: "/workspace",
+        reason: "Clean the build folder",
+      }),
+      answer: { decision: "decline" },
+    },
+    {
+      scenario: "refuse-file-change",
+      method: "item/fileChange/requestApproval",
+      // The file change is under way, so the app would show it.
+      before: (scenario: string) => [
+        inbound({
+          method: "item/started",
+          params: {
+            ...nativeIds(scenario),
+            startedAtMs: 1782622441000,
+            item: {
+              type: "fileChange",
+              id: "native-file-change",
+              status: "inProgress",
+              changes: [
+                { path: "/etc/hosts", kind: { type: "add" }, diff: "+127.0.0.1 example.com\n" },
+              ],
+            },
+          },
+        }),
+      ],
+      request: (scenario: string) => ({
+        ...nativeIds(scenario),
+        itemId: "native-file-change",
+        startedAtMs: 1782622441000,
+        reason: "Write outside the workspace",
+        grantRoot: "/etc",
+      }),
+      answer: { decision: "decline" },
+    },
+    {
+      scenario: "refuse-permissions",
+      method: "item/permissions/requestApproval",
+      request: (scenario: string) => ({
+        ...nativeIds(scenario),
+        itemId: "native-permissions",
+        startedAtMs: 1782622441000,
+        cwd: "/workspace",
+        permissions: { fileSystem: { write: ["/etc/hosts"] }, network: { enabled: true } },
+        reason: "Edit the hosts file",
+      }),
+      answer: { permissions: {}, scope: "turn" },
+    },
+    {
+      scenario: "refuse-legacy-exec",
+      method: "execCommandApproval",
+      request: (scenario: string) => ({
+        conversationId: `${scenario}-thread`,
+        callId: "native-exec",
+        command: ["rm", "-rf", "/workspace/build"],
+        cwd: "/workspace",
+        parsedCmd: [],
+        reason: "Clean the build folder",
+      }),
+      answer: { decision: { denied: { rejection: "User declined the request." } } },
+    },
+    {
+      scenario: "refuse-legacy-patch",
+      method: "applyPatchApproval",
+      request: (scenario: string) => ({
+        conversationId: `${scenario}-thread`,
+        callId: "native-patch",
+        reason: "Write outside the workspace",
+        grantRoot: "/etc",
+        fileChanges: { "/etc/hosts": { type: "add", content: "127.0.0.1 example.com\n" } },
+      }),
+      answer: { decision: { denied: { rejection: "User declined the request." } } },
+    },
+  ] as const;
+
+  it.effect.each(refused)("refuses $method without asking the app", (testCase) =>
+    Effect.gen(function* () {
+      const result = yield* runTurn(
+        transcript({
+          scenario: testCase.scenario,
+          ...("before" in testCase ? { before: testCase.before(testCase.scenario) } : {}),
+          method: testCase.method,
+          request: testCase.request(testCase.scenario),
+          answer: testCase.answer,
+        }),
+      );
+      assert.deepEqual(result.statuses, ["completed"]);
+    }),
+  );
+
+  it.effect.each([
+    {
+      // Codex's own approval before a third-party MCP tool runs.
+      scenario: "fieldless-tool-call",
+      meta: { codex_approval_kind: "mcp_tool_call", persist: ["session", "always"] },
+    },
+    { scenario: "fieldless-confirmation", meta: undefined },
+  ])("accepts a fieldless prompt ($scenario) as Codex did under never", ({ scenario, meta }) =>
+    Effect.gen(function* () {
+      const result = yield* runTurn(
+        transcript({
+          scenario,
+          request: {
+            ...nativeIds(scenario),
+            serverName: "github",
+            mode: "form",
+            message: 'Allow the github MCP server to run tool "create_issue"?',
+            ...(meta === undefined ? {} : { _meta: meta }),
+            requestedSchema: { type: "object", properties: {} },
+          },
+          answer: { action: "accept", content: {} },
+        }),
+      );
       assert.deepEqual(result.statuses, ["completed"]);
     }),
   );
