@@ -135,7 +135,8 @@ fun TranscriptRowView(
             is Kind.Plan -> PlanCard(kind.steps)
             is Kind.ProposedPlan -> Card {
                 CardTitle("Provider proposed plan")
-                MarkdownText(kind.markdown, collapsible = kind.markdown.length > COLLAPSE_THRESHOLD, links = actions.links(kind.markdown))
+                // The iPhone folds a proposed plan lower than a reply: 320 points.
+                MarkdownText(kind.markdown, collapsible = kind.markdown.length > COLLAPSE_THRESHOLD, collapsedHeight = 320.dp, links = actions.links(kind.markdown))
             }
             is Kind.Approval -> ApprovalCard(kind, kind.requestId in busyRequests) { actions.onDecision(kind.requestId, it) }
             is Kind.Question -> QuestionCard(kind)
