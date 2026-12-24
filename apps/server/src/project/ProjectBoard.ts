@@ -68,6 +68,7 @@ import {
   copyMetaOf,
   copyRoot,
   inBatches,
+  lookAgain,
   openBoardCopies,
   prepareRemoteCopies,
   readCopyMeta,
@@ -554,6 +555,54 @@ const newestFirst = (left: ProjectBoardCard, right: ProjectBoardCard) =>
   (right.updatedAt ?? "").localeCompare(left.updatedAt ?? "") ||
   compareNumbered(right.incrementId, left.incrementId);
 
+/** Every increment's chosen copy, before any card is built. */
+interface BoardPass {
+  readonly copies: BoardCopies;
+  readonly ids: ReadonlyArray<string>;
+  readonly chosen: ReadonlyArray<IncrementCopy | null>;
+}
+
+/**
+ * The pass running now for each planning root and copy cache. The Board, its
+ * refreshes, a second window and the auto-start sweep ask for the same
+ * project at the same time, and a reader that went away does not stop its
+ * file reads, so readers join the running pass. Nothing is kept once it ends.
+ */
+const boardPasses = new Map<string, Map<string, Promise<BoardPass>>>();
+
+async function readBoardPass(root: string, options: BoardCopyOptions): Promise<BoardPass> {
+  const copies = await openBoardCopies(root, { ...options, reuseQuiet: true });
+  const projectIds = [...copies.projectIds];
+  const projectMetas = new Map<string, CopyMeta>();
+  const realRoot = (await NodeFSP.realpath(root).catch(() => null)) ?? undefined;
+  (
+    await inBatches(projectIds, (id) =>
+      readCopyMeta(root, NodePath.join(root, INCREMENTS_DIR, id), realRoot),
+    )
+  ).forEach((meta, index) => projectMetas.set(projectIds[index]!, meta));
+  const ids = copyIds(copies);
+  const chosen = await inBatches(ids, (id) => chooseCopy(copies, id, projectMetas.get(id)));
+  return { copies, ids, chosen };
+}
+
+function sharedBoardPass(root: string, options: BoardCopyOptions): Promise<BoardPass> {
+  // A replaced Git answers for its own caller only.
+  if (options.git !== undefined) return readBoardPass(root, options);
+  // One folder, whichever way its path is spelled.
+  const folder = canonicalRootPath(root);
+  const running = boardPasses.get(folder) ?? new Map<string, Promise<BoardPass>>();
+  const key = options.cacheDir ?? "";
+  const joined = running.get(key);
+  if (joined !== undefined) return joined;
+  const pass = readBoardPass(root, options).finally(() => {
+    if (running.get(key) === pass) running.delete(key);
+    if (running.size === 0 && boardPasses.get(folder) === running) boardPasses.delete(folder);
+  });
+  running.set(key, pass);
+  boardPasses.set(folder, running);
+  return pass;
+}
+
 export async function readProjectBoard(
   workspaceRoot: string,
   input: {
@@ -563,15 +612,10 @@ export async function readProjectBoard(
     readonly queuedReasons?: ReadonlyMap<string, string>;
   } & BoardCopyOptions,
 ): Promise<Omit<ProjectBoardResult, "projectId">> {
-  const copies = await boardCopiesFor(workspaceRoot, input);
-  const root = copies.root;
-  const projectIds = [...copies.projectIds];
-  const projectMetas = new Map<string, CopyMeta>();
-  (
-    await inBatches(projectIds, (id) => readCopyMeta(root, NodePath.join(root, INCREMENTS_DIR, id)))
-  ).forEach((meta, index) => projectMetas.set(projectIds[index]!, meta));
-  const ids = copyIds(copies);
-  const chosen = await inBatches(ids, (id) => chooseCopy(copies, id, projectMetas.get(id)));
+  const { copies, ids, chosen } = await sharedBoardPass(
+    await incrementRootFor(workspaceRoot, null),
+    { cacheDir: input.cacheDir, git: input.git },
+  );
   const words = (input.query ?? "").toLowerCase().split(/\s+/u).filter(Boolean);
   const open: Array<{ id: string; copy: IncrementCopy }> = [];
   const closed: Array<{ id: string; copy: IncrementCopy }> = [];
@@ -937,6 +981,11 @@ export async function moveProjectBoardCard(
 
     const runCli = input.runSpecweaveCli ?? defaultRunSpecweaveCli;
     const cliResult = await runCli(cliArgs, root);
+    // A command that failed or timed out may have written the files first.
+    detailCache.delete(folder);
+    lookAgain(input.incrementId);
+    // A pass that began before the move must not answer a read that starts after it.
+    boardPasses.delete(canonicalRootPath(copies.root));
     if (cliResult.exitCode !== 0) {
       return {
         ok: false,
@@ -945,7 +994,6 @@ export async function moveProjectBoardCard(
       };
     }
 
-    detailCache.delete(folder);
     const updatedRawMeta = await readBounded(root, metaPath, METADATA_BYTES);
     let nextStatus = currentStatus;
     if (updatedRawMeta !== null) {

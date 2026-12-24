@@ -16,7 +16,9 @@ import * as NodeFSP from "node:fs/promises";
 import { reviewRepoKey } from "@specweave-studio/shared/reviewPolicy";
 
 import { nodePath as NodePath } from "../nodePath.ts";
+import { checkedOutCommit } from "../project/IncrementCopies.ts";
 import { repositoryInspectionEnv } from "../project/ProjectRepositoryInspection.ts";
+import { checkoutCommonDir } from "../project/registeredCheckout.ts";
 import {
   type IncrementReviewRounds,
   readIncrementRepos,
@@ -123,6 +125,21 @@ const reviewedHead = (
   highFinding: record.highFinding,
 });
 
+/**
+ * The commit checked out in `dir` (links resolved), or null when `dir` is not
+ * the top of its own checkout. Read from Git's files, since the Board asks for
+ * every card about to close on every read; Git answers where the files do not
+ * (a submodule, reftable).
+ */
+async function checkoutTip(dir: string): Promise<string | null> {
+  const common = await checkoutCommonDir(dir);
+  const filed = common === null ? null : await checkedOutCommit(dir, common);
+  if (filed !== null) return filed;
+  const head = await runGit(dir, ["rev-parse", "--show-toplevel", "HEAD"]);
+  const [top, tip] = head.stdout.split("\n");
+  return head.code === 0 && top && tip && (await realpath(top)) === dir ? tip : null;
+}
+
 /** Board reads need only HEAD, never history or a diff. Only inspect task
  * repositories within the checkout, never paths supplied by report headers. */
 export async function boardReviewHeads(
@@ -140,9 +157,8 @@ export async function boardReviewHeads(
   for (const repo of repos.length ? repos : ["."]) {
     const dir = await realpath(NodePath.resolve(root, repo));
     if (!dir || (dir !== base && !dir.startsWith(base + NodePath.sep))) return null;
-    const head = await runGit(dir, ["rev-parse", "--show-toplevel", "HEAD"]);
-    const [top, tip] = head.stdout.split("\n");
-    if (head.code !== 0 || !top || !tip || (await realpath(top)) !== dir) return null;
+    const tip = await checkoutTip(dir);
+    if (tip === null) return null;
     result.push(
       records
         .filter(

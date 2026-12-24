@@ -116,10 +116,12 @@ export async function readBounded(
   root: string,
   file: string,
   maximum: number,
+  /** `root` with its links resolved, when the caller already has it. */
+  realRoot?: string,
 ): Promise<string | null> {
   try {
     const real = await NodeFSP.realpath(file);
-    if (!inside(await NodeFSP.realpath(root), real)) return null;
+    if (!inside(realRoot ?? (await NodeFSP.realpath(root)), real)) return null;
     const stat = await NodeFSP.stat(real);
     if (!stat.isFile() || stat.size > maximum) return null;
     return new TextDecoder("utf-8", { fatal: true }).decode(await NodeFSP.readFile(real));

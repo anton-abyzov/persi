@@ -217,6 +217,7 @@ export function useBoardThreads() {
   return { byIncrement: LIVE_MAP, multiMachine: false, answered: true, cut: false, loaders: null };
 }
 export const BOARD_THREAD_PAGES = 8;
+export function boardThreadStatusLabel(entry) { return entry.status; }
 export function boardThreadPages() { return { pages: [], total: 0 }; }
 export function BoardMachineMark({ machine }) {
   return React.createElement("span", { className: "sws-board-machine-mark" }, machine?.label ?? "M5");
