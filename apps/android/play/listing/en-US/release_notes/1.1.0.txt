@@ -6,4 +6,4 @@ Persi 1.1 for Android.
 - Search threads by meaning.
 - Drafts stay where you typed them.
 - Concise activity in each thread.
-- The on-screen keyboard opens only when you ask to type; with nothing to send, the mic is the main button.
+- The keyboard opens on a tap to type or New chat in an empty chat on a phone. With nothing to send, the mic replaces Send, or Stop during a reply.
