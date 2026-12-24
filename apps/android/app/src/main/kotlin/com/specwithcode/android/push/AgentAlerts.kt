@@ -139,10 +139,11 @@ object AgentAlerts {
      * Gives the posted alerts and their summary the numbers launchers read for the badge
      * ([AlertShade.badge]). Only a notification whose number changes is posted again, silently.
      */
-    private fun renumber(context: Context) {
+    private fun renumber(context: Context, posted: AlertShade.Entry? = null) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val active = runCatching { manager.activeNotifications }.getOrNull() ?: return
-        val entries = entries(context)
+        val shown = entries(context)
+        val entries = posted?.let { AlertShade.withPosted(shown, it) } ?: shown
         val badge = AlertShade.badge(savedBadge(context), entries)
         val compat = NotificationManagerCompat.from(context)
         for (posted in active) {
@@ -170,7 +171,7 @@ object AgentAlerts {
                 id = it.id,
                 channelId = it.notification.channelId,
                 isGroupSummary = (it.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0,
-                postedAtMillis = it.postTime,
+                postedAtMillis = AlertShade.deliveredAt(it.notification.`when`, it.postTime),
             )
         }
     }
@@ -224,8 +225,8 @@ object AgentAlerts {
             .setAutoCancel(true)
             .build()
         // The newest alert and the summary carry the badge; the others are renumbered after.
-        val others = entries(context).filter { !(it.tag == tag && it.id == ALERT_ID) }
-        val badge = AlertShade.badge(savedBadge(context), others + AlertShade.Entry(tag, ALERT_ID, CHANNEL_ID, false, Long.MAX_VALUE))
+        val posted = AlertShade.Entry(tag, ALERT_ID, CHANNEL_ID, false, Long.MAX_VALUE)
+        val badge = AlertShade.badge(savedBadge(context), AlertShade.withPosted(entries(context), posted))
         notification.number = badge.alerts[AlertShade.key(tag, ALERT_ID)] ?: 1
         summary.number = badge.summary
         val manager = NotificationManagerCompat.from(context)
@@ -237,6 +238,7 @@ object AgentAlerts {
             // Permission withdrawn between the check and the post.
             return
         }
-        renumber(context)
+        // Numbered with the new alert as the newest, whether or not the shade shows it yet.
+        renumber(context, posted)
     }
 }

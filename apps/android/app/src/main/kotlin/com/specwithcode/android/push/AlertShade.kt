@@ -11,6 +11,22 @@ object AlertShade {
     /** One posted notification as the shade reports it ([android.service.notification.StatusBarNotification]). */
     data class Entry(val tag: String?, val id: Int, val channelId: String?, val isGroupSummary: Boolean, val postedAtMillis: Long)
 
+    /**
+     * When an alert was delivered: its `when`, set as it was built and kept when it is posted again
+     * to change its number. Android gives a post that replaces one a new post time, so that would
+     * make a renumbered alert look just delivered: unsettled, and the newest. Falls back to
+     * [postTimeMillis] for a notification without `when`.
+     */
+    fun deliveredAt(whenMillis: Long, postTimeMillis: Long): Long = if (whenMillis > 0) whenMillis else postTimeMillis
+
+    /**
+     * The shade as it is once [posted] shows. Android posts asynchronously, so a read right after
+     * `notify` may miss it; numbering the others from that read would leave the old newest alert
+     * carrying the whole count beside the new one, and launchers that add the numbers over-count.
+     */
+    fun withPosted(entries: List<Entry>, posted: Entry): List<Entry> =
+        entries.filter { key(it.tag, it.id) != key(posted.tag, posted.id) } + posted
+
     /** A notification is cancelled by its tag and id together. Tags may hold slashes, ids do not. */
     fun key(tag: String?, id: Int): String = "$id/${tag.orEmpty()}"
 
