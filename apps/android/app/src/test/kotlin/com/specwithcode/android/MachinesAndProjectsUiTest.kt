@@ -153,13 +153,15 @@ class MachinesAndProjectsUiTest {
     @Test fun machineNoticeFollowsTheIphoneOrder() {
         val base = MachineSummary("m", "Office Mac", MachineStatus.Connected, tokenDaysLeft = 30)
         assertNull(base.notice())
-        assertEquals("Paused on this phone", base.copy(isDisconnected = true, status = MachineStatus.Offline).notice()?.title)
-        assertEquals("Office Mac is offline", base.copy(status = MachineStatus.Offline).notice()?.title)
+        assertEquals("Disconnected on this phone", base.copy(isDisconnected = true, status = MachineStatus.Offline).notice()?.title)
+        assertEquals("Office Mac is unavailable", base.copy(status = MachineStatus.Offline).notice()?.title)
+        // Inside the connecting grace, offline only means "no socket yet": no recovery notice.
+        assertNull(base.copy(status = MachineStatus.Offline, isSettling = true).notice())
         val expiring = base.copy(tokenDaysLeft = 2).notice()!!
         assertEquals("Pair again soon", expiring.title)
         assertTrue(expiring.pairAgain)
-        assertEquals("Pair again", base.copy(status = MachineStatus.NeedsRepair).notice()?.title)
-        assertEquals("Turned off by team rules", base.copy(teamRulesRefusal = "Phones are off.").notice()?.title)
+        assertEquals("Connection needs attention", base.copy(status = MachineStatus.NeedsRepair).notice()?.title)
+        assertEquals("Turned off by team rules", base.copy(status = MachineStatus.Offline, teamRulesRefusal = "Phones are off.").notice()?.title)
         assertEquals("in 2 days", expiryText(2))
         assertEquals("today", expiryText(0))
         assertEquals("Unknown", expiryText(null))

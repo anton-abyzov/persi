@@ -1,6 +1,18 @@
 package com.specwithcode.android.ui.machines
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
+import com.specwithcode.android.ui.components.dotColor
+import com.specwithcode.android.ui.theme.WeaveRadius
+import com.specwithcode.sync.recoveryMessage
+import com.specwithcode.sync.recoveryTitle
+import com.specwithcode.sync.showsRecovery
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,11 +22,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -43,7 +57,6 @@ import com.specwithcode.android.ui.components.GroupedCard
 import com.specwithcode.android.ui.components.RowDivider
 import com.specwithcode.android.ui.components.StatusDot
 import com.specwithcode.android.ui.components.Tone
-import com.specwithcode.android.ui.components.tone
 import com.specwithcode.android.ui.settings.TeamRulesCard
 import com.specwithcode.android.ui.theme.Weave
 import com.specwithcode.android.ui.theme.WeaveSpacing
@@ -67,7 +80,8 @@ internal fun expiryText(days: Int?): String = when {
 internal data class MachineNotice(val title: String?, val message: String, val tone: Tone, val pairAgain: Boolean = false)
 
 internal fun MachineSummary.notice(): MachineNotice? = when {
-    isDisconnected -> MachineNotice("Paused on this phone", "This phone keeps its pairing and drafts. Reconnect to use $displayName again.", Tone.Neutral)
+    // Paused, or not online once the connecting grace is over: what to do about it.
+    showsRecovery -> MachineNotice(recoveryTitle, recoveryMessage, Tone.Neutral)
     needsSignIn -> MachineNotice("Sign in again", "You signed out, so this phone can't reach $displayName. Sign in again in Settings.", Tone.Fail)
     status == MachineStatus.NeedsRepair && !hasDirectPairing && viaConnect -> MachineNotice(
         "Can't reach $displayName",
@@ -76,25 +90,25 @@ internal fun MachineSummary.notice(): MachineNotice? = when {
     )
     status == MachineStatus.NeedsRepair -> MachineNotice(
         "Pair again",
-        reapprovalNotice ?: "The pairing for $label has expired. Pair again to keep using it from this phone.",
+        reapprovalNotice ?: "The pairing for $displayName has expired. Pair again to keep using it from this phone.",
         Tone.Fail,
         pairAgain = true,
     )
-    status == MachineStatus.Unsupported -> MachineNotice("Update needed", "Update Persi on $label to use it from this phone.", Tone.Warn)
-    teamRulesRefusal != null -> MachineNotice("Turned off by team rules", teamRulesRefusal!!, Tone.Warn)
-    status == MachineStatus.Offline -> MachineNotice(
-        "$displayName is offline",
-        lastErrorMessage ?: "Its threads stay listed with their last known state. Open Persi on it, or check that it is awake and online.",
-        Tone.Neutral,
-    )
+    status == MachineStatus.Unsupported -> MachineNotice("Update needed", "Update Persi on $displayName to use it from this phone.", Tone.Warn)
     hasDirectPairing && tokenDaysLeft != null && tokenDaysLeft!! < EXPIRY_WARNING_DAYS -> MachineNotice(
         "Pair again soon",
-        "The pairing for $label expires ${expiryText(tokenDaysLeft)}. Pair again to keep using it from this phone.",
+        "The pairing for $displayName expires ${expiryText(tokenDaysLeft)}. Pair again to keep using it from this phone.",
         Tone.Warn,
         pairAgain = true,
     )
-    isStale -> MachineNotice(null, "Catching up with $label. Its projects and threads may be a little behind for a moment.", Tone.Neutral)
+    isStale -> MachineNotice(null, "Catching up with $displayName. Its projects and threads may be a little behind for a moment.", Tone.Neutral)
     else -> null
+}
+
+/** A server icon for Linux and Windows machines, else a laptop. */
+internal fun MachineSummary.usesServerIcon(): Boolean {
+    val platform = platform?.lowercase().orEmpty()
+    return "linux" in platform || "windows" in platform
 }
 
 /** One machine: status, address, versions, pairing expiry, team rules and actions. */
@@ -103,12 +117,17 @@ internal fun MachineSummary.notice(): MachineNotice? = when {
 fun MachineDetailScreen(
     machine: MachineSummary?,
     engine: AppEngine,
-    signedIn: Boolean,
     onBack: () -> Unit,
     onPair: (String) -> Unit,
     onMachines: () -> Unit,
     onAccount: () -> Unit,
-    /** Shown after the actions, e.g. "Allow a device". */
+    /** The Persi row's subtitle; null hides the row (no Persi in this build, or sample data). */
+    connectSubtitle: String? = null,
+    /** Opened from Device requests: "Allow a device" leads the page. */
+    approvalFirst: Boolean = false,
+    /** "Allow a device": above Details, or above everything with [approvalFirst]. */
+    allowCard: @Composable (MachineSummary) -> Unit = {},
+    /** Shown after Team rules, e.g. the machine's devices. */
     extra: @Composable (MachineSummary) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
@@ -145,18 +164,12 @@ fun MachineDetailScreen(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(WeaveSpacing.gutter).testTag("machine.detail"),
             verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s6),
         ) {
+            if (approvalFirst) allowCard(machine)
             Hero(machine)
             error?.let { Banner(it, Tone.Fail, actionLabel = "Dismiss", onAction = { error = null }) }
-            machine.notice()?.let { notice ->
-                Banner(
-                    notice.message, notice.tone, Modifier.testTag("machine.notice"), title = notice.title,
-                    actionLabel = if (notice.pairAgain) "Pair again" else null,
-                    onAction = if (notice.pairAgain) ({ onPair(machine.id) }) else null,
-                )
-            }
             GroupedCard {
-                if (signedIn) {
-                    DetailRow("Persi", icon = Icons.Filled.Person, showsChevron = true, tag = "machine.connect", onClick = onAccount)
+                if (connectSubtitle != null) {
+                    DetailRow("Persi", subtitle = connectSubtitle, icon = Icons.Filled.AccountCircle, showsChevron = true, tag = "machine.connect", onClick = onAccount)
                     RowDivider()
                 }
                 if (machine.isDisconnected) {
@@ -165,23 +178,30 @@ fun MachineDetailScreen(
                     DetailRow("Reconnect", icon = Icons.Filled.Refresh, tag = "machine.reconnect") { engine.reconnect(machine.id) }
                     RowDivider()
                     DetailRow(
-                        "Disconnect", subtitle = "Pause on this phone. Keep pairing and drafts.", icon = Icons.Filled.Close,
+                        "Disconnect", subtitle = "Pause on this phone. Keep pairing and drafts.", icon = Icons.Filled.PauseCircle,
                         enabled = !changing, tag = "machine.disconnect",
                     ) { setEnabled(false) }
                 }
                 RowDivider()
                 DetailRow(
                     if (machine.hasDirectPairing) "Pair again" else "Pair with a link or QR code",
-                    subtitle = "Fallback over local Wi-Fi or Tailscale", icon = Icons.Filled.Share, showsChevron = true, tag = "machine.pairAgain",
+                    subtitle = "Fallback over local Wi-Fi or Tailscale", icon = Icons.Filled.QrCode, showsChevron = true, tag = "machine.pairAgain",
                 ) { onPair(machine.id) }
                 RowDivider()
-                DetailRow("Choose another machine", showsChevron = true, tag = "machine.choose", onClick = onMachines)
+                DetailRow("Choose another machine", icon = Icons.Filled.Laptop, showsChevron = true, tag = "machine.choose", onClick = onMachines)
             }
-            extra(machine)
+            machine.notice()?.let { notice ->
+                Banner(
+                    notice.message, notice.tone, Modifier.testTag("machine.notice"), title = notice.title,
+                    actionLabel = if (notice.pairAgain) "Pair again" else null,
+                    onAction = if (notice.pairAgain) ({ onPair(machine.id) }) else null,
+                )
+            }
+            if (!approvalFirst) allowCard(machine)
             GroupedCard(title = "Details") {
                 DetailRow("Status", trailing = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
-                        StatusDot(if (machine.isDisconnected) Tone.Neutral else machine.status.tone())
+                        StatusDot(machine.displayTone())
                         Text(machine.statusText(), style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted)
                     }
                 })
@@ -198,6 +218,7 @@ fun MachineDetailScreen(
                 }
             }
             TeamRulesCard(machine.teamRules)
+            extra(machine)
             if (!machine.viaConnect) {
                 GroupedCard {
                     DetailRow("Remove machine", icon = Icons.Filled.Delete, destructive = true, tag = "machine.remove") { confirmRemove = true }
@@ -223,13 +244,26 @@ fun MachineDetailScreen(
 @Composable
 private fun Hero(machine: MachineSummary) {
     Row(
-        Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        Modifier.fillMaxWidth().padding(top = WeaveSpacing.s4).semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s4),
     ) {
-        StatusDot(if (machine.isDisconnected) Tone.Neutral else machine.status.tone(), size = WeaveSpacing.s4)
-        Column(verticalArrangement = Arrangement.spacedBy(WeaveSpacing.s1)) {
-            Text(machine.displayName, style = MaterialTheme.typography.headlineSmall, color = Weave.colors.ink)
+        Box(
+            Modifier.size(64.dp).clip(RoundedCornerShape(WeaveRadius.lg)).background(Weave.colors.panel).clearAndSetSemantics {},
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (machine.usesServerIcon()) Icons.Filled.Dns else Icons.Filled.Laptop,
+                contentDescription = null,
+                tint = machine.displayTone().dotColor(),
+                modifier = Modifier.size(30.dp),
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(WeaveSpacing.s2)) {
+                MachineSwatch(machine.color)
+                Text(machine.displayName, style = MaterialTheme.typography.headlineSmall, color = Weave.colors.ink)
+            }
             if (machine.displayName != machine.label) Text(machine.label, style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted)
             Text(machine.statusText(), style = MaterialTheme.typography.bodyMedium, color = Weave.colors.muted)
         }
