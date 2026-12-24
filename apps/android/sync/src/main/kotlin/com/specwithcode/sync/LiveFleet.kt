@@ -95,6 +95,7 @@ internal fun LiveEngine.adoptSettings(entry: LiveEngine.MachineEntry, settings: 
         MachineNickname.keepingColors(current?.machineNicknames ?: entry.cachedNicknames ?: emptyMap(), settings.machineNicknames)
     }
     entry.settingsLive = true
+    entry.settingsGeneration += 1
     return if (nicknames == settings.machineNicknames) settings else settings.copy(machineNicknames = nicknames)
 }
 

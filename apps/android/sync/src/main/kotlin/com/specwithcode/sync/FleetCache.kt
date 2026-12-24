@@ -22,7 +22,7 @@ import java.util.logging.Level
  * a temporary file and moved into place. Thread-safe; calls do file I/O, so keep them off the
  * main thread.
  */
-class FleetCache(val directory: File) {
+open class FleetCache(val directory: File) {
     data class Cached(
         val snapshot: ShellSnapshot?,
         val lastSeenAt: Instant?,
@@ -76,7 +76,7 @@ class FleetCache(val directory: File) {
 
     // Dismissed machines
 
-    fun dismissed(): Set<String> = synchronized(lock) { load().dismissed }
+    open fun dismissed(): Set<String> = synchronized(lock) { load().dismissed }
 
     /** Forgets everything about a machine the person removed, and keeps it from coming back. */
     fun dismiss(environmentId: String) = synchronized(lock) {

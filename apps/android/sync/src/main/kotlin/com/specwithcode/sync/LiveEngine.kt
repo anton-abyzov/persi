@@ -179,6 +179,9 @@ class LiveEngine(
         /** [settings] came over the current socket. */
         var settingsLive = false
 
+        /** Bumped each time settings are adopted, so a call answered with older ones is dropped. */
+        var settingsGeneration = 0
+
         /**
          * Until then the machine, not connected yet, reads "Connecting" while its first attempt
          * runs. Cleared once it connects or an attempt fails. By [LiveTiming.now].
@@ -241,6 +244,28 @@ class LiveEngine(
         }
 
         fun project(id: String): ProjectShell? = snapshot?.projects?.firstOrNull { it.id == id }
+
+        /** Project settings a save confirmed, by project, kept until the shell's own revision catches up. */
+        val confirmedSettings = mutableMapOf<String, com.specwithcode.wire.ProjectWorkspaceSettings>()
+
+        /**
+         * Keeps an acknowledged edit visible through unrelated shell updates, as on iPhone. The
+         * stream takes over once its revision catches up or the project is gone.
+         */
+        fun reconcileConfirmedSettings() {
+            val current = snapshot ?: return
+            if (confirmedSettings.isEmpty()) return
+            var projects = current.projects
+            for ((id, settings) in confirmedSettings.toMap()) {
+                val index = projects.indexOfFirst { it.id == id && it.deletedAt == null }
+                if (index < 0 || (projects[index].workspaceSettings?.revision ?: -1) >= settings.revision) {
+                    confirmedSettings.remove(id)
+                    continue
+                }
+                projects = projects.toMutableList().also { it[index] = it[index].copy(workspaceSettings = settings) }
+            }
+            if (projects !== current.projects) snapshot = current.copy(projects = projects)
+        }
         fun thread(id: String): ThreadShell? = snapshot?.threads?.firstOrNull { it.id == id }
 
         fun startWatching() {
@@ -313,7 +338,15 @@ class LiveEngine(
                 syncLog.log(Level.WARNING, "Could not read paired machines: ${it.message}")
                 emptyList()
             }
-            for (record in records) addMachine(record)
+            // Names and colours saved on the phone are read before any machine connects: its first
+            // answer builds on them, as on iPhone. Nothing suspends between adding and seeding.
+            val savedNicknames = fleetCache?.let { cache ->
+                runCatching { withContext(Dispatchers.IO) { records.associate { it.environmentId to cache.cached(it.environmentId).nicknames } } }.getOrNull()
+            } ?: emptyMap()
+            for (record in records) {
+                addMachine(record)
+                machines[record.environmentId]?.let { entry -> if (entry.cachedNicknames == null) entry.cachedNicknames = savedNicknames[record.environmentId] }
+            }
             // However long a machine takes, the list stops saying it is loading after this.
             launch {
                 delay(timing.loadingTimeoutMillis)
@@ -596,10 +629,11 @@ class LiveEngine(
             defaultModelSelection = if (settings.defaultModel == null) null else Nullable.of(model),
         )
         if (patch.isEmpty) return
+        val generation = withContext(engineDispatcher) { entry.settingsGeneration }
         val updated = sessions.withRetry(machineId) { socket ->
             socket.call(RpcMethod.ServerUpdateSettings, UpdateServerSettingsInput(patch), UpdateServerSettingsInput.serializer(), ServerSettings.serializer())
         }
-        withContext(engineDispatcher) { settingsChanged(entry, updated) }
+        withContext(engineDispatcher) { settingsChanged(entry, updated, generation) }
     }
 
     override suspend fun setReplyStyle(style: ReplyStyle, project: ProjectRef) {
@@ -612,19 +646,23 @@ class LiveEngine(
                 project.projectId to ProjectSettingsOverrideChange(set = ProjectSettingsOverrides(responseStyle = style.rawValue)),
             ),
         )
+        val generation = withContext(engineDispatcher) { entry.settingsGeneration }
         val updated = sessions.withRetry(project.environmentId) { socket ->
             socket.call(RpcMethod.ServerUpdateSettings, UpdateServerSettingsInput(patch), UpdateServerSettingsInput.serializer(), ServerSettings.serializer())
         }
-        withContext(engineDispatcher) { settingsChanged(entry, updated) }
+        withContext(engineDispatcher) { settingsChanged(entry, updated, generation) }
     }
 
     /**
      * Settings a call answered with, taken as the settings stream's are: names and colours keep
      * their newest, the phone's copy is saved, and a machine removed meanwhile is left alone.
+     * [generation] is [MachineEntry.settingsGeneration] when the call went out: settings adopted
+     * since (the stream, a new socket's config) are newer, so the answer is dropped. Before any
+     * config the answer is dropped too; the config, read after it, carries settings as new.
      * Runs on the engine lane.
      */
-    internal fun settingsChanged(entry: MachineEntry, settings: ServerSettings) {
-        if (machines[entry.environmentId] !== entry) return
+    internal fun settingsChanged(entry: MachineEntry, settings: ServerSettings, generation: Int) {
+        if (machines[entry.environmentId] !== entry || entry.settingsGeneration != generation) return
         entry.config = entry.config?.copy(settings = adoptSettings(entry, settings))
         rememberAide(entry)
         publish()
@@ -778,6 +816,7 @@ class LiveEngine(
                     // This chunk finished the subscription's catch-up: the list is now current.
                     if (!wasSynchronized && update.isSynchronized) entry.caughtUpAt = Instant.now()
                     entry.snapshot = update.snapshot
+                    entry.reconcileConfirmedSettings()
                     if (update.snapshot != null) entry.cachedSnapshot = null
                     if (update.isSynchronized) {
                         entry.answered = true
@@ -851,6 +890,7 @@ class LiveEngine(
             val snapshot = http.shellSnapshot(auth, route.httpBase)
             entry.shell.seed(snapshot)?.let { update ->
                 entry.snapshot = update.snapshot
+                entry.reconcileConfirmedSettings()
                 entry.cachedSnapshot = null
                 entry.answered = true
                 publish()
