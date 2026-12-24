@@ -553,6 +553,7 @@ dependencies = [
  "ed25519-compact",
  "evdev",
  "jpeg-encoder",
+ "libc",
  "libloading",
  "rustix",
  "serde",

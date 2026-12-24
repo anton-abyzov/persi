@@ -2,7 +2,7 @@
 //!
 //! The password never becomes a string or a JSON value here. The line is matched on its raw bytes
 //! and decoded into one fixed buffer that is wiped when it is dropped.
-use std::time::{Duration, Instant};
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
 pub const RECORD_BYTES: usize = 256;
@@ -155,19 +155,33 @@ impl Checked {
 }
 
 const FAILURES: u32 = 3;
-const PAUSE: Duration = Duration::from_secs(15 * 60);
+const PAUSE: u64 = 15 * 60;
 
-/// The broker's own limit: three wrong passwords, then nothing is checked for 15 minutes.
-#[derive(Debug, Default)]
+/// The broker's own limit: three wrong passwords, then nothing is checked for 15 minutes. Times are
+/// seconds since the machine started. It is kept in a file of root's, because the rules can make
+/// the broker start again by going away.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Attempts {
     failures: u32,
-    paused_at: Option<Instant>,
+    paused_at: Option<u64>,
 }
 
 impl Attempts {
-    pub fn allowed(&mut self, now: Instant) -> bool {
+    /// Reads the kept count. One that cannot be read counts as a pause that starts now.
+    pub fn read(text: Option<&str>, now: u64) -> Self {
+        let Some(text) = text else {
+            return Self::default();
+        };
+        serde_json::from_str(text).unwrap_or(Self {
+            failures: FAILURES,
+            paused_at: Some(now),
+        })
+    }
+
+    pub fn allowed(&mut self, now: u64) -> bool {
         match self.paused_at {
-            Some(at) if now.duration_since(at) < PAUSE => false,
+            Some(at) if now < at.saturating_add(PAUSE) => false,
             Some(_) => {
                 *self = Self::default();
                 true
@@ -176,7 +190,7 @@ impl Attempts {
         }
     }
 
-    pub fn record(&mut self, checked: Checked, now: Instant) {
+    pub fn record(&mut self, checked: Checked, now: u64) {
         match checked {
             Checked::Right => *self = Self::default(),
             Checked::Wrong => {
@@ -284,7 +298,7 @@ mod tests {
 
     #[test]
     fn unlock_pauses_for_15_minutes_after_three_failures() {
-        let start = Instant::now();
+        let start = 1000;
         let mut attempts = Attempts::default();
         for _ in 0..2 {
             attempts.record(Checked::Wrong, start);
@@ -292,12 +306,27 @@ mod tests {
         attempts.record(Checked::Unavailable, start);
         assert!(attempts.allowed(start));
         attempts.record(Checked::Wrong, start);
-        assert!(!attempts.allowed(start + PAUSE - Duration::from_secs(1)));
+        assert!(!attempts.allowed(start + PAUSE - 1));
         assert!(attempts.allowed(start + PAUSE));
         attempts.record(Checked::Wrong, start + PAUSE);
         attempts.record(Checked::Right, start + PAUSE);
         attempts.record(Checked::Wrong, start + PAUSE);
         attempts.record(Checked::Wrong, start + PAUSE);
         assert!(attempts.allowed(start + PAUSE));
+    }
+
+    #[test]
+    fn unlock_count_survives_a_restart_and_fails_closed() {
+        let mut attempts = Attempts::read(None, 5);
+        for _ in 0..3 {
+            assert!(attempts.allowed(5));
+            attempts.record(Checked::Wrong, 5);
+        }
+        let text = serde_json::to_string(&attempts).unwrap();
+        let mut again = Attempts::read(Some(&text), 6);
+        assert!(!again.allowed(6) && again.allowed(5 + PAUSE));
+        for broken in ["", "{}", "{\"failures\":-1,\"paused_at\":null}"] {
+            assert!(!Attempts::read(Some(broken), 5).allowed(5), "{broken}");
+        }
     }
 }

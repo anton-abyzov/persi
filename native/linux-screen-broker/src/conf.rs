@@ -24,12 +24,21 @@ pub fn parse(text: &str) -> Option<Conf> {
         .then_some(conf)
 }
 
-/// The user in one `getent passwd` line: its name and number.
-pub fn passwd_entry(line: &str) -> Option<(&str, u32)> {
+/// One account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub uid: u32,
+    pub gid: u32,
+}
+
+/// Reads one `getent passwd` line.
+pub fn passwd_entry(line: &str) -> Option<Entry> {
     let mut fields = line.trim_end().split(':');
-    let name = fields.next()?;
+    let name = fields.next()?.to_owned();
     let uid = fields.nth(1)?.parse().ok()?;
-    Some((name, uid))
+    let gid = fields.next()?.parse().ok()?;
+    Some(Entry { name, uid, gid })
 }
 
 #[cfg(test)]
@@ -60,7 +69,11 @@ mod tests {
     fn passwd_lines() {
         assert_eq!(
             passwd_entry("alex:x:1000:1000:Alex:/home/alex:/bin/bash\n"),
-            Some(("alex", 1000))
+            Some(Entry {
+                name: "alex".into(),
+                uid: 1000,
+                gid: 1000
+            })
         );
         assert_eq!(passwd_entry("alex:x"), None);
         assert_eq!(passwd_entry(""), None);

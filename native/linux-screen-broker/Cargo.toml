@@ -17,6 +17,13 @@ zeroize = "1.9.2"
 [target.'cfg(target_os = "linux")'.dependencies]
 drm = "0.15.0"
 evdev = "0.13.2"
+libc = "0.2"
 libloading = "0.9.1"
-rustix = { version = "1.1.7", features = ["net", "process", "thread", "fs", "mm", "rand", "event"] }
+rustix = { version = "1.1.7", features = ["net", "process", "thread", "fs", "mm", "rand", "event", "time", "stdio"] }
 zbus = { version = "5.19", features = ["blocking-api"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+panic = "abort"
+strip = true

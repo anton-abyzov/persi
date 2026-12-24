@@ -1,1 +1,20 @@
-// placeholder
+//! The parts that touch the machine.
+pub mod agent;
+pub mod broker;
+mod capture;
+mod desktop;
+mod gl;
+mod kms;
+pub mod link;
+mod locker;
+mod logind;
+mod pads;
+mod pam;
+pub mod password;
+mod polkit;
+pub mod relock;
+mod seat;
+pub mod setup;
+mod store;
+mod systemd;
+mod users;
