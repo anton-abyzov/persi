@@ -616,6 +616,23 @@ class ConnectEngineTest {
     }
 
     @Test
+    fun aRefreshOverlappingAnUnansweredRemovalCheckAsksAgainInsteadOfSigningOut() = runBlocking {
+        val (live, _) = start()
+        eventually { registrations().firstOrNull() }
+        removalStatus = { MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST) }
+        account.session = false
+        // The first reaches the relay before the second starts: nothing suspends before it asks.
+        val first = async { live.refreshConnect() }
+        val second = async { live.refreshConnect() }
+        first.await()
+        second.await()
+        // Neither got an answer, so neither signed out and the next refresh can still ask.
+        assertEquals(2, removalChecks())
+        assertTrue(account.events.isEmpty())
+        assertTrue(flags.wasSignedIn)
+    }
+
+    @Test
     fun aRefusedSessionTheAccountStillHoldsStaysSignedInSaysSoAndRetriesOnSchedule() = runBlocking {
         val (live, _) = start()
         eventually { registrations().firstOrNull() }

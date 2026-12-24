@@ -362,16 +362,16 @@ class LiveEngine(
                 publish()
             }
             runCatching { loadFleetCache() }.onFailure { syncLog.log(Level.WARNING, "Could not read the fleet cache: ${it.message}") }
+            // Counted before anything suspends: a [setActive] running while this start reads the
+            // device key must not see a refresh that is long overdue and start a second one.
+            if (connect != null) lastConnectRefresh = System.currentTimeMillis()
             started = true
             publish()
             if (connect != null) {
                 thisPhoneShortId = loadThisPhoneShortId()
                 publish()
             }
-            if (connect != null) {
-                lastConnectRefresh = System.currentTimeMillis()
-                refreshConnect()
-            }
+            if (connect != null) refreshConnect()
         }
     }
 
