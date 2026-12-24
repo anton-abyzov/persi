@@ -65,6 +65,7 @@ pub struct Question {
     pub device: String,
     pub short_id: String,
     /// Whether a `view` is allowed once or from now on. The other actions do not have it.
+    #[serde(default, deserialize_with = "present")]
     pub once: Option<bool>,
 }
 
@@ -74,6 +75,11 @@ impl Question {
             && has_length(&self.short_id, 32)
             && self.once.is_some() == (self.action == Permission::View)
     }
+}
+
+/// A field that may be missing, but is never null.
+fn present<'d, D: serde::Deserializer<'d>>(field: D) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(field).map(Some)
 }
 
 fn has_length(text: &str, longest: usize) -> bool {
@@ -267,6 +273,10 @@ mod tests {
             (
                 0x20,
                 r#"{"id":1,"action":"control","device":"x","shortId":"y","once":true}"#,
+            ),
+            (
+                0x20,
+                r#"{"id":1,"action":"login","device":"x","shortId":"y","once":null}"#,
             ),
             (0x21, r#"{"id":"a"}"#),
             (0x31, r#"{"conn":1,"data":"text"}"#),

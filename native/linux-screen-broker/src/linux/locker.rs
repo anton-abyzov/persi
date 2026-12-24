@@ -2,7 +2,7 @@
 //! and the main loop goes on meanwhile.
 use super::password;
 use super::seat::Seat;
-use crate::locking::{Locking, Seen, Step};
+use crate::locking::{self, Machine, Seen};
 use crate::session::Snapshot;
 use crate::unlock::{Checked, Reason, Secret};
 use std::sync::Arc;
@@ -112,7 +112,40 @@ fn unlock(seat: &Seat, session: &str, stop: &AtomicBool) -> Result<(), Reason> {
     Err(Reason::StillLocked)
 }
 
-/// Locks sessions, one after the other, within one time limit. See `lock_one`.
+struct Locker<'a> {
+    seat: &'a Seat,
+    until: Instant,
+    stop: &'a AtomicBool,
+}
+
+impl Machine for Locker<'_> {
+    fn see(&mut self, session: &str) -> Seen {
+        match self.seat.logind.session(session) {
+            Ok(None) => Seen::Ended,
+            Ok(Some(facts)) if facts.closing => Seen::Ended,
+            Ok(Some(facts)) if facts.locked == Some(true) => Seen::Locked,
+            _ => Seen::NotLocked,
+        }
+    }
+
+    fn ask(&mut self, session: &str) {
+        let _ = self.seat.logind.lock(session);
+    }
+
+    fn now(&mut self) -> Instant {
+        Instant::now()
+    }
+
+    fn over(&mut self) -> bool {
+        self.stop.load(Ordering::Acquire) || Instant::now() > self.until
+    }
+
+    fn rest(&mut self) {
+        thread::sleep(LOOK);
+    }
+}
+
+/// Locks sessions within one time limit. See `locking::lock`.
 pub fn lock(
     seat: &Seat,
     sessions: &[String],
@@ -121,39 +154,8 @@ pub fn lock(
     stop: &AtomicBool,
 ) -> bool {
     let until = Instant::now() + patience;
-    // All are tried, also after one failed.
-    let results: Vec<bool> = sessions
-        .iter()
-        .map(|session| lock_one(seat, session, until, settle, stop))
-        .collect();
-    results.into_iter().all(|locked| locked)
-}
-
-/// Locks a session and waits until it stayed locked for `settle`. `true` also when it has ended.
-fn lock_one(
-    seat: &Seat,
-    session: &str,
-    until: Instant,
-    settle: Duration,
-    stop: &AtomicBool,
-) -> bool {
-    let mut locking = Locking::new(until, settle);
-    loop {
-        let seen = match seat.logind.session(session) {
-            Ok(None) => Seen::Ended,
-            Ok(Some(facts)) if facts.closing => Seen::Ended,
-            Ok(Some(facts)) if facts.locked == Some(true) => Seen::Locked,
-            _ => Seen::NotLocked,
-        };
-        match locking.step(seen, Instant::now(), stop.load(Ordering::Acquire)) {
-            Step::Ask => drop(seat.logind.lock(session)),
-            Step::Look => {}
-            Step::Locked => {
-                seat.fresh();
-                return true;
-            }
-            Step::Failed => return false,
-        }
-        thread::sleep(LOOK);
-    }
+    let locked = locking::lock(&mut Locker { seat, until, stop }, sessions, settle);
+    // The lock is known here before the caller says that nothing is armed any more.
+    seat.fresh();
+    locked
 }

@@ -35,9 +35,12 @@ impl Seat {
         let terminal = terminal.as_deref().map(str::trim);
         let changed = now.update(session::read(facts.as_ref(), terminal, self.enrolled));
         let snapshot = now.clone();
+        if changed {
+            // Before anyone else can read the new state, or it could be used without being acted on.
+            self.changed.store(true, Ordering::Release);
+        }
         drop(now);
         if changed {
-            self.changed.store(true, Ordering::Release);
             (self.wake)();
         }
         snapshot

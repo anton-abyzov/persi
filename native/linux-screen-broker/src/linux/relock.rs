@@ -25,7 +25,10 @@ pub fn run() -> Result<(), String> {
     while file.get().login && started.elapsed() < SIGN_IN {
         let now = seat.fresh().reading;
         if let Some(id) = now.session.filter(|_| now.desktop) {
-            file.arm_session(&id).map_err(|error| error.to_string())?;
+            // Kept in memory also when it cannot be written: it is locked below all the same.
+            if let Err(error) = file.arm_session(&id) {
+                eprintln!("cannot arm: {error}");
+            }
         } else {
             thread::sleep(Duration::from_millis(200));
         }

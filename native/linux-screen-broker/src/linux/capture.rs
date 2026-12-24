@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 /// The card is closed when no picture was asked for in this long.
@@ -40,6 +40,7 @@ pub struct Capture {
     beat: Arc<AtomicU64>,
     started: Instant,
     link: Link,
+    thread: JoinHandle<()>,
 }
 
 impl Capture {
@@ -49,7 +50,7 @@ impl Capture {
         let started = Instant::now();
         let (sending, beating) = (link.clone(), Arc::clone(&beat));
         // Made in the thread itself: the graphics handles never leave it.
-        thread::spawn(move || {
+        let thread = thread::spawn(move || {
             let thread = Thread {
                 seat,
                 link: sending,
@@ -74,6 +75,7 @@ impl Capture {
             beat,
             started,
             link,
+            thread,
         }
     }
 
@@ -87,6 +89,21 @@ impl Capture {
 
     pub fn look(&self) {
         let _ = self.jobs.try_send(Job::Look);
+    }
+
+    /// Ends the thread and closes the card. The graphics libraries clean up when the process ends and
+    /// must not be in use then. `false`: the driver hangs.
+    pub fn stop(self, patience: Duration) -> bool {
+        drop(self.jobs);
+        let until = Instant::now() + patience;
+        while !self.thread.is_finished() {
+            if Instant::now() > until {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let _ = self.thread.join();
+        true
     }
 
     /// Whether the thread still goes around. A graphics driver can hang.

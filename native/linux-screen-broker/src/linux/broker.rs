@@ -44,6 +44,8 @@ const LOCK_AGAIN: Duration = Duration::from_secs(5);
 const LAST_LOCK: Duration = Duration::from_secs(5);
 /// The viewer waits 2 seconds for a lock it asked for, but it must not fail while it is under way.
 const RELOCK: Duration = Duration::from_secs(5);
+/// How long the graphics card may take to be closed at the end.
+const GRAPHICS: Duration = Duration::from_secs(2);
 const PLACED_MAX: usize = 16;
 
 pub enum Event {
@@ -934,7 +936,7 @@ impl Broker {
         self.link.close();
         let _ = child.kill();
         let _ = child.wait();
-        match end {
+        let result = match end {
             End::Fault(why) => Err(why),
             End::Off => {
                 // Both are tried. Without the first file the service does not start either. The stop
@@ -943,6 +945,12 @@ impl Broker {
                 let forgotten = Systemd::connect().and_then(|systemd| systemd.forget());
                 removed.and(forgotten.map_err(|error| error.to_string()))
             }
+        };
+        if !self.capture.stop(GRAPHICS) {
+            eprintln!("the graphics driver hangs: {result:?}");
+            // An ordinary end would run the libraries' own clean-up while they are in use.
+            std::process::abort();
         }
+        result
     }
 }
