@@ -99,6 +99,19 @@ class LiveEngineTest {
     /** Tags whose request drops the connection instead of answering. */
     private val dropOn: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    /** Threads whose stream the machine refuses as not found. */
+    private val missingThreads: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet<String>().apply { add("thr_gone") }
+
+    /** The thread `projects.coordinatorSend` answers with. */
+    @Volatile private var coordinatorThread = "thr_coord"
+
+    /** Open `subscribeThread` streams: the peer and the request id. */
+    private val threadStreams = CopyOnWriteArrayList<Pair<FakeMachineSocket, String>>()
+
+    /** `subscribeServerConfig` stays open, recorded in [configStreams], instead of ending at once. */
+    @Volatile private var holdConfigStream = false
+    private val configStreams = CopyOnWriteArrayList<Pair<FakeMachineSocket, String>>()
+
     /** Open `subscribeShell` streams: the peer and the request id. */
     private val shellStreams = CopyOnWriteArrayList<Pair<FakeMachineSocket, String>>()
 
@@ -215,11 +228,13 @@ class LiveEngineTest {
                             chunk(webSocket, id, """[{"kind":"synchronized"}]""")
                         }
                         // A deleted thread has no stream, as the server refuses it.
-                        "orchestration.subscribeThread" -> if (payload["threadId"]?.jsonPrimitive?.content == "thr_gone") {
+                        "orchestration.subscribeThread" -> if (payload["threadId"]?.jsonPrimitive?.content in missingThreads) {
                             fail(webSocket, id, "Thread not found.")
                         } else {
+                            threadStreams += this to id
                             chunk(webSocket, id, TestData.text("threadEvents.json"))
                         }
+                        "subscribeServerConfig" -> if (holdConfigStream) configStreams += this to id else exit(webSocket, id, "null")
                         "subscribeDeviceState" -> when {
                             refuseDevices -> failAuthorization(id)
                             deviceState != null -> chunk(webSocket, id, "[$deviceState]")
@@ -240,7 +255,7 @@ class LiveEngineTest {
                             exit(webSocket, id, """{"attachmentId":"pending-abc","relativeUrl":"/api/attachments/upload/tok.sig","expiresAt":1}""")
                         }
                         "assets.createUrl" -> exit(webSocket, id, """{"relativeUrl":"/api/assets/tok.sig","expiresAt":1}""")
-                        "projects.coordinatorSend" -> exit(webSocket, id, """{"threadId":"thr_coord","created":true}""")
+                        "projects.coordinatorSend" -> exit(webSocket, id, """{"threadId":"$coordinatorThread","created":true}""")
                         else -> answers[tag]?.let { webSocket.send("""{"_tag":"Exit","requestId":"$id","exit":$it}""") }
                             ?: exit(webSocket, id, answerBy[tag]?.invoke(payload) ?: values[tag] ?: "null")
                     }
@@ -251,6 +266,11 @@ class LiveEngineTest {
         /** Sends stream items on an open subscription. */
         fun push(id: String, values: String) {
             socket?.let { chunk(it, id, values) }
+        }
+
+        /** Ends a request with a defect, as a server bug would. */
+        fun die(id: String) {
+            socket?.send("""{"_tag":"Exit","requestId":"$id","exit":{"_tag":"Failure","cause":[{"_tag":"Die","defect":"boom"}]}}""")
         }
 
         /** Ends a request with the server's authorization failure. */
@@ -1941,5 +1961,88 @@ class LiveEngineTest {
         // Notifications are cleared only against a list known to be current.
         eventually { model.value.machines.singleOrNull()?.takeIf { it.caughtUpAt != null } }
         Unit
+    }
+
+    private fun subscribes(threadId: String) = payloads("orchestration.subscribeThread").count { it["threadId"]?.jsonPrimitive?.content == threadId }
+
+    @Test
+    fun aSendStartsAMissingCoordinatorItsChatHadStoppedOn() = runBlocking {
+        val coordinator = "project-coordinator:proj_1"
+        missingThreads += coordinator
+        coordinatorThread = coordinator
+        val (live, model) = start()
+        eventually { model.value.takeIf { it.projects.isNotEmpty() } }
+        val project = ChatTarget.Project(ProjectRef("env-1", "proj_1"))
+        val session = model.session(project)
+        model.openSession(session, startingCoordinator = false)
+        // Not on the machine yet: an empty chat, stopped until something starts it.
+        eventually { session.value.takeIf { it.isLoaded && subscribes(coordinator) == 1 } }
+        missingThreads -= coordinator
+        live.send("hello", target = project)
+        // The send created the same thread, so the chat subscribes to it again.
+        eventually { subscribes(coordinator).takeIf { it >= 2 } }
+        model.closeSession(session)
+    }
+
+    @Test
+    fun aDefectEndingTheThreadStreamLeavesTheChatStale() = runBlocking {
+        val (_, model) = start()
+        eventually { model.value.takeIf { it.recentThreads.isNotEmpty() } }
+        val session = model.session(ChatTarget.Thread(ThreadRef("env-1", "thr_1")))
+        model.openSession(session)
+        eventually { session.value.takeIf { it.isLoaded && !it.isStale } }
+        val (peer, id) = eventually { threadStreams.lastOrNull() }
+        peer.die(id)
+        // Stopped until a new socket: the chat must not read as live.
+        eventually { session.value.takeIf { it.isStale } }
+        model.closeSession(session)
+    }
+
+    @Test
+    fun aSavedColourSurvivesAnOlderAnswerThatBeatsTheCacheRead() = runBlocking {
+        val folder = File(dir, "fleet")
+        FleetCache(folder).setNicknames(
+            mapOf("env-1" to com.specwithcode.wire.MachineNicknameEntry("Studio", "2026-11-02T00:00:00.000Z", com.specwithcode.wire.MachineColor.Rose)),
+            "env-1",
+        )
+        // The rest of the cache is read only after the machine has answered.
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val cache = object : FleetCache(folder) {
+            override fun dismissed(): Set<String> {
+                gate.await()
+                return super.dismissed()
+            }
+        }
+        configExtra = ""","settings":{"machineNicknames":{"env-1":{"name":"Studio","updatedAt":"2026-11-01T00:00:00.000Z"}}}"""
+        val (live, model) = start(fleetCache = cache)
+        withTimeout(10_000) {
+            while (withContext(live.engineDispatcher) { live.machines["env-1"]?.settings == null }) delay(20)
+        }
+        gate.countDown()
+        eventually { model.value.takeIf { !it.isLoading } }
+        val color = withContext(live.engineDispatcher) { live.machines.getValue("env-1").settings?.machineNicknames?.get("env-1")?.color }
+        assertEquals(com.specwithcode.wire.MachineColor.Rose, color)
+    }
+
+    @Test
+    fun anOlderCallAnswerNeverUndoesANewerStreamedSetting() = runBlocking {
+        configExtra = ""","settings":{"aideEnabled":false}"""
+        holdConfigStream = true
+        val gate = java.util.concurrent.CountDownLatch(1)
+        holdOn["server.getSettings"] = gate
+        values["server.getSettings"] = """{"aideEnabled":false}"""
+        val (live, model) = start()
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.status == MachineStatus.Connected } }
+        val (peer, id) = eventually { configStreams.lastOrNull() }
+        val read = async { live.loadMachineSettings("env-1") }
+        eventually { payloads("server.getSettings").firstOrNull() }
+        // While the read is out, another client turns Persi on.
+        peer.push(id, """[{"type":"settingsUpdated","payload":{"settings":{"aideEnabled":true}}}]""")
+        withTimeout(10_000) {
+            while (withContext(live.engineDispatcher) { live.machines.getValue("env-1").settings?.aideEnabled != true }) delay(20)
+        }
+        gate.countDown()
+        read.await()
+        assertEquals(true, withContext(live.engineDispatcher) { live.machines.getValue("env-1").settings?.aideEnabled })
     }
 }
