@@ -307,6 +307,28 @@ describe("round 3: one barrier for every helper not yet gone", () => {
     expect(viewer.frames).toEqual([]);
     expect(r.closes.at(-1)?.reason).toBe("banner_lost");
   });
+
+  it("a frame sealed while the banners are drawn again is dropped, and the view goes on (2018)", async () => {
+    const r = rig();
+    r.state.grabs.push(frame("a"), frame("b"));
+    let reads = 0;
+    r.state.readyHook = () => {
+      reads += 1;
+      // The displays change once the finished look was allowed, before its frame is sealed.
+      if (reads === 2) r.state.generation += 1;
+      return reads < 3;
+    };
+    const viewer = await live(r, await makeDevice());
+    await r.advance(1_000);
+    await viewer.drain();
+    expect(viewer.frames).toEqual([]);
+    expect(r.closes).toEqual([]);
+    r.state.readyHook = null;
+    await r.advance(1_000);
+    await viewer.drain();
+    expect(viewer.frames).toHaveLength(1);
+    expect(viewer.states.at(-1)?.phase).toBe("live");
+  });
 });
 
 describe("fixes review round 3: updates, idle and teardown", () => {

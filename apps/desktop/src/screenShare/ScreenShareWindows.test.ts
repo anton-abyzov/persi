@@ -355,6 +355,23 @@ describe("displays that mirror each other (2018)", () => {
     windows.showBanner({ ...view, controlling: true });
     expect(windows.ready()).toBe(false);
   });
+
+  it("tells a frame under way that the displays changed, not that only the wording did", () => {
+    windows.showBanner(view);
+    sayAll();
+    const before = windows.generation();
+    windows.showBanner({ ...view, controlling: true });
+    mocks.heard["display-metrics-changed"]?.();
+    expect(windows.generation()).toBe(before);
+    mocks.displays = [display(1, 0, 1512), display(2, 1512, 2560)];
+    mocks.heard["display-added"]?.();
+    const added = windows.generation();
+    expect(added).toBeGreaterThan(before);
+    // Heard first by a change of wording, not by the display event.
+    mocks.displays = [display(1, 0, 1512)];
+    windows.showBanner(view);
+    expect(windows.generation()).toBeGreaterThan(added);
+  });
 });
 
 describe("the prompt window (1958)", () => {

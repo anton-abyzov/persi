@@ -95,6 +95,7 @@ export class ScreenShareWindows {
   private bannerUrl: string | undefined;
   /** 2018: how the displays were when `banners` were put up. */
   private layout = "";
+  private layouts = 0;
   /** 2018: how many displays must have a banner; one more may be known elsewhere than here yet. */
   private displaysNeeded = 1;
   private readonly onMessage: (event: Electron.IpcMainEvent, message: unknown) => void;
@@ -279,6 +280,14 @@ export class ScreenShareWindows {
     );
   }
 
+  /**
+   * 2018: another number each time banners were drawn for changed displays. A frame allowed before
+   * is then not sent, and the banners not being ready yet is no loss.
+   */
+  generation(): number {
+    return this.layouts;
+  }
+
   /** True once every banner last shown is ready; false when one is lost or they are taken down. */
   whenReady(): Promise<boolean> {
     if (this.banners.length === 0) return Promise.resolve(false);
@@ -330,7 +339,10 @@ export class ScreenShareWindows {
   private addBanners(html: string): void {
     const displays = bannerDisplays();
     const layout = layoutOf(displays);
-    if (layout !== this.layout) for (const old of this.retiring) this.displayOf.delete(old);
+    if (layout !== this.layout) {
+      for (const old of this.retiring) this.displayOf.delete(old);
+      this.layouts += 1;
+    }
     this.layout = layout;
     for (const display of displays) this.addBanner(display, html);
   }

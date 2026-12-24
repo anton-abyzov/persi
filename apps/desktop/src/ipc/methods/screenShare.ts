@@ -654,7 +654,11 @@ export const installScreenShare = Effect.fn("desktop.ipc.installScreenShare")(fu
       ready: () => windows.ready(),
       whenReady: () => windows.whenReady(),
     },
-    capture,
+    capture: {
+      ...capture,
+      // Both only grow, so a change of either makes a look under way out of date.
+      generation: () => (capture.generation?.() ?? 0) + windows.generation(),
+    },
     changed: () => host.publishStatus(),
     control: controlDeps,
     admitViewer: () => liveControlGate.admitViewer(),
