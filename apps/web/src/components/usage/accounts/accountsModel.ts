@@ -20,7 +20,7 @@ import type {
   UsageLimitSourceSnapshots,
 } from "@specweave-studio/contracts";
 import { maskedAccountText } from "@specweave-studio/shared/accountIdentity";
-import { accountMaskNumbers } from "@specweave-studio/shared/maskEmail";
+import { accountMaskNumbers, EMAIL_MASK, maskEmail } from "@specweave-studio/shared/maskEmail";
 import { openModelPresetById } from "@specweave-studio/shared/openModelPresets";
 import { isPerTokenProvider } from "@specweave-studio/shared/providerFallback";
 import {
@@ -32,6 +32,7 @@ import {
   collectLimitAccounts,
   collectUnreportedLimitAccounts,
   limitsNotice,
+  remainingPercent,
 } from "@specweave-studio/shared/usageLimits";
 import type {
   MachineShare,
@@ -288,6 +289,25 @@ const timeOf = (value: string | null | undefined) => {
 /** A registry agent can carry the name a person gave it, which may hold an address. */
 const safeLabel = (label: string) => maskedAccountText(label) ?? "Other registry agents";
 
+/**
+ * Machine names safe to print, by id. A nickname is free text and may hold an
+ * address, also inside other words; two that mask alike get a number.
+ */
+export function safeMachineNames(
+  machines: readonly { readonly machineId: string; readonly name: string }[],
+): ReadonlyMap<string, string> {
+  const mask = (name: string) => name.replace(/\S+@\S*/g, (word) => maskEmail(word) ?? EMAIL_MASK);
+  const lookalikes = new Map<string, Set<string>>();
+  for (const { name } of machines) if (mask(name) !== name) addTo(lookalikes, mask(name), name);
+  return new Map(
+    machines.map(({ machineId, name }) => {
+      const masked = mask(name);
+      const alike = [...(lookalikes.get(masked) ?? [])].toSorted();
+      return [machineId, alike.length > 1 ? `${masked} #${alike.indexOf(name) + 1}` : masked];
+    }),
+  );
+}
+
 function markOf(source: ProviderGroupSource): Mark {
   const group = providerGroupOf(source);
   return {
@@ -524,6 +544,10 @@ type LimitWindow = ServerProviderUsageLimits["windows"][number];
 const isRead = (signIn: SignIn) =>
   signIn.limits !== undefined && limitsNotice(signIn.limits) === null;
 
+/** The provider refuses use whatever the windows say, as `subscriptionRows` reads it. */
+const isDenied = (limits: ServerProviderUsageLimits) =>
+  limits.ordinaryUsageAllowed === false || limits.spendControlReached === true;
+
 /**
  * Whether two readings can be of one quota. Use only grows until a limit resets, so
  * a later reading with less use, or with another reset while the earlier one still
@@ -551,6 +575,8 @@ function compareInOrder(
 ): "same" | "conflict" | "unknown" {
   const resetOf = (window: LimitWindow) => timeOf(window.resetsAt);
   const live = (window: LimitWindow) => (resetOf(window) ?? Infinity) > now;
+  // A hub sends no spending status, so its silence does not lift a block.
+  if (isDenied(older) && !isDenied(newer)) return "conflict";
   let same = false;
   for (const before of older.windows.filter(live)) {
     const spent = before.usedPercent >= 100;
@@ -684,13 +710,24 @@ function splitSubscriptions(input: readonly SignIn[], now: number) {
   const rank = (group: SubscriptionGroup) =>
     group.keys.size > 0 ? 0 : group.readings.length > 0 ? 1 : 2;
   const ranked = groups.toSorted((a, b) => rank(a) - rank(b));
-  const counted: SubscriptionGroup[] = [];
-  for (const group of ranked)
-    if (counted.every((seen) => twoKeys(seen, group) || otherSubscription(seen, group)))
-      counted.push(group);
+  // The most groups that all differ from each other: one that fits two known plans
+  // must not stand in for both.
+  const differs = ranked.map((a) => ranked.map((b) => twoKeys(a, b) || otherSubscription(a, b)));
+  let most = 1;
+  const count = (counted: number, left: readonly number[]) => {
+    most = Math.max(most, counted);
+    left.forEach((group, index) => {
+      if (counted + left.length - index <= most) return;
+      count(
+        counted + 1,
+        left.slice(index + 1).filter((other) => differs[group]![other]),
+      );
+    });
+  };
+  count(0, [...ranked.keys()]);
   return {
     groups: ranked.map((group) => group.signIns),
-    subscriptions: Math.max(1, counted.length),
+    subscriptions: most,
   };
 }
 
@@ -739,16 +776,34 @@ function limitsOf(signIns: readonly SignIn[], now: number): AccountLimits | null
     (a, b) => (b.checkedAt ?? 0) - (a.checkedAt ?? 0) || Number(a.offline) - Number(b.offline),
   )[0];
   if (row === undefined) return null;
-  const source = signIns.find(
-    (signIn) => row.checkedAt !== null && timeOf(signIn.limits?.checkedAt) === row.checkedAt,
+  // Only a sign-in that was read can be the source; several may share its time.
+  const sources = signIns.filter(
+    (signIn) =>
+      isRead(signIn) &&
+      row.checkedAt !== null &&
+      timeOf(signIn.limits?.checkedAt) === row.checkedAt,
   );
+  const source =
+    sources.find((signIn) =>
+      row.windows.every((shown) =>
+        signIn.limits?.windows.some(
+          (window) => window.id === shown.id && remainingPercent(window) === shown.leftPercent,
+        ),
+      ),
+    ) ?? sources[0];
   const readOn = source ? placeOf(source) : null;
   return {
     // The plan that came with the reading: an earlier one may be from before an upgrade.
     row: { ...row, plan: source?.plan ?? row.plan },
     machines: unique(signIns.map((signIn) => signIn.machine?.name)),
     readOn,
-    failedOn: unique(signIns.filter(isFailed).map(placeOf)).filter((place) => place !== readOn),
+    // On the machine that was read, the sign-in that failed is named too.
+    failedOn: unique(
+      signIns.filter(isFailed).map((signIn) => {
+        const place = placeOf(signIn);
+        return place === readOn && signIn.instance ? `${place} (${signIn.instance})` : place;
+      }),
+    ),
     old: row.checkedAt === null || now - row.checkedAt > OLD_READING_MS,
   };
 }
@@ -804,7 +859,13 @@ export function buildAccountsOverview(input: {
   readonly share: MachineShare;
   readonly now: number;
 }): AccountsOverview {
-  const { machines, share, now } = input;
+  const { share, now } = input;
+  const names = safeMachineNames(input.machines);
+  const machines = input.machines.map((machine) => ({
+    ...machine,
+    name: names.get(machine.machineId) ?? machine.name,
+  }));
+  const givenNames = new Map(input.machines.map(({ machineId, name }) => [machineId, name]));
   const machineById = new Map(machines.map((machine) => [machine.machineId, machine]));
   const marks = new Map<string, Mark>();
   const signIns = new Map<string, SignIn[]>();
@@ -1080,7 +1141,7 @@ export function buildAccountsOverview(input: {
         mark.label,
         ...plans,
         ...hubs,
-        ...rows.flatMap((row) => [row.name, ...row.instances]),
+        ...rows.flatMap((row) => [row.name, givenNames.get(row.machineId), ...row.instances]),
       ]
         .filter(Boolean)
         .join("\n")

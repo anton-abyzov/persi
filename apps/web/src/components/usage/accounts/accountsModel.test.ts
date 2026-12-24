@@ -61,6 +61,8 @@ const copilot = (auth: object, over: Parameters<typeof provider>[2] = {}) =>
   });
 
 interface Machine {
+  /** The name, unless the test tells them apart. */
+  readonly id?: string;
   readonly name: string;
   readonly providers: readonly ServerProvider[];
   readonly connected?: boolean;
@@ -137,7 +139,7 @@ function overviewOf(machines: readonly Machine[]) {
       : null;
     const connected = machine.connected !== false;
     return shareMachineInput({
-      machineId: machine.name,
+      machineId: machine.id ?? machine.name,
       name: machine.name,
       connected,
       canReport: machine.summary === undefined,
@@ -150,7 +152,7 @@ function overviewOf(machines: readonly Machine[]) {
   });
   return buildAccountsOverview({
     machines: machines.map((machine, index) => ({
-      machineId: machine.name,
+      machineId: machine.id ?? machine.name,
       name: machine.name,
       connected: machine.connected !== false,
       providers: machine.providers,
@@ -560,6 +562,38 @@ describe("what the reports and snapshots leave open", () => {
   });
 });
 
+describe("machine nicknames", () => {
+  it("masks an address in one, and still finds and tells the machines apart", () => {
+    const failed = {
+      checkedAt: minutesAgo(5),
+      windows: [],
+      unavailable: { reason: "probeFailed", message: "Could not read limits." },
+    };
+    const signedOut = provider("codex", { status: "unauthenticated" });
+    const { providers, unseenMachines, quiet } = overviewOf([
+      { id: "m1", name: A, providers: [claude(A, { usageLimits: reading(5) }), signedOut] },
+      { id: "m2", name: `Mac of (${B})`, providers: [claude(A, { usageLimits: failed })] },
+      { id: "m3", name: "alex.stevens@example.com", providers: [claude(A)] },
+      { id: "m4", name: `${B}`, connected: false, providers: [] },
+    ]);
+    const row = providers[0]!.rows[0]!;
+    const { search, ...printed } = row;
+    expect(
+      JSON.stringify([
+        {
+          ...printed,
+          limits: row.limits.map(({ readOn, failedOn, machines }) => [readOn, failedOn, machines]),
+        },
+        unseenMachines,
+        quiet,
+      ]),
+    ).not.toMatch(/alex\.|morgan\.lee/);
+    expect(search).toContain("morgan.lee");
+    expect(new Set(row.machines.map((machine) => machine.name)).size).toBe(3);
+    expect(row.limits[0]!.machines).toHaveLength(3);
+  });
+});
+
 describe("two plans at one address", () => {
   const hubOf = (...accounts: readonly (readonly [string, object])[]) =>
     [
@@ -754,6 +788,63 @@ describe("readings that disagree at one address", () => {
     expect(
       shown([read("one", reading(80, 50, {}, 20)), read("two", reading(1, 2, {}, 160))]).left,
     ).toEqual([99]);
+  });
+
+  it("keeps a spending block that a hub's reading says nothing about", () => {
+    const blocked = (used: number, over: object) =>
+      codex("n", "Business", reading(used, 10, { ...pool, ...over }, 20));
+    for (const denial of [{ spendControlReached: true }, { ordinaryUsageAllowed: false }]) {
+      const view = shown([blocked(20, denial), hub("b", reading(25, 1, {}, 20), "Business")]);
+      expect(view).toMatchObject({ subscriptions: 1, attention: ["atLimit"] });
+      expect(view.left.toSorted()).toEqual([75, 80]);
+      expect(
+        shown([blocked(0, denial), hub("b", reading(0, 1, {}, 90), "Business")]).attention,
+      ).toEqual(["atLimit"]);
+    }
+    // The machine's own newer reading does lift it.
+    expect(
+      shown([
+        blocked(20, { spendControlReached: true }),
+        codex("m", "Business", reading(25, 1, pool, 20)),
+      ]),
+    ).toMatchObject({ left: [75], attention: [] });
+  });
+
+  it("credits the read that worked when a failed one has the same time", () => {
+    const failed = {
+      checkedAt: minutesAgo(5),
+      windows: [],
+      unavailable: { reason: "probeFailed", message: "Could not read limits." },
+    };
+    const row = overviewOf([
+      codex("a", "Business", failed),
+      codex("b", "Business", reading(20, 5, pool)),
+    ]).providers[0]!.rows[0]!;
+    expect(row).toMatchObject({ attention: ["noReading"] });
+    expect(row.limits).toMatchObject([{ readOn: "b", failedOn: ["a"] }]);
+    const auth = { email: A, label: "Business" };
+    const one = overviewOf([
+      {
+        name: "a",
+        providers: [
+          provider("codex", auth, { instanceId: "x", displayName: "Work", usageLimits: failed }),
+          provider("codex", auth, { instanceId: "y", usageLimits: reading(20, 5, pool) }),
+        ],
+      },
+    ]).providers[0]!.rows[0]!;
+    expect(one.limits).toMatchObject([{ readOn: "a", failedOn: ["a (Work)"] }]);
+  });
+
+  it("counts two known plans whichever machine the reading without a plan is on", () => {
+    for (const [none, plus, business] of ["abc", "bac", "cab", "cba"]) {
+      const view = shown([
+        hub(none!, reading(0, 5)),
+        hub(plus!, reading(15, 4), "Plus"),
+        hub(business!, reading(40, 3), "Business"),
+      ]);
+      expect(view.subscriptions).toBe(2);
+      expect(view.left.toSorted()).toEqual([100, 60, 85]);
+    }
   });
 
   it("names every plan whose read failed beside a reading that names none", () => {
