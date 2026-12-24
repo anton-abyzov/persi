@@ -263,11 +263,9 @@ export function resolveThreadListV2Status(
       if (lifecycleEval.kind === "waiting_obligation" || lifecycleEval.kind === "waiting_gate") {
         return "waiting";
       }
-      if (
-        lifecycleEval.kind === "unknown" ||
-        lifecycleEval.kind === "expired" ||
-        lifecycleEval.kind === "superseded"
-      ) {
+      // An expired or superseded delivery record counts as no record: the row
+      // falls through to its real state (external waits, paused, planned, ready).
+      if (lifecycleEval.kind === "unknown") {
         return "unknown";
       }
     }
@@ -317,8 +315,9 @@ export function resolveThreadListV2Status(
 
 /**
  * Concise canonical open-reason detail for a mobile thread row so recorded
- * obligation reasons, owners, next events, pending gates, and expired/superseded
- * receipts stay visible instead of collapsing to a single status word.
+ * obligation reasons, owners, next events and pending gates stay visible instead
+ * of collapsing to a single status word. An expired or superseded delivery record
+ * only adds a note when no live wait detail applies.
  */
 export function resolveThreadListV2StatusDetail(
   thread: Parameters<typeof resolveThreadListV2Status>[0],
@@ -350,6 +349,7 @@ export function resolveThreadListV2StatusDetail(
     },
     options?.nowMs ?? Date.now(),
   );
+  let staleRecordNote: string | null = null;
   if (lifecycleEval !== null) {
     if (
       lifecycleEval.kind === "needs_you" ||
@@ -363,17 +363,17 @@ export function resolveThreadListV2StatusDetail(
       return `${GATE_LABELS[lifecycleEval.gate.gate]} gate pending: ${lifecycleEval.gate.reason}`;
     }
     if (lifecycleEval.kind === "expired") {
-      return `Recorded by ${lifecycleEval.summary.reportedBy}. Delivery evidence expired.`;
+      staleRecordNote = `Delivery record by ${lifecycleEval.summary.reportedBy} has expired. It no longer applies.`;
     }
     if (lifecycleEval.kind === "superseded") {
-      return `Recorded for an earlier turn by ${lifecycleEval.summary.reportedBy}.`;
+      staleRecordNote = `Delivery record from an earlier turn, by ${lifecycleEval.summary.reportedBy}. It no longer applies.`;
     }
   }
   const reportedWait = thread.reportedWait?.trim();
   if (reportedWait) {
     return reportedWait;
   }
-  return null;
+  return staleRecordNote;
 }
 
 /** NaN-safe Date.parse for sort comparators: a malformed timestamp must not
