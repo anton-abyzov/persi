@@ -119,6 +119,15 @@ class MeaningSearchTest {
         assertEquals(listOf("kitchen"), DrawerSearch.of("k", listOf(kitchen, sim), threads, now = now).projects.map { it.ref.projectId })
     }
 
+    @Test fun sampleDataFindsTheReleaseThreadByMeaning() {
+        // The drawer's instrumented search types "deploy": no sample thread says it, but the
+        // release checklist means it.
+        val threads = FixtureSample.threads(now)
+        assertTrue(threads.none { it.matchesExactly("deploy") })
+        val results = DrawerSearch.of("deploy", FixtureSample.projects, threads, now = now)
+        assertTrue("t-release" in results.threads.map { it.ref.threadId })
+    }
+
     @Test fun aTimeClueAloneListsOnlyThatSpan() {
         val threads = listOf(thread("old", "Tiles", "2026-11-01T10:00:00Z"), thread("new", "Paint", "2026-12-06T12:00:00Z"))
         assertEquals(listOf("new"), ThreadMeaningRank.rank(threads, MeaningQuery("yesterday", now, ZoneOffset.UTC), emptyList()).map { it.ref.threadId })
