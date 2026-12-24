@@ -58,7 +58,9 @@ import {
  */
 export type QuestionTextRenderer = (text: string, variant: "question" | "description") => ReactNode;
 
-const renderPlainQuestionText: QuestionTextRenderer = (text) => text;
+// Plain text keeps its line breaks, as the Markdown renderer does.
+const renderPlainQuestionText: QuestionTextRenderer = (text) =>
+  text.includes("\n") ? <span className="whitespace-pre-line">{text}</span> : text;
 
 interface PendingUserInputPanelProps {
   pendingUserInputs: PendingUserInput[];

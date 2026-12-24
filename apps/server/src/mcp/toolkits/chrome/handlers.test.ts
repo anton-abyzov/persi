@@ -1120,7 +1120,8 @@ describe("payment actions", () => {
       };
       a.chrome!.paymentProbe = page;
       const click = () => a.exit("payment", "chrome_click", { ref: "e1" });
-      expect(Exit.isFailure(yield* click())).toBe(true);
+      // The card offers Allow once, so the hold may name it.
+      expect(JSON.stringify(yield* click())).toContain("Allow once");
       expect(Exit.isFailure(yield* click())).toBe(true);
       expect(cards.recorded).toHaveLength(1);
       expect(cards.recorded[0]!.questions[0]!.question).toContain("$42");
@@ -1133,6 +1134,44 @@ describe("payment actions", () => {
       expect(Exit.isSuccess(yield* click())).toBe(true);
       expect(Exit.isFailure(yield* click())).toBe(true);
       expect(clicksOf(a.chrome!)).toBe(1);
+    }),
+  );
+  it.effect("never tells the agent to wait for an answer the card does not offer", () =>
+    Effect.gen(function* () {
+      const cards = cardThreads();
+      const a = machineA(null, true, cards.layer);
+      yield* a.call("payment3", "chrome_open", { url: "https://shop.test/" });
+      // A recognised checkout whose amount and payee could not be read.
+      a.chrome!.paymentProbe = {
+        origin: "https://shop.test",
+        payment: true,
+        signal: "field",
+        amount: "",
+        payee: "",
+        documentId: 1,
+      };
+      for (const [action, input] of [
+        ["chrome_type", { ref: "e1", text: "typed-text", submit: true }],
+        ["chrome_click", { ref: "e1" }],
+        ["chrome_press", { key: "Enter" }],
+        ["chrome_evaluate", { expression: "document.title" }],
+      ] as const) {
+        const held = yield* a.exit("payment3", action, input);
+        expect(Exit.isFailure(held)).toBe(true);
+        expect(JSON.stringify(held)).toContain("person-only payment card");
+        expect(JSON.stringify(held)).not.toContain("Allow once");
+      }
+      expect(cards.recorded).toHaveLength(4);
+      for (const card of cards.recorded) {
+        const question = card.questions[0]!;
+        expect(question.options.map((o) => o.label)).toEqual([PAYMENT_DECLINE, "I'll take over"]);
+        expect(question.question).toContain("It has a field for card details.");
+        expect(question.question).toContain(
+          "Site: https://shop.test\nAmount: Unknown\nPayee: Unknown",
+        );
+      }
+      expect(JSON.stringify(cards.recorded)).not.toMatch(/typed-text|Allow once/);
+      expect(clicksOf(a.chrome!)).toBe(0);
     }),
   );
   it.effect("holds an unreadable remote checkout and never records the typed text", () =>

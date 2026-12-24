@@ -330,8 +330,8 @@ import {
   ComposerPendingUserInputPanel,
   type QuestionTextRenderer,
 } from "./ComposerPendingUserInputPanel";
-import ChatMarkdown from "../ChatMarkdown";
-import { blockedPreviewCard, linkifyQuestionPaths } from "./questionCard.logic";
+import { blockedPreviewCard } from "./questionCard.logic";
+import { QuestionMarkdown } from "./QuestionMarkdown";
 import { ComposerPlanFollowUpBanner } from "./ComposerPlanFollowUpBanner";
 import {
   ComposerControl,
@@ -3360,8 +3360,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // Question cards link file paths (opened in the app) and URLs (opened outside).
   const renderPendingQuestionText = useCallback<QuestionTextRenderer>(
     (text, variant) => (
-      <ChatMarkdown
-        text={linkifyQuestionPaths(text)}
+      <QuestionMarkdown
+        text={text}
         cwd={gitCwd ?? undefined}
         environmentId={environmentId}
         className={

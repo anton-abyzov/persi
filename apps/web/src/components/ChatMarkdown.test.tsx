@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { getSyntaxHighlighterPromise } from "../lib/syntaxHighlighting";
 import { GitHubIcon } from "./Icons";
 import { Button } from "./ui/button";
+import { QuestionMarkdown } from "./chat/QuestionMarkdown";
 import { setMarkdownTaskChecked } from "./files/filePreviewMode";
 
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
@@ -1097,5 +1098,17 @@ describe("ChatMarkdown Windows file links", () => {
     expect(html).not.toContain("javascript:");
     expect(html).not.toContain("d:alert");
     expect(html).not.toContain("chat-markdown-file-link");
+  });
+});
+
+describe("QuestionMarkdown", () => {
+  it("keeps each line of a question card on its own line", () => {
+    const html = renderToStaticMarkup(
+      <QuestionMarkdown
+        text={"Site: https://terminaltrove.com\nAmount: Unknown\nPayee: Unknown"}
+      />,
+    );
+    expect(html.split("<br").length).toBe(3);
+    expect(html).toMatch(/<\/a><br\/>\s*Amount: Unknown<br\/>\s*Payee: Unknown<\/p>/);
   });
 });

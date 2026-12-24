@@ -77,6 +77,33 @@ describe("ComposerPendingUserInputPanel", () => {
     );
   });
 
+  it("keeps the line breaks of plain question text", () => {
+    const markup = renderToStaticMarkup(
+      <ComposerPendingUserInputPanel
+        pendingUserInputs={[
+          {
+            ...prompt,
+            questions: [
+              {
+                ...prompt.questions[0]!,
+                question: "Check the site.\n\nSite: https://shop.test\nAmount: Unknown",
+              },
+            ],
+          },
+        ]}
+        respondingRequestIds={[]}
+        answers={{}}
+        questionIndex={0}
+        onToggleOption={() => {}}
+        onAdvance={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+    expect(markup).toContain(
+      '<span class="whitespace-pre-line">Site: https://shop.test\nAmount: Unknown</span>',
+    );
+  });
+
   it("offers dismiss only for async questions", () => {
     expect(renderPanel()).toContain("data-pending-user-input-dismiss");
     expect(renderPanel({ ...prompt, dismissible: false })).not.toContain(
