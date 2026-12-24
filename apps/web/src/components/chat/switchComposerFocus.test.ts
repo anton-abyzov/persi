@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { SWITCH_FOCUS_MAX_FRAMES, startSwitchComposerFocus } from "./switchComposerFocus";
+import {
+  SWITCH_FOCUS_MAX_FRAMES,
+  canTakeSwitchComposerFocus,
+  startSwitchComposerFocus,
+} from "./switchComposerFocus";
 
 function frames() {
   let next = 1;
@@ -77,6 +81,33 @@ describe("startSwitchComposerFocus", () => {
     expect(focused).toBe(0);
     expect(scheduler.pending()).toBe(0);
   });
+
+  it.each([
+    { isPhoneKeyboard: true, expected: 0 },
+    { isPhoneKeyboard: false, expected: 1 },
+  ])(
+    "takes no switch focus on a phone keyboard (phone: $isPhoneKeyboard)",
+    ({ isPhoneKeyboard, expected }) => {
+      const scheduler = frames();
+      let focused = 0;
+      startSwitchComposerFocus({
+        focus: () => ++focused > 0,
+        canTakeFocus: () =>
+          canTakeSwitchComposerFocus({
+            isPhoneKeyboard,
+            terminalOpen: false,
+            inViewerOverlay: false,
+            inputSuspended: false,
+            focusIsFree: true,
+          }),
+        eventTarget: new EventTarget(),
+        ...scheduler,
+      });
+      scheduler.run();
+      expect(focused).toBe(expected);
+      expect(scheduler.pending()).toBe(0);
+    },
+  );
 
   it.each(["pointerdown", "keydown", "wheel", "touchstart", "focusin"])(
     "stops retrying on %s from the person or another owner",

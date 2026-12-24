@@ -1032,6 +1032,8 @@ public final class FixtureEngine: AppEngine {
     if scenario == .artifacts { return FixtureArtifacts.rows.map { row("artifacts", $0) } }
     switch target {
     case .aide:
+      // A Persi nobody has written to yet.
+      if ProcessInfo.processInfo.arguments.contains("-SWCNewPersi") { return [] }
       let rows = scenario.isOnePercy ? FixtureOnePercy.transcript : scenario == .long ? FixtureSample.longAideTranscript : FixtureSample.aideTranscript
       return rows.map { row("a", $0) }
     case let .project(ref):

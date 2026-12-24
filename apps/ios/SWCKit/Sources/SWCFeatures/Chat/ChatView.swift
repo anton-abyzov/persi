@@ -27,6 +27,11 @@ struct ChatView: View {
   }
 }
 
+/// Whether a chat is on screen, readable after its view is gone.
+private final class ChatPresence {
+  var onScreen = false
+}
+
 private struct ChatScreen: View {
   let target: ChatTarget
   let session: ChatSession
@@ -44,6 +49,8 @@ private struct ChatScreen: View {
   @Environment(\.verticalSizeClass) private var verticalSizeClass
 
   @FocusState private var composerFocused: Bool
+  /// When the app went to the background, for `ComposerFocusPolicy.resignsOnReturn`.
+  @State private var presence = ChatPresence()
   @State private var position = ScrollPosition(edge: .bottom)
   @State private var isNearBottom = true
   @State private var busyRequests: Set<String> = []
@@ -165,8 +172,13 @@ private struct ChatScreen: View {
         deviceViewer = pending
       }
       .task(id: incrementKey) { await loadIncrement() }
-      .onAppear { model.openSession(session, startingCoordinator: !isBesideCoordinator) }
+      .onAppear {
+        presence.onScreen = true
+        model.openSession(session, startingCoordinator: !isBesideCoordinator)
+      }
       .onDisappear {
+        presence.onScreen = false
+        releaseKeyboard()
         openingLink?.cancel()
         // Navigation must not restore a keyboard over a hidden safe-area bar.
         // The draft belongs to the router and survives losing focus.
@@ -178,16 +190,31 @@ private struct ChatScreen: View {
         router.sentModels[target] = nil
       }
       .onChange(of: scenePhase) { _, phase in
-        if phase == .background { router.sentModels[target] = nil }
+        if phase == .background {
+          router.sentModels[target] = nil
+          if router.leftAt == nil { router.leftAt = Date() }
+        }
+        if phase == .active { returned() }
       }
-      .task(id: router.pendingComposerFocus) {
-        guard router.pendingComposerFocus == target else { return }
-        // Let the drawer finish closing before the keyboard comes up.
-        try? await Task.sleep(for: .milliseconds(350))
-        guard !Task.isCancelled else { return }
-        router.pendingComposerFocus = nil
-        composerFocused = true
+      #if os(iOS)
+      // Before the app is back in front, so a keyboard that is put away never shows.
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in returned() }
+      #endif
+      .onChange(of: composerFocused) { _, focused in ownKeyboard(focused) }
+      .onChange(of: router.keyboardResign) {
+        if composerFocused, ComposerFocusPolicy.resignsOnNavigation(hardwareKeyboard: HardwareKeyboard.shared.isConnected) { composerFocused = false }
       }
+      // The drawer covers the chat; its keyboard must not stay up over the list.
+      .onChange(of: router.isDrawerOpen) { _, open in
+        guard open else { return }
+        if router.composerFocusRequest?.target == target { router.composerFocusRequest = nil }
+        if composerFocused { composerFocused = false }
+      }
+      .onChange(of: HardwareKeyboard.shared.isConnected) { _, connected in
+        if !connected, composerFocused, ComposerFocusPolicy.resignsOnDisconnect(hasDraft: hasDraft) { composerFocused = false }
+      }
+      .task { await focusOnOpen() }
+      .task(id: router.composerFocusRequest) { await answerFocusRequest() }
       .alert("Rename thread", isPresented: $renaming) {
         TextField("Name", text: $renameText)
         Button("Rename") {
@@ -896,6 +923,106 @@ private struct ChatScreen: View {
     }
   }
 
+  // MARK: Composer focus
+
+  /// Text or pictures wait in the composer.
+  private var hasDraft: Bool {
+    draft.wrappedValue.contains { !$0.isWhitespace } || !pendingImages.isEmpty || photosPending
+  }
+
+  /// The composer's bar is rebuilt when the modal drawer closes over it, so
+  /// focus given before that lands on a field that is thrown away.
+  private func waitForDrawer() async {
+    if !wide { try? await Task.sleep(for: .milliseconds(350)) }
+  }
+
+  /// Back from the background: a long absence with nothing typed returns to
+  /// reading. A short one keeps the keyboard, as a dictation keyboard's trip
+  /// to its own app must.
+  private func returned() {
+    guard let left = router.leftAt else { return }
+    // Every chat on screen reads the same absence before it is forgotten.
+    let router = router
+    Task { if router.leftAt == left { router.leftAt = nil } }
+    let limit = UserDefaults.standard.double(forKey: "SWCAwayLimit")
+    guard ComposerFocusPolicy.resignsOnReturn(away: Date().timeIntervalSince(left), hasDraft: hasDraft, hardwareKeyboard: HardwareKeyboard.shared.isConnected, limit: limit > 0 ? limit : ComposerFocusPolicy.awayLimit) else { return }
+    if composerFocused {
+      composerFocused = false
+    } else if router.keyboardOwner?.target == target {
+      // A fold while away left the keyboard on offer to this chat.
+      router.keyboardOwner = nil
+    }
+  }
+
+  /// Records who holds the keyboard. A chat taken off screen by a fold loses
+  /// focus without the person putting the keyboard away, so only a chat still
+  /// on screen a moment later gives it up.
+  private func ownKeyboard(_ focused: Bool) {
+    let mine = KeyboardOwner(target: target, inColumn: isBesideCoordinator)
+    if focused {
+      router.keyboardOwner = mine
+      router.keyboardClaim &+= 1
+      return
+    }
+    let presence = presence
+    let router = router
+    Task {
+      if presence.onScreen, router.keyboardOwner == mine { router.keyboardOwner = nil }
+    }
+  }
+
+  /// A chat that leaves the screen holding the keyboard offers it to the pane
+  /// a fold puts in its place, which mounts at once. Left unclaimed, as when
+  /// the person hides the column, the offer ends.
+  private func releaseKeyboard() {
+    let mine = KeyboardOwner(target: target, inColumn: isBesideCoordinator)
+    guard router.keyboardOwner == mine else { return }
+    let router = router
+    let claim = router.keyboardClaim
+    Task {
+      try? await Task.sleep(for: ComposerFocusPolicy.handoffLife)
+      if router.keyboardClaim == claim, router.keyboardOwner == mine { router.keyboardOwner = nil }
+    }
+  }
+
+  /// Nothing may cover the chat when its composer takes focus by itself.
+  private var isUncovered: Bool { !router.isDrawerOpen && router.sheet == nil }
+
+  /// A coordinator that a fold moved between the main stack and the column
+  /// keeps the keyboard the person opened. Otherwise only a hardware keyboard
+  /// focuses a chat as it opens.
+  private func focusOnOpen() async {
+    if let owner = router.keyboardOwner, owner.target == target, owner.inColumn != isBesideCoordinator {
+      await Task.yield()
+      guard !Task.isCancelled, router.keyboardOwner == owner, isUncovered else { return }
+      composerFocused = true
+      return
+    }
+    guard ComposerFocusPolicy.focusesOnOpen(hardwareKeyboard: HardwareKeyboard.shared.isConnected, inColumn: isBesideCoordinator, threadBeside: !router.showsThreadsBeside(in: model)) else { return }
+    await waitForDrawer()
+    guard !Task.isCancelled, HardwareKeyboard.shared.isConnected, isUncovered else { return }
+    composerFocused = true
+  }
+
+  /// Grants or drops the router's request for this chat. Either way it is
+  /// used up, so it can never raise the keyboard later.
+  private func answerFocusRequest() async {
+    guard let request = router.composerFocusRequest, request.target == target else { return }
+    await waitForDrawer()
+    // Whether there is history is known once the conversation has loaded.
+    let deadline = ContinuousClock.now + ComposerFocusPolicy.historyWait
+    while session.isEmptyConversation == nil, ContinuousClock.now < deadline, !Task.isCancelled {
+      try? await Task.sleep(for: .milliseconds(50))
+    }
+    guard !Task.isCancelled, router.composerFocusRequest == request else { return }
+    router.composerFocusRequest = nil
+    // One made for a chat that only now came on screen is too old to act on.
+    guard ComposerFocusPolicy.isFresh(request), isUncovered else { return }
+    if ComposerFocusPolicy.grants(request.reason, isEmpty: session.isEmptyConversation, wide: wide, hardwareKeyboard: HardwareKeyboard.shared.isConnected) {
+      composerFocused = true
+    }
+  }
+
   // MARK: Composer
 
   /// Landscape phones are short: notices take fewer lines, and while typing
@@ -1022,6 +1149,7 @@ private struct ChatScreen: View {
         // Set only from a thread's runs, so chats without runs offer none.
         suggestion: session.isStale ? nil : session.promptSuggestion,
         focus: $composerFocused,
+        hardwareKeyboard: HardwareKeyboard.shared.isConnected,
         onSend: { send() },
         onStop: session.isStale ? nil : { stop() },
         onMic: { dictation.toggle(language: dictationLanguage, draft: draft, cursor: DictationText.cursor(composerSelection, in: draft.wrappedValue)) },

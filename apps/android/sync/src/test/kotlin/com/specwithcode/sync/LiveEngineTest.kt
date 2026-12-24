@@ -99,6 +99,12 @@ class LiveEngineTest {
     /** Tags whose request drops the connection instead of answering. */
     private val dropOn: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    /** Methods whose next call drops the connection once; the retry is answered. */
+    private val dropOnceOn: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** What `subscribeThread` sends; null sends the recorded events. */
+    @Volatile private var threadFrames: String? = null
+
     /** Threads whose stream the machine refuses as not found. */
     private val missingThreads: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet<String>().apply { add("thr_gone") }
 
@@ -232,7 +238,7 @@ class LiveEngineTest {
                             fail(webSocket, id, "Thread not found.")
                         } else {
                             threadStreams += this to id
-                            chunk(webSocket, id, TestData.text("threadEvents.json"))
+                            chunk(webSocket, id, threadFrames ?: TestData.text("threadEvents.json"))
                         }
                         "subscribeServerConfig" -> if (holdConfigStream) configStreams += this to id else exit(webSocket, id, "null")
                         "subscribeDeviceState" -> when {
@@ -243,6 +249,7 @@ class LiveEngineTest {
                         "orchestration.dispatchCommand" -> exit(webSocket, id, """{"sequence":300}""")
                         "server.updateSettings" -> exit(webSocket, id, updatedSettings)
                         // The connection drops before the machine answers, as a sleeping laptop's would.
+                        in dropOnceOn -> { dropOnceOn -= tag; webSocket.cancel() }
                         in dropOn -> webSocket.cancel()
                         in holdOn.keys -> {
                             val answer = values[tag] ?: "null"
@@ -2062,6 +2069,91 @@ class LiveEngineTest {
         }
         gate.countDown()
         read.await()
+        assertEquals(true, withContext(live.engineDispatcher) { live.machines.getValue("env-1").settings?.aideEnabled })
+    }
+
+    @Test
+    fun aQuietThreadOnAMarkerServerIsLiveOnceItSynchronizes() = runBlocking {
+        configExtra = ""","threadResumeCompletionMarker":true"""
+        // Nothing happened since the snapshot: the stream only says it caught up.
+        threadFrames = """[{"kind":"synchronized"}]"""
+        val (_, model) = start()
+        eventually { model.value.takeIf { it.recentThreads.isNotEmpty() } }
+        val session = model.session(ChatTarget.Thread(ThreadRef("env-1", "thr_1")))
+        model.openSession(session)
+        eventually { threadStreams.lastOrNull() }
+        eventually { session.value.takeIf { it.isLoaded && !it.isStale } }
+        model.closeSession(session)
+    }
+
+    @Test
+    fun aQuietThreadWithoutTheMarkerIsLiveOnceItsStreamOpens() = runBlocking {
+        threadFrames = "[]"
+        val (_, model) = start()
+        eventually { model.value.takeIf { it.recentThreads.isNotEmpty() } }
+        val session = model.session(ChatTarget.Thread(ThreadRef("env-1", "thr_1")))
+        model.openSession(session)
+        eventually { threadStreams.lastOrNull() }
+        eventually { session.value.takeIf { it.isLoaded && !it.isStale } }
+        model.closeSession(session)
+    }
+
+    /** The fixture shell with a second project, both at revision 3. */
+    private fun shellWithTwoProjects(): String {
+        val snapshot = TestData.json("shellStreamItem.snapshot.json").jsonObject.getValue("snapshot").jsonObject
+        val projects = snapshot.getValue("projects") as kotlinx.serialization.json.JsonArray
+        val second = JsonObject(projects.first().jsonObject + ("id" to JsonPrimitive("proj_2")))
+        return JsonObject(snapshot + ("projects" to kotlinx.serialization.json.JsonArray(projects + second))).toString()
+    }
+
+    /** proj_N as a save answers it: revision 4, coordinator on Sonnet. */
+    private fun savedProject(id: String): JsonObject {
+        val project = (WireJson.parseToJsonElement(shellWithTwoProjects()).jsonObject.getValue("projects") as kotlinx.serialization.json.JsonArray)
+            .first { it.jsonObject["id"]?.jsonPrimitive?.content == id }.jsonObject
+        val settings = project.getValue("workspaceSettings").jsonObject + mapOf(
+            "revision" to JsonPrimitive(4),
+            "coordinatorModelSelection" to WireJson.parseToJsonElement("""{"instanceId":"claudeAgent","model":"claude-sonnet-5-5"}"""),
+        )
+        return JsonObject(project + ("workspaceSettings" to JsonObject(settings)))
+    }
+
+    @Test
+    fun savingOneProjectKeepsAnotherProjectsConfirmedSettings() = runBlocking {
+        shellJson = shellWithTwoProjects()
+        val (live, model) = start()
+        eventually { model.value.takeIf { it.projects.isNotEmpty() } }
+        withTimeout(10_000) {
+            while (withContext(live.engineDispatcher) { live.machines.getValue("env-1").snapshot?.projects?.size } != 2) delay(20)
+        }
+        val one = savedProject("proj_1")
+        val two = savedProject("proj_2")
+        withContext(live.engineDispatcher) {
+            live.confirmSettings(ProjectRef("env-1", "proj_1"), WireJson.decodeFromJsonElement(com.specwithcode.wire.ProjectShell.serializer(), one))
+            live.confirmSettings(ProjectRef("env-1", "proj_2"), WireJson.decodeFromJsonElement(com.specwithcode.wire.ProjectShell.serializer(), two))
+        }
+        // The shell catches up on proj_2 only; proj_1 is still at revision 3 there.
+        val event = JsonObject(mapOf("kind" to JsonPrimitive("project.updated"), "sequence" to JsonPrimitive(43), "project" to two))
+        val (peer, id) = eventually { shellStreams.lastOrNull() }
+        peer.push(id, "[$event]")
+        withTimeout(10_000) {
+            while (withContext(live.engineDispatcher) { "proj_2" in live.machines.getValue("env-1").confirmedSettings }) delay(20)
+        }
+        val revision = withContext(live.engineDispatcher) {
+            live.machines.getValue("env-1").snapshot?.projects?.first { it.id == "proj_1" }?.workspaceSettings?.revision
+        }
+        assertEquals(4, revision)
+    }
+
+    @Test
+    fun aSettingsReadRetriedOnANewSocketKeepsItsAnswer() = runBlocking {
+        configExtra = ""","settings":{"aideEnabled":false}"""
+        values["server.getSettings"] = """{"aideEnabled":true}"""
+        val (live, model) = start()
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.status == MachineStatus.Connected } }
+        // The first read drops the socket; the new socket's config lands before the retry answers.
+        dropOnceOn += "server.getSettings"
+        live.loadMachineSettings("env-1")
+        assertEquals(2, payloads("server.getSettings").size)
         assertEquals(true, withContext(live.engineDispatcher) { live.machines.getValue("env-1").settings?.aideEnabled })
     }
 }

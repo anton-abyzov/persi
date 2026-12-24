@@ -74,7 +74,7 @@ struct ChatKindTests {
     #expect(router.main.path.isEmpty)
   }
 
-  @Test func besideTheColumnTheCoordinatorTakesFocusInPlace() throws {
+  @Test func besideTheColumnTheCoordinatorComesBackInPlace() throws {
     let model = model()
     let project = try #require(model.projects.first { !model.threads(in: $0.ref).isEmpty })
     let thread = try #require(model.threads(in: project.ref).first)
@@ -88,7 +88,9 @@ struct ChatKindTests {
     // The thread stays open; the column with its coordinator comes back.
     #expect(router.sidebarSelection(in: model) == .chat(.thread(thread.ref)))
     #expect(router.widePanes == .both)
-    #expect(router.pendingComposerFocus == .project(project.ref))
+    // Its composer is only asked; without a hardware keyboard the chat declines.
+    #expect(router.composerFocusRequest?.target == .project(project.ref))
+    #expect(router.composerFocusRequest?.reason == .threadLine)
   }
 
   @Test func aLinkedProjectGoesBackToItsActiveCoordinatorOnAnotherMachine() throws {

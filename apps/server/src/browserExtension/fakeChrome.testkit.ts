@@ -33,6 +33,10 @@ export interface FakeChrome {
   /** What the element a click targets reads as; null is an element the guard ignores. */
   paymentProbe?: unknown;
   target: { label: string; context: string; url: string } | null;
+  /** Whether the element typed into is a password or sign-in code field (2011). */
+  secretTarget: boolean;
+  /** Whether the focused element is such a field, for pressed keys. */
+  secretFocus: boolean;
   /** The size of the element a click aims at; 0 by 0 makes the click a DOM click. */
   box: { width: number; height: number };
   /** What a key press on the focused element would press; null is a page that cannot be read. */
@@ -83,6 +87,8 @@ export function connectFake(
     tabs,
     before,
     target: null,
+    secretTarget: false,
+    secretFocus: false,
     box: { width: 5, height: 5 },
     focused: null,
     scriptClick: null,
@@ -200,6 +206,16 @@ export function connectFake(
               });
             if (expression.includes("swc-describe-target"))
               return reply(message.id, { result: { result: { value: fake.target } } });
+            if (expression.includes("swc-secret-focus"))
+              return reply(message.id, { result: { result: { value: fake.secretFocus } } });
+            if (
+              fake.secretTarget &&
+              expression.includes("scrollIntoView") &&
+              expression.includes("true && (function (el)")
+            )
+              return reply(message.id, {
+                result: { result: { value: { found: true, secret: true } } },
+              });
             if (expression.includes("swc-describe-focused"))
               return reply(message.id, { result: { result: { value: fake.focused } } });
             if (expression.includes("scrollIntoView"))

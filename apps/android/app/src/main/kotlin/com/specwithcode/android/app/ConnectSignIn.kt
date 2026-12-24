@@ -56,7 +56,8 @@ interface ConnectSignIn {
 class EngineConnectSignIn(private val account: ConnectAccount, private val engine: () -> LiveEngine) : ConnectSignIn {
     override val isSignedIn: Boolean get() = account.isSignedIn()
 
-    override suspend fun signIn(): Result<Unit> = signIn(methods.first())
+    override suspend fun signIn(): Result<Unit> =
+        methods.firstOrNull()?.let { signIn(it) } ?: Result.failure(SyncError.SendBlocked("Persi remote access is not set up in this build."))
 
     override suspend fun signIn(provider: String): Result<Unit> = try {
         engine().connectSignIn(provider)

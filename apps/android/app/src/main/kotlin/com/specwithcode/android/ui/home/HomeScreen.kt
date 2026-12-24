@@ -228,7 +228,7 @@ fun HomeScreen(
                 }
                 if (root == RootEmpty.Loading || root == RootEmpty.Offline) {
                     // The screens above say what is happening.
-                } else if (noMachines != null && state.machines.isEmpty()) {
+                } else if (noMachines != null && state.machines.isEmpty() && !state.isLoading) {
                     item("noMachines") { noMachines() }
                 } else if (overview.isEmpty && !state.isLoading) {
                     item("empty") {

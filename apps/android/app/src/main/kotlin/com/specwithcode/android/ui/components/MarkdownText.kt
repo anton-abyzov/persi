@@ -386,7 +386,7 @@ fun inlineString(text: String, colors: WeaveColors, links: MarkdownLinks = Markd
                 HostFileLink.hostPath(span.text, decode = false)?.let { path -> LinkAnnotation.Clickable(path, linkStyle) { open(path) } }
             }
             url == null -> null
-            isSafeLink(url) -> LinkAnnotation.Url(url, linkStyle)
+            isSafeLink(url) -> LinkAnnotation.Url(url.trim(), linkStyle)
             else -> when (val target = linkTarget(url)) {
                 is LinkTarget.Thread -> links.onOpenThread?.let { open ->
                     // The tapped link's own label is the last resort for a stale ID.

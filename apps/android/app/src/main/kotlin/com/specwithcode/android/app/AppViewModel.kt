@@ -115,7 +115,11 @@ class AppViewModel(
         // A session that ends elsewhere (this phone removed on another one) updates the screens.
         viewModelScope.launch {
             val changes = withContext(io) { connect.signedInChanges } ?: return@launch
-            changes.drop(1).distinctUntilChanged().collect { if (!mutableSignIn.value.busy) refreshSignIn() }
+            changes.drop(1).distinctUntilChanged().collect { signedIn ->
+                // Signed out here or elsewhere (this phone removed): unsent text goes with the account.
+                if (!signedIn) composerDrafts.clearAll()
+                if (!mutableSignIn.value.busy) refreshSignIn()
+            }
         }
     }
 
@@ -158,8 +162,11 @@ class AppViewModel(
         mutableSignIn.update { it.copy(busy = true) }
         viewModelScope.launch {
             val result = connect.deleteAccount()
+            if (result.isSuccess) composerDrafts.clearAll()
             val signedIn = readSignedIn()
-            mutableSignIn.update { it.copy(busy = false, signedIn = signedIn, accountLabel = readAccountLabel(signedIn)) }
+            mutableSignIn.update {
+                it.copy(busy = false, signedIn = signedIn, accountLabel = readAccountLabel(signedIn), displayName = readDisplayName(signedIn))
+            }
             onResult(result.exceptionOrNull()?.let { it.message ?: "The account could not be deleted. Try again." })
         }
     }
@@ -233,6 +240,7 @@ class AppViewModel(
     /** Signs out of Connect and leaves sample data, back to the welcome screen. */
     fun signOut() {
         newThreadDrafts.clear()
+        composerDrafts.clearAll()
         viewModelScope.launch {
             connect.signOut()
             mutableSignIn.update { SignInState(signedIn = readSignedIn(), methods = it.methods, wasRemoved = it.wasRemoved) }
@@ -246,7 +254,11 @@ class AppViewModel(
         composerDrafts.flush(if (state.isLoading) null else state.machines.map { it.id }.toSet())
     }
 
-    fun removeMachine(id: String) = holder.current.model.engine.removeMachine(id)
+    /** Unpairs a machine; its unsent drafts go too, even when it was the last one. */
+    fun removeMachine(id: String) {
+        holder.current.model.engine.removeMachine(id)
+        composerDrafts.removeMachines(setOf(id))
+    }
 
     /** Pauses this phone on each machine waiting to approve it, so each one offers Reconnect. */
     fun stopAsking(machineIds: List<String>) {

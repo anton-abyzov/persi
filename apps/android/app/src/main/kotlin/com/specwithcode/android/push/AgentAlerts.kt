@@ -30,7 +30,14 @@ object ForegroundThread {
 
     /** Sets the thread a chat shows (`AppEngine.shownThread`), or none. */
     fun show(thread: ThreadRef?) {
-        this.thread = thread?.let { AlertThread(it.environmentId, it.threadId) }
+        val shown = thread?.let { AlertThread(it.environmentId, it.threadId) }
+        synchronized(this) { this.thread = shown }
+    }
+
+    /** Clears [thread] if a chat still shows it; a chat that opened since keeps its own. */
+    fun hide(thread: ThreadRef?) {
+        val leaving = thread?.let { AlertThread(it.environmentId, it.threadId) } ?: return
+        synchronized(this) { if (this.thread == leaving) this.thread = null }
     }
 
     fun isShowing(thread: AlertThread?): Boolean = resumed && thread != null && this.thread == thread

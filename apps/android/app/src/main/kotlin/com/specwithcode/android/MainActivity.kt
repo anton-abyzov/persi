@@ -11,7 +11,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.core.content.edit
+import android.widget.Toast
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalUriHandler
+import com.specwithcode.android.ui.components.SafeUriHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -69,6 +74,9 @@ class AppGraph(context: Context) {
     }
     val registry = MachineRegistry(File(appContext.filesDir, "machines.json"))
 
+    /** Unsent chat text, kept out of backups as it can hold pasted secrets. */
+    val draftStore = ComposerDraftStore(File(appContext.noBackupFilesDir, "composer-drafts.json"))
+
     val connectConfig: ConnectConfig = ConnectConfig.resolve(
         BuildConfig.CONNECT_PUBLISHABLE_KEY,
         BuildConfig.CONNECT_RELAY_URL,
@@ -120,7 +128,12 @@ class AppGraph(context: Context) {
                 ),
                 subjects = PrefsSubjectStore(appContext),
                 flags = com.specwithcode.android.app.connect.PrefsConnectFlagStore(appContext),
-                onSignedOut = { AgentAlerts.clearAll(appContext) },
+                onSignedOut = {
+                    AgentAlerts.clearAll(appContext)
+                    // Also with no screen open (this phone removed while in the background); an open
+                    // app forgets the drafts in memory when the session ends.
+                    draftStore.save(emptyMap())
+                },
             ),
             preferences = phonePreferences,
         )
@@ -186,7 +199,7 @@ class MainActivity : ComponentActivity() {
     private val app: AppViewModel by viewModels {
         viewModelFactory {
             initializer {
-                AppViewModel(graph.sessions, graph.settings, graph.connect, draftStore = ComposerDraftStore(File(applicationContext.noBackupFilesDir, "composer-drafts.json")), phonePreferences = graph.phonePreferences)
+                AppViewModel(graph.sessions, graph.settings, graph.connect, draftStore = graph.draftStore, phonePreferences = graph.phonePreferences)
             }
         }
     }
@@ -207,8 +220,14 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) app.handleDeepLink(intent.dataString)
         setContent {
             val prefs by app.prefs.collectAsStateWithLifecycle()
-            WeaveTheme(appearance = prefs.appearance, dynamicColor = prefs.dynamicColor) {
-                AppNavHost(app, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, onPushPermission = ::refreshPush)
+            val system = LocalUriHandler.current
+            val links = remember(system) {
+                SafeUriHandler(system) { Toast.makeText(applicationContext, SafeUriHandler.FAILURE_MESSAGE, Toast.LENGTH_SHORT).show() }
+            }
+            CompositionLocalProvider(LocalUriHandler provides links) {
+                WeaveTheme(appearance = prefs.appearance, dynamicColor = prefs.dynamicColor) {
+                    AppNavHost(app, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, onPushPermission = ::refreshPush)
+                }
             }
         }
     }

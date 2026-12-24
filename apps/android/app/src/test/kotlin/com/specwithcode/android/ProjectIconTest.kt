@@ -35,4 +35,12 @@ class ProjectIconTest {
         assertEquals(ProjectIcon.Monogram("SO", "teal"), ProjectIconChoices.preview(ProjectIcon.Monogram("", "teal"), "Silver Orchard"))
         assertEquals(ProjectIcon.Monogram("XY", "teal"), ProjectIconChoices.preview(ProjectIcon.Monogram("XY", "teal"), "Silver Orchard"))
     }
+
+    @Test fun thePickersChoiceSurvivesRotation() {
+        val icons = listOf(
+            ProjectIcon.Symbol("rocket", "teal"), ProjectIcon.Symbol("code", null), ProjectIcon.Monogram("AB", "rose"),
+            ProjectIcon.Monogram("", null), ProjectIcon.Emoji("🚀"), ProjectIcon.None,
+        )
+        for (icon in icons) assertEquals(icon, ProjectIconChoices.decode(ProjectIconChoices.encode(icon)))
+    }
 }

@@ -33,7 +33,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,6 +92,23 @@ object ProjectIconChoices {
         is ProjectIcon.Emoji -> icon
     }
 
+    /** An icon as plain strings, so the picker's choice survives rotation and process death. */
+    fun encode(icon: ProjectIcon): List<String?> = when (icon) {
+        is ProjectIcon.Symbol -> listOf("symbol", icon.name, icon.color)
+        is ProjectIcon.Monogram -> listOf("monogram", icon.text, icon.color)
+        is ProjectIcon.Emoji -> listOf("emoji", icon.emoji, null)
+        ProjectIcon.None -> listOf("none", null, null)
+    }
+
+    fun decode(parts: List<String?>): ProjectIcon = when (parts.getOrNull(0)) {
+        "symbol" -> ProjectIcon.Symbol(parts.getOrNull(1).orEmpty(), parts.getOrNull(2))
+        "monogram" -> ProjectIcon.Monogram(parts.getOrNull(1).orEmpty(), parts.getOrNull(2))
+        "emoji" -> ProjectIcon.Emoji(parts.getOrNull(1).orEmpty())
+        else -> ProjectIcon.None
+    }
+
+    val saver: Saver<ProjectIcon, ArrayList<String?>> = Saver(save = { ArrayList(encode(it)) }, restore = { decode(it) })
+
     /** Same glyph or emoji, whatever the colour; any initials match initials. */
     fun sameShape(a: ProjectIcon, b: ProjectIcon): Boolean = when {
         a is ProjectIcon.Symbol && b is ProjectIcon.Symbol -> a.name == b.name
@@ -114,8 +132,9 @@ fun ProjectIconPicker(
     onDismiss: () -> Unit,
     onPick: (ProjectIcon) -> Unit,
 ) {
-    var icon by remember { mutableStateOf(current) }
-    var color by remember { mutableStateOf(ProjectIconChoices.initialColor(current, title)) }
+    // Kept across rotation: the picker itself stays open then.
+    var icon by rememberSaveable(stateSaver = ProjectIconChoices.saver) { mutableStateOf(current) }
+    var color by rememberSaveable { mutableStateOf(ProjectIconChoices.initialColor(current, title)) }
     val preview = ProjectIconChoices.preview(icon, title)
     val colorsOff = icon is ProjectIcon.Emoji
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {

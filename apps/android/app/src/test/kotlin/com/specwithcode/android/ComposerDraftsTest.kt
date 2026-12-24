@@ -21,7 +21,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -186,5 +185,54 @@ class ComposerDraftsTest {
         advanceUntilIdle()
         assertEquals("", drafts[release].text, "A sent draft is gone")
         assertTrue(drafts[release].photos.isEmpty())
+    }
+    @Test fun editingAChatBeforeTheSavedDraftsAreReadKeepsTheOthersOnDisk() = runTest(dispatcher) {
+        val other = ChatTarget.Thread(ThreadRef("env-studio-mac", "t-other"))
+        ComposerDraftStore(file()).save(mapOf(coordinator to "Plan the release", other to "Second thought"))
+        val drafts = ComposerDrafts(ComposerDraftStore(file()), this, io = dispatcher)
+        // A deep link opens a chat; the person types and leaves before the file is read.
+        drafts.reset(persist = true)
+        drafts.update(release) { it.copy(text = "hi") }
+        drafts.flush(null)
+        advanceUntilIdle()
+        assertEquals("Plan the release", drafts[coordinator].text)
+        assertEquals("hi", drafts[release].text)
+        val saved = ComposerDraftStore(file()).load().drafts
+        assertEquals(mapOf<ChatTarget, String>(release to "hi", coordinator to "Plan the release", other to "Second thought"), saved)
+    }
+
+    @Test fun aDraftClearedBeforeTheSavedDraftsAreReadStaysCleared() = runTest(dispatcher) {
+        ComposerDraftStore(file()).save(mapOf(release to "Old words", coordinator to "Kept"))
+        val drafts = ComposerDrafts(ComposerDraftStore(file()), this, io = dispatcher)
+        drafts.reset(persist = true)
+        drafts.update(release) { it.copy(text = "x") }
+        drafts.update(release) { it.copy(text = "") }
+        advanceUntilIdle()
+        assertEquals("", drafts[release].text)
+        assertEquals(mapOf<ChatTarget, String>(coordinator to "Kept"), ComposerDraftStore(file()).load().drafts)
+    }
+
+    @Test fun clearAllForgetsEveryDraftEvenOnSampleData() = runTest(dispatcher) {
+        ComposerDraftStore(file()).save(mapOf(release to "A pasted secret"))
+        val drafts = ComposerDrafts(ComposerDraftStore(file()), this, io = dispatcher)
+        drafts.reset(persist = false)
+        drafts.update(release) { it.copy(text = "Sample words") }
+        drafts.clearAll()
+        advanceUntilIdle()
+        assertEquals("", drafts[release].text)
+        assertFalse(file().exists())
+    }
+
+    @Test fun removingTheLastMachineForgetsItsDraftsOnDisk() = runTest(dispatcher) {
+        val drafts = ComposerDrafts(ComposerDraftStore(file()), this, io = dispatcher)
+        drafts.reset(persist = true)
+        advanceUntilIdle()
+        drafts.update(release) { it.copy(text = "On the only machine") }
+        drafts.update(otherCoordinator) { it.copy(text = "Elsewhere") }
+        advanceUntilIdle()
+        drafts.removeMachines(setOf("env-studio-mac"))
+        runCurrent()
+        assertEquals("", drafts[release].text)
+        assertEquals(mapOf<ChatTarget, String>(otherCoordinator to "Elsewhere"), ComposerDraftStore(file()).load().drafts)
     }
 }

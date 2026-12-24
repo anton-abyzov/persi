@@ -365,6 +365,7 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     onMachines = { nav.popBackStack() },
                     onAccount = { nav.navigate(SettingsRoute) },
                     approvalFirst = route.approvalFirst,
+                    onRemove = app::removeMachine,
                     allowCard = { machine -> if (!session.isSample) AllowDeviceCard(machine, model.engine) },
                     extra = { machine ->
                         MachineDevicesCard(machine, state) { nav.navigate(DeviceViewerRoute(machine.id, it.id)) }
@@ -394,10 +395,13 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
             composable<ChatRoute> { entry ->
                 val route = entry.toRoute<ChatRoute>()
                 val target = remember(route) { route.target() }
-                // Alerts for the thread on screen are not shown.
-                DisposableEffect(target) {
-                    ForegroundThread.show(model.engine.shownThread(target))
-                    onDispose { ForegroundThread.thread = null }
+                // Alerts for the thread on screen are not shown. Read again as the state changes, as a
+                // coordinator's thread is known only once the projects load.
+                val shown = remember(target, state) { model.engine.shownThread(target) }
+                DisposableEffect(shown) {
+                    ForegroundThread.show(shown)
+                    // A chat leaving after the next one opened must not clear the next one's thread.
+                    onDispose { ForegroundThread.hide(shown) }
                 }
                 val vm = viewModel { ChatViewModel(model, target, app.timelineDetail, app.recentModels, speech = { AndroidSpeechEngine(appContext) }, dictationLanguage = { app.phone.value.dictationLanguage }, drafts = app.composerDrafts, coordinatorPicks = root.picks) }
                 val chatProject = (target as? ChatTarget.Project)?.project ?: (target as? ChatTarget.Aide)?.project
@@ -486,7 +490,6 @@ fun AppNavHost(app: AppViewModel, versionName: String, versionCode: Int, onPushP
                     onOpenMachine = { nav.navigate(MachineRoute(it)) },
                     onAddMachine = { nav.navigate(if (connectConfigured) AddDeviceRoute else PairRoute()) },
                     onLicenses = { nav.navigate(LicensesRoute) },
-                    onSignOut = app::signOut,
                     machineCards = {
                         MachineDefaultsCard(state.machines, model.engine)
                         val ruled = state.machines.filter { it.teamRules != null }

@@ -18,9 +18,13 @@ object MachineNickname {
      * space. Spelled out because `\s` differs between the JVM and Android's ICU, and ICU refuses
      * the `(?U)` flag.
      */
-    private const val SPACES = "\\s\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000"
+    private const val SPACES = "\\s\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uFEFF"
     private val possessive = Regex("^[^$SPACES'’]+['’]s[$SPACES]+")
     private val whitespace = Regex("[$SPACES]+")
+    private val edges = Regex("^[$SPACES]+|[$SPACES]+$")
+
+    /** Trims as the web's `String.trim()` does: Kotlin's [trim] keeps U+FEFF. */
+    private fun String.trimSpaces(): String = replace(edges, "")
 
     /**
      * Every machine's nickname, from the settings of all the machines the phone knows. Mirrors
@@ -123,7 +127,7 @@ object MachineNickname {
      * the first 16 UTF-16 units, never splitting a character.
      */
     fun normalize(name: String): String {
-        val collapsed = name.trim().replace(whitespace, " ")
+        val collapsed = name.trimSpaces().replace(whitespace, " ")
         val kept = StringBuilder()
         var index = 0
         while (index < collapsed.length) {
@@ -133,7 +137,7 @@ object MachineNickname {
             kept.appendCodePoint(codePoint)
             index += units
         }
-        return kept.toString().trim()
+        return kept.toString().trimSpaces()
     }
 
     /**
@@ -141,7 +145,7 @@ object MachineNickname {
      * machine is the user's own, so the owner adds nothing.
      */
     fun shortName(label: String): String {
-        val trimmed = label.trim()
+        val trimmed = label.trimSpaces()
         val match = possessive.find(trimmed) ?: return trimmed
         val rest = trimmed.substring(match.range.last + 1)
         return rest.ifEmpty { trimmed }
