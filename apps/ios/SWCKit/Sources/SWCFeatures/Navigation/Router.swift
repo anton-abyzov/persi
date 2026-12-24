@@ -191,13 +191,17 @@ final class AppRouter {
   /// Picks the panes from the switch.
   func choosePanes(_ panes: WidePanes, in model: AppModel) {
     collapsedBeside = panes == .column ? sidebarSelection(in: model) : nil
+    if panes == .detail { withdrawColumnKeyboard() }
     widePanes = panes
   }
   /// Beside an open thread, the wide column holds the thread's coordinator
   /// rather than the project's threads. The person's last choice stays.
   var showsCoordinatorBeside = UserDefaults.standard.object(forKey: AppRouter.coordinatorBesideKey) == nil
     || UserDefaults.standard.bool(forKey: AppRouter.coordinatorBesideKey) {
-    didSet { UserDefaults.standard.set(showsCoordinatorBeside, forKey: AppRouter.coordinatorBesideKey) }
+    didSet {
+      UserDefaults.standard.set(showsCoordinatorBeside, forKey: AppRouter.coordinatorBesideKey)
+      if !showsCoordinatorBeside { withdrawColumnKeyboard() }
+    }
   }
   static let coordinatorBesideKey = "swc.coordinatorBeside"
   /// The machine picked in the column's switcher. It changes only the column,
@@ -212,7 +216,9 @@ final class AppRouter {
   @ObservationIgnored var sendSettle: Duration = .seconds(3)
   /// The person went back to all projects. Opening a chat ends it, so the
   /// column and the screen beside it are always about the same project.
-  var sidebarShowsAllProjects = false
+  var sidebarShowsAllProjects = false {
+    didSet { if sidebarShowsAllProjects { withdrawColumnKeyboard() } }
+  }
   /// The machine chip chosen in the wide list; nil shows every machine.
   var sidebarMachine: String?
   /// The thread a link opened directly. Nothing opened it, so the root chat
@@ -278,6 +284,13 @@ final class AppRouter {
   private(set) var keyboardResign = 0
   /// The chat whose composer the person focused; see `KeyboardOwner`.
   @ObservationIgnored var keyboardOwner: KeyboardOwner?
+  /// Counts focus claims, so an offer that ran out never ends a later claim.
+  @ObservationIgnored var keyboardClaim = 0
+  /// The person hid or replaced the column: a keyboard its chat held is not
+  /// on offer to the pane a fold would mount.
+  private func withdrawColumnKeyboard() {
+    if keyboardOwner?.inColumn == true { keyboardOwner = nil }
+  }
   /// When the app went to the background. On the router, since a fold while
   /// away replaces the chat that would have remembered it.
   @ObservationIgnored var leftAt: Date?

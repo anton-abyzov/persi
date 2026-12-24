@@ -944,10 +944,13 @@ private struct ChatScreen: View {
     // Every chat on screen reads the same absence before it is forgotten.
     let router = router
     Task { if router.leftAt == left { router.leftAt = nil } }
-    guard composerFocused else { return }
     let limit = UserDefaults.standard.double(forKey: "SWCAwayLimit")
-    if ComposerFocusPolicy.resignsOnReturn(away: Date().timeIntervalSince(left), hasDraft: hasDraft, hardwareKeyboard: HardwareKeyboard.shared.isConnected, limit: limit > 0 ? limit : ComposerFocusPolicy.awayLimit) {
+    guard ComposerFocusPolicy.resignsOnReturn(away: Date().timeIntervalSince(left), hasDraft: hasDraft, hardwareKeyboard: HardwareKeyboard.shared.isConnected, limit: limit > 0 ? limit : ComposerFocusPolicy.awayLimit) else { return }
+    if composerFocused {
       composerFocused = false
+    } else if router.keyboardOwner?.target == target {
+      // A fold while away left the keyboard on offer to this chat.
+      router.keyboardOwner = nil
     }
   }
 
@@ -958,6 +961,7 @@ private struct ChatScreen: View {
     let mine = KeyboardOwner(target: target, inColumn: isBesideCoordinator)
     if focused {
       router.keyboardOwner = mine
+      router.keyboardClaim &+= 1
       return
     }
     let presence = presence
@@ -974,9 +978,10 @@ private struct ChatScreen: View {
     let mine = KeyboardOwner(target: target, inColumn: isBesideCoordinator)
     guard router.keyboardOwner == mine else { return }
     let router = router
+    let claim = router.keyboardClaim
     Task {
       try? await Task.sleep(for: ComposerFocusPolicy.handoffLife)
-      if router.keyboardOwner == mine { router.keyboardOwner = nil }
+      if router.keyboardClaim == claim, router.keyboardOwner == mine { router.keyboardOwner = nil }
     }
   }
 
